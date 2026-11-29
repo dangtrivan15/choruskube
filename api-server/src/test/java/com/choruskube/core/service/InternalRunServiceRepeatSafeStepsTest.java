@@ -1,9 +1,11 @@
 package com.choruskube.core.service;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import com.choruskube.core.SharedContextTest;
@@ -35,15 +37,17 @@ import java.util.concurrent.Future;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Covers the five "Fixed" repeat-safe gate steps {@link InternalRunService} owns: idempotent node
- * creation and a log row that takes a caller-fixed id. Not class-level {@code @Transactional} —
- * the concurrent-call case needs real commits visible across threads, which a rolled-back test
- * transaction would hide. Declares the same {@code @MockitoBean} combination and field names as
- * {@link GitRepoServiceTest}, so it shares that test's cached Spring context instead of booting
- * its own.
+ * Covers the repeat-safe gate steps {@link InternalRunService} owns here: idempotent node creation
+ * and a log row that takes a caller-fixed id. Not class-level {@code @Transactional} — the race
+ * cases need real commits visible across threads, which a rolled-back test transaction would hide.
+ * Declares the same {@code @MockitoBean} combination and field names as {@link
+ * GitRepoServiceTest}, so it shares that test's cached Spring context instead of booting its own.
  */
 class InternalRunServiceRepeatSafeStepsTest extends SharedContextTest {
 
@@ -67,6 +71,12 @@ class InternalRunServiceRepeatSafeStepsTest extends SharedContextTest {
 
     @Autowired
     private TemplateNodeRepository templateNodeRepo;
+
+    @Autowired
+    private PlatformTransactionManager txManager;
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     @MockitoBean
     private AuditSink auditSink;
@@ -169,6 +179,64 @@ class InternalRunServiceRepeatSafeStepsTest extends SharedContextTest {
         } finally {
             pool.shutdown();
         }
+    }
+
+    /**
+     * Forces the race-loss path the concurrent test only reaches by timing: a competing insert of
+     * the same key holds its row uncommitted, so this call's repeat check misses it and its own
+     * insert waits on the unique key until the competitor commits.
+     */
+    @Test
+    void createLosingTheInsertRace_answersTheWinnersRow_recordsNoUsage() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch winnerInserted = new CountDownLatch(1);
+        CountDownLatch commitWinner = new CountDownLatch(1);
+        try {
+            Future<UUID> winner = pool.submit(() -> new TransactionTemplate(txManager).execute(status -> {
+                NodeExecution exec = new NodeExecution();
+                exec.setWorkflowRunId(run.getId());
+                exec.setTemplateNodeId(templateNode.getId());
+                exec.setGraphVersion(1);
+                exec.setIteration(1);
+                exec.setLabel("final_approval");
+                UUID id = execRepo.saveAndFlush(exec).getId();
+                winnerInserted.countDown();
+                try {
+                    commitWinner.await(30, SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return id;
+            }));
+            assertThat(winnerInserted.await(10, SECONDS)).isTrue();
+
+            Future<NodeExecutionResponse> loser =
+                    pool.submit(() -> internalRunService.createNodeExecution(run.getId(), createReq(1)));
+            awaitAnInsertBlockedOnALock();
+            commitWinner.countDown();
+
+            assertThat(loser.get(10, SECONDS).id()).isEqualTo(winner.get(10, SECONDS));
+            assertThat(execRepo.findByWorkflowRunId(run.getId())).hasSize(1);
+            verify(usageSink, never()).record(any(), any(), any(), any());
+        } finally {
+            commitWinner.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    private void awaitAnInsertBlockedOnALock() throws InterruptedException {
+        long deadline = System.nanoTime() + SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            Integer waiting = jdbc.queryForObject(
+                    "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+                            + " AND query ILIKE 'insert into node_execution%'",
+                    Integer.class);
+            if (waiting != null && waiting > 0) {
+                return;
+            }
+            Thread.sleep(20);
+        }
+        throw new AssertionError("the losing insert never waited on the competitor's uncommitted row");
     }
 
     @Test

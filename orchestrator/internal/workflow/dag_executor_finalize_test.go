@@ -1014,9 +1014,7 @@ func (s *DAGExecutorTestSuite) TestHumanGateCancelledWorkflowWhileWaitingSendsNo
 // TestHumanGateHeldClaimGivesUpFailsTheNode: at version 1 of heldClaimFailsNodeChange (the
 // default unstubbed GetVersion answer in tests), a held-approval claim that cannot finish fails
 // the gate's node instead of leaving it waiting. No plan is ever made -- there is no approval id
-// to finalize -- and the run reaches awaiting_retry like any other failed node. A signal sent
-// once that 7-day retry window has passed is never consumed, because by then the run has
-// already ended.
+// to finalize -- and the run reaches awaiting_retry like any other failed node.
 func (s *DAGExecutorTestSuite) TestHumanGateHeldClaimGivesUpFailsTheNode() {
 	g := s.newGateRun(3600)
 	s.heldApprovalErr = errors.New("api error 500: database unavailable")
@@ -1036,22 +1034,38 @@ func (s *DAGExecutorTestSuite) TestHumanGateHeldClaimGivesUpFailsTheNode() {
 		}
 	})
 
-	// Scheduled past the 7-day retry window: the run has already ended by the time this
-	// would be delivered, proving the gate's failure path listens for nothing at all, not just
-	// that this particular send lost a timing race.
-	s.signalGate(g, 8*24*time.Hour, "approved", "")
-
 	s.runGate(g)
 
 	s.assertCompleted()
 	s.True(sawAwaitingRetry, "run never reached awaiting_retry")
 	s.env.AssertActivityNotCalled(s.T(), "PlanGateFinalize", mock.Anything, mock.Anything)
-	s.env.AssertActivityNotCalled(s.T(), "SetNodeDecision", mock.Anything, mock.Anything)
+}
+
+// TestHumanGateHeldClaimGivesUpConsumesNoSignal: a gate whose held-approval claim gave up sends
+// its failure and ends its wait, so a decision already buffered on the gate's channel is never
+// taken as that gate's decision. Every started activity is recorded, mocked or not, so a wait
+// that fell through to the decision loop would show its SetNodeDecision here.
+func (s *DAGExecutorTestSuite) TestHumanGateHeldClaimGivesUpConsumesNoSignal() {
+	g := gateRun{runID: s.dagRunID(), node: uuid.New(), exec: uuid.New()}
+	s.heldApprovalErr = errors.New("api error 500: database unavailable")
+	starts := s.recordStarts(nil)
+	s.signalGate(g, 0, "approved", "")
+
+	s.env.ExecuteWorkflow(gateWaitAlone, g.runID, g.exec, g.node)
+
+	s.True(s.env.IsWorkflowCompleted())
+	var sent bool
+	s.NoError(s.env.GetWorkflowResult(&sent))
+	s.True(sent, "a claim that gave up sent no completion")
+	s.NotEmpty(starts.sequence())
+	for _, name := range starts.sequence() {
+		s.Equal("ClaimHeldApproval", name, "the gate's wait ran a step past its failed claim")
+	}
 }
 
 // TestHumanGateHeldClaimGivesUpBeforeTheMarkerWaits: a history recorded before
 // heldClaimFailsNodeChange existed replays the old behaviour -- a claim that cannot finish logs
-// a warning and the gate keeps waiting, decided by a signal exactly as today.
+// a warning and the gate keeps waiting, decided by a signal.
 func (s *DAGExecutorTestSuite) TestHumanGateHeldClaimGivesUpBeforeTheMarkerWaits() {
 	g := s.newGateRun(3600)
 	s.heldApprovalErr = errors.New("api error 500: database unavailable")

@@ -397,23 +397,21 @@ public class InternalRunService {
         }
     }
 
-    // Transactional only for the caller-fixed-id path: the native insert-if-absent below is a
-    // @Modifying query, which Spring Data does not wrap in its own transaction.
-    @Transactional
+    // Not @Transactional: publishNodeLogsUpdated sends at once, so each write must commit before
+    // it, or a page refetching on the event can miss the line until the next one arrives.
     public void writeExecutionLog(UUID runId, UUID nodeExecId, InternalWriteLogRequest req) {
+        LogLevel level = LogLevel.valueOf(req.level().toLowerCase());
         if (req.id() != null) {
-            // A Temporal retry of this step fixes the same id, so the repeat's insert is dropped
-            // and nothing is published a second time for it.
-            int inserted =
-                    logRepo.insertIfAbsent(req.id(), nodeExecId, req.level().toLowerCase(), req.message());
-            if (inserted > 0) {
+            // A retry of the orchestrator's log step fixes the same id: its insert is dropped and
+            // nothing is announced a second time.
+            if (logRepo.insertIfAbsent(req.id(), nodeExecId, level.name(), req.message()) > 0) {
                 eventPublisher.publishNodeLogsUpdated(runId, nodeExecId);
             }
             return;
         }
         ExecutionLog log = new ExecutionLog();
         log.setNodeExecutionId(nodeExecId);
-        log.setLevel(LogLevel.valueOf(req.level().toLowerCase()));
+        log.setLevel(level);
         log.setMessage(req.message());
         logRepo.save(log);
         eventPublisher.publishNodeLogsUpdated(runId, nodeExecId);

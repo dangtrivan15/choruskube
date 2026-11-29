@@ -1629,9 +1629,9 @@ func waitForHumanDecision(
 			// already-cancelled context.
 			return
 		}
-		// Oldest supported version is DefaultVersion, which keeps today's wait: the claim may
-		// still have committed, leaving the gate finalizing past a reviewer's reach until its
-		// timeout fails the node or the run ends; either voids the approval.
+		// DefaultVersion is a history recorded before this marker, which waited here, so it must
+		// keep waiting to replay. Its claim may still have committed, leaving the gate finalizing
+		// until its timeout fails the node or the run ends; either voids the approval.
 		if workflow.GetVersion(ctx, heldClaimFailsNodeChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
 			workflow.GetLogger(ctx).Warn("Could not claim a held approval; waiting for a decision",
 				"execID", execID, "err", claimErr)
