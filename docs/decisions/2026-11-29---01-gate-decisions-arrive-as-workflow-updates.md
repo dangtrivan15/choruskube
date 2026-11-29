@@ -26,7 +26,7 @@ the decision.
 **One update name, `gate-decision`, carries every gate's decision, with the gate named in its
 input.** Temporal rejects an update sent before any handler of its name is registered, but buffers
 a signal sent before anyone reads it — so, unlike the per-execution signal channel, the handler is
-registered once, before the main loop, so a gate's own open can never race its handler's
+registered once, before the main loop, and a gate's own open can never race its handler's
 registration. The handler's validator looks the gate up in an in-memory registry built as gates
 open.
 
@@ -37,7 +37,11 @@ one decision. The update also carries an accept-by time, enforced by the workflo
 inside the validator — once past it, the update is refused rather than queued, so an error reply
 to the reviewer is always final. The validator is read-only (a command inside it would wedge the
 run): it admits an update only for a gate that is open for updates, waiting, undecided, and
-within its accept-by time.
+within its accept-by time. A gate the API already shows awaiting a decision is not yet waiting
+for the fraction of a second its workflow spends on the held-approval check, so the API resends
+a not-waiting refusal under the same update id while the gate still awaits a decision and the
+accept-by time allows; a rejection is not recorded, so the resend is a fresh attempt, and a 409
+then only ever means the gate was already decided.
 
 **The handler's claim step is the only database write.** It marks the gate decided before its
 first await, fixes a decision id deterministically from the update id (a pure function, so it
@@ -65,9 +69,11 @@ for the accept-by window plus a workflow-task timeout and a small clock margin, 
 update's own result for a further bounded budget; accepted but not yet complete within that
 budget still answers 200, since the gate's real status follows over the existing WebSocket
 channel. Every reply a reviewer already knew — the 200s, the 409 text for a gate not awaiting a
-decision, the finalize protocol — stays exactly as it read on the signal path; the one new reply
-is a 503 meaning nothing was recorded and to decide again, used whenever the update's own clock,
-not a sweep or a retry, is what makes an error final.
+decision, the finalize protocol — stays exactly as it read on the signal path. The new replies
+are a 503 meaning nothing was recorded and to decide again, used whenever the update's own clock,
+not a sweep or a retry, is what makes an error final; a 409 saying the run's workflow has already
+ended; a 500 naming a claim step that could not finish; and a 400 for a decision too large to
+deliver as an update.
 
 ## Supersedes
 
@@ -99,5 +105,5 @@ not a sweep or a retry, is what makes an error final.
   rejected updates do not count), which no template comes close to needing.
 - **A deployment running an older Temporal server reports a run that ends mid-update
   differently from a newer one** — one answers "not found", the other names the run's ending in
-  the update's own failure. The API maps both to the same reply; only unit tests exercise the
-  older answer against this repo's own reference stack.
+  the update's own failure. The API maps both to the same reply. This repo's own stack runs the
+  older server, so only unit tests exercise the newer answer.

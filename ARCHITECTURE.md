@@ -65,8 +65,8 @@ label on an interval and reclaims a workload once its state and bounds call for 
 see [docs/decisions/2026-11-09---02-launching-executor-bounds-workload-lifetime.md](docs/decisions/2026-11-09---02-launching-executor-bounds-workload-lifetime.md).
 
 ```
-   ┌──────────┐  REST / WS   ┌──────────────┐ signals & updates  ┌──────────────────┐
-   │  web-ui  │ <──────────> │  api-server  │<──────update──────>│   orchestrator   │
+   ┌──────────┐  REST / WS   ┌──────────────┐  Temporal signals  ┌──────────────────┐
+   │  web-ui  │ <──────────> │  api-server  │ <──and updates───> │   orchestrator   │
    └──────────┘              │    state     │                    │ (Temporal driver)│
                              └──────┬───────┘                    └────────┬─────────┘
                                     │                                     │ dispatches each
@@ -183,12 +183,11 @@ a node with no such decision, and an unknown method.
 
 On `approved`, the API validates the decision and any roadmap edit, then hands the
 decision to the run's workflow — no code-host call is made inside that request. How
-it hands it over depends on which way the gate takes its decision: a gate opened
-under decision-intake confirmation sends it as a Temporal Workflow Update and claims
-it (moves it from `awaiting_human` to `finalizing`, records the approval) only from
-the workflow's own claim step, once Temporal has durably accepted the update; every
-other gate still claims it synchronously, in the same request, before signalling the
-workflow as before. See
+it hands it over depends on which way the gate takes its decision. For a gate opened
+with update intake, the API sends it as a Temporal Workflow Update, and the workflow's
+claim step claims it (moves it from `awaiting_human` to `finalizing`, records the
+approval) once Temporal has durably accepted the update. For every other gate, the API
+claims it in the request, then signals the workflow. See
 [2026-11-29---01](docs/decisions/2026-11-29---01-gate-decisions-arrive-as-workflow-updates.md)
 for the update path and which gates take it.
 
