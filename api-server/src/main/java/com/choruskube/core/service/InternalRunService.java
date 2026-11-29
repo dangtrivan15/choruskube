@@ -185,6 +185,11 @@ public class InternalRunService {
         if (req.jobSecretHash() != null) exec.setJobSecretHash(req.jobSecretHash());
         if (req.errorMessage() != null) exec.setErrorMessage(req.errorMessage());
         if (req.finalizeMode() != null) exec.setFinalizeMode(req.finalizeMode());
+        // Written once, ever, at the gate's first open; an older orchestrator sends no field, and
+        // any value besides this exact pair leaves the column untouched rather than nulling it out.
+        if ("update".equals(req.decisionIntake()) && "awaiting_human".equals(req.status())) {
+            exec.setDecisionIntake("update");
+        }
 
         String status = req.status();
         Instant now = Instant.now();
@@ -1237,7 +1242,8 @@ public class InternalRunService {
                 edgeList,
                 null,
                 null,
-                null);
+                null,
+                e.getDecisionIntake());
     }
 
     public void setTraversedEdges(UUID runId, UUID nodeExecId, InternalSetTraversedEdgesRequest req) {

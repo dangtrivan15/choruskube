@@ -39,6 +39,16 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return new ResponseEntity<>(ex.getMessage(), HttpStatus.TOO_MANY_REQUESTS);
     }
 
+    @ExceptionHandler(GateDecisionNotRecordedException.class)
+    public ResponseEntity<String> handleGateDecisionNotRecorded(GateDecisionNotRecordedException ex) {
+        return new ResponseEntity<>(ex.getMessage(), HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    @ExceptionHandler(GateDecisionFailedException.class)
+    public ResponseEntity<String> handleGateDecisionFailed(GateDecisionFailedException ex) {
+        return new ResponseEntity<>(ex.getMessage(), HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+
     @ExceptionHandler(ValidationException.class)
     public ResponseEntity<ValidationResponse> handleValidation(ValidationException ex) {
         return ResponseEntity.badRequest().body(new ValidationResponse(false, ex.getErrors()));

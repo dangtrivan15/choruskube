@@ -73,6 +73,9 @@ public class NodeExecution {
     @Column(name = "finalize_mode")
     private String finalizeMode;
 
+    @Column(name = "decision_intake")
+    private String decisionIntake;
+
     @Column(name = "loop_group")
     private String loopGroup;
 
@@ -231,5 +234,13 @@ public class NodeExecution {
 
     public void setFinalizeMode(String finalizeMode) {
         this.finalizeMode = finalizeMode;
+    }
+
+    public String getDecisionIntake() {
+        return decisionIntake;
+    }
+
+    public void setDecisionIntake(String decisionIntake) {
+        this.decisionIntake = decisionIntake;
     }
 }

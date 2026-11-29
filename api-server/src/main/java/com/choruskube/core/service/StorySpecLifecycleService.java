@@ -2,8 +2,10 @@ package com.choruskube.core.service;
 
 import com.choruskube.core.config.StoryDesignGraph;
 import com.choruskube.core.config.TaskDeliveryGraph;
+import com.choruskube.core.dto.GateDecisionDtos.StorySpecMove;
 import com.choruskube.core.dto.SignalRequest;
 import com.choruskube.core.exception.ConflictException;
+import com.choruskube.core.exception.GateDecisionNotRecordedException;
 import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.exception.QuotaExceededException;
 import com.choruskube.core.model.NodeExecution;
@@ -318,23 +320,33 @@ public class StorySpecLifecycleService {
         }
         StorySpecVersion current = specService.current(conflict.getStoryId()).orElseThrow();
         UUID runId = conflict.getTaskRunId();
-        UUID gateId = gate.get().getId();
+        NodeExecution gateExec = gate.get();
+        UUID gateId = gateExec.getId();
         int from = conflict.getRaisedAgainstVersion();
         int to = current.getVersion();
+        String note = "Resumed automatically: the Story spec moved from v" + from + " to v" + to + ".";
+        boolean updateIntake = "update".equals(gateExec.getDecisionIntake());
         runScopeBinder.runInScopeOf(runId, () -> {
+            if (updateIntake) {
+                // The claim step uploads the spec and guidance and records the version once Temporal
+                // has durably accepted the update, not here: a crash here must not leave it half done.
+                runService.decideGateAsSystem(
+                        runId,
+                        gateId,
+                        new SignalRequest(TaskDeliveryGraph.RESUME, note, null, null, "resume-" + conflict.getId()),
+                        new StorySpecMove(from, to, guidance(from, to)));
+                return;
+            }
             uploadService.overwriteRunInput(runId, SPEC_FILE, current.getContent());
             runRepo.setStorySpecVersion(runId, to);
             String guidanceRefs = uploadService.uploadGateText(
                     storagePrefixResolver.storagePrefixForRun(runId), runId, gateId, GUIDANCE_FILE, guidance(from, to));
             runService.decideGateAsSystem(
-                    runId,
-                    gateId,
-                    new SignalRequest(
-                            TaskDeliveryGraph.RESUME,
-                            "Resumed automatically: the Story spec moved from v" + from + " to v" + to + ".",
-                            guidanceRefs,
-                            null));
+                    runId, gateId, new SignalRequest(TaskDeliveryGraph.RESUME, note, guidanceRefs, null));
         });
+        // A 503-class outcome (nothing recorded, decide/retry again) throws out of the lambda above
+        // and propagates past this line; the caller's catch leaves the conflict unreleased for a
+        // later pass to retry, rather than marking it released here.
         conflictRepo.markReleased(conflict.getId(), Instant.now());
         log.info(
                 "Released conflict {} of Story {}: resumed Task run {} on spec v{}",
@@ -398,7 +410,9 @@ public class StorySpecLifecycleService {
      */
     private static void warn(String message, Object... args) {
         Throwable failure = (Throwable) args[args.length - 1];
-        boolean expected = failure instanceof ConflictException || failure instanceof QuotaExceededException;
+        boolean expected = failure instanceof ConflictException
+                || failure instanceof QuotaExceededException
+                || failure instanceof GateDecisionNotRecordedException;
         Object[] withReason = Arrays.copyOf(args, expected ? args.length : args.length + 1);
         withReason[args.length - 1] = failure.getMessage();
         if (!expected) {

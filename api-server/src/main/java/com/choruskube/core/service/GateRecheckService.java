@@ -64,18 +64,52 @@ public class GateRecheckService {
             String feedback,
             String attachmentRefs,
             RoadmapCandidatesDocument approvedCandidates) {
-        GateStamp stamp = new GateStamp();
-        stamp.setWorkflowRunId(runId);
-        stamp.setGateTemplateNodeId(gate.getTemplateNodeId());
-        stamp.setGateLabel(gateLabel);
-        stamp.setStampedNodeExecutionId(gate.getId());
-        stamp.setStampMode(mode);
-        stamp.setFeedback(feedback);
-        stamp.setAttachmentRefs(attachmentRefs);
-        stamp.setApprovedCandidates(approvedCandidates == null ? null : write(approvedCandidates));
-        stamp.setRecheckRounds(0);
-        stamp.setStatus(GateStampStatus.finalizing);
-        return stampRepo.save(stamp);
+        return begin(runId, gate, gateLabel, mode, feedback, attachmentRefs, approvedCandidates, null);
+    }
+
+    /**
+     * Like the form above, but for the Workflow-Update claim path: {@code assignedIdOrNull}, when
+     * given, becomes the stamp's id so it matches the orchestrator's deterministic decision id. A
+     * plain {@code save}/{@code persist} would silently discard a pre-set id under {@link
+     * GateStamp}'s {@code GenerationType.UUID} strategy, so this path writes the row with a native
+     * insert instead.
+     */
+    @Transactional
+    public GateStamp begin(
+            UUID runId,
+            NodeExecution gate,
+            String gateLabel,
+            StampMode mode,
+            String feedback,
+            String attachmentRefs,
+            RoadmapCandidatesDocument approvedCandidates,
+            UUID assignedIdOrNull) {
+        String candidatesJson = approvedCandidates == null ? null : write(approvedCandidates);
+        if (assignedIdOrNull == null) {
+            GateStamp stamp = new GateStamp();
+            stamp.setWorkflowRunId(runId);
+            stamp.setGateTemplateNodeId(gate.getTemplateNodeId());
+            stamp.setGateLabel(gateLabel);
+            stamp.setStampedNodeExecutionId(gate.getId());
+            stamp.setStampMode(mode);
+            stamp.setFeedback(feedback);
+            stamp.setAttachmentRefs(attachmentRefs);
+            stamp.setApprovedCandidates(candidatesJson);
+            stamp.setRecheckRounds(0);
+            stamp.setStatus(GateStampStatus.finalizing);
+            return stampRepo.save(stamp);
+        }
+        stampRepo.insertFinalizingWithId(
+                assignedIdOrNull,
+                runId,
+                gate.getTemplateNodeId(),
+                gateLabel,
+                gate.getId(),
+                feedback,
+                attachmentRefs,
+                candidatesJson,
+                mode.name());
+        return stampRepo.findById(assignedIdOrNull).orElseThrow();
     }
 
     @Transactional

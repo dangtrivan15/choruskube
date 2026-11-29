@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -305,6 +306,68 @@ class AsyncGateFinalizeIntegrationTest extends SharedContextTest {
         assertThat(taskGithubIssueRepo.findAll())
                 .filteredOn(i -> i.getTaskId().toString().equals(taskId))
                 .hasSize(1);
+    }
+
+    /**
+     * Same shape as {@link #approve_thenPlanMaterializeComplete_linksIssues_withNoGitHubClient}, but
+     * the click reaches the workflow as a Workflow Update (via {@link
+     * com.choruskube.core.GateDecisionUpdateStandIn}) instead of a signal: the claim step is the
+     * orchestrator's, not this service's, yet plan/materialize/complete behave identically from
+     * here — including the assigned stamp id it inserted with.
+     */
+    @Test
+    void approve_viaUpdateIntake_thenPlanMaterializeComplete_linksIssues() throws Exception {
+        gateExec.setDecisionIntake("update");
+        gateExec = execRepo.save(gateExec);
+        UUID decisionId = UUID.randomUUID();
+        com.choruskube.core.GateDecisionUpdateStandIn standIn = new com.choruskube.core.GateDecisionUpdateStandIn(
+                mockMvc, new com.fasterxml.jackson.databind.ObjectMapper());
+        standIn.acceptAndClaim(stub, runId, gateExec.getId(), decisionId);
+        RunPullRequest pr = pullRequest(31, "https://github.com/" + ownerRepo + "/pull/31");
+
+        mockMvc.perform(post("/api/v1/runs/{id}/nodes/{exec}/signal", runId, gateExec.getId())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"approved\",\"feedback\":\"ship it\","
+                                + "\"editedCandidates\":{\"epics\":[{\"title\":\"Update-intake follow-up\",\"stories\":[{\"title\":\"First slice\","
+                                + "\"tasks\":[{\"title\":\"Do the thing\"}]}]}]}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.outcome").value("finalizing"));
+
+        UUID approvalId = decisionId;
+        assertThat(stampRepo.findById(approvalId).orElseThrow().getStatus()).isEqualTo(GateStampStatus.finalizing);
+        verify(stub, never()).signal(anyString(), any());
+
+        mockMvc.perform(post(STEPS + "/{approval}/plan", runId, gateExec.getId(), approvalId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.outcome").value("proceed"))
+                .andExpect(jsonPath("$.writesRoadmap").value(true));
+
+        String merged = "{\"merges\":[{\"rowId\":\"" + pr.getId()
+                + "\",\"kind\":\"MERGED\",\"mergedAt\":\"2026-10-11T10:00:00Z\",\"mergeSha\":\"m1\"}]}";
+        String materializeBody = mockMvc.perform(
+                        post(STEPS + "/{approval}/materialize", runId, gateExec.getId(), approvalId)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(merged))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        List<Map<String, Object>> issues = JsonPath.read(materializeBody, "$.issues");
+        assertThat(issues).hasSize(1);
+        String taskId = (String) issues.get(0).get("taskId");
+
+        String completeBody = "{\"merges\":[{\"rowId\":\"" + pr.getId()
+                + "\",\"kind\":\"MERGED\",\"mergedAt\":\"2026-10-11T10:00:00Z\",\"mergeSha\":\"m1\"}],"
+                + "\"issues\":[{\"taskId\":\"" + taskId + "\",\"number\":1,\"url\":\"https://github.com/" + ownerRepo
+                + "/issues/1\"}]}";
+        mockMvc.perform(post(STEPS + "/{approval}/complete", runId, gateExec.getId(), approvalId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(completeBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.outcome").value("completed"));
+
+        assertThat(execRepo.findById(gateExec.getId()).orElseThrow().getDecision())
+                .isEqualTo("approved");
     }
 
     @Test

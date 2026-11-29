@@ -177,9 +177,38 @@ public class GateFinalizeService {
             DriftRecheckConfig recheckOrNull,
             RoadmapCandidatesDocument approvedCandidates) {
         UUID runId = run.getId();
-        String label = RunService.nodeLabel(snapshot, gate.getTemplateNodeId());
+        GateStamp stamp = claimApproval(
+                run, gate, request.feedback(), request.attachmentRefs(), approvedCandidates, recheckOrNull, null);
+        try {
+            runService.signalGate(
+                    run, gate.getId(), "approved", request.feedback(), request.attachmentRefs(), stamp.getId());
+        } catch (RuntimeException e) {
+            log.error("Could not signal the approval of gate {} of run {}: {}", gate.getId(), runId, e.getMessage(), e);
+            release(runId, gate.getId(), stamp.getId(), START_FAILED);
+            throw e;
+        }
+        publish(runId, gate.getId(), NodeExecutionStatus.finalizing);
+        return SignalResponse.finalizing();
+    }
+
+    /**
+     * The approval click's claim, shared by the signal path's {@link #requestApproval} ({@code
+     * assignedIdOrNull} null) and the Workflow-Update claim path (the orchestrator's deterministic
+     * decision id). Same CAS, same void-pending/void-left-behind, same flush, so a repeat of either
+     * caller behaves identically.
+     */
+    GateStamp claimApproval(
+            WorkflowRun run,
+            NodeExecution gate,
+            String feedback,
+            String attachmentRefs,
+            RoadmapCandidatesDocument approvedCandidates,
+            DriftRecheckConfig recheckOrNull,
+            UUID assignedIdOrNull) {
+        UUID runId = run.getId();
+        String label = RunService.nodeLabel(runService.readSnapshot(run), gate.getTemplateNodeId());
         StampMode mode = recheckOrNull == null ? StampMode.always : recheckOrNull.stamp();
-        GateStamp stamp = tx.execute(status -> {
+        return tx.execute(status -> {
             if (claims.compareAndSetStatus(
                             gate.getId(), NodeExecutionStatus.awaiting_human, NodeExecutionStatus.finalizing)
                     == 0) {
@@ -191,18 +220,8 @@ public class GateFinalizeService {
             // Hibernate flushes inserts before updates, and only one live approval per gate may exist.
             stampRepo.flush();
             return gateRecheck.begin(
-                    runId, gate, label, mode, request.feedback(), request.attachmentRefs(), approvedCandidates);
+                    runId, gate, label, mode, feedback, attachmentRefs, approvedCandidates, assignedIdOrNull);
         });
-        try {
-            runService.signalGate(
-                    run, gate.getId(), "approved", request.feedback(), request.attachmentRefs(), stamp.getId());
-        } catch (RuntimeException e) {
-            log.error("Could not signal the approval of gate {} of run {}: {}", gate.getId(), runId, e.getMessage(), e);
-            release(runId, gate.getId(), stamp.getId(), START_FAILED);
-            throw e;
-        }
-        publish(runId, gate.getId(), NodeExecutionStatus.finalizing);
-        return SignalResponse.finalizing();
     }
 
     /**
