@@ -65,8 +65,8 @@ label on an interval and reclaims a workload once its state and bounds call for 
 see [docs/decisions/2026-11-09---02-launching-executor-bounds-workload-lifetime.md](docs/decisions/2026-11-09---02-launching-executor-bounds-workload-lifetime.md).
 
 ```
-   ┌──────────┐  REST / WS   ┌──────────────┐  Temporal signals  ┌──────────────────┐
-   │  web-ui  │ <──────────> │  api-server  │ <────────────────> │   orchestrator   │
+   ┌──────────┐  REST / WS   ┌──────────────┐ signals & updates  ┌──────────────────┐
+   │  web-ui  │ <──────────> │  api-server  │<──────update──────>│   orchestrator   │
    └──────────┘              │    state     │                    │ (Temporal driver)│
                              └──────┬───────┘                    └────────┬─────────┘
                                     │                                     │ dispatches each
@@ -181,14 +181,22 @@ the Final Approval of Feature Development and of Task Delivery declares `squash`
 method only takes effect on the `approved` decision; graph validation rejects the key on
 a node with no such decision, and an unknown method.
 
-On `approved`, the API validates the decision and any roadmap edit, moves the gate
-from `awaiting_human` to `finalizing`, records the approval and signals the
-workflow — no code-host call is made inside that request. The workflow then drives
-the rest of the approval one event at a time: it asks the API for a plan, and the
-Worker inspects and merges the run's registered pull requests — inspect first, refuse
-the whole approval on a draft or a conflicting pull request, merge in registration
-order pinned to the head commit seen during inspection, and skip a pull request
-already closed or already merged. See
+On `approved`, the API validates the decision and any roadmap edit, then hands the
+decision to the run's workflow — no code-host call is made inside that request. How
+it hands it over depends on which way the gate takes its decision: a gate opened
+under decision-intake confirmation sends it as a Temporal Workflow Update and claims
+it (moves it from `awaiting_human` to `finalizing`, records the approval) only from
+the workflow's own claim step, once Temporal has durably accepted the update; every
+other gate still claims it synchronously, in the same request, before signalling the
+workflow as before. See
+[2026-11-29---01](docs/decisions/2026-11-29---01-gate-decisions-arrive-as-workflow-updates.md)
+for the update path and which gates take it.
+
+The workflow then drives the rest of the approval one event at a time, the same way
+on either path: it asks the API for a plan, and the Worker inspects and merges the
+run's registered pull requests — inspect first, refuse the whole approval on a draft
+or a conflicting pull request, merge in registration order pinned to the head commit
+seen during inspection, and skip a pull request already closed or already merged. See
 [2026-10-11---02](docs/decisions/2026-10-11---02-async-gate-finalize-on-the-worker.md)
 and [2026-10-31---04](docs/decisions/2026-10-31---04-gate-approvals-finalize-only-asynchronously.md).
 
