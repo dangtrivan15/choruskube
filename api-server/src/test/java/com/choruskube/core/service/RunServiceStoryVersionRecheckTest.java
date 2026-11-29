@@ -22,12 +22,17 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowStub;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -562,6 +567,65 @@ class RunServiceStoryVersionRecheckTest {
 
         assertThat(signalled().path("decision").asText()).isEqualTo("approved");
         verifyNoInteractions(storySpecService);
+    }
+
+    /** The shared table's {@code notPlain} entries, read the same way {@code PlainFileNameTableTest} does. */
+    static List<String> nonPlainSample() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        List<String> names = new ArrayList<>();
+        try (InputStream in = RunServiceStoryVersionRecheckTest.class.getResourceAsStream("/plain-file-names.json")) {
+            mapper.readTree(in).get("notPlain").forEach(node -> names.add(node.asText()));
+        }
+        return names;
+    }
+
+    private String refsFor(String name) throws Exception {
+        return objectMapper.writeValueAsString(Map.of(name, "k"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("nonPlainSample")
+    void plainGate_nonPlainAttachmentName_refusedBeforeTheClaim(String name) throws Exception {
+        NodeExecution exec = stubExec();
+        stubRun(PLAIN_GATE, taskId, 1);
+
+        assertThatThrownBy(() -> service.signalHumanDecision(
+                        runId, nodeExecId, new SignalRequest("approved", "x", refsFor(name), null)))
+                .isInstanceOfSatisfying(ValidationException.class, e -> {
+                    assertThat(e.getErrors())
+                            .containsExactly("attachmentRefs must name each file by a plain file name");
+                    if (!name.isEmpty()) {
+                        assertThat(e.getErrors().get(0)).doesNotContain(name);
+                    }
+                });
+
+        verify(nodeExecutionClaimService, never()).compareAndSetStatus(any(), any(), any());
+        verifyNoInteractions(workflowStub);
+        assertThat(exec.getStatus()).isEqualTo(NodeExecutionStatus.awaiting_human);
+    }
+
+    @ParameterizedTest
+    @MethodSource("nonPlainSample")
+    void rerouteApproval_nonPlainAttachmentName_refusedBeforeAnythingIsWritten(String name) throws Exception {
+        stubExec();
+        stubRun(STORY_RECHECK_GATE, taskId, 1);
+        currentVersion(2);
+
+        assertThatThrownBy(() -> service.signalHumanDecision(
+                        runId, nodeExecId, new SignalRequest("approved", "x", refsFor(name), null)))
+                .isInstanceOfSatisfying(ValidationException.class, e -> {
+                    assertThat(e.getErrors())
+                            .containsExactly("attachmentRefs must name each file by a plain file name");
+                    if (!name.isEmpty()) {
+                        assertThat(e.getErrors().get(0)).doesNotContain(name);
+                    }
+                });
+
+        verify(uploadService, never()).overwriteRunInput(any(), any(), any());
+        verifyNoGuidanceUploaded();
+        verify(nodeExecutionClaimService, never()).compareAndSetStatus(any(), any(), any());
+        verify(runRepo, never()).setStorySpecVersion(any(), anyInt());
+        verifyNoInteractions(workflowStub);
     }
 
     @Test

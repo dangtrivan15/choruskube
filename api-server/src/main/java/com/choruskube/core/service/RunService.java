@@ -61,6 +61,7 @@ public class RunService {
             "attachmentRefs must be a JSON object of file names to object keys";
     private static final String ATTACHMENT_REFS_NOT_CONTAINED =
             "attachmentRefs must name objects inside this run's storage";
+    private static final String ATTACHMENT_REFS_NOT_PLAIN = "attachmentRefs must name each file by a plain file name";
 
     private final WorkflowRunRepository runRepo;
     private final NodeExecutionRepository execRepo;
@@ -701,8 +702,13 @@ public class RunService {
         }
         // Checked before the story-version re-check, the claim, requestApproval or the signal, so
         // a forged attachment never reaches either gate record write.
-        for (JsonNode value : object) {
-            if (!runStorageScope.contains(runId, value.asText())) {
+        Iterator<Map.Entry<String, JsonNode>> fields = object.fields();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> entry = fields.next();
+            if (!UploadService.isPlainFileName(entry.getKey())) {
+                throw new ValidationException(List.of(ATTACHMENT_REFS_NOT_PLAIN));
+            }
+            if (!runStorageScope.contains(runId, entry.getValue().asText())) {
                 throw new ValidationException(List.of(ATTACHMENT_REFS_NOT_CONTAINED));
             }
         }

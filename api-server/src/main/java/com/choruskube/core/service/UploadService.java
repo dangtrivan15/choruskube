@@ -230,6 +230,10 @@ public class UploadService {
      * Whether {@code name} is a plain file name: non-null, non-empty, not a dot segment, and exactly
      * what {@link #sanitiseFilename} would have produced from it. A client composing refs by hand is
      * therefore held to the upload sanitiser's own alphabet.
+     *
+     * <p>The one definition of "plain", shared by the run-start intake ({@link #admitStagingRefs})
+     * and the gate-decision intake ({@code RunService#parseAttachmentRefs}); the agent entrypoint
+     * restates this same predicate in shell, pinned to it by a shared example-name table.
      */
     static boolean isPlainFileName(String name) {
         if (name == null || name.isEmpty() || ".".equals(name) || "..".equals(name)) {

@@ -10,6 +10,7 @@ import com.choruskube.core.repository.WorkflowRunRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -579,6 +580,49 @@ class UploadServiceTest {
     @ValueSource(strings = {".", "..", "..."})
     void sanitise_dotsOnly_yieldsTheFilePlaceholder(String dotsOnly) {
         assertThat(UploadService.sanitiseFilename(dotsOnly)).isEqualTo("file");
+    }
+
+    // ----------------------------
+    // Round trip: every name the server writes itself is plain
+    // ----------------------------
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                StorySpecLifecycleService.SPEC_FILE,
+                StorySpecLifecycleService.REVIEW_FILE,
+                StorySpecLifecycleService.GUIDANCE_FILE,
+                GateFinalizeService.GUIDANCE_FILE,
+                StoryConflictRecorder.REPORT_FILE,
+                StoryDesignService.SPEC_INPUT
+            })
+    void serverWrittenConstant_isPlain(String name) {
+        assertThat(UploadService.isPlainFileName(name)).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "../../etc/passwd",
+                "C:\\x\\y.txt",
+                "my file (1).txt",
+                "résumé.pdf",
+                "spec..v2...md",
+                "a/b.txt",
+                ""
+            })
+    void uploadGateFiles_returnedRefsKey_isPlain(String hostileOriginal) throws Exception {
+        UUID runId = UUID.randomUUID();
+        UUID nodeExecId = UUID.randomUUID();
+        MockMultipartFile file = new MockMultipartFile("files", hostileOriginal, "text/plain", "x".getBytes());
+
+        String refs = uploadService.uploadGateFiles("acme", runId, nodeExecId, List.of(file));
+
+        Iterator<String> names = objectMapper.readTree(refs).fieldNames();
+        assertThat(names.hasNext()).isTrue();
+        while (names.hasNext()) {
+            assertThat(UploadService.isPlainFileName(names.next())).isTrue();
+        }
     }
 
     // ----------------------------

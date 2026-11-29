@@ -113,10 +113,16 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     // drift_recheck: a stale approval is held, re-checked and re-applied — drift-recheck-at-approval.spec.ts.
     private static final String GRAPH_ID_DRIFT_RECHECK = "e2e-drift-recheck";
 
+    // gate_attachment_input: draft -> review_gate -(approved)-> consume, the same shape as
+    // e2e-human-gate, so gate-attachment-names.spec.ts can decide the gate with a non-plain
+    // attachment name (refused) and then with the honest upload refs, proving consume finds the
+    // attachment at review_gate/<file> below its inputs folder.
+    private static final String GRAPH_ID_GATE_ATTACHMENT_INPUT = "e2e-gate-attachment-input";
+
     // run() early-returns when a template at the current VERSION already exists, so an edit
     // without a bump is a no-op against any environment whose database survived the
     // previous boot.
-    static final int VERSION = 11;
+    static final int VERSION = 12;
 
     private static final String E2E_REPO_URL = "https://github.com/e2e-test/mock-repo";
     private static final String E2E_SECONDARY_REPO_URL = "https://github.com/e2e-test/mock-frontend";
@@ -219,6 +225,8 @@ public class E2eTestDataSeeder implements ApplicationRunner {
 
         seedManyArtifacts(mockSuccess);
 
+        seedGateAttachmentInput(mockSuccess, mockGate);
+
         seedSupervisorTemplate(mockSuccess, mockGate);
 
         seedCheckPrsGateTemplate(mockSuccess, mockGate);
@@ -228,7 +236,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         seedStoryDesignCopy();
         seedTaskDeliveryCopy();
 
-        log.info("E2eTestDataSeeder: seeded 3 git repos, 1 repo group, 23 node definitions, and 21 E2E templates");
+        log.info("E2eTestDataSeeder: seeded 3 git repos, 1 repo group, 23 node definitions, and 22 E2E templates");
     }
 
     private void seedDemoRepoGroup() {
@@ -440,6 +448,34 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         createEdge(t, draft, gate, null);
         createEdge(t, gate, publish, "approved");
         createEdge(t, gate, revise, "rejected");
+    }
+
+    // --- Gate Attachment Input: draft -> review_gate --(approved)--> consume ---
+
+    private void seedGateAttachmentInput(NodeDefinition mockSuccess, NodeDefinition mockGate) {
+        GraphTemplate t = createTemplate(
+                GRAPH_ID_GATE_ATTACHMENT_INPUT,
+                "e2e-gate-attachment-input",
+                "E2E test: a gate decision's attachment names are held to the plain-file-name rule, "
+                        + "and an honest attachment reaches the next node under the gate's label");
+
+        TemplateNode draft = createNode(t, mockSuccess, "draft", true, cmd("success --artifact draft-output"));
+        TemplateNode gate = createNode(
+                t,
+                mockGate,
+                "review_gate",
+                false,
+                "{}",
+                "[{\"template_node_label\":\"draft\",\"artifacts\":[{\"name\":\"draft-output\",\"description\":\"Mock draft artifact\"}]}]");
+        TemplateNode consume = createNode(
+                t,
+                mockSuccess,
+                "consume",
+                false,
+                cmd("success --artifact consumed --expect-input review_gate/reviewer-note.txt"));
+
+        createEdge(t, draft, gate, null);
+        createEdge(t, gate, consume, "approved");
     }
 
     // --- Conditional Routing: analyze -> router --(passed)--> deploy / --(failed)--> fix ---
