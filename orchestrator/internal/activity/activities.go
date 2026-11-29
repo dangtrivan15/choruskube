@@ -385,11 +385,27 @@ type WriteExecutionLogParams struct {
 	Message         string
 }
 
+// executionLogIDNamespace is a fixed, arbitrary UUID used only as uuid.NewSHA1's namespace below.
+// It carries no meaning of its own, but it must never change: every log id derived against it
+// would change too, and a retry in flight across the change would stop matching the id its
+// earlier attempt already wrote under.
+var executionLogIDNamespace = uuid.MustParse("c4e95f03-8e46-4ee7-8214-c49b1a23b9d8")
+
+// executionLogID derives a stable id for one scheduled WriteExecutionLog activity from its
+// workflow id, workflow run id and activity id -- all three stay the same across Temporal's
+// retries of one scheduled activity, so a retry fixes the same id and the API's insert-if-absent
+// drops the repeat instead of writing the log line twice.
+func executionLogID(info temporalactivity.Info) uuid.UUID {
+	identity := info.WorkflowExecution.ID + "/" + info.WorkflowExecution.RunID + "/" + info.ActivityID
+	return uuid.NewSHA1(executionLogIDNamespace, []byte(identity))
+}
+
 func (a *Activities) WriteExecutionLog(ctx context.Context, params WriteExecutionLogParams) error {
 	if err := guardRun(ctx, params.RunID); err != nil {
 		return err
 	}
-	return a.client.WriteExecutionLog(ctx, params.RunID, params.NodeExecutionID, params.Level, params.Message)
+	logID := executionLogID(activityInfo(ctx))
+	return a.client.WriteExecutionLog(ctx, params.RunID, params.NodeExecutionID, logID, params.Level, params.Message)
 }
 
 // --- Activity: UpdateNodeExecutionStatus ---

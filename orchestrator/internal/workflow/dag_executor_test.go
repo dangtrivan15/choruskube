@@ -35,8 +35,12 @@ type DAGExecutorTestSuite struct {
 	// registration-order reason as placementDecision. Every gate asks for one when it opens,
 	// so every human-gate test needs the stub.
 	heldApproval string
-	claimsMu     sync.Mutex
-	claims       []activity.GateRef
+	// heldApprovalErr makes the shared ClaimHeldApproval stub fail instead of answering, the
+	// other way a gate's claim at open can end a run; reset in SetupTest for the same
+	// registration-order reason as placementError.
+	heldApprovalErr error
+	claimsMu        sync.Mutex
+	claims          []activity.GateRef
 	// cleanupPlan and cleanupPlanErr back the shared PlanBranchCleanup stub (default: an empty
 	// plan, no error), for the same registration-order reason as placementDecision. Every
 	// completed run now reaches branch cleanup, so every such test needs the stub.
@@ -64,13 +68,14 @@ func (s *DAGExecutorTestSuite) SetupTest() {
 		}).Maybe()
 
 	s.heldApproval = ""
+	s.heldApprovalErr = nil
 	s.claims = nil
 	s.env.OnActivity("ClaimHeldApproval", mock.Anything, mock.Anything).
 		Return(func(_ context.Context, ref activity.GateRef) (string, error) {
 			s.claimsMu.Lock()
 			defer s.claimsMu.Unlock()
 			s.claims = append(s.claims, ref)
-			return s.heldApproval, nil
+			return s.heldApproval, s.heldApprovalErr
 		}).Maybe()
 
 	s.cleanupPlan = activity.BranchCleanupPlan{}

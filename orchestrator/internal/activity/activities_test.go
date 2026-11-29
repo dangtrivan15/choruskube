@@ -99,9 +99,13 @@ func TestCreateNodeExecution_500_ReturnsRetryableError(t *testing.T) {
 }
 
 func TestWriteExecutionLog(t *testing.T) {
+	var gotID string
 	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodPost, r.Method)
 		assert.Contains(t, r.URL.Path, "/logs")
+		var body map[string]string
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		gotID = body["id"]
 		w.WriteHeader(http.StatusCreated)
 	}))
 	defer apiServer.Close()
@@ -114,6 +118,41 @@ func TestWriteExecutionLog(t *testing.T) {
 		RunID: runID, NodeExecutionID: uuid.New(), Level: "info", Message: "test log",
 	})
 	require.NoError(t, err)
+	assert.NotEmpty(t, gotID)
+}
+
+// TestWriteExecutionLog_RepeatSendsTheSameID proves the id WriteExecutionLog sends is a pure
+// function of the activity's own identity (workflow id, workflow execution run id, activity id):
+// stable across a Temporal retry of one scheduled activity, and distinct from any other activity
+// or run so the API's insert-if-absent never conflates two different log lines.
+func TestWriteExecutionLog_RepeatSendsTheSameID(t *testing.T) {
+	var gotIDs []string
+	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		gotIDs = append(gotIDs, body["id"])
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer apiServer.Close()
+
+	acts := NewActivities(apiclient.NewClient(apiServer.URL), nil, nil)
+	runID := uuid.New()
+	params := WriteExecutionLogParams{RunID: runID, NodeExecutionID: uuid.New(), Level: "info", Message: "retry me"}
+
+	// Same activity info sent twice (a retry of the same scheduled attempt): same id.
+	require.NoError(t, acts.WriteExecutionLog(withActivityIdentity(t, runID, "wf-run-1", "act-1"), params))
+	require.NoError(t, acts.WriteExecutionLog(withActivityIdentity(t, runID, "wf-run-1", "act-1"), params))
+	require.Len(t, gotIDs, 2)
+	assert.Equal(t, gotIDs[0], gotIDs[1])
+
+	// A different activity id (a different scheduled step): a different log id.
+	require.NoError(t, acts.WriteExecutionLog(withActivityIdentity(t, runID, "wf-run-1", "act-2"), params))
+	assert.NotEqual(t, gotIDs[0], gotIDs[2])
+
+	// A different workflow execution run id (a different run of the same workflow id, e.g. a
+	// Continue-As-New): also a different log id.
+	require.NoError(t, acts.WriteExecutionLog(withActivityIdentity(t, runID, "wf-run-2", "act-1"), params))
+	assert.NotEqual(t, gotIDs[0], gotIDs[3])
 }
 
 func TestUpdateNodeExecutionStatus(t *testing.T) {
