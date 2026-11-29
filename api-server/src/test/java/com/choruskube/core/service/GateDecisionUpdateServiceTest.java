@@ -309,6 +309,41 @@ class GateDecisionUpdateServiceTest {
     }
 
     @Test
+    void gateNotWaiting_atCompletion_mapsToConflict409() {
+        // A second decision for the same gate can also be accepted before the handler's own
+        // decided-flag re-check catches it; the loser must fail here exactly as the first one
+        // fails at acceptance, not with a generic 500.
+        stubAccepted();
+        when(handle.getResult(anyLongTimeout(), any(TimeUnit.class)))
+                .thenThrow(ApplicationFailure.newFailure("not waiting", "GateNotWaiting"));
+
+        assertThatThrownBy(() -> service.deliver(run, gate, input(), "k", SignalResponse.SIGNALED, true))
+                .isInstanceOf(GateClaimConflictException.class)
+                .hasMessageContaining("Cannot signal decision");
+    }
+
+    @Test
+    void gateNotWaiting_atCompletion_onAnApprovalPath_refusedWithApprovalText() {
+        stubAccepted();
+        when(handle.getResult(anyLongTimeout(), any(TimeUnit.class)))
+                .thenThrow(ApplicationFailure.newFailure("not waiting", "GateNotWaiting"));
+
+        assertThatThrownBy(() -> service.deliver(run, gate, input(), "k", SignalResponse.FINALIZING, true))
+                .isInstanceOf(GateClaimConflictException.class)
+                .hasMessageContaining("Cannot approve");
+    }
+
+    @Test
+    void gateUnknown_atCompletion_mapsToConflict409() {
+        stubAccepted();
+        when(handle.getResult(anyLongTimeout(), any(TimeUnit.class)))
+                .thenThrow(ApplicationFailure.newFailure("unknown", "GateUnknown"));
+
+        assertThatThrownBy(() -> service.deliver(run, gate, input(), "k", SignalResponse.SIGNALED, true))
+                .isInstanceOf(GateClaimConflictException.class);
+    }
+
+    @Test
     void gateDecisionExpired_atCompletion_isNotRecorded503() {
         stubAccepted();
         when(handle.getResult(anyLongTimeout(), any(TimeUnit.class)))

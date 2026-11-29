@@ -155,7 +155,7 @@ public class GateDecisionUpdateService {
             // the claim step commits, so the caller need not block any longer.
             return new SignalResponse(reply, rerouteReasonOrNull);
         } catch (RuntimeException e) {
-            throw mapCompletionFailure(e);
+            throw mapCompletionFailure(e, reply);
         }
     }
 
@@ -223,10 +223,20 @@ public class GateDecisionUpdateService {
                 "Could not confirm this decision was accepted; nothing was recorded. Decide again.");
     }
 
-    private RuntimeException mapCompletionFailure(RuntimeException e) {
+    /**
+     * A second, concurrent decision for the same gate can also win acceptance before the handler's
+     * own re-check catches it (the registry's {@code decided} flag is only set inside the handler,
+     * one workflow task after validation) — surfacing here as a completion failure, not a delivery
+     * one. Mapped the same way as {@link #mapDeliveryFailure} or the loser gets an opaque 500
+     * instead of today's "already decided" conflict text.
+     */
+    private RuntimeException mapCompletionFailure(RuntimeException e, String reply) {
         String type = applicationFailureType(e);
         if (runEnded(e, type)) {
             return runEndedConflict();
+        }
+        if (GATE_NOT_WAITING.equals(type) || GATE_UNKNOWN.equals(type)) {
+            return conflictFor(reply);
         }
         if (GATE_DECISION_EXPIRED.equals(type)) {
             return new GateDecisionNotRecordedException(
