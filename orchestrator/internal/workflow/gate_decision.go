@@ -103,8 +103,10 @@ func registerGateDecisionHandler(
 	handle := func(ctx workflow.Context, update GateDecisionUpdate) (GateDecisionOutcome, error) {
 		return handleGateDecision(ctx, reg, acts, runID, update)
 	}
+	// Abandon: a run cancelled mid-claim drops the claim as it drops a finalize, and its caller is
+	// answered "run already ended" either way, so the SDK's default warning would only mislead.
 	return workflow.SetUpdateHandlerWithOptions(ctx, UpdateGateDecision, handle,
-		workflow.UpdateHandlerOptions{Validator: validate})
+		workflow.UpdateHandlerOptions{Validator: validate, UnfinishedPolicy: workflow.HandlerUnfinishedPolicyAbandon})
 }
 
 // validateGateDecision must stay side-effect-free: no activity, timer or GetVersion call, since a

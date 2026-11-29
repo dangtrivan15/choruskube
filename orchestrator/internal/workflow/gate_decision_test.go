@@ -410,11 +410,9 @@ func (s *DAGExecutorTestSuite) TestGateDecisionUpdate_CancelDuringClaimAbandons(
 }
 
 // TestGateDecisionUpdate_SecondGateInTheSameRunAlsoTakesTheUpdatePath: a run with two
-// sequential human gates takes the Update path consistently for both. (Temporal's own GetVersion
-// caches the version decision per changeID for the life of a run -- see this file's package
-// comment -- but that caching is bypassed entirely by a mocked GetVersion, which the test
-// environment re-invokes on every call rather than consulting its cache; it cannot be observed
-// through OnGetVersion, so this test only proves per-gate correctness, not the SDK's own caching.)
+// sequential human gates takes the Update path consistently for both. The SDK fixes a change id's
+// version for the life of a run, but a mocked GetVersion is re-invoked on every call, so this proves
+// per-gate correctness only; replay_test.go proves an old run keeps the signal path.
 func (s *DAGExecutorTestSuite) TestGateDecisionUpdate_SecondGateInTheSameRunAlsoTakesTheUpdatePath() {
 	nodeA, nodeB := uuid.New(), uuid.New()
 	execA, execB := uuid.New(), uuid.New()
