@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { api, apiErrorMessage, ApiError } from "@/lib/api";
 import { showMutationToast } from "@/lib/toast-messages";
 import { decisionToastMessage, decisionToastVariant } from "@/lib/gateStamps";
+import { newClickKey } from "@/lib/clickKey";
 import { useActivityFeed } from "./useActivityFeed";
 import type {
   RunResponse,
@@ -188,7 +189,7 @@ export function useSignalNode(runId: string) {
       }
       return api.post<SignalResponse | undefined>(`/runs/${runId}/nodes/${nodeExecId}/signal`, {
         decision, feedback, attachmentRefs,
-        clickKey: crypto.randomUUID(),
+        clickKey: newClickKey(),
         ...(editedCandidates !== undefined ? { editedCandidates } : {}),
       });
     },
