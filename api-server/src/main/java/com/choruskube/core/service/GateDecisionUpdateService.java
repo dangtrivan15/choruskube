@@ -176,6 +176,13 @@ public class GateDecisionUpdateService {
     }
 
     private RuntimeException mapCompletionFailure(RuntimeException e) {
+        // A run can end between acceptance and completion (e.g. cancelled while the claim step is
+        // in flight). The e2e stack's older Temporal server reports that as WorkflowNotFoundException
+        // here, same as an update sent to an already-ended run; a newer server instead names it in
+        // the update's own failure, which applicationFailureType's cause-chain walk also catches.
+        if (containsWorkflowNotFound(e)) {
+            return new GateClaimConflictException("Cannot record this decision: the run's workflow has already ended.");
+        }
         String type = applicationFailureType(e);
         if (GATE_DECISION_EXPIRED.equals(type)) {
             return new GateDecisionNotRecordedException(

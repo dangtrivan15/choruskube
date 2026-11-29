@@ -258,6 +258,19 @@ class GateDecisionUpdateServiceTest {
     }
 
     @Test
+    void workflowNotFound_atCompletion_mapsToConflict409() {
+        // A run can end between acceptance and completion (e.g. cancelled mid-claim); this must
+        // map identically to a decision sent to an already-ended run, not to a generic handler
+        // failure.
+        stubAccepted();
+        when(handle.getResult(anyLongTimeout(), any(TimeUnit.class)))
+                .thenThrow(new WorkflowNotFoundException(execution(), "DAGExecutorWorkflow", null));
+
+        assertThatThrownBy(() -> service.deliver(run, gate, input(), "k", SignalResponse.SIGNALED, true))
+                .isInstanceOf(GateClaimConflictException.class);
+    }
+
+    @Test
     void notAcceptedWithinBoundedWait_isNotRecorded503() {
         when(stub.startUpdate(any(UpdateOptions.class), any())).thenAnswer(inv -> {
             Thread.sleep(2000);
