@@ -342,7 +342,8 @@ class GateDecisionClaimServiceIntegrationTest extends SharedContextTest {
 
         claimService.claim(
                 run.getId(), gate.getId(), new GateClaimRequest("rereview", null, "{}", null, null, UUID.randomUUID()));
-        verify(events).publishNodeStatusChanged(run.getId(), gate.getId(), "running");
+        // The signal path's own event for a final decision, which refreshes the pending-gates feed.
+        verify(events).publishNodeStatusChanged(run.getId(), gate.getId(), "signaled");
 
         NodeExecution alreadyGone = newUpdateIntakeGate(run);
         alreadyGone.setStatus(NodeExecutionStatus.completed);

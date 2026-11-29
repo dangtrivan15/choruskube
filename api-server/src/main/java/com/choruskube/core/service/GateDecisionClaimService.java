@@ -35,6 +35,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class GateDecisionClaimService {
 
     private static final Logger log = LoggerFactory.getLogger(GateDecisionClaimService.class);
+    private static final String SIGNALED_EVENT = "signaled";
 
     private final WorkflowRunRepository runRepo;
     private final NodeExecutionRepository execRepo;
@@ -108,7 +109,9 @@ public class GateDecisionClaimService {
                 ? claimApproval(run, gate, req, snapshot, attachmentRefs)
                 : claimFinalDecision(run, gate, req, attachmentRefs);
 
-        publish(runId, gate.getId(), isApproval ? NodeExecutionStatus.finalizing : NodeExecutionStatus.running);
+        // A final decision sends the signal path's own "signaled" event: RunEventPublisher passes no
+        // "running" to the pending-gates feed, so other reviewers' inboxes would keep the gate.
+        publish(runId, gate.getId(), isApproval ? NodeExecutionStatus.finalizing.name() : SIGNALED_EVENT);
         return response;
     }
 
@@ -192,9 +195,9 @@ public class GateDecisionClaimService {
         return gate;
     }
 
-    private void publish(UUID runId, UUID gateExecId, NodeExecutionStatus status) {
+    private void publish(UUID runId, UUID gateExecId, String status) {
         try {
-            events.publishNodeStatusChanged(runId, gateExecId, status.name());
+            events.publishNodeStatusChanged(runId, gateExecId, status);
         } catch (RuntimeException e) {
             log.warn("Could not publish {} for gate {} of run {}: {}", status, gateExecId, runId, e.getMessage());
         }
