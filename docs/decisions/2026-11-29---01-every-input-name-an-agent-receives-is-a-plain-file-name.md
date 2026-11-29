@@ -38,8 +38,8 @@ becomes a path, independent of locale and of where the name came from.** The Wor
 pairs every input's key with its object key; the entrypoint reads that pairing once, as data, from
 a single static `jq` filter — no character of a key is ever spliced into a `jq` program or a shell
 command. Each key is judged on its JSON-encoded form before any transfer starts: it must be
-exactly `<label>/<file>`, with both segments non-empty, built only from `A-Za-z0-9._-`, and with no
-run of two dots — the same rule the server's sanitiser enforces, checked under a fixed `C` locale
+exactly `<label>/<file>`, with both segments non-empty, built only from `A-Za-z0-9._-`, with no
+run of two dots, and neither a lone dot — the same rule the server's sanitiser enforces, checked under a fixed `C` locale
 so a multi-byte character can never widen the class. Membership in the required-inputs list is an
 exact comparison against that same encoded form, never a raw substring match that a newline could
 split. A key that fails is refused through the existing failed-callback path, before the agent

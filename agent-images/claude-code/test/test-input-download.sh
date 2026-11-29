@@ -30,17 +30,14 @@ STEP1_FRAGMENT=$(awk '/^# --- Step 1: Pull input artifacts/{f=1} /^# --- Step 2:
 CALLBACK_CAPTURE="$TESTDIR/callback.json"
 TRANSFER_LOG="$TESTDIR/transfers.log"
 
-# Whether $1 contains a byte outside printable ASCII (0x20-0x7E): control
-# characters (C0, DEL, C1) and any non-ASCII byte are all outside this range,
-# so one check covers everything a node's error must never carry.
-has_unsafe_byte() {
-  local s="$1"
-  (
-    export LC_ALL=C
-    local lo=$'\x20' hi=$'\x7e'
-    local pattern="*[^$lo-$hi]*"
-    [[ "$s" == $pattern ]]
-  )
+# Whether the captured callback is a name refusal whose error_message holds only
+# printable ASCII (U+0020-U+007E): judged on jq's decoded code points, so a C0,
+# DEL, C1 or non-ASCII character fails it even where a shell would drop a NUL.
+is_safe_refusal_callback() {
+  jq -e '.status == "failed"
+    and (.error_message | startswith("input artifact name refused"))
+    and (.error_message | explode | all(.[]; . >= 32 and . <= 126))' \
+    "$CALLBACK_CAPTURE" >/dev/null 2>&1
 }
 
 # Builds a harness script to stdout: a stubbed `artifact` (logs every object
@@ -203,9 +200,9 @@ EOF
       || fail "$TAG refused shape ($label): fails the node ($STEP1_OUT)"
     [ ! -s "$TRANSFER_LOG" ] && ok "$TAG refused shape ($label): no transfer is attempted" \
       || fail "$TAG refused shape ($label): no transfer is attempted"
-    jq -e '.status == "failed"' "$CALLBACK_CAPTURE" >/dev/null 2>&1 \
-      && ok "$TAG refused shape ($label): callback reports failed" \
-      || fail "$TAG refused shape ($label): callback reports failed"
+    is_safe_refusal_callback \
+      && ok "$TAG refused shape ($label): callback reports the refusal" \
+      || fail "$TAG refused shape ($label): callback reports the refusal ($(cat "$CALLBACK_CAPTURE" 2>/dev/null))"
   done
 
   # --- Refused key among valid ones: no transfer happens at all ---
@@ -244,13 +241,9 @@ EOF
   run_harness "$LOCALE" "$CTRL_CONFIG" "$D/in_ctrl" "" "" "" "" "$D/s_ctrl.sh"
   [ "$STEP1_RC" -ne 0 ] && ok "$TAG callback text: a non-ASCII key is refused" \
     || fail "$TAG callback text: a non-ASCII key is refused"
-  local ERR_MSG
-  ERR_MSG=$(jq -r '.error_message' "$CALLBACK_CAPTURE" 2>/dev/null || true)
-  if has_unsafe_byte "$ERR_MSG"; then
-    fail "$TAG callback text: error_message carries no control or non-ASCII byte"
-  else
-    ok "$TAG callback text: error_message carries no control or non-ASCII byte"
-  fi
+  is_safe_refusal_callback \
+    && ok "$TAG callback text: error_message carries no control or non-ASCII character" \
+    || fail "$TAG callback text: error_message carries no control or non-ASCII character"
 
   # --- Lookup syntax: refused, and the sentinel it targets never leaks ---
   local SENTINEL_VALUE="do-not-leak-$L"
@@ -297,7 +290,7 @@ EOF
     jq -n --argjson n "$name_json" '{input_artifacts: {("run_input/" + $n): "obj/a"}, required_input_artifacts: []}' \
       > "$notplain_cfg_a"
     run_harness "$LOCALE" "$notplain_cfg_a" "$D/in_notplain_a" "" "" "" "" "$D/s_notplain_a.sh"
-    [ "$STEP1_RC" -ne 0 ] && [ ! -s "$TRANSFER_LOG" ] \
+    [ "$STEP1_RC" -ne 0 ] && [ ! -s "$TRANSFER_LOG" ] && is_safe_refusal_callback \
       && ok "$TAG shared table: notPlain[$i] as the file segment is refused" \
       || fail "$TAG shared table: notPlain[$i] as the file segment is refused ($STEP1_OUT)"
 
@@ -305,7 +298,7 @@ EOF
     jq -n --argjson n "$name_json" '{input_artifacts: {($n + "/f.md"): "obj/b"}, required_input_artifacts: []}' \
       > "$notplain_cfg_b"
     run_harness "$LOCALE" "$notplain_cfg_b" "$D/in_notplain_b" "" "" "" "" "$D/s_notplain_b.sh"
-    [ "$STEP1_RC" -ne 0 ] && [ ! -s "$TRANSFER_LOG" ] \
+    [ "$STEP1_RC" -ne 0 ] && [ ! -s "$TRANSFER_LOG" ] && is_safe_refusal_callback \
       && ok "$TAG shared table: notPlain[$i] as the label segment is refused" \
       || fail "$TAG shared table: notPlain[$i] as the label segment is refused ($STEP1_OUT)"
   done < <(jq -c '.notPlain[]' "$FIXTURE")

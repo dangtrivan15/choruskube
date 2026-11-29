@@ -702,9 +702,7 @@ public class RunService {
         }
         // Checked before the story-version re-check, the claim, requestApproval or the signal, so
         // a forged attachment never reaches either gate record write.
-        Iterator<Map.Entry<String, JsonNode>> fields = object.fields();
-        while (fields.hasNext()) {
-            Map.Entry<String, JsonNode> entry = fields.next();
+        for (Map.Entry<String, JsonNode> entry : object.properties()) {
             if (!UploadService.isPlainFileName(entry.getKey())) {
                 throw new ValidationException(List.of(ATTACHMENT_REFS_NOT_PLAIN));
             }

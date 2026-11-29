@@ -29,6 +29,7 @@ test.describe("Gate attachment names", () => {
         attachmentRefs: JSON.stringify({ "a/b.txt": ownKey }),
       });
       expect(forgedRes.status).toBe(400);
+      expect(forgedRes.body).toContain("attachmentRefs must name each file by a plain file name");
       expect(forgedRes.body).not.toContain("a/b.txt");
 
       const reloaded = await api.getRun(run.id);
@@ -53,7 +54,9 @@ test.describe("Gate attachment names", () => {
     const uploaded = await api.uploadStagingAttachments([{ name: "x.txt", content: "x" }]);
     const ownKey = JSON.parse(uploaded.stagingRefs)["x.txt"] as string;
 
-    const runName = uniqueName("gate-attach-start");
+    // A run name past 30 chars is stored truncated, so the absence check below would pass even
+    // if a refused start had saved its run.
+    const runName = uniqueName("e2e-gan-st");
     const startRes = await api.startRunRaw({
       graphTemplateId: template.id,
       name: runName,

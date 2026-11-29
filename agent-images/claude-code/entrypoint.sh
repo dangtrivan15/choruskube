@@ -96,12 +96,6 @@ fi
 # parent dir. Only a missing object (artifact's exit 4) reads as absent — a prior
 # iteration missing on iteration 1, an unattached gate file. Any other failure
 # fails the node instead of running without an input it never confirmed absent.
-# Every key and its object key are read together, as data, from one static jq
-# filter below — no character of either is ever spliced into a jq or shell
-# program, so a key cannot rewrite the lookup (e.g. to read jq's own `env`).
-# Every key is judged, on its JSON-encoded form, before any transfer starts:
-# one refused key fails the node before the agent runs and before any other
-# key in the same config is downloaded.
 
 # Sends a failed callback and exits, for an input failure discovered before the
 # agent ever runs. Running anyway would let the node report success against
@@ -130,17 +124,15 @@ fail_node_before_run() {
 
 mkdir -p "$WORKSPACE_IN"
 
-# One static filter per config value: `.key`/`.value` come out of jq's own
-# to_entries traversal, never spliced into the filter's text. @json escapes a
-# literal newline or NUL inside a key as backslash-letter text, so one entry
-# can never read as two lines and no NUL byte ever reaches a shell variable.
+# Never splice a config value into a jq or shell program: a key would run as
+# code. Keys stay JSON-encoded until judged, so a newline cannot split one key
+# in two and a NUL is not silently dropped from the key that gets judged.
 INPUT_ENTRIES=$(jq -r '.input_artifacts // {} | to_entries | .[] | (.key|@json) + "\t" + (.value|@json)' "$CONFIG_FILE")
 REQUIRED_KEYS_JSON=$(jq -r '.required_input_artifacts // [] | .[] | @json' "$CONFIG_FILE")
 
-# Whether $1 (a key's JSON-encoded form) is exactly "<label>/<file>" with both
-# segments plain: non-empty, no byte outside A-Za-z0-9._-, and no run of two
-# dots. LC_ALL=C so the byte classes checked here can never widen under a
-# different locale or a multi-byte character.
+# Whether JSON-encoded key $1 is "<label>/<file>" with each segment plain, as
+# UploadService.isPlainFileName judges a name. LC_ALL=C: under another locale a
+# range such as A-Z may match non-ASCII letters.
 is_plain_key_json() {
   local token="$1"
   (
@@ -157,16 +149,13 @@ is_plain_key_json() {
   )
 }
 
-# An ASCII-safe form of $1 for the node's error: JSON already escapes a key's
-# C0 control characters; printf %q under LC_ALL=C escapes what JSON does not
-# (DEL, and any byte at or above 0x80), so the message carries no raw control
-# or non-ASCII byte.
+# JSON escapes C0 and DEL; printf %q under LC_ALL=C escapes every byte >= 0x80,
+# so no raw control or non-ASCII byte reaches the node's error.
 escape_for_message() {
   LC_ALL=C printf '%q' "$1"
 }
 
-# First pass, before any transfer: a refused key fails the node here, so a
-# config with one bad key downloads nothing at all, honest keys included.
+# Every key is judged before any transfer, so one refused key downloads nothing.
 ADMITTED_KEY_JSONS=()
 ADMITTED_KEYS=()
 ADMITTED_VALUES=()
@@ -181,8 +170,6 @@ while IFS=$'\t' read -r KEY_JSON VALUE_JSON; do
   ADMITTED_VALUES+=("$(jq -r . <<< "$VALUE_JSON")")
 done <<< "$INPUT_ENTRIES"
 
-# Second pass: every key has passed, so each is downloaded under its own
-# label's folder below the inputs folder, under its file name.
 INPUT_ERR_FILE="/tmp/input_artifact.err"
 for i in "${!ADMITTED_KEYS[@]}"; do
   KEY="${ADMITTED_KEYS[$i]}"

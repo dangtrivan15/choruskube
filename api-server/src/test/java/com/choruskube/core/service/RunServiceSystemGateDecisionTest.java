@@ -29,9 +29,6 @@ import com.choruskube.core.repository.WorkflowRunRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowStub;
-import java.io.InputStream;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -219,18 +216,8 @@ class RunServiceSystemGateDecisionTest {
         verify(nodeExecutionClaimService, never()).compareAndSetStatus(any(), any(), any());
     }
 
-    /** The shared table's {@code notPlain} entries, read the same way {@code PlainFileNameTableTest} does. */
-    static List<String> nonPlainSample() throws Exception {
-        ObjectMapper mapper = new ObjectMapper();
-        List<String> names = new ArrayList<>();
-        try (InputStream in = RunServiceSystemGateDecisionTest.class.getResourceAsStream("/plain-file-names.json")) {
-            mapper.readTree(in).get("notPlain").forEach(node -> names.add(node.asText()));
-        }
-        return names;
-    }
-
     @ParameterizedTest
-    @MethodSource("nonPlainSample")
+    @MethodSource("com.choruskube.core.service.PlainFileNames#notPlain")
     void decideGateAsSystem_nonPlainAttachmentName_refusedWithNoClaimAndNoSignal(String name) throws Exception {
         String refs = new ObjectMapper().writeValueAsString(Map.of(name, "k"));
 

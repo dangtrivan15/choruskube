@@ -2,10 +2,6 @@ package com.choruskube.core.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.InputStream;
-import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -17,15 +13,9 @@ import org.junit.jupiter.api.Test;
 class PlainFileNameTableTest {
 
     @Test
-    void everyPlainEntryIsPlain_everyNotPlainEntryIsNot() throws Exception {
-        ObjectMapper objectMapper = new ObjectMapper();
-        JsonNode table;
-        try (InputStream in = getClass().getResourceAsStream("/plain-file-names.json")) {
-            table = objectMapper.readTree(in);
-        }
-
-        List<String> plain = toList(table.get("plain"));
-        List<String> notPlain = toList(table.get("notPlain"));
+    void everyPlainEntryIsPlain_everyNotPlainEntryIsNot() {
+        List<String> plain = PlainFileNames.plain();
+        List<String> notPlain = PlainFileNames.notPlain();
 
         assertThat(plain).isNotEmpty();
         assertThat(notPlain).isNotEmpty();
@@ -40,11 +30,5 @@ class PlainFileNameTableTest {
                     .as("notPlain: %s", name)
                     .isFalse();
         }
-    }
-
-    private static List<String> toList(JsonNode array) {
-        List<String> values = new ArrayList<>();
-        array.forEach(node -> values.add(node.asText()));
-        return values;
     }
 }

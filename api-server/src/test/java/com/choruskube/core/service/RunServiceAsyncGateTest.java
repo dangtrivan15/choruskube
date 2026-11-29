@@ -31,8 +31,6 @@ import com.choruskube.core.repository.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowStub;
-import java.io.InputStream;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -254,18 +252,8 @@ class RunServiceAsyncGateTest {
         verifyNoInteractions(gateFinalize, nodeExecutionClaimService, workflowStub);
     }
 
-    /** The shared table's {@code notPlain} entries, read the same way {@code PlainFileNameTableTest} does. */
-    static List<String> nonPlainSample() throws Exception {
-        ObjectMapper mapper = new ObjectMapper();
-        List<String> names = new ArrayList<>();
-        try (InputStream in = RunServiceAsyncGateTest.class.getResourceAsStream("/plain-file-names.json")) {
-            mapper.readTree(in).get("notPlain").forEach(node -> names.add(node.asText()));
-        }
-        return names;
-    }
-
     @ParameterizedTest
-    @MethodSource("nonPlainSample")
+    @MethodSource("com.choruskube.core.service.PlainFileNames#notPlain")
     void asyncApproval_nonPlainAttachmentName_refusedBeforeFinalizing(String name) throws Exception {
         stubRun(RECHECK_AND_MATERIALIZE_GATE);
         String refs = new ObjectMapper().writeValueAsString(Map.of(name, "k"));

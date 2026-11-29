@@ -22,9 +22,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowStub;
-import java.io.InputStream;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -569,22 +566,12 @@ class RunServiceStoryVersionRecheckTest {
         verifyNoInteractions(storySpecService);
     }
 
-    /** The shared table's {@code notPlain} entries, read the same way {@code PlainFileNameTableTest} does. */
-    static List<String> nonPlainSample() throws Exception {
-        ObjectMapper mapper = new ObjectMapper();
-        List<String> names = new ArrayList<>();
-        try (InputStream in = RunServiceStoryVersionRecheckTest.class.getResourceAsStream("/plain-file-names.json")) {
-            mapper.readTree(in).get("notPlain").forEach(node -> names.add(node.asText()));
-        }
-        return names;
-    }
-
     private String refsFor(String name) throws Exception {
         return objectMapper.writeValueAsString(Map.of(name, "k"));
     }
 
     @ParameterizedTest
-    @MethodSource("nonPlainSample")
+    @MethodSource("com.choruskube.core.service.PlainFileNames#notPlain")
     void plainGate_nonPlainAttachmentName_refusedBeforeTheClaim(String name) throws Exception {
         NodeExecution exec = stubExec();
         stubRun(PLAIN_GATE, taskId, 1);
@@ -605,7 +592,7 @@ class RunServiceStoryVersionRecheckTest {
     }
 
     @ParameterizedTest
-    @MethodSource("nonPlainSample")
+    @MethodSource("com.choruskube.core.service.PlainFileNames#notPlain")
     void rerouteApproval_nonPlainAttachmentName_refusedBeforeAnythingIsWritten(String name) throws Exception {
         stubExec();
         stubRun(STORY_RECHECK_GATE, taskId, 1);
