@@ -472,9 +472,38 @@ export class TestApiClient {
   async signalNode(
     runId: string,
     nodeExecId: string,
-    body: { decision: string; feedback?: string; attachmentRefs?: string },
+    body: { decision: string; feedback?: string; attachmentRefs?: string; clickKey?: string },
   ): Promise<void> {
     return this.post(`/api/v1/runs/${runId}/nodes/${nodeExecId}/signal`, body);
+  }
+
+  /**
+   * Like {@link signalNode}, but returns the raw status and body instead of throwing — for
+   * asserting a gate decision's 409/503 refusal text, or that two identical `clickKey` resends
+   * get back the same 200.
+   */
+  async signalNodeRaw(
+    runId: string,
+    nodeExecId: string,
+    body: { decision: string; feedback?: string; attachmentRefs?: string; clickKey?: string },
+  ): Promise<{ status: number; body: string }> {
+    const headers: Record<string, string> = await this.authHeaders();
+    headers["Content-Type"] = "application/json";
+    const res = await fetch(`${this.baseUrl}/api/v1/runs/${runId}/nodes/${nodeExecId}/signal`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.text() };
+  }
+
+  /**
+   * Arms a one-shot fault (e2e-profile-only route) that lets the next gate-decision claim
+   * answer for this run commit as normal, then replaces its HTTP reply to the orchestrator with
+   * a 500 once — proving a reviewer's retry still finalizes exactly once rather than twice.
+   */
+  async failNextClaimAnswer(runId: string): Promise<void> {
+    return this.post(`/api/v1/e2e/runs/${runId}/fail-next-claim-answer`);
   }
 
   /**

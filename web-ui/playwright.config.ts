@@ -82,6 +82,17 @@ export default defineConfig({
       name: "chromium",
       use: { ...devices["Desktop Chrome"], storageState: AUTH_FILE },
       dependencies: ["setup"],
+      // Pauses the stack's shared orchestrator container — every other spec's run depends on
+      // it too — so it runs alone, in its own project below, once this whole project is done.
+      testIgnore: /gate-decision-orchestrator-outage\.spec\.ts$/,
+    },
+    {
+      name: "orchestrator-outage",
+      use: { ...devices["Desktop Chrome"], storageState: AUTH_FILE },
+      // Waits for the whole chromium project to finish, so pausing orchestrator here can never
+      // land underneath another spec's run — see e2e/PARALLELISM.md.
+      dependencies: ["chromium"],
+      testMatch: /gate-decision-orchestrator-outage\.spec\.ts$/,
     },
   ],
 

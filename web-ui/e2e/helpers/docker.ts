@@ -55,20 +55,48 @@ export async function workloadObjectsForRun(runId: string): Promise<WorkloadObje
 }
 
 /**
- * Name of the compose stack's one `worker` service container, found by its
+ * Name of the compose stack's one container for `service`, found by its
  * `com.docker.compose.service` label rather than a guessed container name -- compose prefixes
  * and suffixes that name in ways that vary by compose version and project name.
  */
-async function findWorkerContainer(): Promise<string | null> {
+async function findContainerByComposeService(service: string): Promise<string | null> {
   const { stdout } = await run("docker", [
     "ps",
     "-a",
     "--filter",
-    "label=com.docker.compose.service=worker",
+    `label=com.docker.compose.service=${service}`,
     "--format",
     "{{.Names}}",
   ]);
   return splitLines(stdout)[0] ?? null;
+}
+
+async function findWorkerContainer(): Promise<string | null> {
+  return findContainerByComposeService("worker");
+}
+
+/**
+ * Pauses the compose stack's `service` container (`docker pause`), freezing every process in
+ * it without stopping it -- e2e/specs/gate-decision-orchestrator-outage.spec.ts uses this on
+ * `orchestrator` to prove a gate decision's behavior when its workflow has no worker to process
+ * it. Throws rather than silently no-op-ing when no container carries that compose label, since
+ * the caller's test would otherwise "pass" having paused nothing.
+ */
+export async function pauseComposeService(service: string): Promise<void> {
+  const container = await findContainerByComposeService(service);
+  if (!container) {
+    throw new Error(`pauseComposeService(${service}): no container found for that compose service`);
+  }
+  await run("docker", ["pause", container]);
+}
+
+/** Reverses {@link pauseComposeService}. Throws under the same condition, for the same reason. */
+export async function unpauseComposeService(service: string): Promise<void> {
+  const container = await findContainerByComposeService(service);
+  if (!container) {
+    throw new Error(`unpauseComposeService(${service}): no container found for that compose service`);
+  }
+  await run("docker", ["unpause", container]);
 }
 
 // Must match the DOCKER_STAGING_DIR the worker service is given in docker-compose.e2e.yaml

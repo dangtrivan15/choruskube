@@ -209,6 +209,22 @@ Pinned: `@playwright/test` ^1.58.2.
 If named locks ever ship, `{ lock: 'roadmap-items' }` on the mutating specs would be a
 narrower mechanism than a serial project — but it needs a version bump and re-verification.
 
+## The one spec that runs alone
+
+`gate-decision-orchestrator-outage.spec.ts` pauses the stack's one `orchestrator` compose
+container (`helpers/docker.ts`'s `pauseComposeService`) to prove what a reviewer sees when a
+gate decision's Workflow Update can't be accepted. Every other spec's run depends on that same
+container — pausing it underneath one of them would stall or fail an unrelated test on another
+worker, for a reason its own file gives no clue about.
+
+`playwright.config.ts` keeps it out of the `chromium` project (`testIgnore`) and runs it in its
+own `orchestrator-outage` project instead, with `dependencies: ["chromium"]` so Playwright
+finishes the entire `chromium` project first — the whole parallel suite, not just one worker —
+before this spec ever pauses anything. The file also serializes itself
+(`test.describe.configure({ mode: "serial" })`) and wraps the pause in `try`/`finally` so a
+failing assertion still unpauses the container; an unpause left undone would hang this run's
+teardown and every later run that reuses the same compose stack.
+
 ## Diagnosing a flake
 
 Failure modes here are schedule-dependent; a single green run is not evidence of a fix.
