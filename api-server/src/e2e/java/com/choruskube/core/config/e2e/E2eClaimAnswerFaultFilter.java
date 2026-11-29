@@ -16,16 +16,16 @@ import org.springframework.web.util.ContentCachingResponseWrapper;
 
 /**
  * For an armed run's gate-decision claim route, lets the real handler run and commit its
- * transaction, then discards whatever it answered and writes a 500 once — proving a reviewer sees
- * "not recorded" independently of whether the claim step's own write actually landed. Every other
- * request, and a repeat of the same route once disarmed, passes through untouched.
+ * transaction, then discards whatever it answered and writes a 500 once, so the claim step's retry
+ * has to recognise a claim that already committed as its own. Every other request, and the retry
+ * itself, passes through untouched.
  */
 @Component
 @Profile("e2e")
 public class E2eClaimAnswerFaultFilter extends OncePerRequestFilter {
 
     private static final Pattern CLAIM_PATH =
-            Pattern.compile("/internal/runs/([0-9a-fA-F-]{36})/node-executions/[0-9a-fA-F-]{36}/gate-decision/claim$");
+            Pattern.compile("^/internal/runs/([0-9a-fA-F-]{36})/node-executions/[0-9a-fA-F-]{36}/gate-decision/claim$");
 
     private final E2eClaimAnswerFaultState state;
 
@@ -37,7 +37,8 @@ public class E2eClaimAnswerFaultFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         UUID runId = runIdOf(request.getRequestURI());
-        if (runId == null || !state.isArmed(runId)) {
+        // Consumed before the handler runs, so of two concurrent claims only one is answered 500.
+        if (runId == null || !state.disarm(runId)) {
             chain.doFilter(request, response);
             return;
         }
@@ -46,7 +47,6 @@ public class E2eClaimAnswerFaultFilter extends OncePerRequestFilter {
         // transaction it committed is never visible through this response.
         ContentCachingResponseWrapper wrapper = new ContentCachingResponseWrapper(response);
         chain.doFilter(request, wrapper);
-        state.disarm(runId);
 
         if (!response.isCommitted()) {
             response.reset();

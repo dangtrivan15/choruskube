@@ -493,17 +493,31 @@ export class TestApiClient {
       method: "POST",
       headers,
       body: JSON.stringify(body),
+      // Past the API's own longest wait, so a regression there fails this call, not the test timeout.
+      signal: AbortSignal.timeout(90_000),
     });
     return { status: res.status, body: await res.text() };
+  }
+
+  /** Node execution ids of every gate in the pending-approvals inbox, in one page large enough for any stack. */
+  async listPendingGateExecIds(): Promise<string[]> {
+    const page = await this.get<{ content: { nodeExecutionId: string }[] }>("/api/v1/pending-gates?size=1000");
+    return page.content.map((gate) => gate.nodeExecutionId);
   }
 
   /**
    * Arms a one-shot fault (e2e-profile-only route) that lets the next gate-decision claim
    * answer for this run commit as normal, then replaces its HTTP reply to the orchestrator with
-   * a 500 once — proving a reviewer's retry still finalizes exactly once rather than twice.
+   * a 500 once — proving the claim step's retry still finalizes exactly once rather than twice.
    */
   async failNextClaimAnswer(runId: string): Promise<void> {
     return this.post(`/api/v1/e2e/runs/${runId}/fail-next-claim-answer`);
+  }
+
+  /** Whether {@link failNextClaimAnswer}'s fault for this run is still waiting to fire. */
+  async claimAnswerFaultArmed(runId: string): Promise<boolean> {
+    const state = await this.get<{ armed: boolean }>(`/api/v1/e2e/runs/${runId}/fail-next-claim-answer`);
+    return state.armed;
   }
 
   /**

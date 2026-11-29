@@ -26,7 +26,8 @@ test.describe("Gate decisions via Workflow Update", () => {
       await api.signalNode(run.id, exec.id, { decision: "rejected", feedback: "First decision." });
       await api.waitForNodeStatus(run.id, "review_gate", ["completed"], 30_000);
 
-      // Same node execution, decided again: the claim step's CAS has nothing left to claim.
+      // Same node execution, decided again with no click key: a keyless request can never be a
+      // resend, so the API refuses it from the gate's recorded status before reaching Temporal.
       const second = await api.signalNodeRaw(run.id, exec.id, {
         decision: "rejected",
         feedback: "Second decision — must be refused.",
@@ -67,8 +68,8 @@ test.describe("Gate decisions via Workflow Update", () => {
       expect(second.status).toBe(200);
       expect(second.body).toBe(first.body);
 
-      // The rejected edge dispatches exactly one downstream node ("revise"); a double-applied
-      // decision would dispatch it twice and this would be beforeNodeCount + 2 instead.
+      // The resend is answered from the first decision's recorded outcome, so the rejected edge
+      // dispatches exactly one downstream node ("revise").
       const finished = await api.waitForRunStatus(run.id, ["completed"], 60_000);
       expect(finished.nodeExecutions.length).toBe(beforeNodeCount + 1);
     } finally {
@@ -127,6 +128,11 @@ test.describe("Gate decisions via Workflow Update", () => {
       const stamps = await api.getGateStamps(run.id);
       expect(stamps).toHaveLength(1);
       expect(stamps[0].status).toBe("consumed");
+      // The fault fired: without this the spec would pass with the claim answered cleanly.
+      expect(await api.claimAnswerFaultArmed(run.id)).toBe(false);
+      const gates = finished.nodeExecutions.filter((ne) => ne.label === "final_approval");
+      expect(gates).toHaveLength(1);
+      expect(gates[0].status).toBe("completed");
     } finally {
       try {
         if (runId) await api.cancelRun(runId);

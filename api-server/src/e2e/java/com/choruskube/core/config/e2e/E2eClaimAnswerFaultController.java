@@ -1,10 +1,12 @@
 package com.choruskube.core.config.e2e;
 
 import com.choruskube.core.service.AuthorizationService;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -12,8 +14,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Lets an end-to-end spec arm a fault that discards the next gate-decision claim answer for one
- * run it owns, so the suite can prove a reviewer sees "not recorded" even though the claim step's
- * own transaction committed underneath it.
+ * run it owns, after the claim's transaction committed, so the suite can prove the claim step's
+ * retry still decides the gate exactly once.
  */
 @RestController
 @Profile("e2e")
@@ -34,5 +36,13 @@ public class E2eClaimAnswerFaultController {
         authService.checkOrgAccess("workflow_run", runId);
         state.arm(runId);
         return ResponseEntity.noContent().build();
+    }
+
+    /** Whether the fault is still waiting to fire, so a spec can prove it did rather than assume it. */
+    @PreAuthorize("@orgSecurity.canRead()")
+    @GetMapping("/{runId}/fail-next-claim-answer")
+    public Map<String, Boolean> failNextClaimAnswerArmed(@PathVariable UUID runId) {
+        authService.checkOrgAccess("workflow_run", runId);
+        return Map.of("armed", state.isArmed(runId));
     }
 }

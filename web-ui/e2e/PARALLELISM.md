@@ -221,9 +221,13 @@ worker, for a reason its own file gives no clue about.
 own `orchestrator-outage` project instead, with `dependencies: ["chromium"]` so Playwright
 finishes the entire `chromium` project first — the whole parallel suite, not just one worker —
 before this spec ever pauses anything. The file also serializes itself
-(`test.describe.configure({ mode: "serial" })`) and wraps the pause in `try`/`finally` so a
-failing assertion still unpauses the container; an unpause left undone would hang this run's
-teardown and every later run that reuses the same compose stack.
+(`test.describe.configure({ mode: "serial" })`) and unpauses the container both in a `finally`
+and in an `afterEach` hook, which still runs when the test times out; an unpause left undone
+would hang this run's teardown and every later run that reuses the same compose stack.
+
+A project dependency runs only if every test it depends on passed, so one unrelated `chromium`
+failure skips this spec rather than failing it. Running the file on its own also runs `chromium`
+first unless you pass `--no-deps`.
 
 ## Diagnosing a flake
 
