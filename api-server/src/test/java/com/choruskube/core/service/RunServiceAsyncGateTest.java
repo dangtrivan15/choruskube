@@ -32,12 +32,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowStub;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -246,6 +248,25 @@ class RunServiceAsyncGateTest {
                         runId, nodeExecId, new SignalRequest("approved", "ship it", null, edited)))
                 .isInstanceOfSatisfying(ValidationException.class, e -> assertThat(e.getErrors())
                         .containsExactly("a new story needs at least one task"));
+
+        verifyNoInteractions(gateFinalize, nodeExecutionClaimService, workflowStub);
+    }
+
+    @ParameterizedTest
+    @MethodSource("com.choruskube.core.service.PlainFileNames#notPlain")
+    void asyncApproval_nonPlainAttachmentName_refusedBeforeFinalizing(String name) throws Exception {
+        stubRun(RECHECK_AND_MATERIALIZE_GATE);
+        String refs = new ObjectMapper().writeValueAsString(Map.of(name, "k"));
+
+        assertThatThrownBy(() ->
+                        service.signalHumanDecision(runId, nodeExecId, new SignalRequest("approved", "x", refs, null)))
+                .isInstanceOfSatisfying(ValidationException.class, e -> {
+                    assertThat(e.getErrors())
+                            .containsExactly("attachmentRefs must name each file by a plain file name");
+                    if (!name.isEmpty()) {
+                        assertThat(e.getErrors().get(0)).doesNotContain(name);
+                    }
+                });
 
         verifyNoInteractions(gateFinalize, nodeExecutionClaimService, workflowStub);
     }

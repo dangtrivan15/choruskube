@@ -1,0 +1,33 @@
+{
+  "plain": [
+    "a.md",
+    "story_spec.md",
+    "human_guidance.md",
+    ".hidden",
+    "-lead.txt",
+    "a.b.c",
+    "file",
+    "A_Z-09.txt"
+  ],
+  "notPlain": [
+    "",
+    ".",
+    "..",
+    "...",
+    "a..b",
+    "a/b",
+    "a\\b",
+    "a b",
+    "a'b.txt",
+    "a\"b.txt",
+    "a\nb",
+    "a\tb",
+    "a\u0000b",
+    "a\u007fb",
+    "a\u0085b",
+    "é.md",
+    "Ａ.md",
+    "a$(id).txt",
+    "a\\(id\\).txt"
+  ]
+}

@@ -477,12 +477,27 @@ containment rule every write that records a reference applies before it stores a
   a key outside `{prefix}/staging/` or a name the upload sanitiser would have changed, before the
   run row, quota check, placement, preflight, or any object-store call. A deployment whose storage
   prefix differs per organisation gets this containment for free through the same storage-prefix
-  seam the staging key is built from.
+  seam the staging key is built from. The gate-decision intake (`RunService.parseAttachmentRefs`)
+  holds each attachment's own *name*, not just its object key, to that same plain-file-name rule
+  (`UploadService.isPlainFileName`) — a non-plain name refuses the whole decision with 400 before
+  the story-version re-check, the claim, or the signal, so the writers below it never see a name a
+  request supplied unchecked.
+- **The agent entrypoint's input download** restates the plain-file-name rule in shell, independent
+  of locale, as the last step before a name becomes a path. Every input key the Worker's config
+  hands it must be exactly `<label>/<file>` with both segments plain; it is judged on its
+  JSON-encoded form, read out of the config as data alongside its object key in one static `jq`
+  filter, so no character of a key is ever spliced into a `jq` or shell program. A key that fails
+  fails the node through the existing callback before the agent runs and before any key in the same
+  config is downloaded, and the callback names the key only in an ASCII-escaped form. This covers a
+  name the gate intake let through before this rule existed, and a name any other writer might
+  someday produce — the entrypoint refuses it independently of where it came from.
 
-`web-ui/e2e/specs/agent-run-scope.spec.ts` proves all three against a running stack with two runs'
-real `JOB_SECRET`s: one run's secret is refused on every agent route the server's `/v3/api-docs`
-lists whenever the path names the other run or its execution, and its own routes refuse an
-artifact path, repository or presign target outside its run.
+`web-ui/e2e/specs/agent-run-scope.spec.ts` proves the filters, the guard and write-side containment
+against a running stack with two runs' real `JOB_SECRET`s: one run's secret is refused on every
+agent route the server's `/v3/api-docs` lists whenever the path names the other run or its
+execution, and its own routes refuse an artifact path, repository or presign target outside its
+run. `web-ui/e2e/specs/gate-attachment-names.spec.ts` proves the gate-decision name check and the
+entrypoint's delivery of an honest attachment end to end.
 
 ```mermaid
 sequenceDiagram
@@ -539,8 +554,52 @@ sequenceDiagram
   O->>F: status write as failed, without the path
   F->>G: authenticated
   G->>H: node recorded failed and retryable
-  U->>H: gate decision naming an attachment outside the run's tree, user session
+  U->>H: gate decision naming an attachment outside the run's tree, or under a non-plain name, user session
   H-->>U: 400, the gate stays as it was
+```
+
+### Runtime Flow — a gate decision's attachments, from upload to the next agent
+
+The happy path, with the two refusal branches, from a reviewer's attachment to the file the next
+agent reads:
+
+```mermaid
+sequenceDiagram
+  participant U as Web UI (reviewer)
+  participant API as API server
+  participant S as Object store
+  participant O as Orchestrator
+  participant W as Worker
+  participant E as Agent entrypoint
+
+  U->>API: upload files to the open gate, user session
+  API->>API: sanitise each file name
+  API->>S: store each file under the gate's attachment prefix
+  API-->>U: refs, plain file name to object key
+  U->>API: decide the gate with those refs, user session
+  API->>API: parse refs once, each entry a text value inside the run's tree under a plain name
+  alt any entry refused
+    API-->>U: 400, fixed message, gate still awaiting a decision
+  else every entry admitted
+    API->>API: claim the gate
+    API-)O: decision signal with the refs, through Temporal
+    API-->>U: decision signaled
+    O->>API: record the gate completed with its refs, orchestrator secret
+    O->>API: input manifest for the routed node, orchestrator secret
+    API-->>O: label/file to object key, the gate's attachments under its label
+    O-)W: run the node with its inputs, through Temporal
+    W->>E: launch the agent container with its config
+    E->>E: read every input name with its object key, as data
+    alt a name is not label/file with both segments plain
+      E->>W: failed callback before the agent runs, job secret
+      W-)O: activity completes as failed
+    else every name admitted
+      E->>API: presign a download for the object key, job secret
+      API-->>E: URL signed for a path inside the run's tree
+      E->>S: download into the inputs folder at label/file
+      E->>E: start the agent
+    end
+  end
 ```
 
 ## Control-plane Temporal authentication

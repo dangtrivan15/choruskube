@@ -18,6 +18,7 @@ import com.choruskube.core.exception.BadRequestException;
 import com.choruskube.core.exception.ForbiddenException;
 import com.choruskube.core.exception.GateClaimConflictException;
 import com.choruskube.core.exception.NotFoundException;
+import com.choruskube.core.exception.ValidationException;
 import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.NodeExecutionStatus;
@@ -28,11 +29,14 @@ import com.choruskube.core.repository.WorkflowRunRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowStub;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -210,6 +214,25 @@ class RunServiceSystemGateDecisionTest {
                         () -> service.decideGateAsSystem(runId, gateId, new SignalRequest("resume", null, null, null)))
                 .isInstanceOf(NotFoundException.class);
         verify(nodeExecutionClaimService, never()).compareAndSetStatus(any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @MethodSource("com.choruskube.core.service.PlainFileNames#notPlain")
+    void decideGateAsSystem_nonPlainAttachmentName_refusedWithNoClaimAndNoSignal(String name) throws Exception {
+        String refs = new ObjectMapper().writeValueAsString(Map.of(name, "k"));
+
+        assertThatThrownBy(
+                        () -> service.decideGateAsSystem(runId, gateId, new SignalRequest("resume", null, refs, null)))
+                .isInstanceOfSatisfying(ValidationException.class, e -> {
+                    assertThat(e.getErrors())
+                            .containsExactly("attachmentRefs must name each file by a plain file name");
+                    if (!name.isEmpty()) {
+                        assertThat(e.getErrors().get(0)).doesNotContain(name);
+                    }
+                });
+
+        verify(nodeExecutionClaimService, never()).compareAndSetStatus(any(), any(), any());
+        verify(workflowStub, never()).signal(anyString(), any());
     }
 
     @Test

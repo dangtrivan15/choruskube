@@ -478,6 +478,25 @@ export class TestApiClient {
   }
 
   /**
+   * Like {@link signalNode}, but returns the raw status and body instead of throwing on a
+   * non-2xx — for asserting a refusal's status code and fixed message.
+   */
+  async signalNodeRaw(
+    runId: string,
+    nodeExecId: string,
+    body: { decision: string; feedback?: string; attachmentRefs?: string },
+  ): Promise<{ status: number; body: string }> {
+    const headers: Record<string, string> = await this.authHeaders();
+    headers["Content-Type"] = "application/json";
+    const res = await fetch(`${this.baseUrl}/api/v1/runs/${runId}/nodes/${nodeExecId}/signal`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.text() };
+  }
+
+  /**
    * Posts files to the run-start staging endpoint as multipart, as the Run Start Dialog does
    * before it starts a run with the returned refs.
    */

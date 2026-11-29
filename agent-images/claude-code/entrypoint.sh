@@ -123,33 +123,79 @@ fail_node_before_run() {
 }
 
 mkdir -p "$WORKSPACE_IN"
-REQUIRED_KEYS=$(jq -r '.required_input_artifacts // [] | .[]' "$CONFIG_FILE" 2>/dev/null || true)
-INPUT_KEYS=$(jq -r '.input_artifacts // {} | keys[]' "$CONFIG_FILE" 2>/dev/null || true)
+
+# Never splice a config value into a jq or shell program: a key would run as
+# code. Keys stay JSON-encoded until judged, so a newline cannot split one key
+# in two and a NUL is not silently dropped from the key that gets judged.
+INPUT_ENTRIES=$(jq -r '.input_artifacts // {} | to_entries | .[] | (.key|@json) + "\t" + (.value|@json)' "$CONFIG_FILE")
+REQUIRED_KEYS_JSON=$(jq -r '.required_input_artifacts // [] | .[] | @json' "$CONFIG_FILE")
+
+# Whether JSON-encoded key $1 is "<label>/<file>" with each segment plain, as
+# UploadService.isPlainFileName judges a name. LC_ALL=C: under another locale a
+# range such as A-Z may match non-ASCII letters.
+is_plain_key_json() {
+  local token="$1"
+  (
+    export LC_ALL=C
+    local plain_key_re='^"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+"$'
+    [[ "$token" =~ $plain_key_re ]] || exit 1
+    local inner="${token:1:${#token}-2}"
+    local seg1="${inner%%/*}"
+    local seg2="${inner#*/}"
+    for seg in "$seg1" "$seg2"; do
+      [[ "$seg" == *..* || "$seg" == "." ]] && exit 1
+    done
+    exit 0
+  )
+}
+
+# JSON escapes C0 and DEL; printf %q under LC_ALL=C escapes every byte >= 0x80,
+# so no raw control or non-ASCII byte reaches the node's error.
+escape_for_message() {
+  LC_ALL=C printf '%q' "$1"
+}
+
+# Every key is judged before any transfer, so one refused key downloads nothing.
+ADMITTED_KEY_JSONS=()
+ADMITTED_KEYS=()
+ADMITTED_VALUES=()
+while IFS=$'\t' read -r KEY_JSON VALUE_JSON; do
+  [ -z "$KEY_JSON" ] && continue
+  if ! is_plain_key_json "$KEY_JSON"; then
+    fail_node_before_run \
+      "input artifact name refused (not <label>/<file> with plain segments): $(escape_for_message "$KEY_JSON")"
+  fi
+  ADMITTED_KEY_JSONS+=("$KEY_JSON")
+  ADMITTED_KEYS+=("$(jq -r . <<< "$KEY_JSON")")
+  ADMITTED_VALUES+=("$(jq -r . <<< "$VALUE_JSON")")
+done <<< "$INPUT_ENTRIES"
+
 INPUT_ERR_FILE="/tmp/input_artifact.err"
-while IFS= read -r key; do
-  [ -z "$key" ] && continue
-  MINIO_PATH=$(jq -r ".input_artifacts.\"$key\"" "$CONFIG_FILE")
-  DEST="${WORKSPACE_IN}/${key}"
+for i in "${!ADMITTED_KEYS[@]}"; do
+  KEY="${ADMITTED_KEYS[$i]}"
+  KEY_JSON="${ADMITTED_KEY_JSONS[$i]}"
+  MINIO_PATH="${ADMITTED_VALUES[$i]}"
+  DEST="${WORKSPACE_IN}/${KEY}"
   mkdir -p "$(dirname "$DEST")"
   : > "$INPUT_ERR_FILE" 2>/dev/null || true
   if artifact get "$MINIO_PATH" "$DEST" 2>"$INPUT_ERR_FILE"; then
-    echo "Pulled input artifact: $key from $MINIO_PATH"
+    echo "Pulled input artifact: $KEY from $MINIO_PATH"
   else
     INPUT_RC=$?
     if [ "$INPUT_RC" -eq 4 ]; then
-      if grep -qxF "$key" <<< "$REQUIRED_KEYS"; then
-        echo "ERROR: required input artifact missing: $key ($MINIO_PATH)" >&2
-        fail_node_before_run "required input artifact missing: $key ($MINIO_PATH)"
+      if grep -qxF "$KEY_JSON" <<< "$REQUIRED_KEYS_JSON"; then
+        echo "ERROR: required input artifact missing: $KEY ($MINIO_PATH)" >&2
+        fail_node_before_run "required input artifact missing: $KEY ($MINIO_PATH)"
       else
-        echo "Optional input artifact absent, skipping: $key ($MINIO_PATH)"
+        echo "Optional input artifact absent, skipping: $KEY ($MINIO_PATH)"
       fi
     else
       ERR_EXCERPT=$(tail -c 200 "$INPUT_ERR_FILE" 2>/dev/null || true)
-      echo "ERROR: input artifact could not be fetched: $key ($MINIO_PATH)" >&2
-      fail_node_before_run "input artifact could not be fetched: $key ($MINIO_PATH)${ERR_EXCERPT:+: $ERR_EXCERPT}"
+      echo "ERROR: input artifact could not be fetched: $KEY ($MINIO_PATH)" >&2
+      fail_node_before_run "input artifact could not be fetched: $KEY ($MINIO_PATH)${ERR_EXCERPT:+: $ERR_EXCERPT}"
     fi
   fi
-done <<< "$INPUT_KEYS"
+done
 rm -f "$INPUT_ERR_FILE"
 
 # Pull run log. Absent (exit 4) is normal on a run's first iteration; any other
