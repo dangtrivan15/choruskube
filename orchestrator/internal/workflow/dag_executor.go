@@ -142,6 +142,17 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 	workloadOpts.TaskQueue = params.WorkerTaskQueue
 	workloadCtx := workflow.WithActivityOptions(ctx, workloadOpts)
 
+	// gateRegistry must exist, and the update handler must be registered, before any gate can
+	// possibly open -- otherwise an update for the first gate opened in this run would have
+	// nothing to validate against.
+	gates := gateRegistry{}
+	if err := registerGateDecisionHandler(ctx, gates, activities, params.RunID); err != nil {
+		workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
+			activity.UpdateRunStatusParams{RunID: params.RunID, Status: "failed"}).Get(ctx, nil)
+		return temporal.NewNonRetryableApplicationError(
+			"failed to register gate-decision update handler", "GateDecisionHandlerSetup", err)
+	}
+
 	// Step 1: Mark run as running
 	if err := workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
 		activity.UpdateRunStatusParams{RunID: params.RunID, Status: "running"},
@@ -628,7 +639,9 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					})
 
 				} else {
-					// Human node — handle via workflow-level signal
+					// Human node — handle via workflow-level signal, or, from
+					// gateDecisionUpdateChange version 1 on and when the API confirms it, a
+					// Workflow Update.
 					tracker.status = "awaiting_human"
 
 					// Oldest supported version is 1, so a pre-marker history fails here by name
@@ -638,13 +651,38 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					mode := asyncFinalizeMode
 					finalizeMode := &mode
 
-					// Update DB status
-					workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
-						activity.UpdateNodeExecStatusParams{
-							RunID: params.RunID, NodeExecutionID: tracker.execID, Status: "awaiting_human",
-							FinalizeMode: finalizeMode,
-						},
-					).Get(ctx, nil)
+					execID := tracker.execID
+					nodeID := node.TemplateNodeID
+
+					// check-node-placement-style additive gate: DefaultVersion replays an
+					// already-open run's exact old command sequence (UpdateNodeExecutionStatus),
+					// version 1 opens via OpenGateForDecision instead. Any outcome other than the
+					// API's "update" confirmation -- including this activity's own error --
+					// leaves the gate unregistered for updates, so it silently falls back to the
+					// signal path below exactly as DefaultVersion does.
+					if workflow.GetVersion(ctx, gateDecisionUpdateChange, workflow.DefaultVersion, 1) >= 1 {
+						gs := &gateState{decisions: workflow.NewBufferedChannel(ctx, 1)}
+						gates[execID] = gs
+
+						var opened activity.OpenedGate
+						workflow.ExecuteActivity(dbCtx, activities.OpenGateForDecision,
+							activity.UpdateNodeExecStatusParams{
+								RunID: params.RunID, NodeExecutionID: execID, Status: "awaiting_human",
+								FinalizeMode: finalizeMode,
+							},
+						).Get(ctx, &opened)
+						if opened.DecisionIntake == "update" {
+							gs.takesUpdates = true
+						}
+					} else {
+						workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
+							activity.UpdateNodeExecStatusParams{
+								RunID: params.RunID, NodeExecutionID: execID, Status: "awaiting_human",
+								FinalizeMode: finalizeMode,
+							},
+						).Get(ctx, nil)
+					}
+
 					workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
 						activity.UpdateRunStatusParams{RunID: params.RunID, Status: "awaiting_human"},
 					).Get(ctx, nil)
@@ -657,9 +695,8 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 						},
 					).Get(ctx, nil)
 
-					// Spawn goroutine to wait for human decision signal on per-node channel
-					execID := tracker.execID
-					nodeID := node.TemplateNodeID
+					// Spawn goroutine to wait for human decision signal (or decision update) on
+					// this node execution's own channel/registry entry.
 					timeoutSecs := snapshotNode.TimeoutSeconds
 					if timeoutSecs == 0 {
 						timeoutSecs = 604800 // default 7 days
@@ -667,7 +704,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					humanCh := workflow.GetSignalChannel(ctx, SignalHumanDecisionPrefix+execID.String())
 					workflow.Go(ctx, func(gCtx workflow.Context) {
 						waitForHumanDecision(gCtx, dbCtx, humanCh, completionCh, activities, params.RunID, execID, nodeID, timeoutSecs,
-							params.WorkerTaskQueue)
+							params.WorkerTaskQueue, gates)
 					})
 				}
 
@@ -1605,9 +1642,9 @@ func branchCleanupActivityOptions(workerTaskQueue string) workflow.ActivityOptio
 	}
 }
 
-// waitForHumanDecision blocks on the human-decision signal channel for a specific node. It
-// always finalizes approvals that carry an approval id, and waits again when the API refuses
-// one.
+// waitForHumanDecision blocks on the human-decision signal channel, or on a gate the registry
+// confirms takes Workflow Updates instead, for a specific node. It always finalizes approvals
+// that carry an approval id, and waits again when the API refuses one.
 func waitForHumanDecision(
 	ctx workflow.Context,
 	dbCtx workflow.Context,
@@ -1619,9 +1656,17 @@ func waitForHumanDecision(
 	nodeID uuid.UUID,
 	timeoutSecs int,
 	workerTaskQueue string,
+	gates gateRegistry,
 ) {
 	finalizer := newGateFinalizer(ctx, acts, runID, execID, nodeID, workerTaskQueue)
 	if held := finalizer.claimHeld(); held != "" && finalizer.settle(held, completionCh) {
+		delete(gates, execID)
+		return
+	}
+
+	gs := gates[execID]
+	if gs != nil && gs.takesUpdates {
+		waitForHumanDecisionUpdate(ctx, completionCh, gates, gs, execID, nodeID, timeoutSecs, finalizer)
 		return
 	}
 
@@ -1646,6 +1691,7 @@ func waitForHumanDecision(
 
 		if !received {
 			if timedOut {
+				delete(gates, execID)
 				completionCh.Send(ctx, nodeCompletion{
 					nodeID: nodeID,
 					err:    fmt.Errorf("human gate timed out after %ds", timeoutSecs),
@@ -1657,6 +1703,7 @@ func waitForHumanDecision(
 
 		if signal.ApprovalID != "" {
 			if finalizer.settle(signal.ApprovalID, completionCh) {
+				delete(gates, execID)
 				return
 			}
 			continue
@@ -1671,6 +1718,7 @@ func waitForHumanDecision(
 				Decision:        signal.Decision,
 			},
 		).Get(ctx, nil); err != nil {
+			delete(gates, execID)
 			completionCh.Send(ctx, nodeCompletion{
 				nodeID: nodeID,
 				err:    fmt.Errorf("failed to persist decision: %w", err),
@@ -1682,11 +1730,107 @@ func waitForHumanDecision(
 		if attachmentRefs == "" {
 			attachmentRefs = "{}"
 		}
+		delete(gates, execID)
 		completionCh.Send(ctx, nodeCompletion{
 			nodeID:       nodeID,
 			result:       signal.Feedback,
 			artifactRefs: attachmentRefs,
 		})
+		return
+	}
+}
+
+// waitForHumanDecisionUpdate is waitForHumanDecision's Workflow-Update path: it waits on gs's
+// decisions channel instead of the human-decision signal channel, sent by the gate-decision
+// update handler running in its own coroutine (handleGateDecision in gate_decision.go).
+func waitForHumanDecisionUpdate(
+	ctx workflow.Context,
+	completionCh workflow.Channel,
+	gates gateRegistry,
+	gs *gateState,
+	execID, nodeID uuid.UUID,
+	timeoutSecs int,
+	finalizer *gateFinalizer,
+) {
+	gs.waiting = true
+
+	for {
+		timerCtx, timerCancel := workflow.WithCancel(ctx)
+		timeoutFuture := workflow.NewTimer(timerCtx, time.Duration(timeoutSecs)*time.Second)
+
+		var decisionResult gateDecisionResult
+		received, timedOut, awaitClaim := false, false, false
+		selector := workflow.NewSelector(ctx)
+		selector.AddReceive(gs.decisions, func(ch workflow.ReceiveChannel, more bool) {
+			ch.Receive(ctx, &decisionResult)
+			received = true
+		})
+		selector.AddFuture(timeoutFuture, func(f workflow.Future) {
+			if f.Get(ctx, nil) != nil {
+				// Timer was cancelled (we stopped it ourselves below), not fired: no decision
+				// either way for this iteration.
+				return
+			}
+			if gs.decided {
+				// A claim is in flight for a decision already accepted; let it land instead of
+				// timing the gate out underneath it.
+				awaitClaim = true
+			} else {
+				timedOut = true
+			}
+		})
+		selector.Select(ctx)
+		timerCancel()
+
+		if awaitClaim {
+			continue
+		}
+
+		if !received {
+			if timedOut {
+				delete(gates, execID)
+				completionCh.Send(ctx, nodeCompletion{
+					nodeID: nodeID,
+					err:    fmt.Errorf("human gate timed out after %ds", timeoutSecs),
+				})
+			}
+			// Otherwise the workflow was cancelled; don't touch gs further.
+			return
+		}
+
+		if decisionResult.err != nil {
+			delete(gates, execID)
+			completionCh.Send(ctx, nodeCompletion{nodeID: nodeID, err: decisionResult.err})
+			return
+		}
+
+		outcome := decisionResult.outcome
+		if outcome.ApprovalID != nil && *outcome.ApprovalID != "" {
+			if finalizer.settle(*outcome.ApprovalID, completionCh) {
+				delete(gates, execID)
+				return
+			}
+			// Refused: accept a fresh decision update with a full new timeout.
+			gs.decided = false
+			gs.waiting = true
+			continue
+		}
+
+		// A final decision: the claim already made every database write the signal path's
+		// SetNodeDecision activity makes, so there is nothing left to persist here.
+		resultText := ""
+		if outcome.Result != nil {
+			resultText = *outcome.Result
+		}
+		attachmentRefs := ""
+		if outcome.AttachmentRefs != nil {
+			attachmentRefs = *outcome.AttachmentRefs
+		}
+		if attachmentRefs == "" {
+			attachmentRefs = "{}"
+		}
+		delete(gates, execID)
+		completionCh.Send(ctx, nodeCompletion{nodeID: nodeID, result: resultText, artifactRefs: attachmentRefs})
 		return
 	}
 }
