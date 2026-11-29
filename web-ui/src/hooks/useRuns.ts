@@ -188,6 +188,7 @@ export function useSignalNode(runId: string) {
       }
       return api.post<SignalResponse | undefined>(`/runs/${runId}/nodes/${nodeExecId}/signal`, {
         decision, feedback, attachmentRefs,
+        clickKey: crypto.randomUUID(),
         ...(editedCandidates !== undefined ? { editedCandidates } : {}),
       });
     },

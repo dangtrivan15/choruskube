@@ -382,6 +382,7 @@ describe("useRuns hooks", () => {
         decision: "approved",
         feedback: "looks good",
         attachmentRefs: undefined,
+        clickKey: expect.any(String),
       });
     });
 
@@ -469,6 +470,7 @@ describe("useRuns hooks", () => {
         decision: "approved",
         feedback: "see attachment",
         attachmentRefs,
+        clickKey: expect.any(String),
       });
     });
 
@@ -540,6 +542,7 @@ describe("useRuns hooks", () => {
         feedback: "looks good",
         attachmentRefs: undefined,
         editedCandidates,
+        clickKey: expect.any(String),
       });
     });
 
@@ -560,6 +563,7 @@ describe("useRuns hooks", () => {
         decision: "approved",
         feedback: "looks good",
         attachmentRefs: undefined,
+        clickKey: expect.any(String),
       });
       const body = mockApi.post.mock.calls[0][1] as Record<string, unknown>;
       expect(Object.prototype.hasOwnProperty.call(body, "editedCandidates")).toBe(false);
@@ -598,6 +602,22 @@ describe("useRuns hooks", () => {
         "anchor epic is not found in this run's software project; a new story needs at least one task",
         "error",
       );
+    });
+
+    it("sends a different clickKey on each mutate call", async () => {
+      mockApi.post.mockResolvedValue(undefined);
+      const { wrapper } = createTestHookWrapper();
+
+      const { result } = renderHook(() => useSignalNode("run-1"), { wrapper });
+
+      result.current.mutate({ nodeExecId: "exec-1", decision: "approved", feedback: "" });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      result.current.mutate({ nodeExecId: "exec-1", decision: "approved", feedback: "" });
+      await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(2));
+
+      const firstKey = (mockApi.post.mock.calls[0][1] as Record<string, unknown>).clickKey;
+      const secondKey = (mockApi.post.mock.calls[1][1] as Record<string, unknown>).clickKey;
+      expect(firstKey).not.toBe(secondKey);
     });
   });
 

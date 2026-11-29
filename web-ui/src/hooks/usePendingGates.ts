@@ -63,6 +63,7 @@ export function useSignalFromDashboard() {
         decision,
         feedback,
         attachmentRefs,
+        clickKey: crypto.randomUUID(),
         ...(editedCandidates !== undefined ? { editedCandidates } : {}),
       });
     },
