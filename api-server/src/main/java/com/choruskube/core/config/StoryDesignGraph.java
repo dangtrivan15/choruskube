@@ -88,8 +88,10 @@ public final class StoryDesignGraph {
                 1800,
                 null,
                 REVIEW_OUTPUTS);
-        NodeDefinition approveDef = w.nodeDef("Approve Story Spec", ExecutorType.human, null, 86400, null, null);
-        NodeDefinition supervisorDef = w.nodeDef("Supervisor", ExecutorType.human, null, 86400, null, null);
+        NodeDefinition approveDef = w.nodeDef(
+                "Approve Story Spec", ExecutorType.human, null, ExecutorType.human.maxTimeoutSeconds(), null, null);
+        NodeDefinition supervisorDef =
+                w.nodeDef("Supervisor", ExecutorType.human, null, ExecutorType.human.maxTimeoutSeconds(), null, null);
 
         TemplateNode draft = w.node(t, draftDef, DRAFT, true, config(DRAFT, DRAFT_CONFIG, extraConfigByLabel), null);
         TemplateNode review =

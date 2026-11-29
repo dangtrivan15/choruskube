@@ -32,7 +32,7 @@ public class BaseDeliveryCheckSeeder implements ApplicationRunner {
 
     // A stored version is never re-seeded: a change to the graph or the schema below reaches a
     // database only with a bump here.
-    static final int VERSION = 1;
+    static final int VERSION = 2;
 
     static final String TEMPLATE_NAME = "Delivery Check";
 
@@ -96,7 +96,8 @@ public class BaseDeliveryCheckSeeder implements ApplicationRunner {
         template.setSystem(true);
         template = writer.template(template);
 
-        NodeDefinition confirm = writer.nodeDef("Confirm Delivery", ExecutorType.human, null, 86400, null, null);
+        NodeDefinition confirm = writer.nodeDef(
+                "Confirm Delivery", ExecutorType.human, null, ExecutorType.human.maxTimeoutSeconds(), null, null);
         writer.node(template, confirm, GATE_LABEL, true, GATE_CONFIG, null);
     }
 }

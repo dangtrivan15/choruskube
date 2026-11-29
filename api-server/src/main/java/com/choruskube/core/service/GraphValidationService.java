@@ -2,12 +2,15 @@ package com.choruskube.core.service;
 
 import com.choruskube.core.dto.ValidationResponse;
 import com.choruskube.core.model.DriftRecheckConfig;
+import com.choruskube.core.model.NodeDefinition;
 import com.choruskube.core.model.PullRequestVerificationConfig;
 import com.choruskube.core.model.StoryVersionRecheckConfig;
 import com.choruskube.core.model.TemplateEdge;
 import com.choruskube.core.model.TemplateNode;
+import com.choruskube.core.model.enums.ExecutorType;
 import com.choruskube.core.model.enums.PullRequestMergeMethod;
 import com.choruskube.core.model.enums.RoadmapMaterializeMode;
+import com.choruskube.core.repository.NodeDefinitionRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.*;
@@ -17,9 +20,11 @@ import org.springframework.stereotype.Service;
 public class GraphValidationService {
 
     private final ObjectMapper objectMapper;
+    private final NodeDefinitionRepository nodeDefRepo;
 
-    public GraphValidationService(ObjectMapper objectMapper) {
+    public GraphValidationService(ObjectMapper objectMapper, NodeDefinitionRepository nodeDefRepo) {
         this.objectMapper = objectMapper;
+        this.nodeDefRepo = nodeDefRepo;
     }
 
     public ValidationResponse validate(List<TemplateNode> nodes, List<TemplateEdge> edges) {
@@ -215,8 +220,9 @@ public class GraphValidationService {
             }
         }
 
+        Map<UUID, NodeDefinition> definitions = definitionsOf(nodes);
         for (TemplateNode node : nodes) {
-            validateConfigOverrides(node, errors);
+            validateConfigOverrides(node, definitions.get(node.getNodeDefinitionId()), errors);
         }
 
         // Rule 5: Edge conditions must not collide with the Supervisor's reserved decision
@@ -265,24 +271,49 @@ public class GraphValidationService {
         }
     }
 
-    private void validateConfigOverrides(TemplateNode node, List<String> errors) {
+    private Map<UUID, NodeDefinition> definitionsOf(List<TemplateNode> nodes) {
+        Set<UUID> ids = new HashSet<>();
+        for (TemplateNode node : nodes) {
+            if (node.getNodeDefinitionId() != null) {
+                ids.add(node.getNodeDefinitionId());
+            }
+        }
+        Map<UUID, NodeDefinition> definitions = new HashMap<>();
+        for (NodeDefinition nd : nodeDefRepo.findAllById(ids)) {
+            definitions.put(nd.getId(), nd);
+        }
+        return definitions;
+    }
+
+    private void validateConfigOverrides(TemplateNode node, NodeDefinition definition, List<String> errors) {
         String overridesStr = node.getConfigOverrides();
         if (overridesStr == null || overridesStr.isBlank() || "{}".equals(overridesStr.trim())) {
             return;
         }
         try {
             JsonNode overrides = objectMapper.readTree(overridesStr);
-            if (overrides.has("timeout_seconds")) {
-                JsonNode timeoutNode = overrides.get("timeout_seconds");
-                if (!timeoutNode.isNumber()) {
-                    errors.add("Node '" + node.getLabel() + "': config_overrides.timeout_seconds must be a number");
-                } else {
-                    int timeout = timeoutNode.asInt();
-                    if (timeout != 0 && (timeout < 60 || timeout > 86400)) {
-                        errors.add("Node '" + node.getLabel()
-                                + "': config_overrides.timeout_seconds must be 0 or between 60 and 86400");
-                    }
-                }
+            JsonNode timeoutNode = overrides.get("timeout_seconds");
+            if (timeoutNode != null && !timeoutNode.isNumber()) {
+                errors.add("Node '" + node.getLabel() + "': config_overrides.timeout_seconds must be a number");
+                return;
+            }
+            // The snapshot lays overrides over the definition, so an executor_type override that
+            // turns a human gate into a workload would otherwise keep the human node's week.
+            JsonNode typeNode = overrides.path("executor_type");
+            // A launch reads a non-string type as its text, so "5" would run as an agent.
+            if (!typeNode.isMissingNode() && !typeNode.isTextual()) {
+                errors.add("Node '" + node.getLabel() + "': config_overrides.executor_type must be a string");
+                return;
+            }
+            String type = typeNode.isTextual()
+                    ? typeNode.asText()
+                    : definition != null ? definition.getExecutorType().name() : null;
+            int timeout =
+                    timeoutNode != null ? timeoutNode.asInt() : definition != null ? definition.getTimeoutSeconds() : 0;
+            int max = ExecutorType.maxTimeoutSeconds(type);
+            if (timeout != 0 && (timeout < 60 || timeout > max)) {
+                errors.add("Node '" + node.getLabel() + "': timeout_seconds " + timeout
+                        + " must be 0 or between 60 and " + max + " for a node of executor type '" + type + "'");
             }
         } catch (Exception e) {
             errors.add("Node '" + node.getLabel() + "': invalid config_overrides JSON");

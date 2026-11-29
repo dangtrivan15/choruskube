@@ -116,7 +116,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     // run() early-returns when a template at the current VERSION already exists, so an edit
     // without a bump is a no-op against any environment whose database survived the
     // previous boot.
-    static final int VERSION = 11;
+    static final int VERSION = 12;
 
     private static final String E2E_REPO_URL = "https://github.com/e2e-test/mock-repo";
     private static final String E2E_SECONDARY_REPO_URL = "https://github.com/e2e-test/mock-frontend";

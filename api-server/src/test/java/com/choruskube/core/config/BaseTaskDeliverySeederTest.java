@@ -72,11 +72,11 @@ class BaseTaskDeliverySeederTest extends SharedContextTest {
         return nodeDefRepo.findById(node.getNodeDefinitionId()).orElseThrow();
     }
 
-    // What VERSION 2 seeds: its prompts (shared DeliveryPrompts text included), node configs,
+    // What VERSION 3 seeds: its prompts (shared DeliveryPrompts text included), node configs,
     // input specs and graph. A stored version is never re-seeded, so a change here without a bump
     // leaves existing databases on the old template: bump VERSION and update both pins together.
-    private static final int PINNED_VERSION = 2;
-    private static final String PINNED_SHA256 = "de42e63def99df7c07dbf6d24f68f7cf85d29bc61b4e99d1f0599360aa2d1272";
+    private static final int PINNED_VERSION = 3;
+    private static final String PINNED_SHA256 = "29f1c8822de3586278a74f4d0fdc978e4e0eb4ee12b169e8c62d28085c8bf8b1";
 
     @Test
     void versionTripwire() throws Exception {
@@ -289,7 +289,7 @@ class BaseTaskDeliverySeederTest extends SharedContextTest {
         NodeDefinition def = definitionOf(approve);
         assertThat(def.getName()).isEqualTo("Approve Task Spec");
         assertThat(def.getExecutorType()).isEqualTo(ExecutorType.human);
-        assertThat(def.getTimeoutSeconds()).isEqualTo(86400);
+        assertThat(def.getTimeoutSeconds()).isEqualTo(604800);
 
         JsonNode plan = planGroupOf(approve);
         assertThat(plan).isNotNull();
