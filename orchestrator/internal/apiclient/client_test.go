@@ -279,6 +279,7 @@ func TestMarkTaskIssueClosed_ServerAndNetworkFailuresStayRetryable(t *testing.T)
 func TestWriteExecutionLog(t *testing.T) {
 	runID := uuid.New()
 	execID := uuid.New()
+	logID := uuid.New()
 
 	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodPost, r.Method)
@@ -286,13 +287,14 @@ func TestWriteExecutionLog(t *testing.T) {
 
 		var body map[string]string
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		assert.Equal(t, logID.String(), body["id"])
 		assert.Equal(t, "info", body["level"])
 		assert.Equal(t, "test message", body["message"])
 
 		w.WriteHeader(http.StatusCreated)
 	})
 
-	err := client.WriteExecutionLog(context.Background(), runID, execID, "info", "test message")
+	err := client.WriteExecutionLog(context.Background(), runID, execID, logID, "info", "test message")
 	require.NoError(t, err)
 }
 

@@ -45,6 +45,9 @@ public class InternalRunControllerTest extends SharedContextTest {
     private NodeExecutionRepository execRepo;
 
     @Autowired
+    private ExecutionLogRepository logRepo;
+
+    @Autowired
     private GraphTemplateRepository graphTemplateRepo;
 
     @Autowired
@@ -124,6 +127,53 @@ public class InternalRunControllerTest extends SharedContextTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("pending"))
                 .andExpect(jsonPath("$.iteration").value(1));
+    }
+
+    @Test
+    void createNodeExecution_repeat_answersTheSameRow() throws Exception {
+        Map<String, Object> body = Map.of(
+                "templateNodeId", templateNode.getId().toString(),
+                "graphVersion", 1,
+                "iteration", 1);
+
+        String firstId = mockMvc.perform(post("/internal/runs/" + run.getId() + "/node-executions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String firstIdValue = objectMapper.readTree(firstId).get("id").asText();
+
+        mockMvc.perform(post("/internal/runs/" + run.getId() + "/node-executions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(firstIdValue));
+    }
+
+    @Test
+    void writeExecutionLog_withId_isWrittenOnce() throws Exception {
+        NodeExecution exec = new NodeExecution();
+        exec.setWorkflowRunId(run.getId());
+        exec.setTemplateNodeId(templateNode.getId());
+        exec.setGraphVersion(1);
+        exec = execRepo.save(exec);
+
+        Map<String, Object> body =
+                Map.of("id", UUID.randomUUID().toString(), "level", "info", "message", "Test log message");
+
+        mockMvc.perform(post("/internal/runs/" + run.getId() + "/node-executions/" + exec.getId() + "/logs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/internal/runs/" + run.getId() + "/node-executions/" + exec.getId() + "/logs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isCreated());
+
+        assertThat(logRepo.findByNodeExecutionIdOrderByTimestampAsc(exec.getId()))
+                .hasSize(1);
     }
 
     @Test

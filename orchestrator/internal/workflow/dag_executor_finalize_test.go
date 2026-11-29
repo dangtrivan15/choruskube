@@ -1011,6 +1011,88 @@ func (s *DAGExecutorTestSuite) TestHumanGateCancelledWorkflowWhileWaitingSendsNo
 	s.env.AssertActivityNotCalled(s.T(), "SetNodeDecision", mock.Anything, mock.Anything)
 }
 
+// TestHumanGateHeldClaimGivesUpFailsTheNode: at version 1 of heldClaimFailsNodeChange (the
+// default unstubbed GetVersion answer in tests), a held-approval claim that cannot finish fails
+// the gate's node instead of leaving it waiting. No plan is ever made -- there is no approval id
+// to finalize -- and the run reaches awaiting_retry like any other failed node. A signal sent
+// once that 7-day retry window has passed is never consumed, because by then the run has
+// already ended.
+func (s *DAGExecutorTestSuite) TestHumanGateHeldClaimGivesUpFailsTheNode() {
+	g := s.newGateRun(3600)
+	s.heldApprovalErr = errors.New("api error 500: database unavailable")
+
+	s.expectGateOpened(g)
+	s.expectGateFailed(g, "claim held approval")
+	s.anyOtherStatusWrite()
+
+	var sawAwaitingRetry bool
+	s.env.SetOnActivityStartedListener(func(info *temporalactivity.Info, _ context.Context, args converter.EncodedValues) {
+		if info.ActivityType.Name != "UpdateWorkflowRunStatus" {
+			return
+		}
+		var p activity.UpdateRunStatusParams
+		if args.Get(&p) == nil && p.RunID == g.runID && p.Status == "awaiting_retry" {
+			sawAwaitingRetry = true
+		}
+	})
+
+	// Scheduled past the 7-day retry window: the run has already ended by the time this
+	// would be delivered, proving the gate's failure path listens for nothing at all, not just
+	// that this particular send lost a timing race.
+	s.signalGate(g, 8*24*time.Hour, "approved", "")
+
+	s.runGate(g)
+
+	s.assertCompleted()
+	s.True(sawAwaitingRetry, "run never reached awaiting_retry")
+	s.env.AssertActivityNotCalled(s.T(), "PlanGateFinalize", mock.Anything, mock.Anything)
+	s.env.AssertActivityNotCalled(s.T(), "SetNodeDecision", mock.Anything, mock.Anything)
+}
+
+// TestHumanGateHeldClaimGivesUpBeforeTheMarkerWaits: a history recorded before
+// heldClaimFailsNodeChange existed replays the old behaviour -- a claim that cannot finish logs
+// a warning and the gate keeps waiting, decided by a signal exactly as today.
+func (s *DAGExecutorTestSuite) TestHumanGateHeldClaimGivesUpBeforeTheMarkerWaits() {
+	g := s.newGateRun(3600)
+	s.heldApprovalErr = errors.New("api error 500: database unavailable")
+	// Not .Maybe(): AfterTest's AssertExpectations is what fails a gate that skips this call.
+	s.env.OnGetVersion(heldClaimFailsNodeChange, workflow.DefaultVersion, workflow.Version(1)).
+		Return(workflow.DefaultVersion).Once()
+
+	s.expectGateOpened(g)
+	s.expectGateCompleted(g, "reviewer feedback", "{}")
+	s.anyOtherStatusWrite()
+	s.env.OnActivity("SetNodeDecision", mock.Anything, mock.MatchedBy(func(p activity.SetNodeDecisionParams) bool {
+		return p.NodeExecutionID == g.exec && p.Decision == "approved"
+	})).Return(nil).Once()
+	s.decisionReads(g, "approved")
+	s.signalGate(g, 0, "approved", "")
+
+	s.runGate(g)
+
+	s.assertCompleted()
+	s.env.AssertActivityNotCalled(s.T(), "PlanGateFinalize", mock.Anything, mock.Anything)
+}
+
+// TestHumanGateCancelledWhileClaimingHeldAbandons: a run cancelled while the held-approval claim
+// is still retrying ends the gate's wait without a failed write or a completion -- the same
+// abandonment every other gate step gives a cancelled run.
+func (s *DAGExecutorTestSuite) TestHumanGateCancelledWhileClaimingHeldAbandons() {
+	g := gateRun{runID: s.dagRunID(), node: uuid.New(), exec: uuid.New()}
+	s.heldApprovalErr = errors.New("api error 500: database unavailable")
+	// Lands inside the claim's own retry backoff (attempts at t=0s, 2s, 6s, 14s, 30s), well
+	// before the fifth attempt would exhaust and report back to the workflow.
+	s.env.RegisterDelayedCallback(s.env.CancelWorkflow, time.Second)
+
+	s.env.ExecuteWorkflow(gateWaitAlone, g.runID, g.exec, g.node)
+
+	s.True(s.env.IsWorkflowCompleted())
+	var sent bool
+	s.NoError(s.env.GetWorkflowResult(&sent))
+	s.False(sent, "a cancelled claim sent a completion")
+	s.env.AssertActivityNotCalled(s.T(), "SetNodeDecision", mock.Anything, mock.Anything)
+}
+
 // TestIssueStepFailure_NamesOnlyTheFailureClass: each class gets its fixed text, and the error's
 // own text, which can carry the run's GitHub token, never reaches the gate's note.
 func TestIssueStepFailure_NamesOnlyTheFailureClass(t *testing.T) {

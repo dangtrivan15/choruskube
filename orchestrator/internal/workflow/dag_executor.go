@@ -1621,7 +1621,28 @@ func waitForHumanDecision(
 	workerTaskQueue string,
 ) {
 	finalizer := newGateFinalizer(ctx, acts, runID, execID, nodeID, workerTaskQueue)
-	if held := finalizer.claimHeld(); held != "" && finalizer.settle(held, completionCh) {
+	held, claimErr := finalizer.claimHeld()
+	if claimErr != nil {
+		if ctx.Err() != nil {
+			// Cancelled mid-claim: the run's end voids any held approval the claim did commit, as
+			// an abandoned finalize does. Sending a completion now would only fail on this
+			// already-cancelled context.
+			return
+		}
+		// Oldest supported version is DefaultVersion, which keeps today's wait: the claim may
+		// still have committed, leaving the gate finalizing past a reviewer's reach until its
+		// timeout fails the node or the run ends; either voids the approval.
+		if workflow.GetVersion(ctx, heldClaimFailsNodeChange, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+			workflow.GetLogger(ctx).Warn("Could not claim a held approval; waiting for a decision",
+				"execID", execID, "err", claimErr)
+		} else {
+			completionCh.Send(ctx, nodeCompletion{
+				nodeID: nodeID,
+				err:    fmt.Errorf("claim held approval: %w", claimErr),
+			})
+			return
+		}
+	} else if held != "" && finalizer.settle(held, completionCh) {
 		return
 	}
 
@@ -1773,20 +1794,14 @@ const (
 )
 
 // claimHeld returns the approval held for this gate, which the API has claimed for finalizing,
-// or "" when there is none.
-func (f *gateFinalizer) claimHeld() string {
+// or "" when there is none. An error means the claim step could not finish -- it may or may not
+// have committed -- and waitForHumanDecision, not this method, decides what that does to the gate.
+func (f *gateFinalizer) claimHeld() (string, error) {
 	var held string
-	if err := workflow.ExecuteActivity(f.apiCtx, f.acts.ClaimHeldApproval,
+	err := workflow.ExecuteActivity(f.apiCtx, f.acts.ClaimHeldApproval,
 		activity.GateRef{RunID: f.runID, NodeExecutionID: f.execID},
-	).Get(f.ctx, &held); err != nil {
-		// The claim may still have committed, leaving the gate finalizing past a reviewer's reach
-		// until its timeout fails the node or the run ends; either voids the approval. Failing the
-		// node here would end a gate nobody decided whenever the claim did not commit.
-		workflow.GetLogger(f.ctx).Warn("Could not claim a held approval; waiting for a decision",
-			"execID", f.execID, "err", err)
-		return ""
-	}
-	return held
+	).Get(f.ctx, &held)
+	return held, err
 }
 
 // settle finalizes one approval and reports whether the gate's wait is over.
@@ -1805,6 +1820,11 @@ func (f *gateFinalizer) settle(approvalID string, completionCh workflow.Channel)
 
 // gateIssuesOnWorkerChange is the version marker of the roadmap-write-then-issue-filing branch.
 const gateIssuesOnWorkerChange = "gate-issues-on-worker"
+
+// heldClaimFailsNodeChange is the version marker of the held-approval claim's gate-open failure
+// path: at DefaultVersion the gate keeps waiting on a claim error, as every history recorded
+// before this change did; at version 1 the gate's node fails instead.
+const heldClaimFailsNodeChange = "held-claim-fails-node"
 
 // asyncFinalizeMode is the finalize_mode a human gate is opened with; the API refuses to
 // finalize an approval on a gate it did not write this marker onto.

@@ -18,6 +18,14 @@ public interface NodeExecutionRepository
     List<NodeExecution> findByWorkflowRunId(UUID workflowRunId);
 
     /**
+     * Backs {@link com.choruskube.core.service.InternalRunService#createNodeExecution}'s repeat
+     * check: the unique key {@code (workflow_run_id, template_node_id, iteration)} a Temporal
+     * retry of node creation lands on.
+     */
+    Optional<NodeExecution> findByWorkflowRunIdAndTemplateNodeIdAndIteration(
+            UUID workflowRunId, UUID templateNodeId, int iteration);
+
+    /**
      * Atomic compare-and-set on {@code status}, used to guard exactly-once handling of a human
      * decision signal ({@link com.choruskube.core.service.RunService#signalHumanDecision}).
      *

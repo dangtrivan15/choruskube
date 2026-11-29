@@ -1,6 +1,7 @@
 package activity
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -64,10 +65,11 @@ type AppendRunLogParams struct {
 	RoutedTo     string // comma-separated target labels, empty for failed/terminal
 }
 
-// AppendRunLog reads the existing run log from object storage, appends a new entry,
-// and writes it back. This is safe because the DAG executor processes
-// completions sequentially — no concurrent appends occur.
-// Temporal retries produce the same append (deterministic from params).
+// AppendRunLog reads the existing run log from object storage, appends a new entry, and writes
+// it back. This is safe because the DAG executor processes completions sequentially — no
+// concurrent appends occur. A repeat whose entry (deterministic from params) is already at the
+// log's end writes nothing, so a Temporal retry of this step never duplicates the line every
+// later agent reads.
 // Result, ErrorMessage and ArtifactRefs are each capped to maxRunLogFieldBytes before
 // formatting, so a Worker or agent cannot grow one entry past a fixed size.
 func (a *Activities) AppendRunLog(ctx context.Context, params AppendRunLogParams) error {
@@ -83,6 +85,11 @@ func (a *Activities) AppendRunLog(ctx context.Context, params AppendRunLogParams
 	}
 
 	entry := buildRunLogEntry(params)
+	// Checked against the log's current end only: a genuine second entry with the same content,
+	// appended after something else, must still land.
+	if bytes.HasSuffix(existing, []byte(entry)) {
+		return nil
+	}
 	updated := append(existing, []byte(entry)...)
 	return a.objectStoreClient.PutObject(ctx, key, updated)
 }

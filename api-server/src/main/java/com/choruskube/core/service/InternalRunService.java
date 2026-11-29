@@ -136,15 +136,40 @@ public class InternalRunService {
         // the run id (the agent path has no TenantContext).
         runRepo.findById(runId).orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId));
 
+        int iteration = req.iteration() > 0 ? req.iteration() : 1;
+
+        // A Temporal retry of this step lands on the row the earlier attempt already created.
+        // That row is always still `pending`: nothing else can move it before the workflow holds
+        // its id. Answered as is, with no quota check, no usage record and no status event --
+        // those already ran for the call that inserted it. A row in any other status is not this
+        // repeat's own, so it falls through to the insert below and fails as it does today.
+        Optional<NodeExecution> existing =
+                execRepo.findByWorkflowRunIdAndTemplateNodeIdAndIteration(runId, req.templateNodeId(), iteration);
+        if (existing.isPresent() && existing.get().getStatus() == NodeExecutionStatus.pending) {
+            return toNodeExecResponse(existing.get());
+        }
+
         quotaService.ifPresent(svc -> svc.checkNodeExecutionQuota(runId)); // throws QuotaExceededException (429)
 
         NodeExecution exec = new NodeExecution();
         exec.setWorkflowRunId(runId);
         exec.setTemplateNodeId(req.templateNodeId());
         exec.setGraphVersion(req.graphVersion());
-        exec.setIteration(req.iteration() > 0 ? req.iteration() : 1);
+        exec.setIteration(iteration);
         exec.setLabel(req.label());
-        exec = execRepo.save(exec);
+        try {
+            exec = execRepo.save(exec);
+        } catch (DataIntegrityViolationException raceLoss) {
+            // Lost a concurrent insert of the same key. The winner's row is this repeat's own
+            // exactly when it is still pending; anything else is today's genuine failure.
+            NodeExecution raced = execRepo.findByWorkflowRunIdAndTemplateNodeIdAndIteration(
+                            runId, req.templateNodeId(), iteration)
+                    .orElseThrow(() -> raceLoss);
+            if (raced.getStatus() != NodeExecutionStatus.pending) {
+                throw raceLoss;
+            }
+            return toNodeExecResponse(raced);
+        }
 
         usageSink.record(UsageSink.EXECUTION_STARTED, "node_execution", exec.getId(), null);
 
@@ -162,10 +187,18 @@ public class InternalRunService {
         // and never reveals whether another run's objects exist.
         runStorageScope.requireContainedRefs(exec.getWorkflowRunId(), req.artifactRefs());
 
-        // A retried gate-open write can land after a reviewer's approval claimed the gate. Applied,
-        // it reopens a finalizing gate, and the finalize steps then fail the node.
-        if ("awaiting_human".equals(req.status()) && exec.getStatus() == NodeExecutionStatus.finalizing) {
-            log.info("Ignoring awaiting_human for node execution {} of run {}: it is finalizing", nodeExecId, runId);
+        // A retried gate-open write can land after a decision already claimed the gate --
+        // finalizing (an approval) or running (a final decision, claimed by
+        // NodeExecutionClaimService#compareAndSetStatus). Applied, it would reopen a gate the
+        // workflow is already past, and the next step on that gate's path would then fail the node.
+        if ("awaiting_human".equals(req.status())
+                && (exec.getStatus() == NodeExecutionStatus.finalizing
+                        || exec.getStatus() == NodeExecutionStatus.running)) {
+            log.info(
+                    "Ignoring awaiting_human for node execution {} of run {}: it is {}",
+                    nodeExecId,
+                    runId,
+                    exec.getStatus());
             return toNodeExecResponse(exec);
         }
 
@@ -364,7 +397,20 @@ public class InternalRunService {
         }
     }
 
+    // Transactional only for the caller-fixed-id path: the native insert-if-absent below is a
+    // @Modifying query, which Spring Data does not wrap in its own transaction.
+    @Transactional
     public void writeExecutionLog(UUID runId, UUID nodeExecId, InternalWriteLogRequest req) {
+        if (req.id() != null) {
+            // A Temporal retry of this step fixes the same id, so the repeat's insert is dropped
+            // and nothing is published a second time for it.
+            int inserted =
+                    logRepo.insertIfAbsent(req.id(), nodeExecId, req.level().toLowerCase(), req.message());
+            if (inserted > 0) {
+                eventPublisher.publishNodeLogsUpdated(runId, nodeExecId);
+            }
+            return;
+        }
         ExecutionLog log = new ExecutionLog();
         log.setNodeExecutionId(nodeExecId);
         log.setLevel(LogLevel.valueOf(req.level().toLowerCase()));
