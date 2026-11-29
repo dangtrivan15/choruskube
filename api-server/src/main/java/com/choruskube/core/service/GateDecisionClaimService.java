@@ -148,7 +148,7 @@ public class GateDecisionClaimService {
         DriftRecheckConfig recheck =
                 DriftRecheckConfig.fromConfigOverrides(nodeConfig).orElse(null);
         GateStamp stamp = gateFinalize.claimApproval(
-                run, gate, req.feedback(), attachmentRefs, req.editedCandidates(), recheck, req.decisionId());
+                run, gate, snapshot, req.feedback(), attachmentRefs, req.editedCandidates(), recheck, req.decisionId());
         return new GateClaimResponse(stamp.getId(), null, null);
     }
 

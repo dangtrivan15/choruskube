@@ -223,7 +223,11 @@ public class StorySpecLifecycleService {
         int processed = 0;
         for (UUID storyId : conflictRepo.findStoryIdsWithOpenConflicts()) {
             try {
-                processed += processStory(storyId);
+                StoryPass pass = processStory(storyId);
+                processed += pass.processed();
+                if (pass.ended()) {
+                    break;
+                }
             } catch (Exception e) {
                 warn("Could not process the open conflicts of Story {}; will be retried", storyId, e);
             }
@@ -231,14 +235,18 @@ public class StorySpecLifecycleService {
         return processed;
     }
 
-    private int processStory(UUID storyId) {
+    /** {@code ended}: a resume found its run's workflow unable to accept in time, so the whole pass stops. */
+    private record StoryPass(int processed, boolean ended) {}
+
+    private StoryPass processStory(UUID storyId) {
         Integer currentVersion = specService.currentVersions(List.of(storyId)).get(storyId);
         // No version: the Story was deleted, conflicts and all. An open design run holds every conflict,
         // so one raised during a revision is released against the version it records, never joined to it.
         if (currentVersion == null || specService.openDesignRun(storyId).isPresent()) {
-            return 0;
+            return new StoryPass(0, false);
         }
         int processed = 0;
+        boolean ended = false;
         List<StoryConflict> toRevise = new ArrayList<>();
         UUID autopilotId = null;
         for (StoryConflict conflict : conflictRepo.findByStoryIdAndReleasedAtIsNullOrderByCreatedAtAsc(storyId)) {
@@ -263,6 +271,12 @@ public class StorySpecLifecycleService {
                 }
                 // Otherwise its revision ended without a version. Restarting one each pass would loop, so
                 // it waits for a later version, or for that run's deletion to unassign it (ON DELETE SET NULL).
+            } catch (GateDecisionNotRecordedException e) {
+                // Every reconciler shares this scheduler thread, and each further resume to a workflow
+                // that cannot accept would hold it for another full acceptance wait.
+                warn("Could not resume conflict {} of Story {}; ending this pass", conflict.getId(), storyId, e);
+                ended = true;
+                break;
             } catch (RuntimeException e) {
                 warn("Could not process conflict {} of Story {}; will be retried", conflict.getId(), storyId, e);
             }
@@ -270,10 +284,10 @@ public class StorySpecLifecycleService {
         if (processed > 0) {
             announceQuietly(storyId);
         }
-        if (!toRevise.isEmpty()) {
+        if (!ended && !toRevise.isEmpty()) {
             processed += startRevision(storyId, toRevise, autopilotId);
         }
-        return processed;
+        return new StoryPass(processed, ended);
     }
 
     /**
@@ -344,9 +358,8 @@ public class StorySpecLifecycleService {
             runService.decideGateAsSystem(
                     runId, gateId, new SignalRequest(TaskDeliveryGraph.RESUME, note, guidanceRefs, null));
         });
-        // A 503-class outcome (nothing recorded, decide/retry again) throws out of the lambda above
-        // and propagates past this line; the caller's catch leaves the conflict unreleased for a
-        // later pass to retry, rather than marking it released here.
+        // Reached only once the resume is accepted: a decision that was not recorded throws above,
+        // and the conflict stays open for a later pass to resume.
         conflictRepo.markReleased(conflict.getId(), Instant.now());
         log.info(
                 "Released conflict {} of Story {}: resumed Task run {} on spec v{}",

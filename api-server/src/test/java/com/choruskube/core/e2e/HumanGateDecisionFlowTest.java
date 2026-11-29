@@ -302,6 +302,17 @@ public class HumanGateDecisionFlowTest extends SharedContextTest {
         assertThat(reloaded.getDecision()).isEqualTo("redraft");
         // The decision reached the workflow as a durable Update, never a signal.
         Mockito.verify(mockStub, Mockito.never()).signal(ArgumentMatchers.anyString(), ArgumentMatchers.any());
+
+        // A second click gets today's text, and no second update reaches Temporal.
+        mockMvc.perform(post("/api/v1/runs/" + run.runId() + "/nodes/" + execId + "/signal")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("decision", "redraft"))))
+                .andExpect(status().isConflict())
+                .andExpect(content()
+                        .string(org.hamcrest.Matchers.containsString(
+                                "Cannot signal decision: node execution is not awaiting a human decision")));
+        Mockito.verify(mockStub, Mockito.times(1))
+                .startUpdate(ArgumentMatchers.any(io.temporal.client.UpdateOptions.class), ArgumentMatchers.any());
     }
 
     @Test
@@ -320,7 +331,9 @@ public class HumanGateDecisionFlowTest extends SharedContextTest {
         UUID execId = exec.getId();
 
         GateDecisionUpdateStandIn standIn = new GateDecisionUpdateStandIn(mockMvc, objectMapper);
-        standIn.refuse(mockStub, "GateNotWaiting");
+        // GateUnknown, not GateNotWaiting: on a row still awaiting a decision the API resends that
+        // one through the gate's opening window, which only stretches this test.
+        standIn.refuse(mockStub, "GateUnknown");
 
         mockMvc.perform(post("/api/v1/runs/" + run.runId() + "/nodes/" + execId + "/signal")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -353,6 +366,9 @@ public class HumanGateDecisionFlowTest extends SharedContextTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("decision", "redraft"))))
                 .andExpect(status().isServiceUnavailable());
+
+        // Nothing was recorded, so the gate still awaits a decision.
+        assertThat(execRepo.findById(execId).orElseThrow().getStatus()).isEqualTo(NodeExecutionStatus.awaiting_human);
     }
 
     @Test

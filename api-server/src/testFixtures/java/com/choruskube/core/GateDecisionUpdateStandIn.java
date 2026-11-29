@@ -27,9 +27,9 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
  * claim route via {@link MockMvc} — exactly what the orchestrator's claim step does after Temporal
  * has durably accepted the update — and hands the claim's own answer back as the update's result.
  *
- * <p>The claim route runs in its own transaction on a separate thread (the real {@code
- * startUpdate} call is bounded by a background executor), so the test driving this must commit its
- * fixtures for real rather than relying on {@code @Transactional} rollback — as {@code
+ * <p>Only {@code startUpdate} runs on the API's background executor; the claim itself runs inside
+ * the handle's {@code getResult}, on the request's own thread. A test driving this commits its
+ * fixtures for real rather than relying on {@code @Transactional} rollback, as {@code
  * HumanGateDecisionFlowTest} and {@code AsyncGateFinalizeIntegrationTest} already do.
  */
 public final class GateDecisionUpdateStandIn {

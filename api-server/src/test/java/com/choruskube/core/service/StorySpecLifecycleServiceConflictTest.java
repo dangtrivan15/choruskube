@@ -287,6 +287,64 @@ class StorySpecLifecycleServiceConflictTest extends SharedContextTest {
         assertThat(conflict(parked).getReleasedAt()).isNull();
     }
 
+    @Test
+    void updateIntakeGate_decisionNotRecorded_endsThePassBeforeLaterConflicts() {
+        UUID storyA = makeStory("conflict-release-update-ends-pass-a");
+        approveSpec(storyA, "# Spec v1");
+        Parked firstA = parkedTaskRunUpdateIntake(storyA, 1);
+        Parked secondA = parkedTaskRunUpdateIntake(storyA, 1);
+        approveSpec(storyA, "# Spec v2");
+        UUID storyB = makeStory("conflict-release-update-ends-pass-b");
+        approveSpec(storyB, "# Spec v1");
+        Parked onlyB = parkedTaskRunUpdateIntake(storyB, 1);
+        approveSpec(storyB, "# Spec v2");
+        doThrow(new com.choruskube.core.exception.GateDecisionNotRecordedException("nothing was recorded"))
+                .when(runService)
+                .decideGateAsSystem(
+                        any(), any(), any(), any(com.choruskube.core.dto.GateDecisionDtos.StorySpecMove.class));
+
+        int processed = lifecycle.processConflicts();
+
+        // One wait for acceptance per pass, whichever conflict and Story come first.
+        verify(runService, times(1))
+                .decideGateAsSystem(
+                        any(), any(), any(), any(com.choruskube.core.dto.GateDecisionDtos.StorySpecMove.class));
+        assertThat(processed).isZero();
+        assertThat(conflict(firstA).getReleasedAt()).isNull();
+        assertThat(conflict(secondA).getReleasedAt()).isNull();
+        assertThat(conflict(onlyB).getReleasedAt()).isNull();
+    }
+
+    @Test
+    void updateIntakeGate_repeatedPass_sendsTheSameClickKey() {
+        UUID storyId = makeStory("conflict-release-update-same-key");
+        approveSpec(storyId, "# Spec v1");
+        Parked parked = parkedTaskRunUpdateIntake(storyId, 1);
+        approveSpec(storyId, "# Spec v2");
+        doThrow(new com.choruskube.core.exception.GateDecisionNotRecordedException("nothing was recorded"))
+                .when(runService)
+                .decideGateAsSystem(
+                        any(), any(), any(), any(com.choruskube.core.dto.GateDecisionDtos.StorySpecMove.class));
+
+        lifecycle.processConflicts();
+        lifecycle.processConflicts();
+
+        ArgumentCaptor<SignalRequest> signals = ArgumentCaptor.forClass(SignalRequest.class);
+        verify(runService, times(2))
+                .decideGateAsSystem(
+                        eq(parked.run().getId()),
+                        eq(parked.gate().getId()),
+                        signals.capture(),
+                        any(com.choruskube.core.dto.GateDecisionDtos.StorySpecMove.class));
+        // Temporal answers a repeat of an accepted update id with its first outcome, so a pass that
+        // lost its answer converges instead of resuming the run twice.
+        assertThat(signals.getAllValues())
+                .extracting(SignalRequest::clickKey)
+                .containsExactly(
+                        "resume-" + parked.conflict().getId(),
+                        "resume-" + parked.conflict().getId());
+    }
+
     /** Same fixture as {@link #parkedTaskRun}, but the Await gate takes its decision as a Workflow Update. */
     private Parked parkedTaskRunUpdateIntake(UUID storyId, int raisedAgainst) {
         TaskResponse task = taskService.create(storyId, new TaskRequest("Task", "D"));

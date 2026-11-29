@@ -11,6 +11,8 @@ import com.choruskube.core.exception.GateDecisionNotRecordedException;
 import com.choruskube.core.exception.ValidationException;
 import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.WorkflowRun;
+import com.choruskube.core.model.enums.NodeExecutionStatus;
+import com.choruskube.core.repository.NodeExecutionRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.temporal.client.UpdateOptions;
 import io.temporal.client.WorkflowClient;
@@ -57,10 +59,14 @@ public class GateDecisionUpdateService {
     private static final String GATE_NOT_WAITING = "GateNotWaiting";
     private static final String GATE_UNKNOWN = "GateUnknown";
     private static final String GATE_DECISION_EXPIRED = "GateDecisionExpired";
+    // The server's own failure type, not the orchestrator's: it is the server that fails the update.
+    static final String ACCEPTED_UPDATE_COMPLETED_WORKFLOW = "AcceptedUpdateCompletedWorkflow";
+    static final Duration OPENING_RESEND_INTERVAL = Duration.ofMillis(250);
 
     private static final Logger log = LoggerFactory.getLogger(GateDecisionUpdateService.class);
 
     private final WorkflowClientRegistry workflowClients;
+    private final NodeExecutionRepository execRepo;
     private final GateDecisionProperties properties;
     private final ObjectMapper objectMapper;
     private final Clock clock;
@@ -72,10 +78,12 @@ public class GateDecisionUpdateService {
 
     public GateDecisionUpdateService(
             WorkflowClientRegistry workflowClients,
+            NodeExecutionRepository execRepo,
             GateDecisionProperties properties,
             ObjectMapper objectMapper,
             Clock clock) {
         this.workflowClients = workflowClients;
+        this.execRepo = execRepo;
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.clock = clock;
@@ -132,15 +140,8 @@ public class GateDecisionUpdateService {
                 .plus(properties.getWorkflowTaskTimeout())
                 .plus(properties.getClockMargin());
 
-        WorkflowUpdateHandle<GateClaimResponse> handle;
-        try {
-            handle = runBounded(() -> stub.startUpdate(options, withDeadline), acceptTimeout);
-        } catch (java.util.concurrent.TimeoutException e) {
-            throw new GateDecisionNotRecordedException(
-                    "The decision was not confirmed accepted in time; nothing was recorded. Decide again.");
-        } catch (RuntimeException e) {
-            throw mapDeliveryFailure(e, reply);
-        }
+        WorkflowUpdateHandle<GateClaimResponse> handle =
+                startUpdate(stub, options, withDeadline, gate, now.plus(acceptTimeout), reply);
 
         if (!waitForCompletion) {
             return new SignalResponse(reply, rerouteReasonOrNull);
@@ -150,19 +151,66 @@ public class GateDecisionUpdateService {
             handle.getResult(properties.getCompletionBudget().toMillis(), TimeUnit.MILLISECONDS);
             return new SignalResponse(reply, rerouteReasonOrNull);
         } catch (WorkflowUpdateTimeoutOrCancelledException e) {
-            // Accepted but not finished within budget: the gate's real status follows over STOMP,
-            // which the claim step already published, so the caller need not block any longer.
+            // Accepted but not finished within budget: the gate's status follows over STOMP once
+            // the claim step commits, so the caller need not block any longer.
             return new SignalResponse(reply, rerouteReasonOrNull);
         } catch (RuntimeException e) {
             throw mapCompletionFailure(e);
         }
     }
 
-    private RuntimeException mapDeliveryFailure(RuntimeException e, String reply) {
-        if (containsWorkflowNotFound(e)) {
-            return new GateClaimConflictException("Cannot record this decision: the run's workflow has already ended.");
+    /**
+     * The workflow refuses a gate it is still opening, before its held-approval check, though the
+     * row already awaits a decision; a 409 there would tell the reviewer it was already decided. That
+     * refusal is resent under the same update id, which a rejection does not record, while the row
+     * still awaits one and the window allows.
+     */
+    private WorkflowUpdateHandle<GateClaimResponse> startUpdate(
+            WorkflowStub stub,
+            UpdateOptions<GateClaimResponse> options,
+            GateDecisionUpdateInput input,
+            NodeExecution gate,
+            Instant giveUpAt,
+            String reply) {
+        long resends = properties.getAcceptWindow().toMillis() / OPENING_RESEND_INTERVAL.toMillis() - 1;
+        for (long attempt = 0; ; attempt++) {
+            try {
+                return runBounded(() -> stub.startUpdate(options, input), Duration.between(clock.instant(), giveUpAt));
+            } catch (java.util.concurrent.TimeoutException e) {
+                throw new GateDecisionNotRecordedException(
+                        "The decision was not confirmed accepted in time; nothing was recorded. Decide again.");
+            } catch (RuntimeException e) {
+                if (attempt >= resends
+                        || !GATE_NOT_WAITING.equals(applicationFailureType(e))
+                        || !stillAwaitingDecision(gate)) {
+                    throw mapDeliveryFailure(e, reply);
+                }
+            }
+            pause(OPENING_RESEND_INTERVAL);
         }
+    }
+
+    private boolean stillAwaitingDecision(NodeExecution gate) {
+        return execRepo.findById(gate.getId())
+                .map(fresh -> fresh.getStatus() == NodeExecutionStatus.awaiting_human)
+                .orElse(false);
+    }
+
+    private static void pause(Duration interval) {
+        try {
+            Thread.sleep(interval.toMillis());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new GateDecisionNotRecordedException(
+                    "The decision was not confirmed accepted in time; nothing was recorded. Decide again.");
+        }
+    }
+
+    private RuntimeException mapDeliveryFailure(RuntimeException e, String reply) {
         String type = applicationFailureType(e);
+        if (runEnded(e, type)) {
+            return runEndedConflict();
+        }
         if (GATE_NOT_WAITING.equals(type) || GATE_UNKNOWN.equals(type)) {
             return conflictFor(reply);
         }
@@ -176,14 +224,10 @@ public class GateDecisionUpdateService {
     }
 
     private RuntimeException mapCompletionFailure(RuntimeException e) {
-        // A run can end between acceptance and completion (e.g. cancelled while the claim step is
-        // in flight). The e2e stack's older Temporal server reports that as WorkflowNotFoundException
-        // here, same as an update sent to an already-ended run; a newer server instead names it in
-        // the update's own failure, which applicationFailureType's cause-chain walk also catches.
-        if (containsWorkflowNotFound(e)) {
-            return new GateClaimConflictException("Cannot record this decision: the run's workflow has already ended.");
-        }
         String type = applicationFailureType(e);
+        if (runEnded(e, type)) {
+            return runEndedConflict();
+        }
         if (GATE_DECISION_EXPIRED.equals(type)) {
             return new GateDecisionNotRecordedException(
                     "This decision expired before it completed; nothing was recorded. Decide again.");
@@ -193,12 +237,25 @@ public class GateDecisionUpdateService {
     }
 
     /** Today's exact refusal text for the decision path {@code reply} answers, so either path reads identically. */
-    private static GateClaimConflictException conflictFor(String reply) {
+    static GateClaimConflictException conflictFor(String reply) {
         return SignalResponse.FINALIZING.equals(reply)
                 ? new GateClaimConflictException(
                         "Cannot approve: the gate is not awaiting a decision (already deciding or decided)")
                 : new GateClaimConflictException("Cannot signal decision: node execution is not awaiting a human "
                         + "decision (already decided, or a concurrent request already claimed it)");
+    }
+
+    /**
+     * A run that ended before its update completed: Temporal 1.25 answers not-found, a newer server
+     * fails the accepted update with {@link #ACCEPTED_UPDATE_COMPLETED_WORKFLOW}. Read as a handler
+     * failure instead, the reviewer is told the claim failed on a run that no longer exists.
+     */
+    private static boolean runEnded(Throwable e, String applicationFailureType) {
+        return containsWorkflowNotFound(e) || ACCEPTED_UPDATE_COMPLETED_WORKFLOW.equals(applicationFailureType);
+    }
+
+    private static GateClaimConflictException runEndedConflict() {
+        return new GateClaimConflictException("Cannot record this decision: the run's workflow has already ended.");
     }
 
     private static boolean containsWorkflowNotFound(Throwable e) {

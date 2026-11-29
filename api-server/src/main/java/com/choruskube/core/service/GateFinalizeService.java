@@ -178,7 +178,14 @@ public class GateFinalizeService {
             RoadmapCandidatesDocument approvedCandidates) {
         UUID runId = run.getId();
         GateStamp stamp = claimApproval(
-                run, gate, request.feedback(), request.attachmentRefs(), approvedCandidates, recheckOrNull, null);
+                run,
+                gate,
+                snapshot,
+                request.feedback(),
+                request.attachmentRefs(),
+                approvedCandidates,
+                recheckOrNull,
+                null);
         try {
             runService.signalGate(
                     run, gate.getId(), "approved", request.feedback(), request.attachmentRefs(), stamp.getId());
@@ -200,13 +207,14 @@ public class GateFinalizeService {
     GateStamp claimApproval(
             WorkflowRun run,
             NodeExecution gate,
+            JsonNode snapshot,
             String feedback,
             String attachmentRefs,
             RoadmapCandidatesDocument approvedCandidates,
             DriftRecheckConfig recheckOrNull,
             UUID assignedIdOrNull) {
         UUID runId = run.getId();
-        String label = RunService.nodeLabel(runService.readSnapshot(run), gate.getTemplateNodeId());
+        String label = RunService.nodeLabel(snapshot, gate.getTemplateNodeId());
         StampMode mode = recheckOrNull == null ? StampMode.always : recheckOrNull.stamp();
         return tx.execute(status -> {
             if (claims.compareAndSetStatus(
@@ -219,8 +227,11 @@ public class GateFinalizeService {
             gateRecheck.voidLeftBehind(runId, gate.getTemplateNodeId(), gate.getId());
             // Hibernate flushes inserts before updates, and only one live approval per gate may exist.
             stampRepo.flush();
-            return gateRecheck.begin(
-                    runId, gate, label, mode, feedback, attachmentRefs, approvedCandidates, assignedIdOrNull);
+            // The signal path keeps its own call, so it records the approval exactly as before.
+            return assignedIdOrNull == null
+                    ? gateRecheck.begin(runId, gate, label, mode, feedback, attachmentRefs, approvedCandidates)
+                    : gateRecheck.begin(
+                            runId, gate, label, mode, feedback, attachmentRefs, approvedCandidates, assignedIdOrNull);
         });
     }
 
@@ -646,7 +657,7 @@ public class GateFinalizeService {
             }
             String roadmapNote = plan != null ? plan.fixedNote() : locked.getMaterializationNote();
             String result = RunService.appendNote(
-                    RunService.appendNote(withFeedback(gate.getResult(), locked.getFeedback()), mergeNote),
+                    RunService.appendNote(RunService.withFeedback(gate.getResult(), locked.getFeedback()), mergeNote),
                     roadmapNote);
             String attachments = attachmentsOf(locked);
             recordOnGate(gateExecId, approved, result, attachments);
@@ -715,7 +726,8 @@ public class GateFinalizeService {
             String roadmapNote = locked.getMaterializationNote();
             String result = RunService.appendNote(
                     RunService.appendNote(
-                            RunService.appendNote(withFeedback(gate.getResult(), locked.getFeedback()), mergeNote),
+                            RunService.appendNote(
+                                    RunService.withFeedback(gate.getResult(), locked.getFeedback()), mergeNote),
                             roadmapNote),
                     issueNote);
             String attachments = attachmentsOf(locked);
@@ -962,13 +974,6 @@ public class GateFinalizeService {
         return drift.staleRepos().stream()
                 .allMatch(r -> r.reason() == GateDriftCheckService.Reason.NO_RECORD
                         || r.reason() == GateDriftCheckService.Reason.BASE_GONE);
-    }
-
-    private static String withFeedback(String result, String feedback) {
-        if (feedback == null || feedback.isBlank()) {
-            return result;
-        }
-        return result != null && !result.isBlank() ? result + "\n\n## Reviewer Feedback\n\n" + feedback : feedback;
     }
 
     private static String attachmentsOf(GateStamp stamp) {

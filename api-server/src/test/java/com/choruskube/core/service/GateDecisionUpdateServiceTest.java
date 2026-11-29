@@ -19,13 +19,19 @@ import com.choruskube.core.exception.GateDecisionNotRecordedException;
 import com.choruskube.core.exception.ValidationException;
 import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.WorkflowRun;
+import com.choruskube.core.model.enums.NodeExecutionStatus;
+import com.choruskube.core.repository.NodeExecutionRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import io.temporal.api.common.v1.WorkflowExecution;
 import io.temporal.client.UpdateOptions;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowNotFoundException;
+import io.temporal.client.WorkflowServiceException;
 import io.temporal.client.WorkflowStub;
+import io.temporal.client.WorkflowUpdateException;
 import io.temporal.client.WorkflowUpdateHandle;
 import io.temporal.client.WorkflowUpdateTimeoutOrCancelledException;
 import io.temporal.failure.ApplicationFailure;
@@ -33,6 +39,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
@@ -50,6 +57,7 @@ class GateDecisionUpdateServiceTest {
     @SuppressWarnings("unchecked")
     private WorkflowUpdateHandle<GateClaimResponse> handle = mock(WorkflowUpdateHandle.class);
 
+    private NodeExecutionRepository execRepo;
     private GateDecisionProperties properties;
     private GateDecisionUpdateService service;
     private WorkflowRun run;
@@ -73,7 +81,9 @@ class GateDecisionUpdateServiceTest {
         // Mirrors the production ObjectMapper bean, which Spring Boot's Jackson auto-config
         // registers this module on by default (jackson-datatype-jsr310 is on the classpath).
         ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
-        service = new GateDecisionUpdateService(registry, properties, objectMapper, Clock.fixed(NOW, ZoneOffset.UTC));
+        execRepo = mock(NodeExecutionRepository.class);
+        service = new GateDecisionUpdateService(
+                registry, execRepo, properties, objectMapper, Clock.fixed(NOW, ZoneOffset.UTC));
 
         run = new WorkflowRun();
         run.setId(UUID.randomUUID());
@@ -211,6 +221,66 @@ class GateDecisionUpdateServiceTest {
     }
 
     @Test
+    void gateStillOpening_isResentUnderTheSameId_untilTheWorkflowAcceptsIt() {
+        properties.setAcceptWindow(Duration.ofSeconds(1));
+        awaitingInTheDatabase();
+        when(stub.startUpdate(any(UpdateOptions.class), any()))
+                .thenThrow(ApplicationFailure.newFailure("not waiting", "GateNotWaiting"))
+                .thenReturn(handle);
+        when(handle.getResult(anyLongTimeout(), any(TimeUnit.class)))
+                .thenReturn(new GateClaimResponse(null, "r", "{}"));
+
+        SignalResponse response = service.deliver(run, gate, input(), "k", SignalResponse.SIGNALED, true);
+
+        assertThat(response.outcome()).isEqualTo(SignalResponse.SIGNALED);
+        org.mockito.ArgumentCaptor<UpdateOptions> ids = org.mockito.ArgumentCaptor.forClass(UpdateOptions.class);
+        verify(stub, org.mockito.Mockito.times(2)).startUpdate(ids.capture(), any());
+        // The same id both times, so a reviewer's resend still matches whichever attempt was accepted.
+        assertThat(ids.getAllValues())
+                .extracting(UpdateOptions::getUpdateId)
+                .containsOnly("gate-decision-" + gate.getId() + "-k");
+    }
+
+    @Test
+    void gateNotWaiting_onARowNoLongerAwaiting_isRefusedAtOnce() {
+        properties.setAcceptWindow(Duration.ofSeconds(1));
+        NodeExecution decided = new NodeExecution();
+        decided.setId(gate.getId());
+        decided.setStatus(NodeExecutionStatus.running);
+        when(execRepo.findById(gate.getId())).thenReturn(Optional.of(decided));
+        when(stub.startUpdate(any(UpdateOptions.class), any()))
+                .thenThrow(ApplicationFailure.newFailure("not waiting", "GateNotWaiting"));
+
+        assertThatThrownBy(() -> service.deliver(run, gate, input(), "k", SignalResponse.SIGNALED, true))
+                .isInstanceOf(GateClaimConflictException.class);
+
+        verify(stub, org.mockito.Mockito.times(1)).startUpdate(any(UpdateOptions.class), any());
+    }
+
+    @Test
+    void gateNeverStopsOpening_isRefused409_onceTheAcceptWindowIsSpent() {
+        properties.setAcceptWindow(Duration.ofSeconds(1));
+        awaitingInTheDatabase();
+        when(stub.startUpdate(any(UpdateOptions.class), any()))
+                .thenThrow(ApplicationFailure.newFailure("not waiting", "GateNotWaiting"));
+
+        assertThatThrownBy(() -> service.deliver(run, gate, input(), "k", SignalResponse.SIGNALED, true))
+                .isInstanceOf(GateClaimConflictException.class)
+                .hasMessageContaining("Cannot signal decision");
+
+        long sent =
+                properties.getAcceptWindow().toMillis() / GateDecisionUpdateService.OPENING_RESEND_INTERVAL.toMillis();
+        verify(stub, org.mockito.Mockito.times((int) sent)).startUpdate(any(UpdateOptions.class), any());
+    }
+
+    private void awaitingInTheDatabase() {
+        NodeExecution fresh = new NodeExecution();
+        fresh.setId(gate.getId());
+        fresh.setStatus(NodeExecutionStatus.awaiting_human);
+        when(execRepo.findById(gate.getId())).thenReturn(Optional.of(fresh));
+    }
+
+    @Test
     void gateNotWaiting_onAnApprovalPath_refusedWithApprovalText() {
         when(stub.startUpdate(any(UpdateOptions.class), any()))
                 .thenThrow(ApplicationFailure.newFailure("not waiting", "GateNotWaiting"));
@@ -268,6 +338,36 @@ class GateDecisionUpdateServiceTest {
 
         assertThatThrownBy(() -> service.deliver(run, gate, input(), "k", SignalResponse.SIGNALED, true))
                 .isInstanceOf(GateClaimConflictException.class);
+    }
+
+    @Test
+    void newerServersRunEndedFailure_atCompletion_mapsToConflict409() {
+        // A server newer than the e2e stack's fails an accepted update whose run ended with this
+        // failure instead of answering not-found.
+        stubAccepted();
+        when(handle.getResult(anyLongTimeout(), any(TimeUnit.class)))
+                .thenThrow(new WorkflowUpdateException(
+                        execution(),
+                        "gate-decision-x-k",
+                        "gate-decision",
+                        ApplicationFailure.newNonRetryableFailure(
+                                "Workflow Update failed because the Workflow completed before the Update completed.",
+                                "AcceptedUpdateCompletedWorkflow")));
+
+        assertThatThrownBy(() -> service.deliver(run, gate, input(), "k", SignalResponse.SIGNALED, true))
+                .isInstanceOf(GateClaimConflictException.class)
+                .hasMessageContaining("already ended");
+    }
+
+    @Test
+    void temporalUnreachable_isNotRecorded503() {
+        when(stub.startUpdate(any(UpdateOptions.class), any()))
+                .thenThrow(new WorkflowServiceException(
+                        execution(), "DAGExecutorWorkflow", new StatusRuntimeException(Status.UNAVAILABLE)));
+
+        assertThatThrownBy(() -> service.deliver(run, gate, input(), "k", SignalResponse.SIGNALED, true))
+                .isInstanceOf(GateDecisionNotRecordedException.class)
+                .hasMessageContaining("nothing was recorded");
     }
 
     @Test

@@ -210,6 +210,63 @@ class RunServiceGateDecisionUpdateTest {
     }
 
     @Test
+    void decisionOffTheGatesEdges_refusesBeforeAnyGateDecisionUpdateCall() {
+        stubExec();
+        stubRun(PLAIN_GATE, null, null);
+
+        assertThatThrownBy(() -> service.signalHumanDecision(
+                        runId, nodeExecId, new SignalRequest("not-an-edge", null, null, null)))
+                .isInstanceOf(com.choruskube.core.exception.BadRequestException.class);
+
+        verifyNoInteractions(gateDecisionUpdate, nodeExecutionClaimService);
+    }
+
+    @Test
+    void decidedGate_finalDecision_refusedWithTodaysText_beforeAnyGateDecisionUpdateCall() {
+        NodeExecution exec = stubExec();
+        exec.setStatus(NodeExecutionStatus.running);
+        stubRun(PLAIN_GATE, null, null);
+
+        assertThatThrownBy(() ->
+                        service.signalHumanDecision(runId, nodeExecId, new SignalRequest("redraft", null, null, null)))
+                .isInstanceOf(com.choruskube.core.exception.GateClaimConflictException.class)
+                .hasMessage("Cannot signal decision: node execution is not awaiting a human decision "
+                        + "(already decided, or a concurrent request already claimed it)");
+
+        verifyNoInteractions(gateDecisionUpdate, nodeExecutionClaimService);
+    }
+
+    @Test
+    void decidedGate_approval_refusedWithTodaysText_beforeAnyGateDecisionUpdateCall() {
+        NodeExecution exec = stubExec();
+        exec.setStatus(NodeExecutionStatus.finalizing);
+        exec.setFinalizeMode("async");
+        stubRun(MERGE_GATE, null, null);
+
+        assertThatThrownBy(() ->
+                        service.signalHumanDecision(runId, nodeExecId, new SignalRequest("approved", null, null, null)))
+                .isInstanceOf(com.choruskube.core.exception.GateClaimConflictException.class)
+                .hasMessage("Cannot approve: the gate is not awaiting a decision (already deciding or decided)");
+
+        verifyNoInteractions(gateDecisionUpdate, gateFinalize);
+    }
+
+    @Test
+    void decidedGate_keyedRequest_stillReachesTemporal_whichAnswersAResendWithItsFirstOutcome() {
+        NodeExecution exec = stubExec();
+        exec.setStatus(NodeExecutionStatus.running);
+        stubRun(PLAIN_GATE, null, null);
+        when(gateDecisionUpdate.deliver(any(), any(), any(), eq("k-1"), anyString(), anyBoolean()))
+                .thenReturn(SignalResponse.signaled());
+
+        SignalResponse response =
+                service.signalHumanDecision(runId, nodeExecId, new SignalRequest("redraft", null, null, null, "k-1"));
+
+        assertThat(response.outcome()).isEqualTo(SignalResponse.SIGNALED);
+        verifyNoInteractions(nodeExecutionClaimService);
+    }
+
+    @Test
     void finalizeModeMismatch_refusesWithoutCallingGateDecisionUpdate() {
         NodeExecution exec = stubExec();
         exec.setFinalizeMode(null); // not "async"

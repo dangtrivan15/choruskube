@@ -790,6 +790,12 @@ public class RunService {
         } else {
             reply = SignalResponse.SIGNALED;
         }
+        // Only a request without a click key: it can never be a resend, so on a gate no longer
+        // awaiting it is refused here. A keyed one must reach Temporal, which answers a resend of an
+        // accepted decision with that decision's own outcome.
+        if (request.clickKey() == null && exec.getStatus() != NodeExecutionStatus.awaiting_human) {
+            throw GateDecisionUpdateService.conflictFor(reply);
+        }
 
         GateDecisionUpdateInput input = new GateDecisionUpdateInput(
                 exec.getId().toString(),
@@ -819,13 +825,18 @@ public class RunService {
                 || !"approved".equalsIgnoreCase(request.decision())) {
             return Optional.empty();
         }
-        Optional<StoryVersionStale> stale = storyVersionStale(run, exec.getTemplateNodeId(), readSnapshot(run));
+        JsonNode snapshot = readSnapshot(run);
+        Optional<StoryVersionStale> stale = storyVersionStale(run, exec.getTemplateNodeId(), snapshot);
         if (stale.isEmpty()) {
             return Optional.empty();
         }
         if (stale.get().revisionRunId() != null) {
             throw new ConflictException(stale.get().reason());
         }
+        // The claim stores this as the gate's decision, which routing matches against the edges, so
+        // it takes the edge's own spelling here as the signal path's own decideGate call does.
+        String route = validateDecisionAgainstEdges(
+                snapshot, exec.getTemplateNodeId(), stale.get().route());
 
         int planned = stale.get().planned();
         StorySpecVersion current = stale.get().current();
@@ -836,7 +847,7 @@ public class RunService {
 
         GateDecisionUpdateInput input = new GateDecisionUpdateInput(
                 exec.getId().toString(),
-                stale.get().route(),
+                route,
                 guidance,
                 request.attachmentRefs(),
                 null,
@@ -854,7 +865,7 @@ public class RunService {
                 "Approval of gate {} of run {} became '{}': {}",
                 exec.getId(),
                 run.getId(),
-                stale.get().route(),
+                route,
                 stale.get().reason());
         return Optional.of(response);
     }
