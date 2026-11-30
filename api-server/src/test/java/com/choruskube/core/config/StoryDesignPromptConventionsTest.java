@@ -49,6 +49,7 @@ class StoryDesignPromptConventionsTest {
     @Test
     void draftPromptDefinesEveryStorySpecSection() {
         assertThat(DRAFT_STORY_SPEC_PROMPT)
+                .contains("## At a glance")
                 .contains("## Context")
                 .contains("## Approach")
                 .contains("## Architecture")
@@ -58,6 +59,43 @@ class StoryDesignPromptConventionsTest {
                 .contains("## Manual Operations")
                 .contains("## Tasks")
                 .contains("## Revisions");
+    }
+
+    @Test
+    void draftPromptOpensTheSpecWithTheFirstScreen() {
+        int glance = DRAFT_STORY_SPEC_PROMPT.indexOf("\n## At a glance\n");
+        int context = DRAFT_STORY_SPEC_PROMPT.indexOf("\n## Context\n");
+        assertThat(DRAFT_STORY_SPEC_PROMPT).contains(SpecFirstScreen.AT_A_GLANCE);
+        assertThat(glance).isNotNegative();
+        assertThat(context).isNotNegative();
+        assertThat(glance).isLessThan(context);
+    }
+
+    @Test
+    void draftPromptKeepsOneDiagramAboveTheFold() {
+        assertThat(DRAFT_STORY_SPEC_PROMPT).doesNotContain("Redraw the Context diagram as it works after");
+        assertThat(collapsed(DRAFT_STORY_SPEC_PROMPT)).contains("At a glance and Context each hold one flowchart");
+    }
+
+    @Test
+    void draftPromptSizesTheSpecByItsDecisions() {
+        assertThat(DRAFT_STORY_SPEC_PROMPT).doesNotContain("200–500 lines");
+        assertThat(collapsed(DRAFT_STORY_SPEC_PROMPT)).contains("Length follows the decisions");
+    }
+
+    @Test
+    void draftPromptAddsTheFirstScreenToARevisedSpecWithoutOne() {
+        assertThat(collapsed(DRAFT_STORY_SPEC_PROMPT)).contains("A spec without `## At a glance` gains one");
+    }
+
+    @Test
+    void reviewPromptChecksTheFirstScreen() {
+        assertThat(collapsed(STORY_SPEC_REVIEW_PROMPT))
+                .contains("`## At a glance`")
+                .contains("At a glance and Context each holding one flowchart")
+                .contains("fits one screen")
+                .contains("Needs you lists only Caveats tagged \"Needs human decision\"")
+                .contains("never a color");
     }
 
     @Test
