@@ -15,11 +15,11 @@ zones:
       containers it runs: any container may reach any service on the stack's
       network, the database, Temporal and every object-store port included. The
       host is assumed to sit on a network its operator trusts. People who do not
-      trust each other must not share a stack. Why:
-      docs/decisions/2026-11-28---01-compose-stacks-are-a-trusted-environment-not-a-boundary.md
-      and SECURITY.md (threat model).
+      trust each other must not share a stack. SECURITY.md states the same
+      threat model.
     trust: operator
-    # Deliberately empty: the decision in the description says nothing here is a boundary.
+    decision: docs/decisions/2026-11-28---01-compose-stacks-are-a-trusted-environment-not-a-boundary.md
+    # Deliberately empty: the decision above says nothing here is a boundary.
     enforcedBy: []
     place: [main]
   - id: internet

@@ -10,42 +10,43 @@ description: >-
   Postgres, Temporal and the object store run is the operator's choice.
 trustLevels: [external, agent, operator]
 zones:
-  - id: operator
+  # Sibling trust zones under an untrusted parent, not agent-pods nested inside
+  # operator: a nested trust zone never sees the outer zone's enforcement, so
+  # nesting would hide the agent -> store crossings from anything set on operator.
+  - id: install
     type: zone/environment
-    displayName: Operator's infrastructure
+    displayName: The operator's install
     description: >-
-      Everything the one operator runs or rents. Core says nothing about where
-      the stores run inside it, so they are placed here rather than in the
-      cluster.
-    trust: operator
-    place: [main:postgres, main:temporal, main:object-store]
+      Everything the one operator runs or rents, split by who holds what. By
+      core's defaults the agent Jobs launch in the API server's own namespace
+      (choruskube), so the two trust zones below share a cluster and a
+      namespace; the split is by principal, not by network location.
     zones:
-      - id: cluster
-        type: zone/cluster
-        zones:
-          - id: choruskube
-            type: zone/namespace
-            displayName: ChorusKube namespace
-            description: >-
-              The API server, orchestrator, Worker and web UI. By core's
-              defaults the agent Jobs launch here too.
-            # Open question: core ships no NetworkPolicy, so nothing at the
-            # network layer is claimed for traffic entering this namespace.
-            place: [main:api-server, main:orchestrator, main:worker, main:web-ui]
-            zones:
-              - id: agent-pods
-                displayName: Agent pods
-                description: >-
-                  The Jobs the Kubernetes executor launches. A lower-trust
-                  principal by design: each holds only its own execution's job
-                  secret, the run's GitHub token and the install's Claude token,
-                  never a store or database credential. Pods run non-root with
-                  all capabilities dropped and no service-account token
-                  (worker/executor/k8s/kubernetes.go).
-                trust: agent
-                # Open question: no enforcement is claimed for traffic entering
-                # the agent pods; only down crossings (from the Worker) enter.
-                place: [main:agent-workload]
+      - id: operator
+        displayName: Operator services and stores
+        description: >-
+          The API server, orchestrator, Worker and web UI in the choruskube
+          namespace, and the stores, wherever the operator runs them. Core has
+          no login: the web UI and the API must not be reachable from beyond
+          the operator's own network.
+        trust: operator
+        # Open question: core ships no NetworkPolicy, so nothing at the network
+        # layer is claimed for traffic entering these services or the stores.
+        place:
+          [main:api-server, main:orchestrator, main:worker, main:web-ui,
+           main:postgres, main:temporal, main:object-store]
+      - id: agent-pods
+        displayName: Agent pods
+        description: >-
+          The Jobs the Kubernetes executor launches. A lower-trust principal by
+          design: each holds only its own execution's job secret, the run's
+          GitHub token and the install's Claude token, never a store or database
+          credential. Pods run non-root with all capabilities dropped and no
+          service-account token (worker/executor/k8s/kubernetes.go).
+        trust: agent
+        # Open question: no enforcement is claimed for traffic entering the
+        # agent pods; only down crossings (from the Worker) enter.
+        place: [main:agent-workload]
   - id: internet
     type: zone/network
     displayName: Third-party services
