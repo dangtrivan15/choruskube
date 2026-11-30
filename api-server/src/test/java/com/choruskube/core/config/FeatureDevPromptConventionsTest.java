@@ -207,7 +207,7 @@ class FeatureDevPromptConventionsTest {
                 .contains("Mark each flaw where it sits on the diagram")
                 .contains("with the number of the flaw it closes in Context")
                 .contains("Every flaw has a fix, or a Caveat")
-                .as("classDef styles only nodes, and edge classes need syntax older mermaid cannot parse")
+                .as("where the theme's colors never load, the stroke is the only cue that an edge changed")
                 .contains("an edge drawn `-.->`")
                 .as("two independently laid-out diagrams cannot be compared by eye")
                 .contains("keeping its node ids and their order")
@@ -482,8 +482,19 @@ class FeatureDevPromptConventionsTest {
         assertThat(promptField("SPEC_REVIEW_PROMPT").replaceAll("\\s+", " "))
                 .contains("an unnumbered")
                 .contains("At a glance and Context each holding one flowchart")
-                .contains("fits one screen")
-                .contains("Needs you lists only Caveats tagged \"Needs human decision\"")
+                .as("a check appended to another item is skimmed with it")
+                .contains("12. **First screen**: `## At a glance` fits one screen")
+                .contains("each Needs you line answers a Caveat tagged \"Needs human decision\"")
+                .doesNotContain("Needs you lists only Caveats")
                 .contains("never a color");
+    }
+
+    @Test
+    void specContextLeavesTheFixToTheFirstScreen() throws Exception {
+        assertThat(promptField("SPEC_AND_PLAN_PROMPT").replaceAll("\\s+", " "))
+                .as("At a glance sits above Context, so Context cannot come before any solution")
+                .doesNotContain("before any solution appears")
+                .doesNotContain("No solution yet")
+                .contains("it does not propose the fix — At a glance and Approach do");
     }
 }

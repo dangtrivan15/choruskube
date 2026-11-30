@@ -85,7 +85,20 @@ class StoryDesignPromptConventionsTest {
 
     @Test
     void draftPromptAddsTheFirstScreenToARevisedSpecWithoutOne() {
-        assertThat(collapsed(DRAFT_STORY_SPEC_PROMPT)).contains("A spec without `## At a glance` gains one");
+        assertThat(collapsed(DRAFT_STORY_SPEC_PROMPT))
+                .contains("A spec without `## At a glance` gains one")
+                .as("a revised old spec otherwise carries two diagrams of the change")
+                .contains("its old Approach diagram moves into it")
+                .contains("remove that diagram from `## Approach`, which keeps its paragraph");
+    }
+
+    @Test
+    void draftPromptContextLeavesTheFixToTheFirstScreen() {
+        assertThat(collapsed(DRAFT_STORY_SPEC_PROMPT))
+                .as("At a glance sits above Context, so Context cannot come before any solution")
+                .doesNotContain("before any solution appears")
+                .doesNotContain("No solution yet")
+                .contains("it does not propose the fix — At a glance and Approach do");
     }
 
     @Test
@@ -93,8 +106,10 @@ class StoryDesignPromptConventionsTest {
         assertThat(collapsed(STORY_SPEC_REVIEW_PROMPT))
                 .contains("`## At a glance`")
                 .contains("At a glance and Context each holding one flowchart")
-                .contains("fits one screen")
-                .contains("Needs you lists only Caveats tagged \"Needs human decision\"")
+                .as("a check appended to another item is skimmed with it")
+                .contains("14. **First screen**: `## At a glance` fits one screen")
+                .contains("each Needs you line answers a Caveat tagged \"Needs human decision\"")
+                .doesNotContain("Needs you lists only Caveats")
                 .contains("never a color");
     }
 

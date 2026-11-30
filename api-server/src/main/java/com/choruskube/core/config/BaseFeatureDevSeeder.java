@@ -163,10 +163,10 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
 
             ## 1. Context
 
-            Your reader knows the system and is about to judge a change to it. Show
-            them how the part this change touches works today, and what is wrong
-            with it, before any solution appears. One or two sentences may frame the
-            need before the diagram.
+            Your reader knows the system and is about to judge a change to it.
+            Context shows them how the part this change touches works today and what
+            is wrong with it; it does not propose the fix — At a glance and Approach
+            do. One or two sentences may frame the need before the diagram.
 
             Draw that mechanism as it works today, as one mermaid `flowchart` of
             about ten nodes or fewer. Its nodes are the components a reviewer knows
@@ -187,29 +187,30 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
 
             Close with the outcome in one or two sentences, for whoever the change
             reaches (users, operators or maintainers), and a one-line list of repos
-            touched. No solution yet.
+            touched.
 
             ## 2. Approach
 
             The At a glance diagram shows the change. Here, in one short paragraph,
             say what no single number carries: the principle the fixes share, what
-            deliberately stays, and why the change is safe to ship as designed — what
-            keeps in-flight work, older components and stored data correct.
+            deliberately stays, and why the change is safe to ship as designed —
+            what keeps in-flight work, older components and stored data correct.
             Name the pattern when a real one applies, together with what makes it
             that pattern ("the gate is an outbox: it records the intent in
             the same transaction, and a later step delivers it"). When none applies,
             leave the slot out: never invent a name, and never write that none fits.
 
-            The numbers pair Context with At a glance. Every flaw has a fix, or a Caveat
-            that says why it stays; a fix with no flaw behind it is scope the reader
-            was never shown a need for. One fix may close several flaws: give it
-            each of their numbers. A change made only because a fix requires it (a
-            field that carried what a fix removes, a library only the removed code
-            used) rides on that fix's number rather than getting a flaw of its own.
+            The numbers pair Context with At a glance. Every flaw has a fix, or a
+            Caveat that says why it stays; a fix with no flaw behind it is scope the
+            reader was never shown a need for. One fix may close several flaws:
+            give it each of their numbers. A change made only because a fix requires
+            it (a field that carried what a fix removes, a library only the removed
+            code used) rides on that fix's number rather than getting a flaw of its
+            own.
 
             The diagrams carry the mechanism, so the lines under them do not retell
-            it. A reviewer who reads only At a glance should know what changes, why, and
-            what it costs.
+            it. A reviewer who reads only At a glance should know what changes, why,
+            and what it costs.
 
             ## 3. Architecture
 
@@ -238,8 +239,8 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
             dropped, while Runtime Flow merges into each repo's architecture doc as
             the present-tense design. So draw the end state one level below At a
             glance — the calls in order, who authenticates to whom, what is
-            asynchronous — rather than the At a glance flowchart redrawn, and carry none of its
-            flaw numbers.
+            asynchronous — rather than the At a glance flowchart redrawn, and carry
+            none of its flaw numbers.
 
             - Always include the happy path across all participating components
               (browser/client → ingress → service → DB → back, as applicable).
@@ -473,8 +474,8 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
               with the same node ids. Every numbered flaw has a fix at its number or
               a Caveat; every fix answers a flaw. Their nodes are components; no
               endpoint, class, field or table name appears in either section.
-            - Someone who reads only At a glance knows what changes, why, and what it
-              costs. No later diagram redraws it.
+            - Someone who reads only At a glance knows what changes, why, and what
+              it costs. No later diagram redraws it.
             - Architecture contains no per-repo subsections. Expected Changed Files
               contains nothing but per-repo one-line file lists. They have inverted
               structures by design.
@@ -572,9 +573,10 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
 
             The spec follows a fixed structure:
 
-              Part 1: an unnumbered At a glance, then eight numbered sections: Context, Approach, Architecture
-              (seams, then Runtime Flow), Technical Decisions, Caveats, Expected
-              Changed Files, Testing Strategy, Manual Operations
+              Part 1: an unnumbered At a glance, then eight numbered sections:
+              Context, Approach, Architecture (seams, then Runtime Flow), Technical
+              Decisions, Caveats, Expected Changed Files, Testing Strategy, Manual
+              Operations
               Part 2: Implementation Plan (task ordering, cross-repo sync points,
               file-level test cases, migrations, verification commands)
 
@@ -621,18 +623,21 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
             10. **Deployment gaps**: env vars, secrets, migrations, config absent
                 from Manual Operations or Part 2 migrations.
             11. **Before and after**: Context draws today's mechanism with each
-                flaw numbered on it and its cost stated; At a glance redraws the same
-                nodes after the change, each fix at its flaw's number. Every flaw
-                has a fix or a Caveat, and every fix answers a flaw. Nodes are
+                flaw numbered on it and its cost stated; At a glance redraws the
+                same nodes after the change, each fix at its flaw's number. Every
+                flaw has a fix or a Caveat, and every fix answers a flaw. Nodes are
                 components: endpoint, class, field and table names move to
                 Architecture. The lines under each diagram do not retell it.
                 Approach names a pattern only when one really applies, says what
                 makes it that pattern, and otherwise leaves the slot out.
-                Architecture's diagrams zoom in: none redraws the At a glance diagram,
-                and Runtime Flow carries no flaw numbers. `## At a glance` fits one
-                screen; its diagram marks differences by stroke and by the classes
-                `added`, `removed` and `changed`, never a color; Needs you lists only
-                Caveats tagged "Needs human decision"; Adds agrees with Architecture.
+                Architecture's diagrams zoom in: none redraws the At a glance
+                diagram, and Runtime Flow carries no flaw numbers.
+            12. **First screen**: `## At a glance` fits one screen. Its diagram
+                marks differences by stroke and by the classes `added`, `removed`
+                and `changed`, never a color. Needs you holds one line per decision,
+                with its question, its options and the default that approving
+                accepts, and each Needs you line answers a Caveat tagged "Needs
+                human decision". Adds agrees with Architecture.
 
             ## Deferral criteria (for checklist items 6 and 8)
 

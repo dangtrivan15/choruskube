@@ -292,8 +292,10 @@ class TaskDeliveryPromptConventionsTest {
         assertThat(collapsed(TASK_SPEC_REVIEW_PROMPT))
                 .contains("`## At a glance`")
                 .contains("At a glance and Context each holding one flowchart")
-                .contains("fits one screen")
-                .contains("Needs you lists only Caveats tagged \"Needs human decision\"")
+                .as("a check appended to another item is skimmed with it")
+                .contains("15. **First screen**: `## At a glance` fits one screen")
+                .contains("each Needs you line answers a Caveat tagged \"Needs human decision\"")
+                .doesNotContain("Needs you lists only Caveats")
                 .contains("never a color");
     }
 }

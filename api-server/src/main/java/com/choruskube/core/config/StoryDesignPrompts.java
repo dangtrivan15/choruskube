@@ -86,10 +86,10 @@ final class StoryDesignPrompts {
 
             ## Context
 
-            Your reader knows the system and is about to judge a change to it. Show
-            them how the part this Story touches works today, and what is wrong
-            with it, before any solution appears. One or two sentences may frame the
-            need before the diagram.
+            Your reader knows the system and is about to judge a change to it.
+            Context shows them how the part this Story touches works today and what
+            is wrong with it; it does not propose the fix — At a glance and Approach
+            do. One or two sentences may frame the need before the diagram.
 
             Draw that mechanism as it works today, as one mermaid `flowchart` of
             about ten nodes or fewer. Its nodes are the components a reviewer knows
@@ -110,7 +110,7 @@ final class StoryDesignPrompts {
 
             Close with the outcome in one or two sentences, for whoever the change
             reaches (users, operators or maintainers), and a one-line list of repos
-            touched. No solution yet.
+            touched.
 
             ## Approach
 
@@ -124,16 +124,17 @@ final class StoryDesignPrompts {
             transaction, and a later step delivers it"). When none applies, leave
             the slot out: never invent a name, and never write that none fits.
 
-            The numbers pair Context with At a glance. Every flaw has a fix, or a Caveat
-            that says why it stays; a fix with no flaw behind it is scope the reader
-            was never shown a need for. One fix may close several flaws: give it
-            each of their numbers. A change made only because a fix requires it (a
-            field that carried what a fix removes, a library only the removed code
-            used) rides on that fix's number rather than getting a flaw of its own.
+            The numbers pair Context with At a glance. Every flaw has a fix, or a
+            Caveat that says why it stays; a fix with no flaw behind it is scope the
+            reader was never shown a need for. One fix may close several flaws:
+            give it each of their numbers. A change made only because a fix requires
+            it (a field that carried what a fix removes, a library only the removed
+            code used) rides on that fix's number rather than getting a flaw of its
+            own.
 
             The diagrams carry the mechanism, so the lines under them do not retell
-            it. A reviewer who reads only At a glance should know what changes, why, and
-            what it costs.
+            it. A reviewer who reads only At a glance should know what changes, why,
+            and what it costs.
 
             ## Architecture
 
@@ -157,12 +158,12 @@ final class StoryDesignPrompts {
             Close the section with one more subsection, `### Runtime Flow`, after
             the last seam: end-to-end runtime behavior across all affected repos, as
             one or more mermaid `sequenceDiagram` blocks. REQUIRED, not optional. It
-            is the one diagram that outlives the Story: At a glance, Context and Approach
-            tell the story of this change and are dropped, while Runtime Flow merges into
-            each repo's architecture doc as the present-tense design. So draw the
-            end state one level below At a glance — the calls in order, who
-            authenticates to whom, what is asynchronous — rather than the At a glance
-            flowchart redrawn, and carry none of its flaw numbers.
+            is the one diagram that outlives the Story: At a glance, Context and
+            Approach tell the story of this change and are dropped, while Runtime
+            Flow merges into each repo's architecture doc as the present-tense
+            design. So draw the end state one level below At a glance — the calls in
+            order, who authenticates to whom, what is asynchronous — rather than the
+            At a glance flowchart redrawn, and carry none of its flaw numbers.
 
             - Always include the happy path across all participating components
               (browser/client → ingress → service → DB → back, as applicable).
@@ -427,7 +428,9 @@ final class StoryDesignPrompts {
               bookkeeping: a Tasks entry an earlier approval created now shows its
               status and link instead of "proposed".
             - A spec without `## At a glance` gains one, built from the Context and
-              the fixes as the revision leaves them.
+              the fixes as the revision leaves them, and its old Approach diagram
+              moves into it: remove that diagram from `## Approach`, which keeps its
+              paragraph, so the spec draws the change once.
             - The final review behind each earlier approved version is at
               /workspace/in/run_input/prior_review_v<N>.md, with its "Reasoning for
               fixes". Read them before changing anything they decided. Reverse an
@@ -641,9 +644,10 @@ final class StoryDesignPrompts {
             The spec has ten sections, in this order, with exactly these headings
             and no numbers: `## At a glance`, `## Context`, `## Approach`,
             `## Architecture` (seams as `###` subsections, then `### Runtime Flow`),
-            `## Technical Decisions`, `## Caveats`, `## Testing Strategy`, `## Manual Operations`, `## Tasks`,
-            `## Revisions`. Each Technical Decision and each Caveat is a `###`
-            subsection titled by name, with no number.
+            `## Technical Decisions`, `## Caveats`, `## Testing Strategy`,
+            `## Manual Operations`, `## Tasks`, `## Revisions`. Each Technical
+            Decision and each Caveat is a `###` subsection titled by name, with no
+            number.
 
             It holds no file-level content: no file paths, no list of changed files, no
             ordered file-level steps. Each Task's own run plans its files against the
@@ -731,18 +735,21 @@ final class StoryDesignPrompts {
             12. **Deployment gaps**: env vars, secrets, migrations or config the
                 design needs but Manual Operations does not cover.
             13. **Before and after**: Context draws today's mechanism with each
-                flaw numbered on it and its cost stated; At a glance redraws the same
-                nodes after the change, each fix at its flaw's number. Every flaw
+                flaw numbered on it and its cost stated; At a glance redraws the
+                same nodes after the change, each fix at its flaw's number. Every flaw
                 has a fix or a Caveat, and every fix answers a flaw. Nodes are
                 components: endpoint, class, field and table names move to
                 Architecture. The lines under each diagram do not retell it.
                 Approach names a pattern only when one really applies, says what
                 makes it that pattern, and otherwise leaves the slot out.
-                Architecture's diagrams zoom in: none redraws the At a glance diagram,
-                and Runtime Flow carries no flaw numbers. `## At a glance` fits one
-                screen; its diagram marks differences by stroke and by the classes
-                `added`, `removed` and `changed`, never a color; Needs you lists only
-                Caveats tagged "Needs human decision"; Adds agrees with Architecture.
+                Architecture's diagrams zoom in: none redraws the At a glance
+                diagram, and Runtime Flow carries no flaw numbers.
+            14. **First screen**: `## At a glance` fits one screen. Its diagram
+                marks differences by stroke and by the classes `added`, `removed`
+                and `changed`, never a color. Needs you holds one line per decision,
+                with its question, its options and the default that approving
+                accepts, and each Needs you line answers a Caveat tagged "Needs
+                human decision". Adds agrees with Architecture.
 
             ## Deferral criteria (for checklist items 9 and 11)
 

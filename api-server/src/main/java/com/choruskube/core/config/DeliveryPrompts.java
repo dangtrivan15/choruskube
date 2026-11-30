@@ -309,20 +309,25 @@ final class DeliveryPrompts {
                  reads, and for most reviewers the only one. It holds:
                    - one line on what this repo's change does and why;
                    - the specification's At a glance diagram, cut to the
-                     numbers this repo's change addresses. Mark any departure
-                     from the specification `changed`, and explain it in that
-                     number's line. Mark every difference by shape and by class,
-                     never a color: an added edge `==>` (`A e1@==> B`, then
-                     `class e1 added`) or node with `classDef added
-                     stroke-width:3px`; a removed edge `-.->` or node with
-                     `classDef removed stroke-dasharray:5 5`; a changed one with
-                     `classDef changed stroke-width:2px`;
+                     numbers this repo's change addresses, with its edge ids
+                     and edge classes left out: GitHub's mermaid may not parse
+                     them, and one parse error loses the whole diagram. An edge
+                     shows its change by stroke alone: `==>` added, `-.->`
+                     removed, and a changed one keeps its stroke and says the
+                     change in its label. A node keeps its class, as in
+                     `class N added`, with `classDef added stroke-width:3px`,
+                     `classDef removed stroke-dasharray:5 5` and
+                     `classDef changed stroke-width:2px`, never a color. Where
+                     the build departs from the specification, the element
+                     keeps the class the specification gave it, its label says
+                     "departs from spec", and that number's line says how and
+                     why;
                    - one line per number, `<flaw> → <fix>`. These lines are the
                      whole summary: add no other summary and no changelog of
                      the files.
                  When the specification has no At a glance, draw the diagram
                  yourself from its Context and Approach, with the same strokes
-                 and classes, never a color.
+                 and node classes, never a color.
 
                  **b. `## How verified`** — what you ran in this repo and its
                  result, one line per command, then one line on what CI covers
@@ -340,8 +345,10 @@ final class DeliveryPrompts {
                  implies accepting the default behavior described in the
                  Caveat's Reasoning.
 
-                 Then a line holding only `---`, and below it, for whoever reads
-                 the diff or reaches this change later:
+                 Then a blank line, then a line holding only `---`: without the
+                 blank line, GitHub turns the paragraph above it into a heading.
+                 Below it, for whoever reads the diff or reaches this change
+                 later:
 
                  **d. `## Approach`** — the specification's Approach paragraph,
                  trimmed to what concerns this repo.
@@ -382,12 +389,12 @@ final class DeliveryPrompts {
                - Visibility. A NON-PUBLIC repo's body carries the spec's content
                  as it stands, numbers included, so they match the spec and the
                  companion PRs. A PUBLIC repo's body:
-                   - At a glance: redraw its diagram with only components a
-                     public reader can see, or drop the diagram and keep the
-                     numbered lines. Renumber from ① with no gaps, since
-                     a gap hints at work elsewhere. Justify the change on grounds
-                     that hold within this repo alone, never by reference to
-                     another repo.
+                   - At a glance and Approach: redraw the diagram with only
+                     components a public reader can see, or drop the diagram
+                     and keep the numbered lines. Renumber from ① with no gaps,
+                     since a gap hints at work elsewhere. Justify the change on
+                     grounds that hold within this repo alone, never by
+                     reference to another repo.
                    - You must and Known limitations:
                      include ONLY the operations, decisions and Caveats that apply
                      to this repo, rewritten to remove other-repo names, internal
@@ -619,34 +626,47 @@ final class DeliveryPrompts {
                   read before the diff, with any empty section omitted (never
                   a "none" note): **`## At a glance`** — one line on what the
                   change does and why, the specification's At a glance diagram
-                  cut to this repo's numbers (marked by shape and class, never a
-                  color; with no At a glance in the specification, draw one from
-                  its Context and Approach), and one `<flaw> → <fix>` line per
-                  number (the lines are the summary; no changelog); **`## How
-                  verified`** — each command you ran and its result, one line
-                  each; **`## You must`**, only if non-empty — the Production
+                  cut to this repo's numbers, and one `<flaw> → <fix>` line per
+                  number (the lines are the summary; no changelog). Copy the
+                  diagram with its edge ids and edge classes left out, since
+                  GitHub's mermaid may not parse them and one parse error loses
+                  the whole diagram: an edge shows its change by stroke alone
+                  (`==>` added, `-.->` removed), and a node keeps its class, as
+                  in `class N added`, with `classDef added stroke-width:3px`,
+                  `classDef removed stroke-dasharray:5 5` and
+                  `classDef changed stroke-width:2px`, never a color. Where
+                  the build departs from the specification, the element keeps
+                  the class the specification gave it, its label says "departs
+                  from spec", and that number's line says how and why. With no
+                  At a glance in the specification, draw one from its Context
+                  and Approach the same way. **`## How verified`** — each
+                  command you ran and its result, one line each;
+                  **`## You must`**, only if non-empty — the Production
                   actions and rollout notes from Manual Operations that concern
                   this repo, one bullet each, then each Caveat still tagged
-                  "Needs human decision"; then a line holding only `---`, and
-                  below it **`## Approach`** — the specification's Approach
-                  paragraph trimmed to this repo; **`## Where to review`** — the
-                  three to seven files where the change decides or alters
-                  behaviour, each tagged with its number, then one line naming
-                  the mechanical rest; every other Caveat that concerns
-                  this repo as a `| Caveat | Disposition | Why |` table, Future
-                  work first, one phrase per cell with no code or pipe
-                  characters, inside `<details><summary>Known limitations
-                  (N)</summary>` with each app link written as its plain
-                  title; **`## Companion PRs`** populated (not a
-                  placeholder) from the sibling URLs in the known-PRs set.
+                  "Needs human decision"; then a blank line, then a line
+                  holding only `---`, and below it **`## Approach`** — the
+                  specification's Approach paragraph trimmed to this repo;
+                  **`## Where to review`** — the three to seven files where the
+                  change decides or alters behaviour, each tagged with its
+                  number, then one line naming the mechanical rest; every
+                  other Caveat that concerns this repo as a
+                  `| Caveat | Disposition | Why |` table, Future work first,
+                  one phrase per cell with no code or pipe characters, inside
+                  `<details><summary>Known limitations (N)</summary>` with
+                  each app link written as its plain title;
+                  **`## Companion PRs`** populated (not a placeholder) from
+                  the sibling URLs in the known-PRs set.
                   Visibility: a NON-PUBLIC repo's PR carries the spec's
                   content as it stands and lists every sibling. A PUBLIC
-                  repo's PR redraws the At a glance diagram with only components a
-                  public reader can see, or keeps just the numbered lines,
-                  renumbered from ①; includes ONLY the operations, decisions and Caveats
-                  that apply to it, generalized, with any item that exists
-                  only because of a non-public repo dropped entirely; and
-                  lists only PUBLIC siblings.
+                  repo's PR, in At a glance and Approach, redraws the diagram
+                  with only components a public reader can see or keeps just
+                  the numbered lines, renumbered from ①, and justifies the
+                  change only on grounds that hold within this repo; includes
+                  ONLY the operations, decisions and Caveats that apply to it,
+                  generalized, with any item that exists only because of a
+                  non-public repo dropped entirely; and lists only PUBLIC
+                  siblings.
                 - Register it: `register-pr --repo-id <gitRepoId> --pr-url
                   <url> --pr-number <number> --title <title> --repo-name
                   <name>` (`id` from config.json's `repos[]`).

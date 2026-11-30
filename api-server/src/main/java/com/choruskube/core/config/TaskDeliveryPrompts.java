@@ -472,13 +472,13 @@ final class TaskDeliveryPrompts {
             ## Format reference
 
             task_spec.md has these sections, in this order, with exactly these headings
-            and no numbers: `## At a glance`, `## What this adds to the Story spec`, `## Context`,
-            `## Approach`, `## Architecture` (seams as `###` subsections, closing with
-            `### Runtime Flow` when the Task changes the runtime flow the story spec
-            draws), `## Technical Decisions`, `## Caveats`, `## Testing Strategy`,
-            `## Manual Operations`. Each Technical Decision and each Caveat is a `###`
-            subsection titled by name, with no number. It holds no file paths and no file
-            lists: those belong to plan.md.
+            and no numbers: `## At a glance`, `## What this adds to the Story spec`,
+            `## Context`, `## Approach`, `## Architecture` (seams as `###` subsections,
+            closing with `### Runtime Flow` when the Task changes the runtime flow the
+            story spec draws), `## Technical Decisions`, `## Caveats`,
+            `## Testing Strategy`, `## Manual Operations`. Each Technical Decision and
+            each Caveat is a `###` subsection titled by name, with no number. It holds
+            no file paths and no file lists: those belong to plan.md.
 
             plan.md's first line is exactly
             `Realises: <story spec headings, comma-separated>`. Its sections follow, in
@@ -554,10 +554,13 @@ final class TaskDeliveryPrompts {
                 numbered on it and its cost stated; At a glance redraws the same nodes
                 after the change, each fix at its number. Every number has a fix or a
                 Caveat, and every fix answers a number. Nodes are components: endpoint,
-                class, field and table names move to Architecture. `## At a glance` fits
-                one screen; its diagram marks differences by stroke and by the classes
-                `added`, `removed` and `changed`, never a color; Needs you lists only
-                Caveats tagged "Needs human decision"; Adds agrees with Architecture.
+                class, field and table names move to Architecture.
+            15. **First screen**: `## At a glance` fits one screen. Its diagram marks
+                differences by stroke and by the classes `added`, `removed` and
+                `changed`, never a color. Needs you holds one line per decision, with
+                its question, its options and the default that approving accepts, and
+                each Needs you line answers a Caveat tagged "Needs human decision".
+                Adds agrees with Architecture.
 
             ## Deferral criteria (for checklist items 9 and 11)
 

@@ -40,6 +40,16 @@ class SpecFirstScreenTest {
     }
 
     @Test
+    void needsYouIsOneLinePerHumanDecision() {
+        assertThat(P.replaceAll("\\s+", " "))
+                .as("a Caveat title alone leaves the reviewer to dig out the question, options and default")
+                .contains("one line per decision only the human can make")
+                .contains("the question, the options, and the default that approving accepts")
+                .contains("`② <question> — A / B; approving accepts A (Caveat: <title>)`")
+                .contains("Nothing — my calls are below");
+    }
+
+    @Test
     void dropsALineWithNothingToSay() {
         assertThat(P.replaceAll("\\s+", " ")).contains("never write a line as \"None\"");
     }

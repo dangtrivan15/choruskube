@@ -26,7 +26,8 @@ final class SpecFirstScreen {
             class, never with a color — the viewer colors each class in its own theme.
 
             - Added: an edge drawn `==>`; a node with `classDef added stroke-width:3px`.
-            - Removed: an edge drawn `-.->`; a node with `classDef removed stroke-dasharray:5 5`.
+            - Removed: an edge drawn `-.->`; a node with
+              `classDef removed stroke-dasharray:5 5`.
             - Changed: an edge or node that keeps its shape and says the change in its
               label, with `classDef changed stroke-width:2px`.
 
@@ -41,8 +42,11 @@ final class SpecFirstScreen {
             **Adds** — what the change adds to maintain, counted: services, tables, config
             keys, endpoints, dependencies. "Nothing new" is a valid answer.
 
-            **Needs you** — each Caveat tagged "Needs human decision", by its title and the
-            number of the open question it answers on the diagram. With none, write "Nothing — my calls are below".
+            **Needs you** — one line per decision only the human can make, each a Caveat
+            tagged "Needs human decision", at the number of the open question it answers
+            on the diagram: the question, the options, and the default that approving
+            accepts, as `② <question> — A / B; approving accepts A (Caveat: <title>)`.
+            With none, write "Nothing — my calls are below".
 
             **My calls** — each Technical Decision in one line: "X over Y — because Z".
 
@@ -50,8 +54,8 @@ final class SpecFirstScreen {
             with its reason.
 
             The block fits one screen; when it does not, the change is likely several
-            changes. Its numbers are the ones Context uses, and a Caveat that answers a flaw or an
-            open question names that number, so a number means one thing everywhere in
-            the spec.
+            changes. Its numbers are the ones Context uses, and a Caveat that answers a
+            flaw or an open question names that number, so a number means one thing
+            everywhere in the spec.
             """;
 }
