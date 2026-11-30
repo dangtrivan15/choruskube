@@ -109,6 +109,14 @@ RUN chmod +x /usr/local/bin/report-result \
     /usr/local/bin/run-all-tests \
     /usr/local/bin/quota-lib.sh
 
+# Heavy-tool shims: PATH-first symlinks that serialize memory-heavy tools pod-wide.
+# util-linux (flock) is Essential in bookworm; the assert fails the build if that changes.
+COPY heavy-job-shim /usr/local/lib/choruskube/heavy-shims/heavy-job-shim
+RUN command -v flock \
+    && chmod +x /usr/local/lib/choruskube/heavy-shims/heavy-job-shim \
+    && cd /usr/local/lib/choruskube/heavy-shims \
+    && for t in go npm yarn pnpm npx pytest mvn tsc vitest jest cargo; do ln -s heavy-job-shim "$t"; done
+
 # Disable telemetry, update checks, and other non-essential network traffic.
 # Set via ENV (not settings.json) so it applies to all processes in the container.
 ENV CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1

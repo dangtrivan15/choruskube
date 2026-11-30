@@ -1,0 +1,56 @@
+#!/bin/bash
+# PATH shim: every memory-heavy tool name is a symlink to this script. It runs the
+# real tool under one pod-wide flock so concurrent claude processes never overlap.
+# The command text stays untouched, so a repo's deny rules still match what the model wrote.
+# Test seams: CHORUSKUBE_HEAVY_JOB_LOCK (lock path), HEAVY_SHIM_TEST_ALWAYS (extra names that always lock).
+set -euo pipefail
+
+name=$(basename "$0")
+LOCK=${CHORUSKUBE_HEAVY_JOB_LOCK:-/tmp/choruskube-heavy-job.lock}
+self_dir=$(cd "$(dirname "$0")" && pwd -P)
+
+# Real tool: first executable <name> on PATH outside the shim directory.
+real=""
+IFS=: read -r -a _path_entries <<<"$PATH"
+for entry in "${_path_entries[@]}"; do
+  [ -n "$entry" ] && [ -d "$entry" ] || continue
+  [ "$(cd "$entry" && pwd -P)" = "$self_dir" ] && continue
+  if [ -x "$entry/$name" ] && [ ! -d "$entry/$name" ]; then
+    real="$entry/$name"
+    break
+  fi
+done
+if [ -z "$real" ]; then
+  echo "$name: command not found" >&2
+  exit 127
+fi
+
+# Subcommand = first argument that does not start with "-".
+sub=""
+for arg in "$@"; do
+  case "$arg" in
+    -*) ;;
+    *) sub=$arg; break ;;
+  esac
+done
+
+heavy=0
+case "$name" in
+  npx|pytest|mvn|tsc|vitest|jest) heavy=1 ;;
+  go) case "$sub" in build|test|vet|run|install) heavy=1 ;; esac ;;
+  npm|yarn|pnpm) case "$sub" in test|t|run|run-script|exec|install|i|ci) heavy=1 ;; esac ;;
+  cargo) case "$sub" in build|test|check|run|clippy) heavy=1 ;; esac ;;
+esac
+for extra in ${HEAVY_SHIM_TEST_ALWAYS:-}; do
+  [ "$extra" = "$name" ] && heavy=1
+done
+
+if [ "${CHORUSKUBE_HEAVY_JOB_HELD:-}" = 1 ] || [ "$heavy" = 0 ]; then
+  exec "$real" "$@"
+fi
+
+if ! flock -n "$LOCK" true 2>/dev/null; then
+  echo "Waiting for another memory-heavy job in this container to finish (one at a time)..." >&2
+fi
+# -o closes the lock fd in the child, so a daemon the tool leaves behind cannot hold the lock.
+CHORUSKUBE_HEAVY_JOB_HELD=1 exec flock -o "$LOCK" "$real" "$@"
