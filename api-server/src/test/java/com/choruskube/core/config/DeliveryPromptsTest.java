@@ -9,14 +9,16 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class DeliveryPromptsTest {
 
     // Feature Development's rendered text at its CURRENT_VERSION. Shared text bumps every template
     // that uses it: CURRENT_VERSION with these hashes, and Task Delivery's VERSION with the tripwire
     // in BaseTaskDeliverySeederTest.
-    static final String IMPLEMENT_SHA256 = "580e1b0918c84a3dcfb0b7e2c9f46f6886bb78f7987822aa1f95a24451f11ecf";
-    static final String CODE_REVIEW_SHA256 = "c6bb741fc5ee421513af587560b3f4b7cd3fd9acd591cc1d13f0d006c490afe9";
+    static final String IMPLEMENT_SHA256 = "195f0918310a4b0c4724800f477bc29595761f6838affb23febaf61371327456";
+    static final String CODE_REVIEW_SHA256 = "9e187e70e89c10f9b320543dd1923bc6b045dcaa3be43398d898523ce3f985c1";
 
     /** A slot marker anywhere in the text, including an inline or indented one the slot filler never replaces. */
     static final Pattern SLOT_MARKER = Pattern.compile("<<[A-Z0-9_]+>>");
@@ -187,5 +189,41 @@ class DeliveryPromptsTest {
                     .contains("## When to escalate")
                     .contains("{review_history}");
         }
+    }
+
+    private static String collapsedImplement(DeliveryPrompts.SpecSource source) {
+        return DeliveryPrompts.implement(source).replaceAll("\\s+", " ");
+    }
+
+    @ParameterizedTest
+    @EnumSource(DeliveryPrompts.SpecSource.class)
+    void prBodyOpensWithTheFirstScreen(DeliveryPrompts.SpecSource source) {
+        assertThat(collapsedImplement(source))
+                .contains("**a. `## At a glance`**")
+                .contains("**b. `## How verified`**")
+                .contains("**c. `## You must`**")
+                .doesNotContain("**a. `## Context`**");
+    }
+
+    @ParameterizedTest
+    @EnumSource(DeliveryPrompts.SpecSource.class)
+    void prBodyDrawsTheDiagramForASpecWithoutAFirstScreen(DeliveryPrompts.SpecSource source) {
+        assertThat(collapsedImplement(source)).contains("When the specification has no At a glance");
+    }
+
+    @ParameterizedTest
+    @EnumSource(DeliveryPrompts.SpecSource.class)
+    void prBodyMarksTheDiffByClassNeverByColor(DeliveryPrompts.SpecSource source) {
+        assertThat(collapsedImplement(source))
+                .contains("classDef added stroke-width:3px")
+                .contains("class e1 added")
+                .contains("never a color");
+    }
+
+    @ParameterizedTest
+    @EnumSource(DeliveryPrompts.SpecSource.class)
+    void publicRepoBodyRedrawsOnlyTheFirstScreenDiagram(DeliveryPrompts.SpecSource source) {
+        assertThat(collapsedImplement(source))
+                .contains("At a glance: redraw its diagram with only components a public reader can see");
     }
 }

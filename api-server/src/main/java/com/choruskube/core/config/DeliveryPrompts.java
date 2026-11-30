@@ -305,39 +305,54 @@ final class DeliveryPrompts {
                  it is omitted: no heading, no "none" note.
 
             <<PR_SPEC_SOURCE>>
-                 **a. `## Context`** — the specification's Context diagram and
-                 the numbered flaw lines this repo's change addresses.
+                 **a. `## At a glance`** — the first screen the merge gate
+                 reads, and for most reviewers the only one. It holds:
+                   - one line on what this repo's change does and why;
+                   - the specification's At a glance diagram, cut to the
+                     numbers this repo's change addresses. Mark any departure
+                     from the specification `changed`, and explain it in that
+                     number's line. Mark every difference by shape and by class,
+                     never a color: an added edge `==>` (`A e1@==> B`, then
+                     `class e1 added`) or node with `classDef added
+                     stroke-width:3px`; a removed edge `-.->` or node with
+                     `classDef removed stroke-dasharray:5 5`; a changed one with
+                     `classDef changed stroke-width:2px`;
+                   - one line per number, `<flaw> → <fix>`. These lines are the
+                     whole summary: add no other summary and no changelog of
+                     the files.
+                 When the specification has no At a glance, draw the diagram
+                 yourself from its Context and Approach, with the same strokes
+                 and classes, never a color.
 
-                 **b. `## Approach`** — the specification's Approach diagram, the
-                 fix lines for those same numbers, and its closing paragraph
-                 trimmed to what concerns this repo. The fix lines are the
-                 summary of what changed: add no other summary and no changelog
-                 of the files.
+                 **b. `## How verified`** — what you ran in this repo and its
+                 result, one line per command, then one line on what CI covers
+                 that you did not run, and anything the reviewer must check by
+                 hand.
 
-                 **c. `## Where to review`** — the three to seven files where
+                 **c. `## You must`** — ONLY if it is non-empty. First the
+                 Production actions and rollout notes from the specification's
+                 Manual Operations that concern this repo, one bullet each: the
+                 step and when to take it. Leave out the Local column, rows with
+                 nothing to do in production, and the "Checked, nothing needed"
+                 line. Then, for each Caveat still tagged "Needs human
+                 decision": restate the open question in one sentence, list the
+                 options the spec laid out (if any), and make clear that merging
+                 implies accepting the default behavior described in the
+                 Caveat's Reasoning.
+
+                 Then a line holding only `---`, and below it, for whoever reads
+                 the diff or reaches this change later:
+
+                 **d. `## Approach`** — the specification's Approach paragraph,
+                 trimmed to what concerns this repo.
+
+                 **e. `## Where to review`** — the three to seven files where
                  this repo's change makes a decision or alters behaviour, each as
                  `` `<path>` — <number>: <what to check there, in one phrase> ``.
                  End with one line naming the mechanical rest (call sites,
                  fixtures, formatting) that is safe to skim.
 
-                 **d. `## Test plan`** — what you ran in this repo and its
-                 result, one line per command, then one line on what CI covers
-                 that you did not run, and anything the reviewer must check by
-                 hand.
-
-                 **e. `## Operator actions`** — the Production actions and
-                 rollout notes from the specification's Manual Operations that
-                 concern this repo, one bullet each: the step and when to take
-                 it. Leave out the Local column, rows with nothing to do in
-                 production, and the "Checked, nothing needed" line.
-
-                 **f. `## ❓ Open decisions`** — ONLY if at least one Caveat is
-                 still tagged "Needs human decision": restate the open question
-                 in one sentence, list the options the spec laid out (if any),
-                 and make clear that merging implies accepting the default
-                 behavior described in the Caveat's Reasoning.
-
-                 **g. Known limitations** — every other Caveat that concerns
+                 **f. Known limitations** — every other Caveat that concerns
                  this repo, one row each and Future work first, in a table
                  inside a collapsed block:
 
@@ -358,7 +373,7 @@ final class DeliveryPrompts {
                  Final Approval)`, and keep the `(found during implementation)`
                  marker on any you added.
 
-                 **h. Companion PRs placeholder** — a single line:
+                 **g. Companion PRs placeholder** — a single line:
                  `_Companion PRs: (linked after all PRs are created)_`. OMIT
                  this placeholder entirely if this repo will have no linkable
                  companions under step 3 below (e.g. a PUBLIC repo in a run
@@ -367,13 +382,13 @@ final class DeliveryPrompts {
                - Visibility. A NON-PUBLIC repo's body carries the spec's content
                  as it stands, numbers included, so they match the spec and the
                  companion PRs. A PUBLIC repo's body:
-                   - Context and Approach: redraw each diagram with only
-                     components a public reader can see, or drop the diagram and
-                     keep the numbered lines. Renumber from ① with no gaps, since
+                   - At a glance: redraw its diagram with only components a
+                     public reader can see, or drop the diagram and keep the
+                     numbered lines. Renumber from ① with no gaps, since
                      a gap hints at work elsewhere. Justify the change on grounds
                      that hold within this repo alone, never by reference to
                      another repo.
-                   - Operator actions, Open decisions and Known limitations:
+                   - You must and Known limitations:
                      include ONLY the operations, decisions and Caveats that apply
                      to this repo, rewritten to remove other-repo names, internal
                      hosts, cluster/namespace detail and internal paths. Drop an
@@ -419,8 +434,8 @@ final class DeliveryPrompts {
                  this file fully supersedes both your own prior iteration's
                  file and Code Review's for every downstream reader.
                - /workspace/out/pr_summary.md — brief summary of what was
-                 shipped. Include one-line notes if any PR carries Operator
-                 actions and/or if any Open decisions remain.
+                 shipped. Include one-line notes if any PR carries You must
+                 items.
 
             Code Review runs next and will keep these PRs current as it fixes
             issues; it also opens a PR itself for any repo you didn't touch. Do
@@ -602,18 +617,22 @@ final class DeliveryPrompts {
                   concise summary of this repo's portion of the fix. PR body,
                   in this exact order, scoped to this repo and short enough to
                   read before the diff, with any empty section omitted (never
-                  a "none" note): **`## Context`** and **`## Approach`** — the
-                  specification's two diagrams with the numbered flaw and fix
-                  lines this repo's change addresses (the fix lines are the
-                  summary; no changelog); **`## Where to review`** — the three
-                  to seven files where the change decides or alters behaviour,
-                  each tagged with its number, then one line naming the
-                  mechanical rest; **`## Test plan`** — each command you ran
-                  and its result, one line each; **`## Operator actions`** —
-                  only the Production actions and rollout notes from Manual
-                  Operations that concern this repo, one bullet each;
-                  **`## ❓ Open decisions`**, only if a Caveat is still tagged
-                  "Needs human decision"; every other Caveat that concerns
+                  a "none" note): **`## At a glance`** — one line on what the
+                  change does and why, the specification's At a glance diagram
+                  cut to this repo's numbers (marked by shape and class, never a
+                  color; with no At a glance in the specification, draw one from
+                  its Context and Approach), and one `<flaw> → <fix>` line per
+                  number (the lines are the summary; no changelog); **`## How
+                  verified`** — each command you ran and its result, one line
+                  each; **`## You must`**, only if non-empty — the Production
+                  actions and rollout notes from Manual Operations that concern
+                  this repo, one bullet each, then each Caveat still tagged
+                  "Needs human decision"; then a line holding only `---`, and
+                  below it **`## Approach`** — the specification's Approach
+                  paragraph trimmed to this repo; **`## Where to review`** — the
+                  three to seven files where the change decides or alters
+                  behaviour, each tagged with its number, then one line naming
+                  the mechanical rest; every other Caveat that concerns
                   this repo as a `| Caveat | Disposition | Why |` table, Future
                   work first, one phrase per cell with no code or pipe
                   characters, inside `<details><summary>Known limitations
@@ -622,9 +641,9 @@ final class DeliveryPrompts {
                   placeholder) from the sibling URLs in the known-PRs set.
                   Visibility: a NON-PUBLIC repo's PR carries the spec's
                   content as it stands and lists every sibling. A PUBLIC
-                  repo's PR redraws the diagrams with only components a public
-                  reader can see, or keeps just the numbered lines, renumbered
-                  from ①; includes ONLY the operations, decisions and Caveats
+                  repo's PR redraws the At a glance diagram with only components a
+                  public reader can see, or keeps just the numbered lines,
+                  renumbered from ①; includes ONLY the operations, decisions and Caveats
                   that apply to it, generalized, with any item that exists
                   only because of a non-public repo dropped entirely; and
                   lists only PUBLIC siblings.

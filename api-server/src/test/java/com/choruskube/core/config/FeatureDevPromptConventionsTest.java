@@ -235,10 +235,11 @@ class FeatureDevPromptConventionsTest {
             String collapsed = promptField(name).replaceAll("\\s+", " ");
             assertThat(collapsed)
                     .as("%s: the PR body follows the spec's opening so the reviewer sees one picture", name)
-                    .contains("## Context")
+                    .contains("## At a glance")
+                    .contains("## How verified")
+                    .contains("## You must")
                     .contains("## Approach")
                     .contains("## Where to review")
-                    .contains("## Test plan")
                     .as("%s: a fix-line summary plus a changelog retells the change twice", name)
                     .contains("no changelog")
                     .as("%s: a 'nothing to do' operator section is noise", name)
