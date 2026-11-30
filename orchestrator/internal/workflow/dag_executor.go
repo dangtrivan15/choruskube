@@ -776,6 +776,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 				var repos []map[string]interface{}
 				needsBranch := extractConfigField(snapshotNode.ConfigOverrides, "needs_branch")
 				needsPR := extractConfigField(snapshotNode.ConfigOverrides, "needs_pr")
+				repoSessions := extractConfigField(snapshotNode.ConfigOverrides, "repo_sessions")
 				effort := extractConfigField(snapshotNode.ConfigOverrides, "effort")
 
 				// Resolve iteration-aware model/effort overrides. Pick the key
@@ -890,6 +891,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 							Command:         command,
 							NeedDecision:    HasConditionalEdges(snap, node.TemplateNodeID),
 							NeedsPR:         needsPR == "true",
+							RepoSessions:    repoSessions == "true",
 							OutputSpec:      snapshotNode.OutputSpec,
 							SupervisorLabel: supervisorLabel,
 							Iteration:       tracker.iteration,

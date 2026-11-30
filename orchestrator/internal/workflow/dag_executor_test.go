@@ -2267,6 +2267,55 @@ func (s *DAGExecutorTestSuite) TestModelEffortResolution_NodeWithoutIterationAwa
 	s.NoError(s.env.GetWorkflowError())
 }
 
+// TestRepoSessions_ConfigOverrideReachesNode pins that config_overrides.repo_sessions == "true"
+// dispatches Node.RepoSessions true, and that an absent key dispatches false.
+func (s *DAGExecutorTestSuite) TestRepoSessions_ConfigOverrideReachesNode() {
+	for _, tc := range []struct {
+		name      string
+		overrides string
+		want      bool
+	}{
+		{"set", `{"repo_sessions": "true"}`, true},
+		{"absent", `{}`, false},
+	} {
+		s.Run(tc.name, func() {
+			s.SetupTest()
+			nodeA := uuid.New()
+			execA := uuid.New()
+			runID := s.dagRunID()
+
+			snapshot := `{
+				"nodes": [
+					{"templateNodeId": "` + nodeA.String() + `", "label": "A", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true, "configOverrides": ` + tc.overrides + `}
+				],
+				"edges": []
+			}`
+
+			s.env.OnActivity("UpdateWorkflowRunStatus", mock.Anything, mock.Anything).Return(nil)
+			s.env.OnActivity("GetGraphRuntime", mock.Anything, runID).Return(snapshot, nil)
+			s.env.OnActivity("UpdateNodeExecutionStatus", mock.Anything, mock.Anything).Return(nil).Maybe()
+			s.env.OnActivity("WriteExecutionLog", mock.Anything, mock.Anything).Return(nil).Maybe()
+			s.env.OnActivity("InitRunLog", mock.Anything, mock.Anything).Return(nil).Maybe()
+			s.env.OnActivity("AppendRunLog", mock.Anything, mock.Anything).Return(nil).Maybe()
+			s.env.OnActivity("LoadPredecessorInputs", mock.Anything, mock.Anything).Return(map[string]string{}, nil).Maybe()
+			s.env.OnActivity("LoadRequiredInputArtifacts", mock.Anything, mock.Anything).Return(activity.LoadRequiredInputArtifactsResult{}, nil).Maybe()
+			s.env.OnActivity("LoadReviewHistoryJSON", mock.Anything, mock.Anything).Return("[]", nil).Maybe()
+			s.env.OnActivity("CreateNodeExecution", mock.Anything, mock.Anything).Return(execA, nil).Once()
+			s.env.OnActivity("ExecuteAINodeFromSnapshot", mock.Anything, mock.MatchedBy(func(p activity.ExecuteAINodeFromSnapshotParams) bool {
+				return p.Identity.TemplateNodeID == nodeA && p.Node.RepoSessions == tc.want
+			})).Return(activity.CallbackResult{}, nil).Once()
+			s.env.OnActivity("GetNodeDecision", mock.Anything, mock.Anything).Return("no_decision", nil).Once()
+
+			s.env.ExecuteWorkflow(DAGExecutorWorkflow, DAGExecutorParams{
+				RunID: runID, GraphVersion: 1, WorkerTaskQueue: testWorkerQueue,
+			})
+
+			s.True(s.env.IsWorkflowCompleted())
+			s.NoError(s.env.GetWorkflowError())
+		})
+	}
+}
+
 // TestModelEffortResolution_PartialIterationKeys_FallsBackToStaticNotEmpty
 // covers Part 2 step 7(d): a review node whose config_overrides
 // set only model_first_iteration/effort_first_iteration — omitting the
