@@ -267,4 +267,33 @@ class TaskDeliveryPromptConventionsTest {
                 .doesNotContain("draft_spec")
                 .doesNotContain("Part 2");
     }
+
+    @Test
+    void analyzeTaskSpecOpensWithTheFirstScreen() {
+        String p = ANALYZE_PROMPT;
+        int glance = p.indexOf("\n## At a glance\n");
+        int adds = p.indexOf("\n## What this adds to the Story spec\n");
+        assertThat(p).contains(SpecFirstScreen.AT_A_GLANCE);
+        assertThat(glance).isNotNegative();
+        assertThat(adds).isNotNegative();
+        assertThat(glance).isLessThan(adds);
+        assertThat(collapsed(p))
+                .contains("task_spec.md opens with `## At a glance`, then \"What this adds to the Story spec\"")
+                .contains("draws the pull request's At a glance from it");
+    }
+
+    @Test
+    void analyzeTaskSpecKeepsOneDiagramAboveTheFold() {
+        assertThat(ANALYZE_PROMPT).doesNotContain("Redraw the Context diagram as it works after the Task");
+    }
+
+    @Test
+    void taskSpecReviewChecksTheFirstScreen() {
+        assertThat(collapsed(TASK_SPEC_REVIEW_PROMPT))
+                .contains("`## At a glance`")
+                .contains("At a glance and Context each holding one flowchart")
+                .contains("fits one screen")
+                .contains("Needs you lists only Caveats tagged \"Needs human decision\"")
+                .contains("never a color");
+    }
 }

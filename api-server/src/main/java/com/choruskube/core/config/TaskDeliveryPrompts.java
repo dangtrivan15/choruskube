@@ -170,9 +170,12 @@ final class TaskDeliveryPrompts {
             in the table above means the design sections below, without file-level
             planning, which stays in plan.md. A human approves it together with plan.md;
             Implement then takes this Task's decisions from it and draws the pull
-            request's Context and Approach from it.
+            request's At a glance from it.
 
-            Use these sections, in this order, with exactly these headings:
+            Open with `## At a glance`, then use these sections, in this order, with
+            exactly these headings:
+
+            """ + SpecFirstScreen.AT_A_GLANCE + """
 
             ## What this adds to the Story spec
 
@@ -192,13 +195,10 @@ final class TaskDeliveryPrompts {
 
             ## Approach
 
-            Redraw the Context diagram as it works after the Task, keeping its node ids
-            and their order so mermaid lays both out alike. Mark what the Task removes as
-            dashed and what it adds as heavy, using only mermaid's built-in strokes: a
-            removed edge is `-.->`, an added edge `==>`, and a node takes `classDef
-            removed stroke-dasharray:5 5` or `classDef added stroke-width:3px`. Put each
-            fix at the number it closes, with one sentence under the diagram: what
-            changes, and why that closes it. Every number has a fix or a Caveat, and every
+            The At a glance diagram shows the change. Here, in one short paragraph, say
+            what no single number carries: the principle the fixes share, what
+            deliberately stays, and why the Task is safe to ship as designed. Every
+            number pairs Context with At a glance: it has a fix or a Caveat, and every
             fix answers a number.
 
             ## Architecture
@@ -208,8 +208,8 @@ final class TaskDeliveryPrompts {
             and runtime contract, and a bulleted "who does what" with each bullet labelled
             by the repo it concerns. Name the Technical Decision a seam embodies by its
             title. When the Task changes the runtime flow the story spec draws, close
-            with `### Runtime Flow`: the end state as one mermaid `sequenceDiagram`. No
-            code snippets and no file paths.
+            with `### Runtime Flow`: the end state as one mermaid `sequenceDiagram`, never a
+            redraw of the At a glance diagram. No code snippets and no file paths.
 
             ## Technical Decisions
 
@@ -365,8 +365,8 @@ final class TaskDeliveryPrompts {
             - Your decision matches your files: `needs_spec` with task_spec.md,
               `story_conflict` with story_conflict.md, `planned` and `escalate` with
               neither.
-            - task_spec.md opens with "What this adds to the Story spec", and nothing in
-              it contradicts the story spec.
+            - task_spec.md opens with `## At a glance`, then "What this adds to the Story
+              spec", and nothing in it contradicts the story spec.
             - story_conflict.md quotes the story spec and cites `file:line` for every
               claim about the code.
 
@@ -472,7 +472,7 @@ final class TaskDeliveryPrompts {
             ## Format reference
 
             task_spec.md has these sections, in this order, with exactly these headings
-            and no numbers: `## What this adds to the Story spec`, `## Context`,
+            and no numbers: `## At a glance`, `## What this adds to the Story spec`, `## Context`,
             `## Approach`, `## Architecture` (seams as `###` subsections, closing with
             `### Runtime Flow` when the Task changes the runtime flow the story spec
             draws), `## Technical Decisions`, `## Caveats`, `## Testing Strategy`,
@@ -517,7 +517,7 @@ final class TaskDeliveryPrompts {
                - It holds no design rationale, and each step is concrete enough that a
                  reader can tell done from not done.
             4. **Format conformance**: both files' sections in order with exact,
-               unnumbered headings; Context and Approach each holding one flowchart;
+               unnumbered headings; At a glance and Context each holding one flowchart;
                Architecture organized by seam/responsibility (NOT per-repo); mermaid
                diagrams in ```mermaid fences; each Technical Decision is titled as a
                question and is an Option / Gives us / Costs us table with at least two
@@ -551,10 +551,13 @@ final class TaskDeliveryPrompts {
             13. **Deployment gaps**: env vars, secrets, migrations or config absent from
                 Manual Operations or plan.md's Migrations.
             14. **Before and after**: Context draws today's mechanism with each problem
-                numbered on it and its cost stated; Approach redraws the same nodes after
-                the change, each fix at its number. Every number has a fix or a Caveat,
-                and every fix answers a number. Nodes are components: endpoint, class,
-                field and table names move to Architecture.
+                numbered on it and its cost stated; At a glance redraws the same nodes
+                after the change, each fix at its number. Every number has a fix or a
+                Caveat, and every fix answers a number. Nodes are components: endpoint,
+                class, field and table names move to Architecture. `## At a glance` fits
+                one screen; its diagram marks differences by stroke and by the classes
+                `added`, `removed` and `changed`, never a color; Needs you lists only
+                Caveats tagged "Needs human decision"; Adds agrees with Architecture.
 
             ## Deferral criteria (for checklist items 9 and 11)
 
