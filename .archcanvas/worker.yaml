@@ -13,6 +13,7 @@ codeRefs:
 nodes:
   - id: fleet-provider
     type: compute/function
+    args: { runtime: Go }
     displayName: Fleet provider
     description: >-
       Which Fleet to serve: registers with the Fleet token and renews every
@@ -24,6 +25,7 @@ nodes:
       - worker/run.go
   - id: fleet-supervisor
     type: compute/worker
+    args: { language: Go }
     displayName: Fleet supervisor
     description: Runs one Temporal activity worker per Fleet and wires the shared pieces into it.
     codeRefs:
@@ -32,6 +34,7 @@ nodes:
       - worker/cmd/worker/main.go
   - id: node-activities
     type: compute/function
+    args: { runtime: Go }
     displayName: Node activities
     description: >-
       Runs a node from its snapshot: prepare through the API server, launch
@@ -42,6 +45,7 @@ nodes:
       - worker/activity/pending.go
   - id: workload-client
     type: compute/function
+    args: { runtime: Go }
     displayName: Workload API client
     description: >-
       Calls the API server's /worker routes with the Worker's credential:
@@ -50,6 +54,7 @@ nodes:
       - worker/workload/client.go
   - id: executor
     type: compute/function
+    args: { runtime: Go }
     displayName: Executor contract
     description: >-
       Tenant-agnostic: launches into the namespace, service account and
@@ -59,6 +64,7 @@ nodes:
       - worker/executor/executor.go
   - id: docker-executor
     type: compute/function
+    args: { runtime: Go }
     displayName: Docker executor
     description: >-
       Sibling containers on the host's Docker daemon, on the stack's network; a
@@ -67,6 +73,7 @@ nodes:
       - worker/executor/docker
   - id: k8s-executor
     type: compute/function
+    args: { runtime: Go }
     displayName: Kubernetes executor
     description: >-
       One Job per node in the one configured namespace, built from a PodTemplate
@@ -76,6 +83,7 @@ nodes:
       - worker/executor/k8s
   - id: callback-server
     type: compute/service
+    args: { language: Go }
     displayName: Callback server
     description: >-
       The endpoints agents call: result, heartbeat relay, the run's GitHub
@@ -85,12 +93,14 @@ nodes:
       - worker/callback
   - id: completer
     type: compute/function
+    args: { runtime: Go }
     displayName: Activity completer
     description: Completes or fails, by activity ID, the Temporal activity waiting on a launched node.
     codeRefs:
       - worker/completer.go
   - id: credential-plane
     type: compute/function
+    args: { runtime: Go }
     displayName: Local credential plane
     description: >-
       Reads the credentials folder, then the environment: the Claude token,
@@ -103,6 +113,7 @@ nodes:
       - worker/github/apptoken.go
   - id: credential-health
     type: compute/function
+    args: { runtime: Go }
     displayName: Credential health
     description: >-
       Checks each held credential at startup and every 5 minutes with the
@@ -114,6 +125,7 @@ nodes:
       - worker/registry
   - id: github-steps
     type: compute/function
+    args: { runtime: Go }
     displayName: GitHub steps
     description: >-
       Gate compare and merge, run-branch cleanup, issue filing and closing,

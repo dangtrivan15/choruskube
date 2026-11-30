@@ -30,11 +30,25 @@ zones:
           no login: the web UI and the API must not be reachable from beyond
           the operator's own network.
         trust: operator
-        # Open question: core ships no NetworkPolicy, so nothing at the network
-        # layer is claimed for traffic entering these services or the stores.
+        # Nothing at the network layer is claimed for traffic entering these
+        # services: core ships no NetworkPolicy and no Ingress.
         place:
           [main:api-server, main:orchestrator, main:worker, main:web-ui,
-           main:postgres, main:temporal, main:object-store]
+           main:object-store]
+        zones:
+          - id: state
+            displayName: Workflow and relational state
+            description: >-
+              Postgres and Temporal. Only the operator's own services may reach
+              them. An agent pod never needs to: it holds no database
+              credential, and core's Temporal frontend takes no token unless the
+              deployment supplies a token source, so a pod that reached it could
+              signal its own run, including a gate decision.
+            acceptsFrom: []
+            # Empty: core ships no NetworkPolicy, so nothing keeps agent pods
+            # off these two in the same namespace. validate reports it.
+            enforcedBy: []
+            place: [main:postgres, main:temporal]
       - id: agent-pods
         displayName: Agent pods
         description: >-

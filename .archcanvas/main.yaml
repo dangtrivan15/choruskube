@@ -20,6 +20,7 @@ nodes:
     ref: agent-workload.yaml
   - id: postgres
     type: data/database
+    args: { engine: PostgreSQL }
     displayName: PostgreSQL
     description: >-
       Run, execution and roadmap state. Only the API server reads and writes it;
@@ -28,6 +29,7 @@ nodes:
       - api-server/src/main/resources/db/migration
   - id: temporal
     type: compute/service
+    args: { language: Go }
     displayName: Temporal
     description: >-
       Durable workflow engine. Holds each run's workflow history and the task
@@ -46,6 +48,7 @@ nodes:
       - api-server/src/test/java/com/choruskube/core/service/PresignedRequestStoreContractTest.java
   - id: github
     type: integration/third-party-api
+    args: { provider: GitHub, baseUrl: "https://api.github.com" }
     displayName: GitHub
     description: >-
       Hosts the target repositories, pull requests and issues. Core's API server
@@ -53,6 +56,7 @@ nodes:
       Worker's own credential.
   - id: anthropic
     type: ai/llm-provider
+    args: { provider: Anthropic }
     displayName: Anthropic API
     description: Claude model API, called by the Claude Code session inside each AI node.
 edges:

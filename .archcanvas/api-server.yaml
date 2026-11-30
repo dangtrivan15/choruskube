@@ -14,6 +14,7 @@ codeRefs:
 nodes:
   - id: request-guards
     type: compute/function
+    args: { runtime: Java }
     displayName: Request guards
     description: >-
       Who may call what, before any handler. InternalAuthFilter gives the
@@ -30,6 +31,7 @@ nodes:
       - api-server/src/main/java/com/choruskube/core/config/NoAuthConfigurer.java
   - id: public-api
     type: compute/function
+    args: { runtime: Java }
     displayName: Public REST API (/api/v1)
     description: >-
       Controllers the web UI calls: runs, repos and projects, roadmap, gates,
@@ -39,6 +41,7 @@ nodes:
       - api-server/src/main/java/com/choruskube/core/controller
   - id: internal-api
     type: compute/function
+    args: { runtime: Java }
     displayName: Internal API (/internal)
     description: >-
       Routes for the orchestrator (orchestrator secret) and for an agent's own
@@ -53,6 +56,7 @@ nodes:
       - api-server/src/main/java/com/choruskube/core/controller/InternalTaskIssueController.java
   - id: worker-api
     type: compute/function
+    args: { runtime: Java }
     displayName: Worker API (/worker)
     description: >-
       Registration against the one configured Fleet, workload prepare and
@@ -68,6 +72,7 @@ nodes:
       - api-server/src/main/java/com/choruskube/core/service/SingleFleetWorkerAuthorizer.java
   - id: runs
     type: compute/function
+    args: { runtime: Java }
     displayName: Run lifecycle
     description: >-
       Starts, signals and terminates run workflows on Temporal, places each run
@@ -82,6 +87,7 @@ nodes:
       - api-server/src/main/java/com/choruskube/core/config/WorkflowClientRegistry.java
   - id: workload-prepare
     type: compute/function
+    args: { runtime: Java }
     displayName: Workload prepare and complete
     description: >-
       Builds a node's execution parameters for the Worker and records the
@@ -92,6 +98,7 @@ nodes:
       - api-server/src/main/java/com/choruskube/core/executor
   - id: gates
     type: compute/function
+    args: { runtime: Java }
     displayName: Human gates
     description: >-
       Validates a reviewer's decision, then plans the asynchronous finalize the
@@ -104,6 +111,7 @@ nodes:
       - api-server/src/main/java/com/choruskube/core/service/PullRequestMergeService.java
   - id: roadmap
     type: compute/function
+    args: { runtime: Java }
     displayName: Roadmap
     description: >-
       Epic, Story and Task hierarchy and Story specs. Validates roadmap
@@ -118,6 +126,7 @@ nodes:
       - api-server/src/main/java/com/choruskube/core/service/DefaultRoadmapCandidateMaterializer.java
   - id: autopilot
     type: compute/function
+    args: { runtime: Java }
     displayName: Autopilot
     description: Picks ready Stories and Tasks and starts their design and delivery runs, within parallelism ceilings.
     codeRefs:
@@ -125,6 +134,7 @@ nodes:
       - api-server/src/main/java/com/choruskube/core/reconciler/AutopilotReconciler.java
   - id: artifacts
     type: compute/function
+    args: { runtime: Java }
     displayName: Artifacts and presign
     description: >-
       Signs presigned GET and PUT URLs for an agent's own run, each PUT sized
@@ -139,6 +149,7 @@ nodes:
       - api-server/src/main/java/com/choruskube/core/config/ArtifactPresigners.java
   - id: realtime
     type: compute/function
+    args: { runtime: Java }
     displayName: Realtime events (STOMP)
     description: Broadcasts state changes over STOMP; the web UI subscribes and never polls.
     codeRefs:
@@ -147,6 +158,7 @@ nodes:
       - api-server/src/main/java/com/choruskube/core/event
   - id: persistence
     type: compute/function
+    args: { runtime: Java }
     displayName: Persistence
     description: >-
       JPA entities and repositories every module above reads and writes

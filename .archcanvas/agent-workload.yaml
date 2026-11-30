@@ -23,6 +23,7 @@ nodes:
       - agent-images/claude-code/entrypoint.sh
   - id: claude-code
     type: ai/agent
+    args: { framework: Custom }
     displayName: Claude Code session
     description: >-
       The AI node's agent, with the image's system prompt template and its

@@ -12,6 +12,7 @@ codeRefs:
 nodes:
   - id: namespace-supervisor
     type: compute/worker
+    args: { language: Go }
     displayName: Namespace supervisor
     description: >-
       Keeps one Temporal workflow worker per namespace on the API server's
@@ -22,6 +23,7 @@ nodes:
       - orchestrator/internal/namespaces/supervisor.go
   - id: dag-executor
     type: compute/function
+    args: { runtime: Go }
     displayName: Run workflow (DAG executor)
     description: >-
       Walks the run's graph: dispatches ready nodes, follows edges whose
@@ -32,6 +34,7 @@ nodes:
       - orchestrator/internal/workflow/graph.go
   - id: signals
     type: compute/function
+    args: { runtime: Go }
     displayName: Signals
     description: >-
       The per-execution human-decision signal plus pause, resume, cancel and
@@ -40,6 +43,7 @@ nodes:
       - orchestrator/internal/workflow/signals.go
   - id: node-dispatch
     type: compute/function
+    args: { runtime: Go }
     displayName: Node dispatch to the Worker
     description: >-
       Activity contracts the Worker implements and runs on its own task queue:
@@ -49,6 +53,7 @@ nodes:
       - orchestrator/internal/activity/activities.go
   - id: gate-finalize
     type: compute/function
+    args: { runtime: Go }
     displayName: Gate finalize steps
     description: >-
       Drives an approval one event at a time: a plan from the API server,
@@ -57,6 +62,7 @@ nodes:
       - orchestrator/internal/activity/gate_finalize.go
   - id: github-followups
     type: compute/function
+    args: { runtime: Go }
     displayName: Branch cleanup and issue close
     description: >-
       Run-branch cleanup after a run completes, and the short workflow that
@@ -67,6 +73,7 @@ nodes:
       - orchestrator/internal/workflow/task_issue_close.go
   - id: state-activities
     type: compute/function
+    args: { runtime: Go }
     displayName: State-recording activities
     description: >-
       Records node executions, status, decisions, traversed edges, logs and
@@ -77,6 +84,7 @@ nodes:
       - orchestrator/internal/activity/placement.go
   - id: run-log
     type: compute/function
+    args: { runtime: Go }
     displayName: Run log
     description: Initializes and appends the run log in the object store, which each later node receives as input.
     codeRefs:
@@ -84,18 +92,21 @@ nodes:
       - orchestrator/internal/objectstore
   - id: prompt-resolver
     type: compute/function
+    args: { runtime: Go }
     displayName: Prompt resolver
     description: Substitutes run variables into node prompts and script commands.
     codeRefs:
       - orchestrator/internal/prompt
   - id: api-client
     type: compute/function
+    args: { runtime: Go }
     displayName: API client
     description: Calls the API server's /internal routes with the orchestrator secret.
     codeRefs:
       - orchestrator/internal/apiclient/client.go
   - id: temporal-token
     type: compute/function
+    args: { runtime: Go }
     displayName: Temporal token holder
     description: >-
       Holds the latest per-namespace token state from the roster; none in core
