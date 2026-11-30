@@ -664,7 +664,7 @@ class V1TemplateSeederTest extends SharedContextTest {
         var implementDef =
                 nodeDefRepo.findById(implementNode.getNodeDefinitionId()).orElseThrow();
 
-        assertThat(implementDef.getPromptTemplate())
+        assertThat(implementDef.getPromptTemplate().replaceAll("\\s+", " "))
                 .as("Implement must have access to the spec content to build PR bodies from it")
                 .contains("{input.draft_spec_and_plan.result}")
                 .as("PR body must surface operator actions and open decisions under one clearly-labelled heading")
@@ -672,7 +672,8 @@ class V1TemplateSeederTest extends SharedContextTest {
                 .as("PR body must surface Caveats")
                 .contains("<details><summary>Known limitations (N)</summary>")
                 .as("PR body must conditionally surface any unresolved 'Needs human decision' caveats")
-                .contains("Needs human");
+                .contains("for each Caveat still tagged \"Needs human decision\": restate the open question")
+                .contains("merging implies accepting the default behavior");
     }
 
     @Test
