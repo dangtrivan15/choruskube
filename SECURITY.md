@@ -54,6 +54,12 @@ the presigned URLs it is handed. The stack is a trusted environment, not a
 security boundary between its containers
 ([why](docs/decisions/2026-11-28---01-compose-stacks-are-a-trusted-environment-not-a-boundary.md)).
 
+The same holds for every core install, including a Worker running the
+Kubernetes executor in the operator's own cluster. Core treats agents as the
+operator's own and ships no network policy between them and the services it
+runs. Keeping agents that are not trusted away from the database, Temporal or
+other runs is the job of a deployment built for that, with its own controls.
+
 Please assume this posture when reporting. "The API has no authentication" and
 "an agent container can reach another service in the stack" are expected
 behavior for local single-tenant use, not vulnerabilities. Reports that
