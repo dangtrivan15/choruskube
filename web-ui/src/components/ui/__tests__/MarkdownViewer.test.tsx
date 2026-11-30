@@ -1,19 +1,35 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { screen, fireEvent, act, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
+import { THEME_COOKIE, getCookie, setCookie, type Theme } from "@/lib/theme";
 import { themeStore } from "@/lib/themeStore";
 import MarkdownViewer from "../MarkdownViewer";
 
 // 3a. Mock uses mermaid.render (not mermaid.run) — matches the rewritten MermaidDiagram.
-const mermaidRenderMock = vi.fn().mockResolvedValue({ svg: "<svg>mock</svg>" });
-const mermaidInitializeMock = vi.fn();
+// Hoisted: MarkdownViewer calls mermaid.initialize while it is imported, before this file's body runs.
+const { mermaidRenderMock, mermaidInitializeMock, mermaidParseMock } = vi.hoisted(() => ({
+  mermaidRenderMock: vi.fn().mockResolvedValue({ svg: "<svg>mock</svg>" }),
+  mermaidInitializeMock: vi.fn(),
+  // false: the source itself does not parse, so a failed render is not retried untinted.
+  mermaidParseMock: vi.fn().mockResolvedValue(false),
+}));
 vi.mock("mermaid", () => ({
   default: {
     initialize: (...args: unknown[]) => mermaidInitializeMock(...args),
     render: (...args: unknown[]) => mermaidRenderMock(...args),
+    parse: (...args: unknown[]) => mermaidParseMock(...args),
   },
 }));
+
+const moduleLoadInitializeCalls = [...mermaidInitializeMock.mock.calls];
+
+const FLOWCHART = "```mermaid\nflowchart LR\n  a --> b\n```";
+
+function lastInitializeConfig(): Record<string, unknown> {
+  const calls = mermaidInitializeMock.mock.calls;
+  return calls[calls.length - 1][0] as Record<string, unknown>;
+}
 
 describe("MarkdownViewer", () => {
   it("renders null for empty content", () => {
@@ -229,14 +245,124 @@ describe("MarkdownViewer", () => {
     expect(initOrder).toBeLessThan(mermaidRenderMock.mock.invocationCallOrder[0]);
   });
 
-  it("re-renders a diagram when the theme toggles", async () => {
-    mermaidRenderMock.mockClear();
-    renderWithProviders(<MarkdownViewer content={"```mermaid\nflowchart LR\n  a --> b\n```"} />);
-    await waitFor(() => expect(mermaidRenderMock).toHaveBeenCalledTimes(1));
+  // Without it, mermaid's own window-load run() renders any .mermaid element with default settings.
+  it("initializes mermaid once at import with startOnLoad off", () => {
+    expect(moduleLoadInitializeCalls).toHaveLength(1);
+    expect(moduleLoadInitializeCalls[0][0]).toMatchObject({ startOnLoad: false, securityLevel: "strict" });
+  });
 
-    act(() => themeStore.toggle());
+  describe("on a theme toggle", () => {
+    let cookieBefore: string | null = null;
+    let themeBefore: Theme = "light";
 
-    await waitFor(() => expect(mermaidRenderMock).toHaveBeenCalledTimes(2));
+    beforeEach(() => {
+      cookieBefore = getCookie(THEME_COOKIE);
+      themeBefore = themeStore.getSnapshot();
+    });
+
+    afterEach(() => {
+      if (themeStore.getSnapshot() !== themeBefore) act(() => themeStore.toggle());
+      if (cookieBefore === null) document.cookie = `${THEME_COOKIE}=;path=/;max-age=0`;
+      else setCookie(THEME_COOKIE, cookieBefore);
+    });
+
+    it("re-renders a diagram", async () => {
+      mermaidRenderMock.mockClear();
+      renderWithProviders(<MarkdownViewer content={FLOWCHART} />);
+      await waitFor(() => expect(mermaidRenderMock).toHaveBeenCalledTimes(1));
+
+      act(() => themeStore.toggle());
+
+      await waitFor(() => expect(mermaidRenderMock).toHaveBeenCalledTimes(2));
+    });
+
+    it("tells mermaid whether the new theme is dark", async () => {
+      mermaidRenderMock.mockClear();
+      renderWithProviders(<MarkdownViewer content={FLOWCHART} />);
+      await waitFor(() => expect(mermaidRenderMock).toHaveBeenCalledTimes(1));
+      const startsDark = themeStore.getSnapshot() === "dark";
+      expect(lastInitializeConfig().themeVariables).toMatchObject({ darkMode: startsDark });
+
+      act(() => themeStore.toggle());
+
+      await waitFor(() => expect(mermaidRenderMock).toHaveBeenCalledTimes(2));
+      expect(lastInitializeConfig().themeVariables).toMatchObject({ darkMode: !startsDark });
+    });
+
+    it("keeps the drawn diagram until the new theme's render resolves", async () => {
+      mermaidRenderMock.mockClear();
+      mermaidRenderMock.mockResolvedValueOnce({ svg: "<svg>first</svg>" });
+      renderWithProviders(<MarkdownViewer content={FLOWCHART} />);
+      const diagram = await screen.findByTestId("mermaid-diagram");
+      await waitFor(() => expect(diagram.innerHTML).toContain("first"));
+
+      let resolveSecond!: (result: { svg: string }) => void;
+      mermaidRenderMock.mockReturnValueOnce(
+        new Promise<{ svg: string }>((resolve) => {
+          resolveSecond = resolve;
+        }),
+      );
+      act(() => themeStore.toggle());
+      await waitFor(() => expect(mermaidRenderMock).toHaveBeenCalledTimes(2));
+
+      expect(diagram.innerHTML).toContain("first");
+      expect(diagram).toHaveAttribute("data-rendered", "true");
+      // mermaid.render removes the element that already holds its id: the drawn diagram.
+      const [firstId] = mermaidRenderMock.mock.calls[0] as [string, string];
+      const [secondId] = mermaidRenderMock.mock.calls[1] as [string, string];
+      expect(secondId).not.toBe(firstId);
+
+      await act(async () => {
+        resolveSecond({ svg: "<svg>second</svg>" });
+      });
+      expect(diagram.innerHTML).toContain("second");
+    });
+  });
+
+  describe("when the themed render fails", () => {
+    it("retries once with the base config and draws the diagram untinted", async () => {
+      mermaidRenderMock.mockClear();
+      mermaidInitializeMock.mockClear();
+      mermaidParseMock.mockResolvedValueOnce({ diagramType: "flowchart" });
+      mermaidRenderMock.mockRejectedValueOnce(new Error("Unsupported color format"));
+      mermaidRenderMock.mockResolvedValueOnce({ svg: "<svg>untinted</svg>" });
+      renderWithProviders(<MarkdownViewer content={FLOWCHART} />);
+
+      const diagram = await screen.findByTestId("mermaid-diagram");
+      await waitFor(() => expect(diagram.innerHTML).toContain("untinted"));
+      expect(screen.queryByText(/Mermaid render error/)).not.toBeInTheDocument();
+      expect(mermaidRenderMock).toHaveBeenCalledTimes(2);
+      const base = lastInitializeConfig();
+      expect(base).toMatchObject({ startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true });
+      expect(base).not.toHaveProperty("theme");
+      expect(base).not.toHaveProperty("themeVariables");
+      expect(base).not.toHaveProperty("themeCSS");
+    });
+
+    it("retries when the themed initialize itself throws", async () => {
+      mermaidRenderMock.mockClear();
+      mermaidParseMock.mockResolvedValueOnce({ diagramType: "flowchart" });
+      mermaidInitializeMock.mockImplementationOnce(() => {
+        throw new Error("Unsupported color format");
+      });
+      mermaidRenderMock.mockResolvedValueOnce({ svg: "<svg>untinted</svg>" });
+      renderWithProviders(<MarkdownViewer content={FLOWCHART} />);
+
+      const diagram = await screen.findByTestId("mermaid-diagram");
+      await waitFor(() => expect(diagram.innerHTML).toContain("untinted"));
+      expect(mermaidRenderMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not retry a source mermaid cannot parse", async () => {
+      mermaidRenderMock.mockClear();
+      mermaidInitializeMock.mockClear();
+      mermaidRenderMock.mockRejectedValueOnce(new Error("Parse error on line 1"));
+      renderWithProviders(<MarkdownViewer content={FLOWCHART} />);
+
+      expect(await screen.findByText(/Mermaid render error: Parse error on line 1/)).toBeInTheDocument();
+      expect(mermaidRenderMock).toHaveBeenCalledTimes(1);
+      expect(mermaidInitializeMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   // 3c. Updated non-mermaid block test.
