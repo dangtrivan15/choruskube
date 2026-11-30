@@ -64,7 +64,9 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
     // fold the remaining caveats into a collapsed block.
     // v54: the human gates (Approve Spec & Plan, Final Approval, the Supervisor) wait a week
     // before timing out, not a day.
-    static final int CURRENT_VERSION = 54;
+    // v55: specs open with a first screen for the spec gate (one diff diagram classed
+    // added/removed/changed); PR bodies open with one for the merge gate.
+    static final int CURRENT_VERSION = 55;
 
     private static final String TEMPLATE_NAME = "Feature Development";
 
@@ -153,8 +155,11 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
             State each fact once. A later section builds on what an earlier one
             established and refers back to it rather than retelling it.
 
-            Use the following EIGHT sections, in this order. Section numbers and
-            titles must match exactly.
+            Open with the unnumbered `## At a glance`, then use the following EIGHT
+            numbered sections, in this order. Section numbers and titles must match
+            exactly.
+
+            """ + SpecFirstScreen.AT_A_GLANCE + """
 
             ## 1. Context
 
@@ -186,26 +191,16 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
 
             ## 2. Approach
 
-            Redraw the Context diagram as it works after the change, keeping its
-            node ids and their order so mermaid lays both out alike and the reader
-            sees a before and an after. Mark what the change removes as dashed and
-            what it adds as heavy, using only mermaid's built-in strokes so the
-            diagram renders in every viewer and theme: a removed edge is `-.->`, an
-            added edge `==>`, and a node takes `classDef removed
-            stroke-dasharray:5 5` or `classDef added stroke-width:3px`. A changed
-            edge keeps its arrow and says the change in its label. Put each fix at
-            the number of the flaw it closes. Under the diagram, give each number
-            one sentence: what changes, and why that closes the flaw.
-
-            Then, in one short paragraph, say what no single number carries: the
-            principle the fixes share, what deliberately stays, and why the change
-            is safe to ship as designed — what keeps in-flight work, older
-            components and stored data correct. Name the pattern when a real one applies, together with what
-            makes it that pattern ("the gate is an outbox: it records the intent in
+            The At a glance diagram shows the change. Here, in one short paragraph,
+            say what no single number carries: the principle the fixes share, what
+            deliberately stays, and why the change is safe to ship as designed — what
+            keeps in-flight work, older components and stored data correct.
+            Name the pattern when a real one applies, together with what makes it
+            that pattern ("the gate is an outbox: it records the intent in
             the same transaction, and a later step delivers it"). When none applies,
             leave the slot out: never invent a name, and never write that none fits.
 
-            The numbers pair the two sections. Every flaw has a fix, or a Caveat
+            The numbers pair Context with At a glance. Every flaw has a fix, or a Caveat
             that says why it stays; a fix with no flaw behind it is scope the reader
             was never shown a need for. One fix may close several flaws: give it
             each of their numbers. A change made only because a fix requires it (a
@@ -213,8 +208,8 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
             used) rides on that fix's number rather than getting a flaw of its own.
 
             The diagrams carry the mechanism, so the lines under them do not retell
-            it. A reviewer who reads only the two diagrams and their numbered lines
-            should know what changes and why.
+            it. A reviewer who reads only At a glance should know what changes, why, and
+            what it costs.
 
             ## 3. Architecture
 
@@ -232,18 +227,18 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
               that choice (e.g., "Reflects Decision 2").
             - OPTIONAL: a small mermaid `flowchart` showing static topology, ONLY
               when the seam involves ≥3 components OR crosses a trust boundary, and
-              only to zoom into the seam: never redraw the Approach diagram. Skip
+              only to zoom into the seam: never redraw the At a glance diagram. Skip
               it if prose suffices.
 
             Close the section with one more subsection, `### 3.x Runtime Flow`,
             numbered after the last seam: end-to-end runtime behavior across all
             affected repos, as one or more mermaid `sequenceDiagram` blocks.
             REQUIRED, not optional. It is the one diagram that outlives the run:
-            Context and Approach tell the story of this change and are dropped,
-            while Runtime Flow merges into each repo's architecture doc as the
-            present-tense design. So draw the end state one level below Approach —
-            the calls in order, who authenticates to whom, what is asynchronous —
-            rather than the Approach flowchart redrawn, and carry none of its
+            At a glance, Context and Approach tell the story of this change and are
+            dropped, while Runtime Flow merges into each repo's architecture doc as
+            the present-tense design. So draw the end state one level below At a
+            glance — the calls in order, who authenticates to whom, what is
+            asynchronous — rather than the At a glance flowchart redrawn, and carry none of its
             flaw numbers.
 
             - Always include the happy path across all participating components
@@ -474,13 +469,12 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
 
             - Every Caveat is something the spec does NOT handle. If you can point
               to a section that handles it, it's design, not a caveat.
-            - Context and Approach each hold one flowchart of the same mechanism,
-              before and after, with the same node ids. Every numbered flaw has a
-              fix at its number or a Caveat; every fix answers a flaw. Their nodes
-              are components; no endpoint, class, field or table name appears in
-              either section.
-            - Someone who reads only those two diagrams and their numbered lines
-              knows what changes and why. No later diagram redraws them.
+            - At a glance and Context each hold one flowchart of the same mechanism,
+              with the same node ids. Every numbered flaw has a fix at its number or
+              a Caveat; every fix answers a flaw. Their nodes are components; no
+              endpoint, class, field or table name appears in either section.
+            - Someone who reads only At a glance knows what changes, why, and what it
+              costs. No later diagram redraws it.
             - Architecture contains no per-repo subsections. Expected Changed Files
               contains nothing but per-repo one-line file lists. They have inverted
               structures by design.
@@ -578,7 +572,7 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
 
             The spec follows a fixed structure:
 
-              Part 1, eight numbered sections: Context, Approach, Architecture
+              Part 1: an unnumbered At a glance, then eight numbered sections: Context, Approach, Architecture
               (seams, then Runtime Flow), Technical Decisions, Caveats, Expected
               Changed Files, Testing Strategy, Manual Operations
               Part 2: Implementation Plan (task ordering, cross-repo sync points,
@@ -586,8 +580,9 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
 
             ## What to check
 
-            1. **Format conformance**: the eight Part 1 sections + Part 2 in order
-               with exact titles; Context and Approach each holding one flowchart;
+            1. **Format conformance**: the unnumbered `## At a glance`, the eight
+               numbered Part 1 sections and Part 2 in order with exact titles;
+               At a glance and Context each holding one flowchart;
                Architecture organized by seam/responsibility
                (NOT per-repo) and closing with a Runtime Flow subsection that holds
                a sequence diagram; Expected Changed Files is per-repo, one line per
@@ -626,15 +621,18 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
             10. **Deployment gaps**: env vars, secrets, migrations, config absent
                 from Manual Operations or Part 2 migrations.
             11. **Before and after**: Context draws today's mechanism with each
-                flaw numbered on it and its cost stated; Approach redraws the same
+                flaw numbered on it and its cost stated; At a glance redraws the same
                 nodes after the change, each fix at its flaw's number. Every flaw
                 has a fix or a Caveat, and every fix answers a flaw. Nodes are
                 components: endpoint, class, field and table names move to
                 Architecture. The lines under each diagram do not retell it.
                 Approach names a pattern only when one really applies, says what
                 makes it that pattern, and otherwise leaves the slot out.
-                Architecture's diagrams zoom in: none redraws the Approach diagram,
-                and Runtime Flow carries no flaw numbers.
+                Architecture's diagrams zoom in: none redraws the At a glance diagram,
+                and Runtime Flow carries no flaw numbers. `## At a glance` fits one
+                screen; its diagram marks differences by stroke and by the classes
+                `added`, `removed` and `changed`, never a color; Needs you lists only
+                Caveats tagged "Needs human decision"; Adds agrees with Architecture.
 
             ## Deferral criteria (for checklist items 6 and 8)
 

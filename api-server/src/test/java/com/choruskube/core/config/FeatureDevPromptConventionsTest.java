@@ -205,10 +205,10 @@ class FeatureDevPromptConventionsTest {
         assertThat(collapsed)
                 .as("without paired numbers, a flaw can go unanswered or a fix arrive with no need shown")
                 .contains("Mark each flaw where it sits on the diagram")
-                .contains("each fix at the number of the flaw it closes")
+                .contains("with the number of the flaw it closes in Context")
                 .contains("Every flaw has a fix, or a Caveat")
                 .as("classDef styles only nodes, and edge classes need syntax older mermaid cannot parse")
-                .contains("a removed edge is `-.->`")
+                .contains("an edge drawn `-.->`")
                 .as("two independently laid-out diagrams cannot be compared by eye")
                 .contains("keeping its node ids and their order")
                 .as("paraphrasing components the reviewer knows by name costs precision and length")
@@ -256,14 +256,14 @@ class FeatureDevPromptConventionsTest {
     }
 
     @Test
-    void runtimeFlowDrawsTheEndStateWithoutRedrawingApproach() throws Exception {
+    void runtimeFlowDrawsTheEndStateWithoutRedrawingAtAGlance() throws Exception {
         String collapsed = promptField("SPEC_AND_PLAN_PROMPT").replaceAll("\\s+", " ");
         assertThat(collapsed)
                 .as("Runtime Flow is the only diagram that merges into ARCHITECTURE.md, so it stays required")
                 .contains("REQUIRED, not optional. It is the one diagram that outlives the run")
                 .as("a flaw number in ARCHITECTURE.md points at a spec the reader cannot open")
                 .contains("carry none of its flaw numbers")
-                .contains("never redraw the Approach diagram");
+                .contains("never redraw the At a glance diagram");
     }
 
     @Test
@@ -456,5 +456,33 @@ class FeatureDevPromptConventionsTest {
                     .doesNotContain("the spec's Caveat")
                     .doesNotContain("see Decision");
         }
+    }
+
+    @Test
+    void specOpensPartOneWithTheFirstScreen() throws Exception {
+        String p = promptField("SPEC_AND_PLAN_PROMPT");
+        int glance = p.indexOf("\n## At a glance\n");
+        int context = p.indexOf("\n## 1. Context\n");
+        assertThat(p).contains(SpecFirstScreen.AT_A_GLANCE);
+        assertThat(glance).isNotNegative();
+        assertThat(context).isNotNegative();
+        assertThat(glance).isLessThan(context);
+    }
+
+    @Test
+    void specKeepsOneDiagramAboveTheFold() throws Exception {
+        String p = promptField("SPEC_AND_PLAN_PROMPT");
+        assertThat(p).doesNotContain("Redraw the Context diagram as it works after the change");
+        assertThat(p.replaceAll("\\s+", " ")).contains("At a glance and Context each hold one flowchart");
+    }
+
+    @Test
+    void specReviewChecksTheFirstScreen() throws Exception {
+        assertThat(promptField("SPEC_REVIEW_PROMPT").replaceAll("\\s+", " "))
+                .contains("an unnumbered")
+                .contains("At a glance and Context each holding one flowchart")
+                .contains("fits one screen")
+                .contains("Needs you lists only Caveats tagged \"Needs human decision\"")
+                .contains("never a color");
     }
 }

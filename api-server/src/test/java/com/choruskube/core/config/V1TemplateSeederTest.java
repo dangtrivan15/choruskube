@@ -831,12 +831,12 @@ class V1TemplateSeederTest extends SharedContextTest {
     }
 
     @Test
-    void currentVersionIsBumpedForWeekLongHumanGates() {
-        // v54: every human gate waits a week before timing out. This is the rolling version
+    void currentVersionIsBumpedForTheFirstScreen() {
+        // v55: specs open with a first screen; v54 made every human gate wait a week. This is the rolling version
         // tripwire: rewrite it and bump the literal whenever CURRENT_VERSION changes, so a
         // template edit that forgets the bump cannot ship silently.
-        assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(54);
-        assertThat(templateRepo.findByGraphIdAndVersion(GraphIds.FEATURE_DEVELOPMENT, 54))
+        assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(55);
+        assertThat(templateRepo.findByGraphIdAndVersion(GraphIds.FEATURE_DEVELOPMENT, 55))
                 .isPresent();
         for (String gate : List.of("approve_spec_and_plan", "final_approval", "supervisor")) {
             assertThat(timeoutSecondsFor(gate)).as(gate).isEqualTo(604800);
