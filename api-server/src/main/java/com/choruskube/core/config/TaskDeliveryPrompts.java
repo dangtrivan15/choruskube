@@ -57,7 +57,7 @@ final class TaskDeliveryPrompts {
             | Decision | Test | Also writes |
             |---|---|---|
             | `planned` | The story spec plus the Task make every choice a reviewer could reasonably reject | — |
-            | `needs_spec` | **Gap:** the Task needs such a choice and the story spec does not make it. This is the same bar as a `docs/decisions/` entry: a choice a later reader could not recover from the code | `task_spec.md`: Part 1-shaped, scoped to the gap, opening with "What this adds to the Story spec". It must not contradict the story spec; a contradiction is a conflict |
+            | `needs_spec` | **Gap:** the Task needs such a choice and the story spec does not make it. This is the same bar as a `docs/decisions/` entry: a choice a later reader could not recover from the code | `task_spec.md`: Part 1-shaped, scoped to the gap, opening with `## At a glance`, then "What this adds to the Story spec". It must not contradict the story spec; a contradiction is a conflict |
             | `story_conflict` | **Conflict:** following the story spec as written would be wrong given current code or a merged sibling, or the spec contradicts itself or the Task | `story_conflict.md`: what the spec says (quoted, with section), what the code or merged change shows (`file:line`), why both can't hold, and a proposed amendment |
             | `escalate` | The Task is already done, should be split, or is not this Story's work | — (the Supervisor decides) |
 
