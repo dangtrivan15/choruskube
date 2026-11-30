@@ -25,22 +25,24 @@ if [ -z "$real" ]; then
   exit 127
 fi
 
-# Subcommand = first argument that does not start with "-".
-sub=""
-for arg in "$@"; do
-  case "$arg" in
-    -*) ;;
-    *) sub=$arg; break ;;
-  esac
-done
-
+# A flag may take a value ("npm --prefix x test"), so the subcommand is one of the
+# first two arguments that do not start with "-"; over-locking is safe, under-locking is not.
 heavy=0
-case "$name" in
-  npx|pytest|mvn|tsc|vitest|jest) heavy=1 ;;
-  go) case "$sub" in build|test|vet|run|install) heavy=1 ;; esac ;;
-  npm|yarn|pnpm) case "$sub" in test|t|run|run-script|exec|install|i|ci) heavy=1 ;; esac ;;
-  cargo) case "$sub" in build|test|check|run|clippy) heavy=1 ;; esac ;;
-esac
+seen=0
+for arg in "$@"; do
+  case "$arg" in -*) continue ;; esac
+  seen=$((seen+1))
+  case "$name:$arg" in
+    npx:*|pytest:*|mvn:*|tsc:*|vitest:*|jest:*) heavy=1 ;;
+    go:build|go:test|go:vet|go:run|go:install) heavy=1 ;;
+    npm:test|npm:t|npm:run|npm:run-script|npm:exec|npm:install|npm:i|npm:ci) heavy=1 ;;
+    yarn:test|yarn:t|yarn:run|yarn:run-script|yarn:exec|yarn:install|yarn:i|yarn:ci) heavy=1 ;;
+    pnpm:test|pnpm:t|pnpm:run|pnpm:run-script|pnpm:exec|pnpm:install|pnpm:i|pnpm:ci) heavy=1 ;;
+    cargo:build|cargo:test|cargo:check|cargo:run|cargo:clippy) heavy=1 ;;
+  esac
+  [ "$heavy" = 1 ] || [ "$seen" -ge 2 ] && break
+done
+case "$name" in npx|pytest|mvn|tsc|vitest|jest) heavy=1 ;; esac
 for extra in ${HEAVY_SHIM_TEST_ALWAYS:-}; do
   [ "$extra" = "$name" ] && heavy=1
 done

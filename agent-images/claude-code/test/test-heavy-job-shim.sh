@@ -28,7 +28,7 @@ fi
 sleep 2
 date +%s
 if [ -n "${FAKE_EXIT:-}" ]; then
-  echo "args:$*"
+  printf '[%s]' "$@"; echo
   exit "$FAKE_EXIT"
 fi
 TOOL
@@ -106,11 +106,39 @@ fi
 
 # --- Test 7: exit code and args are preserved ---
 FAKE_EXIT=3 fake-tool --flag "two words" >"$TESTDIR/x.out" 2>&1 && RC=0 || RC=$?
-if [ "$RC" = 3 ] && grep -qF "args:--flag two words" "$TESTDIR/x.out"; then
+if [ "$RC" = 3 ] && grep -qF "[--flag][two words]" "$TESTDIR/x.out"; then
   ok "exit code and args are preserved"
 else
   fail "exit code and args are preserved (rc=$RC; $(cat "$TESTDIR/x.out"))"
 fi
+
+# --- Test 8: lock lists. A tool runs "locked" iff the shim exported HELD (only on the lock path) ---
+for n in go npm yarn pnpm npx pytest mvn tsc vitest jest cargo; do
+  ln -sf "$SHIM" "$SHIMS/$n"
+  printf '#!/bin/bash\nif [ "${CHORUSKUBE_HEAVY_JOB_HELD:-}" = 1 ]; then echo locked; else echo free; fi\n' > "$REAL/$n"
+  chmod +x "$REAL/$n"
+done
+unset HEAVY_SHIM_TEST_ALWAYS
+check_lock() { # expected name args...
+  local want=$1 name=$2 got
+  shift 2
+  got=$(guard "$name" "$@" 2>/dev/null)
+  if [ "$got" = "$want" ]; then ok "lock list: $name $* -> $want"; else fail "lock list: $name $* -> $want (got $got)"; fi
+}
+for c in "go build" "go test" "go vet" "go run" "go install" \
+         "npm test" "npm t" "npm run build" "npm run-script x" "npm exec x" "npm install" "npm i" "npm ci" "npm --prefix x test" \
+         "yarn test" "yarn run b" "yarn install" "pnpm test" "pnpm i" "pnpm exec x" \
+         "cargo build" "cargo test" "cargo check" "cargo run" "cargo clippy" \
+         "npx" "npx foo bar" "pytest" "pytest -k x" "mvn" "mvn verify" "tsc" "tsc --noEmit" "vitest" "vitest run" "jest" "jest --ci"; do
+  # shellcheck disable=SC2086
+  check_lock locked $c
+done
+for c in "go version" "go env" "go fmt" "go mod tidy" "go" \
+         "npm view x" "npm --version" "npm config get x" "npm" "yarn --version" "yarn add x" "pnpm --version" "pnpm add x" \
+         "cargo fmt" "cargo --version" "cargo fetch" "cargo"; do
+  # shellcheck disable=SC2086
+  check_lock free $c
+done
 
 echo "Passed: $PASS Failed: $FAIL"
 [ "$FAIL" -eq 0 ]
