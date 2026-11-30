@@ -43,6 +43,15 @@ repo_sessions_cwd() {
     fi
 }
 
+# repo_sessions_project_dir <cwd>
+#
+# Echoes the directory Claude Code keeps a cwd's session transcripts in. Claude maps
+# every character outside [A-Za-z0-9] to '-', and hashes encodings over 200 characters,
+# which /workspace/repo/<name> never reaches (GitHub names are at most 100).
+repo_sessions_project_dir() {
+    printf '%s/.claude/projects/%s\n' "$HOME" "$(printf '%s' "$1" | LC_ALL=C tr -c 'A-Za-z0-9' '-')"
+}
+
 # repo_sessions_system_prompt_section <mode> <repos_json>
 #
 # Echoes the root's "## Repository workspace" section; nothing for `off`.

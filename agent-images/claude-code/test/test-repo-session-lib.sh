@@ -67,6 +67,21 @@ check_mode true two "$TWO" multi
 [ "$(repo_sessions_cwd multi "$TWO")" = "/workspace/repo" ] && ok "cwd: multi -> /workspace/repo" || fail "cwd: multi -> /workspace/repo"
 [ "$(repo_sessions_cwd one "$ONE")" = "/workspace/repo/alpha" ] && ok "cwd: one -> the repo's local_path" || fail "cwd: one -> the repo's local_path ($(repo_sessions_cwd one "$ONE"))"
 
+# --- Test 2b: Claude Code's project directory for a cwd ---
+# Claude maps every character outside [A-Za-z0-9] to '-'; mapping only '/' would put a
+# restored transcript where --resume never looks once a repo name has '.' or '_'.
+check_project_dir() {
+  # $1 = cwd, $2 = expected directory name under $HOME/.claude/projects
+  local got
+  got=$(HOME=/home/agent repo_sessions_project_dir "$1")
+  [ "$got" = "/home/agent/.claude/projects/$2" ] \
+    && ok "project dir: $1 -> $2" || fail "project dir: $1 -> $2 (got '$got')"
+}
+check_project_dir /workspace/repo -workspace-repo
+check_project_dir /workspace/repo/alpha -workspace-repo-alpha
+check_project_dir /workspace/repo/my_svc.io -workspace-repo-my-svc-io
+check_project_dir /workspace/repo/Alpha-2 -workspace-repo-Alpha-2
+
 # --- Test 3: the root's settings ---
 EXPECTED_ROOT_SETTINGS='{"permissions":{"deny":["Edit(//workspace/repo/**)","Write(//workspace/repo/**)","NotebookEdit(//workspace/repo/**)","Bash(claude:*)"]}}'
 [ "$(repo_sessions_root_settings multi)" = "$EXPECTED_ROOT_SETTINGS" ] \

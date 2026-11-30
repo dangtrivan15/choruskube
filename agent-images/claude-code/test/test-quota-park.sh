@@ -11,6 +11,7 @@ ok() { echo "PASS: $1"; PASS=$((PASS+1)); }
 fail() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
 
 LIB="$(dirname "${BASH_SOURCE[0]}")/../quota-lib.sh"
+RS_LIB="$(dirname "${BASH_SOURCE[0]}")/../repo-session-lib.sh"
 # shellcheck source=/dev/null
 source "$LIB"
 
@@ -704,6 +705,7 @@ build_resume_harness() {
   local scenario="$1" home_dir="$2" call_log="$3" cwd="${4:-/workspace/repo}"
   {
     echo 'set -euo pipefail'
+    printf 'source %q\n' "$RS_LIB"
     printf 'export HOME=%q\n' "$home_dir"
     printf 'CALL_LOG=%q\n' "$call_log"
     printf 'CLAUDE_CWD=%q\n' "$cwd"
@@ -811,6 +813,16 @@ if grep -qF "Restored parked session sess-resume-2 -> $TESTDIR/resume_home_one_r
   ok "resume block: the transcript lands under the claude cwd's project directory"
 else
   fail "resume block: the transcript lands under the claude cwd's project directory (got: $OUT_ONE_REPO)"
+fi
+
+# 38b4: Claude encodes every non-alphanumeric character of the cwd as '-', not only '/'.
+# A repo name with '.' or '_' is where the two differ; alpha above cannot show it.
+OUT_DOTTED=$(run_resume_scenario restore_success /workspace/repo/my_svc.io dotted_repo)
+if grep -qF "Restored parked session sess-resume-2 -> $TESTDIR/resume_home_dotted_repo/.claude/projects/-workspace-repo-my-svc-io/sess-resume-2.jsonl" <<< "$OUT_DOTTED" \
+    && grep -q '^RESUME_SESSION_ID_RESULT:sess-resume-2$' <<< "$OUT_DOTTED"; then
+  ok "resume block: a repo name with '.' and '_' restores where Claude Code looks"
+else
+  fail "resume block: a repo name with '.' and '_' restores where Claude Code looks (got: $OUT_DOTTED)"
 fi
 
 # 38c: restore fails -- RESUME_SESSION_ID must be cleared (fresh-path fallback), the

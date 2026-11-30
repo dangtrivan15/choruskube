@@ -808,12 +808,11 @@ ${PROMPT}"
   # Restoring the transcript alone is sufficient; the directory is keyed on the
   # claude cwd, CLAUDE_CWD.
   if [ -n "$RESUME_SESSION_ID" ] && [ -n "$RESUME_SESSION_PATH" ]; then
-    # Claude Code's project-directory encoding: "/" → "-" across the absolute cwd.
-    # Derived by substitution from the cwd claude runs in so a change to either side is
-    # visibly a change to the other. If the encoding changes, --resume silently finds
-    # nothing; the guard below degrades to a fresh run rather than failing the node.
+    # Must match Claude Code's own encoding of the cwd. A transcript restored anywhere
+    # else is still consumed, but --resume finds no conversation and the attempt fails;
+    # the guard below covers only a failed fetch.
     RESTORE_CWD="$CLAUDE_CWD"
-    RESTORE_DIR="$HOME/.claude/projects/${RESTORE_CWD//\//-}"
+    RESTORE_DIR=$(repo_sessions_project_dir "$RESTORE_CWD")
     RESTORE_TRANSCRIPT="$RESTORE_DIR/${RESUME_SESSION_ID}.jsonl"
     # mkdir failure (unwritable $HOME, disk pressure, a file at that path) must not
     # abort under set -e — folded into the fetch's guarded if so both fall back to a fresh run.
