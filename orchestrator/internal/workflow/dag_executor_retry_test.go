@@ -2,17 +2,21 @@ package workflow
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/dangtrivan15/choruskube/orchestrator/internal/activity"
 )
 
 // TestHumanGateTimeout_RetryViaApproval verifies: when a human gate times out
 // and enters awaiting_retry, a subsequent human-decision signal on the original
-// exec ID triggers a retry with the decision pre-applied.
+// exec ID that carries no approval id — a late final decision — triggers a retry
+// with the decision pre-applied.
 // Graph: A (human, 1s timeout) — single entry node, no edges.
 func (s *DAGExecutorTestSuite) TestHumanGateTimeout_RetryViaApproval() {
 	nodeA := uuid.New()
@@ -389,4 +393,137 @@ func (s *DAGExecutorTestSuite) TestModelEffortResolution_PauseHeartbeatTimeoutRe
 
 	s.True(s.env.IsWorkflowCompleted())
 	s.NoError(s.env.GetWorkflowError())
+}
+
+// TestHumanGateTimeout_LateApprovalReopensGate verifies: when a human gate times out and a
+// later signal on its original execution's channel carries an approval id, the retry opens a
+// new gate execution with no pre-decision instead of completing "approved" with nothing
+// merged or written to the roadmap. The reviewer's next approval on the new execution then
+// finalizes as any other approval does.
+// Graph: final_approval (human, 1s timeout) — single entry node, no edges.
+func (s *DAGExecutorTestSuite) TestHumanGateTimeout_LateApprovalReopensGate() {
+	g := s.newGateRun(1)
+	g2 := gateRun{runID: g.runID, node: g.node, exec: uuid.New()}
+	plan, merged := onePRPlan()
+
+	s.expectRetryExecution(g, g2.exec)
+	s.expectGateOpened(g)
+	s.expectGateFailed(g, "timed out")
+	s.expectGateOpened(g2)
+	s.expectGateCompleted(g2, "done", `{"shot.png":"runs/x/shot.png"}`)
+	s.anyOtherStatusWrite()
+
+	s.expectPlan(g2, "a2", plan)
+	s.expectGitHubSteps(g2, plan, activity.GateGitHubResult{
+		Compares: []activity.GateCompareResult{{GitRepoID: plan.Compares[0].GitRepoID}},
+		Merges:   []activity.GatePRResult{merged},
+	})
+	s.expectComplete(g2, "a2", []activity.GatePRResult{merged}, activity.GateStepResult{
+		Outcome: activity.GateStepCompleted, Result: "done", AttachmentRefs: `{"shot.png":"runs/x/shot.png"}`,
+	})
+	s.decisionReads(g2, "no_decision")
+	s.recordUnexpectedDecisionSteps()
+
+	// The late approval lands on the ORIGINAL exec's channel after its 1s timeout; the second
+	// one lands after exec2 opens (~2s) and before exec2's own timeout (~3s).
+	s.signalGate(g, 2*time.Second, "approved", "a1")
+	s.signalGate(g2, 2100*time.Millisecond, "approved", "a2")
+
+	s.runGate(g)
+
+	s.assertCompleted()
+	s.env.AssertActivityNotCalled(s.T(), "SetNodeDecision", mock.Anything, mock.Anything)
+	s.env.AssertActivityNotCalled(s.T(), "PlanGateFinalize", mock.Anything, mock.MatchedBy(func(r activity.GateApprovalRef) bool {
+		return r.ApprovalID == "a1"
+	}))
+	s.env.AssertActivityNotCalled(s.T(), "WriteExecutionLog", mock.Anything, logOn(g2.exec, "pre-applied"))
+	s.env.AssertActivityCalled(s.T(), "WriteExecutionLog", mock.Anything, logOn(g2.exec, "retried by a late approval"))
+	s.Contains(s.claimedRefs(), activity.GateRef{RunID: g.runID, NodeExecutionID: g2.exec})
+}
+
+// TestHumanGateTimeout_LateFinalDecisionStillPreDecides verifies: a late signal with no
+// approval id — a final decision — still pre-decides the retry exactly as before, since it
+// has nothing to finalize.
+// Graph: final_approval (human, 1s timeout) — single entry node, no edges.
+func (s *DAGExecutorTestSuite) TestHumanGateTimeout_LateFinalDecisionStillPreDecides() {
+	g := s.newGateRun(1)
+	exec2 := uuid.New()
+	s.expectPreDecidedRetry(g, exec2, "rejected")
+	s.signalGate(g, 2*time.Second, "rejected", "")
+
+	s.runGate(g)
+
+	s.assertCompleted()
+	s.env.AssertActivityCalled(s.T(), "WriteExecutionLog", mock.Anything, logOn(exec2, "pre-applied"))
+	s.env.AssertActivityNotCalled(s.T(), "ClaimHeldApproval", mock.Anything, activity.GateRef{RunID: g.runID, NodeExecutionID: exec2})
+	s.env.AssertActivityNotCalled(s.T(), "PlanGateFinalize", mock.Anything, mock.Anything)
+}
+
+// TestLateApprovalVersionCheckPinsRange proves a recorded history with no
+// "late-approval-reopens-gate" marker keeps running today's pre-decided retry: it pins
+// GetVersion's answer to DefaultVersion instead of leaving it to the test environment's
+// default of the newest supported version.
+func (s *DAGExecutorTestSuite) TestLateApprovalVersionCheckPinsRange() {
+	g := s.newGateRun(1)
+	exec2 := uuid.New()
+
+	// Not .Maybe(): AfterTest's AssertExpectations fails the test if a late approval-id
+	// signal never calls GetVersion for this marker at all.
+	s.env.OnGetVersion("late-approval-reopens-gate", workflow.DefaultVersion, workflow.Version(1)).
+		Return(workflow.DefaultVersion).Once()
+	s.expectPreDecidedRetry(g, exec2, "approved")
+	// Carries an approval id, like a genuine late approval.
+	s.signalGate(g, 2*time.Second, "approved", "a1")
+
+	s.runGate(g)
+
+	s.assertCompleted()
+	s.env.AssertActivityCalled(s.T(), "WriteExecutionLog", mock.Anything, logOn(exec2, "pre-applied"))
+	s.env.AssertActivityNotCalled(s.T(), "PlanGateFinalize", mock.Anything, mock.Anything)
+}
+
+// expectRetryExecution answers the late decision's retry with exec2, iteration 2 of g's gate.
+func (s *DAGExecutorTestSuite) expectRetryExecution(g gateRun, exec2 uuid.UUID) {
+	s.env.OnActivity("CreateNodeExecution", mock.Anything, mock.MatchedBy(func(p activity.CreateNodeExecParams) bool {
+		return p.TemplateNodeID == g.node && p.Iteration == 2
+	})).Return(exec2, nil).Once()
+}
+
+// expectPreDecidedRetry pins the retry a pre-applied late decision takes: exec2 is decided with
+// decision and completes, and its awaiting_human write carries no finalize mode, because the
+// gate never reopens for a reviewer.
+func (s *DAGExecutorTestSuite) expectPreDecidedRetry(g gateRun, exec2 uuid.UUID, decision string) {
+	s.expectRetryExecution(g, exec2)
+	s.expectGateOpened(g)
+	s.expectGateFailed(g, "timed out")
+	s.env.OnActivity("UpdateNodeExecutionStatus", mock.Anything, mock.MatchedBy(func(p activity.UpdateNodeExecStatusParams) bool {
+		return p.NodeExecutionID == exec2 && p.Status == "awaiting_human" && p.FinalizeMode == nil
+	})).Return(nil).Once()
+	s.env.OnActivity("UpdateNodeExecutionStatus", mock.Anything, mock.MatchedBy(func(p activity.UpdateNodeExecStatusParams) bool {
+		return p.NodeExecutionID == exec2 && p.Status == "completed"
+	})).Return(nil).Once()
+	s.anyOtherStatusWrite()
+
+	s.env.OnActivity("SetNodeDecision", mock.Anything, mock.MatchedBy(func(p activity.SetNodeDecisionParams) bool {
+		return p.NodeExecutionID == exec2 && p.Decision == decision
+	})).Return(nil).Once()
+	s.env.OnActivity("GetNodeDecision", mock.Anything, mock.MatchedBy(func(p activity.GetNodeDecisionParams) bool {
+		return p.NodeExecutionID == exec2
+	})).Return(decision, nil).Once()
+	s.recordUnexpectedDecisionSteps()
+}
+
+// recordUnexpectedDecisionSteps must follow a test's own expectations for these activities: the
+// test environment records only calls to a mocked activity, so without it AssertActivityNotCalled
+// on either passes whatever the workflow does.
+func (s *DAGExecutorTestSuite) recordUnexpectedDecisionSteps() {
+	s.env.OnActivity("SetNodeDecision", mock.Anything, mock.Anything).Return(nil).Maybe()
+	s.env.OnActivity("PlanGateFinalize", mock.Anything, mock.Anything).Return(activity.GatePlan{},
+		temporal.NewNonRetryableApplicationError("unexpected PlanGateFinalize", "Unexpected", nil)).Maybe()
+}
+
+func logOn(exec uuid.UUID, contains string) interface{} {
+	return mock.MatchedBy(func(p activity.WriteExecutionLogParams) bool {
+		return p.NodeExecutionID == exec && strings.Contains(p.Message, contains)
+	})
 }

@@ -458,7 +458,9 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 			// Also listen for human-decision signals for failed human nodes.
 			// If a human gate timed out but the user later clicks approve,
 			// the signal arrives on the original exec's channel. We treat it
-			// as "retry this node with the supplied decision".
+			// as "retry this node with the supplied decision" for a late final
+			// decision, and as "reopen the gate for a fresh decision" for a late
+			// approval, so an approval never completes without finalizing.
 			for _, fid := range failedNodeIDs {
 				failedID := fid // capture loop variable
 				failedTracker := nodes[failedID]
@@ -488,6 +490,32 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 						},
 					).Get(ctx, &execID); err != nil {
 						logger.Error("Failed to create retry node execution", "error", err)
+						return
+					}
+
+					// A pre-decided approval completes the gate without finalizing it, so
+					// no merge and no roadmap write happen — unsafe here. A history with no
+					// marker must keep the old command sequence below unchanged.
+					if signal.ApprovalID != "" &&
+						workflow.GetVersion(ctx, "late-approval-reopens-gate", workflow.DefaultVersion, 1) >= 1 {
+						nodes[failedID] = &nodeTracker{
+							status:     "pending",
+							execID:     execID,
+							iteration:  newIteration,
+							reviewPass: failedTracker.reviewPass,
+							forceReady: failedTracker.forceReady,
+						}
+
+						workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
+							activity.UpdateRunStatusParams{RunID: params.RunID, Status: "running"},
+						).Get(ctx, nil)
+
+						workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
+							activity.WriteExecutionLogParams{
+								RunID: params.RunID, NodeExecutionID: execID, Level: "info",
+								Message: fmt.Sprintf("Gate retried by a late approval; awaiting a new decision (iteration %d)", newIteration),
+							},
+						).Get(ctx, nil)
 						return
 					}
 
