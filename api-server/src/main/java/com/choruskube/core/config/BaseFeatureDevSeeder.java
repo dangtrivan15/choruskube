@@ -62,7 +62,9 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
     // components named and flaws and fixes numbered alike; Runtime Flow draws the end state.
     // PR bodies follow the same shape, list operator actions only when there are some, and
     // fold the remaining caveats into a collapsed block.
-    static final int CURRENT_VERSION = 53;
+    // v54: the human gates (Approve Spec & Plan, Final Approval, the Supervisor) wait a week
+    // before timing out, not a day.
+    static final int CURRENT_VERSION = 54;
 
     private static final String TEMPLATE_NAME = "Feature Development";
 
@@ -780,7 +782,9 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
         nodeDefRepo.save(specReview);
         defs.put("Spec Review", specReview);
 
-        defs.put("Approve Spec & Plan", createNodeDef("Approve Spec & Plan", ExecutorType.human, null, 86400));
+        defs.put(
+                "Approve Spec & Plan",
+                createNodeDef("Approve Spec & Plan", ExecutorType.human, null, ExecutorType.human.maxTimeoutSeconds()));
 
         NodeDefinition implement = createNodeDef(
                 "Implement", ExecutorType.ai, DeliveryPrompts.implement(SpecSource.FEATURE_DEVELOPMENT), 10800);
@@ -806,12 +810,16 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
         // The Supervisor: the template's single routing hub. It has no edges — every AI node
         // reaches it via the implicit `escalate` decision and it leaves via `route:<label>`.
         // Nothing about it is Feature-Dev-specific; it is the platform primitive.
-        defs.put("Supervisor", createNodeDef("Supervisor", ExecutorType.human, null, 86400));
+        defs.put(
+                "Supervisor",
+                createNodeDef("Supervisor", ExecutorType.human, null, ExecutorType.human.maxTimeoutSeconds()));
 
         // Terminal node (v35): its `approved` decision is declared via
         // terminal_decisions in seedTemplate() instead of routing to a
         // now-retired Push & Create PR node.
-        defs.put("Final Approval", createNodeDef("Final Approval", ExecutorType.human, null, 86400));
+        defs.put(
+                "Final Approval",
+                createNodeDef("Final Approval", ExecutorType.human, null, ExecutorType.human.maxTimeoutSeconds()));
 
         return defs;
     }

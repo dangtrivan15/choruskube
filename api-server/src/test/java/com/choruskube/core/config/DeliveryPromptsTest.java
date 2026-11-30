@@ -28,7 +28,7 @@ class DeliveryPromptsTest {
 
     @Test
     void featureDevelopmentPromptsAreByteIdentical() throws Exception {
-        assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(53);
+        assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(54);
         assertThat(sha256(DeliveryPrompts.implement(FEATURE_DEVELOPMENT))).isEqualTo(IMPLEMENT_SHA256);
         assertThat(sha256(DeliveryPrompts.codeReview(FEATURE_DEVELOPMENT))).isEqualTo(CODE_REVIEW_SHA256);
     }

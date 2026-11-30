@@ -26,7 +26,7 @@ public class BaseRoadmapProvisionerSeeder implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(BaseRoadmapProvisionerSeeder.class);
 
     static final String GRAPH_ID = GraphIds.ROADMAP_PROVISIONER;
-    static final int VERSION = 16;
+    static final int VERSION = 17;
 
     private static final String TEMPLATE_NAME = "Roadmap Provisioner";
 
@@ -243,7 +243,8 @@ public class BaseRoadmapProvisionerSeeder implements ApplicationRunner {
                         + "{\"name\":\"roadmap_candidates.json\",\"required\":true,\"description\":\"Structured candidate Epic/Story/Task breakdown for human review\"}]}");
         nodeDefRepo.save(analyzer);
 
-        NodeDefinition humanGate = createNodeDef("Roadmap Human Gate", ExecutorType.human, null, 86400);
+        NodeDefinition humanGate =
+                createNodeDef("Roadmap Human Gate", ExecutorType.human, null, ExecutorType.human.maxTimeoutSeconds());
 
         // Create template
         GraphTemplate template = new GraphTemplate();

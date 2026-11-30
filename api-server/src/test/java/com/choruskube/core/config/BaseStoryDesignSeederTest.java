@@ -59,11 +59,11 @@ class BaseStoryDesignSeederTest extends SharedContextTest {
                 .collect(Collectors.toMap(TemplateNode::getLabel, Function.identity()));
     }
 
-    // What VERSION 2 seeds: its prompts, node configs, input specs and graph. A stored version is
+    // What VERSION 3 seeds: its prompts, node configs, input specs and graph. A stored version is
     // never re-seeded, so a change here without a bump leaves existing databases on the old
     // template: bump VERSION and update both pins together.
-    private static final int PINNED_VERSION = 2;
-    private static final String PINNED_SHA256 = "5f8880a7a1c3e5d866ba99007e2e8f042b9975e92f8c11a7d02d7db5033140bf";
+    private static final int PINNED_VERSION = 3;
+    private static final String PINNED_SHA256 = "7a0868a63c900e3cc47e04e3d142d1d0fa508a2e7efea09b5f0453bd6769d045";
 
     @Test
     void versionTripwire() throws Exception {

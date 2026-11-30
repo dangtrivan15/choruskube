@@ -1,9 +1,16 @@
 package com.choruskube.core.service;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import com.choruskube.core.dto.ValidationResponse;
+import com.choruskube.core.model.NodeDefinition;
 import com.choruskube.core.model.TemplateEdge;
 import com.choruskube.core.model.TemplateNode;
+import com.choruskube.core.model.enums.ExecutorType;
+import com.choruskube.core.repository.NodeDefinitionRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.UUID;
@@ -13,7 +20,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class GraphValidationServiceTest {
 
-    private final GraphValidationService service = new GraphValidationService(new ObjectMapper());
+    private final NodeDefinitionRepository nodeDefRepo = mock(NodeDefinitionRepository.class);
+    private final GraphValidationService service = new GraphValidationService(new ObjectMapper(), nodeDefRepo);
 
     @Test
     void validLinearGraph() {
@@ -204,6 +212,81 @@ class GraphValidationServiceTest {
         var result = service.validate(nodes, edges);
         assertThat(result.valid()).isFalse();
         assertThat(result.errors()).anyMatch(e -> e.contains("timeout_seconds") && e.contains("86400"));
+    }
+
+    @Test
+    void configOverrides_aWeekIsValidOnAHumanNode() {
+        var result = validateTimeoutOverride(ExecutorType.human, 604800);
+        assertThat(result.errors()).isEmpty();
+    }
+
+    @Test
+    void configOverrides_overAWeekIsRejectedOnAHumanNode() {
+        var result = validateTimeoutOverride(ExecutorType.human, 604801);
+        assertThat(result.errors()).anyMatch(e -> e.contains("timeout_seconds") && e.contains("604800"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ai", "script", "both"})
+    void configOverrides_aWeekIsRejectedOnANodeThatRunsAWorkload(String type) {
+        var result = validateTimeoutOverride(ExecutorType.valueOf(type), 604800);
+        assertThat(result.errors()).anyMatch(e -> e.contains("timeout_seconds") && e.contains("86400"));
+    }
+
+    @Test
+    void configOverrides_aHumanGateOverriddenToAnAgentIsHeldToTheAgentCap() {
+        var result =
+                validateOverrides(ExecutorType.human, 1800, "{\"executor_type\": \"ai\", \"timeout_seconds\": 604800}");
+        assertThat(result.errors()).anyMatch(e -> e.contains("timeout_seconds") && e.contains("86400"));
+    }
+
+    @Test
+    void configOverrides_aHumanGatesOwnWeekIsRejectedOnceItIsOverriddenToAScript() {
+        var result = validateOverrides(ExecutorType.human, 604800, "{\"executor_type\": \"script\"}");
+        assertThat(result.errors()).anyMatch(e -> e.contains("timeout_seconds") && e.contains("86400"));
+    }
+
+    @Test
+    void configOverrides_anAgentOverriddenToAHumanGateMayWaitAWeek() {
+        var result =
+                validateOverrides(ExecutorType.ai, 1800, "{\"executor_type\": \"human\", \"timeout_seconds\": 604800}");
+        assertThat(result.errors()).isEmpty();
+    }
+
+    @Test
+    void configOverrides_anUnknownExecutorTypeIsHeldToTheLowestCap() {
+        var result = validateOverrides(
+                ExecutorType.human, 1800, "{\"executor_type\": \"Human\", \"timeout_seconds\": 604800}");
+        assertThat(result.errors()).anyMatch(e -> e.contains("timeout_seconds") && e.contains("86400"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"5", "null", "{}", "[\"human\"]"})
+    void configOverrides_aNonStringExecutorTypeIsRejected(String value) {
+        var result = validateOverrides(
+                ExecutorType.human, 1800, "{\"executor_type\": " + value + ", \"timeout_seconds\": 604800}");
+        assertThat(result.errors()).anyMatch(e -> e.contains("executor_type must be a string"));
+    }
+
+    private ValidationResponse validateTimeoutOverride(ExecutorType type, int timeout) {
+        return validateOverrides(type, 1800, "{\"timeout_seconds\": " + timeout + "}");
+    }
+
+    private ValidationResponse validateOverrides(ExecutorType type, int definitionTimeout, String overrides) {
+        UUID nodeA = UUID.randomUUID();
+        UUID nodeB = UUID.randomUUID();
+        NodeDefinition def = new NodeDefinition();
+        def.setId(UUID.randomUUID());
+        def.setExecutorType(type);
+        def.setTimeoutSeconds(definitionTimeout);
+        when(nodeDefRepo.findAllById(any())).thenReturn(List.of(def));
+
+        var a = makeNode(nodeA, "A", true);
+        a.setNodeDefinitionId(def.getId());
+        a.setConfigOverrides(overrides);
+        var nodes = List.of(a, makeNode(nodeB, "B", false));
+        var edges = List.of(makeEdge(nodeA, nodeB, null));
+        return service.validate(nodes, edges);
     }
 
     @Test

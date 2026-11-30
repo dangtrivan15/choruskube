@@ -141,6 +141,49 @@ public class NodeDefinitionControllerTest extends SharedContextTest {
     }
 
     @Test
+    void createHumanNodeDefinition_withAWeekTimeout_returns201() throws Exception {
+        var body = Map.of("name", "Review Gate", "executorType", "human", "timeoutSeconds", 604800);
+
+        mockMvc.perform(post("/api/v1/node-definitions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.timeoutSeconds").value(604800));
+    }
+
+    @Test
+    void createHumanNodeDefinition_withOverAWeekTimeout_returns400() throws Exception {
+        var body = Map.of("name", "Review Gate", "executorType", "human", "timeoutSeconds", 604801);
+
+        mockMvc.perform(post("/api/v1/node-definitions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void createScriptNodeDefinition_withAWeekTimeout_returns400() throws Exception {
+        var body = Map.of("name", "Script Step", "executorType", "script", "timeoutSeconds", 604800);
+
+        mockMvc.perform(post("/api/v1/node-definitions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void updateNodeDefinition_toHumanWithAWeekTimeout_returns200() throws Exception {
+        NodeDefinition nd = createTestNodeDef();
+        var body = Map.of("name", "test-node", "executorType", "human", "timeoutSeconds", 604800);
+
+        mockMvc.perform(put("/api/v1/node-definitions/" + nd.getId())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.timeoutSeconds").value(604800));
+    }
+
+    @Test
     void createNodeDefinition_withNullTimeout_usesDefault() throws Exception {
         var body = Map.of("name", "AI Drafter", "executorType", "ai");
 

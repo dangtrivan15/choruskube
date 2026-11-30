@@ -170,9 +170,10 @@ public final class TaskDeliveryGraph {
                 1800,
                 null,
                 TASK_SPEC_REVIEW_OUTPUTS);
-        NodeDefinition approveTaskSpecDef = w.nodeDef("Approve Task Spec", ExecutorType.human, null, 86400, null, null);
+        NodeDefinition approveTaskSpecDef = w.nodeDef(
+                "Approve Task Spec", ExecutorType.human, null, ExecutorType.human.maxTimeoutSeconds(), null, null);
         // 0 selects the orchestrator's 7-day gate timer: a Story revision is drafted, reviewed and
-        // approved by a human before this gate resumes, which outlasts the 1-day human-node maximum.
+        // approved by a human before this gate resumes.
         NodeDefinition awaitStoryRevisionDef =
                 w.nodeDef("Await Story Revision", ExecutorType.human, null, 0, null, null);
         NodeDefinition implementDef = w.nodeDef(
@@ -190,8 +191,10 @@ public final class TaskDeliveryGraph {
                 10800,
                 null,
                 CODE_REVIEW_OUTPUTS);
-        NodeDefinition finalApprovalDef = w.nodeDef("Final Approval", ExecutorType.human, null, 86400, null, null);
-        NodeDefinition supervisorDef = w.nodeDef("Supervisor", ExecutorType.human, null, 86400, null, null);
+        NodeDefinition finalApprovalDef = w.nodeDef(
+                "Final Approval", ExecutorType.human, null, ExecutorType.human.maxTimeoutSeconds(), null, null);
+        NodeDefinition supervisorDef =
+                w.nodeDef("Supervisor", ExecutorType.human, null, ExecutorType.human.maxTimeoutSeconds(), null, null);
 
         TemplateNode analyze = w.node(
                 t, analyzeDef, ANALYZE, true, config(ANALYZE, ANALYZE_CONFIG, extraConfigByLabel), ANALYZE_INPUTS);
