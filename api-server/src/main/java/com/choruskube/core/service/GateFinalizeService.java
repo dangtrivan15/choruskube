@@ -177,22 +177,15 @@ public class GateFinalizeService {
             DriftRecheckConfig recheckOrNull,
             RoadmapCandidatesDocument approvedCandidates) {
         UUID runId = run.getId();
-        String label = RunService.nodeLabel(snapshot, gate.getTemplateNodeId());
-        StampMode mode = recheckOrNull == null ? StampMode.always : recheckOrNull.stamp();
-        GateStamp stamp = tx.execute(status -> {
-            if (claims.compareAndSetStatus(
-                            gate.getId(), NodeExecutionStatus.awaiting_human, NodeExecutionStatus.finalizing)
-                    == 0) {
-                throw new GateClaimConflictException(
-                        "Cannot approve: the gate is not awaiting a decision (already deciding or decided)");
-            }
-            gateRecheck.voidPendingFor(runId, gate.getTemplateNodeId(), GateRecheckService.REVIEWER_DECIDED);
-            gateRecheck.voidLeftBehind(runId, gate.getTemplateNodeId(), gate.getId());
-            // Hibernate flushes inserts before updates, and only one live approval per gate may exist.
-            stampRepo.flush();
-            return gateRecheck.begin(
-                    runId, gate, label, mode, request.feedback(), request.attachmentRefs(), approvedCandidates);
-        });
+        GateStamp stamp = claimApproval(
+                run,
+                gate,
+                snapshot,
+                request.feedback(),
+                request.attachmentRefs(),
+                approvedCandidates,
+                recheckOrNull,
+                null);
         try {
             runService.signalGate(
                     run, gate.getId(), "approved", request.feedback(), request.attachmentRefs(), stamp.getId());
@@ -203,6 +196,43 @@ public class GateFinalizeService {
         }
         publish(runId, gate.getId(), NodeExecutionStatus.finalizing);
         return SignalResponse.finalizing();
+    }
+
+    /**
+     * The approval click's claim, shared by the signal path's {@link #requestApproval} ({@code
+     * assignedIdOrNull} null) and the Workflow-Update claim path (the orchestrator's deterministic
+     * decision id). Same CAS, same void-pending/void-left-behind, same flush, so a repeat of either
+     * caller behaves identically.
+     */
+    GateStamp claimApproval(
+            WorkflowRun run,
+            NodeExecution gate,
+            JsonNode snapshot,
+            String feedback,
+            String attachmentRefs,
+            RoadmapCandidatesDocument approvedCandidates,
+            DriftRecheckConfig recheckOrNull,
+            UUID assignedIdOrNull) {
+        UUID runId = run.getId();
+        String label = RunService.nodeLabel(snapshot, gate.getTemplateNodeId());
+        StampMode mode = recheckOrNull == null ? StampMode.always : recheckOrNull.stamp();
+        return tx.execute(status -> {
+            if (claims.compareAndSetStatus(
+                            gate.getId(), NodeExecutionStatus.awaiting_human, NodeExecutionStatus.finalizing)
+                    == 0) {
+                throw new GateClaimConflictException(
+                        "Cannot approve: the gate is not awaiting a decision (already deciding or decided)");
+            }
+            gateRecheck.voidPendingFor(runId, gate.getTemplateNodeId(), GateRecheckService.REVIEWER_DECIDED);
+            gateRecheck.voidLeftBehind(runId, gate.getTemplateNodeId(), gate.getId());
+            // Hibernate flushes inserts before updates, and only one live approval per gate may exist.
+            stampRepo.flush();
+            // The signal path keeps its own call, so it records the approval exactly as before.
+            return assignedIdOrNull == null
+                    ? gateRecheck.begin(runId, gate, label, mode, feedback, attachmentRefs, approvedCandidates)
+                    : gateRecheck.begin(
+                            runId, gate, label, mode, feedback, attachmentRefs, approvedCandidates, assignedIdOrNull);
+        });
     }
 
     /**
@@ -627,7 +657,7 @@ public class GateFinalizeService {
             }
             String roadmapNote = plan != null ? plan.fixedNote() : locked.getMaterializationNote();
             String result = RunService.appendNote(
-                    RunService.appendNote(withFeedback(gate.getResult(), locked.getFeedback()), mergeNote),
+                    RunService.appendNote(RunService.withFeedback(gate.getResult(), locked.getFeedback()), mergeNote),
                     roadmapNote);
             String attachments = attachmentsOf(locked);
             recordOnGate(gateExecId, approved, result, attachments);
@@ -696,7 +726,8 @@ public class GateFinalizeService {
             String roadmapNote = locked.getMaterializationNote();
             String result = RunService.appendNote(
                     RunService.appendNote(
-                            RunService.appendNote(withFeedback(gate.getResult(), locked.getFeedback()), mergeNote),
+                            RunService.appendNote(
+                                    RunService.withFeedback(gate.getResult(), locked.getFeedback()), mergeNote),
                             roadmapNote),
                     issueNote);
             String attachments = attachmentsOf(locked);
@@ -943,13 +974,6 @@ public class GateFinalizeService {
         return drift.staleRepos().stream()
                 .allMatch(r -> r.reason() == GateDriftCheckService.Reason.NO_RECORD
                         || r.reason() == GateDriftCheckService.Reason.BASE_GONE);
-    }
-
-    private static String withFeedback(String result, String feedback) {
-        if (feedback == null || feedback.isBlank()) {
-            return result;
-        }
-        return result != null && !result.isBlank() ? result + "\n\n## Reviewer Feedback\n\n" + feedback : feedback;
     }
 
     private static String attachmentsOf(GateStamp stamp) {

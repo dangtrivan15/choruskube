@@ -960,7 +960,7 @@ func gateWaitAlone(ctx workflow.Context, runID, execID, nodeID uuid.UUID) (bool,
 	var acts *activity.Activities
 	returned := false
 	workflow.Go(ctx, func(gCtx workflow.Context) {
-		waitForHumanDecision(gCtx, dbCtx, humanCh, completionCh, acts, runID, execID, nodeID, 3600, finalizeWorkerQueue)
+		waitForHumanDecision(gCtx, dbCtx, humanCh, completionCh, acts, runID, execID, nodeID, 3600, finalizeWorkerQueue, nil)
 		returned = true
 	})
 	waitCtx, _ := workflow.NewDisconnectedContext(ctx)

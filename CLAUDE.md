@@ -44,7 +44,7 @@ cd api-server && ./gradlew jacocoTestCoverageVerification
 - **Go 1.25**, module `github.com/dangtrivan15/choruskube/orchestrator`
 - All internal packages live under `internal/` — nothing is exported outside the module
 - Temporal workflows must be **deterministic**: no `time.Now()`, no `rand`, no network calls inside workflow functions — use activities for side effects
-- Temporal signals use per-execution names: `human-decision-{execID}` (not global)
+- Temporal signals use per-execution names: `human-decision-{execID}` (not global); the gate-decision Workflow Update has one name (`gate-decision`) and carries the gate in its input
 - The orchestrator does **not** create containers — it dispatches each node as a Temporal activity that a Worker picks up and executes
 - Tests use `github.com/stretchr/testify` — prefer `assert` and `require`
 - Error handling: return errors, don't panic; wrap with `fmt.Errorf("context: %w", err)`

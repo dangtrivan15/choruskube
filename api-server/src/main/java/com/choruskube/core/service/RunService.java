@@ -3,6 +3,8 @@ package com.choruskube.core.service;
 import com.choruskube.core.config.WorkflowClientRegistry;
 import com.choruskube.core.credential.CredentialPreflightChecker;
 import com.choruskube.core.dto.*;
+import com.choruskube.core.dto.GateDecisionDtos.GateDecisionUpdateInput;
+import com.choruskube.core.dto.GateDecisionDtos.StorySpecMove;
 import com.choruskube.core.event.MappableCreated;
 import com.choruskube.core.exception.BadRequestException;
 import com.choruskube.core.exception.ConflictException;
@@ -37,6 +39,7 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Lazy;
@@ -102,10 +105,104 @@ public class RunService {
     private final GateRecheckService gateRecheck;
     private final GateFinalizeService gateFinalize;
     private final StorySpecService storySpecService;
+    private final GateDecisionUpdateService gateDecisionUpdate;
 
     @Value("${temporal.task-queue}")
     private String taskQueue;
 
+    /**
+     * Pre-{@code gateDecisionUpdate} constructor, kept so the ~16 existing unit tests that build a
+     * {@code RunService} directly compile unchanged; none of them exercise an update-intake gate, so
+     * a null {@link GateDecisionUpdateService} there is safe. Package-private: only a test in this
+     * package uses it, and {@code @Autowired} on the full constructor below is what tells Spring
+     * which one to wire in production despite there now being two.
+     */
+    RunService(
+            WorkflowRunRepository runRepo,
+            NodeExecutionRepository execRepo,
+            TemplateEdgeRepository edgeRepo,
+            GraphSnapshotBuilder snapshotBuilder,
+            GraphTemplateRepository graphTemplateRepo,
+            TemplateNodeRepository templateNodeRepo,
+            GraphValidationService validationService,
+            ExecutionLogRepository executionLogRepo,
+            ObjectMapper objectMapper,
+            RunEventPublisher eventPublisher,
+            GitRepoRepository gitRepoRepo,
+            AuthorizationService authService,
+            Optional<QuotaChecker> quotaService,
+            RunPlacementService placements,
+            WorkflowClientRegistry workflowClients,
+            UsageSink usageSink,
+            AuditSink auditSink,
+            StoragePrefixResolver storagePrefixResolver,
+            RunStorageScope runStorageScope,
+            RunPullRequestService runPullRequestService,
+            SoftwareProjectRepository softwareProjectRepo,
+            RepoGroupMemberRepository repoGroupMemberRepo,
+            CredentialPreflightChecker credentialPreflightChecker,
+            UploadService uploadService,
+            TaskRepository taskRepo,
+            StoryRepository storyRepo,
+            EpicRepository epicRepo,
+            ArtifactResolutionService artifactResolutionService,
+            ApplicationEventPublisher applicationEventPublisher,
+            ScopeProvider scopeProvider,
+            DecisionOptionsResolver decisionOptionsResolver,
+            RoadmapCandidateMaterializer roadmapCandidateMaterializer,
+            RoadmapCandidatesArtifactResolver roadmapCandidatesArtifactResolver,
+            NodeExecutionClaimService nodeExecutionClaimService,
+            EscalationContextResolver escalationContextResolver,
+            RoadmapProposalValidator roadmapProposalValidator,
+            TaskSettlementService taskSettlement,
+            GateRecheckService gateRecheck,
+            GateFinalizeService gateFinalize,
+            StorySpecService storySpecService) {
+        this(
+                runRepo,
+                execRepo,
+                edgeRepo,
+                snapshotBuilder,
+                graphTemplateRepo,
+                templateNodeRepo,
+                validationService,
+                executionLogRepo,
+                objectMapper,
+                eventPublisher,
+                gitRepoRepo,
+                authService,
+                quotaService,
+                placements,
+                workflowClients,
+                usageSink,
+                auditSink,
+                storagePrefixResolver,
+                runStorageScope,
+                runPullRequestService,
+                softwareProjectRepo,
+                repoGroupMemberRepo,
+                credentialPreflightChecker,
+                uploadService,
+                taskRepo,
+                storyRepo,
+                epicRepo,
+                artifactResolutionService,
+                applicationEventPublisher,
+                scopeProvider,
+                decisionOptionsResolver,
+                roadmapCandidateMaterializer,
+                roadmapCandidatesArtifactResolver,
+                nodeExecutionClaimService,
+                escalationContextResolver,
+                roadmapProposalValidator,
+                taskSettlement,
+                gateRecheck,
+                gateFinalize,
+                storySpecService,
+                null);
+    }
+
+    @Autowired
     public RunService(
             WorkflowRunRepository runRepo,
             NodeExecutionRepository execRepo,
@@ -146,7 +243,8 @@ public class RunService {
             TaskSettlementService taskSettlement,
             GateRecheckService gateRecheck,
             @Lazy GateFinalizeService gateFinalize,
-            StorySpecService storySpecService) {
+            StorySpecService storySpecService,
+            GateDecisionUpdateService gateDecisionUpdate) {
         this.runRepo = runRepo;
         this.execRepo = execRepo;
         this.edgeRepo = edgeRepo;
@@ -187,6 +285,7 @@ public class RunService {
         this.gateRecheck = gateRecheck;
         this.gateFinalize = gateFinalize;
         this.storySpecService = storySpecService;
+        this.gateDecisionUpdate = gateDecisionUpdate;
     }
 
     @Transactional
@@ -533,7 +632,17 @@ public class RunService {
      * gets, with no caller to authorize. Off-request it must run inside {@link RunScopeBinder}.
      */
     public SignalResponse decideGateAsSystem(UUID runId, UUID nodeExecId, SignalRequest request) {
-        return decideGate(findRunOrThrow(runId), findGateInRun(runId, nodeExecId), request);
+        return decideGate(findRunOrThrow(runId), findGateInRun(runId, nodeExecId), request, null);
+    }
+
+    /**
+     * Like the form above, for an update-intake gate's system resume ({@link
+     * StorySpecLifecycleService}'s conflict release): {@code move} is threaded to the Workflow
+     * Update's claim step, which uploads the spec and guidance and records the version once
+     * Temporal has durably accepted it — never here, where a crash would leave that half done.
+     */
+    public SignalResponse decideGateAsSystem(UUID runId, UUID nodeExecId, SignalRequest request, StorySpecMove move) {
+        return decideGate(findRunOrThrow(runId), findGateInRun(runId, nodeExecId), request, move);
     }
 
     private NodeExecution findGateInRun(UUID runId, UUID nodeExecId) {
@@ -544,6 +653,17 @@ public class RunService {
     }
 
     private SignalResponse decideGate(WorkflowRun run, NodeExecution exec, SignalRequest request) {
+        return decideGate(run, exec, request, null);
+    }
+
+    private SignalResponse decideGate(
+            WorkflowRun run, NodeExecution exec, SignalRequest request, StorySpecMove systemMoveOrNull) {
+        // A gate opened under the update marker takes its decision as a Workflow Update, whose
+        // claim step (not this method) makes every database write; the signal path below is
+        // untouched for every other gate.
+        if ("update".equals(exec.getDecisionIntake())) {
+            return decideGateViaUpdate(run, exec, request, systemMoveOrNull);
+        }
         UUID runId = run.getId();
         UUID nodeExecId = exec.getId();
 
@@ -605,14 +725,7 @@ public class RunService {
         try {
             gateRecheck.voidPendingFor(runId, exec.getTemplateNodeId(), GateRecheckService.REVIEWER_DECIDED);
 
-            String assembledResult = exec.getResult();
-            if (request.feedback() != null && !request.feedback().isBlank()) {
-                if (assembledResult != null && !assembledResult.isBlank()) {
-                    assembledResult = assembledResult + "\n\n## Reviewer Feedback\n\n" + request.feedback();
-                } else {
-                    assembledResult = request.feedback();
-                }
-            }
+            String assembledResult = withFeedback(exec.getResult(), request.feedback());
 
             signalGate(run, nodeExecId, decision, assembledResult, request.attachmentRefs(), null);
         } catch (RuntimeException e) {
@@ -622,6 +735,139 @@ public class RunService {
         }
         afterSignal(runId, nodeExecId);
         return SignalResponse.signaled();
+    }
+
+    /**
+     * The update-intake twin of {@link #decideGate}: every read-only pre-check it already runs
+     * (attachment-ref containment, the story-version re-check's read-only half, edge validation,
+     * roadmap validity, the finalize-marker check), then a Temporal Workflow Update instead of a
+     * claim-and-signal — the update's claim step is what writes the database, once Temporal has
+     * durably accepted it. A refusal here, as on the signal path, leaves the gate as it was.
+     */
+    private SignalResponse decideGateViaUpdate(
+            WorkflowRun run, NodeExecution exec, SignalRequest request, StorySpecMove systemMoveOrNull) {
+        UUID runId = run.getId();
+
+        // Every decision's refs are checked first, so a refusal leaves the gate as it was.
+        parseAttachmentRefs(runId, request.attachmentRefs());
+
+        if (systemMoveOrNull == null) {
+            Optional<SignalResponse> rerouted = recheckStoryVersionReadOnly(run, exec, request);
+            if (rerouted.isPresent()) {
+                return rerouted.get();
+            }
+        }
+
+        JsonNode snapshot = readSnapshot(run);
+        String decision = validateDecisionAgainstEdges(snapshot, exec.getTemplateNodeId(), request.decision());
+
+        RoadmapCandidatesDocument editedCandidates = null;
+        String reply;
+        if (systemMoveOrNull == null
+                && "approved".equalsIgnoreCase(decision)
+                && needsFinalizing(snapshot, exec.getTemplateNodeId())) {
+            // Same refusal as the signal path: a gate opened before the workflow always marked
+            // gates async has no finalizer to drive the merge, re-check or roadmap write an
+            // approval here would need.
+            if (!ASYNC_FINALIZE.equals(exec.getFinalizeMode())) {
+                throw new ConflictException(
+                        "This gate was opened by a workflow that cannot finalize an approval. Cancel the run and "
+                                + "start a new one.");
+            }
+            Optional<RoadmapMaterializeMode> mode = materializeMode(snapshot, exec.getTemplateNodeId());
+            RoadmapCandidatesDocument doc = mode.isEmpty()
+                    ? null
+                    : request.editedCandidates() != null
+                            ? request.editedCandidates()
+                            : roadmapCandidatesArtifactResolver.resolve(runId, exec.getTemplateNodeId());
+            // Rejected here, the reviewer's edits stay on screen to fix; refused after the claim,
+            // the gate reopens with the server's document and the edits are lost.
+            if (mode.isPresent()) {
+                requireValidRoadmap(runId, mode.get(), doc);
+            }
+            editedCandidates = doc;
+            reply = SignalResponse.FINALIZING;
+        } else {
+            reply = SignalResponse.SIGNALED;
+        }
+        // Only a request without a click key: it can never be a resend, so on a gate no longer
+        // awaiting it is refused here. A keyed one must reach Temporal, which answers a resend of an
+        // accepted decision with that decision's own outcome.
+        if (request.clickKey() == null && exec.getStatus() != NodeExecutionStatus.awaiting_human) {
+            throw GateDecisionUpdateService.conflictFor(reply);
+        }
+
+        GateDecisionUpdateInput input = new GateDecisionUpdateInput(
+                exec.getId().toString(),
+                decision,
+                request.feedback(),
+                request.attachmentRefs(),
+                editedCandidates,
+                systemMoveOrNull,
+                null);
+        // A system resume only needs Temporal to have durably accepted the update: the gate's real
+        // status follows over STOMP once the claim step runs, so this call need not block on it.
+        boolean waitForCompletion = systemMoveOrNull == null;
+        return gateDecisionUpdate.deliver(run, exec, input, request.clickKey(), reply, waitForCompletion);
+    }
+
+    /**
+     * The read-only half of {@link #recheckStoryVersion}: decides whether this approval must become
+     * a re-check, and if so sends it as a {@code rerouted} Workflow Update carrying a {@link
+     * StorySpecMove} for the claim step to apply — unlike the signal path, nothing is written to
+     * object storage or {@code story_spec_version} here; the claim step does that once Temporal has
+     * durably accepted the update.
+     */
+    private Optional<SignalResponse> recheckStoryVersionReadOnly(
+            WorkflowRun run, NodeExecution exec, SignalRequest request) {
+        if (exec.getStatus() != NodeExecutionStatus.awaiting_human
+                || run.getTaskId() == null
+                || !"approved".equalsIgnoreCase(request.decision())) {
+            return Optional.empty();
+        }
+        JsonNode snapshot = readSnapshot(run);
+        Optional<StoryVersionStale> stale = storyVersionStale(run, exec.getTemplateNodeId(), snapshot);
+        if (stale.isEmpty()) {
+            return Optional.empty();
+        }
+        if (stale.get().revisionRunId() != null) {
+            throw new ConflictException(stale.get().reason());
+        }
+        // The claim stores this as the gate's decision, which routing matches against the edges, so
+        // it takes the edge's own spelling here as the signal path's own decideGate call does.
+        String route = validateDecisionAgainstEdges(
+                snapshot, exec.getTemplateNodeId(), stale.get().route());
+
+        int planned = stale.get().planned();
+        StorySpecVersion current = stale.get().current();
+        String guidance = storyVersionGuidance(planned, current.getVersion());
+        if (request.feedback() != null && !request.feedback().isBlank()) {
+            guidance += "\n\n## Reviewer's note with the approval\n\n" + request.feedback();
+        }
+
+        GateDecisionUpdateInput input = new GateDecisionUpdateInput(
+                exec.getId().toString(),
+                route,
+                guidance,
+                request.attachmentRefs(),
+                null,
+                new StorySpecMove(planned, current.getVersion(), guidance),
+                null);
+        SignalResponse response = gateDecisionUpdate.deliver(
+                run,
+                exec,
+                input,
+                request.clickKey(),
+                SignalResponse.REROUTED,
+                stale.get().reason(),
+                true);
+        logger.info(
+                "Approval of gate {} of run {} became '{}': {}",
+                exec.getId(),
+                run.getId(),
+                route,
+                stale.get().reason());
+        return Optional.of(response);
     }
 
     /**
@@ -686,7 +932,7 @@ public class RunService {
         return Optional.of(SignalResponse.rerouted(stale.get().reason()));
     }
 
-    private ObjectNode parseAttachmentRefs(UUID runId, String attachmentRefs) {
+    ObjectNode parseAttachmentRefs(UUID runId, String attachmentRefs) {
         if (attachmentRefs == null || attachmentRefs.isBlank()) {
             return objectMapper.createObjectNode();
         }
@@ -719,7 +965,7 @@ public class RunService {
     }
 
     /** The reviewer's attachments beside the guidance file; a reviewer file of that name never replaces it. */
-    private String mergeAttachmentRefs(String guidanceRefs, ObjectNode reviewerRefs) {
+    String mergeAttachmentRefs(String guidanceRefs, ObjectNode reviewerRefs) {
         try {
             ObjectNode merged = (ObjectNode) objectMapper.readTree(guidanceRefs);
             reviewerRefs.fields().forEachRemaining(ref -> {
@@ -970,6 +1216,14 @@ public class RunService {
             note += "\nSkipped: " + summary.errors().stream().limit(5).collect(Collectors.joining("; "));
         }
         return note;
+    }
+
+    /** The final decision's result text: the gate's existing result, with the reviewer's feedback appended. */
+    static String withFeedback(String result, String feedback) {
+        if (feedback == null || feedback.isBlank()) {
+            return result;
+        }
+        return result != null && !result.isBlank() ? result + "\n\n## Reviewer Feedback\n\n" + feedback : feedback;
     }
 
     /** Appends {@code note} to {@code existing} with a blank line, or returns {@code existing} unchanged if null. */
@@ -1265,7 +1519,8 @@ public class RunService {
                             edgeList,
                             requiredArtifacts,
                             candidateBreakdown,
-                            escalation);
+                            escalation,
+                            e.getDecisionIntake());
                 })
                 .toList();
         List<RunPullRequestResponse> pullRequests;

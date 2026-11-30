@@ -145,6 +145,7 @@ describe("usePendingGates hooks", () => {
         decision: "approved",
         feedback: "looks good",
         attachmentRefs: undefined,
+        clickKey: expect.any(String),
       });
     });
 
@@ -193,6 +194,7 @@ describe("usePendingGates hooks", () => {
         decision: "rejected",
         feedback: "needs changes",
         attachmentRefs: undefined,
+        clickKey: expect.any(String),
       });
     });
 
@@ -224,6 +226,7 @@ describe("usePendingGates hooks", () => {
         decision: "approved",
         feedback: "see report",
         attachmentRefs,
+        clickKey: expect.any(String),
       });
     });
 
@@ -298,6 +301,7 @@ describe("usePendingGates hooks", () => {
         feedback: "looks good",
         attachmentRefs: undefined,
         editedCandidates,
+        clickKey: expect.any(String),
       });
     });
 
@@ -337,6 +341,22 @@ describe("usePendingGates hooks", () => {
 
       await waitFor(() => expect(result.current.isError).toBe(true));
       expect(showMutationToast).toHaveBeenCalledWith("a new story needs at least one task", "error");
+    });
+
+    it("sends a different clickKey on each mutate call", async () => {
+      mockApi.post.mockResolvedValue(undefined);
+      const { wrapper } = createTestHookWrapper();
+
+      const { result } = renderHook(() => useSignalFromDashboard(), { wrapper });
+
+      result.current.mutate({ runId: "run-1", nodeExecId: "exec-1", decision: "approved", feedback: "" });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      result.current.mutate({ runId: "run-1", nodeExecId: "exec-1", decision: "approved", feedback: "" });
+      await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(2));
+
+      const firstKey = (mockApi.post.mock.calls[0][1] as Record<string, unknown>).clickKey;
+      const secondKey = (mockApi.post.mock.calls[1][1] as Record<string, unknown>).clickKey;
+      expect(firstKey).not.toBe(secondKey);
     });
   });
 });

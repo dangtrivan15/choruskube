@@ -159,13 +159,14 @@ func (c *Client) CreateNodeExecution(ctx context.Context, runID uuid.UUID, param
 }
 
 type updateNodeExecRequest struct {
-	Status        string  `json:"status"`
-	Result        *string `json:"result,omitempty"`
-	ArtifactRefs  *string `json:"artifactRefs,omitempty"`
-	PodName       *string `json:"podName,omitempty"`
-	JobSecretHash *string `json:"jobSecretHash,omitempty"`
-	ErrorMessage  *string `json:"errorMessage,omitempty"`
-	FinalizeMode  *string `json:"finalizeMode,omitempty"`
+	Status         string  `json:"status"`
+	Result         *string `json:"result,omitempty"`
+	ArtifactRefs   *string `json:"artifactRefs,omitempty"`
+	PodName        *string `json:"podName,omitempty"`
+	JobSecretHash  *string `json:"jobSecretHash,omitempty"`
+	ErrorMessage   *string `json:"errorMessage,omitempty"`
+	FinalizeMode   *string `json:"finalizeMode,omitempty"`
+	DecisionIntake *string `json:"decisionIntake,omitempty"`
 }
 
 func (c *Client) UpdateNodeExecution(ctx context.Context, runID, execID uuid.UUID, params state.UpdateNodeExecutionParams) error {
@@ -183,6 +184,47 @@ func (c *Client) UpdateNodeExecution(ctx context.Context, runID, execID uuid.UUI
 		return fmt.Errorf("update node execution: %w", err)
 	}
 	return nil
+}
+
+// OpenGateRequest is the gate-open write's additional field over an ordinary status update.
+// DecisionIntake, when set, asks the API to confirm (or refuse) Workflow-Update decision intake
+// for this gate; nil keeps the plain status write every other UpdateNodeExecution caller sends.
+type OpenGateRequest struct {
+	Status         string
+	FinalizeMode   *string
+	DecisionIntake *string
+}
+
+// OpenedGateResponse.DecisionIntake echoes back what the API actually granted. An API server
+// that predates the field, or one that refused it, answers with no field at all, which decodes
+// to "" -- the caller reads anything but "update" as "stay on the signal path".
+type OpenedGateResponse struct {
+	DecisionIntake string
+}
+
+// OpenGate is the gate-open write with Workflow-Update decision intake: the same PUT every gate
+// open already sends, extended with DecisionIntake and read back for the API's confirmation.
+func (c *Client) OpenGate(ctx context.Context, runID, execID uuid.UUID, req OpenGateRequest) (*OpenedGateResponse, error) {
+	body := updateNodeExecRequest{
+		Status:         req.Status,
+		FinalizeMode:   req.FinalizeMode,
+		DecisionIntake: req.DecisionIntake,
+	}
+	resp, err := c.doJSON(ctx, http.MethodPut, fmt.Sprintf("/internal/runs/%s/node-executions/%s/status", runID, execID), body)
+	if err != nil {
+		return nil, fmt.Errorf("open gate: %w", err)
+	}
+	var result struct {
+		DecisionIntake *string `json:"decisionIntake"`
+	}
+	if err := json.Unmarshal(resp, &result); err != nil {
+		return nil, fmt.Errorf("unmarshal open gate response: %w", err)
+	}
+	intake := ""
+	if result.DecisionIntake != nil {
+		intake = *result.DecisionIntake
+	}
+	return &OpenedGateResponse{DecisionIntake: intake}, nil
 }
 
 func (c *Client) GetNodeExecution(ctx context.Context, runID, execID uuid.UUID) (*state.NodeExecution, error) {
@@ -822,4 +864,73 @@ func (c *Client) RefuseGateApproval(ctx context.Context, runID, execID, approval
 	}{Reason: reason, Merges: merges}
 	_, err := c.doGateFinalize(ctx, "refuse gate approval", runID, execID, "/"+approvalID.String()+"/refuse", body)
 	return err
+}
+
+// --- Gate decision (Workflow Update intake) ---
+
+// GateDecisionRejectedType is the application error type of a gate-decision claim call the API
+// answered with a 400, 404 or 409.
+const GateDecisionRejectedType = "GateDecisionRejected"
+
+// GateClaimStorySpecMove mirrors the workflow's StorySpecMove, field for field, for the claim's
+// request body.
+type GateClaimStorySpecMove struct {
+	FromVersion int    `json:"fromVersion"`
+	ToVersion   int    `json:"toVersion"`
+	Guidance    string `json:"guidance"`
+}
+
+// GateClaimRequest is the gate-decision claim's request body. EditedCandidates is opaque to the
+// orchestrator -- it is carried through from the Workflow Update's input unchanged. DecisionID is
+// computed once by the update handler, deterministically from the update id, so a retried claim
+// attempt (the activity's own RetryPolicy) is idempotent on the API.
+type GateClaimRequest struct {
+	Decision         string                  `json:"decision"`
+	Feedback         string                  `json:"feedback"`
+	AttachmentRefs   string                  `json:"attachmentRefs"`
+	EditedCandidates *json.RawMessage        `json:"editedCandidates,omitempty"`
+	StorySpecMove    *GateClaimStorySpecMove `json:"storySpecMove,omitempty"`
+	DecisionID       uuid.UUID               `json:"decisionId"`
+}
+
+// GateClaimResponse mirrors the Workflow Update's own result field for field: the API answers
+// the claim with the same shape the update itself completes with.
+type GateClaimResponse struct {
+	ApprovalID     *string `json:"approvalId,omitempty"`
+	Result         *string `json:"result,omitempty"`
+	AttachmentRefs *string `json:"attachmentRefs,omitempty"`
+}
+
+// doGateDecisionClaim posts to the gate-decision claim route. A 400, 404 or 409 is the API
+// refusing the claim itself, so it comes back as the *ApplicationError itself, the same pattern
+// as doGateFinalize: the SDK reads an error's retry class from its concrete type, so wrapping a
+// rejection here would make the workflow retry it.
+func (c *Client) doGateDecisionClaim(ctx context.Context, runID, execID uuid.UUID, reqBody any) ([]byte, error) {
+	path := fmt.Sprintf("/internal/runs/%s/node-executions/%s/gate-decision/claim", runID, execID)
+	resp, err := c.doJSONWith(ctx, c.untimedClient, http.MethodPost, path, reqBody)
+	if err == nil {
+		return resp, nil
+	}
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.StatusCode {
+		case http.StatusBadRequest, http.StatusNotFound, http.StatusConflict:
+			return nil, temporal.NewNonRetryableApplicationError("claim gate decision", GateDecisionRejectedType, err)
+		}
+	}
+	return nil, fmt.Errorf("claim gate decision: %w", err)
+}
+
+// ClaimGateDecision makes the database writes for a decision accepted by Workflow Update, after
+// Temporal has durably accepted it.
+func (c *Client) ClaimGateDecision(ctx context.Context, runID, execID uuid.UUID, req GateClaimRequest) (*GateClaimResponse, error) {
+	resp, err := c.doGateDecisionClaim(ctx, runID, execID, req)
+	if err != nil {
+		return nil, err
+	}
+	var result GateClaimResponse
+	if err := json.Unmarshal(resp, &result); err != nil {
+		return nil, fmt.Errorf("unmarshal gate decision claim response: %w", err)
+	}
+	return &result, nil
 }

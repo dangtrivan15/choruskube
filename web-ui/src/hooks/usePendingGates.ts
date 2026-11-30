@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, apiErrorMessage } from "@/lib/api";
 import { showMutationToast } from "@/lib/toast-messages";
 import { decisionToastMessage, decisionToastVariant } from "@/lib/gateStamps";
+import { newClickKey } from "@/lib/clickKey";
 import { useActivityFeed } from "./useActivityFeed";
 import type {
   PendingGateResponse,
@@ -63,6 +64,7 @@ export function useSignalFromDashboard() {
         decision,
         feedback,
         attachmentRefs,
+        clickKey: newClickKey(),
         ...(editedCandidates !== undefined ? { editedCandidates } : {}),
       });
     },

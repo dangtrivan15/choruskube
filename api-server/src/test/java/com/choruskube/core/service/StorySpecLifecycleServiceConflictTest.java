@@ -238,6 +238,134 @@ class StorySpecLifecycleServiceConflictTest extends SharedContextTest {
     }
 
     @Test
+    void updateIntakeGate_release_sendsAStorySpecMove_andSkipsThePreWrites() {
+        UUID storyId = makeStory("conflict-release-update-intake");
+        approveSpec(storyId, "# Spec v1");
+        Parked parked = parkedTaskRunUpdateIntake(storyId, 1);
+        approveSpec(storyId, "# Spec v2");
+        UUID runId = parked.run().getId();
+        doReturn(SignalResponse.signaled())
+                .when(runService)
+                .decideGateAsSystem(
+                        any(), any(), any(), any(com.choruskube.core.dto.GateDecisionDtos.StorySpecMove.class));
+
+        lifecycle.processConflicts();
+
+        verify(uploadService, never()).overwriteRunInput(eq(runId), anyString(), anyString());
+        verify(uploadService, never()).uploadGateText(anyString(), eq(runId), any(), anyString(), anyString());
+        // Not yet 2: the claim step (not release()) is what would record the version, once Temporal
+        // durably accepts the update — this stub never reaches that step.
+        assertThat(reloadRun(runId).getStorySpecVersion()).isEqualTo(1);
+
+        ArgumentCaptor<SignalRequest> signal = ArgumentCaptor.forClass(SignalRequest.class);
+        ArgumentCaptor<com.choruskube.core.dto.GateDecisionDtos.StorySpecMove> move =
+                ArgumentCaptor.forClass(com.choruskube.core.dto.GateDecisionDtos.StorySpecMove.class);
+        verify(runService).decideGateAsSystem(eq(runId), eq(parked.gate().getId()), signal.capture(), move.capture());
+        assertThat(signal.getValue().decision()).isEqualTo(TaskDeliveryGraph.RESUME);
+        assertThat(signal.getValue().clickKey())
+                .isEqualTo("resume-" + parked.conflict().getId());
+        assertThat(move.getValue().fromVersion()).isEqualTo(1);
+        assertThat(move.getValue().toVersion()).isEqualTo(2);
+        assertThat(move.getValue().guidance()).contains("v1", "v2", "Revisions");
+        assertThat(conflict(parked).getReleasedAt()).isNotNull();
+    }
+
+    @Test
+    void updateIntakeGate_decisionNotRecorded_leavesTheConflictUnreleasedForARetry() {
+        UUID storyId = makeStory("conflict-release-update-not-recorded");
+        approveSpec(storyId, "# Spec v1");
+        Parked parked = parkedTaskRunUpdateIntake(storyId, 1);
+        approveSpec(storyId, "# Spec v2");
+        doThrow(new com.choruskube.core.exception.GateDecisionNotRecordedException("nothing was recorded"))
+                .when(runService)
+                .decideGateAsSystem(
+                        any(), any(), any(), any(com.choruskube.core.dto.GateDecisionDtos.StorySpecMove.class));
+
+        int processed = lifecycle.processConflicts();
+
+        assertThat(processed).isZero();
+        assertThat(conflict(parked).getReleasedAt()).isNull();
+    }
+
+    @Test
+    void updateIntakeGate_decisionNotRecorded_endsThePassBeforeLaterConflicts() {
+        UUID storyA = makeStory("conflict-release-update-ends-pass-a");
+        approveSpec(storyA, "# Spec v1");
+        Parked firstA = parkedTaskRunUpdateIntake(storyA, 1);
+        Parked secondA = parkedTaskRunUpdateIntake(storyA, 1);
+        approveSpec(storyA, "# Spec v2");
+        UUID storyB = makeStory("conflict-release-update-ends-pass-b");
+        approveSpec(storyB, "# Spec v1");
+        Parked onlyB = parkedTaskRunUpdateIntake(storyB, 1);
+        approveSpec(storyB, "# Spec v2");
+        doThrow(new com.choruskube.core.exception.GateDecisionNotRecordedException("nothing was recorded"))
+                .when(runService)
+                .decideGateAsSystem(
+                        any(), any(), any(), any(com.choruskube.core.dto.GateDecisionDtos.StorySpecMove.class));
+
+        int processed = lifecycle.processConflicts();
+
+        // One wait for acceptance per pass, whichever conflict and Story come first.
+        verify(runService, times(1))
+                .decideGateAsSystem(
+                        any(), any(), any(), any(com.choruskube.core.dto.GateDecisionDtos.StorySpecMove.class));
+        assertThat(processed).isZero();
+        assertThat(conflict(firstA).getReleasedAt()).isNull();
+        assertThat(conflict(secondA).getReleasedAt()).isNull();
+        assertThat(conflict(onlyB).getReleasedAt()).isNull();
+    }
+
+    @Test
+    void updateIntakeGate_repeatedPass_sendsTheSameClickKey() {
+        UUID storyId = makeStory("conflict-release-update-same-key");
+        approveSpec(storyId, "# Spec v1");
+        Parked parked = parkedTaskRunUpdateIntake(storyId, 1);
+        approveSpec(storyId, "# Spec v2");
+        doThrow(new com.choruskube.core.exception.GateDecisionNotRecordedException("nothing was recorded"))
+                .when(runService)
+                .decideGateAsSystem(
+                        any(), any(), any(), any(com.choruskube.core.dto.GateDecisionDtos.StorySpecMove.class));
+
+        lifecycle.processConflicts();
+        lifecycle.processConflicts();
+
+        ArgumentCaptor<SignalRequest> signals = ArgumentCaptor.forClass(SignalRequest.class);
+        verify(runService, times(2))
+                .decideGateAsSystem(
+                        eq(parked.run().getId()),
+                        eq(parked.gate().getId()),
+                        signals.capture(),
+                        any(com.choruskube.core.dto.GateDecisionDtos.StorySpecMove.class));
+        // Temporal answers a repeat of an accepted update id with its first outcome, so a pass that
+        // lost its answer converges instead of resuming the run twice.
+        assertThat(signals.getAllValues())
+                .extracting(SignalRequest::clickKey)
+                .containsExactly(
+                        "resume-" + parked.conflict().getId(),
+                        "resume-" + parked.conflict().getId());
+    }
+
+    /** Same fixture as {@link #parkedTaskRun}, but the Await gate takes its decision as a Workflow Update. */
+    private Parked parkedTaskRunUpdateIntake(UUID storyId, int raisedAgainst) {
+        TaskResponse task = taskService.create(storyId, new TaskRequest("Task", "D"));
+        WorkflowRun run = new WorkflowRun();
+        run.setGraphTemplateId(taskDeliveryTemplateId());
+        run.setStatus(WorkflowRunStatus.awaiting_human);
+        run.setTaskId(task.id());
+        run.setStorySpecVersion(raisedAgainst);
+        run = runRepo.saveAndFlush(run);
+        run.setInputArtifactRefs("{\"story_spec.md\":\"system/runs/" + run.getId() + "/inputs/story_spec.md\"}");
+        run = runRepo.saveAndFlush(run);
+        NodeExecution analyze = analyzeExecution(run, 1);
+        StoryConflict conflict = saveConflict(storyId, run, analyze, raisedAgainst);
+        NodeExecution gate =
+                execution(run, TaskDeliveryGraph.AWAIT_STORY_REVISION, 1, NodeExecutionStatus.awaiting_human);
+        gate.setDecisionIntake("update");
+        gate = execRepo.saveAndFlush(gate);
+        return new Parked(run, analyze, gate, conflict);
+    }
+
+    @Test
     void equalVersion_unassigned_startsOneRevisionForAll() {
         UUID storyId = makeStory("conflict-start-one");
         approveSpec(storyId, "# Spec v1");

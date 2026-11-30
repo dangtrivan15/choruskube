@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.dto.InternalUpdateNodeExecutionRequest;
 import com.choruskube.core.dto.InternalUpdateRunStatusRequest;
+import com.choruskube.core.dto.NodeExecutionResponse;
 import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.model.DriftRecheckConfig.StampMode;
 import com.choruskube.core.model.GateStamp;
@@ -123,6 +124,67 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
 
         assertThat(execRepo.findById(gateExec.getId()).orElseThrow().getFinalizeMode())
                 .isEqualTo("async");
+    }
+
+    @Test
+    void statusUpdate_withDecisionIntakeUpdate_andAwaitingHuman_recordsIt() {
+        NodeExecutionResponse resp = internalRunService.updateNodeExecutionStatus(
+                run.getId(),
+                gateExec.getId(),
+                new InternalUpdateNodeExecutionRequest("awaiting_human", null, null, null, null, null, null, "update"));
+
+        assertThat(execRepo.findById(gateExec.getId()).orElseThrow().getDecisionIntake())
+                .isEqualTo("update");
+        assertThat(resp.decisionIntake()).isEqualTo("update");
+    }
+
+    @Test
+    void statusUpdate_withDecisionIntakeUpdate_butNotAwaitingHuman_recordsNothing() {
+        internalRunService.updateNodeExecutionStatus(
+                run.getId(),
+                gateExec.getId(),
+                new InternalUpdateNodeExecutionRequest("running", null, null, null, null, null, null, "update"));
+
+        assertThat(execRepo.findById(gateExec.getId()).orElseThrow().getDecisionIntake())
+                .isNull();
+    }
+
+    @Test
+    void statusUpdate_withAnyOtherDecisionIntakeValue_recordsNothing() {
+        internalRunService.updateNodeExecutionStatus(
+                run.getId(),
+                gateExec.getId(),
+                new InternalUpdateNodeExecutionRequest("awaiting_human", null, null, null, null, null, null, "bogus"));
+
+        assertThat(execRepo.findById(gateExec.getId()).orElseThrow().getDecisionIntake())
+                .isNull();
+    }
+
+    @Test
+    void statusUpdate_withNoDecisionIntakeField_fromAnOlderOrchestrator_recordsNothing() {
+        internalRunService.updateNodeExecutionStatus(
+                run.getId(),
+                gateExec.getId(),
+                new InternalUpdateNodeExecutionRequest("awaiting_human", null, null, null, null, null, null));
+
+        assertThat(execRepo.findById(gateExec.getId()).orElseThrow().getDecisionIntake())
+                .isNull();
+    }
+
+    @Test
+    void finalizingGuardEarlyReturn_stillCarriesDecisionIntakeOnTheResponse() {
+        gateExec.setDecisionIntake("update");
+        gateExec.setStatus(NodeExecutionStatus.finalizing);
+        gateExec = execRepo.save(gateExec);
+
+        NodeExecutionResponse resp = internalRunService.updateNodeExecutionStatus(
+                run.getId(),
+                gateExec.getId(),
+                new InternalUpdateNodeExecutionRequest("awaiting_human", null, null, null, null, null, null));
+
+        assertThat(resp.decisionIntake()).isEqualTo("update");
+        assertThat(execRepo.findById(gateExec.getId()).orElseThrow().getStatus())
+                .isEqualTo(NodeExecutionStatus.finalizing);
     }
 
     @Test

@@ -472,9 +472,52 @@ export class TestApiClient {
   async signalNode(
     runId: string,
     nodeExecId: string,
-    body: { decision: string; feedback?: string; attachmentRefs?: string },
+    body: { decision: string; feedback?: string; attachmentRefs?: string; clickKey?: string },
   ): Promise<void> {
     return this.post(`/api/v1/runs/${runId}/nodes/${nodeExecId}/signal`, body);
+  }
+
+  /**
+   * Like {@link signalNode}, but returns the raw status and body instead of throwing — for
+   * asserting a gate decision's 409/503 refusal text, or that two identical `clickKey` resends
+   * get back the same 200.
+   */
+  async signalNodeRaw(
+    runId: string,
+    nodeExecId: string,
+    body: { decision: string; feedback?: string; attachmentRefs?: string; clickKey?: string },
+  ): Promise<{ status: number; body: string }> {
+    const headers: Record<string, string> = await this.authHeaders();
+    headers["Content-Type"] = "application/json";
+    const res = await fetch(`${this.baseUrl}/api/v1/runs/${runId}/nodes/${nodeExecId}/signal`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      // Past the API's own longest wait, so a regression there fails this call, not the test timeout.
+      signal: AbortSignal.timeout(90_000),
+    });
+    return { status: res.status, body: await res.text() };
+  }
+
+  /** Node execution ids of every gate in the pending-approvals inbox, in one page large enough for any stack. */
+  async listPendingGateExecIds(): Promise<string[]> {
+    const page = await this.get<{ content: { nodeExecutionId: string }[] }>("/api/v1/pending-gates?size=1000");
+    return page.content.map((gate) => gate.nodeExecutionId);
+  }
+
+  /**
+   * Arms a one-shot fault (e2e-profile-only route) that lets the next gate-decision claim
+   * answer for this run commit as normal, then replaces its HTTP reply to the orchestrator with
+   * a 500 once — proving the claim step's retry still finalizes exactly once rather than twice.
+   */
+  async failNextClaimAnswer(runId: string): Promise<void> {
+    return this.post(`/api/v1/e2e/runs/${runId}/fail-next-claim-answer`);
+  }
+
+  /** Whether {@link failNextClaimAnswer}'s fault for this run is still waiting to fire. */
+  async claimAnswerFaultArmed(runId: string): Promise<boolean> {
+    const state = await this.get<{ armed: boolean }>(`/api/v1/e2e/runs/${runId}/fail-next-claim-answer`);
+    return state.armed;
   }
 
   /**
