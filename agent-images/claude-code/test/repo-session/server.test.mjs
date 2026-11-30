@@ -208,3 +208,16 @@ test('settings deny edits to the other repos only', async () => {
   c.child.stdin.end();
   await c.exited;
 });
+
+test('a closed stdout does not stop shutdown from killing every child', async () => {
+  const c = start('alpha=sleep:30,beta=stubborn:30');
+  await init(c);
+  c.ask([{ repo: 'alpha', instruction: 'x' }]);
+  c.ask([{ repo: 'beta', instruction: 'y' }]);
+  assert.ok(await until(() => calls().length === 2));
+  const pids = calls().map((l) => l.pid);
+  c.child.stdout.destroy();
+  c.child.stdin.end();
+  assert.ok(await until(() => pids.every((p) => !alive(p)), 10000), 'children gone');
+  assert.equal(await c.exited, 0);
+});

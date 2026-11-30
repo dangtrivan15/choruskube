@@ -99,7 +99,10 @@ function main() {
   };
 
   // Single synchronous write per message keeps lines from interleaving.
-  const write = (o) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\n');
+  // After shutdown starts nothing may write: a dead parent's EPIPE would crash us before stopAll ends the children.
+  let stopping = null;
+  process.stdout.on('error', () => {});
+  const write = (o) => !stopping && process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\n');
   const inflight = new Map(); // request id -> AbortController
 
   async function callTool(id, params) {
@@ -145,8 +148,8 @@ function main() {
     }
   }
 
-  let stopping = null;
   const shutdown = () => {
+    for (const ctl of inflight.values()) ctl.abort();
     stopping ??= runner
       .stopAll()
       .catch((e) => process.stderr.write(`stopAll failed: ${e?.message ?? e}\n`))
