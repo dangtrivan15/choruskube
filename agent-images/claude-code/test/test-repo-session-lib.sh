@@ -365,6 +365,50 @@ grep -q '^COPY repo-session-lib.sh /usr/local/bin/repo-session-lib.sh$' "$DOCKER
 grep -q '^COPY repo-session/ /usr/local/lib/choruskube/repo-session/$' "$DOCKERFILE" \
   && ok "repo-session/ is copied into the image" || fail "repo-session/ is copied into the image"
 
+# --- Lifecycle: stop_all and cost summary ---
+LIFE="$TESTDIR/life"
+mkdir -p "$LIFE"
+# The group leader must be its own pgid; setsid is missing on macOS, so use perl.
+perl -e 'setpgrp(0,0); exec @ARGV' sleep 30 &
+SLEEP_PID=$!
+sleep 0.3
+printf '{"repos":{},"active":{"alpha":%s}}' "$SLEEP_PID" > "$LIFE/state.json"
+repo_sessions_stop_all "$LIFE"
+GONE=no
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
+  kill -0 "$SLEEP_PID" 2>/dev/null || { GONE=yes; break; }
+  sleep 0.5
+done
+[ "$GONE" = yes ] && ok "stop_all kills a live process group" || { fail "stop_all kills a live process group"; kill -KILL "$SLEEP_PID" 2>/dev/null || true; }
+wait "$SLEEP_PID" 2>/dev/null || true
+
+NOSTATE="$TESTDIR/nostate"; mkdir -p "$NOSTATE"
+repo_sessions_stop_all "$NOSTATE" && ok "stop_all tolerates a missing state.json" || fail "stop_all tolerates a missing state.json"
+printf 'not json' > "$NOSTATE/state.json"
+repo_sessions_stop_all "$NOSTATE" && ok "stop_all tolerates a malformed state.json" || fail "stop_all tolerates a malformed state.json"
+printf '{"active":{"alpha":999999}}' > "$NOSTATE/state.json"
+repo_sessions_stop_all "$NOSTATE" && ok "stop_all tolerates a dead pid" || fail "stop_all tolerates a dead pid"
+
+cat > "$LIFE/state.json" <<'JSON'
+{"repos":{"alpha":{"sessionId":"s1","calls":[{"turns":3,"costUsd":0.50},{"turns":2,"costUsd":0.25}]},
+          "beta":{"sessionId":"s2","calls":[{"turns":4,"costUsd":1.00}]}},"active":{}}
+JSON
+SUMMARY=$(repo_sessions_cost_summary "$LIFE" 0.40)
+[ "$(printf '%s\n' "$SUMMARY" | sed -n 1p)" = 'Repo session alpha: calls=2 turns=5 cost=$0.75' ] \
+  && ok "cost summary prints the alpha line" || fail "cost summary prints the alpha line ($SUMMARY)"
+printf '%s\n' "$SUMMARY" | grep -qF 'Repo session beta: calls=1 turns=4 cost=$1.00' \
+  && ok "cost summary prints the beta line" || fail "cost summary prints the beta line"
+printf '%s\n' "$SUMMARY" | grep -qF 'Node cost (root + repo sessions): $2.15' \
+  && ok "cost summary sums repos and root" || fail "cost summary sums repos and root ($SUMMARY)"
+[ "$(repo_sessions_cost_summary "$NOSTATE/none" 0.4)" = 'Node cost (root + repo sessions): $0.40' ] \
+  && ok "cost summary without state prints root cost only" || fail "cost summary without state prints root cost only"
+
+# Entrypoint wiring
+grep -q '^# --- Repo sessions: stop stragglers and report cost ---$' "$ENTRYPOINT" \
+  && ok "entrypoint has the stop-and-report block" || fail "entrypoint has the stop-and-report block"
+grep -qF 'RS_TAIL_PID' "$ENTRYPOINT" \
+  && ok "entrypoint tails the progress log" || fail "entrypoint tails the progress log"
+
 # --- Summary ---
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

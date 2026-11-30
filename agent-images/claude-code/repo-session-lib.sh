@@ -142,3 +142,47 @@ repo_sessions_write_system_prompt() {
         && printf '\n' >> "$out" \
         && cat "$REPO_SESSION_PROMPT" >> "$out"
 }
+
+# repo_sessions_stop_all <state_dir>
+#
+# SIGTERMs every process group recorded in state.json's .active, then SIGKILLs any
+# survivor after 5 s. Never fails the caller: missing or malformed state is a no-op.
+repo_sessions_stop_all() {
+    local state="$1/state.json" pids pid alive i
+    [ -f "$state" ] || return 0
+    pids=$(jq -r '(.active // {}) | to_entries[] | .value' "$state" 2>/dev/null) || return 0
+    [ -n "$pids" ] || return 0
+    for pid in $pids; do
+        kill -TERM -- "-$pid" 2>/dev/null || true
+    done
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        alive=false
+        for pid in $pids; do
+            kill -0 -- "-$pid" 2>/dev/null && alive=true
+        done
+        [ "$alive" = true ] || return 0
+        sleep 0.5
+    done
+    for pid in $pids; do
+        kill -KILL -- "-$pid" 2>/dev/null || true
+    done
+    return 0
+}
+
+# repo_sessions_cost_summary <state_dir> <root_cost_usd>
+#
+# One line per repo session, then the node total (root + every repo session call).
+repo_sessions_cost_summary() {
+    local state="$1/state.json" root="${2:-0}" repo_total=0
+    if [ -f "$state" ]; then
+        jq -r '(.repos // {}) | to_entries[] |
+            "\(.key) \(.value.calls | length) \([.value.calls[].turns // 0] | add // 0) \([.value.calls[].costUsd // 0] | add // 0)"' \
+            "$state" 2>/dev/null | while read -r name calls turns cost; do
+            awk -v n="$name" -v c="$calls" -v t="$turns" -v x="$cost" \
+                'BEGIN { printf "Repo session %s: calls=%d turns=%d cost=$%.2f\n", n, c, t, x }'
+        done || true
+        repo_total=$(jq -r '[(.repos // {})[].calls[].costUsd // 0] | add // 0' "$state" 2>/dev/null) || repo_total=0
+    fi
+    awk -v r="$root" -v s="${repo_total:-0}" \
+        'BEGIN { printf "Node cost (root + repo sessions): $%.2f\n", r + s }'
+}

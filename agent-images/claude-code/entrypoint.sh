@@ -443,12 +443,14 @@ HEARTBEAT_PID=$!
 
 cleanup_heartbeat() {
     kill $HEARTBEAT_PID 2>/dev/null || true
+    [ -z "${RS_TAIL_PID:-}" ] || kill "$RS_TAIL_PID" 2>/dev/null || true
 }
 trap cleanup_heartbeat EXIT
 
 # --- Step 4: Execute ---
 mkdir -p "$WORKSPACE_OUT"
 RESULT_STATUS="completed"
+ROOT_COST_USD=0
 RESULT="completed"
 ERROR_MESSAGE=""
 CLAUDE_OUTPUT=""
@@ -747,6 +749,10 @@ else
     # retry loop, and call back "completed" on a mid-task message.
     CLAUDE_PARTIAL_TEXT=$(echo "$output" | grep '"type":"assistant"' | tail -1 | \
       jq -r '[.message.content[]? | select(.type == "text") | .text] | join("\n")' 2>/dev/null || true)
+    # total_cost_usd is cumulative per process, so one attempt adds exactly one value.
+    local attempt_cost
+    attempt_cost=$(echo "$result_line" | jq -r '.total_cost_usd // 0' 2>/dev/null || true)
+    ROOT_COST_USD=$(awk -v a="$ROOT_COST_USD" -v b="${attempt_cost:-0}" 'BEGIN { print a + b }' 2>/dev/null || echo "$ROOT_COST_USD")
   }
 
   # Helper: (re-)decide whether this attempt hit quota exhaustion. Quota is fleet-wide and
@@ -846,6 +852,14 @@ ${PROMPT}"
       echo "WARNING: could not restore the parked session; starting fresh${RESTORE_ERR:+ ($RESTORE_ERR)}" >&2
     fi
     rm -f "$RESTORE_ERR_FILE"
+  fi
+
+  # Repo-session progress lines reach the node log through this tail.
+  # ${RS_MODE:-off}: the image tests run the blocks above this one without Step 3b.
+  if [ "${RS_MODE:-off}" = "multi" ]; then
+    touch "$REPO_SESSIONS_DIR/progress.log"
+    tail -n0 -F "$REPO_SESSIONS_DIR/progress.log" >&2 &
+    RS_TAIL_PID=$!
   fi
 
   # Attempt 1: resume the parked session if there is one, else run the prompt.
@@ -1061,6 +1075,13 @@ ${PROMPT}"
     fi
   fi
 
+fi
+
+# --- Repo sessions: stop stragglers and report cost ---
+# Runs on success and failure alike; must not touch RESULT_STATUS or ERROR_MESSAGE.
+if [ "$RS_MODE" = "multi" ]; then
+  repo_sessions_stop_all "$REPO_SESSIONS_DIR" || true
+  repo_sessions_cost_summary "$REPO_SESSIONS_DIR" "$ROOT_COST_USD" || true
 fi
 
 # --- Failure safety net: preserve in-progress work ---

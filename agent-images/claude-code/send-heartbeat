@@ -11,7 +11,7 @@
 # path), we POST unconditionally so Temporal sees liveness for the pod.
 set -euo pipefail
 
-COUNTER_FILE="/tmp/claude_last_event_count"
+COUNTER_FILE="${HEARTBEAT_COUNTER_FILE:-/tmp/claude_last_event_count}"
 STREAM_FILE="${CLAUDE_STREAM_FILE:-}"
 
 send_unconditional=true
@@ -19,6 +19,14 @@ count=0
 
 if [ -n "$STREAM_FILE" ] && [ -f "$STREAM_FILE" ]; then
     count=$(wc -l < "$STREAM_FILE" 2>/dev/null | tr -d ' ')
+    # The root's stream is silent while a blocking ask_repos call runs, so repo
+    # session streams count too or a healthy long call looks hung.
+    if [ -n "${REPO_SESSIONS_DIR:-}" ]; then
+        for f in "$REPO_SESSIONS_DIR"/stream-*.jsonl; do
+            [ -f "$f" ] || continue
+            count=$((count + $(wc -l < "$f" 2>/dev/null | tr -d ' ')))
+        done
+    fi
     last=$(cat "$COUNTER_FILE" 2>/dev/null || echo "")
     if [ "$count" = "$last" ]; then
         # Stream hasn't advanced — skip the heartbeat.
