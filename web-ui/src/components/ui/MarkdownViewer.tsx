@@ -8,18 +8,19 @@ import StatusCallout from "@/components/ui/StatusCallout";
 import { artifactUrl } from "@/lib/api";
 import { isAlertKind, remarkAlerts, type AlertKind } from "@/lib/markdownAlerts";
 import { escapeMermaidSemicolons, quoteSequenceParticipantAliases } from "@/lib/mermaid";
+import { mermaidThemeConfig, readMermaidThemeTokens, withDiffStrokes } from "@/lib/mermaidTheme";
+import { useTheme } from "@/hooks/useTheme";
 import type { StatusTone } from "@/lib/statusColors";
 
-mermaid.initialize({
+const BASE_MERMAID_CONFIG = {
   startOnLoad: false,
   securityLevel: "strict",
-  theme: "default",
   // Mermaid's default behavior on parse failure is to inject a "bomb" error SVG into a
   // body-level container as a side effect of render(), bypassing our contained error
   // box. suppressErrorRendering tells mermaid to reject the promise only, no DOM side
   // effects — see web-ui/node_modules/mermaid/dist/mermaid.esm.mjs:1485,1504.
   suppressErrorRendering: true,
-});
+} as const;
 
 const REMARK_PLUGINS = [remarkGfm, remarkAlerts];
 
@@ -120,6 +121,7 @@ function extractMermaidError(e: unknown): string {
  *  On render failure, falls back to showing the raw source so the artifact
  *  remains readable. */
 function MermaidDiagram({ source }: { source: string }) {
+  const { theme } = useTheme();
   const reactId = useId();
   const renderId = `mermaid-${reactId.replace(/[^a-zA-Z0-9]/g, "")}`;
   const [svg, setSvg] = useState<string | null>(null);
@@ -133,8 +135,10 @@ function MermaidDiagram({ source }: { source: string }) {
     let cancelled = false;
     setSvg(null);
     setError(null);
+    const tokens = readMermaidThemeTokens();
+    mermaid.initialize({ ...BASE_MERMAID_CONFIG, ...mermaidThemeConfig(tokens) });
     mermaid
-      .render(renderId, healedSource)
+      .render(renderId, withDiffStrokes(healedSource, tokens))
       .then((result) => {
         if (!cancelled) setSvg(result.svg);
       })
@@ -146,7 +150,7 @@ function MermaidDiagram({ source }: { source: string }) {
     return () => {
       cancelled = true;
     };
-  }, [healedSource, renderId]);
+  }, [healedSource, renderId, theme]);
 
   if (error) {
     return (

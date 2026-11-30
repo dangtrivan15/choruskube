@@ -113,6 +113,38 @@ work in progress. There is currently no way to abandon or archive an Epic, Story
 work has started short of letting every Task under it reach a terminal state. Cancelling
 in-flight work is a known gap with no supported workaround today.
 
+## Reading a spec's first screen
+
+A spec opens with a short block you can read in under a minute, followed by one diagram of the
+change. Everything below it is detail for whoever builds the work.
+
+- **What & why**: the change in one or two sentences, and the reason for it.
+- **Adds**: what exists afterwards that did not before.
+- **Needs you**: the decisions only a person can make. If this is empty, nothing is waiting on you.
+- **My calls**: choices the agent made on its own, so you can overrule one.
+- **Not doing**: what is deliberately left out.
+
+The diagram follows one legend. The colors come from the app's theme, so they follow light and
+dark mode:
+
+- A **thick, success-colored** outline marks something **added**.
+- A **dashed, error-colored** outline marks something **removed**.
+- A **warning-colored** outline marks something **changed**.
+- Anything drawn plainly is unchanged and is there for orientation.
+
+```mermaid
+flowchart LR
+  A[Webhook] --> B[Reworked API]
+  B e1@--> C[New queue]
+  B e2@-.-> D[Old poller]
+  class C,e1 added
+  class e2,D removed
+  class B changed
+  classDef added stroke-width:3px
+  classDef removed stroke-dasharray:5 5
+  classDef changed stroke-width:2px
+```
+
 ## Best Practices
 
 - **Keep Tasks atomic**: one Task = one workflow run's worth of change. Avoid Tasks that bundle

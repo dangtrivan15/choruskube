@@ -2,13 +2,15 @@ import { describe, it, expect, vi } from "vitest";
 import { screen, fireEvent, act, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
+import { themeStore } from "@/lib/themeStore";
 import MarkdownViewer from "../MarkdownViewer";
 
 // 3a. Mock uses mermaid.render (not mermaid.run) — matches the rewritten MermaidDiagram.
 const mermaidRenderMock = vi.fn().mockResolvedValue({ svg: "<svg>mock</svg>" });
+const mermaidInitializeMock = vi.fn();
 vi.mock("mermaid", () => ({
   default: {
-    initialize: vi.fn(),
+    initialize: (...args: unknown[]) => mermaidInitializeMock(...args),
     render: (...args: unknown[]) => mermaidRenderMock(...args),
   },
 }));
@@ -206,6 +208,35 @@ describe("MarkdownViewer", () => {
 
     // The diagram element should indicate successful render.
     await waitFor(() => expect(diagram).toHaveAttribute("data-rendered", "true"));
+  });
+
+  it("initializes mermaid with the base theme before each render", async () => {
+    mermaidRenderMock.mockClear();
+    mermaidInitializeMock.mockClear();
+    renderWithProviders(<MarkdownViewer content={"```mermaid\nflowchart LR\n  a --> b\n```"} />);
+    await waitFor(() => expect(mermaidRenderMock).toHaveBeenCalled());
+
+    expect(mermaidInitializeMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        theme: "base",
+        securityLevel: "strict",
+        suppressErrorRendering: true,
+        startOnLoad: false,
+      }),
+    );
+    const initOrders = mermaidInitializeMock.mock.invocationCallOrder;
+    const initOrder = initOrders[initOrders.length - 1];
+    expect(initOrder).toBeLessThan(mermaidRenderMock.mock.invocationCallOrder[0]);
+  });
+
+  it("re-renders a diagram when the theme toggles", async () => {
+    mermaidRenderMock.mockClear();
+    renderWithProviders(<MarkdownViewer content={"```mermaid\nflowchart LR\n  a --> b\n```"} />);
+    await waitFor(() => expect(mermaidRenderMock).toHaveBeenCalledTimes(1));
+
+    act(() => themeStore.toggle());
+
+    await waitFor(() => expect(mermaidRenderMock).toHaveBeenCalledTimes(2));
   });
 
   // 3c. Updated non-mermaid block test.
