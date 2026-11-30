@@ -2,7 +2,7 @@
 // progress.log are read from bash (jq, wc, tail) by the entrypoint: keep their shapes.
 import { spawn, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const KILL_GRACE_MS = 5000;
@@ -32,7 +32,20 @@ export function createRunner({
   mkdirSync(stateDir, { recursive: true });
   const byName = new Map(repos.map((r) => [r.name, r]));
   const state = { repos: {}, active: {} };
-  for (const r of repos) state.repos[r.name] = { sessionId: null, calls: [] };
+  let prior = {};
+  try {
+    prior = JSON.parse(readFileSync(join(stateDir, 'state.json'), 'utf8'));
+  } catch {
+    /* missing or corrupt: start empty */
+  }
+  for (const r of repos) {
+    const p = prior?.repos?.[r.name];
+    state.repos[r.name] = {
+      sessionId: typeof p?.sessionId === 'string' ? p.sessionId : null,
+      calls: Array.isArray(p?.calls) ? p.calls : [],
+    };
+  }
+  let stopping = false;
   const chains = new Map();
   const children = new Map(); // repo -> child
 
@@ -43,25 +56,40 @@ export function createRunner({
     renameSync(tmp, join(stateDir, 'state.json'));
   };
   const progress = (repo, line) => appendFileSync(join(stateDir, 'progress.log'), `[${repo}] ${line}\n`);
-  persist();
-
-  const killGroup = (child, sig) => {
+  const signalGroup = (pid, sig) => {
     try {
-      process.kill(-child.pid, sig);
+      process.kill(-pid, sig);
+      return true;
     } catch {
-      /* already gone */
+      return false; // ESRCH: group already gone
     }
   };
 
+  // Targets the group, not the leader: members can outlive the leader, so the
+  // SIGKILL escalation must not depend on the child still being tracked.
+  async function terminateGroup(pid) {
+    if (!signalGroup(pid, 'SIGTERM')) return;
+    const deadline = Date.now() + KILL_GRACE_MS;
+    while (Date.now() < deadline) {
+      await sleep(50);
+      if (!signalGroup(pid, 0)) return;
+    }
+    signalGroup(pid, 'SIGKILL');
+  }
+
+  // Groups left by a dead predecessor runner; ask() waits for them to go.
+  const orphans = Object.values(prior?.active ?? {}).filter((n) => Number.isInteger(n) && n > 1);
+  const ready = Promise.all(orphans.map(terminateGroup)).then(persist);
+
   async function attempt(repo, instruction, mdl, sessionArgs, signal) {
     const argv = [
-      '-p', instruction, '--output-format', 'stream-json', '--verbose',
+      '-p', '--output-format', 'stream-json', '--verbose',
       '--dangerously-skip-permissions', '--disallowed-tools', 'AskUserQuestion',
       '--max-turns', String(maxTurns),
     ];
     if (mdl) argv.push('--model', mdl);
     if (effort) argv.push('--effort', effort);
-    argv.push('--system-prompt', systemPromptFor(repo), '--settings', JSON.stringify(settingsFor(repo)), ...sessionArgs);
+    argv.push('--system-prompt', systemPromptFor(repo), '--settings', JSON.stringify(settingsFor(repo)), ...sessionArgs, '--', instruction);
 
     const startedAt = new Date().toISOString();
     const out = { sawInit: false, sessionId: null, result: null, lastText: '', stderr: '' };
@@ -95,6 +123,8 @@ export function createRunner({
     const exitCode = await new Promise((resolve) => {
       const child = spawn(claudeBin, argv, { cwd: repo.local_path, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
       let buf = '';
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
       child.stdout.on('data', (d) => {
         buf += d;
         const parts = buf.split('\n');
@@ -104,7 +134,7 @@ export function createRunner({
       child.stderr.on('data', (d) => {
         out.stderr = (out.stderr + d).slice(-2000);
       });
-      const onAbort = () => killGroup(child, 'SIGTERM');
+      const onAbort = () => void terminateGroup(child.pid);
       const done = (code) => {
         signal?.removeEventListener('abort', onAbort);
         if (buf) onLine(buf);
@@ -157,11 +187,17 @@ export function createRunner({
     if (!repo) {
       return { repo: name, status: 'error', text: `unknown repo: ${name}`, turns: 0, costUsd: 0, sessionId: null };
     }
+    const cancelled = () => stopping || signal?.aborted;
+    const cancelResult = () => ({
+      repo: name, status: 'error', text: 'cancelled', turns: 0, costUsd: 0, sessionId: state.repos[name].sessionId,
+    });
+    await ready;
+    if (cancelled()) return cancelResult();
     const mdl = reqModel ?? model;
     const existing = state.repos[name].sessionId;
     let note;
     let a = await attempt(repo, instruction, mdl, existing ? ['--resume', existing] : ['--session-id', randomUUID()], signal);
-    if (existing && !a.out.sawInit && !signal?.aborted) {
+    if (existing && !a.out.sawInit && !cancelled()) {
       note = `The earlier session could not be resumed; started a fresh one for ${name}.`;
       a = await attempt(repo, instruction, mdl, ['--session-id', randomUUID()], signal);
     }
@@ -185,11 +221,9 @@ export function createRunner({
   return {
     ask: (requests, signal) => Promise.all(requests.map((q) => enqueue(q, signal))),
     async stopAll() {
-      const live = [...children.values()];
-      live.forEach((c) => killGroup(c, 'SIGTERM'));
-      const deadline = Date.now() + KILL_GRACE_MS;
-      while (children.size && Date.now() < deadline) await sleep(50);
-      [...children.values()].forEach((c) => killGroup(c, 'SIGKILL'));
+      stopping = true;
+      await ready;
+      await Promise.all([...children.values()].map((c) => terminateGroup(c.pid)));
       while (children.size) await sleep(20);
       state.active = {};
       persist();

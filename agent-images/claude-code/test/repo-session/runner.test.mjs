@@ -1,6 +1,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, existsSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +22,7 @@ beforeEach(() => {
   });
   process.env.FAKE_CLAUDE_LOG = logFile;
   process.env.FAKE_CLAUDE_MODE = 'ok';
+  delete process.env.FAKE_CLAUDE_GRANDCHILD;
 });
 
 const mk = (extra = {}) =>
@@ -75,9 +77,12 @@ test('per-request model overrides the default', async () => {
 });
 
 test('instruction reaches claude verbatim', async () => {
-  const text = 'a "b" $(c) `d`\nline2';
+  const text = '- a "b" $(c) `d`\nline2';
   await mk().ask([{ repo: 'alpha', instruction: text }]);
-  assert.equal(arg(calls()[0].argv, '-p'), text);
+  const { argv } = calls()[0];
+  assert.equal(argv[argv.indexOf('--') + 1], text);
+  assert.equal(argv.at(-1), text);
+  assert.equal(argv[argv.indexOf('-p') + 1], '--output-format');
 });
 
 test('result carries text, turns, cost and writes stream + progress files', async () => {
@@ -145,30 +150,140 @@ test('quota hit records the reset time', async () => {
   assert.equal(state().repos.alpha.calls[0].quotaResetAt, 1800000000);
 });
 
-test('abort kills the child group', async () => {
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const grandchildren = () =>
+  existsSync(logFile + '.gc') ? readFileSync(logFile + '.gc', 'utf8').trim().split('\n').map(Number) : [];
+const waitFor = async (cond, ms = 3000) => {
+  const t = Date.now();
+  while (!cond() && Date.now() - t < ms) await new Promise((r) => setTimeout(r, 25));
+  assert.ok(cond(), 'condition not met in time');
+};
+
+test('abort kills the child group, grandchild included', async () => {
   process.env.FAKE_CLAUDE_MODE = 'sleep:30';
+  process.env.FAKE_CLAUDE_GRANDCHILD = '1';
   const ac = new AbortController();
+  const t = Date.now();
   const p = mk().ask([{ repo: 'alpha', instruction: 'x' }], ac.signal);
-  await new Promise((r) => setTimeout(r, 500));
+  await waitFor(() => grandchildren().length === 1 && state().active.alpha);
   const pid = state().active.alpha;
-  assert.ok(pid);
+  const [gc] = grandchildren();
+  assert.ok(alive(gc));
   ac.abort();
   const [res] = await p;
   assert.equal(res.status, 'error');
-  assert.throws(() => process.kill(pid, 0));
+  assert.ok(Date.now() - t < 6000, `took ${Date.now() - t}ms`);
+  await waitFor(() => !alive(gc));
+  assert.equal(alive(pid), false);
   assert.deepEqual(state().active, {});
 });
 
-test('stopAll kills active children', async () => {
+test('abort escalates to SIGKILL on a child that ignores SIGTERM', async () => {
+  process.env.FAKE_CLAUDE_MODE = 'stubborn:30';
+  process.env.FAKE_CLAUDE_GRANDCHILD = '1';
+  const ac = new AbortController();
+  const p = mk().ask([{ repo: 'alpha', instruction: 'x' }], ac.signal);
+  await waitFor(() => grandchildren().length === 1 && state().active.alpha);
+  const [gc] = grandchildren();
+  const t = Date.now();
+  ac.abort();
+  await p;
+  const took = Date.now() - t;
+  assert.ok(took >= 4500 && took < 7000, `took ${took}ms`);
+  await waitFor(() => !alive(gc));
+});
+
+test('stopAll kills active children and the runner stops spawning', async () => {
   process.env.FAKE_CLAUDE_MODE = 'sleep:30';
+  process.env.FAKE_CLAUDE_GRANDCHILD = '1';
   const r = mk();
-  const p = r.ask([{ repo: 'alpha', instruction: 'x' }]);
-  await new Promise((res) => setTimeout(res, 500));
+  const t = Date.now();
+  const p1 = r.ask([{ repo: 'alpha', instruction: 'x' }]);
+  const p2 = r.ask([{ repo: 'alpha', instruction: 'queued' }]);
+  await waitFor(() => grandchildren().length === 1 && state().active.alpha);
   const pid = state().active.alpha;
+  const [gc] = grandchildren();
+  await r.stopAll();
+  const [a] = await p1;
+  const [b] = await p2;
+  assert.ok(Date.now() - t < 3000, `took ${Date.now() - t}ms`);
+  assert.equal(alive(pid), false);
+  assert.equal(alive(gc), false);
+  assert.equal(calls().length, 1);
+  assert.equal(b.text, 'cancelled');
+  assert.equal(a.status, 'error');
+  assert.deepEqual(state().active, {});
+});
+
+test('stopAll during a resume does not replace the session with a fallback one', async () => {
+  const r = mk();
+  await r.ask([{ repo: 'alpha', instruction: 'one' }]);
+  const id = state().repos.alpha.sessionId;
+  process.env.FAKE_CLAUDE_MODE = 'hang-noinit';
+  const p = r.ask([{ repo: 'alpha', instruction: 'two' }]);
+  await waitFor(() => calls().length === 2);
   await r.stopAll();
   await p;
-  assert.throws(() => process.kill(pid, 0));
+  assert.equal(calls().length, 2);
+  assert.equal(state().repos.alpha.sessionId, id);
+});
+
+test('a request aborted while queued never spawns', async () => {
+  process.env.FAKE_CLAUDE_MODE = 'sleep:1';
+  const r = mk();
+  const ac = new AbortController();
+  const p1 = r.ask([{ repo: 'alpha', instruction: 'x' }]);
+  const p2 = r.ask([{ repo: 'alpha', instruction: 'y' }], ac.signal);
+  ac.abort();
+  const [b] = await p2;
+  await p1;
+  assert.equal(b.text, 'cancelled');
+  assert.equal(calls().length, 1);
+});
+
+test('a second runner on the same stateDir resumes the session the first one established', async () => {
+  await mk().ask([{ repo: 'alpha', instruction: 'one' }]);
+  const id = arg(calls()[0].argv, '--session-id');
+  const [res] = await mk().ask([{ repo: 'alpha', instruction: 'two' }]);
+  assert.equal(arg(calls()[1].argv, '--resume'), id);
+  assert.equal(res.note, undefined);
+  assert.equal(state().repos.alpha.calls.length, 2);
+});
+
+test('a corrupt state.json starts empty without throwing', async () => {
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(join(stateDir, 'state.json'), '{not json');
+  const [res] = await mk().ask([{ repo: 'alpha', instruction: 'one' }]);
+  assert.equal(res.status, 'ok');
+  assert.equal(state().repos.alpha.calls.length, 1);
+});
+
+test('a leftover active group from a dead runner is killed at start', async () => {
+  const orphan = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(
+    join(stateDir, 'state.json'),
+    JSON.stringify({ repos: { alpha: { sessionId: 'old', calls: [] } }, active: { alpha: orphan.pid } }),
+  );
+  const r = mk();
+  await r.ask([{ repo: 'beta', instruction: 'x' }]);
+  await waitFor(() => !alive(orphan.pid));
   assert.deepEqual(state().active, {});
+  assert.equal(state().repos.alpha.sessionId, 'old');
+});
+
+test('multibyte characters split across pipe reads survive', async () => {
+  process.env.FAKE_CLAUDE_MODE = 'utf8-split';
+  await mk().ask([{ repo: 'alpha', instruction: 'x' }]);
+  assert.match(readFileSync(join(stateDir, 'progress.log'), 'utf8'), /\[alpha\]   → Bash echo → é/);
+  assert.match(readFileSync(join(stateDir, 'stream-alpha.jsonl'), 'utf8'), /echo → é/);
 });
 
 test('unknown repo yields an error result', async () => {
