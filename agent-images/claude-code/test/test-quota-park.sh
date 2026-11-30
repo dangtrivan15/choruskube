@@ -700,12 +700,13 @@ fi
 # a genuinely empty file, a failed restore clears RESUME_SESSION_ID so Attempt 1
 # takes the fresh path, and a failed clear does not undo a successful restore.
 build_resume_harness() {
-  # $1 = scenario, $2 = HOME dir, $3 = call-log path
-  local scenario="$1" home_dir="$2" call_log="$3"
+  # $1 = scenario, $2 = HOME dir, $3 = call-log path, $4 = the claude cwd (Step 3b's CLAUDE_CWD)
+  local scenario="$1" home_dir="$2" call_log="$3" cwd="${4:-/workspace/repo}"
   {
     echo 'set -euo pipefail'
     printf 'export HOME=%q\n' "$home_dir"
     printf 'CALL_LOG=%q\n' "$call_log"
+    printf 'CLAUDE_CWD=%q\n' "$cwd"
 
     if [ "$scenario" = "not_configured" ]; then
       printf 'RESUME_SESSION_ID=%q\n' ""
@@ -737,8 +738,9 @@ build_resume_harness() {
 }
 
 run_resume_scenario() {
-  local scenario="$1"
-  local home_dir="$TESTDIR/resume_home_$scenario"
+  # $1 = scenario, $2 = the claude cwd (default /workspace/repo), $3 = tag naming the case's files
+  local scenario="$1" cwd="${2:-/workspace/repo}" tag="${3:-$1}"
+  local home_dir="$TESTDIR/resume_home_$tag"
   mkdir -p "$home_dir"
   if [ "$scenario" = "mkdir_fails" ]; then
     # Pre-create the exact target path as a regular FILE, not a directory, so
@@ -748,12 +750,12 @@ run_resume_scenario() {
     mkdir -p "$home_dir/.claude/projects"
     touch "$home_dir/.claude/projects/-workspace-repo"
   fi
-  local call_log="$TESTDIR/resume_calls_$scenario.log"
+  local call_log="$TESTDIR/resume_calls_$tag.log"
   : > "$call_log"
-  build_resume_harness "$scenario" "$home_dir" "$call_log" > "$TESTDIR/resume_$scenario.sh"
+  build_resume_harness "$scenario" "$home_dir" "$call_log" "$cwd" > "$TESTDIR/resume_$tag.sh"
   local out rc
   set +e
-  out=$(bash "$TESTDIR/resume_$scenario.sh" 2>&1)
+  out=$(bash "$TESTDIR/resume_$tag.sh" 2>&1)
   rc=$?
   set -e
   # Newline-separated on purpose (not a single echo's space-joined args): the
@@ -799,6 +801,16 @@ if grep -qF "Restored parked session sess-resume-2 -> $FULL_EXPECTED_TRANSCRIPT"
   ok "resume block: the restored transcript path is echoed on its own line"
 else
   fail "resume block: the restored transcript path is echoed on its own line (got: $OUT_SUCCESS)"
+fi
+
+# 38b3: with repo sessions on and one repo, claude runs in that repo's root, so the
+# transcript must land under that cwd's project directory or --resume finds nothing.
+OUT_ONE_REPO=$(run_resume_scenario restore_success /workspace/repo/alpha one_repo)
+if grep -qF "Restored parked session sess-resume-2 -> $TESTDIR/resume_home_one_repo/.claude/projects/-workspace-repo-alpha/sess-resume-2.jsonl" <<< "$OUT_ONE_REPO" \
+    && grep -q '^RESUME_SESSION_ID_RESULT:sess-resume-2$' <<< "$OUT_ONE_REPO"; then
+  ok "resume block: the transcript lands under the claude cwd's project directory"
+else
+  fail "resume block: the transcript lands under the claude cwd's project directory (got: $OUT_ONE_REPO)"
 fi
 
 # 38c: restore fails -- RESUME_SESSION_ID must be cleared (fresh-path fallback), the

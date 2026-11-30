@@ -65,6 +65,7 @@ RUN chmod +x /usr/local/bin/entrypoint.sh
 COPY report-result /usr/local/bin/report-result
 COPY fetch-github-token /usr/local/bin/fetch-github-token
 COPY quota-lib.sh /usr/local/bin/quota-lib.sh
+COPY repo-session-lib.sh /usr/local/bin/repo-session-lib.sh
 COPY check-decision /usr/local/bin/check-decision
 COPY list-decisions /usr/local/bin/list-decisions
 COPY send-heartbeat /usr/local/bin/send-heartbeat
@@ -107,7 +108,12 @@ RUN chmod +x /usr/local/bin/report-result \
     /usr/local/bin/propose-roadmap \
     /usr/local/bin/update-task-status \
     /usr/local/bin/run-all-tests \
-    /usr/local/bin/quota-lib.sh
+    /usr/local/bin/quota-lib.sh \
+    /usr/local/bin/repo-session-lib.sh
+
+# The ask_repos MCP server, its runner and the repo-session prompt; repo-session-lib.sh
+# points mcp.json and the system prompt at these paths.
+COPY repo-session/ /usr/local/lib/choruskube/repo-session/
 
 # Heavy-tool shims: PATH-first symlinks that serialize memory-heavy tools pod-wide.
 # util-linux (flock) is Essential in bookworm; the assert fails the build if that changes.
