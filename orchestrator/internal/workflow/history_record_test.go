@@ -1,13 +1,13 @@
 //go:build recordhistory
 
-// Package workflow's recorder test regenerates a committed replay fixture against the exact
-// code that fixture must predate. Run it ONLY with dag_executor.go reverted to that revision —
-// git log testdata/histories/<fixture>.json finds it — then restore the later code and commit
-// just the regenerated JSON. This file never builds as part of `go test ./...` (see the build
-// tag above) and is not a source of regression coverage itself; TestReplayRecordedHistories is.
+// Run this only with dag_executor.go at the revision a fixture must predate (git log
+// testdata/histories/<fixture>.json finds it): recorded on later code, the fixture proves nothing
+// about older histories, yet TestReplayRecordedHistories still passes on it.
+
 package workflow
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -148,6 +148,11 @@ func TestRecordHistories(t *testing.T) {
 	data, err := protojson.MarshalOptions{Indent: "  "}.Marshal(&historypb.History{Events: events})
 	if err != nil {
 		t.Fatalf("marshal history: %v", err)
+	}
+	// The fixture lands in a public repo: the SDK writes this host's name into every identity and
+	// sticky queue name, and replay reads neither.
+	if host, err := os.Hostname(); err == nil && host != "" {
+		data = bytes.ReplaceAll(data, []byte(host), []byte("history-recorder"))
 	}
 
 	outPath := filepath.Join("testdata", "histories", "late-approval-on-timed-out-gate.json")

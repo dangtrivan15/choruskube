@@ -32,18 +32,16 @@ unchanged: it has nothing to finalize, so completing it immediately is still cor
 The run already treats a late click as a request to retry; only the pre-decision was unsafe, so
 reopening the gate costs the reviewer one extra click instead of silently dropping their signal.
 
-**Only a signal-path gate can reach this at all.** A gate whose decision instead arrives as a
-Temporal Workflow Update is validated against its own open/waiting/undecided state before
-admission, so a stale click there is refused outright rather than reaching this retry logic.
+**This is a rule for a gate that takes its decision as a signal**, which every gate does when
+this is written: a workflow cannot refuse a signal, so a late one is read off the timed-out
+execution's channel while the run awaits retry. A decision delivered as a Temporal Workflow Update could instead be refused by its
+validator at a gate that is not waiting, and would never reach this retry.
 
 The change is behind `workflow.GetVersion(ctx, "late-approval-reopens-gate", workflow.DefaultVersion, 1)`,
-checked only once a late signal actually carries an approval id — a run whose history was
-recorded before this change never recorded that check and keeps the old pre-decided retry on
-replay, because Temporal answers a version call absent from history with its minimum. This is
-the repo's first committed workflow-history fixture
-(`orchestrator/internal/workflow/testdata/histories/`) and first replay test
-(`TestReplayRecordedHistories`); the recorder that produced the fixture
+checked only once a late signal actually carries an approval id. A run whose history was
+recorded before this change has no marker for it, so on replay Temporal answers
+`DefaultVersion` and the run keeps the old pre-decided retry. This is the repo's first committed
+workflow-history fixture (`orchestrator/internal/workflow/testdata/histories/`) and first replay
+test (`TestReplayRecordedHistories`); the recorder that produced the fixture
 (`history_record_test.go`, tag `recordhistory`) runs only by hand, against the code that fixture
 must predate, and is excluded from `go test ./...`.
-
-This Task touches only the public `choruskube` repository's orchestrator.

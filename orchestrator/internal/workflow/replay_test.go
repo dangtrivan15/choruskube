@@ -9,9 +9,8 @@ import (
 )
 
 // TestReplayRecordedHistories replays every committed fixture under testdata/histories/ against
-// the current DAGExecutorWorkflow code. A fixture recorded before a version-gated behavior
-// change must still replay without a non-determinism error -- that is the backward-compatibility
-// guarantee workflow.GetVersion exists to provide, and this is what proves it holds.
+// the current DAGExecutorWorkflow code: a history recorded before a version-gated change must
+// still replay with no non-determinism error.
 func TestReplayRecordedHistories(t *testing.T) {
 	dir := "testdata/histories"
 	entries, err := os.ReadDir(dir)
@@ -30,7 +29,6 @@ func TestReplayRecordedHistories(t *testing.T) {
 	}
 
 	for _, name := range files {
-		name := name
 		t.Run(name, func(t *testing.T) {
 			replayer := worker.NewWorkflowReplayer()
 			replayer.RegisterWorkflow(DAGExecutorWorkflow)

@@ -498,10 +498,6 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					// marker must keep the old command sequence below unchanged.
 					if signal.ApprovalID != "" &&
 						workflow.GetVersion(ctx, "late-approval-reopens-gate", workflow.DefaultVersion, 1) >= 1 {
-
-						// Reopen the gate with no pre-decision. The main loop's normal
-						// human-gate path (below) opens it, claims any held approval — the
-						// failed node's own was already voided — and waits again.
 						nodes[failedID] = &nodeTracker{
 							status:     "pending",
 							execID:     execID,

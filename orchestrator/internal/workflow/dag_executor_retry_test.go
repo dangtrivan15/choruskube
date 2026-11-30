@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dangtrivan15/choruskube/orchestrator/internal/activity"
@@ -402,14 +403,10 @@ func (s *DAGExecutorTestSuite) TestModelEffortResolution_PauseHeartbeatTimeoutRe
 // Graph: final_approval (human, 1s timeout) — single entry node, no edges.
 func (s *DAGExecutorTestSuite) TestHumanGateTimeout_LateApprovalReopensGate() {
 	g := s.newGateRun(1)
-	exec2 := uuid.New()
-	g2 := gateRun{runID: g.runID, node: g.node, exec: exec2}
+	g2 := gateRun{runID: g.runID, node: g.node, exec: uuid.New()}
 	plan, merged := onePRPlan()
 
-	s.env.OnActivity("CreateNodeExecution", mock.Anything, mock.MatchedBy(func(p activity.CreateNodeExecParams) bool {
-		return p.TemplateNodeID == g.node && p.Iteration == 2
-	})).Return(exec2, nil).Once()
-
+	s.expectRetryExecution(g, g2.exec)
 	s.expectGateOpened(g)
 	s.expectGateFailed(g, "timed out")
 	s.expectGateOpened(g2)
@@ -425,26 +422,23 @@ func (s *DAGExecutorTestSuite) TestHumanGateTimeout_LateApprovalReopensGate() {
 		Outcome: activity.GateStepCompleted, Result: "done", AttachmentRefs: `{"shot.png":"runs/x/shot.png"}`,
 	})
 	s.decisionReads(g2, "no_decision")
+	s.recordUnexpectedDecisionSteps()
 
-	// The late signal lands on the ORIGINAL exec's channel, after the 1s timeout, carrying
-	// an approval id — simulating a reviewer's click racing the gate's timeout.
-	s.env.RegisterDelayedCallback(func() {
-		s.env.SignalWorkflow(SignalHumanDecisionPrefix+g.exec.String(), HumanDecisionSignal{
-			NodeExecutionID: g.exec.String(), Decision: "approved", Feedback: "late approval", ApprovalID: "a1",
-		})
-	}, 2*time.Second)
-	// Comfortably after exec2 opens (~2s) and before exec2's own 1s timeout (~3s).
+	// The late approval lands on the ORIGINAL exec's channel after its 1s timeout; the second
+	// one lands after exec2 opens (~2s) and before exec2's own timeout (~3s).
+	s.signalGate(g, 2*time.Second, "approved", "a1")
 	s.signalGate(g2, 2100*time.Millisecond, "approved", "a2")
 
 	s.runGate(g)
 
 	s.assertCompleted()
 	s.env.AssertActivityNotCalled(s.T(), "SetNodeDecision", mock.Anything, mock.Anything)
-	s.env.AssertActivityNotCalled(s.T(), "PlanGateFinalize", mock.Anything, g.approval("a1"))
-	s.env.AssertActivityNotCalled(s.T(), "WriteExecutionLog", mock.Anything, mock.MatchedBy(func(p activity.WriteExecutionLogParams) bool {
-		return strings.Contains(p.Message, "pre-applied")
+	s.env.AssertActivityNotCalled(s.T(), "PlanGateFinalize", mock.Anything, mock.MatchedBy(func(r activity.GateApprovalRef) bool {
+		return r.ApprovalID == "a1"
 	}))
-	s.Contains(s.claimedRefs(), activity.GateRef{RunID: g.runID, NodeExecutionID: exec2})
+	s.env.AssertActivityNotCalled(s.T(), "WriteExecutionLog", mock.Anything, logOn(g2.exec, "pre-applied"))
+	s.env.AssertActivityCalled(s.T(), "WriteExecutionLog", mock.Anything, logOn(g2.exec, "retried by a late approval"))
+	s.Contains(s.claimedRefs(), activity.GateRef{RunID: g.runID, NodeExecutionID: g2.exec})
 }
 
 // TestHumanGateTimeout_LateFinalDecisionStillPreDecides verifies: a late signal with no
@@ -454,39 +448,13 @@ func (s *DAGExecutorTestSuite) TestHumanGateTimeout_LateApprovalReopensGate() {
 func (s *DAGExecutorTestSuite) TestHumanGateTimeout_LateFinalDecisionStillPreDecides() {
 	g := s.newGateRun(1)
 	exec2 := uuid.New()
-
-	s.env.OnActivity("CreateNodeExecution", mock.Anything, mock.MatchedBy(func(p activity.CreateNodeExecParams) bool {
-		return p.TemplateNodeID == g.node && p.Iteration == 2
-	})).Return(exec2, nil).Once()
-
-	s.expectGateOpened(g)
-	s.expectGateFailed(g, "timed out")
-	// The pre-decided path writes "awaiting_human" with no async finalize mode (unlike
-	// expectGateOpened's), since it never reopens the gate for a reviewer.
-	s.env.OnActivity("UpdateNodeExecutionStatus", mock.Anything, mock.MatchedBy(func(p activity.UpdateNodeExecStatusParams) bool {
-		return p.NodeExecutionID == exec2 && p.Status == "awaiting_human"
-	})).Return(nil).Once()
-	s.env.OnActivity("UpdateNodeExecutionStatus", mock.Anything, mock.MatchedBy(func(p activity.UpdateNodeExecStatusParams) bool {
-		return p.NodeExecutionID == exec2 && p.Status == "completed"
-	})).Return(nil).Once()
-	s.anyOtherStatusWrite()
-
-	s.env.OnActivity("SetNodeDecision", mock.Anything, mock.MatchedBy(func(p activity.SetNodeDecisionParams) bool {
-		return p.NodeExecutionID == exec2 && p.Decision == "rejected"
-	})).Return(nil).Once()
-	s.env.OnActivity("GetNodeDecision", mock.Anything, mock.MatchedBy(func(p activity.GetNodeDecisionParams) bool {
-		return p.NodeExecutionID == exec2
-	})).Return("rejected", nil).Once()
-
-	s.env.RegisterDelayedCallback(func() {
-		s.env.SignalWorkflow(SignalHumanDecisionPrefix+g.exec.String(), HumanDecisionSignal{
-			NodeExecutionID: g.exec.String(), Decision: "rejected", Feedback: "late final decision",
-		})
-	}, 2*time.Second)
+	s.expectPreDecidedRetry(g, exec2, "rejected")
+	s.signalGate(g, 2*time.Second, "rejected", "")
 
 	s.runGate(g)
 
 	s.assertCompleted()
+	s.env.AssertActivityCalled(s.T(), "WriteExecutionLog", mock.Anything, logOn(exec2, "pre-applied"))
 	s.env.AssertActivityNotCalled(s.T(), "ClaimHeldApproval", mock.Anything, activity.GateRef{RunID: g.runID, NodeExecutionID: exec2})
 	s.env.AssertActivityNotCalled(s.T(), "PlanGateFinalize", mock.Anything, mock.Anything)
 }
@@ -503,15 +471,33 @@ func (s *DAGExecutorTestSuite) TestLateApprovalVersionCheckPinsRange() {
 	// signal never calls GetVersion for this marker at all.
 	s.env.OnGetVersion("late-approval-reopens-gate", workflow.DefaultVersion, workflow.Version(1)).
 		Return(workflow.DefaultVersion).Once()
+	s.expectPreDecidedRetry(g, exec2, "approved")
+	// Carries an approval id, like a genuine late approval.
+	s.signalGate(g, 2*time.Second, "approved", "a1")
 
+	s.runGate(g)
+
+	s.assertCompleted()
+	s.env.AssertActivityCalled(s.T(), "WriteExecutionLog", mock.Anything, logOn(exec2, "pre-applied"))
+	s.env.AssertActivityNotCalled(s.T(), "PlanGateFinalize", mock.Anything, mock.Anything)
+}
+
+// expectRetryExecution answers the late decision's retry with exec2, iteration 2 of g's gate.
+func (s *DAGExecutorTestSuite) expectRetryExecution(g gateRun, exec2 uuid.UUID) {
 	s.env.OnActivity("CreateNodeExecution", mock.Anything, mock.MatchedBy(func(p activity.CreateNodeExecParams) bool {
 		return p.TemplateNodeID == g.node && p.Iteration == 2
 	})).Return(exec2, nil).Once()
+}
 
+// expectPreDecidedRetry pins the retry a pre-applied late decision takes: exec2 is decided with
+// decision and completes, and its awaiting_human write carries no finalize mode, because the
+// gate never reopens for a reviewer.
+func (s *DAGExecutorTestSuite) expectPreDecidedRetry(g gateRun, exec2 uuid.UUID, decision string) {
+	s.expectRetryExecution(g, exec2)
 	s.expectGateOpened(g)
 	s.expectGateFailed(g, "timed out")
 	s.env.OnActivity("UpdateNodeExecutionStatus", mock.Anything, mock.MatchedBy(func(p activity.UpdateNodeExecStatusParams) bool {
-		return p.NodeExecutionID == exec2 && p.Status == "awaiting_human"
+		return p.NodeExecutionID == exec2 && p.Status == "awaiting_human" && p.FinalizeMode == nil
 	})).Return(nil).Once()
 	s.env.OnActivity("UpdateNodeExecutionStatus", mock.Anything, mock.MatchedBy(func(p activity.UpdateNodeExecStatusParams) bool {
 		return p.NodeExecutionID == exec2 && p.Status == "completed"
@@ -519,22 +505,25 @@ func (s *DAGExecutorTestSuite) TestLateApprovalVersionCheckPinsRange() {
 	s.anyOtherStatusWrite()
 
 	s.env.OnActivity("SetNodeDecision", mock.Anything, mock.MatchedBy(func(p activity.SetNodeDecisionParams) bool {
-		return p.NodeExecutionID == exec2 && p.Decision == "approved"
+		return p.NodeExecutionID == exec2 && p.Decision == decision
 	})).Return(nil).Once()
 	s.env.OnActivity("GetNodeDecision", mock.Anything, mock.MatchedBy(func(p activity.GetNodeDecisionParams) bool {
 		return p.NodeExecutionID == exec2
-	})).Return("approved", nil).Once()
+	})).Return(decision, nil).Once()
+	s.recordUnexpectedDecisionSteps()
+}
 
-	// Carries an approval id, like a genuine late approval — but with the marker pinned to
-	// DefaultVersion, it must still take today's pre-decided path.
-	s.env.RegisterDelayedCallback(func() {
-		s.env.SignalWorkflow(SignalHumanDecisionPrefix+g.exec.String(), HumanDecisionSignal{
-			NodeExecutionID: g.exec.String(), Decision: "approved", Feedback: "late approval, old history", ApprovalID: "a1",
-		})
-	}, 2*time.Second)
+// recordUnexpectedDecisionSteps must follow a test's own expectations for these activities: the
+// test environment records only calls to a mocked activity, so without it AssertActivityNotCalled
+// on either passes whatever the workflow does.
+func (s *DAGExecutorTestSuite) recordUnexpectedDecisionSteps() {
+	s.env.OnActivity("SetNodeDecision", mock.Anything, mock.Anything).Return(nil).Maybe()
+	s.env.OnActivity("PlanGateFinalize", mock.Anything, mock.Anything).Return(activity.GatePlan{},
+		temporal.NewNonRetryableApplicationError("unexpected PlanGateFinalize", "Unexpected", nil)).Maybe()
+}
 
-	s.runGate(g)
-
-	s.assertCompleted()
-	s.env.AssertActivityNotCalled(s.T(), "PlanGateFinalize", mock.Anything, mock.Anything)
+func logOn(exec uuid.UUID, contains string) interface{} {
+	return mock.MatchedBy(func(p activity.WriteExecutionLogParams) bool {
+		return p.NodeExecutionID == exec && strings.Contains(p.Message, contains)
+	})
 }
