@@ -135,7 +135,7 @@ dark mode:
 ```mermaid
 flowchart LR
   A[Webhook] --> B[Reworked API]
-  B e1@--> C[New queue]
+  B e1@==> C[New queue]
   B e2@-.-> D[Old poller]
   class C,e1 added
   class e2,D removed
