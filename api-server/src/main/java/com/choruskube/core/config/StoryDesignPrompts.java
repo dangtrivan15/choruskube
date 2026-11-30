@@ -114,10 +114,11 @@ final class StoryDesignPrompts {
 
             ## Approach
 
-            The At a glance diagram shows the change. Here, in one short paragraph, say
-            what no single number carries: the principle the fixes share, what deliberately stays, and why the change
-            is safe to ship as designed — what keeps in-flight work, older
-            components and stored data correct while the Tasks land one at a time.
+            The At a glance diagram shows the change. Here, in one short paragraph,
+            say what no single number carries: the principle the fixes share, what
+            deliberately stays, and why the change is safe to ship as designed — what
+            keeps in-flight work, older components and stored data correct while the
+            Tasks land one at a time.
             Name the pattern when a real one applies, together with what makes it
             that pattern ("the gate is an outbox: it records the intent in the same
             transaction, and a later step delivers it"). When none applies, leave
@@ -638,9 +639,9 @@ final class StoryDesignPrompts {
             ## Spec format reference
 
             The spec has ten sections, in this order, with exactly these headings
-            and no numbers: `## At a glance`, `## Context`, `## Approach`, `## Architecture` (seams as
-            `###` subsections, then `### Runtime Flow`), `## Technical Decisions`,
-            `## Caveats`, `## Testing Strategy`, `## Manual Operations`, `## Tasks`,
+            and no numbers: `## At a glance`, `## Context`, `## Approach`,
+            `## Architecture` (seams as `###` subsections, then `### Runtime Flow`),
+            `## Technical Decisions`, `## Caveats`, `## Testing Strategy`, `## Manual Operations`, `## Tasks`,
             `## Revisions`. Each Technical Decision and each Caveat is a `###`
             subsection titled by name, with no number.
 

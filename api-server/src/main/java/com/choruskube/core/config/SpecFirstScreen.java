@@ -1,9 +1,9 @@
 package com.choruskube.core.config;
 
 /**
- * The first screen every spec opens with. Story Design, Task Delivery and Feature Development each
- * embed this text in their prompt, so changing it means bumping all three templates' seeder
- * versions.
+ * The first screen every spec opens with. Changing this text means bumping all three templates that
+ * embed it: Story Design (`BaseStoryDesignSeeder.VERSION`), Task Delivery
+ * (`BaseTaskDeliverySeeder.VERSION`) and Feature Development (`BaseFeatureDevSeeder.CURRENT_VERSION`).
  */
 final class SpecFirstScreen {
 
@@ -41,8 +41,8 @@ final class SpecFirstScreen {
             **Adds** — what the change adds to maintain, counted: services, tables, config
             keys, endpoints, dependencies. "Nothing new" is a valid answer.
 
-            **Needs you** — each Caveat tagged "Needs human decision", by its title, at its
-            number. With none, write "Nothing — my calls are below".
+            **Needs you** — each Caveat tagged "Needs human decision", by its title and the
+            number of the open question it answers on the diagram. With none, write "Nothing — my calls are below".
 
             **My calls** — each Technical Decision in one line: "X over Y — because Z".
 
@@ -50,7 +50,8 @@ final class SpecFirstScreen {
             with its reason.
 
             The block fits one screen; when it does not, the change is likely several
-            changes. Its numbers are the ones Context and Caveats use, so a number means one
-            thing everywhere in the spec.
+            changes. Its numbers are the ones Context uses, and a Caveat that answers a flaw or an
+            open question names that number, so a number means one thing everywhere in
+            the spec.
             """;
 }

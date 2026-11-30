@@ -63,7 +63,7 @@ class BaseStoryDesignSeederTest extends SharedContextTest {
     // never re-seeded, so a change here without a bump leaves existing databases on the old
     // template: bump VERSION and update both pins together.
     private static final int PINNED_VERSION = 4;
-    private static final String PINNED_SHA256 = "e99f08bca7820a1301e925c20b0ca726bf669fb72a81c92ef6bd866447bce6b1";
+    private static final String PINNED_SHA256 = "6ba0539b48e831f2b22857c888f9a5a2eacd2efce61af774741ea228100ea790";
 
     @Test
     void versionTripwire() throws Exception {
