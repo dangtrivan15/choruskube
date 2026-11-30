@@ -1,0 +1,197 @@
+apiVersion: v1
+id: worker
+type: compute/worker
+displayName: Worker
+description: >-
+  Go process that polls one Fleet's Temporal task queue and runs the agent steps
+  it claims there. It owns the workload executor, so wherever it runs is where
+  the work runs. It holds the install's credentials and makes the run's GitHub
+  calls. The open-source binary always runs the local credential plane and serves
+  exactly one Fleet; nothing dials into it except its own agents' callbacks.
+codeRefs:
+  - worker
+nodes:
+  - id: fleet-provider
+    type: compute/function
+    displayName: Fleet provider
+    description: >-
+      Which Fleet to serve: registers with the Fleet token and renews every
+      minute, or serves one statically configured Fleet. Registration reports
+      the credential source and the credential-health report.
+    codeRefs:
+      - worker/register.go
+      - worker/provider.go
+      - worker/run.go
+  - id: fleet-supervisor
+    type: compute/worker
+    displayName: Fleet supervisor
+    description: Runs one Temporal activity worker per Fleet and wires the shared pieces into it.
+    codeRefs:
+      - worker/run.go
+      - worker/worker.go
+      - worker/cmd/worker/main.go
+  - id: node-activities
+    type: compute/function
+    displayName: Node activities
+    description: >-
+      Runs a node from its snapshot: prepare through the API server, launch
+      through the executor, then leave the activity open until the callback
+      arrives. Also workload delete and log fetch.
+    codeRefs:
+      - worker/activity/activities.go
+      - worker/activity/pending.go
+  - id: workload-client
+    type: compute/function
+    displayName: Workload API client
+    description: >-
+      Calls the API server's /worker routes with the Worker's credential:
+      prepare, complete, node-execution reads, status, logs, GitHub token scope.
+    codeRefs:
+      - worker/workload/client.go
+  - id: executor
+    type: compute/function
+    displayName: Executor contract
+    description: >-
+      Tenant-agnostic: launches into the namespace, service account and
+      credentials it is given and resolves none itself; bounds each workload's
+      lifetime from a deadline and a retention.
+    codeRefs:
+      - worker/executor/executor.go
+  - id: docker-executor
+    type: compute/function
+    displayName: Docker executor
+    description: >-
+      Sibling containers on the host's Docker daemon, on the stack's network; a
+      janitor reclaims them by label.
+    codeRefs:
+      - worker/executor/docker
+  - id: k8s-executor
+    type: compute/function
+    displayName: Kubernetes executor
+    description: >-
+      One Job per node in the one configured namespace, built from a PodTemplate
+      in the template namespace; non-root, all capabilities dropped, no
+      service-account token mounted.
+    codeRefs:
+      - worker/executor/k8s
+  - id: callback-server
+    type: compute/service
+    displayName: Callback server
+    description: >-
+      The endpoints agents call: result, heartbeat relay, the run's GitHub
+      token. Checks the job secret against the hash cached at launch and takes
+      the run from its own launch cache, never from the caller.
+    codeRefs:
+      - worker/callback
+  - id: completer
+    type: compute/function
+    displayName: Activity completer
+    description: Completes or fails, by activity ID, the Temporal activity waiting on a launched node.
+    codeRefs:
+      - worker/completer.go
+  - id: credential-plane
+    type: compute/function
+    displayName: Local credential plane
+    description: >-
+      Reads the credentials folder, then the environment: the Claude token,
+      a GitHub PAT or App key, a registry login. Mints App tokens narrowed to
+      the run's repositories and a fixed permission list. One tenant only.
+    codeRefs:
+      - worker/credential_plane.go
+      - worker/credential/local.go
+      - worker/credential/scope.go
+      - worker/github/apptoken.go
+  - id: credential-health
+    type: compute/function
+    displayName: Credential health
+    description: >-
+      Checks each held credential at startup and every 5 minutes with the
+      lightest authenticated read; never fails a run.
+    codeRefs:
+      - worker/health.go
+      - worker/credential/health.go
+      - worker/anthropic
+      - worker/registry
+  - id: github-steps
+    type: compute/function
+    displayName: GitHub steps
+    description: >-
+      Gate compare and merge, run-branch cleanup, issue filing and closing,
+      each with the run's token.
+    codeRefs:
+      - worker/activity/gate.go
+      - worker/activity/branchcleanup.go
+      - worker/activity/issues.go
+      - worker/activity/taskissue.go
+      - worker/github/client.go
+edges:
+  - from:
+      node: fleet-provider
+    to:
+      node: fleet-supervisor
+    label: Fleets to serve and their credentials
+  - from:
+      node: credential-health
+    to:
+      node: fleet-provider
+    label: Health report sent at each registration
+  - from:
+      node: fleet-supervisor
+    to:
+      node: node-activities
+    label: Registers the node activities per Fleet
+  - from:
+      node: fleet-supervisor
+    to:
+      node: github-steps
+    label: Registers the GitHub activities per Fleet
+  - from:
+      node: node-activities
+    to:
+      node: workload-client
+    label: Prepare and status
+  - from:
+      node: node-activities
+    to:
+      node: executor
+    label: Launch, terminate, logs
+  - from:
+      node: node-activities
+    to:
+      node: credential-plane
+    label: What the agent launches with
+  - from:
+      node: executor
+    to:
+      node: docker-executor
+    label: EXECUTOR_TYPE=docker
+  - from:
+      node: executor
+    to:
+      node: k8s-executor
+    label: EXECUTOR_TYPE=k8s
+  - from:
+      node: callback-server
+    to:
+      node: workload-client
+    label: Node status and logs
+  - from:
+      node: callback-server
+    to:
+      node: completer
+    label: Agent results and heartbeats
+  - from:
+      node: callback-server
+    to:
+      node: credential-plane
+    label: The run's GitHub token for the pod
+  - from:
+      node: github-steps
+    to:
+      node: credential-plane
+    label: The run's GitHub token
+  - from:
+      node: credential-health
+    to:
+      node: credential-plane
+    label: Checks what it holds

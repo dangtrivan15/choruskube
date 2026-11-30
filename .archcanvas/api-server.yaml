@@ -1,0 +1,233 @@
+apiVersion: v1
+id: api-server
+type: compute/service
+displayName: API server
+description: >-
+  Spring Boot service and the single source of truth for run and execution
+  state. Serves the UI's REST and STOMP surface, the /internal routes the
+  orchestrator and agents call, and the /worker routes the Worker calls. It
+  holds no GitHub, Claude or registry credential, has no GitHub client, and
+  never creates a workload. Single-tenant in core: /api/** is open and every
+  request resolves to the seeded system organization.
+codeRefs:
+  - api-server
+nodes:
+  - id: request-guards
+    type: compute/function
+    displayName: Request guards
+    description: >-
+      Who may call what, before any handler. InternalAuthFilter gives the
+      orchestrator secret full /internal access and accepts an agent's job
+      secret only at its own run's execution path. WorkerAuthFilter and
+      WorkerAuthorizer check the Fleet credential per run. RunScopeInterceptor
+      checks run membership and refuses escaped paths. /api/** permits all in
+      core.
+    codeRefs:
+      - api-server/src/main/java/com/choruskube/core/config/SecurityConfig.java
+      - api-server/src/main/java/com/choruskube/core/config/InternalAuthFilter.java
+      - api-server/src/main/java/com/choruskube/core/config/WorkerAuthFilter.java
+      - api-server/src/main/java/com/choruskube/core/config/RunScopeInterceptor.java
+      - api-server/src/main/java/com/choruskube/core/config/NoAuthConfigurer.java
+  - id: public-api
+    type: compute/function
+    displayName: Public REST API (/api/v1)
+    description: >-
+      Controllers the web UI calls: runs, repos and projects, roadmap, gates,
+      Autopilot, artifacts, analytics. Every controller not prefixed Internal or
+      Worker.
+    codeRefs:
+      - api-server/src/main/java/com/choruskube/core/controller
+  - id: internal-api
+    type: compute/function
+    displayName: Internal API (/internal)
+    description: >-
+      Routes for the orchestrator (orchestrator secret) and for an agent's own
+      execution (job secret): node status and logs, decisions, presign,
+      roadmap proposals, pull-request and repo-base records, gate finalize
+      steps, placement checks.
+    codeRefs:
+      - api-server/src/main/java/com/choruskube/core/controller/InternalRunController.java
+      - api-server/src/main/java/com/choruskube/core/controller/InternalArtifactController.java
+      - api-server/src/main/java/com/choruskube/core/controller/InternalGateFinalizeController.java
+      - api-server/src/main/java/com/choruskube/core/controller/InternalPlacementController.java
+      - api-server/src/main/java/com/choruskube/core/controller/InternalTaskIssueController.java
+  - id: worker-api
+    type: compute/function
+    displayName: Worker API (/worker)
+    description: >-
+      Registration against the one configured Fleet, workload prepare and
+      complete, node-execution reads, status, logs, a run's GitHub token scope.
+      Refuses a Worker that asks for a credential broker. The registrar and
+      authorizer are single-implementation seams an overlay may replace.
+    codeRefs:
+      - api-server/src/main/java/com/choruskube/core/controller/WorkerRegistrationController.java
+      - api-server/src/main/java/com/choruskube/core/controller/WorkerWorkloadController.java
+      - api-server/src/main/java/com/choruskube/core/controller/WorkerNodeExecutionController.java
+      - api-server/src/main/java/com/choruskube/core/controller/WorkerCredentialController.java
+      - api-server/src/main/java/com/choruskube/core/service/SingleFleetWorkerRegistrar.java
+      - api-server/src/main/java/com/choruskube/core/service/SingleFleetWorkerAuthorizer.java
+  - id: runs
+    type: compute/function
+    displayName: Run lifecycle
+    description: >-
+      Starts, signals and terminates run workflows on Temporal, places each run
+      on the one Fleet, snapshots its graph, and records node status and
+      results.
+    codeRefs:
+      - api-server/src/main/java/com/choruskube/core/service/RunService.java
+      - api-server/src/main/java/com/choruskube/core/service/WorkflowRunService.java
+      - api-server/src/main/java/com/choruskube/core/service/InternalRunService.java
+      - api-server/src/main/java/com/choruskube/core/service/GraphSnapshotBuilder.java
+      - api-server/src/main/java/com/choruskube/core/service/RunPlacementService.java
+      - api-server/src/main/java/com/choruskube/core/config/WorkflowClientRegistry.java
+  - id: workload-prepare
+    type: compute/function
+    displayName: Workload prepare and complete
+    description: >-
+      Builds a node's execution parameters for the Worker and records the
+      result it reports. Attaches no credential in core; the namespace,
+      agent-credential and memory-ceiling seams default to none.
+    codeRefs:
+      - api-server/src/main/java/com/choruskube/core/service/WorkloadService.java
+      - api-server/src/main/java/com/choruskube/core/executor
+  - id: gates
+    type: compute/function
+    displayName: Human gates
+    description: >-
+      Validates a reviewer's decision, then plans the asynchronous finalize the
+      workflow drives: records the Worker's merges, completes the gate, or
+      reopens it with the refusal reason. Holds and re-checks stale approvals.
+    codeRefs:
+      - api-server/src/main/java/com/choruskube/core/service/PendingGateService.java
+      - api-server/src/main/java/com/choruskube/core/service/GateFinalizeService.java
+      - api-server/src/main/java/com/choruskube/core/service/GateRecheckService.java
+      - api-server/src/main/java/com/choruskube/core/service/PullRequestMergeService.java
+  - id: roadmap
+    type: compute/function
+    displayName: Roadmap
+    description: >-
+      Epic, Story and Task hierarchy and Story specs. Validates roadmap
+      proposals and materializes them at a gate. Starting a Task or a Story
+      composes its run's input and starts the run.
+    codeRefs:
+      - api-server/src/main/java/com/choruskube/core/service/DefaultEpicService.java
+      - api-server/src/main/java/com/choruskube/core/service/DefaultStoryService.java
+      - api-server/src/main/java/com/choruskube/core/service/DefaultTaskService.java
+      - api-server/src/main/java/com/choruskube/core/service/StoryDesignService.java
+      - api-server/src/main/java/com/choruskube/core/service/RoadmapProposalValidator.java
+      - api-server/src/main/java/com/choruskube/core/service/DefaultRoadmapCandidateMaterializer.java
+  - id: autopilot
+    type: compute/function
+    displayName: Autopilot
+    description: Picks ready Stories and Tasks and starts their design and delivery runs, within parallelism ceilings.
+    codeRefs:
+      - api-server/src/main/java/com/choruskube/core/service/AutopilotService.java
+      - api-server/src/main/java/com/choruskube/core/reconciler/AutopilotReconciler.java
+  - id: artifacts
+    type: compute/function
+    displayName: Artifacts and presign
+    description: >-
+      Signs presigned GET and PUT URLs for an agent's own run, each PUT sized
+      and booked against the run's upload budget. Server-side reads and writes.
+      Expires closed runs' artifacts and abandoned staged uploads.
+    codeRefs:
+      - api-server/src/main/java/com/choruskube/core/service/PresignService.java
+      - api-server/src/main/java/com/choruskube/core/service/ArtifactUploadBudget.java
+      - api-server/src/main/java/com/choruskube/core/service/RunStorageScope.java
+      - api-server/src/main/java/com/choruskube/core/service/UploadService.java
+      - api-server/src/main/java/com/choruskube/core/service/ArtifactRetentionService.java
+      - api-server/src/main/java/com/choruskube/core/config/ArtifactPresigners.java
+  - id: realtime
+    type: compute/function
+    displayName: Realtime events (STOMP)
+    description: Broadcasts state changes over STOMP; the web UI subscribes and never polls.
+    codeRefs:
+      - api-server/src/main/java/com/choruskube/core/config/WebSocketConfig.java
+      - api-server/src/main/java/com/choruskube/core/service/RunEventPublisher.java
+      - api-server/src/main/java/com/choruskube/core/event
+  - id: persistence
+    type: compute/function
+    displayName: Persistence
+    description: >-
+      JPA entities and repositories every module above reads and writes
+      through; Flyway migrations run at startup.
+    codeRefs:
+      - api-server/src/main/java/com/choruskube/core/model
+      - api-server/src/main/java/com/choruskube/core/repository
+      - api-server/src/main/resources/db/migration
+edges:
+  - from:
+      node: request-guards
+    to:
+      node: public-api
+    label: Permits every request (single-tenant core)
+  - from:
+      node: request-guards
+    to:
+      node: internal-api
+    label: Admits the orchestrator secret, and a job secret only on its own execution's path
+  - from:
+      node: request-guards
+    to:
+      node: worker-api
+    label: Admits a presented Fleet credential; WorkerAuthorizer checks it per run
+  - from:
+      node: public-api
+    to:
+      node: runs
+    label: Start, cancel and retry runs; reviewer decisions
+  - from:
+      node: public-api
+    to:
+      node: gates
+    label: Pending-gate listings
+  - from:
+      node: public-api
+    to:
+      node: roadmap
+    label: Roadmap reads and edits
+  - from:
+      node: internal-api
+    to:
+      node: runs
+    label: Node status, results, logs and decisions
+  - from:
+      node: internal-api
+    to:
+      node: artifacts
+    label: Presign requests
+  - from:
+      node: internal-api
+    to:
+      node: gates
+    label: Finalize plan, hold, complete and refuse
+  - from:
+      node: worker-api
+    to:
+      node: workload-prepare
+    label: Prepare and complete
+  - from:
+      node: autopilot
+    to:
+      node: roadmap
+    label: Starts runs for ready Stories and Tasks
+  - from:
+      node: roadmap
+    to:
+      node: runs
+    label: A started Task or Story becomes a run
+  - from:
+      node: runs
+    to:
+      node: gates
+    label: A decision is validated, then signalled to the run's workflow to finalize
+  - from:
+      node: runs
+    to:
+      node: realtime
+    label: State changes to broadcast
+  - from:
+      node: runs
+    to:
+      node: persistence
+    label: Run and execution rows

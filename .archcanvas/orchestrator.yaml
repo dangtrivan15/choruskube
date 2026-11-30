@@ -1,0 +1,170 @@
+apiVersion: v1
+id: orchestrator
+type: compute/worker
+displayName: Orchestrator
+description: >-
+  Go Temporal workflow worker that drives each run's graph. Workflows are
+  deterministic and every side effect is an activity. It never creates a
+  workload: each agent or script node is scheduled on the run's Worker task
+  queue, and GitHub steps also run on the Worker.
+codeRefs:
+  - orchestrator
+nodes:
+  - id: namespace-supervisor
+    type: compute/worker
+    displayName: Namespace supervisor
+    description: >-
+      Keeps one Temporal workflow worker per namespace on the API server's
+      roster, with that namespace's token state; serves the configured
+      namespace from startup.
+    codeRefs:
+      - orchestrator/main.go
+      - orchestrator/internal/namespaces/supervisor.go
+  - id: dag-executor
+    type: compute/function
+    displayName: Run workflow (DAG executor)
+    description: >-
+      Walks the run's graph: dispatches ready nodes, follows edges whose
+      condition matches a node's decision, retries, waits at human gates, then
+      finalizes approvals and cleans up.
+    codeRefs:
+      - orchestrator/internal/workflow/dag_executor.go
+      - orchestrator/internal/workflow/graph.go
+  - id: signals
+    type: compute/function
+    displayName: Signals
+    description: >-
+      The per-execution human-decision signal plus pause, resume, cancel and
+      retry, sent by the API server.
+    codeRefs:
+      - orchestrator/internal/workflow/signals.go
+  - id: node-dispatch
+    type: compute/function
+    displayName: Node dispatch to the Worker
+    description: >-
+      Activity contracts the Worker implements and runs on its own task queue:
+      run a node from its snapshot, delete its workload, fetch its logs. Only
+      the signatures live here.
+    codeRefs:
+      - orchestrator/internal/activity/activities.go
+  - id: gate-finalize
+    type: compute/function
+    displayName: Gate finalize steps
+    description: >-
+      Drives an approval one event at a time: a plan from the API server,
+      GitHub steps on the Worker, then complete, hold or refuse.
+    codeRefs:
+      - orchestrator/internal/activity/gate_finalize.go
+  - id: github-followups
+    type: compute/function
+    displayName: Branch cleanup and issue close
+    description: >-
+      Run-branch cleanup after a run completes, and the short workflow that
+      closes a done Task's issue; both execute on the Worker.
+    codeRefs:
+      - orchestrator/internal/activity/branch_cleanup.go
+      - orchestrator/internal/activity/task_issue_close.go
+      - orchestrator/internal/workflow/task_issue_close.go
+  - id: state-activities
+    type: compute/function
+    displayName: State-recording activities
+    description: >-
+      Records node executions, status, decisions, traversed edges, logs and
+      review history on the API server, loads predecessor inputs, and checks
+      node placement.
+    codeRefs:
+      - orchestrator/internal/activity/activities.go
+      - orchestrator/internal/activity/placement.go
+  - id: run-log
+    type: compute/function
+    displayName: Run log
+    description: Initializes and appends the run log in the object store, which each later node receives as input.
+    codeRefs:
+      - orchestrator/internal/activity/run_log.go
+      - orchestrator/internal/objectstore
+  - id: prompt-resolver
+    type: compute/function
+    displayName: Prompt resolver
+    description: Substitutes run variables into node prompts and script commands.
+    codeRefs:
+      - orchestrator/internal/prompt
+  - id: api-client
+    type: compute/function
+    displayName: API client
+    description: Calls the API server's /internal routes with the orchestrator secret.
+    codeRefs:
+      - orchestrator/internal/apiclient/client.go
+  - id: temporal-token
+    type: compute/function
+    displayName: Temporal token holder
+    description: >-
+      Holds the latest per-namespace token state from the roster; none in core
+      unless a deployment supplies a token source.
+    codeRefs:
+      - orchestrator/internal/temporaltoken
+edges:
+  - from:
+      node: namespace-supervisor
+    to:
+      node: dag-executor
+    label: Hosts the run workflow in each namespace
+  - from:
+      node: namespace-supervisor
+    to:
+      node: api-client
+    label: Fetches the namespace roster
+  - from:
+      node: namespace-supervisor
+    to:
+      node: temporal-token
+    label: Namespace token state
+  - from:
+      node: signals
+    to:
+      node: dag-executor
+    label: Decisions and run controls
+  - from:
+      node: dag-executor
+    to:
+      node: node-dispatch
+    label: Ready agent and script nodes
+  - from:
+      node: dag-executor
+    to:
+      node: state-activities
+    label: Status, decisions and logs to record
+  - from:
+      node: dag-executor
+    to:
+      node: gate-finalize
+    label: Approved gates
+  - from:
+      node: dag-executor
+    to:
+      node: github-followups
+    label: Completed runs, for branch cleanup
+  - from:
+      node: namespace-supervisor
+    to:
+      node: github-followups
+    label: Hosts the issue-close workflow
+  - from:
+      node: dag-executor
+    to:
+      node: run-log
+    label: Node results to append
+  - from:
+      node: dag-executor
+    to:
+      node: prompt-resolver
+    label: Prompts and commands with run variables
+  - from:
+      node: state-activities
+    to:
+      node: api-client
+    label: State writes and reads
+  - from:
+      node: gate-finalize
+    to:
+      node: api-client
+    label: Plan, complete, hold and refuse

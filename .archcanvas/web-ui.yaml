@@ -1,0 +1,172 @@
+apiVersion: v1
+id: web-ui
+type: client/web-app
+displayName: Web UI
+description: >-
+  React single-page app served by nginx: graph views, live run monitoring,
+  human-approval gates and the roadmap. Server state comes from the REST API;
+  live updates come over STOMP, never by polling. No login in core.
+codeRefs:
+  - web-ui
+nodes:
+  - id: app-shell
+    type: compute/function
+    displayName: App shell and extension points
+    description: >-
+      Bootstrap, routes and layout for every page below, plus the extension
+      points an overlay composes over (navigation, routes, shortcuts).
+    codeRefs:
+      - web-ui/src/main.tsx
+      - web-ui/src/bootstrap.tsx
+      - web-ui/src/router.tsx
+      - web-ui/src/extensions.ts
+  - id: run-monitor
+    type: compute/function
+    displayName: Run list and run monitor
+    description: Runs, the live DAG of one run, node detail, logs, prompts, results and artifacts.
+    codeRefs:
+      - web-ui/src/pages/RunListPage.tsx
+      - web-ui/src/pages/RunMonitorPage.tsx
+      - web-ui/src/components/runs
+  - id: gate-review
+    type: compute/function
+    displayName: Gate review
+    description: Pending approvals and the gate panel where a reviewer decides, attaches files and edits a roadmap proposal.
+    codeRefs:
+      - web-ui/src/pages/ApprovalsPage.tsx
+      - web-ui/src/components/runs/HumanGatePanel.tsx
+  - id: roadmap-views
+    type: compute/function
+    displayName: Roadmap views
+    description: Epic, Story and Task boards and detail pages, the dependency graph and the timeline.
+    codeRefs:
+      - web-ui/src/pages/RoadmapPage.tsx
+      - web-ui/src/pages/RoadmapGraphPage.tsx
+      - web-ui/src/pages/RoadmapTimelinePage.tsx
+      - web-ui/src/components/roadmap
+  - id: autopilot-view
+    type: compute/function
+    displayName: Autopilot
+    description: Engages and watches the Autopilot.
+    codeRefs:
+      - web-ui/src/pages/AutopilotPage.tsx
+      - web-ui/src/hooks/useAutopilot.ts
+  - id: repos-projects
+    type: compute/function
+    displayName: Repos and projects
+    description: Git repos, repo groups and software projects.
+    codeRefs:
+      - web-ui/src/pages/GitRepoListPage.tsx
+      - web-ui/src/pages/SoftwareProjectsPage.tsx
+      - web-ui/src/components/git-repos
+      - web-ui/src/components/repo-groups
+      - web-ui/src/components/software-projects
+  - id: graph-layout
+    type: compute/function
+    displayName: Graph layout
+    description: Lays out run DAGs and roadmap graphs for the @xyflow/react views.
+    codeRefs:
+      - web-ui/src/lib/dagLayout.ts
+      - web-ui/src/lib/elkLayout.ts
+  - id: api-client
+    type: compute/function
+    displayName: API client and query hooks
+    description: REST calls to /api/v1, cached as server state by TanStack Query hooks.
+    codeRefs:
+      - web-ui/src/lib/api.ts
+      - web-ui/src/hooks
+  - id: stomp-client
+    type: compute/function
+    displayName: STOMP client
+    description: One STOMP-over-WebSocket connection; pages subscribe to the topics they show.
+    codeRefs:
+      - web-ui/src/lib/stomp.ts
+      - web-ui/src/hooks/useStompSubscription.ts
+  - id: auth-seam
+    type: compute/function
+    displayName: Auth seam
+    description: A no-op in core (auth is never enabled, no token is sent); the place an overlay plugs a login into.
+    codeRefs:
+      - web-ui/src/lib/oidc.ts
+      - web-ui/src/components/AuthProvider.tsx
+  - id: nginx
+    type: compute/service
+    displayName: nginx
+    description: >-
+      Serves the built app. In the compose stack it also reverse-proxies /api,
+      /ws, /internal and the API docs to the API server, so the app is
+      same-origin.
+    codeRefs:
+      - web-ui/Dockerfile
+      - web-ui/nginx-proxy.conf
+edges:
+  - from:
+      node: app-shell
+    to:
+      node: auth-seam
+    label: Initializes auth at bootstrap
+  - from:
+      node: run-monitor
+    to:
+      node: api-client
+    label: Run, node, log and artifact queries
+  - from:
+      node: run-monitor
+    to:
+      node: stomp-client
+    label: Live run updates
+  - from:
+      node: run-monitor
+    to:
+      node: graph-layout
+    label: Run DAG layout
+  - from:
+      node: gate-review
+    to:
+      node: api-client
+    label: Decisions and attachments
+  - from:
+      node: gate-review
+    to:
+      node: stomp-client
+    label: Pending-gate updates
+  - from:
+      node: roadmap-views
+    to:
+      node: api-client
+    label: Roadmap reads and edits
+  - from:
+      node: roadmap-views
+    to:
+      node: stomp-client
+    label: Live roadmap updates
+  - from:
+      node: roadmap-views
+    to:
+      node: graph-layout
+    label: Roadmap graph layout
+  - from:
+      node: autopilot-view
+    to:
+      node: api-client
+    label: Autopilot state and controls
+  - from:
+      node: repos-projects
+    to:
+      node: api-client
+    label: Repo and project reads and edits
+  - from:
+      node: api-client
+    to:
+      node: auth-seam
+    label: Bearer token, if any (none in core)
+  - from:
+      node: api-client
+    to:
+      node: nginx
+    label: Same-origin /api/v1 requests
+  - from:
+      node: stomp-client
+    to:
+      node: nginx
+    label: The /ws connection
