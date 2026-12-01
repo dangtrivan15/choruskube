@@ -490,6 +490,39 @@ class FeatureDevPromptConventionsTest {
     }
 
     @Test
+    void specApproachLeavesTheDiagramToAtAGlanceAndPairsItsNumbersWithContext() throws Exception {
+        String p = promptField("SPEC_AND_PLAN_PROMPT");
+        int start = p.indexOf("\n## 2. Approach\n");
+        int end = p.indexOf("\n## 3. Architecture\n");
+        assertThat(start).isNotNegative();
+        assertThat(end).isGreaterThan(start);
+        assertThat(p.substring(start, end).replaceAll("\\s+", " "))
+                .as("At a glance holds the after-picture; a diagram here is a second one")
+                .startsWith(" ## 2. Approach The At a glance diagram shows the change.")
+                .doesNotContain("mermaid")
+                .doesNotContain("flowchart")
+                .as("a fix numbered against nothing in Context answers a need nobody was shown")
+                .contains("The numbers pair Context with At a glance.");
+    }
+
+    @Test
+    void noSpecWordingFromBeforeTheFirstScreenSurvives() throws Exception {
+        for (String name : new String[] {"SPEC_AND_PLAN_PROMPT", "SPEC_REVIEW_PROMPT"}) {
+            assertThat(promptField(name).replaceAll("\\s+", " "))
+                    .as("%s: At a glance took the Approach diagram's place", name)
+                    .doesNotContain("redraw the Approach diagram")
+                    .doesNotContain("redraws the Approach diagram")
+                    .doesNotContain("two diagrams")
+                    .doesNotContain("Redraw the Context diagram")
+                    .doesNotContain("Context and Approach each holding one flowchart")
+                    .doesNotContain("Approach redraws the same nodes")
+                    .as("%s: At a glance sits above Context, so no solution comes after Context", name)
+                    .doesNotContain("before any solution")
+                    .doesNotContain("No solution yet");
+        }
+    }
+
+    @Test
     void specContextLeavesTheFixToTheFirstScreen() throws Exception {
         assertThat(promptField("SPEC_AND_PLAN_PROMPT").replaceAll("\\s+", " "))
                 .as("At a glance sits above Context, so Context cannot come before any solution")
