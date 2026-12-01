@@ -1534,6 +1534,18 @@ cp -R "$BUNDLE_STAGE" "$WRONGROOT_STAGE"
 mv "$WRONGROOT_STAGE/root/sess-root.jsonl" "$WRONGROOT_STAGE/root/sess-other.jsonl"
 WRONGROOT_BUNDLE="$TESTDIR/wrongroot_bundle.tar.gz"
 make_bundle "$WRONGROOT_BUNDLE" "$WRONGROOT_STAGE"
+# A link member, at the root or under a repo, would make the restore copy in whatever
+# local file it points at. tar stores the link itself, not its target.
+LINK_STAGE="$TESTDIR/link_stage"
+cp -R "$BUNDLE_STAGE" "$LINK_STAGE"
+ln -sf /etc/hosts "$LINK_STAGE/root/sess-root.jsonl"
+LINK_BUNDLE="$TESTDIR/link_bundle.tar.gz"
+make_bundle "$LINK_BUNDLE" "$LINK_STAGE"
+REPOLINK_STAGE="$TESTDIR/repolink_stage"
+cp -R "$BUNDLE_STAGE" "$REPOLINK_STAGE"
+ln -sf /etc/hosts "$REPOLINK_STAGE/repos/alpha/sid-alpha.jsonl"
+REPOLINK_BUNDLE="$TESTDIR/repolink_bundle.tar.gz"
+make_bundle "$REPOLINK_BUNDLE" "$REPOLINK_STAGE"
 CORRUPT_BUNDLE="$TESTDIR/corrupt_bundle.tar.gz"
 echo 'not a tarball' > "$CORRUPT_BUNDLE"
 LEGACY_JSONL="$TESTDIR/legacy.jsonl"
@@ -1608,7 +1620,8 @@ else
   fail "bundle restore skips a repo this run does not have (rc=$BR_RC, got: $BR_OUT)"
 fi
 
-for BR_CASE in "bad_member:$BAD_BUNDLE" "no_root:$NOROOT_BUNDLE" "wrong_root:$WRONGROOT_BUNDLE" "corrupt:$CORRUPT_BUNDLE"; do
+for BR_CASE in "bad_member:$BAD_BUNDLE" "no_root:$NOROOT_BUNDLE" "wrong_root:$WRONGROOT_BUNDLE" \
+    "link:$LINK_BUNDLE" "repo_link:$REPOLINK_BUNDLE" "corrupt:$CORRUPT_BUNDLE"; do
   run_bundle_resume "${BR_CASE%%:*}" "${BR_CASE#*:}" "$TGZ_PATH" "$RS_REPOS_JSON"
   if [ "$BR_RC" -eq 0 ] && grep -q 'RESUME_BLOCK_SENTINEL' <<< "$BR_OUT" \
       && grep -qx 'RESUME_SESSION_ID_RESULT:' <<< "$BR_OUT" \
