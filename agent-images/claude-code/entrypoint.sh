@@ -767,6 +767,11 @@ else
     [ -z "$QUOTA_RESET_AT" ] || return 0
     [ "${CLAUDE_IS_ERROR:-false}" = "true" ] || return 0
     QUOTA_RESET_AT=$(quota_reset_at "${CLAUDE_RESULT:-}") || QUOTA_RESET_AT=""
+    # A repo session's quota hit reaches the root only as a tool result, so the root's own
+    # error may name something else. ${RS_MODE:-off}: image tests cut this helper alone.
+    if [ "${RS_MODE:-off}" = "multi" ] && [ -z "$QUOTA_RESET_AT" ]; then
+      QUOTA_RESET_AT=$(repo_sessions_quota_reset_at "$REPO_SESSIONS_DIR") || QUOTA_RESET_AT=""
+    fi
     [ -n "$QUOTA_RESET_AT" ] || return 0
     RESULT="${CLAUDE_RESULT:-$CLAUDE_PARTIAL_TEXT}"
     RESULT_STATUS="failed"
@@ -811,8 +816,8 @@ else
 ${PROMPT}"
 
   # --- Quota resume: restore a session parked by a previous iteration ---
-  # Restoring the transcript alone is sufficient; the directory is keyed on the
-  # claude cwd, CLAUDE_CWD.
+  # Restoring the transcripts alone is sufficient (plus state.json for repo sessions);
+  # each directory is keyed on its session's cwd, CLAUDE_CWD for the root.
   if [ -n "$RESUME_SESSION_ID" ] && [ -n "$RESUME_SESSION_PATH" ]; then
     # Must match Claude Code's own encoding of the cwd. A transcript restored anywhere
     # else is still consumed, but --resume finds no conversation and the attempt fails;
@@ -820,6 +825,19 @@ ${PROMPT}"
     RESTORE_CWD="$CLAUDE_CWD"
     RESTORE_DIR=$(repo_sessions_project_dir "$RESTORE_CWD")
     RESTORE_TRANSCRIPT="$RESTORE_DIR/${RESUME_SESSION_ID}.jsonl"
+    RESTORE_BUNDLE="/tmp/session_restore.tar.gz"
+    # A .tar.gz is a repo-sessions park of every session; anything else is the root's
+    # transcript alone. A bundle without the root's transcript would resume nothing.
+    fetch_parked_session() {
+      case "$RESUME_SESSION_PATH" in
+        *.tar.gz)
+          artifact get "$RESUME_SESSION_PATH" "$RESTORE_BUNDLE" 2>"$RESTORE_ERR_FILE" \
+            && repo_sessions_restore_bundle "$RESTORE_BUNDLE" "$RESTORE_CWD" "${REPO_SESSIONS_DIR:-/tmp/repo-sessions}" \
+            && [ -f "$RESTORE_TRANSCRIPT" ]
+          ;;
+        *) artifact get "$RESUME_SESSION_PATH" "$RESTORE_TRANSCRIPT" 2>"$RESTORE_ERR_FILE" ;;
+      esac
+    }
     # mkdir failure (unwritable $HOME, disk pressure, a file at that path) must not
     # abort under set -e — folded into the fetch's guarded if so both fall back to a fresh run.
     #
@@ -834,7 +852,7 @@ ${PROMPT}"
     # Truncated up front: a failing mkdir short-circuits the && before the redirection
     # creates the file, and a stale file would attach the wrong cause to the warning.
     : > "$RESTORE_ERR_FILE" 2>/dev/null || true
-    if mkdir -p "$RESTORE_DIR" && artifact get "$RESUME_SESSION_PATH" "$RESTORE_TRANSCRIPT" 2>"$RESTORE_ERR_FILE"; then
+    if mkdir -p "$RESTORE_DIR" && fetch_parked_session; then
       echo "Restored parked session $RESUME_SESSION_ID -> $RESTORE_TRANSCRIPT"
       # Consume-once: overwrite with zero bytes. The parked transcript may hold
       # credentials no redaction caught, so it must not outlive the resume. Overwrite
@@ -851,7 +869,7 @@ ${PROMPT}"
       RESTORE_ERR=$(head -c 200 "$RESTORE_ERR_FILE" 2>/dev/null || true)
       echo "WARNING: could not restore the parked session; starting fresh${RESTORE_ERR:+ ($RESTORE_ERR)}" >&2
     fi
-    rm -f "$RESTORE_ERR_FILE"
+    rm -f "$RESTORE_ERR_FILE" "$RESTORE_BUNDLE"
   fi
 
   # Repo-session progress lines reach the node log through this tail.
@@ -1176,21 +1194,40 @@ SESSION_ARTIFACT_PATH=""
 if [ -n "$QUOTA_RESET_AT" ]; then
   RESULT_STATUS="rate_limited"
 
-  # Discover the directory rather than rebuild it from cwd, so an encoding change
-  # can't silently park a sessionless run. The trailing || true is load-bearing: with
-  # no session there may be no projects dir, and ls failing under pipefail would abort
-  # the pod before the callback — the outcome this whole block exists to avoid.
-  CLAUDE_PROJECT_DIR=$(ls -d "$HOME"/.claude/projects/*/ 2>/dev/null | head -1 || true)
-  # More than one project dir means head -1 chooses arbitrarily, so the parked
-  # transcript may belong to a different session — an obscure resume failure a pod
-  # later. Name what was found while it is still a visible anomaly.
-  CLAUDE_PROJECT_DIR_COUNT=$(ls -d "$HOME"/.claude/projects/*/ 2>/dev/null | wc -l | tr -d '[:space:]' || true)
-  if [ "${CLAUDE_PROJECT_DIR_COUNT:-0}" -gt 1 ]; then
-    CLAUDE_PROJECT_DIRS=$(ls -d "$HOME"/.claude/projects/*/ 2>/dev/null | tr '\n' ' ' || true)
-    echo "WARNING: $CLAUDE_PROJECT_DIR_COUNT Claude project directories found ($CLAUDE_PROJECT_DIRS); parking the session under ${CLAUDE_PROJECT_DIR:-(none)}" >&2
+  if [ "$REPO_SESSIONS" = "true" ]; then
+    # Each repo session keeps its transcript under its own repo's project directory,
+    # so every path is built from a cwd; discovering one directory would park one session.
+    TRANSCRIPT_SRC="$(repo_sessions_project_dir "$CLAUDE_CWD")/${CLAUDE_SESSION_ID}.jsonl"
+    TRANSCRIPT_REDACTED="/tmp/session_park.tar.gz"
+    SESSION_OBJECT_EXT="tar.gz"
+  else
+    # Discover the directory rather than rebuild it from cwd, so an encoding change
+    # can't silently park a sessionless run. The trailing || true is load-bearing: with
+    # no session there may be no projects dir, and ls failing under pipefail would abort
+    # the pod before the callback — the outcome this whole block exists to avoid.
+    CLAUDE_PROJECT_DIR=$(ls -d "$HOME"/.claude/projects/*/ 2>/dev/null | head -1 || true)
+    # More than one project dir means head -1 chooses arbitrarily, so the parked
+    # transcript may belong to a different session — an obscure resume failure a pod
+    # later. Name what was found while it is still a visible anomaly.
+    CLAUDE_PROJECT_DIR_COUNT=$(ls -d "$HOME"/.claude/projects/*/ 2>/dev/null | wc -l | tr -d '[:space:]' || true)
+    if [ "${CLAUDE_PROJECT_DIR_COUNT:-0}" -gt 1 ]; then
+      CLAUDE_PROJECT_DIRS=$(ls -d "$HOME"/.claude/projects/*/ 2>/dev/null | tr '\n' ' ' || true)
+      echo "WARNING: $CLAUDE_PROJECT_DIR_COUNT Claude project directories found ($CLAUDE_PROJECT_DIRS); parking the session under ${CLAUDE_PROJECT_DIR:-(none)}" >&2
+    fi
+    TRANSCRIPT_SRC="${CLAUDE_PROJECT_DIR%/}/${CLAUDE_SESSION_ID}.jsonl"
+    TRANSCRIPT_REDACTED="/tmp/session_redacted.jsonl"
+    SESSION_OBJECT_EXT="jsonl"
   fi
-  TRANSCRIPT_SRC="${CLAUDE_PROJECT_DIR%/}/${CLAUDE_SESSION_ID}.jsonl"
-  TRANSCRIPT_REDACTED="/tmp/session_redacted.jsonl"
+
+  # Writes TRANSCRIPT_REDACTED: the root's redacted transcript, or a bundle of every
+  # session. A shell function, never a script: the redaction token is not exported.
+  pack_parked_session() {
+    if [ "$REPO_SESSIONS" = "true" ]; then
+      repo_sessions_park_bundle "$CLAUDE_CWD" "$CLAUDE_SESSION_ID" "${REPO_SESSIONS_DIR:-/tmp/repo-sessions}" "$TRANSCRIPT_REDACTED"
+    else
+      redact_transcript "$TRANSCRIPT_SRC" "$TRANSCRIPT_REDACTED"
+    fi
+  }
 
   # The session id comes from the stream's init event, so it can be empty (a quota
   # hit before the first event). A park with no session is a supported degraded
@@ -1211,8 +1248,8 @@ if [ -n "$QUOTA_RESET_AT" ]; then
     rm -f "$TOKEN_FETCH_ERR_FILE"
     # Deliberately NOT exported: redact_transcript is sourced into this shell and reads
     # the plain variable. Exporting would leak the token to every child (artifact, curl).
-    if redact_transcript "$TRANSCRIPT_SRC" "$TRANSCRIPT_REDACTED"; then
-      SESSION_ARTIFACT_PATH="${OUTPUT_PATH%out/}session/${CLAUDE_SESSION_ID}.jsonl"
+    if pack_parked_session; then
+      SESSION_ARTIFACT_PATH="${OUTPUT_PATH%out/}session/${CLAUDE_SESSION_ID}.${SESSION_OBJECT_EXT}"
       UPLOAD_ERR_FILE="/tmp/session_upload.err"
       if artifact put "$TRANSCRIPT_REDACTED" "$SESSION_ARTIFACT_PATH" 2>"$UPLOAD_ERR_FILE"; then
         echo "QUOTA: parked session $CLAUDE_SESSION_ID at $SESSION_ARTIFACT_PATH"

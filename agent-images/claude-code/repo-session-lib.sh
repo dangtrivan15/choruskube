@@ -193,3 +193,175 @@ repo_sessions_cost_summary() {
     awk -v r="$root" -v s="${repo_total:-0}" \
         'BEGIN { printf "Node cost (root + repo sessions): $%.2f\n", r + s }'
 }
+
+# repo_sessions_quota_reset_at <state_dir> [now]
+#
+# Echoes the latest quotaResetAt any repo-session call recorded that is later than
+# now (default: the clock); a state.json restored from an earlier park carries past
+# ones. Returns 1 when there is none, or the state is missing or malformed.
+repo_sessions_quota_reset_at() {
+    local state="$1/state.json" now="${2:-$(date +%s)}" at
+    [ -f "$state" ] || return 1
+    at=$(jq -r --argjson now "$now" '
+        [(.repos // {}) | .[]? | objects | (.calls // []) | .[]? | objects
+         | .quotaResetAt | numbers | select(. > $now)] | max // empty | floor' "$state" 2>/dev/null) || return 1
+    [ -n "$at" ] || return 1
+    printf '%s\n' "$at"
+}
+
+# _repo_sessions_component <name> — true for one safe path component.
+_repo_sessions_component() {
+    case "$1" in ''|.|..|*/*) return 1 ;; esac
+}
+
+# _repo_sessions_bundle_member_ok <member>
+#
+# True only for the names repo_sessions_park_bundle writes: root/<file>,
+# repos/<name>/<file>, their directories, and state.json. Anything else, including
+# '..' and absolute paths, could land outside the restore's own directory.
+_repo_sessions_bundle_member_ok() {
+    local rest
+    case "$1" in
+        state.json|root/|repos/) return 0 ;;
+        root/*) _repo_sessions_component "${1#root/}" ;;
+        repos/*)
+            rest="${1#repos/}"
+            case "$rest" in
+                */) _repo_sessions_component "${rest%/}" ;;
+                */*) _repo_sessions_component "${rest%%/*}" && _repo_sessions_component "${rest#*/}" ;;
+                *) return 1 ;;
+            esac
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+# repo_sessions_park_bundle <root_cwd> <root_session_id> <state_dir> <out_tgz>
+#
+# Writes the .tar.gz a quota park uploads: root/<root id>.jsonl, then
+# repos/<name>/<sessionId>.jsonl for each repo whose state.json session id is set and
+# whose transcript exists, then state.json. A repo's cwd is its local_path in
+# REPOS_JSON. Every transcript goes through redact_transcript (quota-lib.sh), which
+# reads GITHUB_TOKEN_FOR_REDACTION from this shell. Returns 1, writing nothing, when
+# the root transcript is missing or packing fails.
+repo_sessions_park_bundle() {
+    local work rc=0
+    work=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/session-bundle.XXXXXX") || return 1
+    _repo_sessions_pack "$work" "$@" || rc=1
+    rm -rf "$work"
+    [ "$rc" -eq 0 ] || rm -f "$4"
+    return "$rc"
+}
+
+_repo_sessions_pack() {
+    local work="$1" root_cwd="$2" root_id="$3" state="$4/state.json" out="$5"
+    local src rows name local_path sid members
+    src="$(repo_sessions_project_dir "$root_cwd")/$root_id.jsonl"
+    if ! _repo_sessions_component "$root_id" || [ ! -f "$src" ]; then
+        echo "WARNING: no root transcript at $src; parking without a session" >&2
+        return 1
+    fi
+    { mkdir "$work/root" && redact_transcript "$src" "$work/root/$root_id.jsonl"; } || return 1
+    members=(root)
+    if [ -f "$state" ]; then
+        # The next pod's runner signals every group .active names, and these pids are
+        # meaningless there: one could be any live process.
+        if jq '.active = {}' "$state" > "$work/state.json" 2>/dev/null; then
+            members+=(state.json)
+            rows=$(jq -r --argjson repos "${REPOS_JSON:-null}" '
+                (.repos // {}) as $s
+                | ($repos // [])[]?
+                | select((.name | type) == "string" and (.local_path | type) == "string")
+                | select(($s[.name].sessionId? | type) == "string")
+                | [.name, .local_path, $s[.name].sessionId] | @tsv' "$state" 2>/dev/null) \
+                || { echo "WARNING: could not match $state's repo sessions to REPOS_JSON; parking the root session only" >&2; rows=""; }
+        else
+            rm -f "$work/state.json"
+            echo "WARNING: unreadable $state; parking the root session only" >&2
+            rows=""
+        fi
+        while IFS=$'\t' read -r name local_path sid; do
+            [ -n "$name" ] || continue
+            if ! _repo_sessions_component "$name" || ! _repo_sessions_component "$sid"; then
+                echo "WARNING: skipping repo session '$name': unsafe name or session id" >&2
+                continue
+            fi
+            src="$(repo_sessions_project_dir "$local_path")/$sid.jsonl"
+            if [ ! -f "$src" ]; then
+                echo "WARNING: no transcript for repo session $name at $src; it will start fresh" >&2
+                continue
+            fi
+            if ! { mkdir -p "$work/repos/$name" && redact_transcript "$src" "$work/repos/$name/$sid.jsonl"; }; then
+                echo "WARNING: could not redact repo session $name's transcript; it will start fresh" >&2
+                rm -rf "${work:?}/repos/$name"
+            fi
+        done <<< "$rows"
+    fi
+    [ -d "$work/repos" ] && members+=(repos)
+    # COPYFILE_DISABLE: macOS tar otherwise adds ._ members, which the restore refuses.
+    if ! COPYFILE_DISABLE=1 tar -czf "$out" -C "$work" "${members[@]}"; then
+        echo "WARNING: could not write the session bundle $out" >&2
+        return 1
+    fi
+}
+
+# repo_sessions_restore_bundle <tgz> <root_cwd> <state_dir>
+#
+# Reverses repo_sessions_park_bundle: root/ into root_cwd's project directory, each
+# repos/<name>/ into the project directory of that repo's local_path in REPOS_JSON
+# (skipped, with a warning, when this run has no such repo), state.json into
+# state_dir. Returns 1 when the archive is unreadable, holds any other member, or
+# carries no root transcript.
+repo_sessions_restore_bundle() {
+    local work rc=0
+    work=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/session-bundle.XXXXXX") || return 1
+    _repo_sessions_unpack "$work" "$@" || rc=1
+    rm -rf "$work"
+    return "$rc"
+}
+
+_repo_sessions_unpack() {
+    local work="$1" tgz="$2" root_cwd="$3" state_dir="$4"
+    local listing member f d name local_path dest restored=0
+    listing=$(tar -tzf "$tgz") || { echo "WARNING: the parked session bundle is unreadable" >&2; return 1; }
+    while IFS= read -r member; do
+        if ! _repo_sessions_bundle_member_ok "$member"; then
+            echo "WARNING: the parked session bundle holds an unexpected member '$member'" >&2
+            return 1
+        fi
+    done <<< "$listing"
+    tar -xzf "$tgz" -C "$work" || return 1
+    # A link would make the copies below read from outside the bundle.
+    if [ -n "$(find "$work" ! -type f ! -type d)" ]; then
+        echo "WARNING: the parked session bundle holds something other than files and directories" >&2
+        return 1
+    fi
+    dest=$(repo_sessions_project_dir "$root_cwd")
+    for f in "$work"/root/*.jsonl; do
+        [ -f "$f" ] || continue
+        { mkdir -p "$dest" && cp "$f" "$dest/"; } || return 1
+        restored=1
+    done
+    if [ "$restored" -eq 0 ]; then
+        echo "WARNING: the parked session bundle has no root transcript" >&2
+        return 1
+    fi
+    for d in "$work"/repos/*/; do
+        [ -d "$d" ] || continue
+        name=$(basename "$d")
+        local_path=$(printf '%s' "${REPOS_JSON:-null}" | jq -r --arg n "$name" \
+            'first((. // [])[]? | select(.name == $n) | .local_path | strings) // empty' 2>/dev/null) || local_path=""
+        if [ -z "$local_path" ]; then
+            echo "WARNING: the parked session bundle names repo $name, which this run does not have; skipping it" >&2
+            continue
+        fi
+        dest=$(repo_sessions_project_dir "$local_path")
+        for f in "$d"*.jsonl; do
+            [ -f "$f" ] || continue
+            { mkdir -p "$dest" && cp "$f" "$dest/"; } || return 1
+        done
+    done
+    if [ -f "$work/state.json" ]; then
+        { mkdir -p "$state_dir" && cp "$work/state.json" "$state_dir/state.json"; } || return 1
+    fi
+}

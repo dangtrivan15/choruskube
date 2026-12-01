@@ -442,6 +442,7 @@ build_park_harness() {
     printf 'CLAUDE_SESSION_ID=%q\n' "$sess"
     printf 'OUTPUT_PATH=%q\n' "acme/runs/run-1/exec-1/out/"
     echo 'RESULT_STATUS=failed'
+    echo 'REPO_SESSIONS=false'
 
     if [ "$scenario" = "token_fetch_fail" ]; then
       echo 'fetch-github-token() { echo "token endpoint unreachable" >&2; return 1; }'
@@ -570,6 +571,12 @@ if grep -q '^FUNC_SEES:gh-token$' <<< "$PARK_SCENARIO_OUT" \
   ok "the redaction token reaches the function but not its child processes"
 else
   fail "the redaction token reaches the function but not its child processes (got: $PARK_SCENARIO_OUT)"
+fi
+# Flag off parks the root's transcript alone, as a plain .jsonl object.
+if grep -qx 'SESSION_ARTIFACT_PATH_RESULT:acme/runs/run-1/exec-1/session/sess-token_scope.jsonl' <<< "$PARK_SCENARIO_OUT"; then
+  ok "flag off parks a single jsonl exactly as before"
+else
+  fail "flag off parks a single jsonl exactly as before (got: $PARK_SCENARIO_OUT)"
 fi
 
 # --- Test 32: the session reference is read from config.json ---
@@ -1225,6 +1232,418 @@ if [ "$(wc -l < "$STEP42_PUTS")" -eq 1 ]; then
   ok "uploads stop at the first failed put"
 else
   fail "uploads stop at the first failed put (puts: $(cat "$STEP42_PUTS"))"
+fi
+
+# --- Test 43: the latest future quota reset any repo session recorded ---
+# shellcheck source=/dev/null
+source "$RS_LIB"
+RSQ="$TESTDIR/rs_quota"
+mkdir -p "$RSQ"
+cat > "$RSQ/state.json" <<JSON
+{"repos":{"alpha":{"sessionId":"a","calls":[{"quotaResetAt":$((NOW_A - 60))},{"quotaResetAt":$((NOW_A + 600))},{"quotaResetAt":null}]},
+          "beta":{"sessionId":"b","calls":[{"quotaResetAt":$((NOW_A + 3600))},{"isError":true}]}},"active":{}}
+JSON
+GOT=$(repo_sessions_quota_reset_at "$RSQ" "$NOW_A" 2>/dev/null) && [ "$GOT" = "$((NOW_A + 3600))" ] \
+  && ok "repo-session quota: the latest future reset across every repo's calls" \
+  || fail "repo-session quota: the latest future reset across every repo's calls (got '${GOT:-}')"
+GOT=$(repo_sessions_quota_reset_at "$RSQ" "$((NOW_A + 3600))" 2>/dev/null) \
+  && fail "repo-session quota: a reset at or before now is ignored (got '$GOT')" \
+  || ok "repo-session quota: a reset at or before now is ignored"
+repo_sessions_quota_reset_at "$TESTDIR/rs_quota_none" "$NOW_A" >/dev/null 2>&1 \
+  && fail "repo-session quota: a missing state.json finds nothing" \
+  || ok "repo-session quota: a missing state.json finds nothing"
+mkdir -p "$TESTDIR/rs_quota_bad"
+printf 'not json' > "$TESTDIR/rs_quota_bad/state.json"
+repo_sessions_quota_reset_at "$TESTDIR/rs_quota_bad" "$NOW_A" >/dev/null 2>&1 \
+  && fail "repo-session quota: a malformed state.json finds nothing" \
+  || ok "repo-session quota: a malformed state.json finds nothing"
+printf '{"repos":{"alpha":{"calls":"x"},"beta":"y"}}' > "$TESTDIR/rs_quota_bad/state.json"
+repo_sessions_quota_reset_at "$TESTDIR/rs_quota_bad" "$NOW_A" >/dev/null 2>&1 \
+  && fail "repo-session quota: odd shapes find nothing" \
+  || ok "repo-session quota: odd shapes find nothing"
+# No `now` argument: compares against the clock.
+printf '{"repos":{"alpha":{"calls":[{"quotaResetAt":%s}]}}}' "$(( $(date +%s) + 3600 ))" > "$TESTDIR/rs_quota_bad/state.json"
+GOT=$(repo_sessions_quota_reset_at "$TESTDIR/rs_quota_bad" 2>/dev/null) && [ -n "$GOT" ] \
+  && ok "repo-session quota: now defaults to the clock" \
+  || fail "repo-session quota: now defaults to the clock"
+set +e
+RSQ_SETE=$(set -euo pipefail; V=$(repo_sessions_quota_reset_at "$TESTDIR/rs_quota_none") || V=""; echo "survived:$V")
+set -e
+[ "$RSQ_SETE" = "survived:" ] \
+  && ok "repo-session quota: a set -e caller survives finding nothing" \
+  || fail "repo-session quota: a set -e caller survives finding nothing (got '$RSQ_SETE')"
+
+# --- Test 44: a repo session's quota hit parks the node when the root's error names none ---
+# The real refresh_quota_reset_at, cut by marker, with the real quota-lib and repo-session lib.
+build_refresh_harness() {
+  # $1 = RS_MODE ("" leaves it unset), $2 = CLAUDE_IS_ERROR, $3 = the root's result text,
+  # $4 = the repo-session state dir
+  {
+    echo 'set -euo pipefail'
+    printf 'source %q\n' "$LIB"
+    printf 'source %q\n' "$RS_LIB"
+    if [ -n "$1" ]; then printf 'RS_MODE=%q\n' "$1"; fi
+    printf 'REPO_SESSIONS_DIR=%q\n' "$4"
+    echo 'QUOTA_RESET_AT=""'
+    printf 'CLAUDE_IS_ERROR=%q\n' "$2"
+    printf 'CLAUDE_RESULT=%q\n' "$3"
+    echo 'CLAUDE_PARTIAL_TEXT="partial"'
+    echo 'RESULT=""; RESULT_STATUS=completed; ERROR_MESSAGE=""'
+    awk '/^  # Helper: \(re-\)decide/{f=1} /^  # Defaults; config.json/{f=0} f' "$ENTRYPOINT"
+    echo 'refresh_quota_reset_at'
+    echo 'echo "QUOTA_RESET_AT_RESULT:${QUOTA_RESET_AT}"'
+    echo 'echo "RESULT_STATUS_RESULT:${RESULT_STATUS}"'
+    echo 'echo "ERROR_MESSAGE_RESULT:${ERROR_MESSAGE}"'
+  }
+}
+run_refresh() {
+  build_refresh_harness "$@" > "$TESTDIR/refresh.sh"
+  set +e
+  REFRESH_OUT=$(bash "$TESTDIR/refresh.sh" 2>&1)
+  REFRESH_RC=$?
+  set -e
+}
+RS_REFRESH="$TESTDIR/rs_refresh"
+mkdir -p "$RS_REFRESH"
+REPO_RESET=$(( $(date +%s) + 3600 ))
+printf '{"repos":{"alpha":{"sessionId":"a","calls":[{"isError":true,"quotaResetAt":%s}]}},"active":{}}' "$REPO_RESET" \
+  > "$RS_REFRESH/state.json"
+
+run_refresh multi true "API Error: 529 overloaded" "$RS_REFRESH"
+if [ "$REFRESH_RC" -eq 0 ] \
+    && grep -qx "QUOTA_RESET_AT_RESULT:$REPO_RESET" <<< "$REFRESH_OUT" \
+    && grep -qx 'RESULT_STATUS_RESULT:failed' <<< "$REFRESH_OUT" \
+    && grep -q '^ERROR_MESSAGE_RESULT:Claude quota exhausted' <<< "$REFRESH_OUT"; then
+  ok "repo-session quota sets the reset time when the root's text has none"
+else
+  fail "repo-session quota sets the reset time when the root's text has none (rc=$REFRESH_RC, got: $REFRESH_OUT)"
+fi
+
+run_refresh multi false "all done" "$RS_REFRESH"
+if [ "$REFRESH_RC" -eq 0 ] && grep -qx 'QUOTA_RESET_AT_RESULT:' <<< "$REFRESH_OUT" \
+    && grep -qx 'RESULT_STATUS_RESULT:completed' <<< "$REFRESH_OUT"; then
+  ok "repo-session quota: a root result that is no error still never parks"
+else
+  fail "repo-session quota: a root result that is no error still never parks (rc=$REFRESH_RC, got: $REFRESH_OUT)"
+fi
+
+run_refresh "" true "API Error: 529 overloaded" "$RS_REFRESH"
+if [ "$REFRESH_RC" -eq 0 ] && grep -qx 'QUOTA_RESET_AT_RESULT:' <<< "$REFRESH_OUT"; then
+  ok "repo-session quota: consulted only in multi mode"
+else
+  fail "repo-session quota: consulted only in multi mode (rc=$REFRESH_RC, got: $REFRESH_OUT)"
+fi
+
+ROOT_QUOTA_MSG=$(make_quota_message 1800)
+ROOT_RESET=$(quota_reset_at "$ROOT_QUOTA_MSG")
+run_refresh multi true "$ROOT_QUOTA_MSG" "$RS_REFRESH"
+if [ "$REFRESH_RC" -eq 0 ] && grep -qx "QUOTA_RESET_AT_RESULT:$ROOT_RESET" <<< "$REFRESH_OUT"; then
+  ok "repo-session quota: the root's own reset time wins"
+else
+  fail "repo-session quota: the root's own reset time wins (want $ROOT_RESET, rc=$REFRESH_RC, got: $REFRESH_OUT)"
+fi
+
+# --- Test 45: with repo sessions on, the park carries every session in one redacted bundle ---
+FAKE_GH="ghs_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE0000"
+FAKE_GH_OTHER="ghp_OTHEROTHEROTHEROTHEROTHER000000"
+FAKE_OAUTH="sk-ant-oat01-FAKEFAKEFAKEFAKEFAKE"
+RS_REPOS_JSON='[{"name":"alpha","local_path":"/workspace/repo/alpha"},{"name":"beta","local_path":"/workspace/repo/beta"}]'
+
+write_secret_transcript() {
+  # $1 = file, $2 = whose transcript
+  printf '{"type":"assistant","message":{"content":"%s saw %s, %s and %s"}}\n' \
+    "$2" "$FAKE_GH" "$FAKE_GH_OTHER" "$FAKE_OAUTH" > "$1"
+}
+
+build_bundle_park_harness() {
+  # $1 = scenario: bundle (every transcript present), repo_missing (beta's absent),
+  # root_missing (the root's absent)
+  local scenario="$1"
+  local home_dir="$TESTDIR/bundle_park_$scenario"
+  local proj="$home_dir/.claude/projects"
+  mkdir -p "$proj/-workspace-repo" "$proj/-workspace-repo-alpha" "$proj/-workspace-repo-beta" \
+    "$home_dir/rs" "$home_dir/tmp"
+  # Sorts first: a park that still discovered one directory would pick this one.
+  mkdir -p "$proj/-aaa-decoy"
+  [ "$scenario" = root_missing ] || write_secret_transcript "$proj/-workspace-repo/sess-root.jsonl" root
+  write_secret_transcript "$proj/-workspace-repo-alpha/sid-alpha.jsonl" alpha
+  [ "$scenario" = repo_missing ] || write_secret_transcript "$proj/-workspace-repo-beta/sid-beta.jsonl" beta
+  cat > "$home_dir/rs/state.json" <<'JSON'
+{"repos":{"alpha":{"sessionId":"sid-alpha","calls":[{"turns":2,"costUsd":0.1,"isError":false,"quotaResetAt":null}]},
+          "beta":{"sessionId":"sid-beta","calls":[]}},"active":{"alpha":4242}}
+JSON
+  {
+    echo 'set -euo pipefail'
+    printf 'source %q\n' "$LIB"
+    printf 'source %q\n' "$RS_LIB"
+    printf 'export HOME=%q TMPDIR=%q\n' "$home_dir" "$home_dir/tmp"
+    printf 'export CLAUDE_CODE_OAUTH_TOKEN=%q\n' "$FAKE_OAUTH"
+    printf 'QUOTA_RESET_AT=%q\n' "1787230680"
+    echo 'CLAUDE_SESSION_ID=sess-root'
+    printf 'OUTPUT_PATH=%q\n' "acme/runs/run-1/exec-1/out/"
+    echo 'RESULT_STATUS=failed'
+    echo 'REPO_SESSIONS=true'
+    echo 'RS_MODE=multi'
+    echo 'CLAUDE_CWD=/workspace/repo'
+    printf 'REPO_SESSIONS_DIR=%q\n' "$home_dir/rs"
+    printf 'REPOS_JSON=%q\n' "$RS_REPOS_JSON"
+    printf 'fetch-github-token() { echo %q; }\n' "$FAKE_GH"
+    printf 'artifact() { if [ "$1" = put ]; then cp "$2" %q && echo "PUT:$3"; fi; return 0; }\n' "$home_dir/parked.tar.gz"
+    awk '/^# --- Quota park:/{f=1} /^# --- Step 5:/{f=0} f' "$ENTRYPOINT"
+    echo 'echo "PARK_BLOCK_SENTINEL"'
+    echo 'echo "SESSION_ARTIFACT_PATH_RESULT:${SESSION_ARTIFACT_PATH}"'
+    echo 'echo "RESULT_STATUS_RESULT:${RESULT_STATUS}"'
+  }
+}
+
+run_bundle_park() {
+  BP_HOME="$TESTDIR/bundle_park_$1"
+  build_bundle_park_harness "$1" > "$TESTDIR/bundle_park_$1.sh"
+  set +e
+  BP_OUT=$(bash "$TESTDIR/bundle_park_$1.sh" 2>&1)
+  BP_RC=$?
+  set -e
+  BP_MEMBERS=""
+  BP_EXTRACT="$BP_HOME/extracted"
+  if [ -f "$BP_HOME/parked.tar.gz" ]; then
+    BP_MEMBERS=$(tar -tzf "$BP_HOME/parked.tar.gz" 2>/dev/null | grep -v '/$' | sort | tr '\n' ' ' || true)
+    mkdir -p "$BP_EXTRACT"
+    tar -xzf "$BP_HOME/parked.tar.gz" -C "$BP_EXTRACT" 2>/dev/null || true
+  fi
+}
+
+run_bundle_park bundle
+BUNDLE_PATH="acme/runs/run-1/exec-1/session/sess-root.tar.gz"
+if [ "$BP_RC" -eq 0 ] && grep -q '^PARK_BLOCK_SENTINEL$' <<< "$BP_OUT" \
+    && grep -qx "SESSION_ARTIFACT_PATH_RESULT:$BUNDLE_PATH" <<< "$BP_OUT" \
+    && grep -qx "PUT:$BUNDLE_PATH" <<< "$BP_OUT" \
+    && grep -qx 'RESULT_STATUS_RESULT:rate_limited' <<< "$BP_OUT"; then
+  ok "bundle park uploads one .tar.gz at the session path and parks"
+else
+  fail "bundle park uploads one .tar.gz at the session path and parks (rc=$BP_RC, got: $BP_OUT)"
+fi
+[ "$BP_MEMBERS" = "repos/alpha/sid-alpha.jsonl repos/beta/sid-beta.jsonl root/sess-root.jsonl state.json " ] \
+  && ok "bundle park holds root, each repo transcript and state" \
+  || fail "bundle park holds root, each repo transcript and state (members: '$BP_MEMBERS')"
+if [ -d "$BP_EXTRACT" ] \
+    && ! grep -rqF 'ghs_' "$BP_EXTRACT" && ! grep -rqF 'ghp_' "$BP_EXTRACT" && ! grep -rqF "$FAKE_OAUTH" "$BP_EXTRACT" \
+    && grep -qF '[redacted-github-token]' "$BP_EXTRACT/root/sess-root.jsonl" \
+    && grep -qF '[redacted-github-token]' "$BP_EXTRACT/repos/alpha/sid-alpha.jsonl" \
+    && grep -qF '[redacted-oauth-token]' "$BP_EXTRACT/repos/beta/sid-beta.jsonl"; then
+  ok "bundle park holds root, each repo transcript and state, all redacted"
+else
+  fail "bundle park holds root, each repo transcript and state, all redacted ($(grep -rl 'ghs_\|ghp_\|sk-ant' "$BP_EXTRACT" 2>/dev/null))"
+fi
+# A pid means nothing in the next pod, and the runner there signals every group .active names.
+jq -e '.active == {} and .repos.alpha.sessionId == "sid-alpha" and .repos.beta.sessionId == "sid-beta"' \
+    "$BP_EXTRACT/state.json" >/dev/null 2>&1 \
+  && ok "bundle park clears .active in the parked state" \
+  || fail "bundle park clears .active in the parked state ($(cat "$BP_EXTRACT/state.json" 2>/dev/null))"
+grep -q 'Claude project directories found' <<< "$BP_OUT" \
+  && fail "bundle park builds each path from its cwd instead of discovering one directory" \
+  || ok "bundle park builds each path from its cwd instead of discovering one directory"
+[ -z "$(ls -A "$BP_HOME/tmp" 2>/dev/null)" ] \
+  && ok "bundle park leaves no temp files behind" \
+  || fail "bundle park leaves no temp files behind ($(ls -A "$BP_HOME/tmp"))"
+
+run_bundle_park repo_missing
+if [ "$BP_RC" -eq 0 ] && grep -qx "SESSION_ARTIFACT_PATH_RESULT:$BUNDLE_PATH" <<< "$BP_OUT" \
+    && [ "$BP_MEMBERS" = "repos/alpha/sid-alpha.jsonl root/sess-root.jsonl state.json " ] \
+    && grep -q 'WARNING:.*beta' <<< "$BP_OUT"; then
+  ok "bundle park skips a repo whose transcript is missing, with a warning"
+else
+  fail "bundle park skips a repo whose transcript is missing, with a warning (rc=$BP_RC, members '$BP_MEMBERS', got: $BP_OUT)"
+fi
+
+run_bundle_park root_missing
+if [ "$BP_RC" -eq 0 ] && grep -q '^PARK_BLOCK_SENTINEL$' <<< "$BP_OUT" \
+    && grep -qx 'SESSION_ARTIFACT_PATH_RESULT:' <<< "$BP_OUT" \
+    && grep -qx 'RESULT_STATUS_RESULT:rate_limited' <<< "$BP_OUT" \
+    && ! grep -q '^PUT:' <<< "$BP_OUT" \
+    && grep -q 'WARNING:' <<< "$BP_OUT"; then
+  ok "bundle park without a root transcript parks without a session"
+else
+  fail "bundle park without a root transcript parks without a session (rc=$BP_RC, got: $BP_OUT)"
+fi
+
+# The library call alone: a repo with no established session is left out, and a
+# missing root transcript writes nothing and leaves no temp dir.
+LIBPARK="$TESTDIR/libpark"
+mkdir -p "$LIBPARK/home/.claude/projects/-workspace-repo" "$LIBPARK/home/.claude/projects/-workspace-repo-alpha" \
+  "$LIBPARK/home/.claude/projects/-workspace-repo-beta" "$LIBPARK/rs" "$LIBPARK/tmp"
+echo '{"r":1}' > "$LIBPARK/home/.claude/projects/-workspace-repo/sess-x.jsonl"
+echo '{"a":1}' > "$LIBPARK/home/.claude/projects/-workspace-repo-alpha/stray.jsonl"
+echo '{"b":1}' > "$LIBPARK/home/.claude/projects/-workspace-repo-beta/sid-b.jsonl"
+printf '{"repos":{"alpha":{"sessionId":null,"calls":[]},"beta":{"sessionId":"sid-b","calls":[]}},"active":{}}' \
+  > "$LIBPARK/rs/state.json"
+set +e
+(
+  export HOME="$LIBPARK/home" TMPDIR="$LIBPARK/tmp"
+  REPOS_JSON="$RS_REPOS_JSON"
+  repo_sessions_park_bundle /workspace/repo sess-x "$LIBPARK/rs" "$LIBPARK/out.tar.gz"
+) >/dev/null 2>&1
+LIBPARK_RC=$?
+set -e
+LIBPARK_MEMBERS=$(tar -tzf "$LIBPARK/out.tar.gz" 2>/dev/null | grep -v '/$' | sort | tr '\n' ' ' || true)
+[ "$LIBPARK_RC" -eq 0 ] && [ "$LIBPARK_MEMBERS" = "repos/beta/sid-b.jsonl root/sess-x.jsonl state.json " ] \
+  && ok "park_bundle leaves out a repo with no session id" \
+  || fail "park_bundle leaves out a repo with no session id (rc=$LIBPARK_RC, members '$LIBPARK_MEMBERS')"
+set +e
+(
+  export HOME="$LIBPARK/home" TMPDIR="$LIBPARK/tmp"
+  REPOS_JSON="$RS_REPOS_JSON"
+  repo_sessions_park_bundle /workspace/repo sess-absent "$LIBPARK/rs" "$LIBPARK/absent.tar.gz"
+) >/dev/null 2>&1
+LIBPARK_RC=$?
+set -e
+[ "$LIBPARK_RC" -eq 1 ] && [ ! -e "$LIBPARK/absent.tar.gz" ] && [ -z "$(ls -A "$LIBPARK/tmp")" ] \
+  && ok "park_bundle returns 1 without a root transcript, writing nothing" \
+  || fail "park_bundle returns 1 without a root transcript, writing nothing (rc=$LIBPARK_RC, tmp: $(ls -A "$LIBPARK/tmp"))"
+
+# --- Test 46: a bundle restores each transcript under its encoded project dir ---
+make_bundle() {
+  # $1 = output .tar.gz, $2 = staging dir; every top-level entry becomes a member
+  local entries
+  entries=$(cd "$2" && ls -A)
+  # shellcheck disable=SC2086
+  (cd "$2" && COPYFILE_DISABLE=1 tar -czf "$1" $entries)
+}
+BUNDLE_STAGE="$TESTDIR/bundle_stage"
+mkdir -p "$BUNDLE_STAGE/root" "$BUNDLE_STAGE/repos/alpha" "$BUNDLE_STAGE/repos/beta"
+echo '{"line":"root"}' > "$BUNDLE_STAGE/root/sess-root.jsonl"
+echo '{"line":"alpha"}' > "$BUNDLE_STAGE/repos/alpha/sid-alpha.jsonl"
+echo '{"line":"beta"}' > "$BUNDLE_STAGE/repos/beta/sid-beta.jsonl"
+printf '{"repos":{"alpha":{"sessionId":"sid-alpha","calls":[]},"beta":{"sessionId":"sid-beta","calls":[]}},"active":{}}' \
+  > "$BUNDLE_STAGE/state.json"
+GOOD_BUNDLE="$TESTDIR/good_bundle.tar.gz"
+make_bundle "$GOOD_BUNDLE" "$BUNDLE_STAGE"
+BAD_STAGE="$TESTDIR/bad_stage"
+cp -R "$BUNDLE_STAGE" "$BAD_STAGE"
+mkdir -p "$BAD_STAGE/other"
+echo '{}' > "$BAD_STAGE/other/x.jsonl"
+BAD_BUNDLE="$TESTDIR/bad_bundle.tar.gz"
+make_bundle "$BAD_BUNDLE" "$BAD_STAGE"
+NOROOT_STAGE="$TESTDIR/noroot_stage"
+cp -R "$BUNDLE_STAGE" "$NOROOT_STAGE"
+rm -rf "$NOROOT_STAGE/root"
+NOROOT_BUNDLE="$TESTDIR/noroot_bundle.tar.gz"
+make_bundle "$NOROOT_BUNDLE" "$NOROOT_STAGE"
+# The root transcript under another session id than the one the callback named.
+WRONGROOT_STAGE="$TESTDIR/wrongroot_stage"
+cp -R "$BUNDLE_STAGE" "$WRONGROOT_STAGE"
+mv "$WRONGROOT_STAGE/root/sess-root.jsonl" "$WRONGROOT_STAGE/root/sess-other.jsonl"
+WRONGROOT_BUNDLE="$TESTDIR/wrongroot_bundle.tar.gz"
+make_bundle "$WRONGROOT_BUNDLE" "$WRONGROOT_STAGE"
+CORRUPT_BUNDLE="$TESTDIR/corrupt_bundle.tar.gz"
+echo 'not a tarball' > "$CORRUPT_BUNDLE"
+LEGACY_JSONL="$TESTDIR/legacy.jsonl"
+echo '{"line":"legacy"}' > "$LEGACY_JSONL"
+
+build_bundle_resume_harness() {
+  # $1 = tag, $2 = fixture the stubbed GET returns, $3 = parked object path, $4 = REPOS_JSON
+  local home_dir="$TESTDIR/bundle_resume_$1"
+  mkdir -p "$home_dir/rs" "$home_dir/tmp"
+  {
+    echo 'set -euo pipefail'
+    printf 'source %q\n' "$RS_LIB"
+    printf 'export HOME=%q TMPDIR=%q\n' "$home_dir" "$home_dir/tmp"
+    printf 'CALL_LOG=%q\n' "$home_dir/calls.log"
+    echo 'REPO_SESSIONS=true'
+    echo 'RS_MODE=multi'
+    echo 'CLAUDE_CWD=/workspace/repo'
+    printf 'REPO_SESSIONS_DIR=%q\n' "$home_dir/rs"
+    printf 'REPOS_JSON=%q\n' "$4"
+    echo 'RESUME_SESSION_ID=sess-root'
+    printf 'RESUME_SESSION_PATH=%q\n' "$3"
+    printf 'FIXTURE=%q\n' "$2"
+    echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; if [ "$1" = get ]; then cp "$FIXTURE" "$3"; return 0; fi; echo "SIZE:$(wc -c < "$2" | tr -d " ")" >> "$CALL_LOG"; return 0; }'
+    awk '/^  # --- Quota resume:/{f=1} /^  # Attempt 1:/{f=0} f' "$ENTRYPOINT"
+    # The cut includes the multi-mode progress tail, which would hold this script's
+    # output pipe open forever.
+    echo 'if [ -n "${RS_TAIL_PID:-}" ]; then kill "$RS_TAIL_PID" 2>/dev/null || true; fi'
+    echo 'echo "RESUME_BLOCK_SENTINEL"'
+    echo 'echo "RESUME_SESSION_ID_RESULT:${RESUME_SESSION_ID}"'
+  }
+}
+
+run_bundle_resume() {
+  BR_HOME="$TESTDIR/bundle_resume_$1"
+  BR_PROJ="$BR_HOME/.claude/projects"
+  build_bundle_resume_harness "$@" > "$TESTDIR/bundle_resume_$1.sh"
+  : > "$BR_HOME/calls.log"
+  set +e
+  BR_OUT=$(bash "$TESTDIR/bundle_resume_$1.sh" 2>&1)
+  BR_RC=$?
+  set -e
+  BR_CALLS=$(cat "$BR_HOME/calls.log")
+}
+
+TGZ_PATH="acme/runs/r1/e1/session/sess-root.tar.gz"
+run_bundle_resume restore_bundle "$GOOD_BUNDLE" "$TGZ_PATH" "$RS_REPOS_JSON"
+if [ "$BR_RC" -eq 0 ] && grep -qx 'RESUME_SESSION_ID_RESULT:sess-root' <<< "$BR_OUT" \
+    && grep -qF '"root"' "$BR_PROJ/-workspace-repo/sess-root.jsonl" 2>/dev/null \
+    && grep -qF '"alpha"' "$BR_PROJ/-workspace-repo-alpha/sid-alpha.jsonl" 2>/dev/null \
+    && grep -qF '"beta"' "$BR_PROJ/-workspace-repo-beta/sid-beta.jsonl" 2>/dev/null \
+    && jq -e '.repos.alpha.sessionId == "sid-alpha"' "$BR_HOME/rs/state.json" >/dev/null 2>&1; then
+  ok "bundle restore puts transcripts under their encoded project dirs"
+else
+  fail "bundle restore puts transcripts under their encoded project dirs (rc=$BR_RC, got: $BR_OUT, files: $(cd "$BR_HOME" && find . -type f | tr '\n' ' '))"
+fi
+if grep -qxF "artifact put /tmp/empty_session $TGZ_PATH" <<< "$BR_CALLS" && grep -qx 'SIZE:0' <<< "$BR_CALLS"; then
+  ok "bundle restore clears the parked object once"
+else
+  fail "bundle restore clears the parked object once (calls: $BR_CALLS)"
+fi
+[ -z "$(ls -A "$BR_HOME/tmp" 2>/dev/null)" ] \
+  && ok "bundle restore leaves no temp files behind" \
+  || fail "bundle restore leaves no temp files behind ($(ls -A "$BR_HOME/tmp"))"
+
+run_bundle_resume unknown_repo "$GOOD_BUNDLE" "$TGZ_PATH" '[{"name":"alpha","local_path":"/workspace/repo/alpha"}]'
+if [ "$BR_RC" -eq 0 ] && grep -qx 'RESUME_SESSION_ID_RESULT:sess-root' <<< "$BR_OUT" \
+    && [ -f "$BR_PROJ/-workspace-repo-alpha/sid-alpha.jsonl" ] \
+    && [ ! -e "$BR_PROJ/-workspace-repo-beta" ] \
+    && grep -q 'WARNING:.*beta' <<< "$BR_OUT"; then
+  ok "bundle restore skips a repo this run does not have"
+else
+  fail "bundle restore skips a repo this run does not have (rc=$BR_RC, got: $BR_OUT)"
+fi
+
+for BR_CASE in "bad_member:$BAD_BUNDLE" "no_root:$NOROOT_BUNDLE" "wrong_root:$WRONGROOT_BUNDLE" "corrupt:$CORRUPT_BUNDLE"; do
+  run_bundle_resume "${BR_CASE%%:*}" "${BR_CASE#*:}" "$TGZ_PATH" "$RS_REPOS_JSON"
+  if [ "$BR_RC" -eq 0 ] && grep -q 'RESUME_BLOCK_SENTINEL' <<< "$BR_OUT" \
+      && grep -qx 'RESUME_SESSION_ID_RESULT:' <<< "$BR_OUT" \
+      && grep -qF 'could not restore the parked session; starting fresh' <<< "$BR_OUT" \
+      && ! grep -q '^artifact put' <<< "$BR_CALLS" \
+      && [ ! -e "$BR_PROJ/-workspace-repo/sess-root.jsonl" ] \
+      && [ -z "$(ls -A "$BR_HOME/tmp" 2>/dev/null)" ]; then
+    ok "bundle restore falls back to a fresh run: ${BR_CASE%%:*}"
+  else
+    fail "bundle restore falls back to a fresh run: ${BR_CASE%%:*} (rc=$BR_RC, got: $BR_OUT, calls: $BR_CALLS)"
+  fi
+done
+
+# Names tar would refuse to create, so the member check is exercised directly.
+MEMBER_OK=yes
+for M in state.json root/ root/sess.jsonl repos/ repos/alpha/ repos/alpha/sid.jsonl; do
+  _repo_sessions_bundle_member_ok "$M" 2>/dev/null || { MEMBER_OK="no ($M refused)"; break; }
+done
+for M in /etc/passwd ../x root/../x root/.. root/sub/x repos/../x repos/alpha/../../x repos/alpha \
+    repos/a/b/c ./root/x other/x .. ''; do
+  if _repo_sessions_bundle_member_ok "$M" 2>/dev/null; then MEMBER_OK="no ($M accepted)"; break; fi
+done
+[ "$MEMBER_OK" = yes ] \
+  && ok "bundle member check admits only root/, repos/<name>/ and state.json" \
+  || fail "bundle member check admits only root/, repos/<name>/ and state.json: $MEMBER_OK"
+
+# --- Test 47: a legacy .jsonl park still restores in repo-sessions mode ---
+run_bundle_resume legacy "$LEGACY_JSONL" "acme/runs/r1/e1/session/sess-root.jsonl" "$RS_REPOS_JSON"
+if [ "$BR_RC" -eq 0 ] && grep -qx 'RESUME_SESSION_ID_RESULT:sess-root' <<< "$BR_OUT" \
+    && grep -qF '"legacy"' "$BR_PROJ/-workspace-repo/sess-root.jsonl" 2>/dev/null \
+    && [ ! -e "$BR_HOME/rs/state.json" ] \
+    && grep -qxF "artifact put /tmp/empty_session acme/runs/r1/e1/session/sess-root.jsonl" <<< "$BR_CALLS"; then
+  ok "legacy jsonl park restores in repo-sessions mode"
+else
+  fail "legacy jsonl park restores in repo-sessions mode (rc=$BR_RC, got: $BR_OUT, calls: $BR_CALLS)"
 fi
 
 echo
