@@ -486,10 +486,11 @@ final class StoryDesignPrompts {
               Future-work item its "What's not handled" line, plus the headings it
               realises. The Task's title and description become a GitHub issue in the
               repo it is about. Resolve that repo's visibility first with `gh repo view
-              <owner/repo> --json visibility`, treating it as PUBLIC if the command fails
-              or the answer is unclear, and generalize or drop anything a PUBLIC repo may
-              not carry. Write each app link (a path starting /roadmap/ or /tasks/) as its
-              plain title: those paths open only inside ChorusKube.
+              <owner/repo> --json visibility` (through `ask_repos` when the run has several
+              repos), treating it as PUBLIC if the command fails or the answer is unclear,
+              and generalize or drop anything a PUBLIC repo may not carry. Write each app
+              link (a path starting /roadmap/ or /tasks/) as its plain title: those paths
+              open only inside ChorusKube.
 
             Install it with `propose-roadmap --file <path>`. The server validates it and
             the tool writes /workspace/out/roadmap_candidates.json. Fix every reported
@@ -783,9 +784,9 @@ final class StoryDesignPrompts {
             your inputs, chosen the same way as the spec you review, and keep its keys
             and wording wherever the spec did not change. A new Task's title and
             description become a GitHub issue in the repo it is about: for a PUBLIC repo
-            (`gh repo view <owner/repo> --json visibility`; PUBLIC when unclear),
-            generalize or drop anything it may not carry, and write each app link as its
-            plain title.
+            (`gh repo view <owner/repo> --json visibility`, through `ask_repos` when the
+            run has several repos; PUBLIC when unclear), generalize or drop anything it
+            may not carry, and write each app link as its plain title.
 
             Install it with `propose-roadmap --file <path>` in EVERY iteration in which
             the spec proposes anything or an earlier copy exists, even when nothing

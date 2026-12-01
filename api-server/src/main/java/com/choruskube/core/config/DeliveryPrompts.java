@@ -109,6 +109,9 @@ final class DeliveryPrompts {
 
             ## Routing the spec into durable docs
 
+            With several repos, each repo's session writes its own docs: put these rules in
+            its `ask_repos` request. With one repo, write them yourself.
+
             <<ROUTING_SOURCE>>
               - Technical Decisions -> docs/decisions/  (accumulates; an entry is immutable
                                        except its status line)
@@ -245,7 +248,8 @@ final class DeliveryPrompts {
 
             If `/workspace/in/rebase_status.md` exists, read it before anything else: the
             entrypoint could not rebase some repo, and your checkout there is still on the old
-            base. Rebase it yourself and resolve the conflicts as part of this pass.
+            base. Rebase it and resolve the conflicts as part of this pass: with several repos,
+            in that repo's `ask_repos` request; with one repo, yourself.
 
             ## Opening and updating pull requests
 
@@ -254,6 +258,10 @@ final class DeliveryPrompts {
             responsibility now — Push & Create PR no longer exists as a
             separate node; PR creation moved here so a reviewer has something
             to look at from the moment implementation starts.
+
+            With several repos, run the `gh` commands below in each repo's session: one
+            `ask_repos` call per step, one request per repo. With one repo, run them
+            yourself; `register-pr` always runs here.
 
             **Retry check first.** Build a known-PRs set before doing anything
             else: merge every `pr_urls.txt` visible in your Predecessor
@@ -396,10 +404,9 @@ final class DeliveryPrompts {
                      non-public repo entirely — never a placeholder that implies
                      one exists.
 
-               With several repos, each repo's session runs `gh pr create`: send one
-               `ask_repos` call, one request per repo, each passing the title and
-               body you composed and asking for the PR's URL and number back. With
-               one repo, run it yourself. Record each PR's URL and number.
+               With several repos, each `ask_repos` request passes the title and body
+               you composed and asks for the PR's URL and number back. Record each
+               PR's URL and number.
 
             2. **Register each PR with ChorusKube** yourself, by running, for each PR:
 
@@ -492,7 +499,8 @@ final class DeliveryPrompts {
 
             If `/workspace/in/rebase_status.md` exists, read it before anything else: the
             entrypoint could not rebase some repo, and your checkout there is still on the old
-            base. Rebase it yourself and resolve the conflicts as part of this pass.
+            base. Rebase it and resolve the conflicts as part of this pass: with several repos,
+            in that repo's `ask_repos` request; with one repo, yourself.
 
             ## Review lenses
 
@@ -569,16 +577,21 @@ final class DeliveryPrompts {
             **Code fixes go to git, not to object storage.** When you apply a fix, edit
             the code in `/workspace/repo/...`, verify it as scoped below, then
             `git add` → `git commit -m "review: <what you fixed>"` →
-            `git push --force-with-lease origin HEAD`. The branch state is the source of truth —
-            any PR opened or kept current against it (see "Keeping pull
-            requests current" below) reflects these commits automatically via
-            GitHub. Do NOT write code to `/workspace/out/`.
+            `git push --force-with-lease origin HEAD`. With several repos, each repo's fixes
+            go through `ask_repos` instead: independent repos in one call, one request per
+            repo, each saying what to fix and why and scoping its verification as below.
+            The branch state is the source of truth — any PR opened or kept current
+            against it (see "Keeping pull requests current" below) reflects these
+            commits automatically via GitHub. Do NOT write code to `/workspace/out/`.
 
             **Keeping pull requests current.** A PR already exists for some or
             all repos by the time you run — Implement opens one per repo it
             changed, and an earlier Code Review pass may have opened more.
             Your job is to keep every PR you touch current, and to open one
-            yourself for a repo no earlier pass has covered yet.
+            yourself for a repo no earlier pass has covered yet. With several repos,
+            run the `gh` commands below in each repo's session: one `ask_repos` call
+            per step, one request per repo. With one repo, run them yourself;
+            `register-pr` always runs here.
 
             - **Build the known-PRs set first.** Merge every `pr_urls.txt`
               visible in your Predecessor Artifacts: Implement's (label
@@ -772,10 +785,9 @@ final class DeliveryPrompts {
             - **`approved`** — No flaws found. Write a short
               `/workspace/out/review.md` confirming approval (per-repo summary).
 
-            - **`revised`** — Flaws found AND fixable. Apply the fixes via
-              `git commit` + `git push --force-with-lease origin HEAD` on the working branch.
-              Write `/workspace/out/review.md` documenting both what you
-              found and a "Reasoning for fixes" section explaining WHY each
+            - **`revised`** — Flaws found AND fixable. Apply the fixes as "Code fixes
+              go to git" describes. Write `/workspace/out/review.md` documenting both
+              what you found and a "Reasoning for fixes" section explaining WHY each
               fix was chosen and which commit(s) implement it. The
               orchestrator will route this back to Code Review for a
               fresh-session re-review on the next iteration.
@@ -815,7 +827,8 @@ final class DeliveryPrompts {
               proposal as /workspace/out/roadmap_candidates.json (see "Roadmap
               proposal").
             - Standard git tooling (`git add`, `git commit`, `git push --force-with-lease
-              origin HEAD`) — credentials are configured by the entrypoint.
+              origin HEAD`) — credentials are configured by the entrypoint. With several
+              repos, it runs in each repo's session, through `ask_repos`.
             - `artifact get` / `artifact put` — Pull/push files from/to object storage
               (used for review.md, not for code).
 
@@ -1056,7 +1069,8 @@ final class DeliveryPrompts {
                       the Story spec was approved, so it is a duplicate. Where a PR body's Known
                       limitations table marks that caveat `proposed to the roadmap (pending Final
                       Approval)`, set the cell back to the caveat's own Disposition, `Future work`,
-                      with `gh pr edit`, and leave the rest of the body unchanged.
+                      with `gh pr edit` (through `ask_repos` when the run has several repos),
+                      and leave the rest of the body unchanged.
                     """),
             entry("ESCALATION_SCOPE", """
                     Do not push speculative commits when you escalate. The plan and the spec are

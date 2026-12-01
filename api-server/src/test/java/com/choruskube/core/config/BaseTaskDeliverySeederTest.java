@@ -76,7 +76,7 @@ class BaseTaskDeliverySeederTest extends SharedContextTest {
     // input specs and graph. A stored version is never re-seeded, so a change here without a bump
     // leaves existing databases on the old template: bump VERSION and update both pins together.
     private static final int PINNED_VERSION = 6;
-    private static final String PINNED_SHA256 = "b3a7a6c9c9ecb0f3da95e97684c08f7c6d4f8c6225baebec0e9e870f1e7275a6";
+    private static final String PINNED_SHA256 = "a4277438515f798e17a1481b3c46cda49a782a76f4693f2e891f2f191a4ae9e6";
 
     @Test
     void versionTripwire() throws Exception {

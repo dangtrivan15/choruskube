@@ -17,8 +17,8 @@ class DeliveryPromptsTest {
     // Feature Development's rendered text at its CURRENT_VERSION. Shared text bumps every template
     // that uses it: CURRENT_VERSION with these hashes, and Task Delivery's VERSION with the tripwire
     // in BaseTaskDeliverySeederTest.
-    static final String IMPLEMENT_SHA256 = "d5e76883307e829fb390443da5d6e4d35cf4c48757ed978607f91579922167d7";
-    static final String CODE_REVIEW_SHA256 = "d3703e276ae2dd37bd193ff441fbace4b0e1a1f6df314639550f6a46b0a94f6c";
+    static final String IMPLEMENT_SHA256 = "580e6e710adaa1695cb3d0825839cfe306aa6b124911635e8c6461f978f794df";
+    static final String CODE_REVIEW_SHA256 = "e74d06eb37a4abf30e1e33cc11c8846c1bbe2177a119f98bc4c6381cfc503233";
 
     /** A slot marker anywhere in the text, including an inline or indented one the slot filler never replaces. */
     static final Pattern SLOT_MARKER = Pattern.compile("<<[A-Z0-9_]+>>");

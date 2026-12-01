@@ -13,6 +13,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
+import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -30,6 +32,12 @@ class RepoSessionsTemplatesTest extends SharedContextTest {
             entry(GraphIds.TASK_DELIVERY, TaskDeliveryGraph.ANALYZE),
             entry(GraphIds.FEATURE_DEVELOPMENT, "draft_spec_and_plan"),
             entry(GraphIds.ROADMAP_PROVISIONER, "roadmap_analyzer"));
+
+    /** A command that changes a repo or runs `gh`: with several repos, only that repo's session may run it. */
+    private static final Pattern REPO_ACTION = Pattern.compile("`(git (add|commit|push|rebase|mv)|gh (pr|repo))\\b");
+
+    /** Where a prompt passage starts: a heading, a banner, or a bold lead-in at the start of a line. */
+    private static final Pattern PASSAGE_START = Pattern.compile("(?m)^(?=## |═|\\*\\*)");
 
     @Autowired
     private GraphTemplateRepository templateRepo;
@@ -142,6 +150,31 @@ class RepoSessionsTemplatesTest extends SharedContextTest {
         assertThat(nodes).allSatisfy(n -> assertThat(n.collapsedPrompt())
                 .as("%s: the root loads a deferred tool only by searching for its name", n.name())
                 .contains("`ask_repos`"));
+    }
+
+    @Test
+    void everyPassageThatChangesARepoOrRunsGhGoesThroughAskRepos() {
+        SoftAssertions softly = new SoftAssertions();
+        List<String> governed = new ArrayList<>();
+        for (SeededNode n : latestNodes()) {
+            if (n.executor() != ExecutorType.ai) {
+                continue;
+            }
+            for (String passage : PASSAGE_START.split(n.prompt())) {
+                if (REPO_ACTION.matcher(passage).find()) {
+                    String where = n.name() + ": " + passage.lines().findFirst().orElse("");
+                    governed.add(where);
+                    softly.assertThat(passage)
+                            .as("%s — with several repos, only the repo's own session may run this", where)
+                            .contains("`ask_repos`");
+                }
+            }
+        }
+        softly.assertThat(governed)
+                .as("Code Review's fix-up is among the passages checked")
+                .filteredOn(w -> w.contains("/code_review: **Code fixes go to git"))
+                .hasSize(2);
+        softly.assertAll();
     }
 
     private List<SeededNode> exploringNodes() {
