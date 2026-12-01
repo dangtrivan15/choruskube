@@ -35,9 +35,11 @@ const DIFF_TOKEN: Record<DiffClass, keyof MermaidThemeTokens> = {
   changed: "warning",
 };
 
-// Mermaid's color library throws on any other format (oklch, color(), lab).
-const MERMAID_COLOR = /^(#[0-9a-f]{3,8}|rgba?\([^()]*\))$/i;
-const HEX_COLOR = /^#[0-9a-f]{3,8}$/i;
+// Mermaid's color library throws on any other format (oklch, color(), lab), and on a 5- or
+// 7-digit hex.
+const HEX = "#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})";
+const MERMAID_COLOR = new RegExp(`^(?:${HEX}|rgba?\\([^()]*\\))$`, "i");
+const HEX_COLOR = new RegExp(`^${HEX}$`, "i");
 
 function colorProbe(): CanvasRenderingContext2D | null {
   try {
@@ -121,9 +123,10 @@ export function mermaidThemeConfig(
  *  color has to ride in as a later classDef line (the last `stroke` wins). */
 export function withDiffStrokes(source: string, tokens: MermaidThemeTokens): string {
   // A classDef line splits its styles on commas and rejects parentheses: only hex survives it.
+  // Its class list is comma-separated too (`classDef base,added ...`).
   const extra = DIFF_CLASSES.filter((c) => {
     const stroke = tokens[DIFF_TOKEN[c]];
-    return HEX_COLOR.test(stroke) && new RegExp(`^\\s*classDef\\s+${c}\\b`, "m").test(source);
+    return HEX_COLOR.test(stroke) && new RegExp(`^\\s*classDef\\s+(?:[^\\s,]+,)*${c}\\b`, "m").test(source);
   }).map((c) => `classDef ${c} stroke:${tokens[DIFF_TOKEN[c]]}`);
   return extra.length ? `${source}\n${extra.join("\n")}` : source;
 }

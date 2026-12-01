@@ -25,6 +25,7 @@ vi.mock("mermaid", () => ({
 const moduleLoadInitializeCalls = [...mermaidInitializeMock.mock.calls];
 
 const FLOWCHART = "```mermaid\nflowchart LR\n  a --> b\n```";
+const DIFF_FLOWCHART = "```mermaid\nflowchart LR\n  a e1@==> b\n  class e1 added\n  classDef added stroke-width:3px\n```";
 
 function lastInitializeConfig(): Record<string, unknown> {
   const calls = mermaidInitializeMock.mock.calls;
@@ -317,6 +318,34 @@ describe("MarkdownViewer", () => {
       });
       expect(diagram.innerHTML).toContain("second");
     });
+
+    it("reads the new theme's tokens for the re-render", async () => {
+      // The app's tokens switch with the .dark class the store toggles before it notifies.
+      const style = document.createElement("style");
+      style.textContent =
+        ":root { --status-success: #111111; --card: #aaaaaa; } " +
+        ".dark { --status-success: #222222; --card: #bbbbbb; }";
+      document.head.appendChild(style);
+      try {
+        const startsDark = themeStore.getSnapshot() === "dark";
+        const [successBefore, successAfter] = startsDark ? ["#222222", "#111111"] : ["#111111", "#222222"];
+        const cardAfter = startsDark ? "#aaaaaa" : "#bbbbbb";
+        mermaidRenderMock.mockClear();
+        renderWithProviders(<MarkdownViewer content={DIFF_FLOWCHART} />);
+        await waitFor(() => expect(mermaidRenderMock).toHaveBeenCalledTimes(1));
+        expect(mermaidRenderMock.mock.calls[0][1]).toContain(`classDef added stroke:${successBefore}`);
+
+        act(() => themeStore.toggle());
+
+        await waitFor(() => expect(mermaidRenderMock).toHaveBeenCalledTimes(2));
+        const rerendered = mermaidRenderMock.mock.calls[1][1] as string;
+        expect(rerendered).toContain(`classDef added stroke:${successAfter}`);
+        expect(rerendered).not.toContain(successBefore);
+        expect(lastInitializeConfig().themeVariables).toMatchObject({ primaryColor: cardAfter });
+      } finally {
+        style.remove();
+      }
+    });
   });
 
   describe("when the themed render fails", () => {
@@ -351,6 +380,56 @@ describe("MarkdownViewer", () => {
       const diagram = await screen.findByTestId("mermaid-diagram");
       await waitFor(() => expect(diagram.innerHTML).toContain("untinted"));
       expect(mermaidRenderMock).toHaveBeenCalledTimes(1);
+    });
+
+    // Like mermaid, the fakes below run each render and parse in turn and read the config when
+    // their turn comes, not when they are called.
+    it("keeps a diagram tinted that queues while another retries untinted", async () => {
+      let live: Record<string, unknown> = {};
+      let queue: Promise<unknown> = Promise.resolve();
+      const enqueue = <T,>(job: () => T | Promise<T>): Promise<T> => {
+        const run = queue.then(job);
+        queue = run.catch(() => undefined);
+        return run;
+      };
+      let releaseParse!: () => void;
+      const parseHeld = new Promise<void>((resolve) => {
+        releaseParse = resolve;
+      });
+      mermaidInitializeMock.mockImplementation((config: Record<string, unknown>) => {
+        live = config;
+      });
+      mermaidParseMock.mockImplementationOnce(() =>
+        enqueue(async () => {
+          await parseHeld;
+          return { diagramType: "flowchart" };
+        }),
+      );
+      mermaidRenderMock.mockImplementation((_id: string, text: string) =>
+        enqueue(() => {
+          const themed = "theme" in live;
+          if (themed && text.includes("Broken")) throw new Error("Unsupported color format");
+          return { svg: `<svg>${themed ? "themed" : "plain"} ${text.split("\n")[1]}</svg>` };
+        }),
+      );
+      try {
+        renderWithProviders(<MarkdownViewer content={"```mermaid\nflowchart LR\n  Broken --> b\n```"} />);
+        await waitFor(() => expect(mermaidParseMock).toHaveBeenCalled());
+        renderWithProviders(<MarkdownViewer content={"```mermaid\nflowchart LR\n  Fine --> b\n```"} />);
+
+        await act(async () => releaseParse());
+
+        await waitFor(() => {
+          const [broken, fine] = screen.getAllByTestId("mermaid-diagram");
+          expect(broken.innerHTML).toContain("plain");
+          expect(fine.innerHTML).toContain("Fine");
+        });
+        const [, fine] = screen.getAllByTestId("mermaid-diagram");
+        expect(fine.innerHTML).toContain("themed");
+      } finally {
+        mermaidInitializeMock.mockImplementation(() => undefined);
+        mermaidRenderMock.mockResolvedValue({ svg: "<svg>mock</svg>" });
+      }
     });
 
     it("does not retry a source mermaid cannot parse", async () => {
@@ -473,30 +552,59 @@ describe("MarkdownViewer", () => {
     const firstPromise = new Promise<{ svg: string }>((resolve) => {
       resolveFirst = resolve;
     });
+    let resolveSecond!: (result: { svg: string }) => void;
+    const secondPromise = new Promise<{ svg: string }>((resolve) => {
+      resolveSecond = resolve;
+    });
 
-    // First call returns a pending promise; second call resolves immediately.
+    // Renders run one at a time, as in mermaid: the second starts once the first settles.
     mermaidRenderMock.mockReturnValueOnce(firstPromise);
-    mermaidRenderMock.mockResolvedValueOnce({ svg: "<svg>second</svg>" });
+    mermaidRenderMock.mockReturnValueOnce(secondPromise);
 
     const { rerender } = renderWithProviders(
       <MarkdownViewer content={"```mermaid\nsource1\n```"} />
     );
+    await waitFor(() => expect(mermaidRenderMock).toHaveBeenCalledTimes(1));
 
     // Change source before the first render promise resolves.
     rerender(<MarkdownViewer content={"```mermaid\nsource2\n```"} />);
 
-    // Wait for the second render to complete (second mock resolves immediately).
+    // The stale first render settles while the second waits its turn — it must be discarded.
     const diagram = screen.getByTestId("mermaid-diagram");
-    await waitFor(() => expect(diagram).toHaveAttribute("data-rendered", "true"));
-
-    // Now resolve the stale first promise — it should be discarded.
     await act(async () => {
       resolveFirst({ svg: "<svg>stale</svg>" });
-      await Promise.resolve(); // flush microtasks
+    });
+    await waitFor(() => expect(mermaidRenderMock).toHaveBeenCalledTimes(2));
+    expect(diagram.innerHTML).not.toContain("stale");
+    expect(diagram).toHaveAttribute("data-rendered", "false");
+
+    await act(async () => {
+      resolveSecond({ svg: "<svg>second</svg>" });
+    });
+    expect(diagram.innerHTML).toContain("second");
+  });
+
+  it("skips a render that went stale while it waited its turn", async () => {
+    mermaidRenderMock.mockClear();
+    let resolveFirst!: (result: { svg: string }) => void;
+    mermaidRenderMock.mockReturnValueOnce(
+      new Promise<{ svg: string }>((resolve) => {
+        resolveFirst = resolve;
+      }),
+    );
+    const { rerender } = renderWithProviders(<MarkdownViewer content={"```mermaid\nsource1\n```"} />);
+    await waitFor(() => expect(mermaidRenderMock).toHaveBeenCalledTimes(1));
+
+    rerender(<MarkdownViewer content={"```mermaid\nsource2\n```"} />);
+    rerender(<MarkdownViewer content={"```mermaid\nsource3\n```"} />);
+    await act(async () => {
+      resolveFirst({ svg: "<svg>stale</svg>" });
     });
 
-    // The diagram should not contain the stale SVG.
-    expect(diagram.innerHTML).not.toContain("stale");
+    const diagram = screen.getByTestId("mermaid-diagram");
+    await waitFor(() => expect(diagram).toHaveAttribute("data-rendered", "true"));
+    expect(mermaidRenderMock).toHaveBeenCalledTimes(2);
+    expect(mermaidRenderMock.mock.calls[1][1]).toContain("source3");
   });
 
   // End-to-end: a `;` mid-message-label is escaped to `#59;` before mermaid.render
