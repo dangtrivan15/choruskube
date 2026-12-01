@@ -15,6 +15,8 @@ export function settingsFor(repo, repos) {
     const rule = `//${other.local_path.replace(/^\/+/, '')}/**`;
     for (const tool of ['Edit', 'Write', 'NotebookEdit']) deny.push(`${tool}(${rule})`);
   }
+  // A nested claude escapes the heartbeat, stop and cost tracking this server gives each session.
+  deny.push('Bash(claude:*)');
   return { permissions: { deny } };
 }
 

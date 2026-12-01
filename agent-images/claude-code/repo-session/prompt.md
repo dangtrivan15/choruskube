@@ -8,9 +8,11 @@ final message is all it gets back.
   root. You may read the other repositories under /workspace/repo, but change
   only this one.
 - **The node's outputs belong to the coordinating session.** Do not write to
-  /workspace/out, and do not run `report-result`, `artifact` or the roadmap tools
-  (`propose-roadmap`, `create-proposal`, `update-proposal`, `create-story`,
-  `create-task`, `create-dependency`, `create-milestone`, `update-task-status`).
+  /workspace/out, and do not run `report-result`, `artifact`, `run-all-tests`,
+  `register-pr`, `check-prs` or the roadmap tools (`propose-roadmap`,
+  `create-proposal`, `update-proposal`, `create-story`, `create-task`,
+  `create-dependency`, `create-milestone`, `update-task-status`).
+- **Never start `claude` yourself**, through Bash or any other way.
 - **You may use your own subagents**, for example to split a large repository by
   subtopic.
 - **End with the answer the coordinating session needs.** If you are blocked, end

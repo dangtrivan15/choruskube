@@ -43,7 +43,7 @@ export PATH="$SHIMS:$REAL:$PATH"
 export CHORUSKUBE_HEAVY_JOB_LOCK="$TESTDIR/heavy.lock"
 export HEAVY_SHIM_TEST_ALWAYS="fake-tool"
 unset CHORUSKUBE_HEAVY_JOB_HELD || true
-WAIT_MSG='Waiting for another memory-heavy job in this container to finish (one at a time)...'
+WAIT_MSG='Waiting for another memory-heavy job in this container to finish (one at a time); this command runs as soon as it does...'
 
 # Guard against a deadlocked shim hanging the suite.
 guard() { perl -e 'alarm 15; exec @ARGV' "$@"; }
@@ -129,13 +129,31 @@ for c in "go build" "go test" "go vet" "go run" "go install" \
          "npm test" "npm t" "npm run build" "npm run-script x" "npm exec x" "npm install" "npm i" "npm ci" "npm --prefix x test" \
          "yarn test" "yarn run b" "yarn install" "pnpm test" "pnpm i" "pnpm exec x" \
          "cargo build" "cargo test" "cargo check" "cargo run" "cargo clippy" \
-         "npx" "npx foo bar" "pytest" "pytest -k x" "mvn" "mvn verify" "tsc" "tsc --noEmit" "vitest" "vitest run" "jest" "jest --ci"; do
+         "pytest" "pytest -k x" "mvn" "mvn verify" "tsc" "tsc --noEmit" "vitest" "vitest run" "jest" "jest --ci"; do
   # shellcheck disable=SC2086
   check_lock locked $c
 done
 for c in "go version" "go env" "go fmt" "go mod tidy" "go" \
          "npm view x" "npm --version" "npm config get x" "npm" "yarn --version" "yarn add x" "pnpm --version" "pnpm add x" \
          "cargo fmt" "cargo --version" "cargo fetch" "cargo"; do
+  # shellcheck disable=SC2086
+  check_lock free $c
+done
+
+# npx locks only for a known heavy package: a long-lived npx process (an MCP server, a
+# formatter) holding the lock would stall every heavy job behind it.
+for c in "npx playwright test" "npx @playwright/test test" "npx @playwright/test@1.40.0 test" \
+         "npx vitest" "npx vitest@1.2.3 run" "npx jest --ci" "npx tsc --noEmit" "npx vite build" \
+         "npx next build" "npx webpack" "npx eslint ." "npx ts-node x.ts" "npx tsx x.ts" \
+         "npx -y vitest run" "npx --yes jest" "npx -p vitest vitest run" "npx --package vitest vitest" \
+         "npx --package=@playwright/test playwright test" "npx -p typescript tsc" "npx -- vitest run"; do
+  # shellcheck disable=SC2086
+  check_lock locked $c
+done
+check_lock locked npx -c "vitest run"
+for c in "npx" "npx @playwright/mcp" "npx @playwright/mcp@latest --headless" "npx -y @playwright/mcp@latest" \
+         "npx prettier --write ." "npx -y prettier" "npx foo bar" "npx foo vitest" "npx @scope/vitest" "npx vitest-mcp" \
+         "npx --package @playwright/mcp mcp-server-playwright" "npx -p prettier prettier" "npx --package=prettier prettier"; do
   # shellcheck disable=SC2086
   check_lock free $c
 done

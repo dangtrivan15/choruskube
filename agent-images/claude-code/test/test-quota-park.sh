@@ -421,6 +421,8 @@ build_park_harness() {
   local scenario="$1"
   local home_dir="$TESTDIR/park_home_$scenario"
   local proj_dir="$home_dir/.claude/projects/proj1"
+  # The flag on with no repo: claude ran in /workspace, not in CLAUDE_CWD (/workspace/repo).
+  [ "$scenario" = "flag_on_no_repos" ] && proj_dir="$home_dir/.claude/projects/-workspace"
   mkdir -p "$proj_dir"
   local sess="sess-$scenario"
   # A quota hit that lands before the stream's `init` event carries no session
@@ -442,7 +444,10 @@ build_park_harness() {
     printf 'CLAUDE_SESSION_ID=%q\n' "$sess"
     printf 'OUTPUT_PATH=%q\n' "acme/runs/run-1/exec-1/out/"
     echo 'RESULT_STATUS=failed'
-    echo 'REPO_SESSIONS=false'
+    printf 'source %q\n' "$RS_LIB"
+    if [ "$scenario" = "flag_on_no_repos" ]; then echo 'REPO_SESSIONS=true'; else echo 'REPO_SESSIONS=false'; fi
+    echo 'RS_MODE=off'
+    echo 'CLAUDE_CWD=/workspace/repo'
 
     if [ "$scenario" = "token_fetch_fail" ]; then
       echo 'fetch-github-token() { echo "token endpoint unreachable" >&2; return 1; }'
@@ -577,6 +582,14 @@ if grep -qx 'SESSION_ARTIFACT_PATH_RESULT:acme/runs/run-1/exec-1/session/sess-to
   ok "flag off parks a single jsonl exactly as before"
 else
   fail "flag off parks a single jsonl exactly as before (got: $PARK_SCENARIO_OUT)"
+fi
+
+# The flag on but no repo to give a session: the mode is off, so the park is the plain one.
+run_park_scenario flag_on_no_repos nonempty
+if grep -qx 'SESSION_ARTIFACT_PATH_RESULT:acme/runs/run-1/exec-1/session/sess-flag_on_no_repos.jsonl' <<< "$PARK_SCENARIO_OUT"; then
+  ok "flag on without repos parks the root's transcript as a plain jsonl"
+else
+  fail "flag on without repos parks the root's transcript as a plain jsonl (got: $PARK_SCENARIO_OUT)"
 fi
 
 # --- Test 32: the session reference is read from config.json ---

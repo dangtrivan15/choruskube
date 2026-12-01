@@ -194,7 +194,7 @@ test('SIGTERM kills running children and exits 0', async () => {
   assert.equal(await c.exited, 0);
 });
 
-test('settings deny edits to the other repos only', async () => {
+test('settings deny edits to the other repos and running claude', async () => {
   const c = start();
   await init(c);
   await c.ask([{ repo: 'alpha', instruction: 'x' }]).reply;
@@ -203,7 +203,7 @@ test('settings deny edits to the other repos only', async () => {
   const deny = s.permissions.deny;
   const betaPath = join(root, 'beta').slice(1);
   const alphaPath = join(root, 'alpha').slice(1);
-  assert.deepEqual(deny, ['Edit', 'Write', 'NotebookEdit'].map((t) => `${t}(//${betaPath}/**)`));
+  assert.deepEqual(deny, [...['Edit', 'Write', 'NotebookEdit'].map((t) => `${t}(//${betaPath}/**)`), 'Bash(claude:*)']);
   assert.equal(JSON.stringify(deny).includes(alphaPath), false);
   c.child.stdin.end();
   await c.exited;

@@ -796,6 +796,9 @@ else
     repo_sessions_write_mcp_config "$REPO_SESSIONS_DIR" "$MAX_TURNS" "$MODEL" "$EFFORT" \
       || fail_node_before_run "could not write the repo-session MCP config in $REPO_SESSIONS_DIR"
     RS_ROOT_ARGS=(--mcp-config "$REPO_SESSIONS_DIR/mcp.json" --settings "$(repo_sessions_root_settings multi)")
+    # One ask_repos result carries every repo's answer; above Claude Code's default of
+    # 25,000 tokens it is cut off, and the root never sees the rest.
+    export MAX_MCP_OUTPUT_TOKENS=100000
   fi
 
   # Pre-invocation diagnostic to distinguish auth failures from prompt/model issues.
@@ -1097,7 +1100,7 @@ fi
 
 # --- Repo sessions: stop stragglers and report cost ---
 # Runs on success and failure alike; must not touch RESULT_STATUS or ERROR_MESSAGE.
-if [ "$RS_MODE" = "multi" ]; then
+if [ "$RS_MODE" = "multi" ] && [ "$EXECUTOR_TYPE" != "script" ] && [ "$SKIP_AGENT_INVOCATION" != "true" ]; then
   repo_sessions_stop_all "$REPO_SESSIONS_DIR" || true
   repo_sessions_cost_summary "$REPO_SESSIONS_DIR" "$ROOT_COST_USD" || true
 fi
@@ -1194,7 +1197,7 @@ SESSION_ARTIFACT_PATH=""
 if [ -n "$QUOTA_RESET_AT" ]; then
   RESULT_STATUS="rate_limited"
 
-  if [ "$REPO_SESSIONS" = "true" ]; then
+  if [ "$RS_MODE" != "off" ]; then
     # Each repo session keeps its transcript under its own repo's project directory,
     # so every path is built from a cwd; discovering one directory would park one session.
     TRANSCRIPT_SRC="$(repo_sessions_project_dir "$CLAUDE_CWD")/${CLAUDE_SESSION_ID}.jsonl"
@@ -1222,7 +1225,7 @@ if [ -n "$QUOTA_RESET_AT" ]; then
   # Writes TRANSCRIPT_REDACTED: the root's redacted transcript, or a bundle of every
   # session. A shell function, never a script: the redaction token is not exported.
   pack_parked_session() {
-    if [ "$REPO_SESSIONS" = "true" ]; then
+    if [ "$RS_MODE" != "off" ]; then
       repo_sessions_park_bundle "$CLAUDE_CWD" "$CLAUDE_SESSION_ID" "${REPO_SESSIONS_DIR:-/tmp/repo-sessions}" "$TRANSCRIPT_REDACTED"
     else
       redact_transcript "$TRANSCRIPT_SRC" "$TRANSCRIPT_REDACTED"

@@ -102,6 +102,15 @@ console.log(settingsFor(repos[0], repos).permissions.deny[0]);
 [ "$REPO_RULE" = "Edit(//workspace/repo/beta/**)" ] && grep -qF 'Edit(//workspace/repo/**)' <<< "$(repo_sessions_root_settings multi)" \
   && ok "root and repo-session deny rules share the absolute-path form" \
   || fail "root and repo-session deny rules share the absolute-path form (repo rule '$REPO_RULE')"
+# A nested claude escapes the heartbeat, stop and cost tracking of the session that started it.
+REPO_BASH_RULES=$(node --input-type=module -e "
+import { settingsFor } from '$SERVER';
+const repos = JSON.parse(process.argv[1]);
+console.log(settingsFor(repos[0], repos).permissions.deny.filter((r) => r.startsWith('Bash(')).join(' '));
+" "$TWO")
+[ "$REPO_BASH_RULES" = 'Bash(claude:*)' ] && grep -qF '"Bash(claude:*)"' <<< "$(repo_sessions_root_settings multi)" \
+  && ok "a repo session denies running claude, in the root's form" \
+  || fail "a repo session denies running claude, in the root's form (got '$REPO_BASH_RULES')"
 
 # --- Test 4: the system-prompt section ---
 SECTION_OFF=$(repo_sessions_system_prompt_section off "$TWO")
@@ -127,8 +136,16 @@ for needle in 'ask_repos' 'Read, Grep and Glob' 'git log' 'git status' '`gh`' 'i
 done
 
 # --- Test 5: the repo-session system prompt ---
-for needle in '{{REPO}}' '/workspace/out' 'report-result' '`artifact`' 'roadmap' 'subagents' 'question'; do
+for needle in '{{REPO}}' '/workspace/out' 'report-result' '`artifact`' 'roadmap' 'subagents' 'question' \
+    'Never start `claude`'; do
   grep -qF -- "$needle" "$PROMPT_MD" && ok "prompt.md mentions $needle" || fail "prompt.md mentions $needle"
+done
+# A node-level tool run from one repo's session acts for the whole node: run-all-tests runs
+# every repo's tests while their sessions edit, and writes the node's outputs.
+OUTPUTS_RULE=$(awk '/^- \*\*The node.s outputs/{f=1; print; next} f && /^- \*\*/{exit} f' "$PROMPT_MD")
+for tool in report-result artifact run-all-tests register-pr check-prs propose-roadmap update-task-status; do
+  grep -qF "\`$tool\`" <<< "$OUTPUTS_RULE" \
+    && ok "prompt.md keeps $tool out of a repo session" || fail "prompt.md keeps $tool out of a repo session ($OUTPUTS_RULE)"
 done
 
 SD="$TESTDIR/state"
@@ -318,9 +335,11 @@ run_root_args() {
     printf 'REPO_SESSIONS_DIR=%q\n' "$2"
     printf 'MAX_TURNS=%q\n' "$3"
     echo 'MAX_RETRIES=""; MODEL=""; EFFORT=""'
+    echo 'unset MAX_MCP_OUTPUT_TOKENS'
     echo 'fail_node_before_run() { echo "FAIL_NODE:$1"; exit 1; }'
     awk '/^  # Defaults; config.json/{f=1} /^  # Pre-invocation diagnostic/{f=0} f' "$ENTRYPOINT"
     echo 'printf "ROOT_ARG:%s\n" ${RS_ROOT_ARGS[@]+"${RS_ROOT_ARGS[@]}"}'
+    echo "bash -c 'echo \"MCP_TOKENS:\${MAX_MCP_OUTPUT_TOKENS:-unset}\"'"
   } > "$harness"
   bash "$harness" 2>&1
 }
@@ -331,16 +350,21 @@ OUT=$(run_root_args multi "$TESTDIR/ai-multi" "" || true)
   && ok "AI path, multi: mcp.json carries the defaulted max turns" \
   || fail "AI path, multi: mcp.json carries the defaulted max turns ($OUT)"
 EXPECTED_ROOT_ARGS=$(printf 'ROOT_ARG:%s\n' --mcp-config "$TESTDIR/ai-multi/mcp.json" --settings "$EXPECTED_ROOT_SETTINGS")
-[ "$OUT" = "$EXPECTED_ROOT_ARGS" ] \
+[ "$(grep '^ROOT_ARG:' <<< "$OUT")" = "$EXPECTED_ROOT_ARGS" ] \
   && ok "AI path, multi: run_claude gets --mcp-config and the root's --settings" \
   || fail "AI path, multi: run_claude gets --mcp-config and the root's --settings ($OUT)"
+# ask_repos returns every repo's answer in one result, which Claude Code cuts at 25,000 tokens by default.
+grep -qx 'MCP_TOKENS:100000' <<< "$OUT" \
+  && ok "AI path, multi: the root claude gets MAX_MCP_OUTPUT_TOKENS=100000" \
+  || fail "AI path, multi: the root claude gets MAX_MCP_OUTPUT_TOKENS=100000 ($OUT)"
 
 for mode in off one; do
   mkdir -p "$TESTDIR/ai-$mode"
   OUT=$(run_root_args "$mode" "$TESTDIR/ai-$mode" "" || true)
-  [ "$OUT" = "ROOT_ARG:" ] && [ ! -e "$TESTDIR/ai-$mode/mcp.json" ] \
-    && ok "AI path, $mode: no MCP server and no extra settings" \
-    || fail "AI path, $mode: no MCP server and no extra settings ($OUT)"
+  [ "$(grep '^ROOT_ARG:' <<< "$OUT")" = "ROOT_ARG:" ] && [ ! -e "$TESTDIR/ai-$mode/mcp.json" ] \
+    && grep -qx 'MCP_TOKENS:unset' <<< "$OUT" \
+    && ok "AI path, $mode: no MCP server, no extra settings, no MCP output limit" \
+    || fail "AI path, $mode: no MCP server, no extra settings, no MCP output limit ($OUT)"
 done
 
 OUT=$(run_root_args multi "$TESTDIR/not-a-dir/rs" "" || true)
@@ -435,6 +459,32 @@ printf '%s\n' "$SUMMARY" | grep -qF 'Node cost (root + repo sessions): $2.15' \
 # Entrypoint wiring
 grep -q '^# --- Repo sessions: stop stragglers and report cost ---$' "$ENTRYPOINT" \
   && ok "entrypoint has the stop-and-report block" || fail "entrypoint has the stop-and-report block"
+
+run_stop_block() {
+  # $1 = RS_MODE, $2 = EXECUTOR_TYPE, $3 = SKIP_AGENT_INVOCATION
+  local harness="$TESTDIR/stop_block.sh"
+  {
+    echo 'set -euo pipefail'
+    printf 'RS_MODE=%q EXECUTOR_TYPE=%q SKIP_AGENT_INVOCATION=%q\n' "$1" "$2" "$3"
+    printf 'REPO_SESSIONS_DIR=%q ROOT_COST_USD=0\n' "$TESTDIR/nostate/none"
+    echo 'repo_sessions_stop_all() { echo STOP_ALL; }'
+    echo 'repo_sessions_cost_summary() { echo COST_SUMMARY; }'
+    awk '/^# --- Repo sessions: stop stragglers/{f=1} /^# --- Failure safety net/{f=0} f' "$ENTRYPOINT"
+    echo 'echo STOP_BLOCK_DONE'
+  } > "$harness"
+  bash "$harness" 2>&1 | tr '\n' ' '
+}
+OUT=$(run_stop_block multi ai false || true)
+[ "$OUT" = 'STOP_ALL COST_SUMMARY STOP_BLOCK_DONE ' ] \
+  && ok "stop-and-report runs after a multi-repo AI node" \
+  || fail "stop-and-report runs after a multi-repo AI node ($OUT)"
+for c in "multi script false" "multi ai true" "off ai false" "one ai false"; do
+  # shellcheck disable=SC2086
+  OUT=$(run_stop_block $c || true)
+  [ "$OUT" = 'STOP_BLOCK_DONE ' ] \
+    && ok "stop-and-report stays silent: RS_MODE/executor/skipped = $c" \
+    || fail "stop-and-report stays silent: RS_MODE/executor/skipped = $c ($OUT)"
+done
 grep -qF 'RS_TAIL_PID' "$ENTRYPOINT" \
   && ok "entrypoint tails the progress log" || fail "entrypoint tails the progress log"
 

@@ -1,12 +1,6 @@
 #!/bin/bash
-# repo-session-lib.sh — helpers for the entrypoint's repo_sessions mode, where each
-# repository gets its own Claude Code session started in that repository's root.
-#
-# Sourced by entrypoint.sh and by test/test-repo-session-lib.sh. Not executable on
-# its own; there is no main.
-#
-# No `set -euo pipefail` here: shell options set in a sourced file apply to the
-# caller's shell. Functions return non-zero on failure so callers can act on it.
+# repo-session-lib.sh — helpers for the entrypoint's repo_sessions mode; sourced, never run.
+# No `set -euo pipefail`: options set in a sourced file change the caller's shell.
 
 # Where the image puts these files; tests point them at the source tree after sourcing.
 REPO_SESSION_SERVER=/usr/local/lib/choruskube/repo-session/server.mjs
@@ -14,9 +8,6 @@ REPO_SESSION_PROMPT=/usr/local/lib/choruskube/repo-session/prompt.md
 REPO_SESSION_BASE_PROMPT=/usr/local/share/choruskube/system_prompt.md
 REPO_SESSION_CONFIG=/workspace/config.json
 
-# repo_sessions_mode <repo_sessions_flag> <repos_json>
-#
-# Echoes `off` (flag not "true", or no repos), `one` or `multi`.
 repo_sessions_mode() {
     local flag="$1" repos="$2" count
     if [ "$flag" != "true" ] || [ -z "$repos" ] || [ "$repos" = "null" ]; then
@@ -31,10 +22,6 @@ repo_sessions_mode() {
     esac
 }
 
-# repo_sessions_cwd <mode> <repos_json>
-#
-# Echoes the root session's working directory: the repo's own root for `one`,
-# /workspace/repo otherwise.
 repo_sessions_cwd() {
     if [ "$1" = "one" ]; then
         printf '%s' "$2" | jq -r '.[0].local_path'
@@ -43,18 +30,14 @@ repo_sessions_cwd() {
     fi
 }
 
-# repo_sessions_project_dir <cwd>
-#
-# Echoes the directory Claude Code keeps a cwd's session transcripts in. Claude maps
-# every character outside [A-Za-z0-9] to '-', and hashes encodings over 200 characters,
-# which /workspace/repo/<name> never reaches (GitHub names are at most 100).
+# Must match Claude Code's encoding of a cwd, or a restored transcript is never resumed.
+# Claude Code hashes encodings over 200 characters; /workspace/repo/<name> stays below that,
+# since GitHub caps a repo name at 100.
 repo_sessions_project_dir() {
     printf '%s/.claude/projects/%s\n' "$HOME" "$(printf '%s' "$1" | LC_ALL=C tr -c 'A-Za-z0-9' '-')"
 }
 
-# repo_sessions_system_prompt_section <mode> <repos_json>
-#
-# Echoes the root's "## Repository workspace" section; nothing for `off`.
+# The template prompts point at this section by its heading, "Repository workspace".
 repo_sessions_system_prompt_section() {
     local mode="$1" repos="$2" name local_path list
     case "$mode" in
@@ -102,10 +85,8 @@ EOF
     esac
 }
 
-# repo_sessions_root_settings <mode>
-#
-# Echoes the root's --settings JSON. Absolute paths in permission rules are written
-# `//abs/path`; server.mjs's settingsFor must use the same form for each repo session.
+# A permission rule's absolute path is written `//abs/path` (one `/` is relative to the
+# settings file); server.mjs's settingsFor must use the same form.
 repo_sessions_root_settings() {
     if [ "$1" = "multi" ]; then
         printf '%s\n' '{"permissions":{"deny":["Edit(//workspace/repo/**)","Write(//workspace/repo/**)","NotebookEdit(//workspace/repo/**)","Bash(claude:*)"]}}'
@@ -114,10 +95,7 @@ repo_sessions_root_settings() {
     fi
 }
 
-# repo_sessions_write_mcp_config <state_dir> <max_turns> <model> <effort>
-#
-# Writes <state_dir>/mcp.json registering the repo-session server. An empty model
-# or effort is left out, so the server uses claude's own default.
+# An empty model or effort is left out, so the server falls back to claude's own default.
 repo_sessions_write_mcp_config() {
     local dir="$1" turns="$2" model="$3" effort="$4"
     jq -n --arg server "$REPO_SESSION_SERVER" --arg config "$REPO_SESSION_CONFIG" --arg dir "$dir" \
@@ -132,10 +110,6 @@ repo_sessions_write_mcp_config() {
         }}}' > "$dir/mcp.json"
 }
 
-# repo_sessions_write_system_prompt <state_dir>
-#
-# Writes <state_dir>/repo-session-system-prompt.md: the image's base system prompt,
-# then the repo-session section. The server fills in {{REPO}} per repository.
 repo_sessions_write_system_prompt() {
     local out="$1/repo-session-system-prompt.md"
     cat "$REPO_SESSION_BASE_PROMPT" > "$out" \
@@ -143,10 +117,6 @@ repo_sessions_write_system_prompt() {
         && cat "$REPO_SESSION_PROMPT" >> "$out"
 }
 
-# repo_sessions_stop_all <state_dir>
-#
-# SIGTERMs every process group recorded in state.json's .active, then SIGKILLs any
-# survivor after 5 s. Never fails the caller: missing or malformed state is a no-op.
 repo_sessions_stop_all() {
     local state="$1/state.json" raw pids="" pid alive i own
     [ -f "$state" ] || return 0
@@ -176,9 +146,6 @@ repo_sessions_stop_all() {
     return 0
 }
 
-# repo_sessions_cost_summary <state_dir> <root_cost_usd>
-#
-# One line per repo session, then the node total (root + every repo session call).
 repo_sessions_cost_summary() {
     local state="$1/state.json" root="${2:-0}" repo_total=0
     if [ -f "$state" ]; then
@@ -194,11 +161,8 @@ repo_sessions_cost_summary() {
         'BEGIN { printf "Node cost (root + repo sessions): $%.2f\n", r + s }'
 }
 
-# repo_sessions_quota_reset_at <state_dir> [now]
-#
-# Echoes the latest quotaResetAt any repo-session call recorded that is later than
-# now (default: the clock); a state.json restored from an earlier park carries past
-# ones. Returns 1 when there is none, or the state is missing or malformed.
+# Only a reset later than now counts: a state.json restored from an earlier park still
+# carries past ones, which would park the node again at once.
 repo_sessions_quota_reset_at() {
     local state="$1/state.json" now="${2:-$(date +%s)}" at
     [ -f "$state" ] || return 1
@@ -209,16 +173,12 @@ repo_sessions_quota_reset_at() {
     printf '%s\n' "$at"
 }
 
-# _repo_sessions_component <name> — true for one safe path component.
 _repo_sessions_component() {
     case "$1" in ''|.|..|*/*) return 1 ;; esac
 }
 
-# _repo_sessions_bundle_member_ok <member>
-#
-# True only for the names repo_sessions_park_bundle writes: root/<file>,
-# repos/<name>/<file>, their directories, and state.json. Anything else, including
-# '..' and absolute paths, could land outside the restore's own directory.
+# Admits only the names repo_sessions_park_bundle writes; any other member, '..' and
+# absolute paths among them, could land outside the restore's own directory.
 _repo_sessions_bundle_member_ok() {
     local rest
     case "$1" in
@@ -236,14 +196,8 @@ _repo_sessions_bundle_member_ok() {
     esac
 }
 
-# repo_sessions_park_bundle <root_cwd> <root_session_id> <state_dir> <out_tgz>
-#
-# Writes the .tar.gz a quota park uploads: root/<root id>.jsonl, then
-# repos/<name>/<sessionId>.jsonl for each repo whose state.json session id is set and
-# whose transcript exists, then state.json. A repo's cwd is its local_path in
-# REPOS_JSON. Every transcript goes through redact_transcript (quota-lib.sh), which
-# reads GITHUB_TOKEN_FOR_REDACTION from this shell. Returns 1, writing nothing, when
-# the root transcript is missing or packing fails.
+# redact_transcript (quota-lib.sh) reads the unexported GITHUB_TOKEN_FOR_REDACTION from
+# this shell, so this runs in-process; a script would miss that token's exact-value scrub.
 repo_sessions_park_bundle() {
     local work rc=0
     work=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/session-bundle.XXXXXX") || return 1
@@ -305,13 +259,6 @@ _repo_sessions_pack() {
     fi
 }
 
-# repo_sessions_restore_bundle <tgz> <root_cwd> <state_dir>
-#
-# Reverses repo_sessions_park_bundle: root/ into root_cwd's project directory, each
-# repos/<name>/ into the project directory of that repo's local_path in REPOS_JSON
-# (skipped, with a warning, when this run has no such repo), state.json into
-# state_dir. Returns 1 when the archive is unreadable, holds any other member, or
-# carries no root transcript.
 repo_sessions_restore_bundle() {
     local work rc=0
     work=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/session-bundle.XXXXXX") || return 1
