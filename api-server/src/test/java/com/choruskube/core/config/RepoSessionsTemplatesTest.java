@@ -177,6 +177,30 @@ class RepoSessionsTemplatesTest extends SharedContextTest {
         softly.assertAll();
     }
 
+    @Test
+    void implementKeepsRepoWorkInThePerRepoList() {
+        SoftAssertions softly = new SoftAssertions();
+        List<SeededNode> implement = latestNodes().stream()
+                .filter(n -> n.label().equals(TaskDeliveryGraph.IMPLEMENT))
+                .toList();
+        assertThat(implement).hasSize(2);
+        for (SeededNode n : implement) {
+            int start = n.prompt().indexOf("For each repo:\n");
+            assertThat(start).as("%s has a per-repo list", n.name()).isNotNegative();
+            String list = n.prompt().substring(start, n.prompt().indexOf("\n\n", start));
+            softly.assertThat(list)
+                    .as("%s: with several repos, only the per-repo list reaches each repo's session", n.name())
+                    .contains("build errors")
+                    .contains("compile or type-check");
+            softly.assertThat(n.prompt().replace(list, "").replaceAll("\\s+", " "))
+                    .as("%s: outside the per-repo list, the root neither edits nor pushes", n.name())
+                    .doesNotContain("fix them yourself")
+                    .doesNotContain("push your new commits")
+                    .doesNotContain("is pushed to origin");
+        }
+        softly.assertAll();
+    }
+
     private List<SeededNode> exploringNodes() {
         return latestNodes().stream()
                 .filter(n -> n.label().equals(EXPLORING_NODE.get(n.graphId())))

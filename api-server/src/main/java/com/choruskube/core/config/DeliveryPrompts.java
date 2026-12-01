@@ -76,8 +76,10 @@ final class DeliveryPrompts {
 
             For each repo:
             - Implement the planned changes for that repo only
-            - Write tests for the changes (the deterministic Test node downstream
-              of Code Review will run them — do NOT run the full test suite)
+            - Fix build errors and plan ambiguities rather than stopping, trying another
+              approach if the first fails
+            - Write tests for the changes. A quick compile or type-check is fine, but do
+              NOT run the full test suite: the Test node downstream of Code Review runs it
             - Commit all changes on the working branch
             - Push the branch to origin with `git push --force-with-lease origin HEAD`
             - Do NOT run `gh pr create` yet. PRs are opened once, after every repo's
@@ -98,12 +100,6 @@ final class DeliveryPrompts {
             take a quick look at the current state of each repo's working branch —
             prior commits, partial changes, or anything left over. Use that context
             to decide how to proceed.
-
-            If you encounter build errors or ambiguities in the plan, fix them
-            yourself. Try multiple approaches if the first one fails. A quick
-            compile or type-check is fine to catch obvious breakage, but the
-            authoritative test gate is the Test node downstream — not your local
-            invocation.
 
             <<UNSETTLED_PLAN>>
 
@@ -275,8 +271,8 @@ final class DeliveryPrompts {
             `artifact get` each one that's present. Where both list the same
             repo, the `code_review` entry wins (it reflects more recent
             state); where only one lists a repo, include it anyway. For any
-            repo in this merged set, do NOT open a new PR — just push your new
-            commits and re-run `register-pr`, using the PR's current
+            repo in this merged set, do NOT open a new PR: its new commits are
+            already pushed, so just re-run `register-pr`, using the PR's current
             title/number (fetch via `gh pr view <url> --json title,number`
             first, so the refresh call doesn't blank out existing metadata).
 
@@ -293,9 +289,8 @@ final class DeliveryPrompts {
                not carry that repo's infrastructure detail — scope and
                generalize instead.
 
-            1. **Push and open a PR.** Ensure all changes are committed and the
-               branch is pushed to origin, then create a pull request against
-               the default branch via `gh pr create`.
+            1. **Open a PR.** The branch is already pushed; create a pull request
+               against the default branch via `gh pr create`.
                - PR title: a concise summary of this repo's portion of the
                  feature.
                - PR body, in this exact order. Its readers are the human who
