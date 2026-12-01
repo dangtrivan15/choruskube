@@ -777,11 +777,10 @@ class V1TemplateSeederTest extends SharedContextTest {
                 .doesNotContain("## Routing Decision");
         // v35: the dedicated Push & Create PR node is retired — Implement now owns PR
         // creation itself (in the later "Opening and updating pull requests" section), but
-        // the original v16/v23 guardrail this regression-guards is preserved unchanged: a
-        // per-repo subagent dispatched during parallel implementation must still never call
-        // `gh pr create` itself.
+        // the original v16/v23 guardrail this regression-guards is preserved unchanged: the
+        // per-repo implementation work must still never call `gh pr create` itself.
         assertThat(prompt)
-                .as("v35 Implement prompt must still forbid PR creation from inside a per-repo subagent")
+                .as("v35 Implement prompt must still forbid PR creation during per-repo implementation")
                 .contains("Do NOT run `gh pr create`");
     }
 
@@ -832,12 +831,12 @@ class V1TemplateSeederTest extends SharedContextTest {
     }
 
     @Test
-    void currentVersionIsBumpedForTheNumberedLineRetellRule() {
-        // v56: the retell rule covers only the numbered lines under a diagram; v54 made every human gate wait a
+    void currentVersionIsBumpedForRepoSessions() {
+        // v57: AI nodes turn repo_sessions on and reach repos through ask_repos; v54 made every human gate wait a
         // week. This is the rolling version tripwire: rewrite it and bump the literal whenever CURRENT_VERSION
         // changes, so a template edit that forgets the bump cannot ship silently.
-        assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(56);
-        assertThat(templateRepo.findByGraphIdAndVersion(GraphIds.FEATURE_DEVELOPMENT, 56))
+        assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(57);
+        assertThat(templateRepo.findByGraphIdAndVersion(GraphIds.FEATURE_DEVELOPMENT, 57))
                 .isPresent();
         for (String gate : List.of("approve_spec_and_plan", "final_approval", "supervisor")) {
             assertThat(timeoutSecondsFor(gate)).as(gate).isEqualTo(604800);

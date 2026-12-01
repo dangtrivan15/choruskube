@@ -68,7 +68,9 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
     // added/removed/changed); PR bodies open with one for the merge gate.
     // v56: the rule that the lines under a diagram do not retell it covers only the numbered
     // lines, not At a glance's Adds, Needs you, My calls and Not doing.
-    static final int CURRENT_VERSION = 56;
+    // v57: every AI node turns repo_sessions on, and the prompts reach repos through ask_repos
+    // instead of per-repo Task subagents.
+    static final int CURRENT_VERSION = 57;
 
     private static final String TEMPLATE_NAME = "Feature Development";
 
@@ -87,20 +89,16 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
             {run.feature_request}
 
             Repositories are cloned under /workspace/repo/<name>/ — one subdirectory per
-            repo in this run. Discover them by listing that directory. Per-repo metadata
-            (including each repo's test_command) is available in /workspace/config.json
-            under the "repos" array.
+            repo in this run. Your system prompt's "Repository workspace" section says
+            how to work in them. Per-repo metadata (including each repo's test_command)
+            is in /workspace/config.json under the "repos" array.
 
-            Read each repo's codebase to understand its architecture, patterns, and
-            conventions before writing. When repos are independent, explore them in
-            parallel by dispatching multiple Task subagents — one per repo, or further
-            split by subtopic within a large repo — and consolidating their findings
-            before you draft. For each subagent, choose the model yourself based on that
-            subagent's own difficulty: Sonnet for straightforward, mechanical exploration
-            (e.g. "list this repo's directory structure and build commands"), Opus for
-            anything requiring judgment about architecture, ambiguous requirements, or
-            cross-cutting tradeoffs. Use your own assessment of each sub-topic — there is
-            no fixed rule beyond "the harder the sub-topic, the more capable the model."
+            Read each repo's architecture, patterns and conventions before writing. When
+            the run has several repos, explore them in parallel with one `ask_repos` call,
+            one request per repo, and consolidate the answers before you draft. Choose
+            each request's `model`: `sonnet` for mechanical exploration, `opus` for
+            anything needing judgment about architecture, ambiguous requirements or
+            cross-cutting tradeoffs.
 
             Your output is a SINGLE document with two clearly separated parts:
 
@@ -532,8 +530,8 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
               downstream human gate or the Supervisor sent this back via
               `rereview` or `redraft`. When present, this is direction from the
               reviewer; honor it.
-            - Repositories are cloned under `/workspace/repo/<name>/`. You may
-              dispatch Task subagents to examine multiple repos in parallel.
+            - Repositories are cloned under `/workspace/repo/<name>/`. You may read
+              every repo directly.
 
             **Iteration-1 special case:** if `/workspace/in/spec_review/` is empty
             or absent, this is iteration 1. There is no prior iteration to read;
@@ -836,7 +834,7 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
         template.setVersion(version);
         template.setName(TEMPLATE_NAME);
         template.setDescription(
-                "End-to-end multi-repository feature development workflow with AI drafting, per-repo implementation via subagents, cross-repo code review, and one PR per repo with bidirectional cross-links.");
+                "End-to-end multi-repository feature development workflow with AI drafting, per-repo implementation in each repo's own session, cross-repo code review, and one PR per repo with bidirectional cross-links.");
         template.setInputSchema(inputSchema);
         template.setPromptInputKey("feature_request");
         template.setSystem(true);
@@ -863,7 +861,7 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
                 nodeDefs.get("Draft Spec & Plan"),
                 "draft_spec_and_plan",
                 true,
-                "{\"loop_group\": \"spec-review\", \"effort\": \"xhigh\"}");
+                "{\"loop_group\": \"spec-review\", \"effort\": \"xhigh\", \"repo_sessions\": \"true\"}");
         // Spec Review reads (a) the original draft, (b) its own prior iteration's
         // outputs (only present when iteration > 1), so it can build on prior
         // reasoning without reverting decisions. The self-reference is what makes
@@ -879,7 +877,8 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
                         + "\"model_first_iteration\": \"" + ModelIds.MODEL_OPUS + "\", "
                         + "\"effort_first_iteration\": \"xhigh\", "
                         + "\"model_subsequent_iteration\": \"" + ModelIds.MODEL_SONNET + "\", "
-                        + "\"effort_subsequent_iteration\": \"high\"}",
+                        + "\"effort_subsequent_iteration\": \"high\", "
+                        + "\"repo_sessions\": \"true\"}",
                 "[{\"template_node_label\":\"draft_spec_and_plan\",\"artifacts\":[{\"name\":\"spec_and_plan.md\",\"description\":\"Original draft spec from the first author\",\"required\":true}]},{\"template_node_label\":\"spec_review\",\"artifacts\":[{\"name\":\"spec_and_plan.md\",\"description\":\"Prior iteration's revised spec (only present if iteration > 1)\",\"required\":false},{\"name\":\"spec_review.md\",\"description\":\"Prior iteration's review notes including Reasoning for fixes (only present if iteration > 1)\",\"required\":false}]}]");
         // Spec ownership transfer (v23): Approve Spec & Plan reads spec_and_plan.md
         // from Spec Review, NOT from Draft Spec & Plan. Spec Review always writes
@@ -901,7 +900,8 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
                 nodeDefs.get("Implement"),
                 "implement",
                 false,
-                "{\"loop_group\": \"impl-review\", \"needs_branch\": \"true\", \"effort\": \"high\", \"needs_pr\": \"true\"}",
+                "{\"loop_group\": \"impl-review\", \"needs_branch\": \"true\", \"effort\": \"high\", \"needs_pr\": \"true\", "
+                        + "\"repo_sessions\": \"true\"}",
                 "[{\"template_node_label\":\"spec_review\",\"artifacts\":[{\"name\":\"spec_and_plan.md\",\"description\":\"The approved spec to implement\",\"required\":true}]},"
                         + "{\"template_node_label\":\"implement\",\"artifacts\":[{\"name\":\"roadmap_candidates.json\",\"description\":\"Prior iteration's roadmap proposal (only present if iteration > 1 and one was proposed)\",\"required\":false}]}]");
         // Test runs run-all-tests (a script in the agent image) which iterates each
@@ -928,7 +928,8 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
                         + "\"model_first_iteration\": \"" + ModelIds.MODEL_OPUS + "\", "
                         + "\"effort_first_iteration\": \"xhigh\", "
                         + "\"model_subsequent_iteration\": \"" + ModelIds.MODEL_SONNET + "\", "
-                        + "\"effort_subsequent_iteration\": \"high\"}",
+                        + "\"effort_subsequent_iteration\": \"high\", "
+                        + "\"repo_sessions\": \"true\"}",
                 "[{\"template_node_label\":\"code_review\",\"artifacts\":[{\"name\":\"review.md\",\"description\":\"Prior iteration's code review notes including Reasoning for fixes (only present if iteration > 1)\",\"required\":false}]},"
                         + "{\"template_node_label\":\"implement\",\"artifacts\":[{\"name\":\"roadmap_candidates.json\",\"description\":\"Implement's latest roadmap proposal (only present if one was proposed)\",\"required\":false}]}]");
         TemplateNode tnSupervisor =

@@ -17,7 +17,7 @@ class DeliveryPromptsTest {
     // Feature Development's rendered text at its CURRENT_VERSION. Shared text bumps every template
     // that uses it: CURRENT_VERSION with these hashes, and Task Delivery's VERSION with the tripwire
     // in BaseTaskDeliverySeederTest.
-    static final String IMPLEMENT_SHA256 = "128c891870ac27924c7d73ab4dbc1db677d949e2ce49299410b8874ea7590bec";
+    static final String IMPLEMENT_SHA256 = "d5e76883307e829fb390443da5d6e4d35cf4c48757ed978607f91579922167d7";
     static final String CODE_REVIEW_SHA256 = "d3703e276ae2dd37bd193ff441fbace4b0e1a1f6df314639550f6a46b0a94f6c";
 
     /** A slot marker anywhere in the text, including an inline or indented one the slot filler never replaces. */
@@ -30,7 +30,7 @@ class DeliveryPromptsTest {
 
     @Test
     void featureDevelopmentPromptsAreByteIdentical() throws Exception {
-        assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(56);
+        assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(57);
         assertThat(sha256(DeliveryPrompts.implement(FEATURE_DEVELOPMENT))).isEqualTo(IMPLEMENT_SHA256);
         assertThat(sha256(DeliveryPrompts.codeReview(FEATURE_DEVELOPMENT))).isEqualTo(CODE_REVIEW_SHA256);
     }

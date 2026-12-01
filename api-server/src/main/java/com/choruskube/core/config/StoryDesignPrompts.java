@@ -22,18 +22,15 @@ final class StoryDesignPrompts {
             overrides the rest of this prompt where the two differ.
 
             Repositories are cloned under /workspace/repo/<name>/ — one subdirectory per
-            repo in this run. Discover them by listing that directory. Per-repo metadata
-            (including each repo's test_command) is available in /workspace/config.json
-            under the "repos" array.
+            repo in this run. Your system prompt's "Repository workspace" section says
+            how to work in them. Per-repo metadata (including each repo's test_command)
+            is in /workspace/config.json under the "repos" array.
 
-            Read each repo's codebase to understand its architecture, patterns, and
-            conventions before writing. When repos are independent, explore them in
-            parallel by dispatching multiple Task subagents — one per repo, or further
-            split by subtopic within a large repo — and consolidating their findings
-            before you draft. For each subagent, choose the model yourself based on that
-            subagent's own difficulty: Sonnet for straightforward, mechanical exploration
-            (e.g. "list this repo's directory structure and build commands"), Opus for
-            anything requiring judgment about architecture, ambiguous requirements, or
+            Read each repo's architecture, patterns and conventions before writing. When
+            the run has several repos, explore them in parallel with one `ask_repos` call,
+            one request per repo, and consolidate the answers before you draft. Choose
+            each request's `model`: `sonnet` for mechanical exploration, `opus` for
+            anything needing judgment about architecture, ambiguous requirements or
             cross-cutting tradeoffs.
 
             The run that delivers each Task carries the parts of this spec its change needs
@@ -590,8 +587,8 @@ final class StoryDesignPrompts {
             - `/workspace/in/<gate_label>/human_guidance.md` — present only if the
               human gate or the Supervisor sent this back via `rereview` or `redraft`.
               When present, this is direction from the reviewer; honor it.
-            - Repositories are cloned under `/workspace/repo/<name>/`. You may
-              dispatch Task subagents to examine multiple repos in parallel.
+            - Repositories are cloned under `/workspace/repo/<name>/`. You may read
+              every repo directly.
 
             **Which spec you review.** On iteration 1, the drafter's. After that, the
             newer of the drafter's and your previous iteration's: when a human sends

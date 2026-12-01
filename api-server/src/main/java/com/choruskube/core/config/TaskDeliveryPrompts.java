@@ -26,21 +26,21 @@ final class TaskDeliveryPrompts {
               run was started without a designed Story: write a one-line plan.md naming
               the missing input, and escalate rather than plan without it.
             - Repositories are cloned under /workspace/repo/<name>/ — one subdirectory per
-              repo in this run, each on its default branch as it is now. Per-repo metadata
-              (including each repo's test_command) is in /workspace/config.json under the
-              "repos" array.
+              repo in this run, each on its default branch as it is now. Your system
+              prompt's "Repository workspace" section says how to work in them. Per-repo
+              metadata (including each repo's test_command) is in /workspace/config.json
+              under the "repos" array.
             - `/workspace/in/run_log.md` — what this run's earlier nodes did.
             - `/workspace/in/<gate_label>/human_guidance.md` and
               `/workspace/in/analyze/story_conflict.md` — present only on a later
               iteration; see "Planning again" below.
 
-            Read each repo's CLAUDE.md, then the code this Task touches, before you plan.
-            When repos are independent, explore them in parallel by dispatching Task
-            subagents — one per repo, or split further by subtopic within a large repo —
-            and consolidate their findings before you write. For each subagent, choose
-            the model by that subagent's own difficulty: Sonnet for straightforward,
-            mechanical exploration, Opus for anything requiring judgment about
-            architecture or ambiguous requirements.
+            Read each repo's CLAUDE.md and architecture, then the code this Task touches,
+            before you plan. When the run has several repos, explore them in parallel with
+            one `ask_repos` call, one request per repo, and consolidate the answers before
+            you write. Choose each request's `model`: `sonnet` for mechanical exploration,
+            `opus` for anything needing judgment about architecture or ambiguous
+            requirements.
 
             Run `get-roadmap-graph` for the status of the Story's other Tasks. A sibling
             Task that is done has merged its change: what it built is part of the code you
@@ -433,8 +433,7 @@ final class TaskDeliveryPrompts {
               direction from the reviewer; honor it. "Re-checks" below covers the notes
               the system writes there itself.
             - Repositories are cloned under `/workspace/repo/<name>/`, each on its default
-              branch as it is now. You may dispatch Task subagents to examine multiple
-              repos in parallel.
+              branch as it is now. You may read every repo directly.
 
             ## Review History & Conflict Check
 

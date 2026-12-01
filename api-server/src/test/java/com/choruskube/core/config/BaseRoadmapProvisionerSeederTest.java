@@ -39,15 +39,17 @@ class BaseRoadmapProvisionerSeederTest extends SharedContextTest {
         var template = templateRepo.findByName("Roadmap Provisioner");
         assertThat(template).isPresent();
         assertThat(template.get().getGraphId()).isEqualTo("roadmap-provisioner");
-        // v17: the human gate waits a week before timing out, not a day — no template shape
-        // change from v16, whose analyzer's model is a Claude Code alias instead of a full
-        // model ID — itself no template shape change from v15, whose roadmap_candidates.json
-        // schema documented in the prompt gained milestones/dependencies/per-level priority —
+        // v18: the analyzer turns repo_sessions on and explores through ask_repos — no template
+        // shape change from v17, whose human gate waits a week before timing out, not a day —
+        // itself no template shape change from v16, whose analyzer's model is a Claude Code alias
+        // instead of a full model ID — itself no template shape change from v15, whose
+        // roadmap_candidates.json schema documented in the prompt gained
+        // milestones/dependencies/per-level priority —
         // itself no template shape change from v14's per-node-type model/effort config,
         // itself unchanged in shape from v13's terminal-decision human gate + deterministic
         // materialization (replacing the v12 3-node analyzer → gate → feature-creator shape).
         assertThat(template.get().getVersion()).isEqualTo(BaseRoadmapProvisionerSeeder.VERSION);
-        assertThat(BaseRoadmapProvisionerSeeder.VERSION).isEqualTo(17);
+        assertThat(BaseRoadmapProvisionerSeeder.VERSION).isEqualTo(18);
     }
 
     @Test

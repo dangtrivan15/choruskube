@@ -74,32 +74,25 @@ final class DeliveryPrompts {
 
             ## Parallel execution across repos
 
-            When the plan marks repos as independently implementable, dispatch Task
-            subagents — one per repo — to implement in parallel. Each subagent should:
-            - `cd` into its assigned /workspace/repo/<name>/
+            For each repo:
             - Implement the planned changes for that repo only
             - Write tests for the changes (the deterministic Test node downstream
-              of Code Review will run them — do NOT run the full test suite yourself)
+              of Code Review will run them — do NOT run the full test suite)
             - Commit all changes on the working branch
             - Push the branch to origin with `git push --force-with-lease origin HEAD`
-            - Do NOT run `gh pr create` from inside this per-repo subagent. PR
-              creation happens once, afterward, in the "Opening and updating
-              pull requests" section below, after every repo's implementation
-              is done. Your subagent's responsibility ends at `git push`.
+            - Do NOT run `gh pr create` yet. PRs are opened once, after every repo's
+              implementation is done, under "Opening and updating pull requests"
+              below.
 
-            For repos with cross-repo dependencies (the plan will call these out),
-            implement them in the ordered sequence specified in the plan; do not
-            dispatch those in parallel.
+            With several repos, this work goes through `ask_repos`: send the repos the
+            plan marks independent in one call, one request per repo, and repos with
+            cross-repo dependencies in the plan's order, one call after another. With
+            one repo, do the work directly.
 
-            Independently of the per-repo parallelism above: when a specific
-            sub-problem within a repo is genuinely hard — an ambiguous design
-            decision, a tricky concurrency or migration edge case, a piece of logic
-            you are not confident about — escalate that sub-problem to a Task
-            subagent and explicitly request the more capable model for it. Keep
-            straightforward, mechanical edits on the primary thread. This mirrors
-            how the platform already dispatches subagents for parallel exploration;
-            here it is about matching model capability to problem difficulty rather
-            than fan-out.
+            Give a genuinely hard sub-problem (an ambiguous design decision, a tricky
+            concurrency or migration edge case) to the more capable model: request it
+            with `model: opus`, or tell the repo session to hand it to a subagent on
+            that model. With one repo, hand it to such a subagent yourself.
 
             Note: this node may be a retry of a previous attempt. Before you start,
             take a quick look at the current state of each repo's working branch —
@@ -403,10 +396,12 @@ final class DeliveryPrompts {
                      non-public repo entirely — never a placeholder that implies
                      one exists.
 
-               Record the PR URL and PR number. You may dispatch Task subagents
-               to open PRs in parallel — one per repo.
+               With several repos, each repo's session runs `gh pr create`: send one
+               `ask_repos` call, one request per repo, each passing the title and
+               body you composed and asking for the PR's URL and number back. With
+               one repo, run it yourself. Record each PR's URL and number.
 
-            2. **Register each PR with ChorusKube** by running, for each PR:
+            2. **Register each PR with ChorusKube** yourself, by running, for each PR:
 
                    register-pr --repo-id <gitRepoId> --pr-url <url> \\
                        --pr-number <number> --title <title> --repo-name <name>
