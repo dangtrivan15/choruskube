@@ -368,19 +368,48 @@ grep -q '^COPY repo-session/ /usr/local/lib/choruskube/repo-session/$' "$DOCKERF
 # --- Lifecycle: stop_all and cost summary ---
 LIFE="$TESTDIR/life"
 mkdir -p "$LIFE"
-# The group leader must be its own pgid; setsid is missing on macOS, so use perl.
-perl -e 'setpgrp(0,0); exec @ARGV' sleep 30 &
+# Leader ignores TERM (inherited across exec) and has a non-leader child, so only a
+# group-wide KILL ends it. setsid is missing on macOS, so perl makes the group.
+rm -f "$LIFE/child"
+perl -e '$SIG{TERM}="IGNORE"; setpgrp(0,0); exec @ARGV' bash -c 'sleep 30 & echo $! > "$1"; wait' _ "$LIFE/child" &
 SLEEP_PID=$!
-sleep 0.3
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$LIFE/child" ] && break; sleep 0.2; done
+CHILD_PID=$(cat "$LIFE/child")
 printf '{"repos":{},"active":{"alpha":%s}}' "$SLEEP_PID" > "$LIFE/state.json"
 repo_sessions_stop_all "$LIFE"
 GONE=no
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
-  kill -0 "$SLEEP_PID" 2>/dev/null || { GONE=yes; break; }
+  if ! kill -0 "$SLEEP_PID" 2>/dev/null && ! kill -0 "$CHILD_PID" 2>/dev/null; then GONE=yes; break; fi
   sleep 0.5
 done
-[ "$GONE" = yes ] && ok "stop_all kills a live process group" || { fail "stop_all kills a live process group"; kill -KILL "$SLEEP_PID" 2>/dev/null || true; }
+[ "$GONE" = yes ] && ok "stop_all kills a TERM-ignoring process group, child included" || { fail "stop_all kills a TERM-ignoring process group, child included"; kill -KILL "$SLEEP_PID" "$CHILD_PID" 2>/dev/null || true; }
 wait "$SLEEP_PID" 2>/dev/null || true
+
+# TERM alone must reach the whole group: with TERM-default members, a correct stop_all
+# returns well before the 5 s KILL escalation, a leader-only signal waits it out.
+rm -f "$LIFE/child"
+perl -e 'setpgrp(0,0); exec @ARGV' bash -c 'sleep 30 & echo $! > "$1"; wait' _ "$LIFE/child" &
+SLEEP_PID=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$LIFE/child" ] && break; sleep 0.2; done
+CHILD_PID=$(cat "$LIFE/child")
+printf '{"repos":{},"active":{"alpha":%s}}' "$SLEEP_PID" > "$LIFE/state.json"
+T0=$(date +%s)
+repo_sessions_stop_all "$LIFE"
+ELAPSED=$(( $(date +%s) - T0 ))
+wait "$SLEEP_PID" 2>/dev/null || true
+if [ "$ELAPSED" -le 3 ] && ! kill -0 "$CHILD_PID" 2>/dev/null; then
+  ok "stop_all's TERM reaches the whole group before the KILL escalation"
+else
+  fail "stop_all's TERM reaches the whole group before the KILL escalation (took ${ELAPSED}s)"
+  kill -KILL "$CHILD_PID" 2>/dev/null || true
+fi
+
+# pid 0 / 1 / non-numeric must not signal the caller's own group.
+for BAD in 0 1 '"abc"' -5; do
+  printf '{"active":{"x":%s}}' "$BAD" > "$LIFE/state.json"
+  RC=$(perl -e 'setpgrp(0,0); exec @ARGV' bash -c 'trap "exit 99" TERM; source "$1"; repo_sessions_stop_all "$2"; echo $?' _ "$LIB" "$LIFE" 2>/dev/null | tail -1) || true
+  [ "$RC" = 0 ] && ok "stop_all ignores active pid $BAD and returns 0" || fail "stop_all ignores active pid $BAD and returns 0 (got '$RC')"
+done
 
 NOSTATE="$TESTDIR/nostate"; mkdir -p "$NOSTATE"
 repo_sessions_stop_all "$NOSTATE" && ok "stop_all tolerates a missing state.json" || fail "stop_all tolerates a missing state.json"

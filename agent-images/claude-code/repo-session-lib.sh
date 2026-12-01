@@ -148,9 +148,16 @@ repo_sessions_write_system_prompt() {
 # SIGTERMs every process group recorded in state.json's .active, then SIGKILLs any
 # survivor after 5 s. Never fails the caller: missing or malformed state is a no-op.
 repo_sessions_stop_all() {
-    local state="$1/state.json" pids pid alive i
+    local state="$1/state.json" raw pids="" pid alive i own
     [ -f "$state" ] || return 0
-    pids=$(jq -r '(.active // {}) | to_entries[] | .value' "$state" 2>/dev/null) || return 0
+    raw=$(jq -r '(.active // {}) | to_entries[] | .value' "$state" 2>/dev/null) || return 0
+    # A pid of 0, 1 or the caller's own group would signal the entrypoint or every
+    # process the user owns, so only plain integers above 1 outside that group pass.
+    own=$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ') || own=""
+    for pid in $raw; do
+        case "$pid" in ''|*[!0-9]*) continue ;; esac
+        [ "$pid" -gt 1 ] && [ "$pid" != "$own" ] && pids="$pids $pid"
+    done
     [ -n "$pids" ] || return 0
     for pid in $pids; do
         kill -TERM -- "-$pid" 2>/dev/null || true
