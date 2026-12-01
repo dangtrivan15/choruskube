@@ -37,8 +37,8 @@ class TaskDeliveryPromptConventionsTest {
         "| `planned` | The story spec plus the Task make every choice a reviewer could reasonably reject | — |",
         "| `needs_spec` | **Gap:** the Task needs such a choice and the story spec does not make it. This is the"
                 + " same bar as a `docs/decisions/` entry: a choice a later reader could not recover from the code"
-                + " | `task_spec.md`: Part 1-shaped, scoped to the gap, opening with \"What this adds to the Story"
-                + " spec\". It must not contradict the story spec; a contradiction is a conflict |",
+                + " | `task_spec.md`: Part 1-shaped, scoped to the gap, opening with `## At a glance`, then"
+                + " \"What this adds to the Story spec\". It must not contradict the story spec; a contradiction is a conflict |",
         "| `story_conflict` | **Conflict:** following the story spec as written would be wrong given current code"
                 + " or a merged sibling, or the spec contradicts itself or the Task | `story_conflict.md`: what the"
                 + " spec says (quoted, with section), what the code or merged change shows (`file:line`), why both"
@@ -266,5 +266,36 @@ class TaskDeliveryPromptConventionsTest {
                 .doesNotContain("spec_and_plan")
                 .doesNotContain("draft_spec")
                 .doesNotContain("Part 2");
+    }
+
+    @Test
+    void analyzeTaskSpecOpensWithTheFirstScreen() {
+        String p = ANALYZE_PROMPT;
+        int glance = p.indexOf("\n## At a glance\n");
+        int adds = p.indexOf("\n## What this adds to the Story spec\n");
+        assertThat(p).contains(SpecFirstScreen.AT_A_GLANCE);
+        assertThat(glance).isNotNegative();
+        assertThat(adds).isNotNegative();
+        assertThat(glance).isLessThan(adds);
+        assertThat(collapsed(p))
+                .contains("task_spec.md opens with `## At a glance`, then \"What this adds to the Story spec\"")
+                .contains("draws the pull request's At a glance from it");
+    }
+
+    @Test
+    void analyzeTaskSpecKeepsOneDiagramAboveTheFold() {
+        assertThat(ANALYZE_PROMPT).doesNotContain("Redraw the Context diagram as it works after the Task");
+    }
+
+    @Test
+    void taskSpecReviewChecksTheFirstScreen() {
+        assertThat(collapsed(TASK_SPEC_REVIEW_PROMPT))
+                .contains("`## At a glance`")
+                .contains("At a glance and Context each holding one flowchart")
+                .as("a check appended to another item is skimmed with it")
+                .contains("15. **First screen**: `## At a glance` fits one screen")
+                .contains("each Needs you line answers a Caveat tagged \"Needs human decision\"")
+                .doesNotContain("Needs you lists only Caveats")
+                .contains("never a color");
     }
 }

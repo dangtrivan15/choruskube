@@ -1,25 +1,30 @@
-import { memo, useEffect, useId, useState, useMemo, type ComponentPropsWithoutRef } from "react";
+import { memo, useEffect, useId, useRef, useState, useMemo, type ComponentPropsWithoutRef } from "react";
 import { Link } from "react-router";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import mermaid from "mermaid";
+import mermaid, { type MermaidConfig, type RenderResult } from "mermaid";
 import { AlertTriangle, Info, Lightbulb, MessageSquareWarning, OctagonAlert, type LucideIcon } from "lucide-react";
 import StatusCallout from "@/components/ui/StatusCallout";
 import { artifactUrl } from "@/lib/api";
 import { isAlertKind, remarkAlerts, type AlertKind } from "@/lib/markdownAlerts";
 import { escapeMermaidSemicolons, quoteSequenceParticipantAliases } from "@/lib/mermaid";
+import { mermaidThemeConfig, readMermaidThemeTokens, withDiffStrokes } from "@/lib/mermaidTheme";
+import { useTheme } from "@/hooks/useTheme";
 import type { StatusTone } from "@/lib/statusColors";
 
-mermaid.initialize({
+const BASE_MERMAID_CONFIG = {
   startOnLoad: false,
   securityLevel: "strict",
-  theme: "default",
   // Mermaid's default behavior on parse failure is to inject a "bomb" error SVG into a
   // body-level container as a side effect of render(), bypassing our contained error
   // box. suppressErrorRendering tells mermaid to reject the promise only, no DOM side
   // effects — see web-ui/node_modules/mermaid/dist/mermaid.esm.mjs:1485,1504.
   suppressErrorRendering: true,
-});
+} as const;
+
+// Mermaid's window-load run() renders with whatever config it holds then; without this call
+// that is its defaults, startOnLoad included.
+mermaid.initialize(BASE_MERMAID_CONFIG);
 
 const REMARK_PLUGINS = [remarkGfm, remarkAlerts];
 
@@ -120,21 +125,42 @@ function extractMermaidError(e: unknown): string {
  *  On render failure, falls back to showing the raw source so the artifact
  *  remains readable. */
 function MermaidDiagram({ source }: { source: string }) {
+  const { theme } = useTheme();
   const reactId = useId();
   const renderId = `mermaid-${reactId.replace(/[^a-zA-Z0-9]/g, "")}`;
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const renders = useRef(0);
   const healedSource = useMemo(
     () => escapeMermaidSemicolons(quoteSequenceParticipantAliases(source)),
     [source]
   );
 
+  // Only a new source clears the diagram: a theme switch keeps the old one on screen until
+  // the new render resolves.
+  useEffect(() => {
+    setSvg(null);
+  }, [healedSource]);
+
   useEffect(() => {
     let cancelled = false;
-    setSvg(null);
     setError(null);
-    mermaid
-      .render(renderId, healedSource)
+    const tokens = readMermaidThemeTokens();
+    // mermaid.render first removes whatever element holds its id, which is the diagram on screen.
+    const id = `${renderId}-${++renders.current}`;
+    const draw = (config: MermaidConfig, text: string): Promise<RenderResult> => {
+      mermaid.initialize({ ...BASE_MERMAID_CONFIG, ...config });
+      return mermaid.render(id, text);
+    };
+    new Promise<RenderResult>((resolve) =>
+      resolve(draw(mermaidThemeConfig(tokens, theme === "dark"), withDiffStrokes(healedSource, tokens))),
+    )
+      .catch(async (themedError: unknown) => {
+        // Retry untinted only when the theme is to blame: the base config is global, so a broken
+        // source retried here would strip the tint from every diagram queued behind it.
+        if (!(await mermaid.parse(healedSource, { suppressErrors: true }))) throw themedError;
+        return draw({}, healedSource);
+      })
       .then((result) => {
         if (!cancelled) setSvg(result.svg);
       })
@@ -146,7 +172,7 @@ function MermaidDiagram({ source }: { source: string }) {
     return () => {
       cancelled = true;
     };
-  }, [healedSource, renderId]);
+  }, [healedSource, renderId, theme]);
 
   if (error) {
     return (

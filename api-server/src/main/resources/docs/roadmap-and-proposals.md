@@ -113,6 +113,49 @@ work in progress. There is currently no way to abandon or archive an Epic, Story
 work has started short of letting every Task under it reach a terminal state. Cancelling
 in-flight work is a known gap with no supported workaround today.
 
+## Reading a spec's first screen
+
+A spec opens with a short block you can read in under a minute, followed by one diagram of the
+change. Everything below it is detail for whoever builds the work.
+
+- **What & why**: one line on the idea behind the change.
+- **Adds**: what the change adds to maintain: services, tables, config keys, endpoints and
+  dependencies. "Nothing new" is a good answer.
+- **Needs you**: one line per decision only a person can make, with the question, the options,
+  and the default that approving accepts. When nothing is waiting on you, it reads "Nothing — my
+  calls are below".
+- **My calls**: choices the agent made on its own, so you can overrule one.
+- **Not doing**: what is deliberately left out.
+
+The diagram follows one legend. The colors come from the app's theme, so they follow light and
+dark mode:
+
+- A **thick, success-colored** outline marks something **added**.
+- A **dashed, error-colored** outline marks something **removed**.
+- A **warning-colored** outline marks something **changed**.
+- Anything drawn plainly is unchanged and is there for orientation.
+
+```mermaid
+flowchart LR
+  A[Webhook] --> B[Reworked API]
+  B e1@==> C[New queue]
+  B e2@-.-> D[Old poller]
+  class C,e1 added
+  class e2,D removed
+  class B changed
+  classDef added stroke-width:3px
+  classDef removed stroke-dasharray:5 5
+  classDef changed stroke-width:2px
+```
+
+Each number on the diagram has one line under it: `① <flaw> → <fix>` for a flaw the change
+fixes, or the open question that bites there. A number means the same thing everywhere in the
+spec: a Needs you line marked ② is about the spot marked ② on the diagram.
+
+A pull request opens with the same kind of screen, built from the approved spec's diagram. A part
+the build did differently keeps the spec's marking, and its label says "departs from spec"; the
+line for its number says how and why.
+
 ## Best Practices
 
 - **Keep Tasks atomic**: one Task = one workflow run's worth of change. Avoid Tasks that bundle

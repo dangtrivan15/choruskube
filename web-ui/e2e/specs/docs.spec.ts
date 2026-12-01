@@ -1,4 +1,5 @@
 import { test, expect } from "../fixtures";
+import { resolveColor, toggleTheme } from "../helpers/colors";
 
 test.describe("Documentation", () => {
   test("shows documentation index", async ({ docsPage }) => {
@@ -55,6 +56,39 @@ test.describe("Documentation", () => {
     await expect(diagram).toHaveAttribute("data-rendered", "true");
     await expect(diagram.locator("svg")).toBeVisible();
     await expect(diagram).toContainText("Reviewer");
+  });
+
+  // A spec's diff classes (added / removed / changed) take their stroke from the active theme's
+  // status tokens: node shapes via themeCSS, edge paths via an appended classDef.
+  test("colors a spec diff diagram from the active theme", async ({ docsPage, page }) => {
+    await docsPage.goto();
+    await docsPage.selectDoc("Roadmap");
+
+    const diagram = docsPage.mermaidDiagrams.filter({ hasText: "New queue" });
+    await expect(diagram).toHaveAttribute("data-rendered", "true");
+
+    const addedStroke = () =>
+      diagram.locator("g.node.added rect, g.node.added polygon").first().evaluate(
+        (el) => getComputedStyle(el).stroke,
+      );
+    const removedStroke = () =>
+      diagram.locator('path[data-et="edge"][id$="e2"]').first().evaluate(
+        (el) => getComputedStyle(el).stroke,
+      );
+
+    const successBefore = await resolveColor(page, "var(--status-success)");
+    const errorBefore = await resolveColor(page, "var(--status-error)");
+    await expect.poll(addedStroke).toBe(successBefore);
+    await expect.poll(removedStroke).toBe(errorBefore);
+
+    await toggleTheme(page);
+
+    const successAfter = await resolveColor(page, "var(--status-success)");
+    const errorAfter = await resolveColor(page, "var(--status-error)");
+    expect(successAfter).not.toBe(successBefore);
+    expect(errorAfter).not.toBe(errorBefore);
+    await expect.poll(addedStroke).toBe(successAfter);
+    await expect.poll(removedStroke).toBe(errorAfter);
   });
 
   // The "Best Practices" doc carries one `> [!WARNING]` alert, on merge-on-approval gates.

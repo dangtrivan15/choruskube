@@ -49,6 +49,7 @@ class StoryDesignPromptConventionsTest {
     @Test
     void draftPromptDefinesEveryStorySpecSection() {
         assertThat(DRAFT_STORY_SPEC_PROMPT)
+                .contains("## At a glance")
                 .contains("## Context")
                 .contains("## Approach")
                 .contains("## Architecture")
@@ -58,6 +59,58 @@ class StoryDesignPromptConventionsTest {
                 .contains("## Manual Operations")
                 .contains("## Tasks")
                 .contains("## Revisions");
+    }
+
+    @Test
+    void draftPromptOpensTheSpecWithTheFirstScreen() {
+        int glance = DRAFT_STORY_SPEC_PROMPT.indexOf("\n## At a glance\n");
+        int context = DRAFT_STORY_SPEC_PROMPT.indexOf("\n## Context\n");
+        assertThat(DRAFT_STORY_SPEC_PROMPT).contains(SpecFirstScreen.AT_A_GLANCE);
+        assertThat(glance).isNotNegative();
+        assertThat(context).isNotNegative();
+        assertThat(glance).isLessThan(context);
+    }
+
+    @Test
+    void draftPromptKeepsOneDiagramAboveTheFold() {
+        assertThat(DRAFT_STORY_SPEC_PROMPT).doesNotContain("Redraw the Context diagram as it works after");
+        assertThat(collapsed(DRAFT_STORY_SPEC_PROMPT)).contains("At a glance and Context each hold one flowchart");
+    }
+
+    @Test
+    void draftPromptSizesTheSpecByItsDecisions() {
+        assertThat(DRAFT_STORY_SPEC_PROMPT).doesNotContain("200–500 lines");
+        assertThat(collapsed(DRAFT_STORY_SPEC_PROMPT)).contains("Length follows the decisions");
+    }
+
+    @Test
+    void draftPromptAddsTheFirstScreenToARevisedSpecWithoutOne() {
+        assertThat(collapsed(DRAFT_STORY_SPEC_PROMPT))
+                .contains("A spec without `## At a glance` gains one")
+                .as("a revised old spec otherwise carries two diagrams of the change")
+                .contains("its old Approach diagram moves into it")
+                .contains("remove that diagram from `## Approach`, which keeps its paragraph");
+    }
+
+    @Test
+    void draftPromptContextLeavesTheFixToTheFirstScreen() {
+        assertThat(collapsed(DRAFT_STORY_SPEC_PROMPT))
+                .as("At a glance sits above Context, so Context cannot come before any solution")
+                .doesNotContain("before any solution appears")
+                .doesNotContain("No solution yet")
+                .contains("it does not propose the fix — At a glance and Approach do");
+    }
+
+    @Test
+    void reviewPromptChecksTheFirstScreen() {
+        assertThat(collapsed(STORY_SPEC_REVIEW_PROMPT))
+                .contains("`## At a glance`")
+                .contains("At a glance and Context each holding one flowchart")
+                .as("a check appended to another item is skimmed with it")
+                .contains("14. **First screen**: `## At a glance` fits one screen")
+                .contains("each Needs you line answers a Caveat tagged \"Needs human decision\"")
+                .doesNotContain("Needs you lists only Caveats")
+                .contains("never a color");
     }
 
     @Test

@@ -9,14 +9,16 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class DeliveryPromptsTest {
 
     // Feature Development's rendered text at its CURRENT_VERSION. Shared text bumps every template
     // that uses it: CURRENT_VERSION with these hashes, and Task Delivery's VERSION with the tripwire
     // in BaseTaskDeliverySeederTest.
-    static final String IMPLEMENT_SHA256 = "580e1b0918c84a3dcfb0b7e2c9f46f6886bb78f7987822aa1f95a24451f11ecf";
-    static final String CODE_REVIEW_SHA256 = "c6bb741fc5ee421513af587560b3f4b7cd3fd9acd591cc1d13f0d006c490afe9";
+    static final String IMPLEMENT_SHA256 = "128c891870ac27924c7d73ab4dbc1db677d949e2ce49299410b8874ea7590bec";
+    static final String CODE_REVIEW_SHA256 = "d3703e276ae2dd37bd193ff441fbace4b0e1a1f6df314639550f6a46b0a94f6c";
 
     /** A slot marker anywhere in the text, including an inline or indented one the slot filler never replaces. */
     static final Pattern SLOT_MARKER = Pattern.compile("<<[A-Z0-9_]+>>");
@@ -28,7 +30,7 @@ class DeliveryPromptsTest {
 
     @Test
     void featureDevelopmentPromptsAreByteIdentical() throws Exception {
-        assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(54);
+        assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(55);
         assertThat(sha256(DeliveryPrompts.implement(FEATURE_DEVELOPMENT))).isEqualTo(IMPLEMENT_SHA256);
         assertThat(sha256(DeliveryPrompts.codeReview(FEATURE_DEVELOPMENT))).isEqualTo(CODE_REVIEW_SHA256);
     }
@@ -187,5 +189,101 @@ class DeliveryPromptsTest {
                     .contains("## When to escalate")
                     .contains("{review_history}");
         }
+    }
+
+    private static String collapsedImplement(DeliveryPrompts.SpecSource source) {
+        return DeliveryPrompts.implement(source).replaceAll("\\s+", " ");
+    }
+
+    @ParameterizedTest
+    @EnumSource(DeliveryPrompts.SpecSource.class)
+    void prBodyOpensWithTheFirstScreen(DeliveryPrompts.SpecSource source) {
+        assertThat(collapsedImplement(source))
+                .contains("**a. `## At a glance`**")
+                .contains("**b. `## How verified`**")
+                .contains("**c. `## You must`**")
+                .doesNotContain("**a. `## Context`**");
+    }
+
+    @ParameterizedTest
+    @EnumSource(DeliveryPrompts.SpecSource.class)
+    void prBodyDrawsTheDiagramForASpecWithoutAFirstScreen(DeliveryPrompts.SpecSource source) {
+        assertThat(collapsedImplement(source)).contains("When the specification has no At a glance");
+    }
+
+    private static String collapsedCodeReview(DeliveryPrompts.SpecSource source) {
+        return DeliveryPrompts.codeReview(source).replaceAll("\\s+", " ");
+    }
+
+    @ParameterizedTest
+    @EnumSource(DeliveryPrompts.SpecSource.class)
+    void prBodyMarksNodesByClassAndEdgesByStrokeAlone(DeliveryPrompts.SpecSource source) {
+        for (String body : new String[] {collapsedImplement(source), collapsedCodeReview(source)}) {
+            assertThat(body)
+                    .contains("classDef added stroke-width:3px")
+                    .contains("class N added")
+                    .contains("never a color")
+                    .as("GitHub's mermaid may predate edge ids, and one parse error loses the whole diagram")
+                    .contains("edge ids and edge classes")
+                    .doesNotContain("e1@")
+                    .doesNotContain("class e1");
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(DeliveryPrompts.SpecSource.class)
+    void prBodyFlagsADepartureFromTheSpecInsteadOfReclassingIt(DeliveryPrompts.SpecSource source) {
+        for (String body : new String[] {collapsedImplement(source), collapsedCodeReview(source)}) {
+            assertThat(body)
+                    .as("a departure reclassed `changed` hides what the spec approved")
+                    .contains("keeps the class the specification gave it")
+                    .contains("its label says \"departs from spec\"")
+                    .contains("that number's line says how and why")
+                    .doesNotContain("Mark any departure from the specification `changed`");
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(DeliveryPrompts.SpecSource.class)
+    void codeReviewPrBodyOpensWithTheFirstScreen(DeliveryPrompts.SpecSource source) {
+        assertThat(collapsedCodeReview(source))
+                .contains("**`## At a glance`**")
+                .contains("**`## How verified`**")
+                .contains("**`## You must`**")
+                .doesNotContain("**`## Context`**")
+                .doesNotContain("**`## Test plan`**");
+    }
+
+    @ParameterizedTest
+    @EnumSource(DeliveryPrompts.SpecSource.class)
+    void prBodyFoldsBetweenYouMustAndApproach(DeliveryPrompts.SpecSource source) {
+        String fold = "a blank line, then a line holding only `---`";
+        String implement = collapsedImplement(source);
+        int implementMust = implement.indexOf("**c. `## You must`**");
+        int implementFold = implement.indexOf(fold);
+        int implementApproach = implement.indexOf("**d. `## Approach`**");
+        assertThat(implementMust).isNotNegative();
+        assertThat(implementFold)
+                .as("without the blank line GitHub turns the paragraph above into a setext heading")
+                .isGreaterThan(implementMust);
+        assertThat(implementApproach).isGreaterThan(implementFold);
+
+        String codeReview = collapsedCodeReview(source);
+        int reviewMust = codeReview.indexOf("**`## You must`**");
+        int reviewFold = codeReview.indexOf(fold, reviewMust);
+        int reviewApproach = codeReview.indexOf("**`## Approach`**", reviewMust);
+        assertThat(reviewMust).isNotNegative();
+        assertThat(reviewFold).isGreaterThan(reviewMust);
+        assertThat(reviewApproach).isGreaterThan(reviewFold);
+    }
+
+    @ParameterizedTest
+    @EnumSource(DeliveryPrompts.SpecSource.class)
+    void publicRepoBodyGeneralisesTheFirstScreenAndApproach(DeliveryPrompts.SpecSource source) {
+        assertThat(collapsedImplement(source))
+                .contains("At a glance and Approach: redraw the diagram with only components a public reader can see");
+        assertThat(collapsedCodeReview(source))
+                .contains("A PUBLIC repo's PR, in At a glance and Approach,")
+                .contains("justifies the change only on grounds that hold within this repo");
     }
 }
