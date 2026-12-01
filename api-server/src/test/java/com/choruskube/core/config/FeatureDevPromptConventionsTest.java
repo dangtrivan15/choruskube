@@ -506,6 +506,16 @@ class FeatureDevPromptConventionsTest {
     }
 
     @Test
+    void retellRuleCoversOnlyTheNumberedLines() throws Exception {
+        assertThat(promptField("SPEC_AND_PLAN_PROMPT").replaceAll("\\s+", " "))
+                .contains("The diagrams carry the mechanism, so the numbered lines under them do not retell it.");
+        assertThat(promptField("SPEC_REVIEW_PROMPT").replaceAll("\\s+", " "))
+                .as("read as every line under a diagram, it flags At a glance's Adds and Needs you lines")
+                .contains("A numbered line under a diagram does not retell it.")
+                .doesNotContain("The lines under each diagram do not retell it.");
+    }
+
+    @Test
     void noSpecWordingFromBeforeTheFirstScreenSurvives() throws Exception {
         for (String name : new String[] {"SPEC_AND_PLAN_PROMPT", "SPEC_REVIEW_PROMPT"}) {
             assertThat(promptField(name).replaceAll("\\s+", " "))

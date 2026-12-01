@@ -130,6 +130,16 @@ class StoryDesignPromptConventionsTest {
                 .doesNotContain("No solution yet");
     }
 
+    @Test
+    void retellRuleCoversOnlyTheNumberedLines() {
+        assertThat(collapsed(DRAFT_STORY_SPEC_PROMPT))
+                .contains("The diagrams carry the mechanism, so the numbered lines under them do not retell it.");
+        assertThat(collapsed(STORY_SPEC_REVIEW_PROMPT))
+                .as("read as every line under a diagram, it flags At a glance's Adds and Needs you lines")
+                .contains("A numbered line under a diagram does not retell it.")
+                .doesNotContain("The lines under each diagram do not retell it.");
+    }
+
     /** The text from the line-anchored heading {@code from} up to the next {@code to}. */
     private static String section(String prompt, String from, String to) {
         int start = prompt.indexOf(from);
