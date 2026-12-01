@@ -36,6 +36,9 @@ class RepoSessionsTemplatesTest extends SharedContextTest {
     /** A command that changes a repo or runs `gh`: with several repos, only that repo's session may run it. */
     private static final Pattern REPO_ACTION = Pattern.compile("`(git (add|commit|push|rebase|mv)|gh (pr|repo))\\b");
 
+    /** A passage may defer to Code Review's fix-up passage, which carries the rule itself. */
+    private static final String CODE_FIXES_POINTER = "\"Code fixes go to git\"";
+
     /** Where a prompt passage starts: a heading, a banner, or a bold lead-in at the start of a line. */
     private static final Pattern PASSAGE_START = Pattern.compile("(?m)^(?=## |═|\\*\\*)");
 
@@ -164,9 +167,12 @@ class RepoSessionsTemplatesTest extends SharedContextTest {
                 if (REPO_ACTION.matcher(passage).find()) {
                     String where = n.name() + ": " + passage.lines().findFirst().orElse("");
                     governed.add(where);
+                    String[] routes = n.prompt().contains("**Code fixes go to git")
+                            ? new String[] {"`ask_repos`", CODE_FIXES_POINTER}
+                            : new String[] {"`ask_repos`"};
                     softly.assertThat(passage)
                             .as("%s — with several repos, only the repo's own session may run this", where)
-                            .contains("`ask_repos`");
+                            .containsAnyOf(routes);
                 }
             }
         }
@@ -199,6 +205,32 @@ class RepoSessionsTemplatesTest extends SharedContextTest {
                     .doesNotContain("is pushed to origin");
         }
         softly.assertAll();
+    }
+
+    @Test
+    void prSectionsRunGhInEachReposSessionAndRegisterPrAtTheRoot() {
+        Map<String, String> prSection = Map.of(
+                TaskDeliveryGraph.IMPLEMENT, "## Opening and updating pull requests",
+                TaskDeliveryGraph.CODE_REVIEW, "**Keeping pull requests current.**");
+        List<SeededNode> nodes = latestNodes().stream()
+                .filter(n -> prSection.containsKey(n.label()))
+                .toList();
+        assertThat(nodes).as("two Implement and two Code Review nodes").hasSize(4);
+        assertThat(nodes).allSatisfy(n -> {
+            String heading = prSection.get(n.label());
+            String section = PASSAGE_START
+                    .splitAsStream(n.prompt())
+                    .filter(p -> p.startsWith(heading))
+                    .findFirst()
+                    .orElseThrow(() -> new AssertionError(n.name() + " has no passage " + heading))
+                    .replaceAll("\\s+", " ");
+            assertThat(section)
+                    .as("%s: this sentence is what sends the section's `gh` commands to each repo's session", n.name())
+                    .contains("With several repos, run the `gh` commands below in each repo's session:"
+                            + " one `ask_repos` call per step, one request per repo.")
+                    .as("%s: a repo session never runs register-pr", n.name())
+                    .contains("`register-pr` always runs here.");
+        });
     }
 
     private List<SeededNode> exploringNodes() {

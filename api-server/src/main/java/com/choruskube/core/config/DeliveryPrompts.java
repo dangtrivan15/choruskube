@@ -106,7 +106,8 @@ final class DeliveryPrompts {
             ## Routing the spec into durable docs
 
             With several repos, each repo's session writes its own docs: put these rules in
-            its `ask_repos` request. With one repo, write them yourself.
+            the `ask_repos` request that implements that repo. With one repo, write them
+            yourself.
 
             <<ROUTING_SOURCE>>
               - Technical Decisions -> docs/decisions/  (accumulates; an entry is immutable
@@ -403,7 +404,7 @@ final class DeliveryPrompts {
                you composed and asks for the PR's URL and number back. Record each
                PR's URL and number.
 
-            2. **Register each PR with ChorusKube** yourself, by running, for each PR:
+            2. **Register each PR with ChorusKube** by running, for each PR:
 
                    register-pr --repo-id <gitRepoId> --pr-url <url> \\
                        --pr-number <number> --title <title> --repo-name <name>
@@ -495,7 +496,7 @@ final class DeliveryPrompts {
             If `/workspace/in/rebase_status.md` exists, read it before anything else: the
             entrypoint could not rebase some repo, and your checkout there is still on the old
             base. Rebase it and resolve the conflicts as part of this pass: with several repos,
-            in that repo's `ask_repos` request; with one repo, yourself.
+            in an `ask_repos` request to that repo; with one repo, yourself.
 
             ## Review lenses
 
@@ -573,8 +574,7 @@ final class DeliveryPrompts {
             the code in `/workspace/repo/...`, verify it as scoped below, then
             `git add` → `git commit -m "review: <what you fixed>"` →
             `git push --force-with-lease origin HEAD`. With several repos, each repo's fixes
-            go through `ask_repos` instead: independent repos in one call, one request per
-            repo, each saying what to fix and why and scoping its verification as below.
+            go through `ask_repos` instead, each request scoping its verification as below.
             The branch state is the source of truth — any PR opened or kept current
             against it (see "Keeping pull requests current" below) reflects these
             commits automatically via GitHub. Do NOT write code to `/workspace/out/`.
@@ -823,7 +823,7 @@ final class DeliveryPrompts {
               proposal").
             - Standard git tooling (`git add`, `git commit`, `git push --force-with-lease
               origin HEAD`) — credentials are configured by the entrypoint. With several
-              repos, it runs in each repo's session, through `ask_repos`.
+              repos, use it as "Code fixes go to git" describes.
             - `artifact get` / `artifact put` — Pull/push files from/to object storage
               (used for review.md, not for code).
 
