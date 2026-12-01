@@ -26,6 +26,15 @@ const BASE_MERMAID_CONFIG = {
 // that is its defaults, startOnLoad included.
 mermaid.initialize(BASE_MERMAID_CONFIG);
 
+// mermaid.render reads the global config when its turn in mermaid's own queue comes, not when it
+// is called, so a retry's untinted config would reach a render another diagram queued meanwhile.
+let renderTail: Promise<unknown> = Promise.resolve();
+function renderAlone<T>(job: () => Promise<T>): Promise<T> {
+  const run = renderTail.then(job);
+  renderTail = run.catch(() => undefined);
+  return run;
+}
+
 const REMARK_PLUGINS = [remarkGfm, remarkAlerts];
 
 const ALERT_STYLES: Record<AlertKind, { title: string; tone: StatusTone; icon: LucideIcon }> = {
@@ -145,24 +154,26 @@ function MermaidDiagram({ source }: { source: string }) {
   useEffect(() => {
     let cancelled = false;
     setError(null);
-    const tokens = readMermaidThemeTokens();
     // mermaid.render first removes whatever element holds its id, which is the diagram on screen.
     const id = `${renderId}-${++renders.current}`;
     const draw = (config: MermaidConfig, text: string): Promise<RenderResult> => {
       mermaid.initialize({ ...BASE_MERMAID_CONFIG, ...config });
       return mermaid.render(id, text);
     };
-    new Promise<RenderResult>((resolve) =>
-      resolve(draw(mermaidThemeConfig(tokens, theme === "dark"), withDiffStrokes(healedSource, tokens))),
-    )
-      .catch(async (themedError: unknown) => {
-        // Retry untinted only when the theme is to blame: the base config is global, so a broken
-        // source retried here would strip the tint from every diagram queued behind it.
+    renderAlone(async (): Promise<RenderResult | null> => {
+      if (cancelled) return null;
+      const tokens = readMermaidThemeTokens();
+      try {
+        return await draw(mermaidThemeConfig(tokens, theme === "dark"), withDiffStrokes(healedSource, tokens));
+      } catch (themedError: unknown) {
+        // Retry untinted only when the theme is to blame: a source that does not parse would
+        // fail again.
         if (!(await mermaid.parse(healedSource, { suppressErrors: true }))) throw themedError;
         return draw({}, healedSource);
-      })
+      }
+    })
       .then((result) => {
-        if (!cancelled) setSvg(result.svg);
+        if (result && !cancelled) setSvg(result.svg);
       })
       .catch((e: unknown) => {
         if (!cancelled) {

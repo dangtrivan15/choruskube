@@ -66,7 +66,9 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
     // before timing out, not a day.
     // v55: specs open with a first screen for the spec gate (one diff diagram classed
     // added/removed/changed); PR bodies open with one for the merge gate.
-    static final int CURRENT_VERSION = 55;
+    // v56: the rule that the lines under a diagram do not retell it covers only the numbered
+    // lines, not At a glance's Adds, Needs you, My calls and Not doing.
+    static final int CURRENT_VERSION = 56;
 
     private static final String TEMPLATE_NAME = "Feature Development";
 
@@ -208,9 +210,9 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
             code used) rides on that fix's number rather than getting a flaw of its
             own.
 
-            The diagrams carry the mechanism, so the lines under them do not retell
-            it. A reviewer who reads only At a glance should know what changes, why,
-            and what it costs.
+            The diagrams carry the mechanism, so the numbered lines under them do not
+            retell it. A reviewer who reads only At a glance should know what changes,
+            why, and what it costs.
 
             ## 3. Architecture
 
@@ -627,7 +629,7 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
                 same nodes after the change, each fix at its flaw's number. Every
                 flaw has a fix or a Caveat, and every fix answers a flaw. Nodes are
                 components: endpoint, class, field and table names move to
-                Architecture. The lines under each diagram do not retell it.
+                Architecture. A numbered line under a diagram does not retell it.
                 Approach names a pattern only when one really applies, says what
                 makes it that pattern, and otherwise leaves the slot out.
                 Architecture's diagrams zoom in: none redraws the At a glance

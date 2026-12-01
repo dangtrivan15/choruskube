@@ -72,11 +72,11 @@ class BaseTaskDeliverySeederTest extends SharedContextTest {
         return nodeDefRepo.findById(node.getNodeDefinitionId()).orElseThrow();
     }
 
-    // What VERSION 4 seeds: its prompts (shared DeliveryPrompts text included), node configs,
+    // What VERSION 5 seeds: its prompts (shared DeliveryPrompts text included), node configs,
     // input specs and graph. A stored version is never re-seeded, so a change here without a bump
     // leaves existing databases on the old template: bump VERSION and update both pins together.
-    private static final int PINNED_VERSION = 4;
-    private static final String PINNED_SHA256 = "465fafe78b94e832665ee2e91a154ef2e318f5dac241790839dc3d8c12ce04b6";
+    private static final int PINNED_VERSION = 5;
+    private static final String PINNED_SHA256 = "131af11a9cd500be9591b4c13ad74cee9693a829bcc6339f5f2ba83d51043c5f";
 
     @Test
     void versionTripwire() throws Exception {

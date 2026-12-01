@@ -208,8 +208,9 @@ final class TaskDeliveryPrompts {
             and runtime contract, and a bulleted "who does what" with each bullet labelled
             by the repo it concerns. Name the Technical Decision a seam embodies by its
             title. When the Task changes the runtime flow the story spec draws, close
-            with `### Runtime Flow`: the end state as one mermaid `sequenceDiagram`, never a
-            redraw of the At a glance diagram. No code snippets and no file paths.
+            with `### Runtime Flow`: the end state as one mermaid `sequenceDiagram`,
+            never a redraw of the At a glance diagram. No code snippets and no file
+            paths.
 
             ## Technical Decisions
 

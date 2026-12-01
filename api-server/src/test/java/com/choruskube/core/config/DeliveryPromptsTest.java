@@ -30,7 +30,7 @@ class DeliveryPromptsTest {
 
     @Test
     void featureDevelopmentPromptsAreByteIdentical() throws Exception {
-        assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(55);
+        assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(56);
         assertThat(sha256(DeliveryPrompts.implement(FEATURE_DEVELOPMENT))).isEqualTo(IMPLEMENT_SHA256);
         assertThat(sha256(DeliveryPrompts.codeReview(FEATURE_DEVELOPMENT))).isEqualTo(CODE_REVIEW_SHA256);
     }
@@ -275,6 +275,33 @@ class DeliveryPromptsTest {
         assertThat(reviewMust).isNotNegative();
         assertThat(reviewFold).isGreaterThan(reviewMust);
         assertThat(reviewApproach).isGreaterThan(reviewFold);
+    }
+
+    @ParameterizedTest
+    @EnumSource(DeliveryPrompts.SpecSource.class)
+    void prBodyWritesYouMustOnlyWhenThereIsSomethingToDo(DeliveryPrompts.SpecSource source) {
+        assertThat(collapsedImplement(source))
+                .as("an empty You must above the fold reads as a task the merger cannot find")
+                .contains("**c. `## You must`** — ONLY if it is non-empty")
+                .contains("a section with nothing in it is omitted: no heading, no \"none\" note");
+        assertThat(collapsedCodeReview(source))
+                .contains("**`## You must`**, only if non-empty")
+                .contains("with any empty section omitted (never a \"none\" note)");
+    }
+
+    @ParameterizedTest
+    @EnumSource(DeliveryPrompts.SpecSource.class)
+    void prBodyKeepsNoSectionFromBeforeTheFirstScreen(DeliveryPrompts.SpecSource source) {
+        for (String body : new String[] {collapsedImplement(source), collapsedCodeReview(source)}) {
+            assertThat(body)
+                    .as("You must and How verified replaced these; keeping both asks for every item twice")
+                    .doesNotContain("`## Test plan`")
+                    .doesNotContain("`## Operator actions`")
+                    .doesNotContain("Open decisions")
+                    .as("the PR body copies the At a glance diagram, the only one the spec still draws")
+                    .doesNotContain("Approach diagram")
+                    .doesNotContain("two diagrams");
+        }
     }
 
     @ParameterizedTest

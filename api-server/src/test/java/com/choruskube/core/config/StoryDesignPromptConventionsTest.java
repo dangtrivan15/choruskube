@@ -102,6 +102,54 @@ class StoryDesignPromptConventionsTest {
     }
 
     @Test
+    void draftApproachLeavesTheDiagramToAtAGlanceAndPairsItsNumbersWithContext() {
+        String approach = collapsed(section(DRAFT_STORY_SPEC_PROMPT, "\n## Approach\n", "\n## Architecture\n"));
+        assertThat(approach)
+                .as("At a glance holds the after-picture; a diagram here is a second one")
+                .startsWith(" ## Approach The At a glance diagram shows the change.")
+                .doesNotContain("mermaid")
+                .doesNotContain("flowchart")
+                .as("a fix numbered against nothing in Context answers a need nobody was shown")
+                .contains("The numbers pair Context with At a glance.");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"draft", "review"})
+    void noWordingFromBeforeTheFirstScreenSurvives(String name) {
+        assertThat(collapsed(prompt(name)))
+                .as("%s: At a glance took the Approach diagram's place and made the spec ten sections", name)
+                .doesNotContainPattern("(?i)\\bnine sections\\b")
+                .doesNotContain("redraw the Approach diagram")
+                .doesNotContain("redraws the Approach diagram")
+                .doesNotContain("two diagrams")
+                .doesNotContain("Redraw the Context diagram")
+                .doesNotContain("Context and Approach each holding one flowchart")
+                .doesNotContain("Approach redraws the same nodes")
+                .as("%s: At a glance sits above Context, so no solution comes after Context", name)
+                .doesNotContain("before any solution")
+                .doesNotContain("No solution yet");
+    }
+
+    @Test
+    void retellRuleCoversOnlyTheNumberedLines() {
+        assertThat(collapsed(DRAFT_STORY_SPEC_PROMPT))
+                .contains("The diagrams carry the mechanism, so the numbered lines under them do not retell it.");
+        assertThat(collapsed(STORY_SPEC_REVIEW_PROMPT))
+                .as("read as every line under a diagram, it flags At a glance's Adds and Needs you lines")
+                .contains("A numbered line under a diagram does not retell it.")
+                .doesNotContain("The lines under each diagram do not retell it.");
+    }
+
+    /** The text from the line-anchored heading {@code from} up to the next {@code to}. */
+    private static String section(String prompt, String from, String to) {
+        int start = prompt.indexOf(from);
+        assertThat(start).as("heading %s", from.strip()).isNotNegative();
+        int end = prompt.indexOf(to, start + from.length());
+        assertThat(end).as("heading %s after %s", to.strip(), from.strip()).isNotNegative();
+        return prompt.substring(start, end);
+    }
+
+    @Test
     void reviewPromptChecksTheFirstScreen() {
         assertThat(collapsed(STORY_SPEC_REVIEW_PROMPT))
                 .contains("`## At a glance`")

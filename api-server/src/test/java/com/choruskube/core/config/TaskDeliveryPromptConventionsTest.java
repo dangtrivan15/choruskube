@@ -285,12 +285,38 @@ class TaskDeliveryPromptConventionsTest {
     @Test
     void analyzeTaskSpecKeepsOneDiagramAboveTheFold() {
         assertThat(ANALYZE_PROMPT).doesNotContain("Redraw the Context diagram as it works after the Task");
+        int start = ANALYZE_PROMPT.indexOf("\n## Approach\n");
+        int end = ANALYZE_PROMPT.indexOf("\n## Architecture\n");
+        assertThat(start).isNotNegative();
+        assertThat(end).isGreaterThan(start);
+        assertThat(collapsed(ANALYZE_PROMPT.substring(start, end)))
+                .as("At a glance holds the after-picture; a diagram here is a second one")
+                .startsWith(" ## Approach The At a glance diagram shows the change.")
+                .doesNotContain("mermaid")
+                .doesNotContain("flowchart")
+                .as("a fix numbered against nothing in Context answers a need nobody was shown")
+                .contains("Every number pairs Context with At a glance");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"analyze", "task_spec_review"})
+    void noWordingFromBeforeTheFirstScreenSurvives(String name) {
+        assertThat(collapsed(prompt(name)))
+                .as("%s: task_spec.md opens with At a glance, which took the Approach diagram's place", name)
+                .doesNotContain("opening with \"What this adds to the Story spec\"")
+                .doesNotContain("task_spec.md opens with \"What this adds to the Story spec\"")
+                .doesNotContain("Redraw the Context diagram")
+                .doesNotContain("Context and Approach each holding one flowchart")
+                .doesNotContain("Approach redraws the same nodes")
+                .doesNotContain("pull request's Context and Approach");
     }
 
     @Test
     void taskSpecReviewChecksTheFirstScreen() {
         assertThat(collapsed(TASK_SPEC_REVIEW_PROMPT))
-                .contains("`## At a glance`")
+                .as("the format reference lists At a glance first; a bare heading match passes anywhere")
+                .contains("with exactly these headings and no numbers: `## At a glance`,"
+                        + " `## What this adds to the Story spec`, `## Context`, `## Approach`,")
                 .contains("At a glance and Context each holding one flowchart")
                 .as("a check appended to another item is skimmed with it")
                 .contains("15. **First screen**: `## At a glance` fits one screen")

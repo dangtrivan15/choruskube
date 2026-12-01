@@ -71,14 +71,17 @@ test.describe("Documentation", () => {
       diagram.locator("g.node.added rect, g.node.added polygon").first().evaluate(
         (el) => getComputedStyle(el).stroke,
       );
-    const removedStroke = () =>
-      diagram.locator('path[data-et="edge"][id$="e2"]').first().evaluate(
+    const edgeStroke = (id: string) => () =>
+      diagram.locator(`path[data-et="edge"][id$="${id}"]`).first().evaluate(
         (el) => getComputedStyle(el).stroke,
       );
+    const addedEdgeStroke = edgeStroke("e1");
+    const removedStroke = edgeStroke("e2");
 
     const successBefore = await resolveColor(page, "var(--status-success)");
     const errorBefore = await resolveColor(page, "var(--status-error)");
     await expect.poll(addedStroke).toBe(successBefore);
+    await expect.poll(addedEdgeStroke).toBe(successBefore);
     await expect.poll(removedStroke).toBe(errorBefore);
 
     await toggleTheme(page);
@@ -88,6 +91,7 @@ test.describe("Documentation", () => {
     expect(successAfter).not.toBe(successBefore);
     expect(errorAfter).not.toBe(errorBefore);
     await expect.poll(addedStroke).toBe(successAfter);
+    await expect.poll(addedEdgeStroke).toBe(successAfter);
     await expect.poll(removedStroke).toBe(errorAfter);
   });
 

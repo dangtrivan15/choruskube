@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DIFF_CLASSES,
   mermaidThemeConfig,
@@ -121,6 +121,82 @@ describe("readMermaidThemeTokens", () => {
     expect(tokens.card).toBe("");
     expect(tokens.success).toBe("rgba(255, 255, 255, 0.55)");
   });
+
+  it("drops a hex token of a length no color has when it cannot be normalized", () => {
+    for (const value of ["#12345", "#1234567"]) {
+      document.documentElement.style.setProperty("--card", value);
+      expect(readMermaidThemeTokens().card).toBe("");
+    }
+  });
+});
+
+describe("readMermaidThemeTokens with a canvas", () => {
+  /** A 2D context whose fillStyle ignores a value `accepts` rejects, as a browser ignores one it
+   *  cannot parse, and whose one pixel reads back as `pixel`. */
+  function stubCanvas(pixel: number[], accepts: (value: string) => boolean) {
+    let fill = "#000000";
+    const context = {
+      get fillStyle() {
+        return fill;
+      },
+      set fillStyle(value: string) {
+        if (value === "black") fill = "#000000";
+        else if (value === "white") fill = "#ffffff";
+        else if (accepts(value)) fill = value;
+      },
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      getImageData: vi.fn(() => ({ data: Uint8ClampedArray.from(pixel) })),
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      context as unknown as CanvasRenderingContext2D,
+    );
+    return context;
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    for (const p of ["--card", "--input"]) {
+      document.documentElement.style.removeProperty(p);
+    }
+  });
+
+  it("paints a wide-gamut token and reads it back as hex", () => {
+    const context = stubCanvas([86, 148, 159, 255], (v) => v.startsWith("oklch("));
+    document.documentElement.style.setProperty("--card", "oklch(0.7 0.1 200)");
+    expect(readMermaidThemeTokens().card).toBe("#56949f");
+    expect(context.fillRect).toHaveBeenCalledWith(0, 0, 1, 1);
+  });
+
+  it("keeps a translucent pixel's alpha as a fourth hex pair", () => {
+    stubCanvas([1, 2, 3, 128], (v) => v.startsWith("color("));
+    document.documentElement.style.setProperty("--card", "color(display-p3 0 0 0 / 0.5)");
+    expect(readMermaidThemeTokens().card).toBe("#01020380");
+  });
+
+  it("drops a value the canvas does not take as a color", () => {
+    stubCanvas([0, 0, 0, 255], () => false);
+    document.documentElement.style.setProperty("--card", "not-a-color");
+    expect(readMermaidThemeTokens().card).toBe("");
+  });
+
+  it("passes a value mermaid parses through without painting it", () => {
+    const context = stubCanvas([0, 0, 0, 255], () => true);
+    document.documentElement.style.setProperty("--input", "#797593");
+    expect(readMermaidThemeTokens().input).toBe("#797593");
+    expect(context.getImageData).not.toHaveBeenCalled();
+  });
+
+  it("keeps only mermaid's own formats when getContext throws", () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => {
+      throw new Error("no canvas");
+    });
+    document.documentElement.style.setProperty("--card", "oklch(0.7 0.1 200)");
+    document.documentElement.style.setProperty("--input", "#797593");
+    const tokens = readMermaidThemeTokens();
+    expect(tokens.card).toBe("");
+    expect(tokens.input).toBe("#797593");
+  });
 });
 
 describe("withDiffStrokes", () => {
@@ -132,10 +208,29 @@ describe("withDiffStrokes", () => {
     expect(out).not.toContain("classDef removed");
   });
 
+  // One classDef line may define several classes; an edge of any of them is colored only by the
+  // appended line.
+  it("appends the token stroke for a diff class named in a multi-name classDef", () => {
+    const src = "flowchart LR\n  a e1@==> b\n  class e1 added\n  classDef base,added stroke-width:3px";
+    expect(withDiffStrokes(src, TOKENS)).toContain(`classDef added stroke:${TOKENS.success}`);
+  });
+
   // A classDef value is split on commas and ends at a space, so anything but hex corrupts the line.
   it("appends nothing for a status token that is not hex", () => {
     for (const success of ["rgba(1, 2, 3, 0.5)", "oklch(0.7 0.1 200)", "not-a-color"]) {
       expect(withDiffStrokes(SRC, { ...TOKENS, success })).toBe(SRC);
+    }
+  });
+
+  it("appends nothing for a hex token of a length no color has", () => {
+    for (const success of ["#12", "#12345", "#1234567", "#123456789"]) {
+      expect(withDiffStrokes(SRC, { ...TOKENS, success })).toBe(SRC);
+    }
+  });
+
+  it("appends a hex token of every length a color has", () => {
+    for (const success of ["#abc", "#abcd", "#aabbcc", "#aabbccdd"]) {
+      expect(withDiffStrokes(SRC, { ...TOKENS, success })).toContain(`classDef added stroke:${success}`);
     }
   });
 

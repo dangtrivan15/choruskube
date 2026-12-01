@@ -132,9 +132,9 @@ final class StoryDesignPrompts {
             code used) rides on that fix's number rather than getting a flaw of its
             own.
 
-            The diagrams carry the mechanism, so the lines under them do not retell
-            it. A reviewer who reads only At a glance should know what changes, why,
-            and what it costs.
+            The diagrams carry the mechanism, so the numbered lines under them do not
+            retell it. A reviewer who reads only At a glance should know what changes,
+            why, and what it costs.
 
             ## Architecture
 
@@ -739,7 +739,7 @@ final class StoryDesignPrompts {
                 same nodes after the change, each fix at its flaw's number. Every flaw
                 has a fix or a Caveat, and every fix answers a flaw. Nodes are
                 components: endpoint, class, field and table names move to
-                Architecture. The lines under each diagram do not retell it.
+                Architecture. A numbered line under a diagram does not retell it.
                 Approach names a pattern only when one really applies, says what
                 makes it that pattern, and otherwise leaves the slot out.
                 Architecture's diagrams zoom in: none redraws the At a glance
