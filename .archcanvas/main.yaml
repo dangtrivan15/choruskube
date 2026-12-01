@@ -5,8 +5,14 @@ project:
     Open-source AI-agent workflow orchestrator. This canvas shows the separately
     deployable units and the external systems they call, nothing finer. Each
     first-party unit has a child canvas one zoom level down. Where each unit runs,
-    and which edges cross a trust boundary, is in deployments/. Context:
+    and which edges cross a trust boundary, is in the zones at the end of this
+    canvas. Any core install is run by one operator: the Docker Compose stacks
+    (docker-compose.yaml, docker-compose.e2e.yaml), or a Worker running the
+    Kubernetes executor in the operator's own cluster. Core treats agents as the
+    operator's own on either, so both draw the same single trust zone. Context:
     README.md, ARCHITECTURE.md, docs/decisions/.
+trustLevels: [external, operator]
+default: operator
 nodes:
   - id: web-ui
     ref: web-ui.yaml
@@ -59,6 +65,28 @@ nodes:
     args: { provider: Anthropic }
     displayName: Anthropic API
     description: Claude model API, called by the Claude Code session inside each AI node.
+  - id: operator
+    type: zone/environment
+    displayName: The operator's install
+    description: >-
+      A trusted single-operator environment, not a security boundary between
+      the workloads it runs: an agent may reach any service, the database,
+      Temporal and every object-store port included. The install is assumed to
+      sit on a network its operator trusts. People who do not trust each other
+      must not share one; keeping untrusted agents apart is the job of a
+      deployment built for that, with its own controls.
+    trust: operator
+    decision: SECURITY.md
+    # Deliberately empty: SECURITY.md's threat model says nothing here is a boundary.
+    enforcedBy: []
+  - id: internet
+    type: zone/network
+    displayName: Third-party services
+    description: >-
+      Services the install calls out to and does not run. Nothing here calls
+      in.
+    trust: external
+    contains: [github, anthropic]
 edges:
   - from:
       node: web-ui
