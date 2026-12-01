@@ -32,8 +32,9 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
 # outcomes — 2.1.182 capped how long `claude -p` waits for background subagents,
 # and 2.1.198 made subagents run in the background by default. An unpinned
 # install adopts those on any rebuild, with no change in this repo. Bump
-# deliberately and re-run scripts/oss-smoke.sh. This pin also decides which model
-# the `opus`/`sonnet` aliases in ModelIds.java resolve to.
+# deliberately and re-run scripts/oss-smoke.sh and
+# agent-images/claude-code/test/live/repo-sessions-live.sh. This pin also decides
+# which model the `opus`/`sonnet` aliases in ModelIds.java resolve to.
 ARG CLAUDE_CODE_VERSION=2.1.280
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
 
