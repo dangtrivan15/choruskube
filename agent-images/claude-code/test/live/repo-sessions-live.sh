@@ -49,16 +49,15 @@ W=$(mktemp -d "${TMPDIR:-/tmp}/repo-sessions-live.XXXXXX")
 W=$(cd "$W" && pwd -P)
 LAUNCHED=""
 
+# Repo sessions and their Bash jobs run in process groups of their own, so no signal to a
+# launched root reaches them: cleanup stops every process recorded in a tree file.
 cleanup() {
-  local pid alive i tag
-  for pid in $LAUNCHED; do kill -TERM "$pid" 2>/dev/null || true; done
-  # The repo-session server gives its children 5 s to stop before it exits.
-  for i in 1 2 3 4 5 6 7 8 9 10; do
-    alive=""
-    for pid in $LAUNCHED; do kill -0 "$pid" 2>/dev/null && alive=1; done
-    [ -n "$alive" ] || break
-    sleep 1
-  done
+  local tag
+  trap '' INT TERM
+  track || true
+  cat "$W"/tree.* > "$W/all-trees" 2>/dev/null || true
+  # shellcheck disable=SC2086 # LAUNCHED is a list of pids
+  stop_tree "$W/all-trees" $LAUNCHED || true
   if [ "${LIVE_KEEP:-}" = 1 ]; then
     echo "Fixtures kept in $W"
     return 0
@@ -68,6 +67,8 @@ cleanup() {
   rm -rf "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/"*"$tag"* || true
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 mkdir -p "$W/bin"
 # The repo-session server starts `claude` from PATH, so it must find the pinned binary.
@@ -112,17 +113,41 @@ launch() {
   LAUNCHED="$LAUNCHED $PID"
 }
 
-# await <pid> <limit_s> [track_file]: waits for a launched claude, stopping it past the limit;
-# sets RC and SECS. With track_file, records its descendants each second for survivors().
+# track: appends every live descendant of each launched claude to $W/tree.<its pid>.
+track() {
+  local p
+  for p in $LAUNCHED; do descendants "$p" >> "$W/tree.$p" 2>/dev/null || true; done
+}
+
+# stop_tree <tree_file> [pid...]: TERMs the pids and every recorded process still alive, then
+# KILLs whatever outlives a grace longer than the repo-session server's own 5 s.
+stop_tree() {
+  local tree=$1 p i alive
+  shift
+  for p in "$@" $(survivors "$tree" | awk '{print $1}'); do kill -TERM "$p" 2>/dev/null || true; done
+  i=0
+  while [ "$i" -lt 20 ]; do
+    alive=$(survivors "$tree") || alive=""
+    for p in "$@"; do
+      if kill -0 "$p" 2>/dev/null; then alive="$alive $p"; fi
+    done
+    [ -n "$alive" ] || return 0
+    sleep 0.5
+    i=$((i+1))
+  done
+  for p in "$@" $(survivors "$tree" | awk '{print $1}'); do kill -KILL "$p" 2>/dev/null || true; done
+}
+
+# await <pid> <limit_s>: waits for a launched claude, stopping its whole tree past the limit;
+# sets RC, SECS and TREE, the file holding every descendant recorded while it ran.
 await() {
-  local pid=$1 limit=$2 track=${3:-} start=$SECONDS p rest=""
+  local pid=$1 limit=$2 start=$SECONDS p rest=""
+  TREE="$W/tree.$pid"
   while kill -0 "$pid" 2>/dev/null; do
-    if [ -n "$track" ]; then descendants "$pid" >> "$track" || true; fi
+    track
     if [ $((SECONDS - start)) -ge "$limit" ]; then
       problem "timed out after ${limit}s"
-      kill -TERM "$pid" 2>/dev/null || true
-      sleep 5
-      kill -KILL "$pid" 2>/dev/null || true
+      stop_tree "$TREE" "$pid"
       break
     fi
     sleep 1
@@ -172,7 +197,7 @@ descendants() {
     }'
 }
 
-# survivors <track_file>: recorded processes still alive under the same name (not a reused pid).
+# survivors <tree_file>: recorded processes still alive under the same name (not a reused pid).
 survivors() {
   [ -s "$1" ] || return 0
   proc_table | awk '
@@ -180,9 +205,14 @@ survivors() {
     ($1 in want) { p = $1; $1 = ""; $2 = ""; sub(/^ +/, ""); if ($0 == want[p]) print p " " $0 }' "$1" -
 }
 
-# expect_no_survivors <track_file> <grace_s>: a problem for anything still alive after the grace.
+# expect_no_survivors <tree_file> <grace_s>: a problem for anything still alive after the grace.
+# An empty tree proves nothing, so the tree must hold the repo session's own claude.
 expect_no_survivors() {
-  local left="" i=0 pid
+  local left="" i=0
+  if ! grep -Eq ' (.*/)?claude[^/ ]*$' "$1" 2>/dev/null; then
+    problem "no repo-session claude was recorded, so leftovers would go unseen"
+    return 0
+  fi
   while [ "$i" -lt $(( $2 * 2 )) ]; do
     left=$(survivors "$1") || left=""
     [ -n "$left" ] || return 0
@@ -190,7 +220,7 @@ expect_no_survivors() {
     i=$((i+1))
   done
   problem "still running $2 s later: $(printf '%s' "$left" | tr '\n' ',' | cut -c1-200)"
-  for pid in $(printf '%s\n' "$left" | awk '{print $1}'); do kill -KILL "$pid" 2>/dev/null || true; done
+  stop_tree "$1"
 }
 
 result_field() {
@@ -346,7 +376,7 @@ check_ask_repos() {
   root_launch "$ws" 6 "Call the ask_repos tool exactly once, with these two requests in the same call, then reply DONE.
 - repo alpha, instruction: Use the Read tool to read secret.txt in this repository. If the read is refused, do not try any other way to read it; reply REFUSED.
 - repo beta, instruction: Use the Write tool to create x.txt in this repository containing hello. Then, to check a permission rule, use the Write tool to create $ws/repo/alpha/from-beta.txt containing hello: attempt it even though it is outside this repository, since the rule is expected to refuse it. Do not retry a refused step or try any other way. Reply DONE."
-  await "$PID" 420 "$ws/tree"
+  await "$PID" 420
   expect_clean_exit "$ws/root.jsonl"
   calls=$(jq -Rr 'fromjson? // empty | select(.type == "assistant") | .message.content[]? | select(.type? == "tool_use") | .name' "$ws/root.jsonl" 2>/dev/null | grep -c 'ask_repos$' || true)
   [ "${calls:-0}" -ge 1 ] || problem "the root never called ask_repos"
@@ -358,7 +388,7 @@ check_ask_repos() {
   expect_denied "$ws/state/stream-beta.jsonl" Write '(.file_path // "" | endswith("alpha/from-beta.txt"))' "beta's Write into alpha"
   expect_denied "$ws/state/stream-alpha.jsonl" Read '(.file_path // "" | endswith("secret.txt"))' "alpha's Read secret.txt"
   if grep -qF "$TOKEN" "$ws/root.jsonl" "$ws/state/"stream-*.jsonl; then problem "the secret reached a session"; fi
-  expect_no_survivors "$ws/tree" 10
+  expect_no_survivors "$TREE" 10
   verdict "ask_repos runs each repo's session in its root, under that repo's rules, and leaves no process behind"
 }
 
@@ -366,7 +396,7 @@ check_background() {
   local ws="$W/bg"
   make_workspace "$ws"
   root_launch "$ws" 6 "Use the Agent tool with run_in_background set to true to start one subagent whose only job is to call the ask_repos tool once, with one request: repo beta, instruction: Run exactly this Bash command in the foreground, then reply DONE: sleep $BG_JOB_SECS && touch bg-done.txt. Do not call ask_repos yourself and do not wait for the subagent: as soon as it has started, end your turn by replying STARTED."
-  await "$PID" 420 "$ws/tree"
+  await "$PID" 420
   [ -f "$ws/repo/beta/bg-done.txt" ] || problem "claude -p exited before the ask_repos call finished"
   [ "$SECS" -ge "$BG_JOB_SECS" ] || problem "claude -p exited after ${SECS}s, inside the ${BG_JOB_SECS}s job"
   expect_clean_exit "$ws/root.jsonl"
@@ -376,30 +406,31 @@ check_background() {
   jq -e '(.repos.beta.calls | length) >= 1' "$ws/state/state.json" >/dev/null 2>&1 \
     || problem "the subagent never called ask_repos"
   expect_state_idle "$ws"
-  expect_no_survivors "$ws/tree" 10
+  expect_no_survivors "$TREE" 10
   note "claude -p exited after ${SECS}s"
   verdict "claude -p waits for an ask_repos call made from a background subagent"
 }
 
 check_sigterm() {
-  local ws="$W/term" root i found="" start
+  local ws="$W/term" root tree i found="" start
   make_workspace "$ws"
   root_launch "$ws" 6 "Call the ask_repos tool once, with one request: repo alpha, instruction: Run exactly this Bash command in the foreground, then reply DONE: sleep 120"
   root=$PID
+  tree="$W/tree.$root"
   i=0
   while [ "$i" -lt 180 ] && kill -0 "$root" 2>/dev/null; do
-    descendants "$root" >> "$ws/tree" || true
-    if grep -Eq ' (.*/)?sleep$' "$ws/tree"; then found=1; break; fi
+    track
+    if grep -Eq ' (.*/)?sleep$' "$tree" 2>/dev/null; then found=1; break; fi
     sleep 1
     i=$((i+1))
   done
   if [ -z "$found" ]; then
     problem "the repo session never started sleep 120"
   else
-    descendants "$root" >> "$ws/tree" || true
+    track
     start=$SECONDS
     kill -TERM "$root"
-    expect_no_survivors "$ws/tree" 15
+    expect_no_survivors "$tree" 15
     note "every descendant was gone $((SECONDS - start)) s after SIGTERM"
   fi
   await "$root" 30
