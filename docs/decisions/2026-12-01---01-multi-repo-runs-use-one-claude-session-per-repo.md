@@ -123,11 +123,12 @@ to the root leaving no process behind. CI never runs it. Run it whenever the Cla
 
 ## Known limits
 
-- **A forced kill doesn't reach a running Bash job.** Claude Code's Bash tool runs each command in
-  its own process group. A SIGKILL to a repo session's group, after the server's 5 s grace or from
-  the entrypoint's backstop, leaves a running job orphaned, and an orphaned heavy job holds the shim
-  lock until it ends. Both paths send SIGTERM first, and on SIGTERM the session stops its Bash jobs
-  itself; that path is verified clean.
+- **A forced kill reaches a Bash job only through its parent.** Claude Code's Bash tool runs each
+  command in its own process group, so the SIGKILL after the server's 5 s grace, or from the
+  entrypoint's backstop, also kills every process below the session, listed just before the kill. A
+  job that had already left that tree, such as one that double-forked into the background, is
+  orphaned, and an orphaned heavy job holds the shim lock until it ends. Both paths send SIGTERM
+  first, and on SIGTERM the session stops its Bash jobs itself; that path is verified clean.
 - **The shim lock and Gradle's lock can wait on each other.** A job holding the shim lock runs
   `./gradlew test` while a Gradle build already holding its test lock runs a shimmed tool, and both
   wait until the heartbeat times out. That needs an npm or go script that runs Gradle tests at the

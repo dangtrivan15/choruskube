@@ -39,6 +39,9 @@ echo a >"$ROOT"
 rm -f "$HEARTBEAT_COUNTER_FILE"
 beat "$ROOT" "$RS"
 [ "$POSTED" = yes ] && ok "posts on the first tick" || fail "posts on the first tick"
+# The override is where the count goes, so the next tick compares against it.
+[ "$(cat "$HEARTBEAT_COUNTER_FILE" 2>/dev/null)" = 1 ] \
+  && ok "the count is kept in HEARTBEAT_COUNTER_FILE" || fail "the count is kept in HEARTBEAT_COUNTER_FILE"
 
 beat "$ROOT" "$RS"
 [ "$POSTED" = no ] && ok "skips when nothing grows" || fail "skips when nothing grows"
@@ -49,6 +52,15 @@ beat "$ROOT" "$RS"
 
 beat "$ROOT" "$RS"
 [ "$POSTED" = no ] && ok "skips again once the repo stream stops growing" || fail "skips again once the repo stream stops growing"
+
+# Without repo sessions the variable is unset, not empty: only the root's stream counts.
+printf 'b\nc\n' >>"$ROOT"
+: >"$CURL_LOG"
+env -u REPO_SESSIONS_DIR PATH="$FAKE_BIN:$PATH" HEARTBEAT_URL=http://api.example/hb JOB_SECRET=s \
+  NODE_EXECUTION_ID=n RUN_ID=r CLAUDE_STREAM_FILE="$ROOT" bash "$SCRIPT" >/dev/null 2>&1 && RC=0 || RC=$?
+[ "$RC" = 0 ] && [ -s "$CURL_LOG" ] && [ "$(cat "$HEARTBEAT_COUNTER_FILE" 2>/dev/null)" = 3 ] \
+  && ok "an unset REPO_SESSIONS_DIR counts the root's stream alone" \
+  || fail "an unset REPO_SESSIONS_DIR counts the root's stream alone (rc=$RC, count $(cat "$HEARTBEAT_COUNTER_FILE" 2>/dev/null))"
 
 beat "$TESTDIR/missing.jsonl" ""
 [ "$POSTED" = yes ] && ok "posts unconditionally without a stream file" || fail "posts unconditionally without a stream file"

@@ -729,6 +729,7 @@ build_resume_harness() {
     printf 'export HOME=%q\n' "$home_dir"
     printf 'CALL_LOG=%q\n' "$call_log"
     printf 'CLAUDE_CWD=%q\n' "$cwd"
+    echo 'RS_MODE=off'
 
     if [ "$scenario" = "not_configured" ]; then
       printf 'RESUME_SESSION_ID=%q\n' ""
@@ -1049,6 +1050,7 @@ build_artifact_loop_harness() {
     # required output file is missing, which is what sends the loop round again.
     echo 'ATTEMPT=1'
     echo 'MAX_RETRIES=3'
+    echo 'RS_MODE=off'
     echo 'CLAUDE_SESSION_ID=sess-loop'
     echo 'CLAUDE_RESULT="the first attempt finished"'
     echo 'CLAUDE_PARTIAL_TEXT=""'
@@ -1289,13 +1291,13 @@ set -e
 # --- Test 44: a repo session's quota hit parks the node when the root's error names none ---
 # The real refresh_quota_reset_at, cut by marker, with the real quota-lib and repo-session lib.
 build_refresh_harness() {
-  # $1 = RS_MODE ("" leaves it unset), $2 = CLAUDE_IS_ERROR, $3 = the root's result text,
+  # $1 = RS_MODE, $2 = CLAUDE_IS_ERROR, $3 = the root's result text,
   # $4 = the repo-session state dir
   {
     echo 'set -euo pipefail'
     printf 'source %q\n' "$LIB"
     printf 'source %q\n' "$RS_LIB"
-    if [ -n "$1" ]; then printf 'RS_MODE=%q\n' "$1"; fi
+    printf 'RS_MODE=%q\n' "$1"
     printf 'REPO_SESSIONS_DIR=%q\n' "$4"
     echo 'QUOTA_RESET_AT=""'
     printf 'CLAUDE_IS_ERROR=%q\n' "$2"
@@ -1340,7 +1342,7 @@ else
   fail "repo-session quota: a root result that is no error still never parks (rc=$REFRESH_RC, got: $REFRESH_OUT)"
 fi
 
-run_refresh "" true "API Error: 529 overloaded" "$RS_REFRESH"
+run_refresh off true "API Error: 529 overloaded" "$RS_REFRESH"
 if [ "$REFRESH_RC" -eq 0 ] && grep -qx 'QUOTA_RESET_AT_RESULT:' <<< "$REFRESH_OUT"; then
   ok "repo-session quota: consulted only in multi mode"
 else
@@ -1467,6 +1469,11 @@ if [ "$BP_RC" -eq 0 ] && grep -qx "SESSION_ARTIFACT_PATH_RESULT:$BUNDLE_PATH" <<
 else
   fail "bundle park skips a repo whose transcript is missing, with a warning (rc=$BP_RC, members '$BP_MEMBERS', got: $BP_OUT)"
 fi
+# The skipped repo's session id goes too, or the next pod spends a --resume that cannot work.
+jq -e '.repos.beta.sessionId == null and .repos.alpha.sessionId == "sid-alpha" and (.repos.alpha.calls | length) == 1' \
+    "$BP_EXTRACT/state.json" >/dev/null 2>&1 \
+  && ok "bundle park clears the session id of a repo it left out" \
+  || fail "bundle park clears the session id of a repo it left out ($(cat "$BP_EXTRACT/state.json" 2>/dev/null))"
 
 run_bundle_park root_missing
 if [ "$BP_RC" -eq 0 ] && grep -q '^PARK_BLOCK_SENTINEL$' <<< "$BP_OUT" \
@@ -1582,7 +1589,8 @@ build_bundle_resume_harness() {
     printf 'RESUME_SESSION_PATH=%q\n' "$3"
     printf 'FIXTURE=%q\n' "$2"
     echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; if [ "$1" = get ]; then cp "$FIXTURE" "$3"; return 0; fi; echo "SIZE:$(wc -c < "$2" | tr -d " ")" >> "$CALL_LOG"; return 0; }'
-    awk '/^  # --- Quota resume:/{f=1} /^  # Attempt 1:/{f=0} f' "$ENTRYPOINT"
+    awk '/^  # --- Quota resume:/{f=1} /^  # Attempt 1:/{f=0} f' "$ENTRYPOINT" \
+      | sed "s#/tmp/session_restore.tar.gz#$home_dir/session_restore.tar.gz#"
     # The cut includes the multi-mode progress tail, which would hold this script's
     # output pipe open forever.
     echo 'if [ -n "${RS_TAIL_PID:-}" ]; then kill "$RS_TAIL_PID" 2>/dev/null || true; fi'
@@ -1619,9 +1627,9 @@ if grep -qxF "artifact put /tmp/empty_session $TGZ_PATH" <<< "$BR_CALLS" && grep
 else
   fail "bundle restore clears the parked object once (calls: $BR_CALLS)"
 fi
-[ -z "$(ls -A "$BR_HOME/tmp" 2>/dev/null)" ] \
-  && ok "bundle restore leaves no temp files behind" \
-  || fail "bundle restore leaves no temp files behind ($(ls -A "$BR_HOME/tmp"))"
+[ -z "$(ls -A "$BR_HOME/tmp" 2>/dev/null)" ] && [ ! -e "$BR_HOME/session_restore.tar.gz" ] \
+  && ok "bundle restore leaves no temp files or downloaded bundle behind" \
+  || fail "bundle restore leaves no temp files or downloaded bundle behind ($(ls -A "$BR_HOME/tmp" "$BR_HOME"))"
 
 run_bundle_resume unknown_repo "$GOOD_BUNDLE" "$TGZ_PATH" '[{"name":"alpha","local_path":"/workspace/repo/alpha"}]'
 if [ "$BR_RC" -eq 0 ] && grep -qx 'RESUME_SESSION_ID_RESULT:sess-root' <<< "$BR_OUT" \
@@ -1633,20 +1641,42 @@ else
   fail "bundle restore skips a repo this run does not have (rc=$BR_RC, got: $BR_OUT)"
 fi
 
+# Each of these was fetched but cannot be restored. Nothing will read the object again, and it
+# may hold what redaction missed, so it is cleared like a restored one. Nothing of it is
+# restored either, the repo sessions and state.json included.
 for BR_CASE in "bad_member:$BAD_BUNDLE" "no_root:$NOROOT_BUNDLE" "wrong_root:$WRONGROOT_BUNDLE" \
     "link:$LINK_BUNDLE" "repo_link:$REPOLINK_BUNDLE" "corrupt:$CORRUPT_BUNDLE"; do
   run_bundle_resume "${BR_CASE%%:*}" "${BR_CASE#*:}" "$TGZ_PATH" "$RS_REPOS_JSON"
   if [ "$BR_RC" -eq 0 ] && grep -q 'RESUME_BLOCK_SENTINEL' <<< "$BR_OUT" \
       && grep -qx 'RESUME_SESSION_ID_RESULT:' <<< "$BR_OUT" \
       && grep -qF 'could not restore the parked session; starting fresh' <<< "$BR_OUT" \
-      && ! grep -q '^artifact put' <<< "$BR_CALLS" \
-      && [ ! -e "$BR_PROJ/-workspace-repo/sess-root.jsonl" ] \
+      && [ "$(grep -c '^artifact put' <<< "$BR_CALLS")" = 1 ] \
+      && grep -qxF "artifact put /tmp/empty_session $TGZ_PATH" <<< "$BR_CALLS" && grep -qx 'SIZE:0' <<< "$BR_CALLS" \
+      && [ -z "$(find "$BR_HOME/.claude" -type f 2>/dev/null)" ] \
+      && [ ! -e "$BR_HOME/rs/state.json" ] \
+      && [ ! -e "$BR_HOME/session_restore.tar.gz" ] \
       && [ -z "$(ls -A "$BR_HOME/tmp" 2>/dev/null)" ]; then
-    ok "bundle restore falls back to a fresh run: ${BR_CASE%%:*}"
+    ok "bundle restore falls back to a fresh run and clears the object: ${BR_CASE%%:*}"
   else
-    fail "bundle restore falls back to a fresh run: ${BR_CASE%%:*} (rc=$BR_RC, got: $BR_OUT, calls: $BR_CALLS)"
+    fail "bundle restore falls back to a fresh run and clears the object: ${BR_CASE%%:*} (rc=$BR_RC, got: $BR_OUT, calls: $BR_CALLS, files: $(cd "$BR_HOME" && find . -type f | tr '\n' ' '))"
   fi
 done
+
+# A bundle that never arrived was never read, so there is nothing to clear.
+build_bundle_resume_harness get_fails "$GOOD_BUNDLE" "$TGZ_PATH" "$RS_REPOS_JSON" \
+  | sed 's#if \[ "\$1" = get \]; then cp "\$FIXTURE" "\$3"; return 0; fi#if [ "$1" = get ]; then echo "presign refused" >\&2; return 1; fi#' \
+  > "$TESTDIR/bundle_resume_get_fails.sh"
+: > "$TESTDIR/bundle_resume_get_fails/calls.log"
+BR_RC=0
+BR_OUT=$(bash "$TESTDIR/bundle_resume_get_fails.sh" 2>&1) || BR_RC=$?
+if [ "$BR_RC" -eq 0 ] && grep -qx 'RESUME_SESSION_ID_RESULT:' <<< "$BR_OUT" \
+    && grep -qF 'starting fresh (presign refused)' <<< "$BR_OUT" \
+    && grep -q '^artifact get' "$TESTDIR/bundle_resume_get_fails/calls.log" \
+    && ! grep -q '^artifact put' "$TESTDIR/bundle_resume_get_fails/calls.log"; then
+  ok "a bundle that could not be fetched is not cleared"
+else
+  fail "a bundle that could not be fetched is not cleared (rc=$BR_RC, got: $BR_OUT, calls: $(cat "$TESTDIR/bundle_resume_get_fails/calls.log"))"
+fi
 
 # Names tar would refuse to create, so the member check is exercised directly.
 MEMBER_OK=yes

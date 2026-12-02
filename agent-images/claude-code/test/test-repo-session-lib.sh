@@ -383,15 +383,55 @@ grep -q '^FAIL_NODE:' <<< "$OUT" \
   && ok "AI path, multi: an mcp.json it cannot write fails the node through the callback" \
   || fail "AI path, multi: an mcp.json it cannot write fails the node through the callback ($OUT)"
 
-# --- Test 10: the rest of the wiring (structural) ---
-grep -qF '${RS_ROOT_ARGS[@]+"${RS_ROOT_ARGS[@]}"}' "$ENTRYPOINT" \
-  && ok "run_claude passes RS_ROOT_ARGS" || fail "run_claude passes RS_ROOT_ARGS"
-grep -qF '    cd "$CLAUDE_CWD"' "$ENTRYPOINT" \
-  && ok "AI path starts claude in CLAUDE_CWD" || fail "AI path starts claude in CLAUDE_CWD"
-grep -qF 'export PATH="/usr/local/lib/choruskube/heavy-shims:$PATH"' "$ENTRYPOINT" \
-  && ok "AI path puts the heavy-tool shims first on PATH" || fail "AI path puts the heavy-tool shims first on PATH"
-grep -qF 'RESTORE_CWD="$CLAUDE_CWD"' "$ENTRYPOINT" \
-  && ok "quota resume restores into CLAUDE_CWD's project dir" || fail "quota resume restores into CLAUDE_CWD's project dir"
+# --- Test 10: the rest of the wiring ---
+# run_claude, cut by marker and run with a claude on PATH that prints its own argv.
+mkdir -p "$TESTDIR/argv-bin"
+printf '#!/bin/bash\nprintf "ARG:%%s\\n" "$@" > "%s"\n' "$TESTDIR/claude-argv" > "$TESTDIR/argv-bin/claude"
+chmod +x "$TESTDIR/argv-bin/claude"
+{
+  echo 'set -euo pipefail'
+  printf 'export PATH=%q\n' "$TESTDIR/argv-bin:$PATH"
+  printf 'CLAUDE_STREAM_FILE=%q\n' "$TESTDIR/claude-stream"
+  echo 'stdbuf() { shift; "$@"; }'
+  echo 'MAX_TURNS=7; MODEL=""; EFFORT=""'
+  echo 'ADD_DIR_ARGS=(--add-dir /r/a/)'
+  echo 'RS_ROOT_ARGS=(--mcp-config /s/mcp.json --settings "{\"permissions\":{}}")'
+  awk '/^  # Log tool_use events to \/dev\/stderr/{f=1} /^  # Helper: extract fields/{f=0} f' "$ENTRYPOINT" \
+    | sed "s#/tmp/claude_#$TESTDIR/claude_#g"
+  echo 'run_claude "the prompt" "" "the system prompt" > /dev/null'
+} > "$TESTDIR/run_claude.sh"
+bash "$TESTDIR/run_claude.sh" 2>/dev/null || true
+GOT_ARGV=$(grep -A1 -e '^ARG:--add-dir$' -e '^ARG:--mcp-config$' -e '^ARG:--settings$' -e '^ARG:--system-prompt$' \
+  "$TESTDIR/claude-argv" 2>/dev/null | grep -v '^--$' | tr '\n' ' ')
+[ "$GOT_ARGV" = 'ARG:--add-dir ARG:/r/a/ ARG:--mcp-config ARG:/s/mcp.json ARG:--settings ARG:{"permissions":{}} ARG:--system-prompt ARG:the system prompt ' ] \
+  && ok "run_claude passes the workspace roots and RS_ROOT_ARGS to claude, each argument whole" \
+  || fail "run_claude passes the workspace roots and RS_ROOT_ARGS to claude, each argument whole (got: $GOT_ARGV)"
+
+# The AI path's cd and PATH, cut by marker.
+run_cwd_block() {
+  # $1 = RS_MODE, $2 = CLAUDE_CWD
+  {
+    echo 'set -euo pipefail'
+    printf 'RS_MODE=%q CLAUDE_CWD=%q\n' "$1" "$2"
+    awk '/^  # CLAUDE_CWD \(Step 3b\)/{f=1} /^  # Refresh GitHub token/{f=0} f' "$ENTRYPOINT"
+    echo 'echo "PWD:$(pwd -P)"'
+    echo 'echo "PATH1:${PATH%%:*}"'
+  } > "$TESTDIR/cwd_block.sh"
+  (cd "$TESTDIR" && bash "$TESTDIR/cwd_block.sh" 2>&1)
+}
+CWD_DIR="$(cd "$TESTDIR" && pwd -P)/cwd-target"
+mkdir -p "$CWD_DIR"
+for mode in one multi; do
+  OUT=$(run_cwd_block "$mode" "$CWD_DIR" || true)
+  grep -qx "PWD:$CWD_DIR" <<< "$OUT" && grep -qx 'PATH1:/usr/local/lib/choruskube/heavy-shims' <<< "$OUT" \
+    && ok "AI path, $mode: claude starts in CLAUDE_CWD with the heavy-tool shims first on PATH" \
+    || fail "AI path, $mode: claude starts in CLAUDE_CWD with the heavy-tool shims first on PATH ($OUT)"
+done
+OUT=$(run_cwd_block off "$CWD_DIR" || true)
+grep -qx "PWD:$CWD_DIR" <<< "$OUT" && ! grep -q 'heavy-shims' <<< "$OUT" \
+  && ok "AI path, off: claude starts in CLAUDE_CWD without the shims" \
+  || fail "AI path, off: claude starts in CLAUDE_CWD without the shims ($OUT)"
+
 grep -q '^source /usr/local/bin/repo-session-lib.sh$' "$ENTRYPOINT" \
   && ok "entrypoint sources repo-session-lib.sh" || fail "entrypoint sources repo-session-lib.sh"
 DOCKERFILE="$IMAGE_DIR/Dockerfile"
@@ -446,6 +486,52 @@ for BAD in 0 1 '"abc"' -5; do
   [ "$RC" = 0 ] && ok "stop_all ignores active pid $BAD and returns 0" || fail "stop_all ignores active pid $BAD and returns 0 (got '$RC')"
 done
 
+# The caller's own group, listed as a session, is never signalled. The caller here leads its
+# group, so its pid is that group's id.
+OWN_GROUP='trap "exit 99" TERM; source "$1"; printf "{\"active\":{\"x\":%s}}" $$ > "$2/state.json"; repo_sessions_stop_all "$2"; echo $?'
+RC=$(perl -e 'setpgrp(0,0); exec @ARGV' bash -c "$OWN_GROUP" _ "$LIB" "$LIFE" 2>/dev/null | tail -1) || true
+[ "$RC" = 0 ] && ok "stop_all never signals the caller's own group" || fail "stop_all never signals the caller's own group (got '$RC')"
+# The image has no ps: the group must come from /proc there.
+if [ -d /proc/self ]; then
+  mkdir -p "$TESTDIR/nops"
+  for t in jq awk sleep tr cat; do ln -sf "$(command -v "$t")" "$TESTDIR/nops/$t"; done
+  RC=$(PATH="$TESTDIR/nops" perl -e 'setpgrp(0,0); exec @ARGV' "$(command -v bash)" -c "$OWN_GROUP" _ "$LIB" "$LIFE" 2>/dev/null | tail -1) || true
+  [ "$RC" = 0 ] && ok "stop_all finds the caller's group in /proc without ps" \
+    || fail "stop_all finds the caller's group in /proc without ps (got '$RC')"
+else
+  echo "SKIP: stop_all without ps (no /proc on this machine)"
+fi
+
+# A glob character in a listed pid is never expanded against the cwd's file names.
+mkdir -p "$TESTDIR/globdir"
+perl -e 'setpgrp(0,0); exec @ARGV' sleep 30 &
+GLOB_PID=$!
+: > "$TESTDIR/globdir/$GLOB_PID"
+printf '{"active":{"x":"*"}}' > "$LIFE/state.json"
+(cd "$TESTDIR/globdir" && repo_sessions_stop_all "$LIFE")
+kill -0 "$GLOB_PID" 2>/dev/null && ok "stop_all treats a listed '*' as no pid" || fail "stop_all treats a listed '*' as no pid"
+kill "$GLOB_PID" 2>/dev/null || true
+wait "$GLOB_PID" 2>/dev/null || true
+
+# The KILL escalation also reaches a job in a group of its own, as Claude Code runs Bash jobs.
+rm -f "$LIFE/child"
+perl -e '$SIG{TERM}="IGNORE"; setpgrp(0,0); exec @ARGV' bash -c \
+  'perl -e "setpgrp(0,0); exec @ARGV" sleep 30 & echo $! > "$1"; wait' _ "$LIFE/child" &
+LEADER_PID=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$LIFE/child" ] && break; sleep 0.2; done
+JOB_PID=$(cat "$LIFE/child")
+printf '{"repos":{},"active":{"alpha":%s}}' "$LEADER_PID" > "$LIFE/state.json"
+repo_sessions_stop_all "$LIFE"
+GONE=no
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if ! kill -0 "$JOB_PID" 2>/dev/null; then GONE=yes; break; fi
+  sleep 0.2
+done
+[ "$GONE" = yes ] && ok "stop_all's KILL reaches a job in its own process group" \
+  || { fail "stop_all's KILL reaches a job in its own process group"; kill -KILL "$JOB_PID" 2>/dev/null || true; }
+kill -KILL "$LEADER_PID" 2>/dev/null || true
+wait "$LEADER_PID" 2>/dev/null || true
+
 NOSTATE="$TESTDIR/nostate"; mkdir -p "$NOSTATE"
 repo_sessions_stop_all "$NOSTATE" && ok "stop_all tolerates a missing state.json" || fail "stop_all tolerates a missing state.json"
 printf 'not json' > "$NOSTATE/state.json"
@@ -462,10 +548,38 @@ SUMMARY=$(repo_sessions_cost_summary "$LIFE" 0.40)
   && ok "cost summary prints the alpha line" || fail "cost summary prints the alpha line ($SUMMARY)"
 printf '%s\n' "$SUMMARY" | grep -qF 'Repo session beta: calls=1 turns=4 cost=$1.00' \
   && ok "cost summary prints the beta line" || fail "cost summary prints the beta line"
-printf '%s\n' "$SUMMARY" | grep -qF 'Node cost (root + repo sessions): $2.15' \
+printf '%s\n' "$SUMMARY" | grep -qF 'Node cost in this pod (root + repo sessions): $2.15' \
   && ok "cost summary sums repos and root" || fail "cost summary sums repos and root ($SUMMARY)"
-[ "$(repo_sessions_cost_summary "$NOSTATE/none" 0.4)" = 'Node cost (root + repo sessions): $0.40' ] \
+[ "$(repo_sessions_cost_summary "$NOSTATE/none" 0.4)" = 'Node cost in this pod (root + repo sessions): $0.40' ] \
   && ok "cost summary without state prints root cost only" || fail "cost summary without state prints root cost only"
+
+# A repo whose calls are not a list, or not objects, adds nothing and drops no other repo.
+cat > "$LIFE/state.json" <<'JSON'
+{"repos":{"alpha":{"sessionId":"s1","calls":null},"beta":{"sessionId":"s2","calls":[{"turns":4,"costUsd":1.00},7]},
+          "gamma":"odd","delta":{"calls":{"x":1}}},"active":{}}
+JSON
+SUMMARY=$(repo_sessions_cost_summary "$LIFE" 0.40)
+printf '%s\n' "$SUMMARY" | grep -qxF 'Repo session alpha: calls=0 turns=0 cost=$0.00' \
+  && printf '%s\n' "$SUMMARY" | grep -qxF 'Repo session beta: calls=1 turns=4 cost=$1.00' \
+  && printf '%s\n' "$SUMMARY" | grep -qxF 'Node cost in this pod (root + repo sessions): $1.40' \
+  && ok "cost summary survives odd call shapes" || fail "cost summary survives odd call shapes ($SUMMARY)"
+
+# After a quota resume, state.json still holds the parked pods' calls; this pod counts its own.
+cat > "$LIFE/state.json" <<'JSON'
+{"repos":{"alpha":{"sessionId":"s1","calls":[{"turns":3,"costUsd":0.50,"startedAt":"2026-12-03T09:59:59.999Z"},
+                                               {"turns":2,"costUsd":0.25,"startedAt":"2026-12-03T10:00:00.000Z"}]},
+          "beta":{"sessionId":"s2","calls":[{"turns":4,"costUsd":1.00,"startedAt":"2026-12-03T08:00:00.000Z"}]}},"active":{}}
+JSON
+SUMMARY=$(repo_sessions_cost_summary "$LIFE" 0.40 2026-12-03T10:00:00.000Z)
+printf '%s\n' "$SUMMARY" | grep -qxF 'Repo session alpha: calls=1 turns=2 cost=$0.25' \
+  && printf '%s\n' "$SUMMARY" | grep -qxF 'Repo session beta: calls=0 turns=0 cost=$0.00' \
+  && printf '%s\n' "$SUMMARY" | grep -qxF 'Node cost in this pod (root + repo sessions): $0.65' \
+  && ok "cost summary counts only the calls this pod started" || fail "cost summary counts only the calls this pod started ($SUMMARY)"
+# The stamp the entrypoint takes is in the runner's toISOString form, so the two compare.
+grep -qF 'RS_POD_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)' "$ENTRYPOINT" \
+  && [ "$(node -e 'console.log(new Date(0).toISOString())')" = "$(TZ=UTC date -u -r 0 +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null || date -u -d @0 +%Y-%m-%dT%H:%M:%S.000Z)" ] \
+  && ok "the pod's start stamp matches the runner's timestamp form" \
+  || fail "the pod's start stamp matches the runner's timestamp form"
 
 # Entrypoint wiring
 grep -q '^# --- Repo sessions: stop stragglers and report cost ---$' "$ENTRYPOINT" \
@@ -496,8 +610,34 @@ for c in "multi script false" "multi ai true" "off ai false" "one ai false"; do
     && ok "stop-and-report stays silent: RS_MODE/executor/skipped = $c" \
     || fail "stop-and-report stays silent: RS_MODE/executor/skipped = $c ($OUT)"
 done
-grep -qF 'RS_TAIL_PID' "$ENTRYPOINT" \
-  && ok "entrypoint tails the progress log" || fail "entrypoint tails the progress log"
+# The progress tail, cut by marker: a line a repo session logs reaches the node's log, and the
+# exit trap stops the tail.
+TAIL_DIR="$TESTDIR/tail"
+mkdir -p "$TAIL_DIR"
+{
+  echo 'set -euo pipefail'
+  echo 'RS_MODE=multi'
+  printf 'REPO_SESSIONS_DIR=%q\n' "$TAIL_DIR"
+  echo 'HEARTBEAT_PID=""'
+  awk '/^cleanup_heartbeat\(\) \{/{f=1} f{print} f && /^}/{exit}' "$ENTRYPOINT"
+  awk '/^  # Repo-session progress lines reach the node log/{f=1} /^  # Attempt 1:/{f=0} f' "$ENTRYPOINT"
+  echo 'sleep 0.5'
+  echo 'echo "[alpha]   → Bash npm test" >> "$REPO_SESSIONS_DIR/progress.log"'
+  echo 'sleep 1'
+  echo 'echo "TAIL_PID:$RS_TAIL_PID"'
+  echo 'cleanup_heartbeat'
+} > "$TESTDIR/tail.sh"
+# To a file, not a pipe: a tail the trap missed would hold a pipe open and hang this suite.
+perl -e 'alarm 10; exec @ARGV' bash "$TESTDIR/tail.sh" > "$TESTDIR/tail.out" 2>&1 || true
+TAIL_OUT=$(cat "$TESTDIR/tail.out")
+TAIL_PID=$(sed -n 's/^TAIL_PID://p' <<< "$TAIL_OUT")
+sleep 0.3
+if grep -qxF '[alpha]   → Bash npm test' <<< "$TAIL_OUT" && [ -n "$TAIL_PID" ] && ! kill -0 "$TAIL_PID" 2>/dev/null; then
+  ok "the progress tail carries repo-session lines to the log, and the exit trap stops it"
+else
+  fail "the progress tail carries repo-session lines to the log, and the exit trap stops it ($TAIL_OUT)"
+  [ -z "$TAIL_PID" ] || kill "$TAIL_PID" 2>/dev/null || true
+fi
 
 # --- Summary ---
 echo ""

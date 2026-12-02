@@ -395,9 +395,9 @@ fi
 export SYSTEM_PROMPT
 
 # --- Step 3b: Declare the workspace roots to Claude Code ---
-# Claude Code loads CLAUDE.md/.claude from the cwd plus each --add-dir; it does NOT
-# descend into subdirs on its own, so every repo must be named explicitly.
-# CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD (Dockerfile) makes CLAUDE.md load from added dirs.
+# Claude Code never looks in subfolders of its cwd, so each repo is named with --add-dir. An
+# added folder brings its skills, agents and, through the Dockerfile's
+# CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD, its CLAUDE.md, but never its settings.
 ADD_DIR_ARGS=()
 if [ -n "$REPOS_JSON" ] && [ "$REPOS_JSON" != "null" ]; then
   for repo_dir in /workspace/repo/*/; do
@@ -637,8 +637,8 @@ else
   if [ -d "$CLAUDE_CWD" ]; then
     cd "$CLAUDE_CWD"
   fi
-  # Every claude process, the repo sessions included, inherits this PATH, so the shims
-  # serialize heavy tools pod-wide. Gated on the mode: a run without repo_sessions gets none.
+  # Every claude process and its Bash jobs inherit this PATH, the repo sessions through the
+  # MCP server. Only repo_sessions runs get the shims; older template versions run tools directly.
   if [ "$RS_MODE" != "off" ]; then
     export PATH="/usr/local/lib/choruskube/heavy-shims:$PATH"
   fi
@@ -771,8 +771,8 @@ else
     [ "${CLAUDE_IS_ERROR:-false}" = "true" ] || return 0
     QUOTA_RESET_AT=$(quota_reset_at "${CLAUDE_RESULT:-}") || QUOTA_RESET_AT=""
     # A repo session's quota hit reaches the root only as a tool result, so the root's own
-    # error may name something else. ${RS_MODE:-off}: image tests cut this helper alone.
-    if [ "${RS_MODE:-off}" = "multi" ] && [ -z "$QUOTA_RESET_AT" ]; then
+    # error may name something else.
+    if [ "$RS_MODE" = "multi" ] && [ -z "$QUOTA_RESET_AT" ]; then
       QUOTA_RESET_AT=$(repo_sessions_quota_reset_at "$REPO_SESSIONS_DIR") || QUOTA_RESET_AT=""
     fi
     [ -n "$QUOTA_RESET_AT" ] || return 0
@@ -796,6 +796,9 @@ else
   # run_claude call, resumes included, passes RS_ROOT_ARGS.
   RS_ROOT_ARGS=()
   if [ "$RS_MODE" = "multi" ]; then
+    # Floored to the second, in the runner's toISOString form: every call this pod starts is
+    # at or after it, and every call a parked pod made is before it.
+    RS_POD_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
     repo_sessions_write_mcp_config "$REPO_SESSIONS_DIR" "$MAX_TURNS" "$MODEL" "$EFFORT" \
       || fail_node_before_run "could not write the repo-session MCP config in $REPO_SESSIONS_DIR"
     RS_ROOT_ARGS=(--mcp-config "$REPO_SESSIONS_DIR/mcp.json" --settings "$(repo_sessions_root_settings multi)")
@@ -825,24 +828,37 @@ ${PROMPT}"
   # Restoring the transcripts alone is sufficient (plus state.json for repo sessions);
   # each directory is keyed on its session's cwd, CLAUDE_CWD for the root.
   if [ -n "$RESUME_SESSION_ID" ] && [ -n "$RESUME_SESSION_PATH" ]; then
-    # Must match Claude Code's own encoding of the cwd. A transcript restored anywhere
-    # else is still consumed, but --resume finds no conversation and the attempt fails;
-    # the guard below covers only a failed fetch.
+    # Must match Claude Code's own encoding of the cwd: a transcript restored anywhere else
+    # is still consumed, and --resume then finds no conversation, which nothing here detects.
     RESTORE_CWD="$CLAUDE_CWD"
     RESTORE_DIR=$(repo_sessions_project_dir "$RESTORE_CWD")
     RESTORE_TRANSCRIPT="$RESTORE_DIR/${RESUME_SESSION_ID}.jsonl"
     RESTORE_BUNDLE="/tmp/session_restore.tar.gz"
+    RESTORE_FETCHED=false
     # A .tar.gz is a repo-sessions park of every session; anything else is the root's
-    # transcript alone. A bundle without the root's transcript would resume nothing.
+    # transcript alone.
     fetch_parked_session() {
       case "$RESUME_SESSION_PATH" in
         *.tar.gz)
-          artifact get "$RESUME_SESSION_PATH" "$RESTORE_BUNDLE" 2>"$RESTORE_ERR_FILE" \
-            && repo_sessions_restore_bundle "$RESTORE_BUNDLE" "$RESTORE_CWD" "${REPO_SESSIONS_DIR:-/tmp/repo-sessions}" \
-            && [ -f "$RESTORE_TRANSCRIPT" ]
+          artifact get "$RESUME_SESSION_PATH" "$RESTORE_BUNDLE" 2>"$RESTORE_ERR_FILE" || return 1
+          RESTORE_FETCHED=true
+          repo_sessions_restore_bundle "$RESTORE_BUNDLE" "$RESTORE_CWD" "${REPO_SESSIONS_DIR:-/tmp/repo-sessions}" \
+            "$RESUME_SESSION_ID" && [ -f "$RESTORE_TRANSCRIPT" ]
           ;;
         *) artifact get "$RESUME_SESSION_PATH" "$RESTORE_TRANSCRIPT" 2>"$RESTORE_ERR_FILE" ;;
       esac
+    }
+    # Consume-once: overwrite with zero bytes. The parked transcript may hold credentials no
+    # redaction caught, so once fetched it must not outlive this pod, restored or not.
+    # Overwrite, not delete, because the presign endpoint allows only GET/PUT.
+    clear_parked_session() {
+      : > /tmp/empty_session
+      CLEAR_ERR_FILE="/tmp/session_clear.err"
+      if ! artifact put /tmp/empty_session "$RESUME_SESSION_PATH" 2>"$CLEAR_ERR_FILE"; then
+        CLEAR_ERR=$(head -c 200 "$CLEAR_ERR_FILE" 2>/dev/null || true)
+        echo "WARNING: could not clear the parked session object${CLEAR_ERR:+ ($CLEAR_ERR)}" >&2
+      fi
+      rm -f /tmp/empty_session "$CLEAR_ERR_FILE"
     }
     # mkdir failure (unwritable $HOME, disk pressure, a file at that path) must not
     # abort under set -e — folded into the fetch's guarded if so both fall back to a fresh run.
@@ -860,27 +876,18 @@ ${PROMPT}"
     : > "$RESTORE_ERR_FILE" 2>/dev/null || true
     if mkdir -p "$RESTORE_DIR" && fetch_parked_session; then
       echo "Restored parked session $RESUME_SESSION_ID -> $RESTORE_TRANSCRIPT"
-      # Consume-once: overwrite with zero bytes. The parked transcript may hold
-      # credentials no redaction caught, so it must not outlive the resume. Overwrite
-      # not delete because the presign endpoint allows only GET/PUT.
-      : > /tmp/empty_session
-      CLEAR_ERR_FILE="/tmp/session_clear.err"
-      if ! artifact put /tmp/empty_session "$RESUME_SESSION_PATH" 2>"$CLEAR_ERR_FILE"; then
-        CLEAR_ERR=$(head -c 200 "$CLEAR_ERR_FILE" 2>/dev/null || true)
-        echo "WARNING: could not clear the parked session object${CLEAR_ERR:+ ($CLEAR_ERR)}" >&2
-      fi
-      rm -f /tmp/empty_session "$CLEAR_ERR_FILE"
+      clear_parked_session
     else
       RESUME_SESSION_ID=""  # restore failed; fall back to a fresh run
       RESTORE_ERR=$(head -c 200 "$RESTORE_ERR_FILE" 2>/dev/null || true)
       echo "WARNING: could not restore the parked session; starting fresh${RESTORE_ERR:+ ($RESTORE_ERR)}" >&2
+      [ "$RESTORE_FETCHED" = false ] || clear_parked_session
     fi
     rm -f "$RESTORE_ERR_FILE" "$RESTORE_BUNDLE"
   fi
 
   # Repo-session progress lines reach the node log through this tail.
-  # ${RS_MODE:-off}: the image tests run the blocks above this one without Step 3b.
-  if [ "${RS_MODE:-off}" = "multi" ]; then
+  if [ "$RS_MODE" = "multi" ]; then
     touch "$REPO_SESSIONS_DIR/progress.log"
     tail -n0 -F "$REPO_SESSIONS_DIR/progress.log" >&2 &
     RS_TAIL_PID=$!
@@ -1105,7 +1112,7 @@ fi
 # Runs on success and failure alike; must not touch RESULT_STATUS or ERROR_MESSAGE.
 if [ "$RS_MODE" = "multi" ] && [ "$EXECUTOR_TYPE" != "script" ] && [ "$SKIP_AGENT_INVOCATION" != "true" ]; then
   repo_sessions_stop_all "$REPO_SESSIONS_DIR" || true
-  repo_sessions_cost_summary "$REPO_SESSIONS_DIR" "$ROOT_COST_USD" || true
+  repo_sessions_cost_summary "$REPO_SESSIONS_DIR" "$ROOT_COST_USD" "${RS_POD_STARTED_AT:-}" || true
 fi
 
 # --- Failure safety net: preserve in-progress work ---
@@ -1194,8 +1201,8 @@ ${RESULT}}"
 fi
 
 # --- Quota park: carry the Claude session across the pod's eviction ---
-# The transcript is the session's entire portable state — restoring just that file
-# into a fresh pod is enough for claude --resume; nothing else in ~/.claude is needed.
+# A session's transcript is its entire portable state: restoring that file into a fresh pod
+# is enough for claude --resume. Repo sessions add state.json, which names each repo's session.
 SESSION_ARTIFACT_PATH=""
 if [ -n "$QUOTA_RESET_AT" ]; then
   RESULT_STATUS="rate_limited"
