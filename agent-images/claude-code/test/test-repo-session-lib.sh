@@ -417,10 +417,12 @@ run_cwd_block() {
   # $1 = RS_MODE, $2 = CLAUDE_CWD
   {
     echo 'set -euo pipefail'
+    echo 'unset BASH_DEFAULT_TIMEOUT_MS BASH_MAX_TIMEOUT_MS'
     printf 'RS_MODE=%q CLAUDE_CWD=%q\n' "$1" "$2"
     awk '/^  # CLAUDE_CWD \(Step 3b\)/{f=1} /^  # Refresh GitHub token/{f=0} f' "$ENTRYPOINT"
     echo 'echo "PWD:$(pwd -P)"'
     echo 'echo "PATH1:${PATH%%:*}"'
+    echo "bash -c 'echo \"BASH_TIMEOUTS:\${BASH_DEFAULT_TIMEOUT_MS:-unset}/\${BASH_MAX_TIMEOUT_MS:-unset}\"'"
   } > "$TESTDIR/cwd_block.sh"
   (cd "$TESTDIR" && bash "$TESTDIR/cwd_block.sh" 2>&1)
 }
@@ -431,11 +433,24 @@ for mode in one multi; do
   grep -qx "PWD:$CWD_DIR" <<< "$OUT" && grep -qx 'PATH1:/usr/local/lib/choruskube/heavy-shims' <<< "$OUT" \
     && ok "AI path, $mode: claude starts in CLAUDE_CWD with the heavy-tool shims first on PATH" \
     || fail "AI path, $mode: claude starts in CLAUDE_CWD with the heavy-tool shims first on PATH ($OUT)"
+  # A Bash call that waits on the shim's lock past its timeout moves to the background, where
+  # claude -p can kill it at the final answer; children must see the longer default.
+  grep -qx 'BASH_TIMEOUTS:600000/600000' <<< "$OUT" \
+    && ok "AI path, $mode: claude's Bash calls default to the 10-minute maximum" \
+    || fail "AI path, $mode: claude's Bash calls default to the 10-minute maximum ($OUT)"
 done
 OUT=$(run_cwd_block off "$CWD_DIR" || true)
-grep -qx "PWD:$CWD_DIR" <<< "$OUT" && ! grep -q 'heavy-shims' <<< "$OUT" \
-  && ok "AI path, off: claude starts in CLAUDE_CWD without the shims" \
-  || fail "AI path, off: claude starts in CLAUDE_CWD without the shims ($OUT)"
+grep -qx "PWD:$CWD_DIR" <<< "$OUT" && ! grep -q 'heavy-shims' <<< "$OUT" && grep -qx 'BASH_TIMEOUTS:unset/unset' <<< "$OUT" \
+  && ok "AI path, off: claude starts in CLAUDE_CWD without the shims or a changed Bash timeout" \
+  || fail "AI path, off: claude starts in CLAUDE_CWD without the shims or a changed Bash timeout ($OUT)"
+# The node fails when every stream is silent for its heartbeat timeout, and a foreground Bash
+# call is silent: the longest call must end, or move to the background, before that.
+DAG_EXECUTOR="$IMAGE_DIR/../../orchestrator/internal/workflow/dag_executor.go"
+HEARTBEAT_MIN=$(sed -n 's/^[[:space:]]*heartbeatDuration := \([0-9]*\) \* time.Minute.*/\1/p' "$DAG_EXECUTOR" 2>/dev/null | head -1)
+BASH_MAX_MS=$(sed -n 's/.*export BASH_DEFAULT_TIMEOUT_MS=[0-9]* BASH_MAX_TIMEOUT_MS=\([0-9]*\).*/\1/p' "$ENTRYPOINT" | head -1)
+[ -n "$HEARTBEAT_MIN" ] && [ -n "$BASH_MAX_MS" ] && [ "$BASH_MAX_MS" -lt $(( HEARTBEAT_MIN * 60000 )) ] \
+  && ok "the longest Bash call ($BASH_MAX_MS ms) ends inside the agent heartbeat timeout (${HEARTBEAT_MIN} min)" \
+  || fail "the longest Bash call ends inside the agent heartbeat timeout (Bash '$BASH_MAX_MS' ms, heartbeat '$HEARTBEAT_MIN' min)"
 
 grep -q '^source /usr/local/bin/repo-session-lib.sh$' "$ENTRYPOINT" \
   && ok "entrypoint sources repo-session-lib.sh" || fail "entrypoint sources repo-session-lib.sh"

@@ -641,6 +641,10 @@ else
   # MCP server. Only repo_sessions runs get the shims; older template versions run tools directly.
   if [ "$RS_MODE" != "off" ]; then
     export PATH="/usr/local/lib/choruskube/heavy-shims:$PATH"
+    # A shimmed job's wait for the lock counts against its Bash call's timeout, and a call past it
+    # moves to the background, where claude -p can kill it at the final answer. 10 minutes is
+    # Claude Code's own maximum and stays under the node's 15-minute heartbeat timeout.
+    export BASH_DEFAULT_TIMEOUT_MS=600000 BASH_MAX_TIMEOUT_MS=600000
   fi
 
   # Refresh GitHub token — installation tokens expire after 1 hour,

@@ -7,7 +7,8 @@
 # filesystem, as your user, outside any container. The prompts keep them to the fixtures, but
 # nothing enforces that: run it in a throwaway VM or container if that matters.
 #
-# Env: CLAUDE_BIN (default claude), LIVE_MODEL (default sonnet), LIVE_KEEP=1 keeps the fixtures.
+# Env: CLAUDE_BIN (default claude), LIVE_MODEL (default sonnet), LIVE_KEEP=1 keeps the fixtures,
+# LIVE_CHECKS (default every check) names the check functions to run, space-separated.
 # REPO_SESSION_LIB, REPO_SESSION_SERVER, REPO_SESSION_PROMPT, REPO_SESSION_BASE_PROMPT and
 # HEAVY_JOB_SHIM default to this checkout; point them at the image's copies to check those.
 set -euo pipefail
@@ -25,6 +26,7 @@ SHIM=${HEAVY_JOB_SHIM:-$SRC/heavy-job-shim}
 MODEL=${LIVE_MODEL:-sonnet}
 SHIM_JOB_SECS=15
 BG_JOB_SECS=20
+WAIT_HOLD_SECS=30
 
 die() { echo "repo-sessions-live: $*" >&2; exit 2; }
 
@@ -417,6 +419,49 @@ EOF
   verdict "PATH shims reach the Bash tool and serialize heavy jobs across two sessions"
 }
 
+# A heavy job's wait for the shim's lock counts against its Bash call's timeout. Past it the call
+# moves to the background, where claude -p kills it at the final answer, so the entrypoint sets
+# BASH_DEFAULT_TIMEOUT_MS. Each half runs while another job holds the lock for WAIT_HOLD_SECS.
+check_shim_wait() {
+  local sd="$W/wait" log calls holder half ms
+  mkdir -p "$sd/shims" "$sd/bin" "$sd/ws"
+  log="$sd/jobs.log"
+  ln -s "$SHIM" "$sd/shims/mvn"
+  printf '#!/bin/bash\necho "start $1" >> "%s"\nsleep 3\necho "end $1" >> "%s"\necho "mvn $1: done"\n' "$log" "$log" > "$sd/bin/mvn"
+  chmod +x "$sd/bin/mvn"
+  for half in short default; do
+    if [ "$half" = short ]; then ms=10000; else ms=600000; fi
+    flock "$sd/heavy.lock" sleep "$WAIT_HOLD_SECS" &
+    holder=$!
+    sleep 1
+    PATH="$sd/shims:$sd/bin:$PATH" CHORUSKUBE_HEAVY_JOB_LOCK="$sd/heavy.lock" \
+      BASH_DEFAULT_TIMEOUT_MS="$ms" BASH_MAX_TIMEOUT_MS=600000 \
+      launch "$sd/ws" "$sd/$half.jsonl" 3 AskUserQuestion "Run exactly this Bash command once, in the foreground, without the Bash tool's timeout parameter: mvn $half
+It is on PATH. Do not run anything else, and do not run it again. Then reply DONE."
+    await "$PID" 240
+    expect_clean_exit "$sd/$half.jsonl"
+    wait "$holder" 2>/dev/null || true
+    sleep 5
+    calls=$(tool_calls "$sd/$half.jsonl" Bash '(.command // "" | startswith("mvn"))') || calls=""
+    [ -n "$calls" ] || problem "the $half session never ran mvn"
+    if [ "$half" = short ]; then
+      grep -q 'moved to the background' <<< "$calls" \
+        || problem "a call past its ${ms} ms timeout was not moved to the background: $(printf '%s' "$calls" | head -1 | cut -c1-200)"
+      if grep -qx 'end short' "$log"; then
+        note "short: the backgrounded job ran to the end"
+      else
+        note "short: the backgrounded job never finished (claude -p exited after ${SECS}s)"
+      fi
+    else
+      if grep -q 'moved to the background' <<< "$calls"; then
+        problem "with a ${ms} ms default the waiting call still moved to the background"
+      fi
+      grep -qx 'end default' "$log" || problem "with a ${ms} ms default the waiting job never ran: $(tr '\n' ',' < "$log")"
+    fi
+  done
+  verdict "a Bash call past its timeout moves to the background, and BASH_DEFAULT_TIMEOUT_MS lets one wait out the shim's lock"
+}
+
 check_ask_repos() {
   local ws="$W/e2e" calls
   make_workspace "$ws"
@@ -486,7 +531,7 @@ check_sigterm() {
 }
 
 echo "claude $VERSION ($CLAUDE), model $MODEL, fixtures in $W"
-for CHECK in check_repo_deny check_abs_deny check_shims check_ask_repos check_background check_sigterm; do
+for CHECK in ${LIVE_CHECKS:-check_repo_deny check_abs_deny check_shims check_shim_wait check_ask_repos check_background check_sigterm}; do
   "$CHECK"
 done
 CHECK=""
