@@ -212,9 +212,10 @@ descendants() {
     }'
 }
 
-# is_claude <pid>: the process is alive and is a claude, by its name in the process table.
+# is_claude <pid>: the process is alive and is a claude, by its name in the process table. awk
+# reads the whole table: an early exit could end ps with SIGPIPE under pipefail.
 is_claude() {
-  proc_table | awk -v p="$1" '$1 == p { $1 = ""; $2 = ""; sub(/^ +/, ""); print; exit }' \
+  proc_table | awk -v p="$1" '$1 == p { $1 = ""; $2 = ""; sub(/^ +/, ""); print }' \
     | grep -Eq '(^|/)claude(\.exe)?$'
 }
 
@@ -230,7 +231,8 @@ survivors() {
 # An empty tree proves nothing, so the tree must hold the repo session's own claude.
 expect_no_survivors() {
   local left="" i=0
-  if ! grep -Eq ' (.*/)?claude(\.exe)?$' "$1" 2>/dev/null; then
+  # Broad on purpose: the pinned binary's process name is checked only by a live run.
+  if ! grep -Eq ' (.*/)?claude[^/ ]*$' "$1" 2>/dev/null; then
     problem "no repo-session claude was recorded, so leftovers would go unseen"
     return 0
   fi
