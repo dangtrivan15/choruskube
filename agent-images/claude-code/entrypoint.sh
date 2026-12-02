@@ -733,7 +733,9 @@ else
     local output="$1"
     CLAUDE_SESSION_ID=$(echo "$output" | grep '"subtype":"init"' | head -1 | jq -r '.session_id // empty' 2>/dev/null || true)
     local result_line
-    result_line=$(echo "$output" | grep '"type":"result"' | tail -1)
+    # || true: a stream with no result line fails grep, and pipefail would end the pod
+    # here, before the safety net and the callback.
+    result_line=$(echo "$output" | grep '"type":"result"' | tail -1 || true)
     CLAUDE_RESULT=$(echo "$result_line" | jq -r '.result // empty' 2>/dev/null || true)
     CLAUDE_SUBTYPE=$(echo "$result_line" | jq -r '.subtype // empty' 2>/dev/null || true)
     CLAUDE_TURNS=$(echo "$result_line" | jq -r '.num_turns // empty' 2>/dev/null || true)
@@ -752,7 +754,7 @@ else
     # total_cost_usd is cumulative per process, so one attempt adds exactly one value.
     local attempt_cost
     attempt_cost=$(echo "$result_line" | jq -r '.total_cost_usd // 0' 2>/dev/null || true)
-    ROOT_COST_USD=$(awk -v a="$ROOT_COST_USD" -v b="${attempt_cost:-0}" 'BEGIN { print a + b }' 2>/dev/null || echo "$ROOT_COST_USD")
+    ROOT_COST_USD=$(awk -v a="$ROOT_COST_USD" -v b="${attempt_cost:-0}" 'BEGIN { printf "%.6f", a + b }' 2>/dev/null || echo "$ROOT_COST_USD")
   }
 
   # Helper: (re-)decide whether this attempt hit quota exhaustion. Quota is fleet-wide and
