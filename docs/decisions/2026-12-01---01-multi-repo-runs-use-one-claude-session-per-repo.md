@@ -1,6 +1,6 @@
 # Multi-repo runs use one Claude Code session per repo
 
-**Status:** current
+**Status:** current; its list of what the shim locks, its sentence on the credentials a repo's hooks get, and its known limits are superseded by [2026-12-02---01](2026-12-02---01-exec-locks-like-npx-and-hooks-get-no-claude-token.md)
 
 ## Context
 
@@ -69,16 +69,11 @@ files, because those are gitignored.
 can't see each other's jobs. In `repo_sessions` mode the entrypoint puts
 `/usr/local/lib/choruskube/heavy-shims` first on `PATH`, and every `claude` process and its Bash
 tool inherit it. Each shim is a link to `agent-images/claude-code/heavy-job-shim`, which runs the
-real tool under `flock -o` on one pod-wide lock when the job is heavy:
-- `go`, `npm`, `yarn`, `pnpm` and `cargo` when the subcommand builds, tests, runs a script or
-  installs (the exact list, aliases included, is in the shim), and a bare `yarn`, which installs;
-- `npx`, `npm exec`, `pnpm exec` and `dlx`, and `yarn exec` and `dlx` when what they run is a known
-  build or test tool (`playwright`, `vitest`, `jest`, `tsc`, `vite`, `next`, `webpack`, `eslint`,
-  `ts-node` or `tsx`), named directly, with `-p`/`--package`, or as the first command of a
-  `-c`/`--call` string after any `NAME=value` assignments;
-- `pytest`, `mvn`, `tsc`, `vitest` and `jest` always.
-
-The `npx` family doesn't lock otherwise, because it often starts a long-lived process, such as a
+real tool under `flock -o` on one pod-wide lock when the job is heavy: `go`, `npm`, `yarn`, `pnpm`
+and `cargo` when the subcommand builds, tests, runs or installs (the exact list is in the shim),
+`npx` when the package it runs is a known build or test tool (`playwright`, `vitest`, `jest`, `tsc`,
+`vite`, `next`, `webpack`, `eslint`, `ts-node` or `tsx`), and `pytest`, `mvn`, `tsc`, `vitest` and
+`jest` always. `npx` doesn't lock otherwise, because it often starts a long-lived process, such as a
 project's MCP server (`npx @playwright/mcp`) or a formatter hook, that would hold the lock for its
 whole life. A locked job marks its environment (`CHORUSKUBE_HEAVY_JOB_HELD`), so a heavy tool it
 starts runs straight through instead of waiting on its own parent. The kernel releases the lock when
@@ -123,12 +118,11 @@ to the root leaving no process behind. CI never runs it. Run it whenever the Cla
 
 ## Known limits
 
-- **A forced kill reaches a Bash job only through its parent.** Claude Code's Bash tool runs each
-  command in its own process group, so the SIGKILL after the server's 5 s grace, or from the
-  entrypoint's backstop, also kills every process below the session, listed just before the kill. A
-  job that had already left that tree, such as one that double-forked into the background, is
-  orphaned, and an orphaned heavy job holds the shim lock until it ends. Both paths send SIGTERM
-  first, and on SIGTERM the session stops its Bash jobs itself; that path is verified clean.
+- **A forced kill doesn't reach a running Bash job.** Claude Code's Bash tool runs each command in
+  its own process group. A SIGKILL to a repo session's group, after the server's 5 s grace or from
+  the entrypoint's backstop, leaves a running job orphaned, and an orphaned heavy job holds the shim
+  lock until it ends. Both paths send SIGTERM first, and on SIGTERM the session stops its Bash jobs
+  itself; that path is verified clean.
 - **The shim lock and Gradle's lock can wait on each other.** A job holding the shim lock runs
   `./gradlew test` while a Gradle build already holding its test lock runs a shimmed tool, and both
   wait until the heartbeat times out. That needs an npm or go script that runs Gradle tests at the
@@ -136,12 +130,9 @@ to the root leaving no process behind. CI never runs it. Run it whenever the Cla
 - **Heavy work outside the shim list runs unserialized.** A tool not on the list, such as a compiler
   a Makefile calls directly or a heavy script run with `python`, takes no lock. Neither does a
   command with two value-taking options before its subcommand, since the shim looks for the
-  subcommand in the first two arguments that aren't options. An option that takes a value in `npx`
-  or an `exec`/`dlx` subcommand, other than `-p`/`--package` and `-c`/`--call`, makes the shim read
-  that value as the package. A package script run without `run`, such as `yarn build` or
-  `pnpm lint`, takes no lock either: yarn and pnpm run any word that isn't one of their commands as a
-  script, and the shim can't tell the two apart. The base system prompt's request for one
-  memory-heavy job at a time still covers these.
-- **A long-lived process from a locking command holds the lock for its life.** A dev server such as
-  `npx vite`, `npx next dev` or `npm run dev` locks like `vite build` does, so heavy jobs in other
-  sessions wait until it ends.
+  subcommand in the first two arguments that aren't options. An `npx` option that takes a value,
+  other than `-p`/`--package` and `-c`/`--call`, makes the shim read that value as the package. The
+  base system prompt's request for one memory-heavy job at a time still covers these.
+- **A long-lived `npx` process from the list holds the lock for its life.** A dev server such as
+  `npx vite` or `npx next dev` locks like `vite build` does, so heavy jobs in other sessions wait
+  until it ends.
