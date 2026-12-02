@@ -1,0 +1,200 @@
+apiVersion: v1
+project:
+  name: ChorusKube
+  description: >-
+    Open-source AI-agent workflow orchestrator. This canvas shows the separately
+    deployable units and the external systems they call, nothing finer. Each
+    first-party unit has a child canvas one zoom level down. Where each unit runs,
+    and which edges cross a trust boundary, is in the zones at the end of this
+    canvas. Any core install is run by one operator: the Docker Compose stacks
+    (docker-compose.yaml, docker-compose.e2e.yaml), or a Worker running the
+    Kubernetes executor in the operator's own cluster. Core treats agents as the
+    operator's own on either, so both draw the same single trust zone. Context:
+    README.md, ARCHITECTURE.md, docs/decisions/.
+trustLevels: [external, operator]
+default: operator
+nodes:
+  - id: web-ui
+    ref: web-ui.yaml
+  - id: api-server
+    ref: api-server.yaml
+  - id: orchestrator
+    ref: orchestrator.yaml
+  - id: worker
+    ref: worker.yaml
+  - id: agent-workload
+    ref: agent-workload.yaml
+  - id: postgres
+    type: data/database
+    args: { engine: PostgreSQL }
+    displayName: PostgreSQL
+    description: >-
+      Run, execution and roadmap state. Only the API server reads and writes it;
+      it is the single source of truth for state.
+    codeRefs:
+      - api-server/src/main/resources/db/migration
+  - id: temporal
+    type: compute/service
+    args: { language: Go }
+    displayName: Temporal
+    description: >-
+      Durable workflow engine. Holds each run's workflow history and the task
+      queues the orchestrator and the Worker poll. In core nothing presents a
+      Temporal credential: registration hands the Worker a blank one, and the
+      API server and orchestrator present one only if a deployment supplies a
+      token source.
+  - id: object-store
+    type: data/object-storage
+    displayName: Object store (S3-compatible)
+    description: >-
+      Run artifacts, run inputs, gate attachments and the run log. The compose
+      stacks pin SeaweedFS. Any store a deployment uses must act only on the
+      object a presigned request's signature names.
+    codeRefs:
+      - api-server/src/test/java/com/choruskube/core/service/PresignedRequestStoreContractTest.java
+  - id: github
+    type: integration/third-party-api
+    args: { provider: GitHub, baseUrl: "https://api.github.com" }
+    displayName: GitHub
+    description: >-
+      Hosts the target repositories, pull requests and issues. Core's API server
+      never calls it; the Worker and the agents it launches do, with the
+      Worker's own credential.
+  - id: anthropic
+    type: ai/llm-provider
+    args: { provider: Anthropic }
+    displayName: Anthropic API
+    description: Claude model API, called by the Claude Code session inside each AI node.
+  - id: operator
+    type: zone/environment
+    displayName: The operator's install
+    description: >-
+      A trusted single-operator environment, not a security boundary between
+      the workloads it runs: an agent may reach any service, the database,
+      Temporal and every object-store port included. The install is assumed to
+      sit on a network its operator trusts. People who do not trust each other
+      must not share one; keeping untrusted agents apart is the job of a
+      deployment built for that, with its own controls.
+    trust: operator
+    decision: SECURITY.md
+    # Deliberately empty: SECURITY.md's threat model says nothing here is a boundary.
+    enforcedBy: []
+  - id: internet
+    type: zone/network
+    displayName: Third-party services
+    description: >-
+      Services the install calls out to and does not run. Nothing here calls
+      in.
+    trust: external
+    contains: [github, anthropic]
+edges:
+  - from:
+      node: web-ui
+    to:
+      node: api-server
+    protocol: HTTP + STOMP over WebSocket
+    label: >-
+      The operator's reads and commands (runs, gates, roadmap); state-change
+      events pushed back over STOMP
+  - from:
+      node: api-server
+    to:
+      node: postgres
+    protocol: JDBC
+    label: Run, execution and roadmap state
+  - from:
+      node: api-server
+    to:
+      node: temporal
+    protocol: gRPC
+    label: Starts, signals and terminates run workflows; gate decisions arrive as signals
+  - from:
+      node: api-server
+    to:
+      node: object-store
+    protocol: S3 over HTTP
+    label: >-
+      Server-side artifact reads and writes: run inputs, gate attachments,
+      listings for the UI, retention deletes
+  - from:
+      node: orchestrator
+    to:
+      node: temporal
+    protocol: gRPC
+    label: Polls workflow tasks; schedules each node as an activity on the Worker's task queue
+  - from:
+      node: orchestrator
+    to:
+      node: api-server
+    protocol: HTTP
+    label: >-
+      Graph runtime, node status and decisions, logs, gate finalize steps, the
+      namespace roster (orchestrator secret)
+  - from:
+      node: orchestrator
+    to:
+      node: object-store
+    protocol: S3 over HTTP
+    label: Appends the run log that later agents read
+  - from:
+      node: worker
+    to:
+      node: temporal
+    protocol: gRPC
+    label: Polls activity tasks; reports node results and heartbeats by activity ID
+  - from:
+      node: worker
+    to:
+      node: api-server
+    protocol: HTTP
+    label: >-
+      Registration and renewal, workload prepare and complete, status, logs, a
+      run's GitHub token scope (Fleet credential)
+  - from:
+      node: worker
+    to:
+      node: agent-workload
+    protocol: Docker API or Kubernetes API
+    label: >-
+      Launches one workload per node with its config, job secret and Claude
+      token; bounds its lifetime and reclaims it
+  - from:
+      node: agent-workload
+    to:
+      node: worker
+    protocol: HTTP
+    label: Result callback and heartbeats; asks for the run's GitHub token (job secret)
+  - from:
+      node: agent-workload
+    to:
+      node: api-server
+    protocol: HTTP
+    label: >-
+      Its own execution's /internal routes: presign requests, decisions,
+      roadmap proposals, pull-request and repo-base records (job secret)
+  - from:
+      node: agent-workload
+    to:
+      node: object-store
+    protocol: HTTP (presigned URL)
+    label: Input and output artifacts through presigned URLs; the workload holds no store credential
+  - from:
+      node: agent-workload
+    to:
+      node: github
+    protocol: HTTPS + git
+    label: Clone, push and pull requests with the run's GitHub token
+  - from:
+      node: agent-workload
+    to:
+      node: anthropic
+    protocol: HTTPS
+    label: Claude Code model calls with the install's Claude token
+  - from:
+      node: worker
+    to:
+      node: github
+    protocol: HTTPS
+    label: >-
+      Mints run-narrowed App tokens; merges gate pull requests, deletes run
+      branches, files and closes issues; checks its credential

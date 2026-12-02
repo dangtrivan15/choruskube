@@ -1,0 +1,142 @@
+apiVersion: v1
+id: agent-workload
+type: ai/agent
+displayName: Agent workload
+description: >-
+  One container (or Kubernetes Job) per node execution, launched by the Worker
+  from a published agent image. It runs Claude Code for an AI node, or a
+  command for a script node, against a /workspace of config.json, in/, out/
+  and the cloned repos. It authenticates with its own execution's job secret
+  and moves artifacts only through presigned URLs; it never holds an
+  object-store or database credential.
+codeRefs:
+  - agent-images
+nodes:
+  - id: entrypoint
+    type: compute/function
+    displayName: Entrypoint
+    description: >-
+      The node's whole lifecycle: read config.json, pull inputs and the run
+      log, clone and rebase each repo, build the system prompt, run Claude
+      Code or the script, verify, upload outputs, call back.
+    codeRefs:
+      - agent-images/claude-code/entrypoint.sh
+  - id: claude-code
+    type: ai/agent
+    args: { framework: Custom }
+    displayName: Claude Code session
+    description: >-
+      The AI node's agent, with the image's system prompt template and its
+      generic baked skills. Repo-specific agent configuration comes from each
+      cloned repo. The image is claude-code, or choruskube-dev on top of it
+      with a fuller toolchain.
+    codeRefs:
+      - agent-images/claude-code/Dockerfile
+      - agent-images/claude-code/system_prompt.md
+      - agent-images/claude-code/skills
+      - agent-images/choruskube-dev
+  - id: artifact-cli
+    type: compute/function
+    displayName: Artifact transfer
+    description: >-
+      Moves files through presigned URLs the API server signs for this
+      execution, declaring each upload's exact size, and tells a missing
+      object from a failed transfer.
+    codeRefs:
+      - agent-images/claude-code/artifact
+  - id: decision-cli
+    type: compute/function
+    displayName: Result and decision tools
+    description: Report the node's result and read or submit its routing decision.
+    codeRefs:
+      - agent-images/claude-code/report-result
+      - agent-images/claude-code/check-decision
+      - agent-images/claude-code/list-decisions
+  - id: roadmap-cli
+    type: compute/function
+    displayName: Roadmap tools
+    description: >-
+      Read the roadmap and propose changes to it. A run whose workflow declares
+      a roadmap gate may only propose; the direct create routes are refused.
+    codeRefs:
+      - agent-images/claude-code/get-roadmap-graph
+      - agent-images/claude-code/propose-roadmap
+      - agent-images/claude-code/create-proposal
+      - agent-images/claude-code/create-story
+      - agent-images/claude-code/create-task
+      - agent-images/claude-code/update-task-status
+  - id: repo-cli
+    type: compute/function
+    displayName: Pull-request and repo-base tools
+    description: Record the run's pull requests and each repo's base commit on the execution; check pull-request state.
+    codeRefs:
+      - agent-images/claude-code/register-pr
+      - agent-images/claude-code/check-prs
+      - agent-images/claude-code/record-base
+  - id: worker-link
+    type: compute/function
+    displayName: Callback, heartbeat and token fetch
+    description: >-
+      Calls the Worker that launched this workload: the final result, a
+      heartbeat only while Claude's output stream advances, and the run's
+      GitHub token.
+    codeRefs:
+      - agent-images/claude-code/send-callback
+      - agent-images/claude-code/send-heartbeat
+      - agent-images/claude-code/fetch-github-token
+  - id: test-runner
+    type: compute/function
+    displayName: Test runner
+    description: Runs each repo's configured test command, optionally only for repos the run affected, and reports the result.
+    codeRefs:
+      - agent-images/claude-code/run-all-tests
+      - agent-images/claude-code/harvest-junit.js
+  - id: dind-sidecar
+    type: compute/container
+    displayName: Docker-in-Docker sidecar
+    description: >-
+      Optional Docker daemon beside the agent for builds and test stacks,
+      pre-warmed with baked images; a project may name its own image.
+    codeRefs:
+      - agent-images/choruskube-dind
+edges:
+  - from:
+      node: entrypoint
+    to:
+      node: artifact-cli
+    label: Inputs, the run log, outputs
+  - from:
+      node: entrypoint
+    to:
+      node: worker-link
+    label: GitHub token before cloning; heartbeats; the final result
+  - from:
+      node: entrypoint
+    to:
+      node: claude-code
+    label: System prompt, workspace roots, turn budget
+  - from:
+      node: claude-code
+    to:
+      node: decision-cli
+    label: Result and decision
+  - from:
+      node: claude-code
+    to:
+      node: roadmap-cli
+    label: Roadmap reads and proposals
+  - from:
+      node: claude-code
+    to:
+      node: repo-cli
+    label: Pull requests
+  - from:
+      node: claude-code
+    to:
+      node: test-runner
+    label: Test runs
+  - from:
+      node: test-runner
+    to:
+      node: dind-sidecar
+    label: Docker daemon for builds and test stacks
