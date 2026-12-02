@@ -155,7 +155,9 @@ repo_sessions_stop_all() {
     raw=$(jq -r '(.active // {}) | to_entries[] | .value' "$state" 2>/dev/null) || return 0
     # A pid of 0, 1 or the caller's own group would signal the entrypoint or every
     # process the user owns, so only plain integers above 1 outside that group pass.
-    own=$(_repo_sessions_proc_table | awk -v me="$$" '$1 == me { print $3; exit }') || own=""
+    # awk reads the whole table: an early exit would end the writer with SIGPIPE under the
+    # caller's pipefail and throw away the group it found.
+    own=$(_repo_sessions_proc_table | awk -v me="$$" '$1 == me { print $3 }') || own=""
     while IFS= read -r pid; do
         case "$pid" in ''|*[!0-9]*) continue ;; esac
         [ "$pid" -gt 1 ] && [ "$pid" != "$own" ] && pids="$pids $pid"
@@ -299,7 +301,7 @@ _repo_sessions_pack() {
         # A session id with no transcript beside it costs the next pod a failed --resume.
         if [ -f "$work/state.json" ]; then
             jq --arg packed "$packed" '($packed | split("\n")) as $p
-                | .repos |= with_entries(if ([.key] | inside($p)) or (.value | type) != "object"
+                | .repos |= with_entries(.key as $k | if any($p[]; . == $k) or (.value | type) != "object"
                     then . else .value.sessionId = null end)' "$work/state.json" > "$work/state.json.tmp" \
                 && mv "$work/state.json.tmp" "$work/state.json" \
                 || echo "WARNING: could not clear the unparked repo sessions in $state; their resume will fail once" >&2

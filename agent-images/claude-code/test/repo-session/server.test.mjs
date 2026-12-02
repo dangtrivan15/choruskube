@@ -296,6 +296,17 @@ test('a notification never runs a request method or gets a reply', async () => {
   await c.exited;
 });
 
+test('a response from the client gets no reply', async () => {
+  const c = start();
+  await init(c);
+  const answer = c.reply(41);
+  c.send({ id: 41, result: {} });
+  assert.deepEqual((await c.call('ping').reply).result, {});
+  assert.equal(await nothingWithin(answer), 'none');
+  c.child.stdin.end();
+  await c.exited;
+});
+
 test('an instruction holding U+2028 and U+2029 reaches claude whole', async () => {
   const c = start();
   await init(c);

@@ -1520,6 +1520,28 @@ set -e
   && ok "park_bundle returns 1 without a root transcript, writing nothing" \
   || fail "park_bundle returns 1 without a root transcript, writing nothing (rc=$LIBPARK_RC, tmp: $(ls -A "$LIBPARK/tmp"))"
 
+# One repo's name inside another's: only the repo actually packed keeps its session id.
+OVERLAP="$TESTDIR/overlap"
+mkdir -p "$OVERLAP/home/.claude/projects/-workspace-repo" "$OVERLAP/home/.claude/projects/-workspace-repo-api-server" \
+  "$OVERLAP/rs" "$OVERLAP/tmp" "$OVERLAP/x"
+echo '{"r":1}' > "$OVERLAP/home/.claude/projects/-workspace-repo/sess-x.jsonl"
+echo '{"s":1}' > "$OVERLAP/home/.claude/projects/-workspace-repo-api-server/sid-srv.jsonl"
+printf '{"repos":{"api":{"sessionId":"sid-api","calls":[]},"api-server":{"sessionId":"sid-srv","calls":[]}},"active":{}}' \
+  > "$OVERLAP/rs/state.json"
+set +e
+(
+  export HOME="$OVERLAP/home" TMPDIR="$OVERLAP/tmp"
+  REPOS_JSON='[{"name":"api","local_path":"/workspace/repo/api"},{"name":"api-server","local_path":"/workspace/repo/api-server"}]'
+  repo_sessions_park_bundle /workspace/repo sess-x "$OVERLAP/rs" "$OVERLAP/out.tar.gz"
+) >/dev/null 2>&1
+OVERLAP_RC=$?
+set -e
+tar -xzf "$OVERLAP/out.tar.gz" -C "$OVERLAP/x" 2>/dev/null || true
+[ "$OVERLAP_RC" -eq 0 ] \
+  && jq -e '.repos.api.sessionId == null and .repos["api-server"].sessionId == "sid-srv"' "$OVERLAP/x/state.json" >/dev/null 2>&1 \
+  && ok "park_bundle clears a left-out repo whose name is inside a packed one's" \
+  || fail "park_bundle clears a left-out repo whose name is inside a packed one's (rc=$OVERLAP_RC, $(cat "$OVERLAP/x/state.json" 2>/dev/null))"
+
 # --- Test 46: a bundle restores each transcript under its encoded project dir ---
 make_bundle() {
   # $1 = output .tar.gz, $2 = staging dir; every top-level entry becomes a member

@@ -59,7 +59,12 @@ runner_heavy() {
         shift 2
         continue ;;
       --package=*) package_heavy "${1#*=}" && return 0 ;;
-      -c|--call|--shell-mode) call_heavy "${2:-}"; return ;;
+      -c|--call|--shell-mode)
+        # pnpm's --shell-mode is a switch, so its command may follow a `--`.
+        shift
+        [ "${1:-}" != -- ] || shift
+        call_heavy "${1:-}"
+        return ;;
       --call=*) call_heavy "${1#*=}"; return ;;
       --) package_heavy "${2:-}"; return ;;
       -*) ;;
@@ -98,15 +103,17 @@ subcommand_heavy() {
   return 1
 }
 
-# `yarn` with no subcommand installs, unless it only asks for its version or help.
+# `yarn` with no subcommand installs, unless it only asks for its version or help. --cwd is
+# the option a bare install most often carries, and its value is not a subcommand.
 bare_yarn_installs() {
-  local arg
-  for arg in "$@"; do
-    case "$arg" in
+  while [ $# -gt 0 ]; do
+    case "$1" in
       -v|--version|-h|--help) return 1 ;;
+      --cwd) shift ;;
       -*) ;;
       *) return 1 ;;
     esac
+    [ $# -eq 0 ] || shift
   done
   return 0
 }

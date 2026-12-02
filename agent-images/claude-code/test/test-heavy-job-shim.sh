@@ -152,7 +152,7 @@ for c in "go build" "go test" "go vet" "go run" "go install" "go -C dir build" \
          "npm test" "npm t" "npm tst" "npm run build" "npm run-script x" "npm install" "npm i" "npm add x" \
          "npm ci" "npm clean-install" "npm install-test" "npm it" "npm cit" "npm update" "npm rebuild" \
          "npm --prefix x test" \
-         "yarn" "yarn --frozen-lockfile" "yarn test" "yarn run b" "yarn install" "yarn add x" "yarn up x" "yarn rebuild" \
+         "yarn" "yarn --frozen-lockfile" "yarn --cwd web" "yarn --cwd=web" "yarn --cwd web test" "yarn test" "yarn run b" "yarn install" "yarn add x" "yarn up x" "yarn rebuild" \
          "pnpm test" "pnpm tst" "pnpm i" "pnpm add x" "pnpm install-test" "pnpm update" "pnpm rb" \
          "pnpm --filter x test" "pnpm -r run build" \
          "cargo build" "cargo test" "cargo check" "cargo run" "cargo clippy" \
@@ -167,7 +167,7 @@ check_lock free npm view x
 unset HEAVY_SHIM_TEST_ALWAYS
 for c in "go version" "go env" "go fmt" "go mod tidy" "go" \
          "npm view x" "npm --version" "npm config get x" "npm" "yarn --version" "yarn -v" "yarn --help" \
-         "yarn why x" "pnpm --version" "pnpm" "pnpm why x" \
+         "yarn why x" "yarn --cwd web --version" "pnpm --version" "pnpm" "pnpm why x" \
          "cargo fmt" "cargo --version" "cargo fetch" "cargo"; do
   # shellcheck disable=SC2086
   check_lock free $c
@@ -209,6 +209,8 @@ for c in "npm exec vitest" "npm exec -- vitest run" "npm exec --package=vitest -
 done
 check_lock locked npm exec -c "CI=1 vitest run"
 check_lock locked pnpm exec -c "vitest run"
+check_lock locked pnpm exec -c -- vitest
+check_lock locked pnpm exec --shell-mode -- "CI=1 jest"
 for c in "npm exec @playwright/mcp" "npm exec -- @playwright/mcp@latest" "npm x prettier --write ." "npm exec" \
          "pnpm exec prettier" "pnpm dlx @playwright/mcp@latest" "yarn exec prettier" "yarn dlx @playwright/mcp"; do
   # shellcheck disable=SC2086

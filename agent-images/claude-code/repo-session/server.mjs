@@ -145,6 +145,8 @@ function main() {
       if (method === 'notifications/cancelled') inflight.get(params?.requestId)?.abort();
       return;
     }
+    // A message with an id and no method is a response, which JSON-RPC never answers.
+    if (method === undefined) return;
     switch (method) {
       case 'initialize':
         return write({

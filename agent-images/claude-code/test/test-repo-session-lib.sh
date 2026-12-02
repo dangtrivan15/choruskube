@@ -496,6 +496,14 @@ done
 OWN_GROUP='trap "exit 99" TERM; source "$1"; printf "{\"active\":{\"x\":%s}}" $$ > "$2/state.json"; repo_sessions_stop_all "$2"; echo $?'
 RC=$(perl -e 'setpgrp(0,0); exec @ARGV' bash -c "$OWN_GROUP" _ "$LIB" "$LIFE" 2>/dev/null | tail -1) || true
 [ "$RC" = 0 ] && ok "stop_all never signals the caller's own group" || fail "stop_all never signals the caller's own group (got '$RC')"
+# The entrypoint sources the lib under pipefail. A long process table, met by a lookup that stops
+# reading early, ends its writer with SIGPIPE and loses the group it found.
+LONG_TABLE='set -o pipefail; trap "exit 99" TERM; source "$1"
+_repo_sessions_proc_table() { echo "$$ 1 $$"; awk "BEGIN { for (i = 0; i < 200000; i++) print \"9 9 9\" }"; }
+printf "{\"active\":{\"x\":%s}}" $$ > "$2/state.json"; repo_sessions_stop_all "$2"; echo $?'
+RC=$(perl -e 'setpgrp(0,0); exec @ARGV' bash -c "$LONG_TABLE" _ "$LIB" "$LIFE" 2>/dev/null | tail -1) || true
+[ "$RC" = 0 ] && ok "stop_all keeps the caller's group out under pipefail with a long process table" \
+  || fail "stop_all keeps the caller's group out under pipefail with a long process table (got '$RC')"
 # The image has no ps: the group must come from /proc there.
 if [ -d /proc/self ]; then
   mkdir -p "$TESTDIR/nops"
