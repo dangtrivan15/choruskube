@@ -96,6 +96,8 @@ repo_sessions_root_settings() {
 }
 
 # An empty model or effort is left out, so the server falls back to claude's own default.
+# timeout is ExecutorType.ai's cap on a node's timeout, in ms, so Temporal's deadline, not
+# this, ends a long call; test-repo-session-lib.sh holds the two equal.
 repo_sessions_write_mcp_config() {
     local dir="$1" turns="$2" model="$3" effort="$4"
     jq -n --arg server "$REPO_SESSION_SERVER" --arg config "$REPO_SESSION_CONFIG" --arg dir "$dir" \

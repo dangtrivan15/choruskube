@@ -164,8 +164,12 @@ repo_sessions_write_mcp_config "$SD" 150 opus high
 MCP="$SD/mcp.json"
 [ "$(jq -r '.mcpServers["repo-session"].command' "$MCP")" = "node" ] \
   && ok "mcp.json: repo-session runs on node" || fail "mcp.json: repo-session runs on node"
-[ "$(jq '.mcpServers["repo-session"].timeout' "$MCP")" = "86400000" ] \
-  && ok "mcp.json: timeout 86400000" || fail "mcp.json: timeout 86400000 ($(jq '.mcpServers["repo-session"].timeout' "$MCP"))"
+# The longest an AI node may run, so Temporal's deadline ends a call before this does.
+EXECUTOR_TYPE_JAVA="$IMAGE_DIR/../../api-server/src/main/java/com/choruskube/core/model/enums/ExecutorType.java"
+AI_CAP=$(sed -n 's/^ *ai(\([0-9_]*\)),.*/\1/p' "$EXECUTOR_TYPE_JAVA" 2>/dev/null | tr -d _)
+[ -n "$AI_CAP" ] && [ "$(jq '.mcpServers["repo-session"].timeout' "$MCP")" = "$((AI_CAP * 1000))" ] \
+  && ok "mcp.json: timeout is ExecutorType.ai's cap ($AI_CAP s) in ms" \
+  || fail "mcp.json: timeout is ExecutorType.ai's cap in ms (cap '${AI_CAP}', got $(jq '.mcpServers["repo-session"].timeout' "$MCP"))"
 EXPECTED_ARGS=$(jq -cn --arg s "$SERVER" --arg d "$SD" \
   '[$s, "--config", "/workspace/config.json", "--state-dir", $d, "--max-turns", "150",
     "--model", "opus", "--effort", "high", "--system-prompt-file", ($d + "/repo-session-system-prompt.md")]')
