@@ -33,8 +33,11 @@ class RepoSessionsTemplatesTest extends SharedContextTest {
             entry(GraphIds.FEATURE_DEVELOPMENT, "draft_spec_and_plan"),
             entry(GraphIds.ROADMAP_PROVISIONER, "roadmap_analyzer"));
 
-    /** A command that changes a repo or runs `gh`: with several repos, only that repo's session may run it. */
-    private static final Pattern REPO_ACTION = Pattern.compile("`(git (add|commit|push|rebase|mv)|gh (pr|repo))\\b");
+    /**
+     * A command that changes a repo or runs `gh`: with several repos, only that repo's session may run it. Matched
+     * with or without backticks, since a prompt may name a command in plain prose.
+     */
+    private static final Pattern REPO_ACTION = Pattern.compile("\\b(git (add|commit|push|rebase|mv)|gh (pr|repo))\\b");
 
     /** A passage may defer to Code Review's fix-up passage, which carries the rule itself. */
     private static final String CODE_FIXES_POINTER = "\"Code fixes go to git\"";
@@ -180,6 +183,28 @@ class RepoSessionsTemplatesTest extends SharedContextTest {
                 .as("Code Review's fix-up is among the passages checked")
                 .filteredOn(w -> w.contains("/code_review: **Code fixes go to git"))
                 .hasSize(2);
+        softly.assertAll();
+    }
+
+    @Test
+    void everyPassageNamingAskReposKeepsItToSeveralRepos() {
+        SoftAssertions softly = new SoftAssertions();
+        List<String> naming = new ArrayList<>();
+        for (SeededNode n : latestNodes()) {
+            if (n.executor() != ExecutorType.ai) {
+                continue;
+            }
+            for (String passage : PASSAGE_START.split(n.prompt())) {
+                if (passage.contains("ask_repos")) {
+                    String where = n.name() + ": " + passage.lines().findFirst().orElse("");
+                    naming.add(where);
+                    softly.assertThat(passage.replaceAll("\\s+", " "))
+                            .as("%s — a one-repo run has no ask_repos tool and does the work directly", where)
+                            .contains("several repos");
+                }
+            }
+        }
+        softly.assertThat(naming).as("the passages that name ask_repos").isNotEmpty();
         softly.assertAll();
     }
 
