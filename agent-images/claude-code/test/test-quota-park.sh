@@ -421,7 +421,7 @@ build_park_harness() {
   local scenario="$1"
   local home_dir="$TESTDIR/park_home_$scenario"
   local proj_dir="$home_dir/.claude/projects/proj1"
-  # The flag on with no repo: claude ran in /workspace, not in CLAUDE_CWD (/workspace/repo).
+  # The flag on with no repo: no /workspace/repo exists, so claude ran in /workspace.
   [ "$scenario" = "flag_on_no_repos" ] && proj_dir="$home_dir/.claude/projects/-workspace"
   mkdir -p "$proj_dir"
   local sess="sess-$scenario"
@@ -447,7 +447,7 @@ build_park_harness() {
     printf 'source %q\n' "$RS_LIB"
     if [ "$scenario" = "flag_on_no_repos" ]; then echo 'REPO_SESSIONS=true'; else echo 'REPO_SESSIONS=false'; fi
     echo 'RS_MODE=off'
-    echo 'CLAUDE_CWD=/workspace/repo'
+    if [ "$scenario" = "flag_on_no_repos" ]; then echo 'CLAUDE_CWD=/workspace'; else echo 'CLAUDE_CWD=/workspace/repo'; fi
 
     if [ "$scenario" = "token_fetch_fail" ]; then
       echo 'fetch-github-token() { echo "token endpoint unreachable" >&2; return 1; }'
@@ -1671,6 +1671,51 @@ if [ "$BR_RC" -eq 0 ] && grep -qx 'RESUME_SESSION_ID_RESULT:sess-root' <<< "$BR_
 else
   fail "legacy jsonl park restores in repo-sessions mode (rc=$BR_RC, got: $BR_OUT, calls: $BR_CALLS)"
 fi
+
+# --- Test 48: a run with no repo restores its parked session where claude runs ---
+# Step 3b, the AI path's cd and the resume block, cut by marker and run in order with
+# /workspace standing in a temp dir: claude keys its transcripts on the folder it runs
+# in, so the restore must land under that folder's project directory.
+NR_WS="$(cd "$TESTDIR" && pwd -P)/norepo_ws"
+build_norepo_resume_harness() {
+  # $1 = REPO_SESSIONS, $2 = HOME, $3 = call log
+  {
+    echo 'set -euo pipefail'
+    printf 'source %q\n' "$RS_LIB"
+    printf 'export HOME=%q\n' "$2"
+    printf 'CALL_LOG=%q\n' "$3"
+    printf 'REPO_SESSIONS=%q\n' "$1"
+    echo 'REPOS_JSON=""'
+    echo 'RESUME_SESSION_ID=sess-norepo'
+    echo 'RESUME_SESSION_PATH=acme/runs/r1/e1/session/sess-norepo.jsonl'
+    echo 'fail_node_before_run() { echo "FAIL_NODE:$1"; exit 1; }'
+    echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; if [ "$1" = get ]; then printf stub > "$3"; fi; return 0; }'
+    # The image's WORKDIR, which a run with no repo never leaves.
+    printf 'cd %q\n' "$NR_WS"
+    awk '/^# --- Step 3b:/{f=1} /^export HEARTBEAT_URL=/{f=0} f' "$ENTRYPOINT"
+    awk '/^  # CLAUDE_CWD \(Step 3b\)/{f=1} /^  # Refresh GitHub token/{f=0} f' "$ENTRYPOINT"
+    awk '/^  # --- Quota resume:/{f=1} /^  # Attempt 1:/{f=0} f' "$ENTRYPOINT"
+    echo 'echo "CLAUDE_RUNS_IN:$(pwd -P)"'
+    echo 'echo "RESUME_SESSION_ID_RESULT:${RESUME_SESSION_ID}"'
+  } | sed "s#/workspace#$NR_WS#g"
+}
+for NR_FLAG in false true; do
+  NR_HOME="$TESTDIR/norepo_home_$NR_FLAG"
+  rm -rf "$NR_WS"
+  mkdir -p "$NR_WS" "$NR_HOME"
+  : > "$TESTDIR/norepo_calls.log"
+  build_norepo_resume_harness "$NR_FLAG" "$NR_HOME" "$TESTDIR/norepo_calls.log" > "$TESTDIR/norepo_resume.sh"
+  NR_RC=0
+  NR_OUT=$(bash "$TESTDIR/norepo_resume.sh" 2>&1) || NR_RC=$?
+  NR_RUNS_IN=$(sed -n 's/^CLAUDE_RUNS_IN://p' <<< "$NR_OUT")
+  NR_EXPECT="$(HOME="$NR_HOME" repo_sessions_project_dir "$NR_WS")/sess-norepo.jsonl"
+  if [ "$NR_RC" -eq 0 ] && [ "$NR_RUNS_IN" = "$NR_WS" ] && [ -f "$NR_EXPECT" ] \
+      && grep -qx 'RESUME_SESSION_ID_RESULT:sess-norepo' <<< "$NR_OUT"; then
+    ok "a run with no repo restores its session where claude runs (repo_sessions=$NR_FLAG)"
+  else
+    fail "a run with no repo restores its session where claude runs (repo_sessions=$NR_FLAG; rc=$NR_RC, want $NR_EXPECT, got: $NR_OUT, files: $(cd "$NR_HOME" && find . -type f | tr '\n' ' '))"
+  fi
+done
 
 echo
 echo "PASS: $PASS  FAIL: $FAIL"

@@ -268,9 +268,11 @@ grep -qF "$TESTDIR/s3-on/repo/beta" <<< "$P_ON" && grep -q 'ask_repos' <<< "$P_O
 run_step3b() {
   # $1 = REPO_SESSIONS, $2 = repos json, $3 = dir standing in for /workspace/repo, $4 = state dir
   local harness="$TESTDIR/step3b.sh"
+  # The lib names /workspace/repo too, and Step 3b checks that the folder exists.
+  sed "s#/workspace/repo#$3#g" "$LIB" > "$TESTDIR/step3b-lib.sh"
   {
     echo 'set -euo pipefail'
-    printf 'source %q\n' "$LIB"
+    printf 'source %q\n' "$TESTDIR/step3b-lib.sh"
     printf 'REPO_SESSION_BASE_PROMPT=%q\n' "$BASE_PROMPT_FIXTURE"
     printf 'REPO_SESSION_PROMPT=%q\n' "$PROMPT_MD"
     printf 'REPO_SESSIONS=%q\n' "$1"
@@ -293,11 +295,20 @@ WS_ONE=$(jq -cn --arg p "$WS/alpha" '[{name: "alpha", local_path: $p}]')
 WS_TWO=$(jq -cn --arg a "$WS/alpha" --arg b "$WS/beta" '[{name: "alpha", local_path: $a}, {name: "beta", local_path: $b}]')
 
 OUT=$(run_step3b false "$WS_TWO" "$WS" "$TESTDIR/rs-off" || true)
-grep -qx 'RS_MODE=off' <<< "$OUT" && grep -qx 'CLAUDE_CWD=/workspace/repo' <<< "$OUT" \
+grep -qx 'RS_MODE=off' <<< "$OUT" && grep -qx "CLAUDE_CWD=$WS" <<< "$OUT" \
   && grep -qx "ADD_DIRS=--add-dir $WS/alpha/ --add-dir $WS/beta/" <<< "$OUT" && grep -qx 'RS_DIR=unset' <<< "$OUT" \
   && [ ! -e "$TESTDIR/rs-off" ] \
   && ok "Step 3b, flag off: today's cwd and --add-dir per repo, no state dir" \
   || fail "Step 3b, flag off: today's cwd and --add-dir per repo, no state dir ($OUT)"
+
+# No repo cloned: claude runs in the image's WORKDIR, so its transcripts are keyed there.
+for flag in false true; do
+  OUT=$(run_step3b "$flag" "" "$TESTDIR/no-clone" "$TESTDIR/rs-none" || true)
+  grep -qx 'RS_MODE=off' <<< "$OUT" && grep -qx 'CLAUDE_CWD=/workspace' <<< "$OUT" \
+    && grep -qx 'ADD_DIRS=none' <<< "$OUT" && grep -qx 'RS_DIR=unset' <<< "$OUT" \
+    && ok "Step 3b, no repo, flag $flag: cwd /workspace, no --add-dir, no state dir" \
+    || fail "Step 3b, no repo, flag $flag: cwd /workspace, no --add-dir, no state dir ($OUT)"
+done
 
 OUT=$(run_step3b true "$WS_ONE" "$WS" "$TESTDIR/rs-one" || true)
 grep -qx 'RS_MODE=one' <<< "$OUT" && grep -qx "CLAUDE_CWD=$WS/alpha" <<< "$OUT" \
@@ -306,7 +317,7 @@ grep -qx 'RS_MODE=one' <<< "$OUT" && grep -qx "CLAUDE_CWD=$WS/alpha" <<< "$OUT" 
   || fail "Step 3b, one repo: cwd is the repo root, no --add-dir, no state dir ($OUT)"
 
 OUT=$(run_step3b true "$WS_TWO" "$WS" "$TESTDIR/rs-multi" || true)
-grep -qx 'RS_MODE=multi' <<< "$OUT" && grep -qx 'CLAUDE_CWD=/workspace/repo' <<< "$OUT" \
+grep -qx 'RS_MODE=multi' <<< "$OUT" && grep -qx "CLAUDE_CWD=$WS" <<< "$OUT" \
   && grep -qx "ADD_DIRS=--add-dir $WS/alpha/ --add-dir $WS/beta/" <<< "$OUT" \
   && ok "Step 3b, multi: cwd /workspace/repo, every repo still added" \
   || fail "Step 3b, multi: cwd /workspace/repo, every repo still added ($OUT)"

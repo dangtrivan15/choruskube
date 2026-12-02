@@ -406,10 +406,11 @@ if [ -n "$REPOS_JSON" ] && [ "$REPOS_JSON" != "null" ]; then
 elif [ -d /workspace/repo ]; then
   ADD_DIR_ARGS+=(--add-dir /workspace/repo)
 fi
-# With the mode off, CLAUDE_CWD must stay /workspace/repo: a session parked by an older
-# image was saved under that cwd's project directory, and resuming it looks there.
+# With the mode off, CLAUDE_CWD must stay where older images ran claude, or a session they
+# parked is restored where --resume never looks: /workspace/repo, or /workspace with no repo.
 RS_MODE=$(repo_sessions_mode "$REPO_SESSIONS" "$REPOS_JSON")
 CLAUDE_CWD=$(repo_sessions_cwd "$RS_MODE" "$REPOS_JSON")
+[ -d "$CLAUDE_CWD" ] || CLAUDE_CWD=/workspace
 if [ "$RS_MODE" = "one" ]; then
   # The repo is the cwd, which already loads its CLAUDE.md and .claude/.
   ADD_DIR_ARGS=()
