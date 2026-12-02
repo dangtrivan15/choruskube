@@ -136,10 +136,6 @@ else
   fail "an unopenable lock fails with flock's error, not the waiting message (rc=$RC; $(cat "$TESTDIR/n.err"))"
 fi
 
-# --- Test 7c: the production shim has no switch that makes a tool lock ---
-grep -q 'HEAVY_SHIM_TEST_ALWAYS' "$SHIM" \
-  && fail "the shim honours no test-only lock switch" || ok "the shim honours no test-only lock switch"
-
 # --- Test 8: lock lists. A tool runs "locked" iff the shim exported HELD (only on the lock path) ---
 for n in go npm yarn pnpm npx pytest mvn tsc vitest jest cargo; do
   ln -sf "$SHIM" "$SHIMS/$n"
@@ -164,6 +160,11 @@ for c in "go build" "go test" "go vet" "go run" "go install" "go -C dir build" \
   # shellcheck disable=SC2086
   check_lock locked $c
 done
+# The old test-only switch that made any named tool lock is gone from the production shim.
+export HEAVY_SHIM_TEST_ALWAYS="go npm"
+check_lock free go version
+check_lock free npm view x
+unset HEAVY_SHIM_TEST_ALWAYS
 for c in "go version" "go env" "go fmt" "go mod tidy" "go" \
          "npm view x" "npm --version" "npm config get x" "npm" "yarn --version" "yarn -v" "yarn --help" \
          "yarn why x" "pnpm --version" "pnpm" "pnpm why x" \

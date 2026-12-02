@@ -318,7 +318,7 @@ test('a leftover active group from a dead runner is killed at start', async () =
   assert.equal(state().repos.alpha.sessionId, 'old');
 });
 
-test('a saved pid that is this process, or a live non-claude leader, is never signalled', async () => {
+test('a saved pid of a live non-claude leader is never signalled', async () => {
   const other = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
   leftovers.push(other.pid);
   // Stands in for /proc: the leader is alive and its command line names no claude.
@@ -326,14 +326,39 @@ test('a saved pid that is this process, or a live non-claude leader, is never si
   mkdirSync(join(proc, String(other.pid)), { recursive: true });
   writeFileSync(join(proc, String(other.pid), 'cmdline'), 'sleep\u000060\u0000');
   mkdirSync(stateDir, { recursive: true });
-  writeFileSync(
-    join(stateDir, 'state.json'),
-    JSON.stringify({ repos: {}, active: { alpha: process.pid, beta: other.pid } }),
-  );
+  writeFileSync(join(stateDir, 'state.json'), JSON.stringify({ repos: {}, active: { beta: other.pid } }));
   const [res] = await mk({ procRoot: proc }).ask([{ repo: 'alpha', instruction: 'x' }]);
   assert.equal(res.status, 'ok');
   assert.ok(alive(other.pid), 'the non-claude group was signalled');
   assert.deepEqual(state().active, {});
+});
+
+test("a runner that leads its own group never signals it, though state.json names it", async () => {
+  // A test worker leads no group, so the runner runs in a child that does.
+  const RUNNER = join(here, '..', '..', 'repo-session', 'runner.mjs');
+  const script = `
+    import { writeFileSync, mkdirSync } from 'node:fs';
+    import { createRunner } from ${JSON.stringify(RUNNER)};
+    const [stateDir, repoDir, claudeBin] = process.argv.slice(1);
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(stateDir + '/state.json', JSON.stringify({ repos: {}, active: { alpha: process.pid } }));
+    const r = createRunner({
+      repos: [{ name: 'alpha', local_path: repoDir }], stateDir, claudeBin, maxTurns: 1,
+      systemPromptFor: () => '', settingsFor: () => ({}), quotaResetAt: async () => null,
+    });
+    const [res] = await r.ask([{ repo: 'alpha', instruction: 'x' }]);
+    console.log('survived ' + res.status);
+  `;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script, stateDir, repos[0].local_path, FAKE], {
+    detached: true, stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  leftovers.push(child.pid);
+  let out = '';
+  child.stdout.on('data', (d) => (out += d));
+  const [code, signal] = await new Promise((r) => child.on('exit', (c, s) => r([c, s])));
+  assert.equal(signal, null, 'the runner signalled its own group');
+  assert.equal(code, 0);
+  assert.match(out, /survived ok/);
 });
 
 test('multibyte characters split across pipe reads survive', async () => {

@@ -1707,27 +1707,30 @@ fi
 # /workspace standing in a temp dir: claude keys its transcripts on the folder it runs
 # in, so the restore must land under that folder's project directory.
 NR_WS="$(cd "$TESTDIR" && pwd -P)/norepo_ws"
+# The lib names /workspace/repo too: left as it is, a real /workspace/repo (any agent pod) would
+# stand in for the clone this run doesn't have.
+sed "s#/workspace#$NR_WS#g" "$RS_LIB" > "$TESTDIR/norepo-lib.sh"
 build_norepo_resume_harness() {
   # $1 = REPO_SESSIONS, $2 = HOME, $3 = call log
+  echo 'set -euo pipefail'
+  printf 'source %q\n' "$TESTDIR/norepo-lib.sh"
+  printf 'export HOME=%q\n' "$2"
+  printf 'CALL_LOG=%q\n' "$3"
+  printf 'REPO_SESSIONS=%q\n' "$1"
+  echo 'REPOS_JSON=""'
+  echo 'RESUME_SESSION_ID=sess-norepo'
+  echo 'RESUME_SESSION_PATH=acme/runs/r1/e1/session/sess-norepo.jsonl'
+  echo 'fail_node_before_run() { echo "FAIL_NODE:$1"; exit 1; }'
+  echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; if [ "$1" = get ]; then printf stub > "$3"; fi; return 0; }'
+  # The image's WORKDIR, which a run with no repo never leaves.
+  printf 'cd %q\n' "$NR_WS"
   {
-    echo 'set -euo pipefail'
-    printf 'source %q\n' "$RS_LIB"
-    printf 'export HOME=%q\n' "$2"
-    printf 'CALL_LOG=%q\n' "$3"
-    printf 'REPO_SESSIONS=%q\n' "$1"
-    echo 'REPOS_JSON=""'
-    echo 'RESUME_SESSION_ID=sess-norepo'
-    echo 'RESUME_SESSION_PATH=acme/runs/r1/e1/session/sess-norepo.jsonl'
-    echo 'fail_node_before_run() { echo "FAIL_NODE:$1"; exit 1; }'
-    echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; if [ "$1" = get ]; then printf stub > "$3"; fi; return 0; }'
-    # The image's WORKDIR, which a run with no repo never leaves.
-    printf 'cd %q\n' "$NR_WS"
     awk '/^# --- Step 3b:/{f=1} /^export HEARTBEAT_URL=/{f=0} f' "$ENTRYPOINT"
     awk '/^  # CLAUDE_CWD \(Step 3b\)/{f=1} /^  # Refresh GitHub token/{f=0} f' "$ENTRYPOINT"
     awk '/^  # --- Quota resume:/{f=1} /^  # Attempt 1:/{f=0} f' "$ENTRYPOINT"
-    echo 'echo "CLAUDE_RUNS_IN:$(pwd -P)"'
-    echo 'echo "RESUME_SESSION_ID_RESULT:${RESUME_SESSION_ID}"'
   } | sed "s#/workspace#$NR_WS#g"
+  echo 'echo "CLAUDE_RUNS_IN:$(pwd -P)"'
+  echo 'echo "RESUME_SESSION_ID_RESULT:${RESUME_SESSION_ID}"'
 }
 for NR_FLAG in false true; do
   NR_HOME="$TESTDIR/norepo_home_$NR_FLAG"

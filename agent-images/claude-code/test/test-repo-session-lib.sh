@@ -405,8 +405,9 @@ chmod +x "$TESTDIR/argv-bin/claude"
   echo 'run_claude "the prompt" "" "the system prompt" > /dev/null'
 } > "$TESTDIR/run_claude.sh"
 bash "$TESTDIR/run_claude.sh" 2>/dev/null || true
+# || true: a run_claude that never reached claude must fail this test, not end the suite.
 GOT_ARGV=$(grep -A1 -e '^ARG:--add-dir$' -e '^ARG:--mcp-config$' -e '^ARG:--settings$' -e '^ARG:--system-prompt$' \
-  "$TESTDIR/claude-argv" 2>/dev/null | grep -v '^--$' | tr '\n' ' ')
+  "$TESTDIR/claude-argv" 2>/dev/null | grep -v '^--$' | tr '\n' ' ' || true)
 [ "$GOT_ARGV" = 'ARG:--add-dir ARG:/r/a/ ARG:--mcp-config ARG:/s/mcp.json ARG:--settings ARG:{"permissions":{}} ARG:--system-prompt ARG:the system prompt ' ] \
   && ok "run_claude passes the workspace roots and RS_ROOT_ARGS to claude, each argument whole" \
   || fail "run_claude passes the workspace roots and RS_ROOT_ARGS to claude, each argument whole (got: $GOT_ARGV)"
@@ -499,7 +500,10 @@ RC=$(perl -e 'setpgrp(0,0); exec @ARGV' bash -c "$OWN_GROUP" _ "$LIB" "$LIFE" 2>
 if [ -d /proc/self ]; then
   mkdir -p "$TESTDIR/nops"
   for t in jq awk sleep tr cat; do ln -sf "$(command -v "$t")" "$TESTDIR/nops/$t"; done
-  RC=$(PATH="$TESTDIR/nops" perl -e 'setpgrp(0,0); exec @ARGV' "$(command -v bash)" -c "$OWN_GROUP" _ "$LIB" "$LIFE" 2>/dev/null | tail -1) || true
+  # Resolved first: the PATH assignment below applies to the lookup of perl itself.
+  PERL=$(command -v perl)
+  BASH_BIN=$(command -v bash)
+  RC=$(PATH="$TESTDIR/nops" "$PERL" -e 'setpgrp(0,0); exec @ARGV' "$BASH_BIN" -c "$OWN_GROUP" _ "$LIB" "$LIFE" 2>/dev/null | tail -1) || true
   [ "$RC" = 0 ] && ok "stop_all finds the caller's group in /proc without ps" \
     || fail "stop_all finds the caller's group in /proc without ps (got '$RC')"
 else
@@ -579,11 +583,16 @@ printf '%s\n' "$SUMMARY" | grep -qxF 'Repo session alpha: calls=1 turns=2 cost=$
   && printf '%s\n' "$SUMMARY" | grep -qxF 'Repo session beta: calls=0 turns=0 cost=$0.00' \
   && printf '%s\n' "$SUMMARY" | grep -qxF 'Node cost in this pod (root + repo sessions): $0.65' \
   && ok "cost summary counts only the calls this pod started" || fail "cost summary counts only the calls this pod started ($SUMMARY)"
-# The stamp the entrypoint takes is in the runner's toISOString form, so the two compare.
-grep -qF 'RS_POD_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)' "$ENTRYPOINT" \
-  && [ "$(node -e 'console.log(new Date(0).toISOString())')" = "$(TZ=UTC date -u -r 0 +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null || date -u -d @0 +%Y-%m-%dT%H:%M:%S.000Z)" ] \
-  && ok "the pod's start stamp matches the runner's timestamp form" \
-  || fail "the pod's start stamp matches the runner's timestamp form"
+# The entrypoint's own stamp line, run: it must have the runner's toISOString shape, and a
+# call the runner starts after it must compare at or after it as a string.
+STAMP_LINE=$(grep -m1 '^ *RS_POD_STARTED_AT=' "$ENTRYPOINT" || true)
+STAMP=$(eval "${STAMP_LINE#"${STAMP_LINE%%[! ]*}"}"; printf '%s' "${RS_POD_STARTED_AT:-}")
+LATER=$(node -e 'console.log(new Date().toISOString())')
+if [[ $STAMP =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.000Z$ ]] && [[ ! $LATER < $STAMP ]]; then
+  ok "the pod's start stamp has the runner's timestamp form and sorts before its later calls"
+else
+  fail "the pod's start stamp has the runner's timestamp form and sorts before its later calls (stamp '$STAMP', later '$LATER')"
+fi
 
 # Entrypoint wiring
 grep -q '^# --- Repo sessions: stop stragglers and report cost ---$' "$ENTRYPOINT" \
