@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -26,15 +26,23 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const p of procs) p.kill('SIGKILL');
+  for (const pid of calls().map((l) => l.pid)) {
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      /* already gone */
+    }
+  }
+  rmSync(root, { recursive: true, force: true });
 });
 
 // Minimal newline-delimited JSON-RPC client over the server's stdio.
-function start(mode = 'ok') {
+function start(mode = 'ok', extraEnv = {}) {
   const child = spawn(
     process.execPath,
     [SERVER, '--config', join(root, 'config.json'), '--state-dir', stateDir, '--max-turns', '5',
       '--system-prompt-file', join(root, 'sys.md'), '--claude-bin', FAKE],
-    { env: { ...process.env, FAKE_CLAUDE_LOG: logFile, FAKE_CLAUDE_MODE: mode }, stdio: ['pipe', 'pipe', 'pipe'] },
+    { env: { ...process.env, FAKE_CLAUDE_LOG: logFile, FAKE_CLAUDE_MODE: mode, ...extraEnv }, stdio: ['pipe', 'pipe', 'pipe'] },
   );
   procs.push(child);
   const waiters = new Map();
@@ -63,8 +71,9 @@ function start(mode = 'ok') {
     return { id, reply: reply(id) };
   };
   const ask = (requests) => call('tools/call', { name: 'ask_repos', arguments: { requests } });
-  return { child, send, call, ask, exited, extra };
+  return { child, send, call, ask, reply, exited, extra };
 }
+const nothingWithin = (p, ms = 300) => Promise.race([p, new Promise((r) => setTimeout(() => r('none'), ms))]);
 const calls = () =>
   existsSync(logFile) ? readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
 const alive = (pid) => {
@@ -220,4 +229,141 @@ test('a closed stdout does not stop shutdown from killing every child', async ()
   c.child.stdin.end();
   assert.ok(await until(() => pids.every((p) => !alive(p)), 10000), 'children gone');
   assert.equal(await c.exited, 0);
+});
+
+test('the tool description carries every point the root needs', async () => {
+  const c = start();
+  await init(c);
+  const { description } = (await c.call('tools/list').reply).result.tools[0];
+  for (const point of ["repo's own settings, hooks and rules apply", 'later calls to the same repo continue',
+    'run in parallel', 'self-contained', '/workspace/in', 'ends its answer with a question', 'sonnet', 'opus']) {
+    assert.ok(description.includes(point), `description lacks: ${point}`);
+  }
+  c.child.stdin.end();
+  await c.exited;
+});
+
+test('a model other than sonnet or opus is rejected and spawns nothing', async () => {
+  const c = start();
+  await init(c);
+  const r = (await c.ask([{ repo: 'alpha', instruction: 'x', model: 'haiku' }]).reply).result;
+  assert.equal(r.isError, true);
+  assert.match(r.content[0].text, /model for alpha must be sonnet or opus/);
+  assert.equal(calls().length, 0);
+  c.child.stdin.end();
+  await c.exited;
+});
+
+test('fields and arguments outside the schema are rejected and spawn nothing', async () => {
+  const c = start();
+  await init(c);
+  const field = (await c.ask([{ repo: 'alpha', instruction: 'x', cwd: '/' }]).reply).result;
+  assert.equal(field.isError, true);
+  assert.match(field.content[0].text, /unknown field in the request for alpha: cwd/);
+  const arg = (await c.call('tools/call', { name: 'ask_repos', arguments: { requests: [{ repo: 'alpha', instruction: 'x' }], wait: true } }).reply).result;
+  assert.equal(arg.isError, true);
+  assert.match(arg.content[0].text, /unknown argument: wait/);
+  assert.equal((await c.call('tools/call', { name: 'ask_repos', arguments: [] }).reply).result.isError, true);
+  assert.equal((await c.ask([['alpha', 'x']]).reply).result.isError, true);
+  assert.equal(calls().length, 0);
+  c.child.stdin.end();
+  await c.exited;
+});
+
+test('a line that is not JSON gets a parse error, and the server keeps serving', async () => {
+  const c = start();
+  await init(c);
+  const parseError = c.reply(null);
+  c.child.stdin.write('{"jsonrpc":"2.0","id":9,\n');
+  assert.deepEqual((await parseError).error, { code: -32700, message: 'Parse error' });
+  assert.deepEqual((await c.call('ping').reply).result, {});
+  c.child.stdin.end();
+  assert.equal(await c.exited, 0);
+});
+
+test('a notification never runs a request method or gets a reply', async () => {
+  const c = start();
+  await init(c);
+  c.send({ method: 'ping' });
+  c.send({ method: 'tools/list' });
+  c.send({ method: 'tools/call', params: { name: 'ask_repos', arguments: { requests: [{ repo: 'alpha', instruction: 'x' }] } } });
+  // The ping below is answered only after every line above was handled.
+  assert.deepEqual((await c.call('ping').reply).result, {});
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(c.extra, []);
+  assert.equal(calls().length, 0);
+  c.child.stdin.end();
+  await c.exited;
+});
+
+test('an instruction holding U+2028 and U+2029 reaches claude whole', async () => {
+  const c = start();
+  await init(c);
+  const text = 'line one\u2028line two\u2029end';
+  const r = (await c.ask([{ repo: 'alpha', instruction: text }]).reply).result;
+  assert.equal(r.isError, undefined);
+  assert.equal(calls()[0].argv.at(-1), text);
+  c.child.stdin.end();
+  await c.exited;
+});
+
+test('a cancel for a call that already finished changes nothing', async () => {
+  const c = start();
+  await init(c);
+  const q = c.ask([{ repo: 'alpha', instruction: 'x' }]);
+  assert.match((await q.reply).result.content[0].text, /## alpha — ok/);
+  c.send({ method: 'notifications/cancelled', params: { requestId: q.id } });
+  assert.deepEqual((await c.call('ping').reply).result, {});
+  assert.match((await c.ask([{ repo: 'alpha', instruction: 'y' }]).reply).result.content[0].text, /## alpha — ok/);
+  assert.deepEqual(c.extra, []);
+  c.child.stdin.end();
+  assert.equal(await c.exited, 0);
+});
+
+test('a reused id cancels the call that holds it now', async () => {
+  const c = start('alpha=sleep:1,beta=sleep:30');
+  await init(c);
+  const askOn7 = (repo) =>
+    c.send({ id: 7, method: 'tools/call', params: { name: 'ask_repos', arguments: { requests: [{ repo, instruction: 'x' }] } } });
+  // The second call takes over id 7; the first ends sooner, and its cleanup must leave the
+  // second cancellable.
+  askOn7('alpha');
+  askOn7('beta');
+  assert.ok(await until(() => calls().length === 2));
+  const slow = calls().find((l) => l.cwd.endsWith('/beta')).pid;
+  assert.match((await c.reply(7)).result.content[0].text, /## alpha — ok/);
+  c.send({ method: 'notifications/cancelled', params: { requestId: 7 } });
+  assert.ok(await until(() => !alive(slow)), 'the call that holds the id was not cancelled');
+  c.child.stdin.end();
+  assert.equal(await c.exited, 0);
+});
+
+test('SIGINT kills running children and exits 0', async () => {
+  const c = start('sleep:30');
+  await init(c);
+  c.ask([{ repo: 'alpha', instruction: 'x' }]);
+  assert.ok(await until(() => calls().length === 1));
+  const pid = calls()[0].pid;
+  c.child.kill('SIGINT');
+  assert.ok(await until(() => !alive(pid)), 'child gone');
+  assert.equal(await c.exited, 0);
+});
+
+test('a stdout the client stopped reading shuts the server down', async () => {
+  const c = start('sleep:1');
+  await init(c);
+  c.ask([{ repo: 'alpha', instruction: 'x' }]);
+  assert.ok(await until(() => calls().length === 1));
+  c.child.stdout.destroy();
+  // The reply hits the closed pipe once the call ends; stdin stays open throughout.
+  assert.equal(await nothingWithin(c.exited, 8000), 0);
+});
+
+test("repo sessions do not inherit the root's raised MCP output limit", async () => {
+  const c = start('ok', { MAX_MCP_OUTPUT_TOKENS: '100000' });
+  await init(c);
+  await c.ask([{ repo: 'alpha', instruction: 'x' }]).reply;
+  assert.equal(calls()[0].env.MAX_MCP_OUTPUT_TOKENS, null);
+  c.child.stdin.end();
+  await c.exited;
 });

@@ -13,10 +13,6 @@ const flag = (n) => {
 const resume = flag('--resume');
 const sessionId = resume ?? flag('--session-id');
 
-if (process.env.FAKE_CLAUDE_LOG) {
-  appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ argv, cwd: process.cwd(), pid: process.pid, t: Date.now() }) + '\n');
-}
-
 let mode = process.env.FAKE_CLAUDE_MODE ?? 'ok';
 if (mode.includes('=')) {
   const map = Object.fromEntries(mode.split(',').map((p) => p.split('=')));
@@ -24,15 +20,43 @@ if (mode.includes('=')) {
 }
 const emit = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 
+// stubborn:<s> ignores SIGTERM, so only SIGKILL stops it. Set before the log line below,
+// which tests wait on before they signal.
+if (mode.startsWith('stubborn:')) process.on('SIGTERM', () => {});
+
+if (process.env.FAKE_CLAUDE_LOG) {
+  const env = { MAX_MCP_OUTPUT_TOKENS: process.env.MAX_MCP_OUTPUT_TOKENS ?? null };
+  appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ argv, cwd: process.cwd(), pid: process.pid, env, t: Date.now() }) + '\n');
+}
+
 if (mode === 'no-session' && resume) process.exit(1);
+if (mode === 'no-session-ever') process.exit(1);
 
 // A same-group grandchild: a leader-only kill leaves it alive. Its pid goes to <log>.gc.
+// FAKE_CLAUDE_GRANDCHILD=stubborn makes it ignore SIGTERM, so it outlives a leader that exits;
+// it writes <log>.gc.ready once the handler is set.
 if (process.env.FAKE_CLAUDE_GRANDCHILD && process.env.FAKE_CLAUDE_LOG) {
-  const gc = spawn('sleep', ['60'], { stdio: 'ignore' });
+  const ignoreTerm = "process.on('SIGTERM', () => {}); require('fs').writeFileSync(process.env.READY, ''); setInterval(() => {}, 1000)";
+  const gc = process.env.FAKE_CLAUDE_GRANDCHILD === 'stubborn'
+    ? spawn(process.execPath, ['-e', ignoreTerm], { stdio: 'ignore', env: { ...process.env, READY: process.env.FAKE_CLAUDE_LOG + '.gc.ready' } })
+    : spawn('sleep', ['60'], { stdio: 'ignore' });
   appendFileSync(process.env.FAKE_CLAUDE_LOG + '.gc', gc.pid + '\n');
 }
-// stubborn:<s> ignores SIGTERM, so only SIGKILL stops it.
-if (mode.startsWith('stubborn:')) process.on('SIGTERM', () => {});
+// A grandchild in a group of its own, as Claude Code runs a Bash job: a kill of this
+// process's group misses it. Its pid goes to <log>.own.
+if (process.env.FAKE_CLAUDE_OWN_GROUP_CHILD && process.env.FAKE_CLAUDE_LOG) {
+  const job = spawn('sleep', ['60'], { stdio: 'ignore', detached: true });
+  appendFileSync(process.env.FAKE_CLAUDE_LOG + '.own', job.pid + '\n');
+}
+
+// A process outside this one's group and tree that keeps its stdout open, so the runner
+// never sees this process close. Its pid goes to <log>.holder.
+if (process.env.FAKE_CLAUDE_PIPE_HOLDER && process.env.FAKE_CLAUDE_LOG) {
+  spawn('sh', ['-c', 'sleep 60 & echo $! > "$1"', '_', process.env.FAKE_CLAUDE_LOG + '.holder'], {
+    stdio: ['ignore', 'inherit', 'ignore'],
+    detached: true,
+  });
+}
 
 // hang-noinit: a resume that stalls before init, so a kill lands before any session event.
 if (mode === 'hang-noinit' && resume) await new Promise((r) => setTimeout(r, 30000));
@@ -52,19 +76,35 @@ if (mode === 'utf8-split') {
     process.exit(0);
   }, 150);
 } else {
+  const command = mode === 'multiline' ? 'cd sub &&\n  npm test' : 'ls -la';
   emit({
     type: 'assistant',
-    message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'ls -la' } }, { type: 'text', text: 'partial work' }] },
+    message: {
+      content: [
+        { type: 'tool_use', name: 'Bash', input: { command } },
+        { type: 'text', text: process.env.FAKE_CLAUDE_TEXT ?? 'partial work' },
+      ],
+    },
   });
 
-  const finish = () => {
-    const base = { type: 'result', num_turns: 3, total_cost_usd: 0.37 };
+  const base = { type: 'result', num_turns: 3, total_cost_usd: 0.37 };
+  const result = () => {
     if (mode === 'error') emit({ ...base, subtype: 'error_max_turns', is_error: true, errors: ['boom', 'bang'] });
-    else if (mode === 'quota') emit({ ...base, subtype: 'success', is_error: true, result: "You've hit your limit · resets 3pm" });
+    else if (mode === 'quota') emit({ ...base, subtype: 'success', is_error: true, result: process.env.FAKE_CLAUDE_QUOTA_TEXT });
     else emit({ ...base, subtype: 'success', is_error: false, result: 'all done' });
-    process.exit(0);
   };
 
-  if (mode.startsWith('sleep:') || mode.startsWith('stubborn:')) setTimeout(finish, Number(mode.split(':')[1]) * 1000);
-  else finish();
+  if (mode.startsWith('result-then-sleep:')) {
+    // The result arrives, then the process lingers before it exits.
+    result();
+    setTimeout(() => process.exit(0), Number(mode.split(':')[1]) * 1000);
+  } else if (mode.startsWith('sleep:') || mode.startsWith('stubborn:')) {
+    setTimeout(() => {
+      result();
+      process.exit(0);
+    }, Number(mode.split(':')[1]) * 1000);
+  } else {
+    result();
+    process.exit(0);
+  }
 }
