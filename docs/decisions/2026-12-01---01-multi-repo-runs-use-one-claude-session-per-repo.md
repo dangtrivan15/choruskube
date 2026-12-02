@@ -10,9 +10,9 @@ file only from the session's working folder. `--add-dir` brings in an added fold
 rules, skills and agents (CLAUDE.md through `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`), but
 not its settings.
 
-A single-repo run starts in the repo root, so that repo's settings apply. A multi-repo run started
-in `/workspace/repo`, the parent of the clones, and named each repo with `--add-dir`, so no repo's
-permissions or hooks applied to any of its work. Started in a repo root with
+Every run started in `/workspace/repo`, the folder the clones sit in, even with one repo, and named
+each repo with `--add-dir`, so no repo's permissions or hooks applied to any of its work. Started in
+a repo root with
 `--dangerously-skip-permissions`, as the image runs it, Claude Code 2.1.280 holds that repo's
 `deny` rules and fires its hooks. Hooks and permissions matter to every node that works in a repo,
 not only to Implement.
@@ -47,6 +47,11 @@ Merging core deploys every image at once, while a run keeps the template version
 Without the gate, an in-flight run's old prompts would send per-repo subagents to edit through the
 root, and the root's new deny rules would block them. Without the flag, a node runs as before. With
 the flag and one repo, the root starts in that repo's root and no server runs.
+
+**A repo's hooks run with the agent's environment, credentials included.** That gives the repo's
+writers nothing they lacked: the agent already runs their code with the same environment, through
+the builds, tests and package scripts it runs, and follows their CLAUDE.md. Keeping project
+settings out (`--setting-sources user`) would drop the deny rules this mode exists to apply.
 
 **Reads cross repos; changes stay in the owning repo's session.** The root and every session may
 read any repo, including read-only `git log`, `diff`, `show` and `status`. Edits, builds, tests,
