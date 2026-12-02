@@ -1,4 +1,4 @@
-# Package-manager exec locks like npx, and a repo's hooks get no Claude token
+# Package-manager exec locks like npx, Bash calls wait up to 10 minutes, and hooks get no Claude token
 
 **Status:** current
 
@@ -14,6 +14,10 @@ through one of them held the pod-wide lock for its whole life and stalled every 
 other sessions. `npx` was already exempt from that hazard. The shim also judged a `-c`/`--call`
 string by its first word, so `npx -c "CI=1 vitest"` or a string with leading whitespace ran a heavy
 tool unlocked.
+
+A heavy job's wait for the shim's lock counts against its Bash call's timeout. That timeout is 2
+minutes when the model passes none, so lock wait plus run time can exceed it even when the job alone
+would not.
 
 That entry said a repo's hooks run with the agent's environment, "credentials included". For the
 Claude token that is wrong.
@@ -36,6 +40,24 @@ pod-wide lock when the job is heavy:
 The exec family doesn't lock otherwise, for the reason the earlier entry gives for `npx`: it often
 starts a long-lived process, such as an MCP server or a formatter hook, that would hold the lock for
 its whole life.
+
+**In repo_sessions mode, a Bash call waits up to 10 minutes by default.** Claude Code 2.1.280 does
+not kill a call that outlives its timeout. It moves the call to the background, where a job waiting
+on the lock keeps its place. But `claude -p` kills a background command a few seconds after the
+session's final answer, whether or not it has finished, and whether a session waits for the command
+first is up to the model. Of four live runs with a 10 s or 15 s timeout, two lost the job: one before
+it started, one 2 s into its run. The other two waited for it. So the entrypoint exports
+`BASH_DEFAULT_TIMEOUT_MS=600000` and `BASH_MAX_TIMEOUT_MS=600000` beside the shim `PATH`, and every
+claude process inherits them, the repo sessions included.
+
+- 10 minutes is already Claude Code's maximum for a call. A call the model gives its own timeout
+  gets no more than before, and the maximum is pinned so a later default cannot move it.
+- It stays under the node's 15-minute heartbeat timeout. A foreground call's stream is silent, and a
+  longer one could fail the node when every other session is silent too.
+- A hung command now holds its session for 10 minutes instead of 2.
+
+`agent-images/claude-code/test/live/repo-sessions-live.sh` (`check_shim_wait`) re-checks the
+background move and the default on the pinned version.
 
 **A repo's hooks run with the agent's environment, except the Claude token.** Claude Code 2.1.280
 removes `CLAUDE_CODE_OAUTH_TOKEN` from the environment of every process it starts, hooks and stdio
@@ -73,11 +95,24 @@ These replace the earlier entry's list.
   An option that takes a value in `npx` or in an exec subcommand, other than `-p`/`--package` and
   `-c`/`--call`, makes the shim read that value as the package. The base system prompt's request
   for one memory-heavy job at a time still covers all of these.
+- **A heavy job that outlasts its Bash call's timeout can be lost.** If lock wait plus run time
+  passes 10 minutes, or a shorter timeout the model asked for, the call moves to the background.
+  `claude -p` may then kill it at the session's final answer, finished or not.
 - **A long-lived process from a locking command holds the lock for its life.** A dev server such as
   `npx vite`, `npx next dev` or `npm run dev` locks the way `vite build` does, so heavy jobs in other
   sessions wait until it ends.
 
 ## Rejected
+
+- **A waiting message that tells the model to wait for a backgrounded job.** The model sees the
+  shim's message only in the command's output, and a background move doesn't return that output. A
+  live run also showed a session that said it would wait, whose job was then killed at the final
+  answer.
+- **`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`.** A timed-out call would be killed instead of moved, so
+  the model would see the failure. But it turns off every background task in the session,
+  `run_in_background` included.
+- **A timeout longer than 10 minutes.** A silent foreground call past the 15-minute heartbeat
+  timeout can fail the node, and a hung command would hold its session that long.
 
 - **Keep locking every exec.** It is the simplest rule, but a project MCP server started through
   `npm exec` or `pnpm dlx` would hold the lock for the whole node.
