@@ -26,7 +26,7 @@ public class BaseRoadmapProvisionerSeeder implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(BaseRoadmapProvisionerSeeder.class);
 
     static final String GRAPH_ID = GraphIds.ROADMAP_PROVISIONER;
-    static final int VERSION = 17;
+    static final int VERSION = 18;
 
     private static final String TEMPLATE_NAME = "Roadmap Provisioner";
 
@@ -46,18 +46,18 @@ public class BaseRoadmapProvisionerSeeder implements ApplicationRunner {
             {run.project_context}
 
             Repositories are cloned under /workspace/repo/<name>/ — one subdirectory per
-            repo in this run. Discover them by listing that directory. Per-repo metadata
-            is available in /workspace/config.json under the "repos" array. When repos
-            are independent, explore them in parallel by dispatching multiple Task
-            subagents — one per repo, or further split by subtopic within a large repo —
-            and consolidating their findings. For each subagent, choose the model
-            yourself based on that subagent's own difficulty: Sonnet for straightforward,
-            mechanical exploration, Opus for anything requiring judgment about user
-            workflows, ambiguous feature framing, or cross-cutting product tradeoffs.
+            repo in this run. Your system prompt's "Repository workspace" section says
+            how to work in them. Per-repo metadata is in /workspace/config.json under the
+            "repos" array.
 
-            Read the codebase(s) to understand the project's purpose, who its users are,
-            what workflows it supports, and where the user experience has gaps or
-            friction.
+            Read each repo's architecture and code before writing, to understand the
+            project's purpose, who its users are, what workflows it supports, and where
+            the user experience has gaps or friction. When the run has several repos,
+            explore them in parallel with one `ask_repos` call, one request per repo, and
+            consolidate the answers before you write. Choose each request's `model`:
+            `sonnet` for mechanical exploration, `opus` for anything needing judgment
+            about user workflows, ambiguous feature framing or cross-cutting product
+            tradeoffs.
 
             Retrieve the current feature proposals using the CLI:
               list-proposals
@@ -270,7 +270,7 @@ public class BaseRoadmapProvisionerSeeder implements ApplicationRunner {
                 analyzer,
                 "roadmap_analyzer",
                 true,
-                "{\"loop_group\": \"proposal-review\", \"effort\": \"xhigh\"}");
+                "{\"loop_group\": \"proposal-review\", \"effort\": \"xhigh\", \"repo_sessions\": \"true\"}");
         TemplateNode tnHumanGate = createNode(
                 template,
                 humanGate,

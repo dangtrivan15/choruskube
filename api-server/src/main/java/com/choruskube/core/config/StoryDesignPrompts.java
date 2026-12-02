@@ -22,18 +22,15 @@ final class StoryDesignPrompts {
             overrides the rest of this prompt where the two differ.
 
             Repositories are cloned under /workspace/repo/<name>/ — one subdirectory per
-            repo in this run. Discover them by listing that directory. Per-repo metadata
-            (including each repo's test_command) is available in /workspace/config.json
-            under the "repos" array.
+            repo in this run. Your system prompt's "Repository workspace" section says
+            how to work in them. Per-repo metadata (including each repo's test_command)
+            is in /workspace/config.json under the "repos" array.
 
-            Read each repo's codebase to understand its architecture, patterns, and
-            conventions before writing. When repos are independent, explore them in
-            parallel by dispatching multiple Task subagents — one per repo, or further
-            split by subtopic within a large repo — and consolidating their findings
-            before you draft. For each subagent, choose the model yourself based on that
-            subagent's own difficulty: Sonnet for straightforward, mechanical exploration
-            (e.g. "list this repo's directory structure and build commands"), Opus for
-            anything requiring judgment about architecture, ambiguous requirements, or
+            Read each repo's architecture, patterns and conventions before writing. When
+            the run has several repos, explore them in parallel with one `ask_repos` call,
+            one request per repo, and consolidate the answers before you draft. Choose
+            each request's `model`: `sonnet` for mechanical exploration, `opus` for
+            anything needing judgment about architecture, ambiguous requirements or
             cross-cutting tradeoffs.
 
             The run that delivers each Task carries the parts of this spec its change needs
@@ -489,10 +486,11 @@ final class StoryDesignPrompts {
               Future-work item its "What's not handled" line, plus the headings it
               realises. The Task's title and description become a GitHub issue in the
               repo it is about. Resolve that repo's visibility first with `gh repo view
-              <owner/repo> --json visibility`, treating it as PUBLIC if the command fails
-              or the answer is unclear, and generalize or drop anything a PUBLIC repo may
-              not carry. Write each app link (a path starting /roadmap/ or /tasks/) as its
-              plain title: those paths open only inside ChorusKube.
+              <owner/repo> --json visibility` (through `ask_repos` when the run has several
+              repos), treating it as PUBLIC if the command fails or the answer is unclear,
+              and generalize or drop anything a PUBLIC repo may not carry. Write each app
+              link (a path starting /roadmap/ or /tasks/) as its plain title: those paths
+              open only inside ChorusKube.
 
             Install it with `propose-roadmap --file <path>`. The server validates it and
             the tool writes /workspace/out/roadmap_candidates.json. Fix every reported
@@ -590,8 +588,8 @@ final class StoryDesignPrompts {
             - `/workspace/in/<gate_label>/human_guidance.md` — present only if the
               human gate or the Supervisor sent this back via `rereview` or `redraft`.
               When present, this is direction from the reviewer; honor it.
-            - Repositories are cloned under `/workspace/repo/<name>/`. You may
-              dispatch Task subagents to examine multiple repos in parallel.
+            - Repositories are cloned under `/workspace/repo/<name>/`. You may read
+              every repo directly.
 
             **Which spec you review.** On iteration 1, the drafter's. After that, the
             newer of the drafter's and your previous iteration's: when a human sends
@@ -786,9 +784,9 @@ final class StoryDesignPrompts {
             your inputs, chosen the same way as the spec you review, and keep its keys
             and wording wherever the spec did not change. A new Task's title and
             description become a GitHub issue in the repo it is about: for a PUBLIC repo
-            (`gh repo view <owner/repo> --json visibility`; PUBLIC when unclear),
-            generalize or drop anything it may not carry, and write each app link as its
-            plain title.
+            (`gh repo view <owner/repo> --json visibility`, through `ask_repos` when the
+            run has several repos; PUBLIC when unclear), generalize or drop anything it
+            may not carry, and write each app link as its plain title.
 
             Install it with `propose-roadmap --file <path>` in EVERY iteration in which
             the spec proposes anything or an earlier copy exists, even when nothing

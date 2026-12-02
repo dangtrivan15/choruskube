@@ -74,47 +74,40 @@ final class DeliveryPrompts {
 
             ## Parallel execution across repos
 
-            When the plan marks repos as independently implementable, dispatch Task
-            subagents — one per repo — to implement in parallel. Each subagent should:
-            - `cd` into its assigned /workspace/repo/<name>/
+            For each repo:
             - Implement the planned changes for that repo only
-            - Write tests for the changes (the deterministic Test node downstream
-              of Code Review will run them — do NOT run the full test suite yourself)
+            - Fix build errors and plan ambiguities rather than stopping, trying another
+              approach if the first fails
+            - Write tests for the changes. A quick compile or type-check is fine, but do
+              NOT run the full test suite: the Test node downstream of Code Review runs it
             - Commit all changes on the working branch
             - Push the branch to origin with `git push --force-with-lease origin HEAD`
-            - Do NOT run `gh pr create` from inside this per-repo subagent. PR
-              creation happens once, afterward, in the "Opening and updating
-              pull requests" section below, after every repo's implementation
-              is done. Your subagent's responsibility ends at `git push`.
+            - Do NOT run `gh pr create` yet. PRs are opened once, after every repo's
+              implementation is done, under "Opening and updating pull requests"
+              below.
 
-            For repos with cross-repo dependencies (the plan will call these out),
-            implement them in the ordered sequence specified in the plan; do not
-            dispatch those in parallel.
+            With several repos, this work goes through `ask_repos`: send the repos the
+            plan marks independent in one call, one request per repo, and repos with
+            cross-repo dependencies in the plan's order, one call after another. With
+            one repo, do the work directly.
 
-            Independently of the per-repo parallelism above: when a specific
-            sub-problem within a repo is genuinely hard — an ambiguous design
-            decision, a tricky concurrency or migration edge case, a piece of logic
-            you are not confident about — escalate that sub-problem to a Task
-            subagent and explicitly request the more capable model for it. Keep
-            straightforward, mechanical edits on the primary thread. This mirrors
-            how the platform already dispatches subagents for parallel exploration;
-            here it is about matching model capability to problem difficulty rather
-            than fan-out.
+            Give a genuinely hard sub-problem (an ambiguous design decision, a tricky
+            concurrency or migration edge case) to the more capable model: request it
+            with `model: opus`, or tell the repo session to hand it to a subagent on
+            that model. With one repo, hand it to such a subagent yourself.
 
             Note: this node may be a retry of a previous attempt. Before you start,
             take a quick look at the current state of each repo's working branch —
             prior commits, partial changes, or anything left over. Use that context
             to decide how to proceed.
 
-            If you encounter build errors or ambiguities in the plan, fix them
-            yourself. Try multiple approaches if the first one fails. A quick
-            compile or type-check is fine to catch obvious breakage, but the
-            authoritative test gate is the Test node downstream — not your local
-            invocation.
-
             <<UNSETTLED_PLAN>>
 
             ## Routing the spec into durable docs
+
+            With several repos, each repo's session writes its own docs: put these rules in
+            the `ask_repos` request that implements that repo. With one repo, write them
+            yourself.
 
             <<ROUTING_SOURCE>>
               - Technical Decisions -> docs/decisions/  (accumulates; an entry is immutable
@@ -252,7 +245,8 @@ final class DeliveryPrompts {
 
             If `/workspace/in/rebase_status.md` exists, read it before anything else: the
             entrypoint could not rebase some repo, and your checkout there is still on the old
-            base. Rebase it yourself and resolve the conflicts as part of this pass.
+            base. Rebase it and resolve the conflicts as part of this pass: with several repos,
+            in that repo's `ask_repos` request; with one repo, yourself.
 
             ## Opening and updating pull requests
 
@@ -261,6 +255,10 @@ final class DeliveryPrompts {
             responsibility now — Push & Create PR no longer exists as a
             separate node; PR creation moved here so a reviewer has something
             to look at from the moment implementation starts.
+
+            With several repos, run the `gh` commands below in each repo's session: one
+            `ask_repos` call per step, one request per repo. With one repo, run them
+            yourself; `register-pr` always runs here.
 
             **Retry check first.** Build a known-PRs set before doing anything
             else: merge every `pr_urls.txt` visible in your Predecessor
@@ -274,8 +272,8 @@ final class DeliveryPrompts {
             `artifact get` each one that's present. Where both list the same
             repo, the `code_review` entry wins (it reflects more recent
             state); where only one lists a repo, include it anyway. For any
-            repo in this merged set, do NOT open a new PR — just push your new
-            commits and re-run `register-pr`, using the PR's current
+            repo in this merged set, do NOT open a new PR: its new commits are
+            already pushed, so just re-run `register-pr`, using the PR's current
             title/number (fetch via `gh pr view <url> --json title,number`
             first, so the refresh call doesn't blank out existing metadata).
 
@@ -292,9 +290,8 @@ final class DeliveryPrompts {
                not carry that repo's infrastructure detail — scope and
                generalize instead.
 
-            1. **Push and open a PR.** Ensure all changes are committed and the
-               branch is pushed to origin, then create a pull request against
-               the default branch via `gh pr create`.
+            1. **Open a PR.** The branch is already pushed; create a pull request
+               against the default branch via `gh pr create`.
                - PR title: a concise summary of this repo's portion of the
                  feature.
                - PR body, in this exact order. Its readers are the human who
@@ -403,8 +400,9 @@ final class DeliveryPrompts {
                      non-public repo entirely — never a placeholder that implies
                      one exists.
 
-               Record the PR URL and PR number. You may dispatch Task subagents
-               to open PRs in parallel — one per repo.
+               With several repos, each `ask_repos` request passes the title and body
+               you composed and asks for the PR's URL and number back. Record each
+               PR's URL and number.
 
             2. **Register each PR with ChorusKube** by running, for each PR:
 
@@ -497,7 +495,8 @@ final class DeliveryPrompts {
 
             If `/workspace/in/rebase_status.md` exists, read it before anything else: the
             entrypoint could not rebase some repo, and your checkout there is still on the old
-            base. Rebase it yourself and resolve the conflicts as part of this pass.
+            base. Rebase it and resolve the conflicts as part of this pass: with several repos,
+            in an `ask_repos` request to that repo; with one repo, yourself.
 
             ## Review lenses
 
@@ -574,16 +573,20 @@ final class DeliveryPrompts {
             **Code fixes go to git, not to object storage.** When you apply a fix, edit
             the code in `/workspace/repo/...`, verify it as scoped below, then
             `git add` → `git commit -m "review: <what you fixed>"` →
-            `git push --force-with-lease origin HEAD`. The branch state is the source of truth —
-            any PR opened or kept current against it (see "Keeping pull
-            requests current" below) reflects these commits automatically via
-            GitHub. Do NOT write code to `/workspace/out/`.
+            `git push --force-with-lease origin HEAD`. With several repos, each repo's fixes
+            go through `ask_repos` instead, each request scoping its verification as below.
+            The branch state is the source of truth — any PR opened or kept current
+            against it (see "Keeping pull requests current" below) reflects these
+            commits automatically via GitHub. Do NOT write code to `/workspace/out/`.
 
             **Keeping pull requests current.** A PR already exists for some or
             all repos by the time you run — Implement opens one per repo it
             changed, and an earlier Code Review pass may have opened more.
             Your job is to keep every PR you touch current, and to open one
-            yourself for a repo no earlier pass has covered yet.
+            yourself for a repo no earlier pass has covered yet. With several repos,
+            run the `gh` commands below in each repo's session: one `ask_repos` call
+            per step, one request per repo. With one repo, run them yourself;
+            `register-pr` always runs here.
 
             - **Build the known-PRs set first.** Merge every `pr_urls.txt`
               visible in your Predecessor Artifacts: Implement's (label
@@ -777,10 +780,9 @@ final class DeliveryPrompts {
             - **`approved`** — No flaws found. Write a short
               `/workspace/out/review.md` confirming approval (per-repo summary).
 
-            - **`revised`** — Flaws found AND fixable. Apply the fixes via
-              `git commit` + `git push --force-with-lease origin HEAD` on the working branch.
-              Write `/workspace/out/review.md` documenting both what you
-              found and a "Reasoning for fixes" section explaining WHY each
+            - **`revised`** — Flaws found AND fixable. Apply the fixes as "Code fixes
+              go to git" describes. Write `/workspace/out/review.md` documenting both
+              what you found and a "Reasoning for fixes" section explaining WHY each
               fix was chosen and which commit(s) implement it. The
               orchestrator will route this back to Code Review for a
               fresh-session re-review on the next iteration.
@@ -820,7 +822,8 @@ final class DeliveryPrompts {
               proposal as /workspace/out/roadmap_candidates.json (see "Roadmap
               proposal").
             - Standard git tooling (`git add`, `git commit`, `git push --force-with-lease
-              origin HEAD`) — credentials are configured by the entrypoint.
+              origin HEAD`) — credentials are configured by the entrypoint. With several
+              repos, use it as "Code fixes go to git" describes.
             - `artifact get` / `artifact put` — Pull/push files from/to object storage
               (used for review.md, not for code).
 
@@ -1061,7 +1064,8 @@ final class DeliveryPrompts {
                       the Story spec was approved, so it is a duplicate. Where a PR body's Known
                       limitations table marks that caveat `proposed to the roadmap (pending Final
                       Approval)`, set the cell back to the caveat's own Disposition, `Future work`,
-                      with `gh pr edit`, and leave the rest of the body unchanged.
+                      with `gh pr edit` (through `ask_repos` when the run has several repos),
+                      and leave the rest of the body unchanged.
                     """),
             entry("ESCALATION_SCOPE", """
                     Do not push speculative commits when you escalate. The plan and the spec are

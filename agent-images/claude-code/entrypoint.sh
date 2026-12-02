@@ -33,6 +33,9 @@ RESUME_SESSION_PATH=$(jq -r '.session_artifact_path // empty' "$CONFIG_FILE")
 # structurally fatal — claude warns and falls back to its default, degrading the
 # run rather than breaking it.
 EFFORT=$(jq -r '.effort // empty' "$CONFIG_FILE")
+# Only "true" switches to one Claude Code session per repo; absent or false keeps the
+# single session every older template and in-flight run expects.
+REPO_SESSIONS=$(jq -r '.repo_sessions // false' "$CONFIG_FILE")
 # --- Per-node turn/retry budget (max_turns / max_retries) ---
 # Validate before any run_claude() call: a typo'd value must fail loudly here
 # rather than reach claude's argv unexamined or collapse the retry loops to zero
@@ -90,6 +93,10 @@ if [ "$EXECUTOR_TYPE" != "script" ] && [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; th
   echo "       Generate one with \`claude setup-token\` and inject it into the api-server pod."
   exit 1
 fi
+
+# Step 3 composes the system prompt with these helpers, so they load before it.
+# shellcheck source=/dev/null
+source /usr/local/bin/repo-session-lib.sh
 
 # --- Step 1: Pull input artifacts via presigned URLs ---
 # Keys are paths ("<source_label>/<filename>"), not flat names, so create each
@@ -308,13 +315,15 @@ if [ -n "$REPOS_JSON" ] && [ "$REPOS_JSON" != "null" ]; then
   echo "Multi-repo workspace ready. $(echo "$REPOS_JSON" | jq length) repos cloned."
 
   # Describe the multi-repo workspace in the system prompt. Repos are peers, no primary.
-  REPO_LIST=""
-  while IFS= read -r repo; do
-    repo_path=$(echo "$repo" | jq -r '.local_path')
-    REPO_LIST="${REPO_LIST}\n- ${repo_path}"
-  done < <(echo "$REPOS_JSON" | jq -c '.[]')
+  # This if/fi stays indented: image tests cut Step 3 at its first unindented fi.
+  if [ "$REPO_SESSIONS" != "true" ]; then
+    REPO_LIST=""
+    while IFS= read -r repo; do
+      repo_path=$(echo "$repo" | jq -r '.local_path')
+      REPO_LIST="${REPO_LIST}\n- ${repo_path}"
+    done < <(echo "$REPOS_JSON" | jq -c '.[]')
 
-  SYSTEM_PROMPT="${SYSTEM_PROMPT}
+    SYSTEM_PROMPT="${SYSTEM_PROMPT}
 
 ## Multi-Repository Workspace
 This is a multi-repository run. Repositories available:
@@ -323,6 +332,11 @@ $(echo -e "$REPO_LIST")
 All repositories are cloned under /workspace/repo/. Your working directory is
 /workspace/repo, which is not itself a git repository — use absolute paths, and
 cd into a specific repo before running git commands."
+  else
+    SYSTEM_PROMPT="${SYSTEM_PROMPT}
+
+$(repo_sessions_system_prompt_section "$(repo_sessions_mode "$REPO_SESSIONS" "$REPOS_JSON")" "$REPOS_JSON")"
+  fi
 
 elif [ -n "$REPO_URL" ]; then
   # Single-repo mode (backwards compatible)
@@ -392,6 +406,19 @@ if [ -n "$REPOS_JSON" ] && [ "$REPOS_JSON" != "null" ]; then
 elif [ -d /workspace/repo ]; then
   ADD_DIR_ARGS+=(--add-dir /workspace/repo)
 fi
+# With the mode off, CLAUDE_CWD must stay /workspace/repo: a session parked by an older
+# image was saved under that cwd's project directory, and resuming it looks there.
+RS_MODE=$(repo_sessions_mode "$REPO_SESSIONS" "$REPOS_JSON")
+CLAUDE_CWD=$(repo_sessions_cwd "$RS_MODE" "$REPOS_JSON")
+if [ "$RS_MODE" = "one" ]; then
+  # The repo is the cwd, which already loads its CLAUDE.md and .claude/.
+  ADD_DIR_ARGS=()
+elif [ "$RS_MODE" = "multi" ]; then
+  # Exported before the heartbeat loop forks, so the loop inherits it.
+  export REPO_SESSIONS_DIR=/tmp/repo-sessions
+  { mkdir -p "$REPO_SESSIONS_DIR" && repo_sessions_write_system_prompt "$REPO_SESSIONS_DIR"; } \
+    || fail_node_before_run "could not prepare the repo-session state in $REPO_SESSIONS_DIR"
+fi
 echo "Workspace roots: ${ADD_DIR_ARGS[*]:-none}"
 
 export HEARTBEAT_URL="${CALLBACK_URL%/callback}/heartbeat"
@@ -416,12 +443,14 @@ HEARTBEAT_PID=$!
 
 cleanup_heartbeat() {
     kill $HEARTBEAT_PID 2>/dev/null || true
+    [ -z "${RS_TAIL_PID:-}" ] || kill "$RS_TAIL_PID" 2>/dev/null || true
 }
 trap cleanup_heartbeat EXIT
 
 # --- Step 4: Execute ---
 mkdir -p "$WORKSPACE_OUT"
 RESULT_STATUS="completed"
+ROOT_COST_USD=0
 RESULT="completed"
 ERROR_MESSAGE=""
 CLAUDE_OUTPUT=""
@@ -602,10 +631,15 @@ else
     export REPORT_RESULT_URL="$API_SERVER_URL/internal/runs/$RUN_ID/node-executions/$NODE_EXECUTION_ID/decision"
   fi
 
-  # /workspace/repo is the repo (single-repo) or the parent of the clones
-  # (multi-repo); either way the workspace root. Repos are declared via ADD_DIR_ARGS.
-  if [ -d /workspace/repo ]; then
-    cd /workspace/repo
+  # CLAUDE_CWD (Step 3b) is the workspace root, or the repo's own root for one repo in
+  # repo_sessions mode. Claude keys its transcripts on the cwd; the quota resume must agree.
+  if [ -d "$CLAUDE_CWD" ]; then
+    cd "$CLAUDE_CWD"
+  fi
+  # Every claude process, the repo sessions included, inherits this PATH, so the shims
+  # serialize heavy tools pod-wide. Gated on the mode: a run without repo_sessions gets none.
+  if [ "$RS_MODE" != "off" ]; then
+    export PATH="/usr/local/lib/choruskube/heavy-shims:$PATH"
   fi
 
   # Refresh GitHub token — installation tokens expire after 1 hour,
@@ -675,6 +709,7 @@ else
       ${MODEL:+--model "$MODEL"} \
       ${EFFORT:+--effort "$EFFORT"} \
       ${ADD_DIR_ARGS[@]+"${ADD_DIR_ARGS[@]}"} \
+      ${RS_ROOT_ARGS[@]+"${RS_ROOT_ARGS[@]}"} \
       $sys_args ${sys_prompt:+"$sys_prompt"} \
       $extra_flags \
       2>/tmp/claude_stderr.log | stdbuf -oL tee "$stream_file" | while IFS= read -r line; do
@@ -714,6 +749,10 @@ else
     # retry loop, and call back "completed" on a mid-task message.
     CLAUDE_PARTIAL_TEXT=$(echo "$output" | grep '"type":"assistant"' | tail -1 | \
       jq -r '[.message.content[]? | select(.type == "text") | .text] | join("\n")' 2>/dev/null || true)
+    # total_cost_usd is cumulative per process, so one attempt adds exactly one value.
+    local attempt_cost
+    attempt_cost=$(echo "$result_line" | jq -r '.total_cost_usd // 0' 2>/dev/null || true)
+    ROOT_COST_USD=$(awk -v a="$ROOT_COST_USD" -v b="${attempt_cost:-0}" 'BEGIN { print a + b }' 2>/dev/null || echo "$ROOT_COST_USD")
   }
 
   # Helper: (re-)decide whether this attempt hit quota exhaustion. Quota is fleet-wide and
@@ -728,6 +767,11 @@ else
     [ -z "$QUOTA_RESET_AT" ] || return 0
     [ "${CLAUDE_IS_ERROR:-false}" = "true" ] || return 0
     QUOTA_RESET_AT=$(quota_reset_at "${CLAUDE_RESULT:-}") || QUOTA_RESET_AT=""
+    # A repo session's quota hit reaches the root only as a tool result, so the root's own
+    # error may name something else. ${RS_MODE:-off}: image tests cut this helper alone.
+    if [ "${RS_MODE:-off}" = "multi" ] && [ -z "$QUOTA_RESET_AT" ]; then
+      QUOTA_RESET_AT=$(repo_sessions_quota_reset_at "$REPO_SESSIONS_DIR") || QUOTA_RESET_AT=""
+    fi
     [ -n "$QUOTA_RESET_AT" ] || return 0
     RESULT="${CLAUDE_RESULT:-$CLAUDE_PARTIAL_TEXT}"
     RESULT_STATUS="failed"
@@ -743,6 +787,19 @@ else
   CLAUDE_RESULT=""
   CLAUDE_PARTIAL_TEXT=""
   CLAUDE_IS_ERROR="false"
+
+  # After the defaults above: repo sessions take the node's turn cap from MAX_TURNS.
+  # Each claude process reads MCP servers and settings from its own flags, so every
+  # run_claude call, resumes included, passes RS_ROOT_ARGS.
+  RS_ROOT_ARGS=()
+  if [ "$RS_MODE" = "multi" ]; then
+    repo_sessions_write_mcp_config "$REPO_SESSIONS_DIR" "$MAX_TURNS" "$MODEL" "$EFFORT" \
+      || fail_node_before_run "could not write the repo-session MCP config in $REPO_SESSIONS_DIR"
+    RS_ROOT_ARGS=(--mcp-config "$REPO_SESSIONS_DIR/mcp.json" --settings "$(repo_sessions_root_settings multi)")
+    # One ask_repos result carries every repo's answer; above Claude Code's default of
+    # 25,000 tokens it is cut off, and the root never sees the rest.
+    export MAX_MCP_OUTPUT_TOKENS=100000
+  fi
 
   # Pre-invocation diagnostic to distinguish auth failures from prompt/model issues.
   # Reports only presence and length of the OAuth token, never its value.
@@ -762,16 +819,28 @@ else
 ${PROMPT}"
 
   # --- Quota resume: restore a session parked by a previous iteration ---
-  # Restoring the transcript alone is sufficient; the directory is keyed on the
-  # claude cwd, which is always /workspace/repo.
+  # Restoring the transcripts alone is sufficient (plus state.json for repo sessions);
+  # each directory is keyed on its session's cwd, CLAUDE_CWD for the root.
   if [ -n "$RESUME_SESSION_ID" ] && [ -n "$RESUME_SESSION_PATH" ]; then
-    # Claude Code's project-directory encoding: "/" → "-" across the absolute cwd.
-    # Derived by substitution from the literal cwd so a change to either side is
-    # visibly a change to the other. If the encoding changes, --resume silently finds
-    # nothing; the guard below degrades to a fresh run rather than failing the node.
-    RESTORE_CWD="/workspace/repo"
-    RESTORE_DIR="$HOME/.claude/projects/${RESTORE_CWD//\//-}"
+    # Must match Claude Code's own encoding of the cwd. A transcript restored anywhere
+    # else is still consumed, but --resume finds no conversation and the attempt fails;
+    # the guard below covers only a failed fetch.
+    RESTORE_CWD="$CLAUDE_CWD"
+    RESTORE_DIR=$(repo_sessions_project_dir "$RESTORE_CWD")
     RESTORE_TRANSCRIPT="$RESTORE_DIR/${RESUME_SESSION_ID}.jsonl"
+    RESTORE_BUNDLE="/tmp/session_restore.tar.gz"
+    # A .tar.gz is a repo-sessions park of every session; anything else is the root's
+    # transcript alone. A bundle without the root's transcript would resume nothing.
+    fetch_parked_session() {
+      case "$RESUME_SESSION_PATH" in
+        *.tar.gz)
+          artifact get "$RESUME_SESSION_PATH" "$RESTORE_BUNDLE" 2>"$RESTORE_ERR_FILE" \
+            && repo_sessions_restore_bundle "$RESTORE_BUNDLE" "$RESTORE_CWD" "${REPO_SESSIONS_DIR:-/tmp/repo-sessions}" \
+            && [ -f "$RESTORE_TRANSCRIPT" ]
+          ;;
+        *) artifact get "$RESUME_SESSION_PATH" "$RESTORE_TRANSCRIPT" 2>"$RESTORE_ERR_FILE" ;;
+      esac
+    }
     # mkdir failure (unwritable $HOME, disk pressure, a file at that path) must not
     # abort under set -e — folded into the fetch's guarded if so both fall back to a fresh run.
     #
@@ -786,7 +855,7 @@ ${PROMPT}"
     # Truncated up front: a failing mkdir short-circuits the && before the redirection
     # creates the file, and a stale file would attach the wrong cause to the warning.
     : > "$RESTORE_ERR_FILE" 2>/dev/null || true
-    if mkdir -p "$RESTORE_DIR" && artifact get "$RESUME_SESSION_PATH" "$RESTORE_TRANSCRIPT" 2>"$RESTORE_ERR_FILE"; then
+    if mkdir -p "$RESTORE_DIR" && fetch_parked_session; then
       echo "Restored parked session $RESUME_SESSION_ID -> $RESTORE_TRANSCRIPT"
       # Consume-once: overwrite with zero bytes. The parked transcript may hold
       # credentials no redaction caught, so it must not outlive the resume. Overwrite
@@ -803,7 +872,15 @@ ${PROMPT}"
       RESTORE_ERR=$(head -c 200 "$RESTORE_ERR_FILE" 2>/dev/null || true)
       echo "WARNING: could not restore the parked session; starting fresh${RESTORE_ERR:+ ($RESTORE_ERR)}" >&2
     fi
-    rm -f "$RESTORE_ERR_FILE"
+    rm -f "$RESTORE_ERR_FILE" "$RESTORE_BUNDLE"
+  fi
+
+  # Repo-session progress lines reach the node log through this tail.
+  # ${RS_MODE:-off}: the image tests run the blocks above this one without Step 3b.
+  if [ "${RS_MODE:-off}" = "multi" ]; then
+    touch "$REPO_SESSIONS_DIR/progress.log"
+    tail -n0 -F "$REPO_SESSIONS_DIR/progress.log" >&2 &
+    RS_TAIL_PID=$!
   fi
 
   # Attempt 1: resume the parked session if there is one, else run the prompt.
@@ -1021,6 +1098,13 @@ ${PROMPT}"
 
 fi
 
+# --- Repo sessions: stop stragglers and report cost ---
+# Runs on success and failure alike; must not touch RESULT_STATUS or ERROR_MESSAGE.
+if [ "$RS_MODE" = "multi" ] && [ "$EXECUTOR_TYPE" != "script" ] && [ "$SKIP_AGENT_INVOCATION" != "true" ]; then
+  repo_sessions_stop_all "$REPO_SESSIONS_DIR" || true
+  repo_sessions_cost_summary "$REPO_SESSIONS_DIR" "$ROOT_COST_USD" || true
+fi
+
 # --- Failure safety net: preserve in-progress work ---
 # A failed node is retried as a brand-new pod and clone, so work only in this pod's
 # filesystem is lost. Commit and push each run branch so the retry inherits it, and
@@ -1113,21 +1197,40 @@ SESSION_ARTIFACT_PATH=""
 if [ -n "$QUOTA_RESET_AT" ]; then
   RESULT_STATUS="rate_limited"
 
-  # Discover the directory rather than rebuild it from cwd, so an encoding change
-  # can't silently park a sessionless run. The trailing || true is load-bearing: with
-  # no session there may be no projects dir, and ls failing under pipefail would abort
-  # the pod before the callback — the outcome this whole block exists to avoid.
-  CLAUDE_PROJECT_DIR=$(ls -d "$HOME"/.claude/projects/*/ 2>/dev/null | head -1 || true)
-  # More than one project dir means head -1 chooses arbitrarily, so the parked
-  # transcript may belong to a different session — an obscure resume failure a pod
-  # later. Name what was found while it is still a visible anomaly.
-  CLAUDE_PROJECT_DIR_COUNT=$(ls -d "$HOME"/.claude/projects/*/ 2>/dev/null | wc -l | tr -d '[:space:]' || true)
-  if [ "${CLAUDE_PROJECT_DIR_COUNT:-0}" -gt 1 ]; then
-    CLAUDE_PROJECT_DIRS=$(ls -d "$HOME"/.claude/projects/*/ 2>/dev/null | tr '\n' ' ' || true)
-    echo "WARNING: $CLAUDE_PROJECT_DIR_COUNT Claude project directories found ($CLAUDE_PROJECT_DIRS); parking the session under ${CLAUDE_PROJECT_DIR:-(none)}" >&2
+  if [ "$RS_MODE" != "off" ]; then
+    # Each repo session keeps its transcript under its own repo's project directory,
+    # so every path is built from a cwd; discovering one directory would park one session.
+    TRANSCRIPT_SRC="$(repo_sessions_project_dir "$CLAUDE_CWD")/${CLAUDE_SESSION_ID}.jsonl"
+    TRANSCRIPT_REDACTED="/tmp/session_park.tar.gz"
+    SESSION_OBJECT_EXT="tar.gz"
+  else
+    # Discover the directory rather than rebuild it from cwd, so an encoding change
+    # can't silently park a sessionless run. The trailing || true is load-bearing: with
+    # no session there may be no projects dir, and ls failing under pipefail would abort
+    # the pod before the callback — the outcome this whole block exists to avoid.
+    CLAUDE_PROJECT_DIR=$(ls -d "$HOME"/.claude/projects/*/ 2>/dev/null | head -1 || true)
+    # More than one project dir means head -1 chooses arbitrarily, so the parked
+    # transcript may belong to a different session — an obscure resume failure a pod
+    # later. Name what was found while it is still a visible anomaly.
+    CLAUDE_PROJECT_DIR_COUNT=$(ls -d "$HOME"/.claude/projects/*/ 2>/dev/null | wc -l | tr -d '[:space:]' || true)
+    if [ "${CLAUDE_PROJECT_DIR_COUNT:-0}" -gt 1 ]; then
+      CLAUDE_PROJECT_DIRS=$(ls -d "$HOME"/.claude/projects/*/ 2>/dev/null | tr '\n' ' ' || true)
+      echo "WARNING: $CLAUDE_PROJECT_DIR_COUNT Claude project directories found ($CLAUDE_PROJECT_DIRS); parking the session under ${CLAUDE_PROJECT_DIR:-(none)}" >&2
+    fi
+    TRANSCRIPT_SRC="${CLAUDE_PROJECT_DIR%/}/${CLAUDE_SESSION_ID}.jsonl"
+    TRANSCRIPT_REDACTED="/tmp/session_redacted.jsonl"
+    SESSION_OBJECT_EXT="jsonl"
   fi
-  TRANSCRIPT_SRC="${CLAUDE_PROJECT_DIR%/}/${CLAUDE_SESSION_ID}.jsonl"
-  TRANSCRIPT_REDACTED="/tmp/session_redacted.jsonl"
+
+  # Writes TRANSCRIPT_REDACTED: the root's redacted transcript, or a bundle of every
+  # session. A shell function, never a script: the redaction token is not exported.
+  pack_parked_session() {
+    if [ "$RS_MODE" != "off" ]; then
+      repo_sessions_park_bundle "$CLAUDE_CWD" "$CLAUDE_SESSION_ID" "${REPO_SESSIONS_DIR:-/tmp/repo-sessions}" "$TRANSCRIPT_REDACTED"
+    else
+      redact_transcript "$TRANSCRIPT_SRC" "$TRANSCRIPT_REDACTED"
+    fi
+  }
 
   # The session id comes from the stream's init event, so it can be empty (a quota
   # hit before the first event). A park with no session is a supported degraded
@@ -1148,8 +1251,8 @@ if [ -n "$QUOTA_RESET_AT" ]; then
     rm -f "$TOKEN_FETCH_ERR_FILE"
     # Deliberately NOT exported: redact_transcript is sourced into this shell and reads
     # the plain variable. Exporting would leak the token to every child (artifact, curl).
-    if redact_transcript "$TRANSCRIPT_SRC" "$TRANSCRIPT_REDACTED"; then
-      SESSION_ARTIFACT_PATH="${OUTPUT_PATH%out/}session/${CLAUDE_SESSION_ID}.jsonl"
+    if pack_parked_session; then
+      SESSION_ARTIFACT_PATH="${OUTPUT_PATH%out/}session/${CLAUDE_SESSION_ID}.${SESSION_OBJECT_EXT}"
       UPLOAD_ERR_FILE="/tmp/session_upload.err"
       if artifact put "$TRANSCRIPT_REDACTED" "$SESSION_ARTIFACT_PATH" 2>"$UPLOAD_ERR_FILE"; then
         echo "QUOTA: parked session $CLAUDE_SESSION_ID at $SESSION_ARTIFACT_PATH"

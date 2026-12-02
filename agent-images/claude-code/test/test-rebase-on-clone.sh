@@ -298,6 +298,7 @@ jq -n --arg ua "file://$TESTDIR/wired-a.git" --arg pa "$C9/repo/wired-a" \
   echo 'SYSTEM_PROMPT=""'
   echo 'REPO_URL=""'
   echo 'WORKING_BRANCH=""'
+  echo 'REPO_SESSIONS=false'
   awk '/^# --- Step 3:/{f=1} f{print} f && /^fi$/{exit}' "$ENTRYPOINT" | sed "s#/workspace/config.json#$C9/config.json#g"
 } > "$C9/step3.sh"
 rc_run "$C9" < "$C9/step3.sh"
@@ -328,6 +329,7 @@ echo '{}' > "$C10/config.json"
   echo 'SYSTEM_PROMPT=""'
   printf 'REPO_URL=%q\n' "file://$TESTDIR/wired-single.git"
   echo 'WORKING_BRANCH=run'
+  echo 'REPO_SESSIONS=false'
   awk '/^# --- Step 3:/{f=1} f{print} f && /^fi$/{exit}' "$ENTRYPOINT" \
     | sed -e "s#/workspace/config.json#$C10/config.json#g" -e "s#/workspace/repo#$C10/repo#g"
 } > "$C10/step3.sh"

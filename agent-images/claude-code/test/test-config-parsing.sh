@@ -809,6 +809,39 @@ grep -q "jq -r '\.needs_pr // false'" "$ENTRYPOINT" \
   && ok "entrypoint.sh itself extracts NEED_PR via .needs_pr (not just this test's own jq idiom)" \
   || fail "entrypoint.sh itself extracts NEED_PR via .needs_pr (not just this test's own jq idiom)"
 
+# --- Test: repo_sessions field parsing — absent reads as false, the single-session path ---
+cat > "$CONFIG" <<'EOF'
+{"run_id":"x","node_execution_id":"y","prompt":"z","repo_sessions":true}
+EOF
+REPO_SESSIONS=$(jq -r '.repo_sessions // false' "$CONFIG")
+[ "$REPO_SESSIONS" = "true" ] && ok "repo_sessions=true parsed" || fail "repo_sessions=true parsed"
+
+cat > "$CONFIG" <<'EOF'
+{"run_id":"x","node_execution_id":"y","prompt":"z"}
+EOF
+REPO_SESSIONS=$(jq -r '.repo_sessions // false' "$CONFIG")
+[ "$REPO_SESSIONS" = "false" ] && ok "repo_sessions absent defaults to false" || fail "repo_sessions absent defaults to false"
+
+grep -qF "REPO_SESSIONS=\$(jq -r '.repo_sessions // false' \"\$CONFIG_FILE\")" "$ENTRYPOINT" \
+  && ok "entrypoint.sh itself extracts REPO_SESSIONS via .repo_sessions // false" \
+  || fail "entrypoint.sh itself extracts REPO_SESSIONS via .repo_sessions // false"
+
+# --- Test: Step 3's extraction still spans the whole clone step ---
+# Image tests cut Step 3 at its first unindented `fi`; an unindented `fi` added inside it
+# would silently cut the multi-repo clone, or the legacy branch after it, out of them.
+STEP3_BLOCK=$(awk '/^# --- Step 3:/{f=1} f{print} f && /^fi$/{exit}' "$ENTRYPOINT")
+grep -qF 'git clone --depth 1 --no-single-branch "$repo_url" "$repo_path"' <<< "$STEP3_BLOCK" \
+  && grep -qF "done < <(echo \"\$REPOS_JSON\" | jq -c '.[]')" <<< "$STEP3_BLOCK" \
+  && ok "Step 3 extraction contains the multi-repo clone loop" \
+  || fail "Step 3 extraction contains the multi-repo clone loop"
+grep -qF 'repo_sessions_system_prompt_section' <<< "$STEP3_BLOCK" \
+  && grep -qF '## Multi-Repository Workspace' <<< "$STEP3_BLOCK" \
+  && ok "Step 3 extraction contains both system-prompt sections" \
+  || fail "Step 3 extraction contains both system-prompt sections"
+grep -qF 'elif [ -n "$REPO_URL" ]; then' <<< "$STEP3_BLOCK" \
+  && ok "Step 3 extraction runs on into the legacy single-repo branch" \
+  || fail "Step 3 extraction runs on into the legacy single-repo branch"
+
 # --- Test 20: entrypoint.sh's PR-verification block branches on check-prs's exit
 # status (not stdout text, unlike DECISION's "(none)" string-equality idiom), and
 # captures check-prs's stderr diagnostics too so a loud failure actually

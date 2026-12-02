@@ -32,8 +32,9 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
 # outcomes — 2.1.182 capped how long `claude -p` waits for background subagents,
 # and 2.1.198 made subagents run in the background by default. An unpinned
 # install adopts those on any rebuild, with no change in this repo. Bump
-# deliberately and re-run scripts/oss-smoke.sh. This pin also decides which model
-# the `opus`/`sonnet` aliases in ModelIds.java resolve to.
+# deliberately and re-run scripts/oss-smoke.sh and
+# agent-images/claude-code/test/live/repo-sessions-live.sh. This pin also decides
+# which model the `opus`/`sonnet` aliases in ModelIds.java resolve to.
 ARG CLAUDE_CODE_VERSION=2.1.280
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
 
@@ -65,6 +66,7 @@ RUN chmod +x /usr/local/bin/entrypoint.sh
 COPY report-result /usr/local/bin/report-result
 COPY fetch-github-token /usr/local/bin/fetch-github-token
 COPY quota-lib.sh /usr/local/bin/quota-lib.sh
+COPY repo-session-lib.sh /usr/local/bin/repo-session-lib.sh
 COPY check-decision /usr/local/bin/check-decision
 COPY list-decisions /usr/local/bin/list-decisions
 COPY send-heartbeat /usr/local/bin/send-heartbeat
@@ -107,7 +109,20 @@ RUN chmod +x /usr/local/bin/report-result \
     /usr/local/bin/propose-roadmap \
     /usr/local/bin/update-task-status \
     /usr/local/bin/run-all-tests \
-    /usr/local/bin/quota-lib.sh
+    /usr/local/bin/quota-lib.sh \
+    /usr/local/bin/repo-session-lib.sh
+
+# The ask_repos MCP server, its runner and the repo-session prompt; repo-session-lib.sh
+# points mcp.json and the system prompt at these paths.
+COPY repo-session/ /usr/local/lib/choruskube/repo-session/
+
+# Heavy-tool shims: PATH-first symlinks that serialize memory-heavy tools pod-wide.
+# util-linux (flock) is Essential in bookworm; the assert fails the build if that changes.
+COPY heavy-job-shim /usr/local/lib/choruskube/heavy-shims/heavy-job-shim
+RUN command -v flock \
+    && chmod +x /usr/local/lib/choruskube/heavy-shims/heavy-job-shim \
+    && cd /usr/local/lib/choruskube/heavy-shims \
+    && for t in go npm yarn pnpm npx pytest mvn tsc vitest jest cargo; do ln -s heavy-job-shim "$t"; done
 
 # Disable telemetry, update checks, and other non-essential network traffic.
 # Set via ENV (not settings.json) so it applies to all processes in the container.

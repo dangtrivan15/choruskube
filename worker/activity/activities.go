@@ -132,6 +132,7 @@ type Node struct {
 	Iteration       int
 	NeedDecision    bool // true if node has conditional edges and is AI type
 	NeedsPR         bool // true if node must open/register a PR before finishing (config_overrides.needs_pr)
+	RepoSessions    bool // true if the agent runs one Claude Code session per repo (config_overrides.repo_sessions)
 }
 
 type Inputs struct {
@@ -311,6 +312,9 @@ func (a *Activities) buildConfigJSON(params ExecuteAINodeFromSnapshotParams, res
 	}
 	if params.Node.NeedsPR {
 		configJSON["needs_pr"] = true
+	}
+	if params.Node.RepoSessions {
+		configJSON["repo_sessions"] = true
 	}
 	if params.Node.OutputSpec != "" && params.Node.OutputSpec != "{}" {
 		configJSON["output_spec"] = params.Node.OutputSpec

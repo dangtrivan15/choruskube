@@ -30,13 +30,15 @@ public final class StoryDesignGraph {
             + "{\"name\":\"story_spec_review.md\",\"required\":true,\"description\":\"Review notes, including Reasoning for fixes\"},"
             + "{\"name\":\"roadmap_candidates.json\",\"required\":false,\"description\":\"The reviewed roadmap proposal (only when one exists)\"}]}";
 
-    private static final String DRAFT_CONFIG = "{\"loop_group\": \"story-spec\", \"effort\": \"xhigh\"}";
+    private static final String DRAFT_CONFIG =
+            "{\"loop_group\": \"story-spec\", \"effort\": \"xhigh\", \"repo_sessions\": \"true\"}";
 
     private static final String REVIEW_CONFIG = "{\"loop_group\": \"story-spec\", "
             + "\"model_first_iteration\": \"" + ModelIds.MODEL_OPUS + "\", "
             + "\"effort_first_iteration\": \"xhigh\", "
             + "\"model_subsequent_iteration\": \"" + ModelIds.MODEL_SONNET + "\", "
-            + "\"effort_subsequent_iteration\": \"high\"}";
+            + "\"effort_subsequent_iteration\": \"high\", "
+            + "\"repo_sessions\": \"true\"}";
 
     private static final String APPROVE_CONFIG = "{\"loop_group\": \"story-spec\", "
             + "\"terminal_decisions\": [\"approved\"], \"materialize\": \"roadmap_extension\"}";

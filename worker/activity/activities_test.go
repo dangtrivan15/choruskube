@@ -2059,6 +2059,52 @@ func TestExecuteAINodeFromSnapshot_NeedsPROmittedWhenFalse(t *testing.T) {
 	}
 }
 
+// TestExecuteAINodeFromSnapshot_RepoSessionsInConfigJson verifies RepoSessions true (from
+// config_overrides.repo_sessions == "true") reaches the agent as config.json["repo_sessions"].
+func TestExecuteAINodeFromSnapshot_RepoSessionsInConfigJson(t *testing.T) {
+	var receivedConfigJSON map[string]interface{}
+	acts := newTestActivities(t, &receivedConfigJSON)
+
+	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
+		Identity: Identity{
+			NodeExecutionID: uuid.New(),
+			RunID:           stubbedRun(t),
+			TemplateNodeID:  uuid.New(),
+		},
+		Node: Node{
+			ExecutorType:   "ai",
+			PromptTemplate: "irrelevant",
+			RepoSessions:   true,
+		},
+	})
+	requirePending(t, err)
+
+	if receivedConfigJSON["repo_sessions"] != true {
+		t.Fatalf("config.json must include repo_sessions=true when RepoSessions is set, got %v", receivedConfigJSON["repo_sessions"])
+	}
+}
+
+// TestExecuteAINodeFromSnapshot_RepoSessionsOmittedWhenFalse verifies repo_sessions is
+// absent from config.json when the flag is unset.
+func TestExecuteAINodeFromSnapshot_RepoSessionsOmittedWhenFalse(t *testing.T) {
+	var receivedConfigJSON map[string]interface{}
+	acts := newTestActivities(t, &receivedConfigJSON)
+
+	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
+		Identity: Identity{
+			NodeExecutionID: uuid.New(),
+			RunID:           stubbedRun(t),
+			TemplateNodeID:  uuid.New(),
+		},
+		Node: Node{ExecutorType: "ai", PromptTemplate: "irrelevant"},
+	})
+	requirePending(t, err)
+
+	if _, has := receivedConfigJSON["repo_sessions"]; has {
+		t.Fatal("config.json must omit repo_sessions when not set on the snapshot")
+	}
+}
+
 // TestDeleteAgentJob_ExecutorPath_CleansUpNamespaceFree pins that the local-execution path calls
 // the executor's namespace-free Cleanup directly: the executor instance is bound to its own
 // namespace, so no per-call namespace is threaded here.
@@ -2153,6 +2199,7 @@ func TestExecuteAINodeFromSnapshotParams_JSONRoundTrip(t *testing.T) {
 			Iteration:       2,
 			NeedDecision:    true,
 			NeedsPR:         true,
+			RepoSessions:    true,
 		},
 		Inputs: Inputs{
 			InputArtifacts:         map[string]string{"gate/file.png": "orgs/x/file.png"},
@@ -2201,7 +2248,8 @@ func TestExecuteAINodeFromSnapshotParams_JSONRoundTrip(t *testing.T) {
 			"SupervisorLabel": "supervisor-node",
 			"Iteration": 2,
 			"NeedDecision": true,
-			"NeedsPR": true
+			"NeedsPR": true,
+			"RepoSessions": true
 		},
 		"Inputs": {
 			"InputArtifacts": {"gate/file.png": "orgs/x/file.png"},

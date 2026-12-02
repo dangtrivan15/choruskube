@@ -59,13 +59,14 @@ public final class TaskDeliveryGraph {
             + "{\"name\":\"review.md\",\"required\":true,\"description\":\"Code review findings and approve/reject recommendation\"},"
             + "{\"name\":\"roadmap_candidates.json\",\"required\":false,\"description\":\"Reviewed roadmap proposal for Final Approval (only when one exists)\"}]}";
 
-    private static final String ANALYZE_CONFIG = "{\"effort\": \"high\"}";
+    private static final String ANALYZE_CONFIG = "{\"effort\": \"high\", \"repo_sessions\": \"true\"}";
 
     private static final String TASK_SPEC_REVIEW_CONFIG = "{\"loop_group\": \"task-spec\", "
             + "\"model_first_iteration\": \"" + ModelIds.MODEL_OPUS + "\", "
             + "\"effort_first_iteration\": \"xhigh\", "
             + "\"model_subsequent_iteration\": \"" + ModelIds.MODEL_SONNET + "\", "
-            + "\"effort_subsequent_iteration\": \"high\"}";
+            + "\"effort_subsequent_iteration\": \"high\", "
+            + "\"repo_sessions\": \"true\"}";
 
     private static final String APPROVE_TASK_SPEC_CONFIG = "{\"loop_group\": \"task-spec\", "
             + "\"drift_recheck\": {\"route\": \"rereview\", \"stamp\": \"always\"}, "
@@ -73,8 +74,8 @@ public final class TaskDeliveryGraph {
 
     private static final String AWAIT_STORY_REVISION_CONFIG = "{}";
 
-    private static final String IMPLEMENT_CONFIG =
-            "{\"loop_group\": \"impl-review\", \"needs_branch\": \"true\", \"effort\": \"high\", \"needs_pr\": \"true\"}";
+    private static final String IMPLEMENT_CONFIG = "{\"loop_group\": \"impl-review\", \"needs_branch\": \"true\", "
+            + "\"effort\": \"high\", \"needs_pr\": \"true\", \"repo_sessions\": \"true\"}";
 
     private static final String TEST_CONFIG =
             "{\"loop_group\": \"impl-review\", \"needs_branch\": \"true\", \"command\": \"run-all-tests\"}";
@@ -84,7 +85,8 @@ public final class TaskDeliveryGraph {
                     + "\"model_first_iteration\": \"" + ModelIds.MODEL_OPUS + "\", "
                     + "\"effort_first_iteration\": \"xhigh\", "
                     + "\"model_subsequent_iteration\": \"" + ModelIds.MODEL_SONNET + "\", "
-                    + "\"effort_subsequent_iteration\": \"high\"}";
+                    + "\"effort_subsequent_iteration\": \"high\", "
+                    + "\"repo_sessions\": \"true\"}";
 
     private static final String FINAL_APPROVAL_CONFIG = "{\"loop_group\": \"impl-review\", "
             + "\"terminal_decisions\": [\"approved\"], \"materialize\": \"roadmap_extension\", "
