@@ -166,7 +166,8 @@ MCP="$SD/mcp.json"
   && ok "mcp.json: repo-session runs on node" || fail "mcp.json: repo-session runs on node"
 # The longest an AI node may run, so Temporal's deadline ends a call before this does.
 EXECUTOR_TYPE_JAVA="$IMAGE_DIR/../../api-server/src/main/java/com/choruskube/core/model/enums/ExecutorType.java"
-AI_CAP=$(sed -n 's/^ *ai(\([0-9_]*\)),.*/\1/p' "$EXECUTOR_TYPE_JAVA" 2>/dev/null | tr -d _)
+# || true: a moved source file must fail this test by name, not end the suite.
+AI_CAP=$(sed -n 's/^ *ai(\([0-9_]*\)),.*/\1/p' "$EXECUTOR_TYPE_JAVA" 2>/dev/null | tr -d _ || true)
 [ -n "$AI_CAP" ] && [ "$(jq '.mcpServers["repo-session"].timeout' "$MCP")" = "$((AI_CAP * 1000))" ] \
   && ok "mcp.json: timeout is ExecutorType.ai's cap ($AI_CAP s) in ms" \
   || fail "mcp.json: timeout is ExecutorType.ai's cap in ms (cap '${AI_CAP}', got $(jq '.mcpServers["repo-session"].timeout' "$MCP"))"
@@ -446,8 +447,9 @@ grep -qx "PWD:$CWD_DIR" <<< "$OUT" && ! grep -q 'heavy-shims' <<< "$OUT" && grep
 # The node fails when every stream is silent for its heartbeat timeout, and a foreground Bash
 # call is silent: the longest call must end, or move to the background, before that.
 DAG_EXECUTOR="$IMAGE_DIR/../../orchestrator/internal/workflow/dag_executor.go"
-HEARTBEAT_MIN=$(sed -n 's/^[[:space:]]*heartbeatDuration := \([0-9]*\) \* time.Minute.*/\1/p' "$DAG_EXECUTOR" 2>/dev/null | head -1)
-BASH_MAX_MS=$(sed -n 's/.*export BASH_DEFAULT_TIMEOUT_MS=[0-9]* BASH_MAX_TIMEOUT_MS=\([0-9]*\).*/\1/p' "$ENTRYPOINT" | head -1)
+# || true: a moved source file must fail this test by name, not end the suite.
+HEARTBEAT_MIN=$(sed -n 's/^[[:space:]]*heartbeatDuration := \([0-9]*\) \* time.Minute.*/\1/p' "$DAG_EXECUTOR" 2>/dev/null | head -1 || true)
+BASH_MAX_MS=$(sed -n 's/.*export BASH_DEFAULT_TIMEOUT_MS=[0-9]* BASH_MAX_TIMEOUT_MS=\([0-9]*\).*/\1/p' "$ENTRYPOINT" | head -1 || true)
 [ -n "$HEARTBEAT_MIN" ] && [ -n "$BASH_MAX_MS" ] && [ "$BASH_MAX_MS" -lt $(( HEARTBEAT_MIN * 60000 )) ] \
   && ok "the longest Bash call ($BASH_MAX_MS ms) ends inside the agent heartbeat timeout (${HEARTBEAT_MIN} min)" \
   || fail "the longest Bash call ends inside the agent heartbeat timeout (Bash '$BASH_MAX_MS' ms, heartbeat '$HEARTBEAT_MIN' min)"
