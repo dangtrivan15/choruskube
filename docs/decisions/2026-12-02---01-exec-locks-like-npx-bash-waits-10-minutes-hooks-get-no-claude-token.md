@@ -29,7 +29,9 @@ pod-wide lock when the job is heavy:
 - `go`, `npm`, `yarn`, `pnpm` and `cargo` when the subcommand builds, tests, runs a script or
   installs. The list in the shim includes each manager's aliases, such as npm `add`, `it`, `cit`,
   `clean-install`, `update` and `rebuild`, and pnpm and yarn `add`, `up` and `rebuild`. A bare
-  `yarn`, alone or with only options such as `--cwd <dir>`, installs and locks.
+  `yarn` installs and locks, alone or with flags such as `--frozen-lockfile` and a `--cwd <dir>`.
+  Any other option that takes a value, such as `--network-timeout 600000`, leaves a word the shim
+  reads as a subcommand, and that install runs unlocked.
 - `npx`, `npm exec` (and its alias `npm x`), `pnpm exec`, `pnpm dlx`, `yarn exec` and `yarn dlx`
   when what they run is a known build or test tool (`playwright`, `vitest`, `jest`, `tsc`, `vite`,
   `next`, `webpack`, `eslint`, `ts-node` or `tsx`). The tool can be named directly, with
