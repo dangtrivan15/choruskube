@@ -1,6 +1,6 @@
 # Multi-repo runs use one Claude Code session per repo
 
-**Status:** current; its list of what the shim locks, its sentence on the credentials a repo's hooks get, and its known limits are superseded by [2026-12-02---01](2026-12-02---01-exec-locks-like-npx-bash-waits-10-minutes-hooks-get-no-claude-token.md)
+**Status:** current; its list of what the shim locks, its sentence on the credentials a repo's hooks get, and its known limits are superseded by [2026-12-02---01](2026-12-02---01-exec-locks-like-npx-bash-waits-10-minutes-hooks-get-no-claude-token.md); how repo sessions authenticate is superseded by [2026-12-04---01](2026-12-04---01-the-agent-never-holds-the-claude-token-the-worker-adds-it.md)
 
 ## Context
 

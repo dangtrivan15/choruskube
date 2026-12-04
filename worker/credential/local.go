@@ -258,7 +258,7 @@ func (l *local) markRunVerified(runID uuid.UUID) {
 // AgentCredentials ignores attached: this Worker holds its own credentials and never launches on
 // what the control plane attached. A registry login is optional (nil means an anonymous pull),
 // but a Claude-running node with no Claude token of its own is an error.
-func (l *local) AgentCredentials(_ context.Context, _ uuid.UUID, _ Agent, runsClaude bool) (Agent, error) {
+func (l *local) AgentCredentials(ctx context.Context, runID uuid.UUID, _ Agent, runsClaude bool) (Agent, error) {
 	registry, err := l.registry()
 	if err != nil {
 		return Agent{}, err
@@ -266,16 +266,27 @@ func (l *local) AgentCredentials(_ context.Context, _ uuid.UUID, _ Agent, runsCl
 	if !runsClaude {
 		return Agent{Registry: registry}, nil
 	}
-	claude, err := l.fileOrEnv("claude-oauth-token", "CLAUDE_CODE_OAUTH_TOKEN")
+	claude, err := l.ClaudeToken(ctx, runID)
 	if err != nil {
 		return Agent{}, err
 	}
-	if claude == "" {
-		return Agent{}, fmt.Errorf("%w: put claude-oauth-token in CREDENTIALS_DIR (%s) or set CLAUDE_CODE_OAUTH_TOKEN",
-			ErrNoClaudeToken, l.dirLabel())
-	}
 	return Agent{ClaudeOAuthToken: claude, Registry: registry}, nil
 }
+
+// ClaudeToken reads the token on every call so a rotated file takes effect without a restart.
+func (l *local) ClaudeToken(_ context.Context, _ uuid.UUID) (string, error) {
+	claude, err := l.fileOrEnv("claude-oauth-token", "CLAUDE_CODE_OAUTH_TOKEN")
+	if err != nil {
+		return "", err
+	}
+	if claude == "" {
+		return "", fmt.Errorf("%w: put claude-oauth-token in CREDENTIALS_DIR (%s) or set CLAUDE_CODE_OAUTH_TOKEN",
+			ErrNoClaudeToken, l.dirLabel())
+	}
+	return claude, nil
+}
+
+var _ ClaudeTokenSource = (*local)(nil)
 
 func (l *local) registry() (*Registry, error) {
 	fields := []struct{ file, env string }{

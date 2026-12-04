@@ -63,6 +63,7 @@ function main() {
       model: { type: 'string' },
       effort: { type: 'string' },
       'system-prompt-file': { type: 'string' },
+      'anthropic-base-url': { type: 'string' },
       'claude-bin': { type: 'string', default: 'claude' },
       'quota-lib': { type: 'string', default: '/usr/local/bin/quota-lib.sh' },
     },
@@ -74,6 +75,16 @@ function main() {
   // tools keep Claude Code's default.
   const env = { ...process.env };
   delete env.MAX_MCP_OUTPUT_TOKENS;
+  // Claude Code strips CLAUDE_CODE_OAUTH_TOKEN from this server's env, so the stand-in (the
+  // Worker swaps in the real token) is set here from JOB_SECRET.
+  if (a['anthropic-base-url']) {
+    if (!process.env.JOB_SECRET) {
+      process.stderr.write('repo-session: --anthropic-base-url needs JOB_SECRET\n');
+      process.exit(2);
+    }
+    env.ANTHROPIC_BASE_URL = a['anthropic-base-url'];
+    env.CLAUDE_CODE_OAUTH_TOKEN = process.env.JOB_SECRET;
+  }
   const runner = createRunner({
     env,
     repos,

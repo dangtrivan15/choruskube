@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	credprov "github.com/dangtrivan15/choruskube/worker/credential"
+	"github.com/dangtrivan15/choruskube/worker/modelproxy"
+	"github.com/dangtrivan15/choruskube/worker/workload"
 )
 
 type errProvider struct{ err error }
@@ -320,4 +322,87 @@ func TestLocalCredentialPlane_CheckHealthWorksWithNothingConfigured(t *testing.T
 		assert.Equal(t, credprov.StatusNotHeld, r.Status, "%s", r.Kind)
 		assert.False(t, r.CheckedAt.IsZero())
 	}
+}
+
+func liveBinding(t *testing.T, status string) (runBinding, uuid.UUID, uuid.UUID) {
+	t.Helper()
+	runID, execID := uuid.New(), uuid.New()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/worker/runs/"+runID.String()+"/node-executions/"+execID.String(), r.URL.Path)
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": execID.String(), "status": status})
+	}))
+	t.Cleanup(srv.Close)
+	return runBinding{api: workload.NewClient(srv.URL, func() string { return "cred" }, nil)}, runID, execID
+}
+
+func TestRunBinding_ExecutionLive_RunningIsLive(t *testing.T) {
+	b, runID, execID := liveBinding(t, "running")
+	require.NoError(t, b.ExecutionLive(context.Background(), runID, execID))
+}
+
+func TestRunBinding_ExecutionLive_CompletedIsNot(t *testing.T) {
+	b, runID, execID := liveBinding(t, "completed")
+	require.ErrorIs(t, b.ExecutionLive(context.Background(), runID, execID), modelproxy.ErrExecutionNotLive)
+}
+
+// apiAnswering is a binding whose API server answers every request with code.
+func apiAnswering(t *testing.T, code int) runBinding {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, http.StatusText(code), code)
+	}))
+	t.Cleanup(srv.Close)
+	return runBinding{api: workload.NewClient(srv.URL, func() string { return "cred" }, nil)}
+}
+
+// The API refusing the execution is an answer: it is not live.
+func TestRunBinding_ExecutionLive_APIRefusesTheExecution_IsNotLive(t *testing.T) {
+	for _, code := range []int{http.StatusNotFound, http.StatusForbidden} {
+		err := apiAnswering(t, code).ExecutionLive(context.Background(), uuid.New(), uuid.New())
+		assert.ErrorIs(t, err, modelproxy.ErrExecutionNotLive, "%d", code)
+	}
+}
+
+// Getting no answer is not one, so the model proxy can answer it with a retryable 503.
+func TestRunBinding_ExecutionLive_CouldNotAsk_IsNotNotLive(t *testing.T) {
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	cases := map[string]runBinding{
+		"500":                              apiAnswering(t, http.StatusInternalServerError),
+		"401: the Worker's own credential": apiAnswering(t, http.StatusUnauthorized),
+		"408":                              apiAnswering(t, http.StatusRequestTimeout),
+		"429":                              apiAnswering(t, http.StatusTooManyRequests),
+		"unreachable":                      {api: workload.NewClient(gone.URL, func() string { return "cred" }, nil)},
+	}
+	for name, b := range cases {
+		err := b.ExecutionLive(context.Background(), uuid.New(), uuid.New())
+		require.Error(t, err, name)
+		assert.NotErrorIs(t, err, modelproxy.ErrExecutionNotLive, name)
+	}
+}
+
+// reResolvingProvider is a provider that can also re-resolve a run's Claude token.
+type reResolvingProvider struct {
+	fakeHealthProvider
+	gotRun uuid.UUID
+}
+
+func (p *reResolvingProvider) ClaudeToken(_ context.Context, runID uuid.UUID) (string, error) {
+	p.gotRun = runID
+	return "re-resolved-token", nil
+}
+
+// A provider that cannot re-resolve gives the proxy no source at all: taking the method value of a
+// nil interface panics where it is taken, at Worker startup inside Run.
+func TestClaudeTokenSource_onlyForAProviderThatCanReResolve(t *testing.T) {
+	assert.Nil(t, claudeTokenSource(&fakeHealthProvider{}))
+
+	p := &reResolvingProvider{}
+	src := claudeTokenSource(p)
+	require.NotNil(t, src)
+	run := uuid.New()
+	got, err := src.Credential(context.Background(), run)
+	require.NoError(t, err)
+	assert.Equal(t, "re-resolved-token", got)
+	assert.Equal(t, run, p.gotRun)
 }

@@ -36,6 +36,7 @@ This policy covers the components in this repository:
 
 - **api-server** (Spring Boot)
 - **orchestrator** (Go / Temporal)
+- **worker** (Go)
 - **web-ui** (React)
 - the **agent images** (`agent-images/`)
 
@@ -60,9 +61,34 @@ operator's own and ships no network policy between them and the services it
 runs. Keeping agents that are not trusted away from the database, Temporal or
 other runs is the job of a deployment built for that, with its own controls.
 
+**One exception holds on every Fleet with an upgraded Worker: the agent can't
+read the Claude token.**
+"The agent" is the model, every command it runs and every hook a repo commits.
+The Worker keeps the token in its own memory and adds it to each model call the
+agent makes through the Worker. The agent's pod or container holds only a
+stand-in, its execution's own `JOB_SECRET`
+([why](docs/decisions/2026-12-04---01-the-agent-never-holds-the-claude-token-the-worker-adds-it.md)).
+
+What that does not protect:
+
+- **Using Claude.** An agent can make model calls through the Worker while its
+  execution runs. It can't take the token away. While the api-server can be
+  reached, its stand-in stops working within a minute of the execution ending.
+  During an api-server outage, the Worker that launched the execution keeps
+  admitting it until the execution reports back or the api-server answers again.
+- **Root on the Worker's machine.** Anything that becomes root on the machine
+  running the Worker can read the Worker's memory, the token included. An agent
+  can get there with the Docker executor and DinD, when the Worker shares the
+  host, and on Kubernetes without a sandboxed container runtime, when the Worker
+  runs on a node the agent can take over. These are the operator's own
+  machines; the Worker neither warns nor refuses.
+- **The hosted Platform Fleet** runs agents under a sandboxed container runtime
+  (sysbox) and does not keep its Worker off the nodes agents run on. There the
+  guarantee holds as long as that runtime keeps agents from escaping to the node.
+
 Please assume this posture when reporting. "The API has no authentication" and
 "an agent container can reach another service in the stack" are expected
 behavior for local single-tenant use, not vulnerabilities. Reports that
 meaningfully break this model — for example, an agent escaping its container
-onto the host, secret leakage, or remote code execution — are in scope and very
-welcome.
+onto the host, an agent reading the Claude token, secret leakage, or remote code
+execution — are in scope and very welcome.
