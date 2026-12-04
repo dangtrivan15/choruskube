@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	credprov "github.com/dangtrivan15/choruskube/worker/credential"
+	"github.com/dangtrivan15/choruskube/worker/workload"
 )
 
 type errProvider struct{ err error }
@@ -320,4 +321,25 @@ func TestLocalCredentialPlane_CheckHealthWorksWithNothingConfigured(t *testing.T
 		assert.Equal(t, credprov.StatusNotHeld, r.Status, "%s", r.Kind)
 		assert.False(t, r.CheckedAt.IsZero())
 	}
+}
+
+func liveBinding(t *testing.T, status string) (runBinding, uuid.UUID, uuid.UUID) {
+	t.Helper()
+	runID, execID := uuid.New(), uuid.New()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/worker/runs/"+runID.String()+"/node-executions/"+execID.String(), r.URL.Path)
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": execID.String(), "status": status})
+	}))
+	t.Cleanup(srv.Close)
+	return runBinding{api: workload.NewClient(srv.URL, func() string { return "cred" }, nil)}, runID, execID
+}
+
+func TestRunBinding_ExecutionLive_RunningIsLive(t *testing.T) {
+	b, runID, execID := liveBinding(t, "running")
+	require.NoError(t, b.ExecutionLive(context.Background(), runID, execID))
+}
+
+func TestRunBinding_ExecutionLive_CompletedIsNot(t *testing.T) {
+	b, runID, execID := liveBinding(t, "completed")
+	require.Error(t, b.ExecutionLive(context.Background(), runID, execID))
 }

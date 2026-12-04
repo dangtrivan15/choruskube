@@ -71,7 +71,20 @@ func (b runBinding) ExecutionInRun(ctx context.Context, runID, execID uuid.UUID)
 	return err
 }
 
+// ExecutionLive fails unless the API server records the execution as pending or running.
+func (b runBinding) ExecutionLive(ctx context.Context, runID, execID uuid.UUID) error {
+	ne, err := b.api.GetNodeExecution(ctx, runID, execID)
+	if err != nil {
+		return err
+	}
+	if !callback.ExecutionLiveStatus(ne.Status) {
+		return fmt.Errorf("execution is %s, not live", ne.Status)
+	}
+	return nil
+}
+
 var _ callback.RunBinding = runBinding{}
+var _ callback.LiveExecutions = runBinding{}
 
 // resolveAddress picks where to reach Temporal for one Fleet. An empty result means neither
 // registration nor configuration named one, which serve refuses before dialing.
