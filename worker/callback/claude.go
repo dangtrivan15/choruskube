@@ -187,26 +187,33 @@ func (h *ClaudeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // it may. Only an API answer refuses with 403; failing to get one is a retryable 503, so an API
 // blip during a Worker restart does not fail a live agent.
 func (h *ClaudeHandler) refuseUnlessLive(ctx context.Context, runID, execID uuid.UUID) (int, string) {
-	if bound, known := h.runs.RunOf(execID); known {
-		if bound != runID {
-			return http.StatusForbidden, "execution does not belong to this run"
-		}
-		return 0, ""
+	// RunOf never admits on its own: an execution that ends without calling back stays in it, and
+	// its secret must stop working. It only refuses a mismatch fast and backs an API outage.
+	bound, launchedHere := h.runs.RunOf(execID)
+	if launchedHere && bound != runID {
+		return http.StatusForbidden, "execution does not belong to this run"
 	}
 	key := liveKey{run: runID, exec: execID}
 	if h.liveConfirmed(key) {
 		return 0, ""
 	}
-	if err := h.runs.ExecutionLive(ctx, runID, execID); err != nil {
-		if errors.Is(err, ErrExecutionNotLive) {
-			slog.Warn("claude route: execution not live", "run_id", runID, "execution_id", execID, "error", err)
-			return http.StatusForbidden, "execution is not running"
-		}
+	err := h.runs.ExecutionLive(ctx, runID, execID)
+	switch {
+	case err == nil:
+		h.confirmLive(key)
+		return 0, ""
+	case errors.Is(err, ErrExecutionNotLive):
+		slog.Warn("claude route: execution not live", "run_id", runID, "execution_id", execID, "error", err)
+		return http.StatusForbidden, "execution is not running"
+	case launchedHere:
+		// Not cached: the next request asks the API again, so its answer takes over once it can give one.
+		slog.Warn("claude route: could not confirm execution is live; admitting it as launched by this Worker",
+			"run_id", runID, "execution_id", execID, "error", err)
+		return 0, ""
+	default:
 		slog.Warn("claude route: could not confirm execution is live", "run_id", runID, "execution_id", execID, "error", err)
 		return http.StatusServiceUnavailable, "could not confirm the execution is running"
 	}
-	h.confirmLive(key)
-	return 0, ""
 }
 
 func (h *ClaudeHandler) liveConfirmed(key liveKey) bool {

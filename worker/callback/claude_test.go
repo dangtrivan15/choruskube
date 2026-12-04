@@ -334,7 +334,7 @@ func TestClaudeRoute_apiRefusesTheExecution_403(t *testing.T) {
 
 // A restarted Worker that cannot reach the API must not fail a live agent: 503 is retried by the
 // client, and the failure is not cached, so the next attempt asks again.
-func TestClaudeRoute_liveCheckCouldNotAsk_503_notCached(t *testing.T) {
+func TestClaudeRoute_unknownExecution_apiUnreachable_503(t *testing.T) {
 	f := newClaudeFixture(t, nil, unknownBinding)
 	f.runs.setLiveErr(errCouldNot)
 
@@ -347,6 +347,52 @@ func TestClaudeRoute_liveCheckCouldNotAsk_503_notCached(t *testing.T) {
 	f.runs.setLiveErr(nil)
 	assert.Equal(t, http.StatusOK, f.call(t, http.MethodPost, "v1/messages", claudeTestBody).status)
 	assert.Equal(t, 2, f.runs.liveCallCount())
+}
+
+// An execution that ends without calling back (heartbeat timeout, deadline delete, cancel, crash)
+// stays in the launching Worker's memory; its secret must still stop working.
+func TestClaudeRoute_launchedButFinishedWithoutCallback_403(t *testing.T) {
+	f := newClaudeFixture(t, nil)
+	f.runs.setLiveErr(errNotLive)
+
+	got := f.call(t, http.MethodPost, "v1/messages", claudeTestBody)
+
+	assert.Equal(t, http.StatusForbidden, got.status)
+	assert.JSONEq(t, `{"error":"execution is not running"}`, string(got.body))
+	assert.Equal(t, 1, f.runs.liveCallCount())
+	assert.Zero(t, f.source.callCount())
+	assert.Empty(t, f.upstream.requests())
+}
+
+func TestClaudeRoute_launchedExecution_isReconfirmedEveryMinute(t *testing.T) {
+	f := newClaudeFixture(t, nil)
+
+	assert.Equal(t, http.StatusOK, f.call(t, http.MethodPost, "v1/messages", claudeTestBody).status)
+	assert.Equal(t, http.StatusOK, f.call(t, http.MethodPost, "v1/messages", claudeTestBody).status)
+	assert.Equal(t, 1, f.runs.liveCallCount())
+	assert.Equal(t, f.run, f.runs.liveRun)
+	assert.Equal(t, f.exec, f.runs.liveExec)
+
+	f.clock.Advance(61 * time.Second)
+	assert.Equal(t, http.StatusOK, f.call(t, http.MethodPost, "v1/messages", claudeTestBody).status)
+	assert.Equal(t, 2, f.runs.liveCallCount())
+}
+
+// The Worker that launched an execution and has not seen it complete keeps its agents working
+// through an API outage, but never records that as an API-confirmed liveness.
+func TestClaudeRoute_launchedExecution_apiUnreachable_isAdmitted(t *testing.T) {
+	f := newClaudeFixture(t, nil)
+	f.runs.setLiveErr(errCouldNot)
+
+	assert.Equal(t, http.StatusOK, f.call(t, http.MethodPost, "v1/messages", claudeTestBody).status)
+	assert.Equal(t, http.StatusOK, f.call(t, http.MethodPost, "v1/messages", claudeTestBody).status)
+
+	assert.Equal(t, 2, f.runs.liveCallCount(), "an unconfirmed admission must not be cached")
+	assert.Len(t, f.upstream.requests(), 2)
+
+	f.runs.setLiveErr(errNotLive)
+	assert.Equal(t, http.StatusForbidden, f.call(t, http.MethodPost, "v1/messages", claudeTestBody).status,
+		"once the API answers, its answer wins")
 }
 
 func TestClaudeRoute_secretResolverError_503(t *testing.T) {
@@ -746,7 +792,15 @@ func TestClaudeRoute_neverLogsTokenOrSecret(t *testing.T) {
 	unresolved := newClaudeFixture(t, nil, resolvingSecret(failingResolve))
 	assert.Equal(t, http.StatusServiceUnavailable, unresolved.call(t, http.MethodPost, "v1/messages", claudeTestBody).status)
 
-	for _, f := range []*claudeFixture{served, rotated, down, finished, unconfirmed, unresolved} {
+	launchedFinished := newClaudeFixture(t, nil)
+	launchedFinished.runs.setLiveErr(errNotLive)
+	assert.Equal(t, http.StatusForbidden, launchedFinished.call(t, http.MethodPost, "v1/messages", claudeTestBody).status)
+
+	launchedUnconfirmed := newClaudeFixture(t, nil)
+	launchedUnconfirmed.runs.setLiveErr(errCouldNot)
+	assert.Equal(t, http.StatusOK, launchedUnconfirmed.call(t, http.MethodPost, "v1/messages", claudeTestBody).status)
+
+	for _, f := range []*claudeFixture{served, rotated, down, finished, unconfirmed, unresolved, launchedFinished, launchedUnconfirmed} {
 		f.front.Close() // waits for each handler, so every log line is written
 	}
 	out := logs.String()
@@ -757,7 +811,7 @@ func TestClaudeRoute_neverLogsTokenOrSecret(t *testing.T) {
 	for _, line := range []string{
 		"status=200", "claude route: blocked path", "claude route: upstream unreachable",
 		"claude route: execution not live", "claude route: could not confirm execution is live",
-		"failed to resolve job secret hash", "status=503",
+		"failed to resolve job secret hash", "status=503", "admitting it as launched by this Worker",
 	} {
 		assert.Contains(t, out, line)
 	}
