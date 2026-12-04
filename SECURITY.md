@@ -61,7 +61,8 @@ operator's own and ships no network policy between them and the services it
 runs. Keeping agents that are not trusted away from the database, Temporal or
 other runs is the job of a deployment built for that, with its own controls.
 
-**One exception holds on every Fleet: the agent can't read the Claude token.**
+**One exception holds on every Fleet with an upgraded Worker: the agent can't
+read the Claude token.**
 "The agent" is the model, every command it runs and every hook a repo commits.
 The Worker keeps the token in its own memory and adds it to each model call the
 agent makes through the Worker. The agent's pod or container holds only a
@@ -76,11 +77,11 @@ What that does not protect:
   During an api-server outage, the Worker that launched the execution keeps
   admitting it until the execution reports back or the api-server answers again.
 - **Root on the Worker's machine.** Anything that becomes root on the machine
-  running the Worker can read the Worker's memory, the token included. With the
-  Docker executor, that includes an agent that escapes through its DinD sidecar
-  when the Worker shares the host. On Kubernetes without a sandboxed container
-  runtime, it includes an agent that takes over the node the Worker runs on.
-  These are the operator's own machines; the Worker neither warns nor refuses.
+  running the Worker can read the Worker's memory, the token included. An agent
+  can get there with the Docker executor and DinD, when the Worker shares the
+  host, and on Kubernetes without a sandboxed container runtime, when the Worker
+  runs on a node the agent can take over. These are the operator's own
+  machines; the Worker neither warns nor refuses.
 - **The hosted Platform Fleet** runs agents under a sandboxed container runtime
   (sysbox) and does not keep its Worker off the nodes agents run on. There the
   guarantee holds as long as that runtime keeps agents from escaping to the node.

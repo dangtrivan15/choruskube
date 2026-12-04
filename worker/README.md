@@ -220,7 +220,7 @@ callback port inside the Fleet's own network.
 | `CREDENTIALS_DIR` | no | Folder the local credential plane reads. Default `/etc/choruskube/credentials`. |
 | `GITHUB_API_URL` | no | GitHub API root for the Worker's own GitHub calls (gate compares and merges, run-branch cleanup, roadmap issue filing and closing). Default `https://api.github.com`. |
 | `ANTHROPIC_API_URL` | no | Anthropic API root. The [Claude route](#the-claude-route) forwards agents' model calls here, and the `local` source's credential health check reads a Claude token against it. Default `https://api.anthropic.com`. |
-| `CLAUDE_DRAIN_TIMEOUT` | no | Go duration; default `10m`, Claude Code's own default API timeout. How long shutdown lets in-flight requests, model calls included, finish — see [Restarts and rollouts](#restarts-and-rollouts). An unparseable value fails startup. |
+| `CLAUDE_DRAIN_TIMEOUT` | no | Go duration; default `10m`, Claude Code's own default API timeout. How long shutdown lets in-flight requests, model calls included, finish. The default suits a new-first rollout; a stop-first Worker keeps it near `90s` — see [Restarts and rollouts](#restarts-and-rollouts). An unparseable value fails startup. |
 
 `TEMPORAL_TLS_DISABLED` is opt-in so a deployment against a TLS Temporal cannot lose TLS by
 omission. It is only needed when a Fleet carries a credential: the Temporal SDK turns TLS on
@@ -331,8 +331,10 @@ Claude Code then sends every model call to the Worker's callback port, where the
 
 | The route answers | When | Retry? |
 |-------------------|------|--------|
-| 401 | the bearer is not the execution's secret | no |
+| 400 | the run or execution id in the path is malformed, or the request body can't be read | no |
+| 401 | the bearer is missing or is not the execution's secret | no |
 | 403 | the api-server reports the execution not live or refuses it, the execution belongs to another run, or the path is not under `/v1/` | no |
+| 413 | the request body is over 32 MiB | no |
 | 503 | the Worker could not check (api-server unreachable for an execution it did not launch, the secret's hash not yet recoverable) or has no token for the run | yes |
 | 502 | Anthropic unreachable | yes |
 | anything else | Anthropic's own answer, passed through | as Anthropic's |
@@ -348,12 +350,22 @@ retries the call if the token changed.
 image must run Claude Code reached through `ANTHROPIC_BASE_URL` calling only `/v1/` paths. A call to
 another path fails with 403 and shows in the Worker's log.
 
+`ANTHROPIC_BASE_URL` also reaches every command the agent runs: Claude Code strips
+`CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` from its children's environment, but not the base
+URL. So a repo's own Anthropic SDK call made inside the pod, from its tests or scripts, goes to the
+Worker and gets 401. Such calls are unsupported in an agent pod.
+
 **An organization-owned Fleet whose Worker predates this route.** The api-server chooses the agent
 image and the template versions, so an un-upgraded Worker can be handed templates that run repo
 sessions. Its pods still carry the real token and no base URL, and Claude Code removes the token
 from the repo-session server it starts. So multi-repo runs on that Fleet fail at their first
 `ask_repos`, and the token stays readable in the pod, until the operator upgrades the Worker.
 Nothing checks the Worker's version at registration.
+
+**What it does not stop.** An agent that becomes root on the Worker's machine can read the token
+from the Worker's memory: with the Docker executor and DinD, when the Worker shares the host, and
+on Kubernetes without a sandboxed container runtime, when the Worker runs on a node the agent can
+take over. See [SECURITY.md](../SECURITY.md).
 
 ### Credential health
 
@@ -402,9 +414,18 @@ error, and Claude Code retries it. One server carries callbacks, heartbeats, Git
 model calls, so all of them share the drain:
 
 - a stuck callback connection can hold the process's exit for up to the drain limit too;
-- any new call during the drain fails, and Claude Code or the agent scripts retry it;
+- a new connection during the drain is refused. Claude Code retries a refused model call within
+  the budget below, and a heartbeat is sent again on its next tick. A pod's final callback and a
+  GitHub-token fetch are not retried;
 - the process keeps polling Temporal until the drain ends, so a synchronous activity still running
   then is cut, and Temporal retries it after its timeout.
+
+**Claude Code's retry budget.** Claude Code 2.1.280 retries a failed model call 10 times, waiting
+min(500 ms · 2ⁿ⁻¹, 32 s) before retry n, plus up to 25% jitter, so it gives up about 160–200 s
+after the first failure. A long drain therefore pays off only when another Worker answers new
+calls meanwhile: a new-first rollout. A stop-first restart must keep its gap inside that budget.
+
+### New-first: a long drain
 
 Two Workers of one Fleet can run at once: each registers under its own instance id, Temporal gives
 each task to one of them, and a Worker that did not launch an execution still serves its
@@ -429,12 +450,19 @@ spec:
   port. Without one, Kubernetes counts the new pod ready as soon as its container starts, before
   it has registered.
 - A grace period shorter than the drain limit plus 30 s lets Kubernetes kill the Worker mid-drain.
-- A stop-first rollout still works. Calls that fail during the drain are retried until the new
-  Worker answers, so they wait for up to the drain limit plus its startup.
 
-A Docker Worker needs the same room to drain: `docker stop` kills a container 10 s after SIGTERM by
-default, so give the Worker a stop timeout (`stop_grace_period` in compose) of at least the drain
-limit plus 30 s where in-flight model calls matter.
+### Stop-first: a drain within the retry budget
+
+A single Docker Worker, or a Kubernetes Worker with the `Recreate` strategy, restarts stop-first:
+the old Worker refuses every new connection for its whole drain, and the new one starts only after
+it exits. With the `10m` default and a stop grace period raised to fit it, model calls, callbacks
+and heartbeats would be refused for minutes, longer than Claude Code retries. Instead, either:
+
+- set `CLAUDE_DRAIN_TIMEOUT=90s`, which leaves the new Worker over a minute to start within the
+  budget, with a stop grace period to match: `terminationGracePeriodSeconds: 120`, or
+  `stop_grace_period: 2m` in compose; or
+- leave Docker's default 10 s stop timeout, which cuts the drain at 10 s: in-flight model calls
+  are cut and retried, as before the drain existed.
 
 ## Executor configuration
 

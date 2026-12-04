@@ -44,27 +44,25 @@ dropped after an hour unused. It is never in `ExecutionParams`, `config.json`, a
 container's environment, a log line or a Temporal payload.
 
 **The Worker's Claude route** (`worker/callback/claude.go`, mounted at
-`callback.ClaudeRoutePattern` on the callback server beside the GitHub-token route):
-- `HEAD` and `GET` on `…/api/hello`, Claude Code's connectivity probe, get 200 locally with no
-  authentication.
-- The bearer must verify as the execution's secret, and the execution must be live (below).
-- Only a path under `/v1/` that cleans to itself is forwarded, so an encoded dot-segment is
-  refused rather than cleaned. Any other path gets 403 and is logged at warn level, so a client
-  that calls something else shows up in the Worker's log instead of failing silently.
-- A request body over 32 MiB gets 413. The body is buffered so that a retry can replay it.
-- The call goes to `ANTHROPIC_API_URL` through `httputil.ReverseProxy` with `Rewrite`, which adds
-  no `X-Forwarded-*` headers, and `FlushInterval: -1`, so every streamed event is flushed as it
-  arrives. `Authorization` is replaced with the run's token and `X-Api-Key` is dropped. The method,
-  the path after the prefix, the query, the body and every other header, each `anthropic-beta`
-  value included, pass through unchanged, and so do upstream statuses (429 and 5xx included) and
-  their bodies. A client that disconnects cancels the upstream request.
-- On an upstream 401 the route re-resolves the run's token once. If it changed, the token was
-  rotated mid-run, and the call is retried once with the new one. Otherwise the 401 passes through.
-- Each call is logged with its run, execution, method, path, status and duration. Headers, bodies
-  and the token are never logged.
+`callback.ClaudeRoutePattern` on the callback server beside the GitHub-token route).
+[The Claude route](../../worker/README.md#the-claude-route) in `worker/README.md` lists what it
+forwards and every status it answers. What it guarantees:
+- It forwards a call only when the bearer verifies as the execution's secret and the execution is
+  live (below). Claude Code's connectivity probe, `HEAD` or `GET` on `…/api/hello`, is answered
+  locally without authentication and never forwarded.
+- It forwards only a path under `/v1/` that cleans to itself, so an encoded dot-segment is refused
+  rather than cleaned. Any other path gets 403 and is logged at warn level.
+- It replaces `Authorization` with the run's token and drops `X-Api-Key`. Everything else passes
+  through unchanged, both ways, and the reply streams back as it arrives.
+- On an upstream 401 it re-resolves the run's token once. It retries the call only if the token
+  changed, that is, was rotated mid-run.
+- It never logs a header, a body or the token.
 
 Supported clients are the base image's pinned Claude Code and images built on it. Any other
 client must be Claude Code reached through `ANTHROPIC_BASE_URL`, calling only `/v1/` paths.
+Claude Code strips the token and `ANTHROPIC_API_KEY` from the commands it runs, but not
+`ANTHROPIC_BASE_URL`. So a repo's own Anthropic SDK call from inside the pod goes to the Worker and
+gets 401; such calls are unsupported in an agent pod.
 
 **Repo sessions get both values explicitly.** Claude Code strips `CLAUDE_CODE_OAUTH_TOKEN` from the
 MCP servers it starts, so inherited environment is not relied on. `repo-session-lib.sh` writes
@@ -72,7 +70,28 @@ MCP servers it starts, so inherited environment is not relied on. `repo-session-
 `CLAUDE_CODE_OAUTH_TOKEN` to `JOB_SECRET`, which does reach it, for every `claude -p` it starts.
 The entrypoint prints `Claude: via Worker` and never prints the token or its length.
 
-### Only a live execution's secret works
+## Approaches considered
+
+- **A. The Worker adds the token. Chosen.**
+  - The token never enters a pod.
+  - It builds on the Worker's existing pod authentication and the broker pattern of its
+    GitHub-token route.
+  - It works on every Fleet, Docker included.
+  - Costs: every model call streams through the Worker, and restarts must not cut them. The first
+    concern was that the Worker would become a bottleneck. On review, load is not the limit: each
+    session holds at most one mostly idle stream. Restarts are the limit, and the drain and
+    new-first rollout in [Restarts and drain](#restarts-and-drain) cover them.
+- **B. A proxy sidecar in each agent pod.** Rejected.
+  - The token would still enter the pod and its namespace's Secret.
+  - On the Platform Fleet the guarantee would rest on sysbox containing DinD's root.
+- **C. A second Linux user in the agent container.** Rejected: the container would have to start
+  as root, and root could inspect every process in it.
+- **D. A long-lived proxy service per organization namespace.** Rejected.
+  - It exists only on the Platform Fleet, so other Fleets would still need B.
+  - It needs caller authentication and permanent per-organization infrastructure.
+  - It keeps the token stored in each namespace.
+
+## Only a live execution's secret works
 
 **The api-server decides whether an execution is live, on every Worker.** A call is admitted when
 the api-server reports the execution `pending` or `running`. The list is an allowlist, so a status
@@ -110,7 +129,7 @@ the Worker couldn't recover is a 503. That split lives in `checkSecret`, which t
 process. Dropping it at completion would also change how a late or retried callback and heartbeat
 from that execution are answered. Liveness is checked by the Claude route itself instead.
 
-### Re-resolving the token is an optional interface
+## Re-resolving the token is an optional interface
 
 A Worker that did not launch an execution, after a restart or as a second Worker of the Fleet,
 does not hold its run's token. It re-resolves it through `credential.ClaudeTokenSource`
@@ -129,7 +148,7 @@ The cost: a provider that doesn't implement it still compiles, and its Worker an
 model call for a run it did not launch. A restart then fails running agents' model calls once
 Claude Code stops retrying.
 
-### Restarts and drain
+## Restarts and drain
 
 **Two Workers of one Fleet can run at once.** Nothing one does revokes the other's credentials,
 no loop does harm when it runs twice, and everything the callback server keeps in memory has a
@@ -159,22 +178,36 @@ cut anyway fails with a network error, and Claude Code retries it.
 What the drain does not cover:
 - One `http.Server` serves callbacks, heartbeats, GitHub tokens and the Claude route. So a stuck
   callback connection can also hold the process's exit for up to the drain limit.
-- New connections are refused from the moment shutdown starts. A model call, callback, heartbeat
-  or GitHub-token fetch that starts during the drain fails, and Claude Code or the agent scripts
-  retry it.
+- New connections are refused from the moment shutdown starts. Claude Code retries a refused model
+  call within the budget below, and a heartbeat is sent again on its next tick. A pod's final
+  callback and a GitHub-token fetch are not retried.
 - The process keeps polling Temporal until the drain ends, because `Run` stops its pollers after
   the callback server. A node it launches in that window works, since its pod's calls are served
   by whichever Worker answers. A synchronous activity still running when the drain ends is cut,
-  and Temporal retries it after its timeout.
+  and Temporal retries it after its timeout. Stopping the pollers first is a
+  [follow-up](#follow-ups).
+
+**Claude Code's retry budget bounds how long a restart may refuse calls.** Claude Code 2.1.280
+retries a failed call 10 times, waiting min(500 ms · 2ⁿ⁻¹, 32 s) before retry n, plus up to 25%
+jitter, so it gives up about 160–200 s after the first failure. A long drain therefore pays off
+only when another Worker answers new calls meanwhile.
 
 **So a Kubernetes Worker should roll out new-first:** `maxSurge: 1`, `maxUnavailable: 0`, a
 readiness probe on the callback port's `/healthz`, and `terminationGracePeriodSeconds` of at least
 the drain limit plus 30 s (630 by default). New calls then reach the new Worker while the old one
-drains, and Claude Code's retry covers a call cut at the limit. A stop-first rollout still works:
-calls that fail during the drain wait for the new Worker to start, and are retried until it does.
-`worker/README.md` gives the manifest.
+drains, and Claude Code's retry covers a call cut at the limit.
 
-### Accepted limit
+**A stop-first restart keeps the drain within the budget.** With a single Docker Worker or a
+Kubernetes `Recreate` strategy, the old Worker refuses every new connection for its whole drain,
+and the new one starts only after it exits. A 10-minute drain there would turn the old 10 s gap
+into minutes of refused calls, longer than Claude Code retries. Such a deployment sets
+`CLAUDE_DRAIN_TIMEOUT` to about 90 s, leaving the new Worker over a minute to start within the
+budget, with a stop grace period to match (120 s). Or it keeps Docker's default 10 s stop timeout,
+which cuts the drain at 10 s, as before this entry. The default stays 10 minutes because it serves
+new-first; Docker's and Kubernetes' default stop grace periods (10 s and 30 s) cut it short unless
+an operator raises them. `worker/README.md` gives both setups.
+
+## Accepted limit
 
 An agent that can become root on the machine running the Worker can read the Worker's memory, and
 the token with it. That happens:
@@ -192,7 +225,7 @@ Worker's node would expose the token of every run active on that Worker. Pinning
 nodes that run no agents is not part of this decision, because it costs node capacity. It can be
 added later.
 
-### Rollout compatibility
+## Rollout compatibility
 
 Merging core deploys every image at once, but a run launched mid-rollout can pair a new Worker
 with an old image, or the reverse.
@@ -210,7 +243,7 @@ failing at their first `ask_repos`, as before, and the token stays readable in t
 operator upgrades. `worker/README.md` says so. Nothing checks the Worker's version at registration;
 a capability or version check there is the follow-up if Fleets run by other operators arrive.
 
-### Not covered
+## Not covered
 
 - **Stopping the agent from using Claude.** It is a Claude session. It can make calls through the
   Worker while its execution runs, but it can't read or take the token.
@@ -221,34 +254,29 @@ a capability or version check there is the follow-up if Fleets run by other oper
   allows for GitHub and package registries, and a customer's repo may legitimately call the
   Anthropic API with its own key.
 
-### How it is checked
+## How it is checked
 
 - `worker/callback/claude_test.go` covers authentication, liveness, the path rules, header and body
-  pass-through, streaming, the 401 retry, cancellation, the drain, and that no token reaches a log.
+  pass-through, streaming, the 401 retry, cancellation, and that no token reaches a log.
+  `worker/callback/server_test.go` covers the drain.
+- `worker/activity/activities_test.go` checks what a pod launches with.
+  `TestExecute_AINode_podGetsStandInAndBaseURL_notTheRealToken` asserts that an AI node's
+  environment and credentials, which the executor writes into the pod and its Secret, carry the
+  stand-in and base URL and never the real token; the script-node tests assert they carry neither.
 - `agent-images/claude-code/test/live/repo-sessions-live.sh` authenticates exactly as a pod does,
   through a dev harness that serves the route alone (`worker/cmd/claude-route-dev`). The real token
   lives only in the harness. Run it whenever the Claude Code pin moves.
 - `web-ui/e2e/specs/claude-via-worker.spec.ts` runs a seeded AI node with the real Claude Code
   against a WireMock `/v1/messages` stub that accepts only the stack's test token, so the node
-  completes only if the Worker added it.
+  completes only if the Worker added it. It asserts only the stub's side; that the pod's
+  environment and Secret never hold the token rests on the activity test above.
 
-## Approaches considered
+## Follow-ups
 
-- **A. The Worker adds the token. Chosen.**
-  - The token never enters a pod.
-  - It builds on the Worker's existing pod authentication and the broker pattern of its
-    GitHub-token route.
-  - It works on every Fleet, Docker included.
-  - Costs: every model call streams through the Worker, and restarts must not cut them. The first
-    concern was that the Worker would become a bottleneck. On review, load is not the limit: each
-    session holds at most one mostly idle stream. Restarts are the limit, and the drain and
-    new-first rollout above cover them.
-- **B. A proxy sidecar in each agent pod.** Rejected.
-  - The token would still enter the pod and its namespace's Secret.
-  - On the Platform Fleet the guarantee would rest on sysbox containing DinD's root.
-- **C. A second Linux user in the agent container.** Rejected: the container would have to start
-  as root, and root could inspect every process in it.
-- **D. A long-lived proxy service per organization namespace.** Rejected.
-  - It exists only on the Platform Fleet, so other Fleets would still need B.
-  - It needs caller authentication and permanent per-organization infrastructure.
-  - It keeps the token stored in each namespace.
+- **Stop Temporal pollers before the drain.** `Run` in `worker/run.go` shuts the callback server
+  down before its pollers, so a draining Worker keeps taking tasks. Under a stop-first restart a
+  node it launches then finds no Worker answering its pod until the next one starts, and a
+  synchronous activity it starts is cut when the drain ends and retried only after its timeout.
+  Stopping the pollers first leaves new work to the next Worker.
+- The version check at registration ([Rollout compatibility](#rollout-compatibility)) and keeping
+  the Platform's Worker off agent nodes ([Accepted limit](#accepted-limit)).
