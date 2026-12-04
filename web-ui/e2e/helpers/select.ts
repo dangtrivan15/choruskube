@@ -8,8 +8,11 @@ import { expect, type Locator } from "@playwright/test";
 export async function clickOption(option: Locator): Promise<void> {
   await option.page().mouse.move(0, 0);
   await option.press("Enter");
-  // The popup's focus return to its trigger is async; a fill right after must not race it.
+  // The popup's focus return to its trigger is async; a fill right after must not race it,
+  // so wait for focus to land on the trigger, not merely leave the listbox.
   await expect(option).toBeHidden();
   await expect(option.page().getByRole("listbox")).toHaveCount(0);
-  await option.page().waitForFunction(() => !document.activeElement?.closest('[role="listbox"]'));
+  await option.page().waitForFunction(
+    () => document.activeElement?.getAttribute("role") === "combobox",
+  );
 }
