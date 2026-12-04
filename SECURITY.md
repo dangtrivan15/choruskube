@@ -71,8 +71,10 @@ stand-in, its execution's own `JOB_SECRET`
 What that does not protect:
 
 - **Using Claude.** An agent can make model calls through the Worker while its
-  execution runs. It can't take the token away, and its stand-in stops working
-  within about a minute of the execution ending.
+  execution runs. It can't take the token away. While the api-server can be
+  reached, its stand-in stops working within a minute of the execution ending.
+  During an api-server outage, the Worker that launched the execution keeps
+  admitting it until the execution reports back or the api-server answers again.
 - **Root on the Worker's machine.** Anything that becomes root on the machine
   running the Worker can read the Worker's memory, the token included. With the
   Docker executor, that includes an agent that escapes through its DinD sidecar

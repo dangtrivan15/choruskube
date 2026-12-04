@@ -315,9 +315,12 @@ Claude Code then sends every model call to the Worker's callback port, where the
 
 - answers `HEAD` and `GET` on `…/api/hello`, Claude Code's connectivity probe, itself and without
   authentication;
-- admits a call only when its bearer is the execution's own secret and the execution is live:
-  launched by this Worker and not yet reported back, or `pending` or `running` according to the
-  api-server (a positive answer is trusted for 60 s);
+- admits a call only when its bearer is the execution's own secret and the api-server reports the
+  execution `pending` or `running`. A positive answer is trusted for 60 s, so a finished
+  execution's stand-in stops working within 60 s on every Worker. When the api-server can't be
+  asked, the route admits an execution this Worker launched and hasn't seen report back, without
+  caching that, and answers 503 for any other. So during an api-server outage the launching Worker
+  keeps admitting its own unreported executions, by design;
 - forwards only paths under `/v1/` to `ANTHROPIC_API_URL`, replacing `Authorization` with the
   run's token and dropping `x-api-key`. The method, query, body and every other header pass
   through, and the response streams back unbuffered with Anthropic's status and body;
@@ -329,8 +332,8 @@ Claude Code then sends every model call to the Worker's callback port, where the
 | The route answers | When | Retry? |
 |-------------------|------|--------|
 | 401 | the bearer is not the execution's secret | no |
-| 403 | the execution is not live or not in the run, or the path is not under `/v1/` | no |
-| 503 | the Worker could not check (api-server unreachable, the secret's hash not yet recoverable) or has no token for the run | yes |
+| 403 | the api-server reports the execution not live or refuses it, the execution belongs to another run, or the path is not under `/v1/` | no |
+| 503 | the Worker could not check (api-server unreachable for an execution it did not launch, the secret's hash not yet recoverable) or has no token for the run | yes |
 | 502 | Anthropic unreachable | yes |
 | anything else | Anthropic's own answer, passed through | as Anthropic's |
 

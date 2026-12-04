@@ -74,22 +74,37 @@ The entrypoint prints `Claude: via Worker` and never prints the token or its len
 
 ### Only a live execution's secret works
 
-A call is admitted while the execution is live:
-- **This Worker launched it and it has not called back.** The Worker's own launch record (the
-  pending cache) binds the execution to its run, and a call naming another run gets 403.
-- **Otherwise, the api-server reports it `pending` or `running`.** The list is an allowlist, so a
-  status added later fails closed. A positive answer is trusted for 60 s, keyed by run and
-  execution together: keyed by execution alone, a pod could name another run inside that window
-  and be served that run's token. A finished execution's secret therefore works on a Worker that
-  did not launch it for at most 60 s after the api-server stops reporting it live.
+**The api-server decides whether an execution is live, on every Worker.** A call is admitted when
+the api-server reports the execution `pending` or `running`. The list is an allowlist, so a status
+added later fails closed. A positive answer is trusted for 60 s, keyed by run and execution
+together: keyed by execution alone, a pod could name another run inside that window and be served
+that run's token. So while the api-server can be reached, a finished execution's stand-in stops
+working within 60 s on every Worker, the one that launched it included.
 
-The route tells "not live" from "could not ask". The api-server reporting another status, or
-refusing the execution with a 4xx, is a 403. A network error, a timeout, an api-server 5xx, or a
-401, 408 or 429 (which concern the Worker's own credential or load, not the execution) is a
-retryable 503, so an api-server blip during a Worker restart doesn't fail a live agent. The secret
-check splits the same way: a secret that doesn't match is a 401, a hash the Worker couldn't
-recover is a 503. That split lives in `checkSecret`, which the existing `verifySecret` wraps, so
-the callback, heartbeat and GitHub-token routes answer exactly as before.
+The route tells "not live" from "could not ask":
+- **Not live:** the api-server reports another status, or refuses the execution with a 4xx. That
+  is a 403, even on the Worker that launched the execution.
+- **Could not ask:** a network error, a timeout, an api-server 5xx, or a 401, 408 or 429, which
+  concern the Worker's own credential or load rather than the execution. That is a retryable 503,
+  so an api-server blip during a Worker restart doesn't fail a live agent.
+
+**The launching Worker's own record never admits on its own.** The pending cache holds each
+execution this Worker launched, bound to its run, until the execution's callback completes or fails
+it. An execution that ends without calling back (a heartbeat timeout, a deadline delete, a cancel,
+a crash) stays in it. So the record is used only twice:
+- a call naming a different run than the one the execution was launched for gets 403 before the
+  api-server is asked;
+- when the api-server can't be asked, an execution still in the record is admitted, and that
+  admission is not cached, so the next call asks again. Any other execution gets the 503.
+
+**What remains is a deliberate availability trade.** During an api-server outage, a launching
+Worker keeps admitting the executions it launched and hasn't seen report back, including one that
+has meanwhile ended without a callback, until the api-server answers again. In exchange, its
+agents keep working through the outage.
+
+The secret check splits the same way as liveness: a secret that doesn't match is a 401, a hash
+the Worker couldn't recover is a 503. That split lives in `checkSecret`, which the existing
+`verifySecret` wraps, so the callback, heartbeat and GitHub-token routes answer exactly as before.
 
 **The hash cache is left alone.** `HashCache` keeps a finished execution's hash for the life of the
 process. Dropping it at completion would also change how a late or retried callback and heartbeat
@@ -126,7 +141,7 @@ path that works without it:
 | Credential renewal | Each process renews only its own credentials. A blank answer keeps the live one. | `renewOnce`, `credentialCache` in `worker/run.go` |
 | Temporal | Both poll the Fleet's task queue, and Temporal gives each task to one of them. A launched node's activity is completed by id, so either Worker can relay the pod's callback and heartbeats. | `fleetSupervisor.serve` in `worker/run.go`, `activityCompleter.resolve` in `worker/completer.go` |
 | `HashCache` | On a miss the executor recovers the hash from the execution's Kubernetes Secret or container environment. | `checkSecret` in `worker/callback/handler.go`, `ResolveJobSecretHash` in each executor |
-| `PendingCache` | On a miss, callbacks and heartbeats rebuild the activity's by-id address from the run and execution ids. The GitHub-token and Claude routes ask the api-server. | `worker/completer.go`, `runBinding` in `worker/run.go` |
+| `PendingCache` | On a miss, callbacks and heartbeats rebuild the activity's by-id address from the run and execution ids. The GitHub-token and Claude routes ask the api-server; during an api-server outage the Claude route answers 503 instead of admitting the execution. | `worker/completer.go`, `runBinding` in `worker/run.go` |
 | `ClaudeTokens` | On a miss the route re-resolves through `credential.ClaudeTokenSource`. | `ClaudeHandler.token` in `worker/callback/claude.go` |
 | Liveness cache | It only caches the api-server's answer. On a miss the route asks again. | `refuseUnlessLive` in `worker/callback/claude.go` |
 | Loops | The renewal loop and the credential health monitor act only for their own process. The Kubernetes executor runs no loop, because each Job expires by its own TTL. The Docker janitor decides from labels on the daemon and tolerates an object already gone, so two janitors on one daemon apply the same rules. | `renewLoop` in `worker/run.go`, `worker/health.go`, `runJanitor` in `worker/executor/docker/docker.go` |
