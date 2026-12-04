@@ -25,7 +25,14 @@ const emit = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 if (mode.startsWith('stubborn:')) process.on('SIGTERM', () => {});
 
 if (process.env.FAKE_CLAUDE_LOG) {
-  const env = { MAX_MCP_OUTPUT_TOKENS: process.env.MAX_MCP_OUTPUT_TOKENS ?? null };
+  // Booleans only: a token value never reaches the log.
+  const tok = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  const env = {
+    MAX_MCP_OUTPUT_TOKENS: process.env.MAX_MCP_OUTPUT_TOKENS ?? null,
+    ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL ?? null,
+    hasToken: Boolean(tok),
+    tokenIsJobSecret: Boolean(tok) && tok === process.env.JOB_SECRET,
+  };
   appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ argv, cwd: process.cwd(), pid: process.pid, env, t: Date.now() }) + '\n');
 }
 

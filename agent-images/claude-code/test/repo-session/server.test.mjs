@@ -36,13 +36,21 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+// The pod's token never reaches an MCP server, so the tests' own copy is dropped too.
+function childEnv(mode, extraEnv) {
+  const env = { ...process.env, FAKE_CLAUDE_LOG: logFile, FAKE_CLAUDE_MODE: mode, ...extraEnv };
+  delete env.CLAUDE_CODE_OAUTH_TOKEN;
+  if (!('JOB_SECRET' in extraEnv)) delete env.JOB_SECRET;
+  return env;
+}
+
 // Minimal newline-delimited JSON-RPC client over the server's stdio.
-function start(mode = 'ok', extraEnv = {}) {
+function start(mode = 'ok', extraEnv = {}, extraArgs = []) {
   const child = spawn(
     process.execPath,
     [SERVER, '--config', join(root, 'config.json'), '--state-dir', stateDir, '--max-turns', '5',
-      '--system-prompt-file', join(root, 'sys.md'), '--claude-bin', FAKE],
-    { env: { ...process.env, FAKE_CLAUDE_LOG: logFile, FAKE_CLAUDE_MODE: mode, ...extraEnv }, stdio: ['pipe', 'pipe', 'pipe'] },
+      '--system-prompt-file', join(root, 'sys.md'), '--claude-bin', FAKE, ...extraArgs],
+    { env: childEnv(mode, extraEnv), stdio: ['pipe', 'pipe', 'pipe'] },
   );
   procs.push(child);
   const waiters = new Map();
@@ -377,4 +385,32 @@ test("repo sessions do not inherit the root's raised MCP output limit", async ()
   assert.equal(calls()[0].env.MAX_MCP_OUTPUT_TOKENS, null);
   c.child.stdin.end();
   await c.exited;
+});
+
+test("repo sessions get the stand-in and the Worker's address", async () => {
+  const c = start('ok', { JOB_SECRET: 's1' }, ['--anthropic-base-url', 'http://w/x']);
+  await init(c);
+  await c.ask([{ repo: 'alpha', instruction: 'x' }]).reply;
+  assert.equal(calls()[0].env.ANTHROPIC_BASE_URL, 'http://w/x');
+  assert.equal(calls()[0].env.tokenIsJobSecret, true);
+  c.child.stdin.end();
+  await c.exited;
+});
+
+test('without a base URL the env is unchanged (old Worker)', async () => {
+  const c = start('ok', { JOB_SECRET: 's1' });
+  await init(c);
+  await c.ask([{ repo: 'alpha', instruction: 'x' }]).reply;
+  assert.equal(calls()[0].env.ANTHROPIC_BASE_URL, null);
+  assert.equal(calls()[0].env.hasToken, false);
+  c.child.stdin.end();
+  await c.exited;
+});
+
+test('a base URL without JOB_SECRET fails at startup', async () => {
+  const c = start('ok', {}, ['--anthropic-base-url', 'http://w/x']);
+  let err = '';
+  c.child.stderr.on('data', (d) => (err += d));
+  assert.equal(await c.exited, 2);
+  assert.match(err, /repo-session: --anthropic-base-url needs JOB_SECRET/);
 });
