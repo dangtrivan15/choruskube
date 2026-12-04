@@ -40,6 +40,7 @@ afterEach(() => {
 function childEnv(mode, extraEnv) {
   const env = { ...process.env, FAKE_CLAUDE_LOG: logFile, FAKE_CLAUDE_MODE: mode, ...extraEnv };
   delete env.CLAUDE_CODE_OAUTH_TOKEN;
+  delete env.ANTHROPIC_BASE_URL;
   if (!('JOB_SECRET' in extraEnv)) delete env.JOB_SECRET;
   return env;
 }

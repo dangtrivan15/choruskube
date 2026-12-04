@@ -160,6 +160,8 @@ grep -qx 'BASE PROMPT BODY' "$SP" \
   && ok "system prompt keeps the base's last line whole" || fail "system prompt keeps the base's last line whole"
 
 # --- Test 6: mcp.json ---
+# An agent pod exports it; these cases set it only where they mean to.
+unset ANTHROPIC_BASE_URL
 repo_sessions_write_mcp_config "$SD" 150 opus high
 MCP="$SD/mcp.json"
 [ "$(jq -r '.mcpServers["repo-session"].command' "$MCP")" = "node" ] \
