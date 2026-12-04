@@ -54,6 +54,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     private static final String GRAPH_ID_RETRY = "e2e-retry-loop";
     private static final String GRAPH_ID_MULTI_REPO = "e2e-multi-repo-pipeline";
     private static final String GRAPH_ID_DIND = "e2e-dind-isolation";
+    private static final String GRAPH_ID_CLAUDE_VIA_WORKER = "e2e-claude-via-worker";
     // failure_pipeline: a single entrypoint node that deterministically exits 1, so the
     // run + node both reach "failed" — exercises failure-status rendering (failure-handling.spec.ts).
     private static final String GRAPH_ID_FAILURE = "e2e-failure-pipeline";
@@ -179,6 +180,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         NodeDefinition mockFlaky = createNodeDef("mock-flaky", ExecutorType.script, null, 300);
         NodeDefinition mockGate = createNodeDef("mock-gate", ExecutorType.human, null, 1800);
 
+        seedClaudeViaWorker();
         seedLinearPipeline(mockSuccess);
         seedParallelFanout(mockSuccess, mockSlow);
         seedHumanGate(mockSuccess, mockGate);
@@ -205,8 +207,8 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         // Self-escalating review + human gate template: script node deterministically
         // submits "revised" for a fixed number of iterations, then self-escalates via
         // need_human_decision:review_conflict, routing to the human gate. Using
-        // ExecutorType.script avoids launching real Claude pods in E2E while still
-        // exercising the self-detected-conflict escalation path end-to-end.
+        // ExecutorType.script avoids launching real Claude pods in E2E, except for the one
+        // e2e-claude-via-worker node, while still exercising the self-detected-conflict escalation path end-to-end.
         NodeDefinition mockAiSelfEscalating = createNodeDef("mock-ai-self-escalating", ExecutorType.script, null, 1800);
         seedReviewConflictHumanGateTemplate(mockAiSelfEscalating, mockGate, mockSuccess);
 
@@ -368,6 +370,20 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         createEdge(t, codeReview, createPrs, "approved");
         createEdge(t, codeReview, implRepo1, "rejected");
         createEdge(t, codeReview, implRepo2, "rejected");
+    }
+
+    // --- Claude via Worker: one real ExecutorType.ai node (real Claude Code, no mock agent) ---
+
+    private void seedClaudeViaWorker() {
+        NodeDefinition ai = createNodeDef(
+                "claude-via-worker", ExecutorType.ai, "Reply with exactly: E2E_CLAUDE_VIA_WORKER_OK", 300);
+        GraphTemplate t = createTemplate(
+                GRAPH_ID_CLAUDE_VIA_WORKER,
+                "e2e-claude-via-worker",
+                "E2E test: a real Claude Code call goes through the Worker's Claude route");
+        t.setSystem(true);
+        templateRepo.save(t);
+        createNode(t, ai, "ask_claude", true, "{\"max_turns\": 1}");
     }
 
     // --- Linear Pipeline: step_1 -> step_2 -> step_3 ---
