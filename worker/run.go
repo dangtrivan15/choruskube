@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"sync"
 	"time"
 
@@ -71,16 +72,32 @@ func (b runBinding) ExecutionInRun(ctx context.Context, runID, execID uuid.UUID)
 	return err
 }
 
-// ExecutionLive fails unless the API server records the execution as pending or running.
+// ExecutionLive fails unless the API server records the execution as pending or running. Only the
+// API's answer wraps callback.ErrExecutionNotLive; an error getting one does not.
 func (b runBinding) ExecutionLive(ctx context.Context, runID, execID uuid.UUID) error {
 	ne, err := b.api.GetNodeExecution(ctx, runID, execID)
 	if err != nil {
+		var apiErr *workload.APIError
+		if errors.As(err, &apiErr) && refusesExecution(apiErr.StatusCode) {
+			return fmt.Errorf("%w: %w", callback.ErrExecutionNotLive, err)
+		}
 		return err
 	}
 	if !callback.ExecutionLiveStatus(ne.Status) {
-		return fmt.Errorf("execution is %s, not live", ne.Status)
+		return fmt.Errorf("%w: status %s", callback.ErrExecutionNotLive, ne.Status)
 	}
 	return nil
+}
+
+// refusesExecution reports whether an API status is a refusal of the execution itself. 401 (the
+// Worker's own credential), 408 and 429 are not: they say nothing about the execution, and are
+// answered as retryable.
+func refusesExecution(status int) bool {
+	switch status {
+	case http.StatusUnauthorized, http.StatusRequestTimeout, http.StatusTooManyRequests:
+		return false
+	}
+	return status >= 400 && status < 500
 }
 
 var _ callback.RunBinding = runBinding{}

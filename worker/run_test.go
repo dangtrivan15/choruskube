@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dangtrivan15/choruskube/worker/callback"
 	credprov "github.com/dangtrivan15/choruskube/worker/credential"
 	"github.com/dangtrivan15/choruskube/worker/workload"
 )
@@ -341,5 +342,41 @@ func TestRunBinding_ExecutionLive_RunningIsLive(t *testing.T) {
 
 func TestRunBinding_ExecutionLive_CompletedIsNot(t *testing.T) {
 	b, runID, execID := liveBinding(t, "completed")
-	require.Error(t, b.ExecutionLive(context.Background(), runID, execID))
+	require.ErrorIs(t, b.ExecutionLive(context.Background(), runID, execID), callback.ErrExecutionNotLive)
+}
+
+// apiAnswering is a binding whose API server answers every request with code.
+func apiAnswering(t *testing.T, code int) runBinding {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, http.StatusText(code), code)
+	}))
+	t.Cleanup(srv.Close)
+	return runBinding{api: workload.NewClient(srv.URL, func() string { return "cred" }, nil)}
+}
+
+// The API refusing the execution is an answer: it is not live.
+func TestRunBinding_ExecutionLive_APIRefusesTheExecution_IsNotLive(t *testing.T) {
+	for _, code := range []int{http.StatusNotFound, http.StatusForbidden} {
+		err := apiAnswering(t, code).ExecutionLive(context.Background(), uuid.New(), uuid.New())
+		assert.ErrorIs(t, err, callback.ErrExecutionNotLive, "%d", code)
+	}
+}
+
+// Getting no answer is not one, so the Claude route can answer it with a retryable 503.
+func TestRunBinding_ExecutionLive_CouldNotAsk_IsNotNotLive(t *testing.T) {
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	cases := map[string]runBinding{
+		"500":                              apiAnswering(t, http.StatusInternalServerError),
+		"401: the Worker's own credential": apiAnswering(t, http.StatusUnauthorized),
+		"408":                              apiAnswering(t, http.StatusRequestTimeout),
+		"429":                              apiAnswering(t, http.StatusTooManyRequests),
+		"unreachable":                      {api: workload.NewClient(gone.URL, func() string { return "cred" }, nil)},
+	}
+	for name, b := range cases {
+		err := b.ExecutionLive(context.Background(), uuid.New(), uuid.New())
+		require.Error(t, err, name)
+		assert.NotErrorIs(t, err, callback.ErrExecutionNotLive, name)
+	}
 }

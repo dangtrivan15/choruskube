@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -30,6 +31,11 @@ const (
 
 // claudeTestBody is not valid UTF-8, so any re-encoding on the way through shows up.
 var claudeTestBody = []byte("\x00\x01\xfe\xff{\"model\":\"m\",\"stream\":true}\r\n\x80")
+
+var (
+	errNotLive  = fmt.Errorf("%w: status completed", ErrExecutionNotLive)
+	errCouldNot = errors.New("get node execution: api request failed: connection refused")
+)
 
 type fakeClaudeSource struct {
 	mu     sync.Mutex
@@ -124,6 +130,19 @@ func unknownBinding(f *claudeFixture, _ *ClaudeHandlerConfig) { f.runs.runs = ni
 func coldTokens(f *claudeFixture, cfg *ClaudeHandlerConfig) {
 	f.tokens = NewClaudeTokens(f.clock.Now)
 	cfg.Tokens = f.tokens
+}
+
+// resolvingSecret is a Worker that no longer holds the execution's secret hash and recovers it
+// through resolve.
+func resolvingSecret(resolve func(context.Context, uuid.UUID, uuid.UUID) (string, error)) claudeOption {
+	return func(_ *claudeFixture, cfg *ClaudeHandlerConfig) {
+		cfg.Cache = NewHashCache()
+		cfg.Resolver = &mockExecutor{resolveJobSecretHashFn: resolve}
+	}
+}
+
+func failingResolve(context.Context, uuid.UUID, uuid.UUID) (string, error) {
+	return "", errors.New("list secrets: the server is currently unable to handle the request")
 }
 
 func newClaudeFixture(t *testing.T, respond http.HandlerFunc, opts ...claudeOption) *claudeFixture {
@@ -290,7 +309,7 @@ func TestClaudeRoute_executionOfAnotherRun_403(t *testing.T) {
 
 func TestClaudeRoute_finishedExecution_403(t *testing.T) {
 	f := newClaudeFixture(t, nil, unknownBinding)
-	f.runs.setLiveErr(errors.New("execution is completed, not live"))
+	f.runs.setLiveErr(errNotLive)
 
 	got := f.call(t, http.MethodPost, "v1/messages", claudeTestBody)
 
@@ -299,6 +318,55 @@ func TestClaudeRoute_finishedExecution_403(t *testing.T) {
 	assert.Equal(t, 1, f.runs.liveCallCount())
 	assert.Zero(t, f.source.callCount())
 	assert.Empty(t, f.upstream.requests())
+}
+
+func TestClaudeRoute_apiRefusesTheExecution_403(t *testing.T) {
+	f := newClaudeFixture(t, nil, unknownBinding)
+	f.runs.setLiveErr(fmt.Errorf("%w: get node execution: api error 404: not found", ErrExecutionNotLive))
+
+	got := f.call(t, http.MethodPost, "v1/messages", claudeTestBody)
+
+	assert.Equal(t, http.StatusForbidden, got.status)
+	assert.JSONEq(t, `{"error":"execution is not running"}`, string(got.body))
+	assert.Zero(t, f.source.callCount())
+	assert.Empty(t, f.upstream.requests())
+}
+
+// A restarted Worker that cannot reach the API must not fail a live agent: 503 is retried by the
+// client, and the failure is not cached, so the next attempt asks again.
+func TestClaudeRoute_liveCheckCouldNotAsk_503_notCached(t *testing.T) {
+	f := newClaudeFixture(t, nil, unknownBinding)
+	f.runs.setLiveErr(errCouldNot)
+
+	got := f.call(t, http.MethodPost, "v1/messages", claudeTestBody)
+
+	assert.Equal(t, http.StatusServiceUnavailable, got.status)
+	assert.JSONEq(t, `{"error":"could not confirm the execution is running"}`, string(got.body))
+	assert.Empty(t, f.upstream.requests())
+
+	f.runs.setLiveErr(nil)
+	assert.Equal(t, http.StatusOK, f.call(t, http.MethodPost, "v1/messages", claudeTestBody).status)
+	assert.Equal(t, 2, f.runs.liveCallCount())
+}
+
+func TestClaudeRoute_secretResolverError_503(t *testing.T) {
+	f := newClaudeFixture(t, nil, resolvingSecret(failingResolve))
+
+	got := f.call(t, http.MethodPost, "v1/messages", claudeTestBody)
+
+	assert.Equal(t, http.StatusServiceUnavailable, got.status)
+	assert.JSONEq(t, `{"error":"could not verify the execution's secret"}`, string(got.body))
+	assert.Zero(t, f.runs.liveCallCount())
+	assert.Empty(t, f.upstream.requests())
+
+	// A hash that is recovered but does not match is still a wrong secret.
+	mismatch := newClaudeFixture(t, nil, resolvingSecret(func(context.Context, uuid.UUID, uuid.UUID) (string, error) {
+		return executor.HashSecret("another-execution-secret"), nil
+	}))
+	got = mismatch.call(t, http.MethodPost, "v1/messages", claudeTestBody)
+	assert.Equal(t, http.StatusUnauthorized, got.status)
+	assert.JSONEq(t, `{"error":"unauthorized"}`, string(got.body))
+	assert.Empty(t, mismatch.upstream.requests())
 }
 
 func TestClaudeRoute_liveExecutionConfirmedByAPI_isCachedForAMinute(t *testing.T) {
@@ -321,7 +389,7 @@ func TestClaudeRoute_cachedLiveness_doesNotAdmitAnotherRun(t *testing.T) {
 	f := newClaudeFixture(t, nil, unknownBinding)
 	require.Equal(t, http.StatusOK, f.call(t, http.MethodPost, "v1/messages", claudeTestBody).status)
 
-	f.runs.setLiveErr(errors.New("execution is not in this run"))
+	f.runs.setLiveErr(errNotLive)
 	got := f.send(t, f.requestAs(t, uuid.New(), http.MethodPost, "v1/messages", claudeTestBody))
 
 	assert.Equal(t, http.StatusForbidden, got.status)
@@ -668,10 +736,17 @@ func TestClaudeRoute_neverLogsTokenOrSecret(t *testing.T) {
 	assert.Equal(t, http.StatusBadGateway, down.call(t, http.MethodPost, "v1/messages", claudeTestBody).status)
 
 	finished := newClaudeFixture(t, nil, unknownBinding)
-	finished.runs.setLiveErr(errors.New("execution is completed, not live"))
+	finished.runs.setLiveErr(errNotLive)
 	assert.Equal(t, http.StatusForbidden, finished.call(t, http.MethodPost, "v1/messages", claudeTestBody).status)
 
-	for _, f := range []*claudeFixture{served, rotated, down, finished} {
+	unconfirmed := newClaudeFixture(t, nil, unknownBinding)
+	unconfirmed.runs.setLiveErr(errCouldNot)
+	assert.Equal(t, http.StatusServiceUnavailable, unconfirmed.call(t, http.MethodPost, "v1/messages", claudeTestBody).status)
+
+	unresolved := newClaudeFixture(t, nil, resolvingSecret(failingResolve))
+	assert.Equal(t, http.StatusServiceUnavailable, unresolved.call(t, http.MethodPost, "v1/messages", claudeTestBody).status)
+
+	for _, f := range []*claudeFixture{served, rotated, down, finished, unconfirmed, unresolved} {
 		f.front.Close() // waits for each handler, so every log line is written
 	}
 	out := logs.String()
@@ -679,7 +754,11 @@ func TestClaudeRoute_neverLogsTokenOrSecret(t *testing.T) {
 		assert.NotContains(t, out, secret)
 	}
 	// Each scenario did log, so the absences above are not vacuous.
-	for _, line := range []string{"status=200", "claude route: blocked path", "claude route: upstream unreachable", "claude route: execution not live"} {
+	for _, line := range []string{
+		"status=200", "claude route: blocked path", "claude route: upstream unreachable",
+		"claude route: execution not live", "claude route: could not confirm execution is live",
+		"failed to resolve job secret hash", "status=503",
+	} {
 		assert.Contains(t, out, line)
 	}
 }

@@ -2,6 +2,7 @@ package callback
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -60,6 +61,11 @@ func (s *ClaudeTokens) sweepLocked(now time.Time) {
 		}
 	}
 }
+
+// ErrExecutionNotLive is wrapped by an ExecutionLive error that is the API's answer: a non-live
+// status, or a refusal of the execution. Any other error means the API could not be asked, which
+// the Claude route answers with a retryable 503 so an API blip does not fail a live agent.
+var ErrExecutionNotLive = errors.New("execution is not live")
 
 // LiveExecutions says whether an execution may still call Claude.
 type LiveExecutions interface {

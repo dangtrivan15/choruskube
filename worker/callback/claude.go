@@ -123,12 +123,21 @@ func (h *ClaudeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	bearer := extractBearer(r)
-	if bearer == "" || !verifySecret(ctx, h.cache, h.resolver, runID, execID, bearer) {
+	if bearer == "" {
 		writeJSON(rec, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
-	if refusal := h.refuseUnlessLive(ctx, runID, execID); refusal != "" {
-		writeJSON(rec, http.StatusForbidden, map[string]string{"error": refusal})
+	verified, err := checkSecret(ctx, h.cache, h.resolver, runID, execID, bearer)
+	if err != nil {
+		writeJSON(rec, http.StatusServiceUnavailable, map[string]string{"error": "could not verify the execution's secret"})
+		return
+	}
+	if !verified {
+		writeJSON(rec, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	if status, refusal := h.refuseUnlessLive(ctx, runID, execID); refusal != "" {
+		writeJSON(rec, status, map[string]string{"error": refusal})
 		return
 	}
 
@@ -170,24 +179,30 @@ func (h *ClaudeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.proxy.ServeHTTP(rec, in)
 }
 
-// refuseUnlessLive returns the reason execID may not call Claude for runID, or "" if it may.
-func (h *ClaudeHandler) refuseUnlessLive(ctx context.Context, runID, execID uuid.UUID) string {
+// refuseUnlessLive returns the status and reason execID may not call Claude for runID, or "" if
+// it may. Only an API answer refuses with 403; failing to get one is a retryable 503, so an API
+// blip during a Worker restart does not fail a live agent.
+func (h *ClaudeHandler) refuseUnlessLive(ctx context.Context, runID, execID uuid.UUID) (int, string) {
 	if bound, known := h.runs.RunOf(execID); known {
 		if bound != runID {
-			return "execution does not belong to this run"
+			return http.StatusForbidden, "execution does not belong to this run"
 		}
-		return ""
+		return 0, ""
 	}
 	key := liveKey{run: runID, exec: execID}
 	if h.liveConfirmed(key) {
-		return ""
+		return 0, ""
 	}
 	if err := h.runs.ExecutionLive(ctx, runID, execID); err != nil {
-		slog.Warn("claude route: execution not live", "run_id", runID, "execution_id", execID, "error", err)
-		return "execution is not running"
+		if errors.Is(err, ErrExecutionNotLive) {
+			slog.Warn("claude route: execution not live", "run_id", runID, "execution_id", execID, "error", err)
+			return http.StatusForbidden, "execution is not running"
+		}
+		slog.Warn("claude route: could not confirm execution is live", "run_id", runID, "execution_id", execID, "error", err)
+		return http.StatusServiceUnavailable, "could not confirm the execution is running"
 	}
 	h.confirmLive(key)
-	return ""
+	return 0, ""
 }
 
 func (h *ClaudeHandler) liveConfirmed(key liveKey) bool {
