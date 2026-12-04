@@ -89,3 +89,25 @@ func TestDockerConfigFromEnv_StagingDirDefaultsToStablePath(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/tmp/choruskube-agent-staging", cfg.StagingDir)
 }
+
+func TestMain_badClaudeDrainTimeoutIsFatal(t *testing.T) {
+	_, err := baseConfigFromEnv(envMap(map[string]string{"CLAUDE_DRAIN_TIMEOUT": "ten minutes"}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CLAUDE_DRAIN_TIMEOUT")
+}
+
+func TestMain_claudeDrainTimeoutParsedAndUnsetIsZero(t *testing.T) {
+	cfg, err := baseConfigFromEnv(envMap(map[string]string{"CLAUDE_DRAIN_TIMEOUT": "90s"}))
+	require.NoError(t, err)
+	assert.Equal(t, 90*time.Second, cfg.ClaudeDrainTimeout)
+
+	cfg, err = baseConfigFromEnv(envMap(nil))
+	require.NoError(t, err)
+	assert.Zero(t, cfg.ClaudeDrainTimeout)
+}
+
+func TestMain_anthropicAPIURLReachesConfig(t *testing.T) {
+	cfg, err := baseConfigFromEnv(envMap(map[string]string{"ANTHROPIC_API_URL": "http://anthropic.test"}))
+	require.NoError(t, err)
+	assert.Equal(t, "http://anthropic.test", cfg.AnthropicAPIURL)
+}

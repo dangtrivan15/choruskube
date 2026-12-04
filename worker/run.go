@@ -612,8 +612,19 @@ func Run(ctx context.Context, cfg Config) error {
 	sc := &statusBridge{pending: acts.Pending, workloadClients: sup}
 	cbHandler := callback.NewHandler(hashCache, cfg.Executor, completer, sc)
 	hbHandler := callback.NewHeartbeatHandler(hashCache, cfg.Executor, completer)
-	tokenHandler := callback.NewGitHubTokenHandler(hashCache, cfg.Executor, runBinding{pending: acts.Pending, api: wc}, provider)
-	cbServer := callback.NewServer(cfg.CallbackPort, cbHandler, hbHandler, tokenHandler)
+	binding := runBinding{pending: acts.Pending, api: wc}
+	tokenHandler := callback.NewGitHubTokenHandler(hashCache, cfg.Executor, binding, provider)
+	claudeTokens := callback.NewClaudeTokens(time.Now)
+	acts.SetClaudeTokens(claudeTokens)
+	src, _ := provider.(credprov.ClaudeTokenSource)
+	claudeHandler, err := callback.NewClaudeHandler(callback.ClaudeHandlerConfig{
+		Cache: hashCache, Resolver: cfg.Executor, Runs: binding, Tokens: claudeTokens,
+		Source: src, Upstream: cfg.AnthropicAPIURL,
+	})
+	if err != nil {
+		return fmt.Errorf("claude route: %w", err)
+	}
+	cbServer := callback.NewServer(cfg.CallbackPort, cbHandler, hbHandler, tokenHandler, claudeHandler, cfg.ClaudeDrainTimeout)
 	if err := cbServer.Listen(); err != nil {
 		return fmt.Errorf("callback server: %w", err)
 	}

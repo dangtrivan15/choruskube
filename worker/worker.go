@@ -9,6 +9,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/dangtrivan15/choruskube/worker/executor"
 )
@@ -83,7 +84,17 @@ type Config struct {
 	CredentialPlane CredentialPlane
 	// GitHubAPIURL is the GitHub API root for the Worker's own GitHub calls.
 	GitHubAPIURL string
+	// AnthropicAPIURL is where the Worker's Claude route forwards. Blank means
+	// defaultAnthropicAPIURL.
+	AnthropicAPIURL string
+	// ClaudeDrainTimeout is how long shutdown lets an in-flight model call finish. Zero means
+	// defaultClaudeDrainTimeout.
+	ClaudeDrainTimeout time.Duration
 }
+
+// defaultClaudeDrainTimeout is Claude Code's default API timeout: a call it has not given up on
+// is one shutdown should not cut off.
+const defaultClaudeDrainTimeout = 10 * time.Minute
 
 const defaultGitHubAPIURL = "https://api.github.com"
 
@@ -123,6 +134,12 @@ const defaultCallbackPort = 9090
 func (c Config) withDefaults() Config {
 	if c.CallbackPort == 0 {
 		c.CallbackPort = defaultCallbackPort
+	}
+	if c.AnthropicAPIURL == "" {
+		c.AnthropicAPIURL = defaultAnthropicAPIURL
+	}
+	if c.ClaudeDrainTimeout == 0 {
+		c.ClaudeDrainTimeout = defaultClaudeDrainTimeout
 	}
 	if c.GitHubAPIURL == "" {
 		c.GitHubAPIURL = defaultGitHubAPIURL
