@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -23,6 +24,13 @@ type fakeRunBinding struct {
 	inRunCalls int
 	gotRun     uuid.UUID
 	gotExec    uuid.UUID
+
+	// ExecutionLive is called from concurrent request goroutines, so its state is locked.
+	mu        sync.Mutex
+	liveErr   error
+	liveCalls int
+	liveRun   uuid.UUID
+	liveExec  uuid.UUID
 }
 
 func (f *fakeRunBinding) RunOf(execID uuid.UUID) (uuid.UUID, bool) {
@@ -34,6 +42,26 @@ func (f *fakeRunBinding) ExecutionInRun(_ context.Context, runID, execID uuid.UU
 	f.inRunCalls++
 	f.gotRun, f.gotExec = runID, execID
 	return f.inRunErr
+}
+
+func (f *fakeRunBinding) ExecutionLive(_ context.Context, runID, execID uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.liveCalls++
+	f.liveRun, f.liveExec = runID, execID
+	return f.liveErr
+}
+
+func (f *fakeRunBinding) setLiveErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.liveErr = err
+}
+
+func (f *fakeRunBinding) liveCallCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.liveCalls
 }
 
 type fakeTokenSource struct {
