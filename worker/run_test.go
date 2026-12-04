@@ -392,8 +392,8 @@ func (p *reResolvingProvider) ClaudeToken(_ context.Context, runID uuid.UUID) (s
 	return "re-resolved-token", nil
 }
 
-// A provider that cannot re-resolve gives the proxy no source at all: a source wrapping a nil
-// interface's method would panic on a cold Worker's first call instead of answering 503.
+// A provider that cannot re-resolve gives the proxy no source at all: taking the method value of a
+// nil interface panics where it is taken, at Worker startup inside Run.
 func TestClaudeTokenSource_onlyForAProviderThatCanReResolve(t *testing.T) {
 	assert.Nil(t, claudeTokenSource(&fakeHealthProvider{}))
 

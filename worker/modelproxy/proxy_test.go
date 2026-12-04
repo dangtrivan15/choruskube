@@ -823,6 +823,51 @@ func TestProxy_clientCancel_cancelsUpstream(t *testing.T) {
 	assert.NotContains(t, logs.String(), "upstream unreachable", "a client that went away is not an upstream failure")
 }
 
+// writeTracker records whether anything at all was written to the client.
+type writeTracker struct {
+	header http.Header
+	wrote  bool
+}
+
+func (w *writeTracker) Header() http.Header { return w.header }
+
+func (w *writeTracker) Write(b []byte) (int, error) {
+	w.wrote = true
+	return len(b), nil
+}
+
+func (w *writeTracker) WriteHeader(int) { w.wrote = true }
+
+// An unreachable upstream is the proxy's own 502; a client already gone gets nothing written and
+// leaves no unreachable warning, since it is not an upstream failure.
+func TestProxy_upstreamUnreachable_502_unlessTheClientIsGone(t *testing.T) {
+	logs := captureLogs(t)
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	f := newFixture(t, nil, func(_ *fixture, cfg *Config) { cfg.Upstream = gone.URL })
+
+	got := f.call(t, http.MethodPost, "api/messages", testBody)
+
+	assert.Equal(t, http.StatusBadGateway, got.status)
+	assert.JSONEq(t, `{"error":"upstream unreachable"}`, string(got.body))
+	f.front.Close() // waits for the handler, so its logging is done
+	assert.Equal(t, 1, strings.Count(logs.String(), `msg="model proxy: upstream unreachable" vendor=test`))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/model", bytes.NewReader(testBody))
+	req.SetPathValue("run", f.run.String())
+	req.SetPathValue("exec", f.exec.String())
+	req.SetPathValue("rest", "api/messages")
+	req.Header.Set("X-Test-Key", testSecret)
+	w := &writeTracker{header: http.Header{}}
+
+	f.proxy.ServeHTTP(w, req)
+
+	assert.False(t, w.wrote, "nothing may be written for a client that has gone")
+	assert.Equal(t, 1, strings.Count(logs.String(), "upstream unreachable"))
+}
+
 // A Worker that did not launch the execution holds nothing for it, after a restart or as a second
 // replica: the api-server must confirm the execution and the source supply the credential.
 func TestProxy_coldWorker_liveExecution_isServed(t *testing.T) {

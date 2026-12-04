@@ -39,9 +39,10 @@ sessions authenticate.
   `api.anthropic.com` that carry the stand-in and fail. The base image sets it already; the Worker
   sets it too, for images an organization configures itself.
 
-The real token goes into a per-run store in the Worker's memory (`worker/modelproxy/credentials.go`),
-dropped after an hour unused. It is never in `ExecutionParams`, `config.json`, a Secret, a
-container's environment, a log line or a Temporal payload.
+The real token goes into a per-run store in the Worker's memory
+(`worker/modelproxy/credentials.go`), dropped after an hour unused. It is never in
+`ExecutionParams`, `config.json`, a Secret, a container's environment, a log line or a Temporal
+payload.
 
 **The Worker's model proxy** (`worker/modelproxy/proxy.go`, with Anthropic's adapter in
 `worker/anthropic/auth.go`, mounted at `modelproxy.RoutePattern(anthropic.Vendor)` on the callback
@@ -146,9 +147,9 @@ from that execution are answered. Liveness is checked by the model proxy itself 
 A Worker that did not launch an execution, after a restart or as a second Worker of the Fleet,
 does not hold its run's token. It re-resolves it through `credential.ClaudeTokenSource`
 (`worker/credential/provider.go`), which `worker/run.go` finds by type-asserting the Worker's
-`credential.Provider` and hands the proxy as its `modelproxy.CredentialSource`. The local provider implements it by re-reading its own folder or
-environment. A Worker whose control plane attaches the token implements it by asking the control
-plane.
+`credential.Provider` and hands the proxy as its `modelproxy.CredentialSource`. The local provider
+implements it by re-reading its own folder or environment. A Worker whose control plane attaches
+the token implements it by asking the control plane.
 
 It is not a `Provider` method because a binary embedding the `worker` module, such as a hosted
 control plane's own Worker build, compiles against core's main branch. A new `Provider` method
@@ -182,10 +183,10 @@ Rebuilding a predecessor's by-id address needs the Worker to serve exactly one T
 callbacks, whether the two overlap or one follows the other.
 
 **Drain.** On shutdown the callback server stops accepting new connections and lets in-flight
-requests finish for up to `MODEL_PROXY_DRAIN_TIMEOUT`, which defaults to 10 minutes, Claude Code's own
-default API timeout (`worker/callback/server.go`, `worker/worker.go`). Before this entry it waited
-10 s. The server sets no read or write timeout, which would cut a streamed response short. A call
-cut anyway fails with a network error, and Claude Code retries it.
+requests finish for up to `MODEL_PROXY_DRAIN_TIMEOUT`, which defaults to 10 minutes, Claude Code's
+own default API timeout (`worker/callback/server.go`, `worker/worker.go`). Before this entry it
+waited 10 s. The server sets no read or write timeout, which would cut a streamed response short. A
+call cut anyway fails with a network error, and Claude Code retries it.
 
 What the drain does not cover:
 - One `http.Server` serves callbacks, heartbeats, GitHub tokens and the model proxy. So a stuck
