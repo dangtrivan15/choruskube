@@ -2,7 +2,7 @@
 # PATH shim: every memory-heavy tool name is a symlink to this script. It runs the
 # real tool under one pod-wide flock so concurrent claude processes never overlap.
 # The command text stays untouched, so a repo's deny rules still match what the model wrote.
-# Test seams: CHORUSKUBE_HEAVY_JOB_LOCK (lock path), HEAVY_SHIM_TEST_ALWAYS (extra names that always lock).
+# Test seam: CHORUSKUBE_HEAVY_JOB_LOCK (lock path).
 set -euo pipefail
 
 name=$(basename "$0")
@@ -27,7 +27,7 @@ fi
 
 # npx often runs a long-lived process (an MCP server, a formatter) that would hold the
 # lock for its life and stall every heavy job behind it, so only these packages lock.
-npx_package_heavy() {
+package_heavy() {
   local pkg=$1
   case "${pkg#?}" in *@*) pkg=${pkg%@*} ;; esac
   case "$pkg" in
@@ -36,59 +36,107 @@ npx_package_heavy() {
   return 1
 }
 
-# The command is judged as well as any -p/--package package: `npx -p typescript tsc` runs tsc.
-npx_heavy() {
-  local cmd=""
+# A shell command string runs its first word once leading NAME=value assignments are set.
+call_heavy() {
+  local words=() w
+  read -r -d '' -a words <<<"$1" || true
+  for w in ${words[@]+"${words[@]}"}; do
+    [[ $w =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && continue
+    package_heavy "$w"
+    return
+  done
+  return 1
+}
+
+# What npx, `npm exec`, `pnpm exec`/`dlx` or `yarn exec`/`dlx` runs: the command, any
+# -p/--package package (`npx -p typescript tsc` runs tsc), or a -c/--call shell string.
+runner_heavy() {
   while [ $# -gt 0 ]; do
     case "$1" in
       -p|--package)
         [ $# -ge 2 ] || return 1
-        npx_package_heavy "$2" && return 0
+        package_heavy "$2" && return 0
         shift 2
         continue ;;
-      --package=*) npx_package_heavy "${1#*=}" && return 0 ;;
-      -c|--call) cmd=${2:-}; break ;;
-      --call=*) cmd=${1#*=}; break ;;
-      --) cmd=${2:-}; break ;;
+      --package=*) package_heavy "${1#*=}" && return 0 ;;
+      -c|--call|--shell-mode)
+        # pnpm's --shell-mode is a switch, so its command may follow a `--`.
+        shift
+        [ "${1:-}" != -- ] || shift
+        call_heavy "${1:-}"
+        return ;;
+      --call=*) call_heavy "${1#*=}"; return ;;
+      --) package_heavy "${2:-}"; return ;;
       -*) ;;
-      *) cmd=$1; break ;;
+      *) package_heavy "$1"; return ;;
     esac
     shift
   done
-  npx_package_heavy "${cmd%% *}"
+  return 1
 }
 
 # A flag may take a value ("npm --prefix x test"), so the subcommand is one of the
 # first two arguments that do not start with "-"; over-locking is safe, under-locking is not.
+subcommand_heavy() {
+  local arg prev="" seen=0
+  while [ $# -gt 0 ]; do
+    arg=$1
+    shift
+    case "$arg" in -*) prev=$arg; continue ;; esac
+    seen=$((seen+1))
+    # `x` is npm's exec alias, but right after an option it is more likely that option's value.
+    case "$name:$arg:$prev" in npm:x:-*) arg=x-value ;; esac
+    prev=$arg
+    case "$name:$arg" in
+      npm:exec|npm:x|pnpm:exec|pnpm:dlx|yarn:exec|yarn:dlx) runner_heavy "$@"; return ;;
+      go:build|go:test|go:vet|go:run|go:install) return 0 ;;
+      npm:test|npm:t|npm:tst|npm:run|npm:run-script|npm:rum|npm:urn) return 0 ;;
+      npm:install|npm:i|npm:in|npm:add|npm:install-test|npm:it|npm:ci|npm:clean-install|npm:ic|npm:install-clean) return 0 ;;
+      npm:install-ci-test|npm:cit|npm:update|npm:up|npm:upgrade|npm:rebuild|npm:rb) return 0 ;;
+      yarn:test|yarn:t|yarn:run|yarn:run-script|yarn:install|yarn:i|yarn:ci|yarn:add|yarn:up|yarn:upgrade|yarn:rebuild) return 0 ;;
+      pnpm:test|pnpm:t|pnpm:tst|pnpm:run|pnpm:run-script|pnpm:install|pnpm:i|pnpm:ci|pnpm:add) return 0 ;;
+      pnpm:install-test|pnpm:it|pnpm:update|pnpm:up|pnpm:upgrade|pnpm:rebuild|pnpm:rb) return 0 ;;
+      cargo:build|cargo:test|cargo:check|cargo:run|cargo:clippy) return 0 ;;
+    esac
+    [ "$seen" -lt 2 ] || return 1
+  done
+  return 1
+}
+
+# `yarn` with no subcommand installs, unless it only asks for its version or help. --cwd is
+# the option a bare install most often carries, and its value is not a subcommand.
+bare_yarn_installs() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -v|--version|-h|--help) return 1 ;;
+      --cwd) shift ;;
+      -*) ;;
+      *) return 1 ;;
+    esac
+    [ $# -eq 0 ] || shift
+  done
+  return 0
+}
+
 heavy=0
-seen=0
-for arg in "$@"; do
-  case "$arg" in -*) continue ;; esac
-  seen=$((seen+1))
-  case "$name:$arg" in
-    pytest:*|mvn:*|tsc:*|vitest:*|jest:*) heavy=1 ;;
-    go:build|go:test|go:vet|go:run|go:install) heavy=1 ;;
-    npm:test|npm:t|npm:run|npm:run-script|npm:exec|npm:install|npm:i|npm:ci) heavy=1 ;;
-    yarn:test|yarn:t|yarn:run|yarn:run-script|yarn:exec|yarn:install|yarn:i|yarn:ci) heavy=1 ;;
-    pnpm:test|pnpm:t|pnpm:run|pnpm:run-script|pnpm:exec|pnpm:install|pnpm:i|pnpm:ci) heavy=1 ;;
-    cargo:build|cargo:test|cargo:check|cargo:run|cargo:clippy) heavy=1 ;;
-  esac
-  [ "$heavy" = 1 ] || [ "$seen" -ge 2 ] && break
-done
-case "$name" in pytest|mvn|tsc|vitest|jest) heavy=1 ;; esac
-if [ "$name" = npx ] && npx_heavy "$@"; then
-  heavy=1
-fi
-for extra in ${HEAVY_SHIM_TEST_ALWAYS:-}; do
-  [ "$extra" = "$name" ] && heavy=1
-done
+case "$name" in
+  pytest|mvn|tsc|vitest|jest) heavy=1 ;;
+  npx) runner_heavy "$@" && heavy=1 ;;
+  yarn) { bare_yarn_installs "$@" || subcommand_heavy "$@"; } && heavy=1 ;;
+  *) subcommand_heavy "$@" && heavy=1 ;;
+esac
 
 if [ "${CHORUSKUBE_HEAVY_JOB_HELD:-}" = 1 ] || [ "$heavy" = 0 ]; then
   exec "$real" "$@"
 fi
 
-if ! flock -n "$LOCK" true 2>/dev/null; then
+# Exit 75 means only that another job holds the lock; any other failure, such as an
+# unwritable lock path, is left for the flock below to report.
+probe=0
+flock -n -E 75 "$LOCK" true 2>/dev/null || probe=$?
+if [ "$probe" = 75 ]; then
   echo "Waiting for another memory-heavy job in this container to finish (one at a time); this command runs as soon as it does..." >&2
 fi
 # -o closes the lock fd in the child, so a daemon the tool leaves behind cannot hold the lock.
+# Killing flock alone frees the lock while the tool runs on: stop the whole process group.
 CHORUSKUBE_HEAVY_JOB_HELD=1 exec flock -o "$LOCK" "$real" "$@"

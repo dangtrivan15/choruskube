@@ -421,7 +421,7 @@ build_park_harness() {
   local scenario="$1"
   local home_dir="$TESTDIR/park_home_$scenario"
   local proj_dir="$home_dir/.claude/projects/proj1"
-  # The flag on with no repo: claude ran in /workspace, not in CLAUDE_CWD (/workspace/repo).
+  # The flag on with no repo: no /workspace/repo exists, so claude ran in /workspace.
   [ "$scenario" = "flag_on_no_repos" ] && proj_dir="$home_dir/.claude/projects/-workspace"
   mkdir -p "$proj_dir"
   local sess="sess-$scenario"
@@ -447,7 +447,7 @@ build_park_harness() {
     printf 'source %q\n' "$RS_LIB"
     if [ "$scenario" = "flag_on_no_repos" ]; then echo 'REPO_SESSIONS=true'; else echo 'REPO_SESSIONS=false'; fi
     echo 'RS_MODE=off'
-    echo 'CLAUDE_CWD=/workspace/repo'
+    if [ "$scenario" = "flag_on_no_repos" ]; then echo 'CLAUDE_CWD=/workspace'; else echo 'CLAUDE_CWD=/workspace/repo'; fi
 
     if [ "$scenario" = "token_fetch_fail" ]; then
       echo 'fetch-github-token() { echo "token endpoint unreachable" >&2; return 1; }'
@@ -729,6 +729,7 @@ build_resume_harness() {
     printf 'export HOME=%q\n' "$home_dir"
     printf 'CALL_LOG=%q\n' "$call_log"
     printf 'CLAUDE_CWD=%q\n' "$cwd"
+    echo 'RS_MODE=off'
 
     if [ "$scenario" = "not_configured" ]; then
       printf 'RESUME_SESSION_ID=%q\n' ""
@@ -1049,6 +1050,7 @@ build_artifact_loop_harness() {
     # required output file is missing, which is what sends the loop round again.
     echo 'ATTEMPT=1'
     echo 'MAX_RETRIES=3'
+    echo 'RS_MODE=off'
     echo 'CLAUDE_SESSION_ID=sess-loop'
     echo 'CLAUDE_RESULT="the first attempt finished"'
     echo 'CLAUDE_PARTIAL_TEXT=""'
@@ -1289,13 +1291,13 @@ set -e
 # --- Test 44: a repo session's quota hit parks the node when the root's error names none ---
 # The real refresh_quota_reset_at, cut by marker, with the real quota-lib and repo-session lib.
 build_refresh_harness() {
-  # $1 = RS_MODE ("" leaves it unset), $2 = CLAUDE_IS_ERROR, $3 = the root's result text,
+  # $1 = RS_MODE, $2 = CLAUDE_IS_ERROR, $3 = the root's result text,
   # $4 = the repo-session state dir
   {
     echo 'set -euo pipefail'
     printf 'source %q\n' "$LIB"
     printf 'source %q\n' "$RS_LIB"
-    if [ -n "$1" ]; then printf 'RS_MODE=%q\n' "$1"; fi
+    printf 'RS_MODE=%q\n' "$1"
     printf 'REPO_SESSIONS_DIR=%q\n' "$4"
     echo 'QUOTA_RESET_AT=""'
     printf 'CLAUDE_IS_ERROR=%q\n' "$2"
@@ -1340,7 +1342,7 @@ else
   fail "repo-session quota: a root result that is no error still never parks (rc=$REFRESH_RC, got: $REFRESH_OUT)"
 fi
 
-run_refresh "" true "API Error: 529 overloaded" "$RS_REFRESH"
+run_refresh off true "API Error: 529 overloaded" "$RS_REFRESH"
 if [ "$REFRESH_RC" -eq 0 ] && grep -qx 'QUOTA_RESET_AT_RESULT:' <<< "$REFRESH_OUT"; then
   ok "repo-session quota: consulted only in multi mode"
 else
@@ -1467,6 +1469,11 @@ if [ "$BP_RC" -eq 0 ] && grep -qx "SESSION_ARTIFACT_PATH_RESULT:$BUNDLE_PATH" <<
 else
   fail "bundle park skips a repo whose transcript is missing, with a warning (rc=$BP_RC, members '$BP_MEMBERS', got: $BP_OUT)"
 fi
+# The skipped repo's session id goes too, or the next pod spends a --resume that cannot work.
+jq -e '.repos.beta.sessionId == null and .repos.alpha.sessionId == "sid-alpha" and (.repos.alpha.calls | length) == 1' \
+    "$BP_EXTRACT/state.json" >/dev/null 2>&1 \
+  && ok "bundle park clears the session id of a repo it left out" \
+  || fail "bundle park clears the session id of a repo it left out ($(cat "$BP_EXTRACT/state.json" 2>/dev/null))"
 
 run_bundle_park root_missing
 if [ "$BP_RC" -eq 0 ] && grep -q '^PARK_BLOCK_SENTINEL$' <<< "$BP_OUT" \
@@ -1512,6 +1519,28 @@ set -e
 [ "$LIBPARK_RC" -eq 1 ] && [ ! -e "$LIBPARK/absent.tar.gz" ] && [ -z "$(ls -A "$LIBPARK/tmp")" ] \
   && ok "park_bundle returns 1 without a root transcript, writing nothing" \
   || fail "park_bundle returns 1 without a root transcript, writing nothing (rc=$LIBPARK_RC, tmp: $(ls -A "$LIBPARK/tmp"))"
+
+# One repo's name inside another's: only the repo actually packed keeps its session id.
+OVERLAP="$TESTDIR/overlap"
+mkdir -p "$OVERLAP/home/.claude/projects/-workspace-repo" "$OVERLAP/home/.claude/projects/-workspace-repo-api-server" \
+  "$OVERLAP/rs" "$OVERLAP/tmp" "$OVERLAP/x"
+echo '{"r":1}' > "$OVERLAP/home/.claude/projects/-workspace-repo/sess-x.jsonl"
+echo '{"s":1}' > "$OVERLAP/home/.claude/projects/-workspace-repo-api-server/sid-srv.jsonl"
+printf '{"repos":{"api":{"sessionId":"sid-api","calls":[]},"api-server":{"sessionId":"sid-srv","calls":[]}},"active":{}}' \
+  > "$OVERLAP/rs/state.json"
+set +e
+(
+  export HOME="$OVERLAP/home" TMPDIR="$OVERLAP/tmp"
+  REPOS_JSON='[{"name":"api","local_path":"/workspace/repo/api"},{"name":"api-server","local_path":"/workspace/repo/api-server"}]'
+  repo_sessions_park_bundle /workspace/repo sess-x "$OVERLAP/rs" "$OVERLAP/out.tar.gz"
+) >/dev/null 2>&1
+OVERLAP_RC=$?
+set -e
+tar -xzf "$OVERLAP/out.tar.gz" -C "$OVERLAP/x" 2>/dev/null || true
+[ "$OVERLAP_RC" -eq 0 ] \
+  && jq -e '.repos.api.sessionId == null and .repos["api-server"].sessionId == "sid-srv"' "$OVERLAP/x/state.json" >/dev/null 2>&1 \
+  && ok "park_bundle clears a left-out repo whose name is inside a packed one's" \
+  || fail "park_bundle clears a left-out repo whose name is inside a packed one's (rc=$OVERLAP_RC, $(cat "$OVERLAP/x/state.json" 2>/dev/null))"
 
 # --- Test 46: a bundle restores each transcript under its encoded project dir ---
 make_bundle() {
@@ -1582,7 +1611,8 @@ build_bundle_resume_harness() {
     printf 'RESUME_SESSION_PATH=%q\n' "$3"
     printf 'FIXTURE=%q\n' "$2"
     echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; if [ "$1" = get ]; then cp "$FIXTURE" "$3"; return 0; fi; echo "SIZE:$(wc -c < "$2" | tr -d " ")" >> "$CALL_LOG"; return 0; }'
-    awk '/^  # --- Quota resume:/{f=1} /^  # Attempt 1:/{f=0} f' "$ENTRYPOINT"
+    awk '/^  # --- Quota resume:/{f=1} /^  # Attempt 1:/{f=0} f' "$ENTRYPOINT" \
+      | sed "s#/tmp/session_restore.tar.gz#$home_dir/session_restore.tar.gz#"
     # The cut includes the multi-mode progress tail, which would hold this script's
     # output pipe open forever.
     echo 'if [ -n "${RS_TAIL_PID:-}" ]; then kill "$RS_TAIL_PID" 2>/dev/null || true; fi'
@@ -1619,9 +1649,9 @@ if grep -qxF "artifact put /tmp/empty_session $TGZ_PATH" <<< "$BR_CALLS" && grep
 else
   fail "bundle restore clears the parked object once (calls: $BR_CALLS)"
 fi
-[ -z "$(ls -A "$BR_HOME/tmp" 2>/dev/null)" ] \
-  && ok "bundle restore leaves no temp files behind" \
-  || fail "bundle restore leaves no temp files behind ($(ls -A "$BR_HOME/tmp"))"
+[ -z "$(ls -A "$BR_HOME/tmp" 2>/dev/null)" ] && [ ! -e "$BR_HOME/session_restore.tar.gz" ] \
+  && ok "bundle restore leaves no temp files or downloaded bundle behind" \
+  || fail "bundle restore leaves no temp files or downloaded bundle behind ($(ls -A "$BR_HOME/tmp" "$BR_HOME"))"
 
 run_bundle_resume unknown_repo "$GOOD_BUNDLE" "$TGZ_PATH" '[{"name":"alpha","local_path":"/workspace/repo/alpha"}]'
 if [ "$BR_RC" -eq 0 ] && grep -qx 'RESUME_SESSION_ID_RESULT:sess-root' <<< "$BR_OUT" \
@@ -1633,20 +1663,42 @@ else
   fail "bundle restore skips a repo this run does not have (rc=$BR_RC, got: $BR_OUT)"
 fi
 
+# Each of these was fetched but cannot be restored. Nothing will read the object again, and it
+# may hold what redaction missed, so it is cleared like a restored one. Nothing of it is
+# restored either, the repo sessions and state.json included.
 for BR_CASE in "bad_member:$BAD_BUNDLE" "no_root:$NOROOT_BUNDLE" "wrong_root:$WRONGROOT_BUNDLE" \
     "link:$LINK_BUNDLE" "repo_link:$REPOLINK_BUNDLE" "corrupt:$CORRUPT_BUNDLE"; do
   run_bundle_resume "${BR_CASE%%:*}" "${BR_CASE#*:}" "$TGZ_PATH" "$RS_REPOS_JSON"
   if [ "$BR_RC" -eq 0 ] && grep -q 'RESUME_BLOCK_SENTINEL' <<< "$BR_OUT" \
       && grep -qx 'RESUME_SESSION_ID_RESULT:' <<< "$BR_OUT" \
       && grep -qF 'could not restore the parked session; starting fresh' <<< "$BR_OUT" \
-      && ! grep -q '^artifact put' <<< "$BR_CALLS" \
-      && [ ! -e "$BR_PROJ/-workspace-repo/sess-root.jsonl" ] \
+      && [ "$(grep -c '^artifact put' <<< "$BR_CALLS")" = 1 ] \
+      && grep -qxF "artifact put /tmp/empty_session $TGZ_PATH" <<< "$BR_CALLS" && grep -qx 'SIZE:0' <<< "$BR_CALLS" \
+      && [ -z "$(find "$BR_HOME/.claude" -type f 2>/dev/null)" ] \
+      && [ ! -e "$BR_HOME/rs/state.json" ] \
+      && [ ! -e "$BR_HOME/session_restore.tar.gz" ] \
       && [ -z "$(ls -A "$BR_HOME/tmp" 2>/dev/null)" ]; then
-    ok "bundle restore falls back to a fresh run: ${BR_CASE%%:*}"
+    ok "bundle restore falls back to a fresh run and clears the object: ${BR_CASE%%:*}"
   else
-    fail "bundle restore falls back to a fresh run: ${BR_CASE%%:*} (rc=$BR_RC, got: $BR_OUT, calls: $BR_CALLS)"
+    fail "bundle restore falls back to a fresh run and clears the object: ${BR_CASE%%:*} (rc=$BR_RC, got: $BR_OUT, calls: $BR_CALLS, files: $(cd "$BR_HOME" && find . -type f | tr '\n' ' '))"
   fi
 done
+
+# A bundle that never arrived was never read, so there is nothing to clear.
+build_bundle_resume_harness get_fails "$GOOD_BUNDLE" "$TGZ_PATH" "$RS_REPOS_JSON" \
+  | sed 's#if \[ "\$1" = get \]; then cp "\$FIXTURE" "\$3"; return 0; fi#if [ "$1" = get ]; then echo "presign refused" >\&2; return 1; fi#' \
+  > "$TESTDIR/bundle_resume_get_fails.sh"
+: > "$TESTDIR/bundle_resume_get_fails/calls.log"
+BR_RC=0
+BR_OUT=$(bash "$TESTDIR/bundle_resume_get_fails.sh" 2>&1) || BR_RC=$?
+if [ "$BR_RC" -eq 0 ] && grep -qx 'RESUME_SESSION_ID_RESULT:' <<< "$BR_OUT" \
+    && grep -qF 'starting fresh (presign refused)' <<< "$BR_OUT" \
+    && grep -q '^artifact get' "$TESTDIR/bundle_resume_get_fails/calls.log" \
+    && ! grep -q '^artifact put' "$TESTDIR/bundle_resume_get_fails/calls.log"; then
+  ok "a bundle that could not be fetched is not cleared"
+else
+  fail "a bundle that could not be fetched is not cleared (rc=$BR_RC, got: $BR_OUT, calls: $(cat "$TESTDIR/bundle_resume_get_fails/calls.log"))"
+fi
 
 # Names tar would refuse to create, so the member check is exercised directly.
 MEMBER_OK=yes
@@ -1671,6 +1723,54 @@ if [ "$BR_RC" -eq 0 ] && grep -qx 'RESUME_SESSION_ID_RESULT:sess-root' <<< "$BR_
 else
   fail "legacy jsonl park restores in repo-sessions mode (rc=$BR_RC, got: $BR_OUT, calls: $BR_CALLS)"
 fi
+
+# --- Test 48: a run with no repo restores its parked session where claude runs ---
+# Step 3b, the AI path's cd and the resume block, cut by marker and run in order with
+# /workspace standing in a temp dir: claude keys its transcripts on the folder it runs
+# in, so the restore must land under that folder's project directory.
+NR_WS="$(cd "$TESTDIR" && pwd -P)/norepo_ws"
+# The lib names /workspace/repo too: left as it is, a real /workspace/repo (any agent pod) would
+# stand in for the clone this run doesn't have.
+sed "s#/workspace#$NR_WS#g" "$RS_LIB" > "$TESTDIR/norepo-lib.sh"
+build_norepo_resume_harness() {
+  # $1 = REPO_SESSIONS, $2 = HOME, $3 = call log
+  echo 'set -euo pipefail'
+  printf 'source %q\n' "$TESTDIR/norepo-lib.sh"
+  printf 'export HOME=%q\n' "$2"
+  printf 'CALL_LOG=%q\n' "$3"
+  printf 'REPO_SESSIONS=%q\n' "$1"
+  echo 'REPOS_JSON=""'
+  echo 'RESUME_SESSION_ID=sess-norepo'
+  echo 'RESUME_SESSION_PATH=acme/runs/r1/e1/session/sess-norepo.jsonl'
+  echo 'fail_node_before_run() { echo "FAIL_NODE:$1"; exit 1; }'
+  echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; if [ "$1" = get ]; then printf stub > "$3"; fi; return 0; }'
+  # The image's WORKDIR, which a run with no repo never leaves.
+  printf 'cd %q\n' "$NR_WS"
+  {
+    awk '/^# --- Step 3b:/{f=1} /^export HEARTBEAT_URL=/{f=0} f' "$ENTRYPOINT"
+    awk '/^  # CLAUDE_CWD \(Step 3b\)/{f=1} /^  # Refresh GitHub token/{f=0} f' "$ENTRYPOINT"
+    awk '/^  # --- Quota resume:/{f=1} /^  # Attempt 1:/{f=0} f' "$ENTRYPOINT"
+  } | sed "s#/workspace#$NR_WS#g"
+  echo 'echo "CLAUDE_RUNS_IN:$(pwd -P)"'
+  echo 'echo "RESUME_SESSION_ID_RESULT:${RESUME_SESSION_ID}"'
+}
+for NR_FLAG in false true; do
+  NR_HOME="$TESTDIR/norepo_home_$NR_FLAG"
+  rm -rf "$NR_WS"
+  mkdir -p "$NR_WS" "$NR_HOME"
+  : > "$TESTDIR/norepo_calls.log"
+  build_norepo_resume_harness "$NR_FLAG" "$NR_HOME" "$TESTDIR/norepo_calls.log" > "$TESTDIR/norepo_resume.sh"
+  NR_RC=0
+  NR_OUT=$(bash "$TESTDIR/norepo_resume.sh" 2>&1) || NR_RC=$?
+  NR_RUNS_IN=$(sed -n 's/^CLAUDE_RUNS_IN://p' <<< "$NR_OUT")
+  NR_EXPECT="$(HOME="$NR_HOME" repo_sessions_project_dir "$NR_WS")/sess-norepo.jsonl"
+  if [ "$NR_RC" -eq 0 ] && [ "$NR_RUNS_IN" = "$NR_WS" ] && [ -f "$NR_EXPECT" ] \
+      && grep -qx 'RESUME_SESSION_ID_RESULT:sess-norepo' <<< "$NR_OUT"; then
+    ok "a run with no repo restores its session where claude runs (repo_sessions=$NR_FLAG)"
+  else
+    fail "a run with no repo restores its session where claude runs (repo_sessions=$NR_FLAG; rc=$NR_RC, want $NR_EXPECT, got: $NR_OUT, files: $(cd "$NR_HOME" && find . -type f | tr '\n' ' '))"
+  fi
+done
 
 echo
 echo "PASS: $PASS  FAIL: $FAIL"

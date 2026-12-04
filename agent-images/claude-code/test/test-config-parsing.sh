@@ -913,6 +913,63 @@ grep -qF 'RESULT_IS:Read test_output.txt for full script output' <<< "$SR_OUT_B"
   && ok "test_output.txt still written when no index exists" \
   || fail "test_output.txt still written when no index exists"
 
+# --- parse_claude_output, run for real under set -euo pipefail ---
+# A stream with no result line (claude killed, crashed or cut off) must leave the
+# shell running: an abort here skips the failure safety net and the callback.
+build_parse_harness() {
+  # $1 = file holding the claude output, $2 = ROOT_COST_USD before the call
+  {
+    echo 'set -euo pipefail'
+    printf 'ROOT_COST_USD=%q\n' "$2"
+    awk '/^  # Helper: extract fields from Claude stream-json output/{f=1} /^  # Helper: \(re-\)decide/{f=0} f' "$ENTRYPOINT"
+    printf 'parse_claude_output "$(cat %q)"\n' "$1"
+    echo 'echo "SENTINEL"'
+    echo 'echo "SESSION:$CLAUDE_SESSION_ID"'
+    echo 'echo "RESULT:$CLAUDE_RESULT"'
+    echo 'echo "IS_ERROR:$CLAUDE_IS_ERROR"'
+    echo 'echo "PARTIAL:$CLAUDE_PARTIAL_TEXT"'
+    echo 'echo "COST:$ROOT_COST_USD"'
+  }
+}
+run_parse() {
+  # $1 = tag, $2 = claude output, $3 = ROOT_COST_USD before the call
+  printf '%s' "$2" > "$TESTDIR/parse_$1.out"
+  build_parse_harness "$TESTDIR/parse_$1.out" "$3" > "$TESTDIR/parse_$1.sh"
+  PARSE_RC=0
+  PARSE_OUT=$(bash "$TESTDIR/parse_$1.sh" 2>&1) || PARSE_RC=$?
+}
+INIT_LINE='{"type":"system","subtype":"init","session_id":"sess-cut"}'
+ASSISTANT_LINE='{"type":"assistant","message":{"content":[{"type":"text","text":"halfway there"}]}}'
+
+run_parse no_result "$INIT_LINE
+$ASSISTANT_LINE
+" 0.5
+if [ "$PARSE_RC" -eq 0 ] && grep -qx 'SENTINEL' <<< "$PARSE_OUT" \
+    && grep -qx 'SESSION:sess-cut' <<< "$PARSE_OUT" && grep -qx 'RESULT:' <<< "$PARSE_OUT" \
+    && grep -qx 'IS_ERROR:false' <<< "$PARSE_OUT" && grep -qx 'PARTIAL:halfway there' <<< "$PARSE_OUT" \
+    && grep -qx 'COST:0.500000' <<< "$PARSE_OUT"; then
+  ok "parse_claude_output survives a stream with no result line"
+else
+  fail "parse_claude_output survives a stream with no result line (rc=$PARSE_RC: $PARSE_OUT)"
+fi
+
+run_parse empty "" 0
+if [ "$PARSE_RC" -eq 0 ] && grep -qx 'SENTINEL' <<< "$PARSE_OUT" && grep -qx 'SESSION:' <<< "$PARSE_OUT"; then
+  ok "parse_claude_output survives an empty stream"
+else
+  fail "parse_claude_output survives an empty stream (rc=$PARSE_RC: $PARSE_OUT)"
+fi
+
+# total_cost_usd adds to the running total without awk's 6-significant-digit rounding.
+run_parse cost "$INIT_LINE
+"'{"type":"result","subtype":"success","is_error":false,"result":"done","num_turns":2,"total_cost_usd":0.123456}
+' 100.5
+if [ "$PARSE_RC" -eq 0 ] && grep -qx 'RESULT:done' <<< "$PARSE_OUT" && grep -qx 'COST:100.623456' <<< "$PARSE_OUT"; then
+  ok "parse_claude_output adds the attempt's cost to the root's running total"
+else
+  fail "parse_claude_output adds the attempt's cost to the root's running total (rc=$PARSE_RC: $PARSE_OUT)"
+fi
+
 # --- Summary ---
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

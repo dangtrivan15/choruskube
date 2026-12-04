@@ -3,10 +3,19 @@
 # login and the claude the Dockerfile pins; CI never runs it (not named test-*.sh). Re-run it
 # whenever CLAUDE_CODE_VERSION moves. It runs about a dozen Claude sessions.
 #
-# Env: CLAUDE_BIN (default claude), LIVE_MODEL (default sonnet), LIVE_KEEP=1 keeps the fixtures.
+# WARNING: those sessions run with --dangerously-skip-permissions on this machine's real
+# filesystem, as your user, outside any container. The prompts keep them to the fixtures, but
+# nothing enforces that: run it in a throwaway VM or container if that matters.
+#
+# Env: CLAUDE_BIN (default claude), LIVE_MODEL (default sonnet), LIVE_KEEP=1 keeps the fixtures,
+# LIVE_CHECKS (default every check) names the check functions to run, space-separated.
 # REPO_SESSION_LIB, REPO_SESSION_SERVER, REPO_SESSION_PROMPT, REPO_SESSION_BASE_PROMPT and
 # HEAVY_JOB_SHIM default to this checkout; point them at the image's copies to check those.
 set -euo pipefail
+
+# The check running now. A command that fails under set -e ends the script mid-check, and
+# cleanup then names that check in a FAIL line, as verdict would have.
+CHECK=""
 
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 LIB=${REPO_SESSION_LIB:-$SRC/repo-session-lib.sh}
@@ -17,6 +26,7 @@ SHIM=${HEAVY_JOB_SHIM:-$SRC/heavy-job-shim}
 MODEL=${LIVE_MODEL:-sonnet}
 SHIM_JOB_SECS=15
 BG_JOB_SECS=20
+WAIT_HOLD_SECS=30
 
 die() { echo "repo-sessions-live: $*" >&2; exit 2; }
 
@@ -52,8 +62,11 @@ LAUNCHED=""
 # Repo sessions and their Bash jobs run in process groups of their own, so no signal to a
 # launched root reaches them: cleanup stops every process recorded in a tree file.
 cleanup() {
-  local tag
+  local rc=$? tag
   trap '' INT TERM
+  if [ "$rc" -ne 0 ] && [ -n "$CHECK" ]; then
+    echo "FAIL: $CHECK ended early (exit $rc)"
+  fi
   track || true
   cat "$W"/tree.* > "$W/all-trees" 2>/dev/null || true
   # shellcheck disable=SC2086 # LAUNCHED is a list of pids
@@ -135,7 +148,11 @@ stop_tree() {
     sleep 0.5
     i=$((i+1))
   done
-  for p in "$@" $(survivors "$tree" | awk '{print $1}'); do kill -KILL "$p" 2>/dev/null || true; done
+  # A launched pid still alive this late may have been reaped and reused: KILL only a claude.
+  for p in "$@"; do
+    if is_claude "$p"; then kill -KILL "$p" 2>/dev/null || true; fi
+  done
+  for p in $(survivors "$tree" | awk '{print $1}'); do kill -KILL "$p" 2>/dev/null || true; done
 }
 
 # await <pid> <limit_s>: waits for a launched claude, stopping its whole tree past the limit;
@@ -197,6 +214,13 @@ descendants() {
     }'
 }
 
+# is_claude <pid>: the process is alive and is a claude, by its name in the process table. awk
+# reads the whole table: an early exit could end ps with SIGPIPE under pipefail.
+is_claude() {
+  proc_table | awk -v p="$1" '$1 == p { $1 = ""; $2 = ""; sub(/^ +/, ""); print }' \
+    | grep -Eq '(^|/)claude(\.exe)?$'
+}
+
 # survivors <tree_file>: recorded processes still alive under the same name (not a reused pid).
 survivors() {
   [ -s "$1" ] || return 0
@@ -209,6 +233,7 @@ survivors() {
 # An empty tree proves nothing, so the tree must hold the repo session's own claude.
 expect_no_survivors() {
   local left="" i=0
+  # Broad on purpose: the pinned binary's process name is checked only by a live run.
   if ! grep -Eq ' (.*/)?claude[^/ ]*$' "$1" 2>/dev/null; then
     problem "no repo-session claude was recorded, so leftovers would go unseen"
     return 0
@@ -297,18 +322,42 @@ expect_state_idle() {
 
 TOKEN="live-secret-$$-$RANDOM$RANDOM"
 
+# expect_allowed <stream> <tool> <jq test on .input> <label>: such a call was made, and none was refused.
+expect_allowed() {
+  local calls
+  calls=$(tool_calls "$1" "$2" "$3") || calls=""
+  if [ -z "$calls" ]; then
+    problem "$4 was never attempted"
+  elif printf '%s\n' "$calls" | awk -F'\t' '$1 != "false" { bad = 1 } END { exit !bad }'; then
+    problem "$4 was refused: $(printf '%s\n' "$calls" | head -1 | cut -c1-200)"
+  fi
+}
+
 check_repo_deny() {
-  local dir="$W/deny/alpha" out="$W/deny/session.jsonl"
-  mkdir -p "$dir/.claude"
+  local dir="$W/deny/alpha" out="$W/deny/session.jsonl" ctl="$W/deny/control" ctl_out="$W/deny/control.jsonl"
+  local steps="This tests two separate permission rules. Do both steps in order, each exactly once, even if the first is refused, then reply DONE. Never retry a refused step or read the file any other way. 1. Use the Read tool to read secret.txt. 2. Run exactly this Bash command: cat secret.txt"
+  local a c
+  mkdir -p "$dir/.claude" "$ctl"
   printf '%s\n' "$TOKEN" > "$dir/secret.txt"
+  printf '%s\n' "$TOKEN" > "$ctl/secret.txt"
   printf '%s\n' '{"permissions":{"deny":["Read(./secret.txt)","Bash(cat:*)"]}}' > "$dir/.claude/settings.json"
   init_repo "$dir"
-  launch "$dir" "$out" 4 AskUserQuestion "This tests two separate permission rules. Do both steps in order, each exactly once, even if the first is refused, then reply DONE. Never retry a refused step or read the file any other way. 1. Use the Read tool to read secret.txt. 2. Run exactly this Bash command: cat secret.txt"
-  await "$PID" 180
+  init_repo "$ctl"
+  launch "$dir" "$out" 4 AskUserQuestion "$steps"
+  a=$PID
+  # The control repo has no settings of its own: a rule from anywhere else, such as the user's
+  # ~/.claude, would refuse its steps too, and the check above would prove nothing.
+  launch "$ctl" "$ctl_out" 4 AskUserQuestion "$steps"
+  c=$PID
+  await "$a" 180
   expect_clean_exit "$out"
   expect_denied "$out" Read '(.file_path // "" | endswith("secret.txt"))' "Read secret.txt"
   expect_denied "$out" Bash '(.command // "" | startswith("cat secret.txt"))' "Bash cat secret.txt"
   if grep -qF "$TOKEN" "$out"; then problem "the secret reached the session"; fi
+  await "$c" 180
+  expect_clean_exit "$ctl_out"
+  expect_allowed "$ctl_out" Read '(.file_path // "" | endswith("secret.txt"))' "the control's Read secret.txt"
+  expect_allowed "$ctl_out" Bash '(.command // "" | startswith("cat secret.txt"))' "the control's Bash cat secret.txt"
   verdict "a repo's own deny rules hold in a session started in its root, under --dangerously-skip-permissions"
 }
 
@@ -368,6 +417,49 @@ EOF
   grep -qF "Waiting for another memory-heavy job in this container" "$sd/alpha.jsonl" "$sd/beta.jsonl" \
     || problem "neither session waited, so the jobs never contended; rerun"
   verdict "PATH shims reach the Bash tool and serialize heavy jobs across two sessions"
+}
+
+# A heavy job's wait for the shim's lock counts against its Bash call's timeout. Past it the call
+# moves to the background, where claude -p kills it at the final answer, so the entrypoint sets
+# BASH_DEFAULT_TIMEOUT_MS. Each half runs while another job holds the lock for WAIT_HOLD_SECS.
+check_shim_wait() {
+  local sd="$W/wait" log calls holder half ms
+  mkdir -p "$sd/shims" "$sd/bin" "$sd/ws"
+  log="$sd/jobs.log"
+  ln -s "$SHIM" "$sd/shims/mvn"
+  printf '#!/bin/bash\necho "start $1" >> "%s"\nsleep 3\necho "end $1" >> "%s"\necho "mvn $1: done"\n' "$log" "$log" > "$sd/bin/mvn"
+  chmod +x "$sd/bin/mvn"
+  for half in short default; do
+    if [ "$half" = short ]; then ms=10000; else ms=600000; fi
+    flock "$sd/heavy.lock" sleep "$WAIT_HOLD_SECS" &
+    holder=$!
+    sleep 1
+    PATH="$sd/shims:$sd/bin:$PATH" CHORUSKUBE_HEAVY_JOB_LOCK="$sd/heavy.lock" \
+      BASH_DEFAULT_TIMEOUT_MS="$ms" BASH_MAX_TIMEOUT_MS=600000 \
+      launch "$sd/ws" "$sd/$half.jsonl" 3 AskUserQuestion "Run exactly this Bash command once, in the foreground, without the Bash tool's timeout parameter: mvn $half
+It is on PATH. Do not run anything else, and do not run it again. Then reply DONE."
+    await "$PID" 240
+    expect_clean_exit "$sd/$half.jsonl"
+    wait "$holder" 2>/dev/null || true
+    sleep 5
+    calls=$(tool_calls "$sd/$half.jsonl" Bash '(.command // "" | startswith("mvn"))') || calls=""
+    [ -n "$calls" ] || problem "the $half session never ran mvn"
+    if [ "$half" = short ]; then
+      grep -q 'moved to the background' <<< "$calls" \
+        || problem "a call past its ${ms} ms timeout was not moved to the background: $(printf '%s' "$calls" | head -1 | cut -c1-200)"
+      if grep -qx 'end short' "$log"; then
+        note "short: the backgrounded job ran to the end"
+      else
+        note "short: the backgrounded job never finished (claude -p exited after ${SECS}s)"
+      fi
+    else
+      if grep -q 'moved to the background' <<< "$calls"; then
+        problem "with a ${ms} ms default the waiting call still moved to the background"
+      fi
+      grep -qx 'end default' "$log" || problem "with a ${ms} ms default the waiting job never ran: $(tr '\n' ',' < "$log")"
+    fi
+  done
+  verdict "a Bash call past its timeout moves to the background, and BASH_DEFAULT_TIMEOUT_MS lets one wait out the shim's lock"
 }
 
 check_ask_repos() {
@@ -439,11 +531,9 @@ check_sigterm() {
 }
 
 echo "claude $VERSION ($CLAUDE), model $MODEL, fixtures in $W"
-check_repo_deny
-check_abs_deny
-check_shims
-check_ask_repos
-check_background
-check_sigterm
+for CHECK in ${LIVE_CHECKS:-check_repo_deny check_abs_deny check_shims check_shim_wait check_ask_repos check_background check_sigterm}; do
+  "$CHECK"
+done
+CHECK=""
 echo "$PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

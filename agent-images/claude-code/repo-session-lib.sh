@@ -96,6 +96,8 @@ repo_sessions_root_settings() {
 }
 
 # An empty model or effort is left out, so the server falls back to claude's own default.
+# timeout is ExecutorType.ai's cap on a node's timeout, in ms, so Temporal's deadline, not
+# this, ends a long call; test-repo-session-lib.sh holds the two equal.
 repo_sessions_write_mcp_config() {
     local dir="$1" turns="$2" model="$3" effort="$4"
     jq -n --arg server "$REPO_SESSION_SERVER" --arg config "$REPO_SESSION_CONFIG" --arg dir "$dir" \
@@ -117,17 +119,49 @@ repo_sessions_write_system_prompt() {
         && cat "$REPO_SESSION_PROMPT" >> "$out"
 }
 
+# "pid ppid pgid" per process: /proc where it exists (the image has no ps), else ps.
+_repo_sessions_proc_table() {
+    local f stat
+    if [ -d /proc/self ]; then
+        for f in /proc/[0-9]*/stat; do
+            read -r stat < "$f" 2>/dev/null || continue
+            # The name field may hold spaces and parens, so fields count from the last ')'.
+            # shellcheck disable=SC2086
+            set -- ${stat##*) }
+            printf '%s %s %s\n' "${f//[!0-9]/}" "$2" "$3"
+        done
+    else
+        ps -A -o pid=,ppid=,pgid= 2>/dev/null
+    fi
+}
+
+# Every member of the given groups and every process below one, whatever its group: Claude
+# Code runs each Bash job in a group of its own, which a signal to the session's group misses.
+_repo_sessions_group_tree() {
+    _repo_sessions_proc_table | awk -v groups=" $* " '
+        { pid[NR] = $1; ppid[NR] = $2; if (index(groups, " " $3 " ")) keep[$1] = 1 }
+        END {
+            do {
+                grew = 0
+                for (i = 1; i <= NR; i++) if (!(pid[i] in keep) && (ppid[i] in keep)) { keep[pid[i]] = 1; grew = 1 }
+            } while (grew)
+            for (p in keep) print p
+        }'
+}
+
 repo_sessions_stop_all() {
-    local state="$1/state.json" raw pids="" pid alive i own
+    local state="$1/state.json" raw pids="" pid alive i own tree
     [ -f "$state" ] || return 0
     raw=$(jq -r '(.active // {}) | to_entries[] | .value' "$state" 2>/dev/null) || return 0
     # A pid of 0, 1 or the caller's own group would signal the entrypoint or every
     # process the user owns, so only plain integers above 1 outside that group pass.
-    own=$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ') || own=""
-    for pid in $raw; do
+    # awk reads the whole table: an early exit would end the writer with SIGPIPE under the
+    # caller's pipefail and throw away the group it found.
+    own=$(_repo_sessions_proc_table | awk -v me="$$" '$1 == me { print $3 }') || own=""
+    while IFS= read -r pid; do
         case "$pid" in ''|*[!0-9]*) continue ;; esac
         [ "$pid" -gt 1 ] && [ "$pid" != "$own" ] && pids="$pids $pid"
-    done
+    done <<< "$raw"
     [ -n "$pids" ] || return 0
     for pid in $pids; do
         kill -TERM -- "-$pid" 2>/dev/null || true
@@ -140,25 +174,37 @@ repo_sessions_stop_all() {
         [ "$alive" = true ] || return 0
         sleep 0.5
     done
+    # Listed before the kill: once a session dies, its Bash jobs move to init, out of reach.
+    # shellcheck disable=SC2086
+    tree=$(_repo_sessions_group_tree $pids) || tree=""
     for pid in $pids; do
         kill -KILL -- "-$pid" 2>/dev/null || true
+    done
+    for pid in $tree; do
+        [ "$pid" = "$$" ] || kill -KILL "$pid" 2>/dev/null || true
     done
     return 0
 }
 
+# $3, an ISO-8601 instant, counts only the calls started at or after it: after a quota resume,
+# state.json still holds the calls of the pods before this one, whose root cost is not here.
 repo_sessions_cost_summary() {
-    local state="$1/state.json" root="${2:-0}" repo_total=0
+    local state="$1/state.json" root="${2:-0}" since="${3:-}" repo_total=0
+    local calls='def calls: [(.value | objects | .calls | arrays)[] | objects
+        | select($since == "" or (.startedAt // "") >= $since)];'
     if [ -f "$state" ]; then
-        jq -r '(.repos // {}) | to_entries[] |
-            "\(.key) \(.value.calls | length) \([.value.calls[].turns // 0] | add // 0) \([.value.calls[].costUsd // 0] | add // 0)"' \
-            "$state" 2>/dev/null | while read -r name calls turns cost; do
-            awk -v n="$name" -v c="$calls" -v t="$turns" -v x="$cost" \
+        jq -r --arg since "$since" "$calls"'
+            (.repos // {}) | to_entries[] | calls as $c
+            | "\(.key) \($c | length) \([$c[].turns // 0] | add // 0) \([$c[].costUsd // 0] | add // 0)"' \
+            "$state" 2>/dev/null | while read -r name n turns cost; do
+            awk -v n="$name" -v c="$n" -v t="$turns" -v x="$cost" \
                 'BEGIN { printf "Repo session %s: calls=%d turns=%d cost=$%.2f\n", n, c, t, x }'
         done || true
-        repo_total=$(jq -r '[(.repos // {})[].calls[].costUsd // 0] | add // 0' "$state" 2>/dev/null) || repo_total=0
+        repo_total=$(jq -r --arg since "$since" "$calls"'
+            [(.repos // {}) | to_entries[] | calls[] | .costUsd // 0] | add // 0' "$state" 2>/dev/null) || repo_total=0
     fi
     awk -v r="$root" -v s="${repo_total:-0}" \
-        'BEGIN { printf "Node cost (root + repo sessions): $%.2f\n", r + s }'
+        'BEGIN { printf "Node cost in this pod (root + repo sessions): $%.2f\n", r + s }'
 }
 
 # Only a reset later than now counts: a state.json restored from an earlier park still
@@ -209,7 +255,7 @@ repo_sessions_park_bundle() {
 
 _repo_sessions_pack() {
     local work="$1" root_cwd="$2" root_id="$3" state="$4/state.json" out="$5"
-    local src rows name local_path sid members
+    local src rows name local_path sid members packed=""
     src="$(repo_sessions_project_dir "$root_cwd")/$root_id.jsonl"
     if ! _repo_sessions_component "$root_id" || [ ! -f "$src" ]; then
         echo "WARNING: no root transcript at $src; parking without a session" >&2
@@ -248,8 +294,18 @@ _repo_sessions_pack() {
             if ! { mkdir -p "$work/repos/$name" && redact_transcript "$src" "$work/repos/$name/$sid.jsonl"; }; then
                 echo "WARNING: could not redact repo session $name's transcript; it will start fresh" >&2
                 rm -rf "${work:?}/repos/$name"
+                continue
             fi
+            packed="$packed$name"$'\n'
         done <<< "$rows"
+        # A session id with no transcript beside it costs the next pod a failed --resume.
+        if [ -f "$work/state.json" ]; then
+            jq --arg packed "$packed" '($packed | split("\n")) as $p
+                | .repos |= with_entries(.key as $k | if any($p[]; . == $k) or (.value | type) != "object"
+                    then . else .value.sessionId = null end)' "$work/state.json" > "$work/state.json.tmp" \
+                && mv "$work/state.json.tmp" "$work/state.json" \
+                || echo "WARNING: could not clear the unparked repo sessions in $state; their resume will fail once" >&2
+        fi
     fi
     [ -d "$work/repos" ] && members+=(repos)
     # COPYFILE_DISABLE: macOS tar otherwise adds ._ members, which the restore refuses.
@@ -259,6 +315,7 @@ _repo_sessions_pack() {
     fi
 }
 
+# $4 is the root's session id: a bundle without that session's transcript restores nothing.
 repo_sessions_restore_bundle() {
     local work rc=0
     work=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/session-bundle.XXXXXX") || return 1
@@ -268,8 +325,8 @@ repo_sessions_restore_bundle() {
 }
 
 _repo_sessions_unpack() {
-    local work="$1" tgz="$2" root_cwd="$3" state_dir="$4"
-    local listing member f d name local_path dest restored=0
+    local work="$1" tgz="$2" root_cwd="$3" state_dir="$4" root_id="$5"
+    local listing member f d name local_path dest
     listing=$(tar -tzf "$tgz") || { echo "WARNING: the parked session bundle is unreadable" >&2; return 1; }
     while IFS= read -r member; do
         if ! _repo_sessions_bundle_member_ok "$member"; then
@@ -283,16 +340,13 @@ _repo_sessions_unpack() {
         echo "WARNING: the parked session bundle holds something other than files and directories" >&2
         return 1
     fi
-    dest=$(repo_sessions_project_dir "$root_cwd")
-    for f in "$work"/root/*.jsonl; do
-        [ -f "$f" ] || continue
-        { mkdir -p "$dest" && cp "$f" "$dest/"; } || return 1
-        restored=1
-    done
-    if [ "$restored" -eq 0 ]; then
-        echo "WARNING: the parked session bundle has no root transcript" >&2
+    # Checked before anything is copied: another session's bundle must leave no state behind.
+    if ! _repo_sessions_component "$root_id" || [ ! -f "$work/root/$root_id.jsonl" ]; then
+        echo "WARNING: the parked session bundle has no transcript for root session '$root_id'" >&2
         return 1
     fi
+    dest=$(repo_sessions_project_dir "$root_cwd")
+    { mkdir -p "$dest" && cp "$work/root/$root_id.jsonl" "$dest/"; } || return 1
     for d in "$work"/repos/*/; do
         [ -d "$d" ] || continue
         name=$(basename "$d")
