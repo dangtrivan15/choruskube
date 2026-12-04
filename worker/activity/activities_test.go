@@ -2639,6 +2639,18 @@ func TestExecute_scriptNode_getsNoStandInNoBaseURL(t *testing.T) {
 	assert.False(t, ok)
 }
 
+func TestExecute_scriptNode_launchesWithoutATokenItsProviderReturned(t *testing.T) {
+	tokens := callback.NewClaudeTokens(time.Now)
+	params, run, _, err := launchForClaudeTokens(t, "script", tokens, "real-token-XYZ")
+	requirePending(t, err)
+
+	assert.Empty(t, params.Credentials.ClaudeOAuthToken)
+	assert.NotContains(t, params.Environment, "ANTHROPIC_BASE_URL")
+	assert.NotContains(t, fmt.Sprintf("%#v", params), "real-token-XYZ")
+	_, ok := tokens.Get(run)
+	assert.False(t, ok)
+}
+
 func TestExecute_noClaudeTokenStore_failsBeforePrepare(t *testing.T) {
 	_, _, _, err := launchForClaudeTokens(t, "ai", nil, "real-token-XYZ")
 	require.Error(t, err)

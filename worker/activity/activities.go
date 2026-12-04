@@ -452,12 +452,9 @@ func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params
 		return CallbackResult{}, fmt.Errorf("agent credentials: %w", err)
 	}
 
-	creds := executor.NodeCredentials{
-		ClaudeOAuthToken: agent.ClaudeOAuthToken,
-		Registry:         toExecRegistry(agent.Registry),
-	}
-
-	// The pod gets the execution's job secret as a stand-in; the real token stays in the Worker.
+	// agent.ClaudeOAuthToken never reaches the pod, whatever the provider returned: an AI node's
+	// pod gets the execution's job secret as a stand-in, a script node's none.
+	creds := executor.NodeCredentials{Registry: toExecRegistry(agent.Registry)}
 	var env map[string]string
 	if runsClaude(params.Node.ExecutorType) {
 		a.claudeTokens.Put(runID, agent.ClaudeOAuthToken)
