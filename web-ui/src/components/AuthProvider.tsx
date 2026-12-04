@@ -145,6 +145,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       .catch((err) => {
         console.error("Auth init failed:", err);
+        // ready must flip here: without it a failed init leaves the splash up with no way out.
+        setAuthError("Failed to reach the sign-in service. Please try again.");
+        setReady(true);
       });
   }, []);
 
