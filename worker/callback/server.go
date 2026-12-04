@@ -34,7 +34,7 @@ func NewServer(port int, handler *Handler, heartbeat *HeartbeatHandler, githubTo
 		mux.Handle("/api/v1/github-token", githubToken)
 	}
 	if claude != nil {
-		mux.Handle("/api/v1/claude/{run}/{exec}/{rest...}", claude)
+		mux.Handle(ClaudeRoutePattern, claude)
 	}
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

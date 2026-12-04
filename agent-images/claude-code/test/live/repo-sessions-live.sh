@@ -1,13 +1,17 @@
 #!/bin/bash
-# Live checks of the Claude Code behaviour that repo_sessions mode rests on. Needs a Claude
-# login and the claude the Dockerfile pins; CI never runs it (not named test-*.sh). Re-run it
-# whenever CLAUDE_CODE_VERSION moves. It runs about a dozen Claude sessions.
+# Live checks of the Claude Code behaviour that repo_sessions mode rests on. Needs a real
+# Claude OAuth token (LIVE_CLAUDE_TOKEN, from `claude setup-token`), go, and the claude the
+# Dockerfile pins; CI never runs it (not named test-*.sh). Re-run it whenever CLAUDE_CODE_VERSION
+# moves. It runs about a dozen Claude sessions.
+#
+# It authenticates exactly as a pod does: a dev harness runs the Worker's Claude route and holds
+# the real token, and claude gets only a stand-in secret and ANTHROPIC_BASE_URL pointing at it.
 #
 # WARNING: those sessions run with --dangerously-skip-permissions on this machine's real
 # filesystem, as your user, outside any container. The prompts keep them to the fixtures, but
 # nothing enforces that: run it in a throwaway VM or container if that matters.
 #
-# Env: CLAUDE_BIN (default claude), LIVE_MODEL (default sonnet), LIVE_KEEP=1 keeps the fixtures,
+# Env: LIVE_CLAUDE_TOKEN (required), CLAUDE_BIN (default claude), LIVE_MODEL (default sonnet), LIVE_KEEP=1 keeps the fixtures,
 # LIVE_CHECKS (default every check) names the check functions to run, space-separated.
 # REPO_SESSION_LIB, REPO_SESSION_SERVER, REPO_SESSION_PROMPT, REPO_SESSION_BASE_PROMPT and
 # HEAVY_JOB_SHIM default to this checkout; point them at the image's copies to check those.
@@ -30,9 +34,11 @@ WAIT_HOLD_SECS=30
 
 die() { echo "repo-sessions-live: $*" >&2; exit 2; }
 
-for tool in node jq git flock; do
+for tool in node jq git flock go; do
   command -v "$tool" >/dev/null || die "$tool is not on PATH"
 done
+[ -n "${LIVE_CLAUDE_TOKEN:-}" ] \
+  || die "LIVE_CLAUDE_TOKEN is not set: pass an OAuth token from 'claude setup-token'"
 CLAUDE=$(command -v "${CLAUDE_BIN:-claude}") || die "no claude at '${CLAUDE_BIN:-claude}' (set CLAUDE_BIN)"
 CLAUDE="$(cd "$(dirname "$CLAUDE")" && pwd -P)/$(basename "$CLAUDE")"
 for f in "$LIB" "$SERVER" "$PROMPT" "$BASE_PROMPT" "$SHIM"; do
@@ -49,6 +55,7 @@ source "$LIB"
 REPO_SESSION_SERVER=$SERVER
 REPO_SESSION_PROMPT=$PROMPT
 REPO_SESSION_BASE_PROMPT=$BASE_PROMPT
+ROUTE_DIR=${CLAUDE_ROUTE_WORKER_DIR:-$SRC/../../worker}
 
 # The image sets these for every process, so the checks run under them too.
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1 \
@@ -86,6 +93,27 @@ trap 'exit 143' TERM
 mkdir -p "$W/bin"
 # The repo-session server starts `claude` from PATH, so it must find the pinned binary.
 ln -s "$CLAUDE" "$W/bin/claude"
+
+# Start the Worker's Claude route alone. Only it holds the real token: LIVE_CLAUDE_TOKEN is
+# dropped from this shell, so every claude below sees the stand-in secret and nothing else.
+(cd "$ROUTE_DIR" && go build -o "$W/claude-route-dev" ./cmd/claude-route-dev) \
+  || die "could not build the Claude route harness in $ROUTE_DIR"
+CLAUDE_ROUTE_DEV_TOKEN="$LIVE_CLAUDE_TOKEN" "$W/claude-route-dev" -out "$W/route.json" \
+  < /dev/null 2> "$W/claude-route.log" &
+ROUTE_PID=$!
+LAUNCHED="$LAUNCHED $ROUTE_PID"
+unset LIVE_CLAUDE_TOKEN
+i=0
+while [ ! -s "$W/route.json" ]; do
+  kill -0 "$ROUTE_PID" 2>/dev/null || die "the Claude route harness exited: $(cat "$W/claude-route.log")"
+  [ "$i" -lt 100 ] || die "the Claude route harness did not start within 10 s"
+  sleep 0.1
+  i=$((i+1))
+done
+ANTHROPIC_BASE_URL=$(jq -r '.base_url' "$W/route.json")
+STAND_IN=$(jq -r '.secret' "$W/route.json")
+export ANTHROPIC_BASE_URL CLAUDE_CODE_OAUTH_TOKEN=$STAND_IN JOB_SECRET=$STAND_IN
+unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
 
 PASSED=0
 FAILED=0
@@ -530,8 +558,19 @@ check_sigterm() {
   verdict "SIGTERM to the root mid-call leaves no repo session or Bash job behind"
 }
 
+# Run last: a path the route refuses fails a check only if claude reached for it.
+check_no_blocked_paths() {
+  local served
+  served=$(grep -c 'msg="claude route"' "$W/claude-route.log" 2>/dev/null || true)
+  [ "${served:-0}" -ge 1 ] || problem "the route served no request, so claude did not go through it"
+  if grep -q 'claude route: blocked path' "$W/claude-route.log" 2>/dev/null; then
+    problem "claude called a path the route blocks: $(grep -m1 'claude route: blocked path' "$W/claude-route.log" | cut -c1-200)"
+  fi
+  verdict "every request claude made went through the route, and none was a blocked path"
+}
+
 echo "claude $VERSION ($CLAUDE), model $MODEL, fixtures in $W"
-for CHECK in ${LIVE_CHECKS:-check_repo_deny check_abs_deny check_shims check_shim_wait check_ask_repos check_background check_sigterm}; do
+for CHECK in ${LIVE_CHECKS:-check_repo_deny check_abs_deny check_shims check_shim_wait check_ask_repos check_background check_sigterm check_no_blocked_paths}; do
   "$CHECK"
 done
 CHECK=""

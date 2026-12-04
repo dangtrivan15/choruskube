@@ -27,6 +27,10 @@ const maxClaudeRequestBody = 32 << 20
 // keeps working for up to this long, so raising it widens that window.
 const claudeLiveTTL = 60 * time.Second
 
+// ClaudeRoutePattern is the mux pattern the Claude route is mounted on; the Worker and the dev
+// harness must agree on it, since the pod's base URL is built from its wildcards.
+const ClaudeRoutePattern = "/api/v1/claude/{run}/{exec}/{rest...}"
+
 // ClaudeHandlerConfig is what NewClaudeHandler builds a ClaudeHandler from.
 type ClaudeHandlerConfig struct {
 	Cache     *HashCache
