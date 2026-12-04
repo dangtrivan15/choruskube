@@ -39,6 +39,9 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>Templates seeded: linear pipeline, parallel fan-out, human gate, conditional routing,
  * retry loop. Each uses mock node definitions with configurable commands.
+ *
+ * <p>Every agent node runs the mock agent as a script node, so E2E launches no real Claude Code;
+ * the one exception is the AI node of e2e-claude-via-worker.
  */
 @Component
 @Profile("e2e")
@@ -207,8 +210,8 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         // Self-escalating review + human gate template: script node deterministically
         // submits "revised" for a fixed number of iterations, then self-escalates via
         // need_human_decision:review_conflict, routing to the human gate. Using
-        // ExecutorType.script avoids launching real Claude pods in E2E, except for the one
-        // e2e-claude-via-worker node, while still exercising the self-detected-conflict escalation path end-to-end.
+        // ExecutorType.script avoids launching real Claude pods in E2E while still
+        // exercising the self-detected-conflict escalation path end-to-end.
         NodeDefinition mockAiSelfEscalating = createNodeDef("mock-ai-self-escalating", ExecutorType.script, null, 1800);
         seedReviewConflictHumanGateTemplate(mockAiSelfEscalating, mockGate, mockSuccess);
 

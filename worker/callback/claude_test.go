@@ -684,8 +684,8 @@ func TestClaudeRoute_clientCancel_cancelsUpstream(t *testing.T) {
 	assert.NotContains(t, logs.String(), "upstream unreachable", "a client that went away is not an upstream failure")
 }
 
-// Review focus: after a restart or on a second replica nothing is held in memory; the API
-// confirms the execution and the source supplies the token.
+// A Worker that did not launch the execution holds nothing for it, after a restart or as a second
+// replica: the api-server must confirm the execution and the source supply the token.
 func TestClaudeRoute_coldWorker_liveExecution_isServed(t *testing.T) {
 	f := newClaudeFixture(t, nil, coldWorker)
 
@@ -703,7 +703,8 @@ func TestClaudeRoute_coldWorker_liveExecution_isServed(t *testing.T) {
 	assert.Equal(t, claudeTestToken, held)
 }
 
-// Review focus: the root session and several repo sessions call at once on a cold cache.
+// The root session and several repo sessions call at once on a cold Worker; none may fail while
+// the run's token is first re-resolved.
 func TestClaudeRoute_coldCache_concurrentCallers(t *testing.T) {
 	const callers = 20
 	f := newClaudeFixture(t, nil, coldWorker)

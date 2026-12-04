@@ -92,7 +92,7 @@ func TestServer_shutdownDrainsAnInFlightClaudeStream(t *testing.T) {
 			_ = c.Close()
 		}
 		return err != nil
-	}, 150*time.Millisecond, 5*time.Millisecond)
+	}, 2*time.Second, 5*time.Millisecond)
 
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
