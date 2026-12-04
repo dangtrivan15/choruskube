@@ -188,11 +188,11 @@ EXPECTED_ARGS=$(jq -cn --arg s "$SERVER" --arg d "$SD" \
   && ok "mcp.json: no --model/--effort when unset" \
   || fail "mcp.json: no --model/--effort when unset ($(jq -c '.mcpServers["repo-session"].args' "$MCP"))"
 
-ANTHROPIC_BASE_URL=http://w/api/v1/claude/r/e repo_sessions_write_mcp_config "$SD" 100 "" ""
+ANTHROPIC_BASE_URL=http://w/api/v1/model/anthropic/r/e repo_sessions_write_mcp_config "$SD" 100 "" ""
 EXPECTED_ARGS=$(jq -cn --arg s "$SERVER" --arg d "$SD" \
   '[$s, "--config", "/workspace/config.json", "--state-dir", $d, "--max-turns", "100",
     "--system-prompt-file", ($d + "/repo-session-system-prompt.md"),
-    "--anthropic-base-url", "http://w/api/v1/claude/r/e"]')
+    "--anthropic-base-url", "http://w/api/v1/model/anthropic/r/e"]')
 [ "$(jq -c '.mcpServers["repo-session"].args' "$MCP")" = "$EXPECTED_ARGS" ] \
   && ok "mcp.json: ends with --anthropic-base-url when ANTHROPIC_BASE_URL is set" \
   || fail "mcp.json: ends with --anthropic-base-url when ANTHROPIC_BASE_URL is set ($(jq -c '.mcpServers["repo-session"].args' "$MCP"))"

@@ -16,10 +16,12 @@ import (
 	temporalactivity "go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 
+	"github.com/dangtrivan15/choruskube/worker/anthropic"
 	"github.com/dangtrivan15/choruskube/worker/callback"
 	"github.com/dangtrivan15/choruskube/worker/credential"
 	"github.com/dangtrivan15/choruskube/worker/executor"
 	"github.com/dangtrivan15/choruskube/worker/github"
+	"github.com/dangtrivan15/choruskube/worker/modelproxy"
 	"github.com/dangtrivan15/choruskube/worker/workload"
 )
 
@@ -56,10 +58,10 @@ type Activities struct {
 	// executeLocally before launch and fails every gate GitHub step, which has no other token
 	// source.
 	credentials credential.Provider
-	// claudeTokens holds each AI run's real Claude token for the Worker's Claude route; the pod
-	// only ever holds a stand-in. nil fails executeLocally for an AI node before prepare.
-	claudeTokens *callback.ClaudeTokens
-	gh           *github.Client
+	// anthropicCredentials holds each AI run's real Claude token for the Worker's model proxy; the
+	// pod only ever holds a stand-in. nil fails executeLocally for an AI node before prepare.
+	anthropicCredentials *modelproxy.CredentialStore
+	gh                   *github.Client
 }
 
 // SetCredentials sets the provider that decides what an agent pod launches with and where a
@@ -67,9 +69,11 @@ type Activities struct {
 // worker; executeLocally refuses to run without one.
 func (a *Activities) SetCredentials(p credential.Provider) { a.credentials = p }
 
-// SetClaudeTokens sets the store the Worker's Claude route reads each run's real token from.
-// Call it before registering the Activities; an AI node refuses to launch without one.
-func (a *Activities) SetClaudeTokens(s *callback.ClaudeTokens) { a.claudeTokens = s }
+// SetAnthropicCredentials sets the store the Worker's Anthropic proxy reads each run's real token
+// from. Call it before registering the Activities; an AI node refuses to launch without one.
+func (a *Activities) SetAnthropicCredentials(s *modelproxy.CredentialStore) {
+	a.anthropicCredentials = s
+}
 
 // SetGitHub sets the client for GitHub calls made on the Worker. Call it before registering the
 // Activities with a Temporal worker.
@@ -392,16 +396,19 @@ func (a *Activities) buildConfigJSON(params ExecuteAINodeFromSnapshotParams, res
 	return configJSON
 }
 
-// workerGitHubTokenURL addresses the token route on the same host the pod already calls back to.
-func workerGitHubTokenURL(callbackURL string, runID, nodeExecID uuid.UUID) string {
-	base := strings.TrimSuffix(strings.TrimRight(callbackURL, "/"), "/api/v1/callback")
-	return fmt.Sprintf("%s/api/v1/github-token?run_id=%s&execution_id=%s", base, runID, nodeExecID)
+// callbackBase is the root of the host the pod already calls back to.
+func callbackBase(callbackURL string) string {
+	return strings.TrimSuffix(strings.TrimRight(callbackURL, "/"), "/api/v1/callback")
 }
 
-// workerClaudeBaseURL addresses the Worker's Claude route on the host the pod already calls back to.
-func workerClaudeBaseURL(callbackURL string, runID, nodeExecID uuid.UUID) string {
-	base := strings.TrimSuffix(strings.TrimRight(callbackURL, "/"), "/api/v1/callback")
-	return fmt.Sprintf("%s/api/v1/claude/%s/%s", base, runID, nodeExecID)
+// workerGitHubTokenURL addresses the token route on the same host the pod already calls back to.
+func workerGitHubTokenURL(callbackURL string, runID, nodeExecID uuid.UUID) string {
+	return fmt.Sprintf("%s/api/v1/github-token?run_id=%s&execution_id=%s", callbackBase(callbackURL), runID, nodeExecID)
+}
+
+// workerModelBaseURL addresses vendor's model proxy on the same host the pod already calls back to.
+func workerModelBaseURL(callbackURL, vendor string, runID, nodeExecID uuid.UUID) string {
+	return modelproxy.BaseURL(callbackBase(callbackURL), vendor, runID, nodeExecID)
 }
 
 // executeLocally resolves credentials via prepare, launches the workload itself through
@@ -412,8 +419,8 @@ func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params
 	if a.credentials == nil {
 		return CallbackResult{}, errors.New("no credential provider set: call SetCredentials before registering the Activities")
 	}
-	if runsClaude(params.Node.ExecutorType) && a.claudeTokens == nil {
-		return CallbackResult{}, errors.New("no Claude token store set: call SetClaudeTokens before registering the Activities")
+	if runsClaude(params.Node.ExecutorType) && a.anthropicCredentials == nil {
+		return CallbackResult{}, errors.New("no Anthropic credential store set: call SetAnthropicCredentials before registering the Activities")
 	}
 
 	prep, err := a.client.PrepareWorkload(ctx, workload.PrepareParams{
@@ -457,10 +464,10 @@ func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params
 	creds := executor.NodeCredentials{Registry: toExecRegistry(agent.Registry)}
 	var env map[string]string
 	if runsClaude(params.Node.ExecutorType) {
-		a.claudeTokens.Put(runID, agent.ClaudeOAuthToken)
+		a.anthropicCredentials.Put(runID, agent.ClaudeOAuthToken)
 		creds.ClaudeOAuthToken = secret
 		env = map[string]string{
-			"ANTHROPIC_BASE_URL":                       workerClaudeBaseURL(a.CallbackURL, runID, params.Identity.NodeExecutionID),
+			"ANTHROPIC_BASE_URL":                       workerModelBaseURL(a.CallbackURL, anthropic.Vendor, runID, params.Identity.NodeExecutionID),
 			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
 		}
 	}

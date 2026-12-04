@@ -11,6 +11,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/dangtrivan15/choruskube/worker/anthropic"
 	"github.com/dangtrivan15/choruskube/worker/executor"
 )
 
@@ -84,17 +85,17 @@ type Config struct {
 	CredentialPlane CredentialPlane
 	// GitHubAPIURL is the GitHub API root for the Worker's own GitHub calls.
 	GitHubAPIURL string
-	// AnthropicAPIURL is where the Worker's Claude route forwards. Blank means
-	// defaultAnthropicAPIURL.
+	// AnthropicAPIURL is where the Worker's model proxy forwards Anthropic calls. Blank means
+	// anthropic.DefaultUpstream.
 	AnthropicAPIURL string
-	// ClaudeDrainTimeout is how long shutdown lets an in-flight model call finish. Zero means
-	// defaultClaudeDrainTimeout.
-	ClaudeDrainTimeout time.Duration
+	// ModelProxyDrainTimeout is how long shutdown lets an in-flight model call finish. Zero means
+	// defaultModelProxyDrainTimeout.
+	ModelProxyDrainTimeout time.Duration
 }
 
-// defaultClaudeDrainTimeout is Claude Code's default API timeout: a call it has not given up on
-// is one shutdown should not cut off.
-const defaultClaudeDrainTimeout = 10 * time.Minute
+// defaultModelProxyDrainTimeout is Claude Code's default API timeout: a call it has not given up
+// on is one shutdown should not cut off.
+const defaultModelProxyDrainTimeout = 10 * time.Minute
 
 const defaultGitHubAPIURL = "https://api.github.com"
 
@@ -136,10 +137,10 @@ func (c Config) withDefaults() Config {
 		c.CallbackPort = defaultCallbackPort
 	}
 	if c.AnthropicAPIURL == "" {
-		c.AnthropicAPIURL = defaultAnthropicAPIURL
+		c.AnthropicAPIURL = anthropic.DefaultUpstream
 	}
-	if c.ClaudeDrainTimeout == 0 {
-		c.ClaudeDrainTimeout = defaultClaudeDrainTimeout
+	if c.ModelProxyDrainTimeout == 0 {
+		c.ModelProxyDrainTimeout = defaultModelProxyDrainTimeout
 	}
 	if c.GitHubAPIURL == "" {
 		c.GitHubAPIURL = defaultGitHubAPIURL

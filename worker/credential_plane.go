@@ -34,10 +34,7 @@ type PlaneDeps struct {
 	Credential func() string
 }
 
-const (
-	defaultCredentialsDir  = "/etc/choruskube/credentials"
-	defaultAnthropicAPIURL = "https://api.anthropic.com"
-)
+const defaultCredentialsDir = "/etc/choruskube/credentials"
 
 // localPlaneDefaults fills each blank argument, leaving an explicitly set one untouched.
 func localPlaneDefaults(credentialsDir, gitHubAPIURL, anthropicAPIURL string) (string, string, string) {
@@ -48,7 +45,7 @@ func localPlaneDefaults(credentialsDir, gitHubAPIURL, anthropicAPIURL string) (s
 		gitHubAPIURL = defaultGitHubAPIURL
 	}
 	if anthropicAPIURL == "" {
-		anthropicAPIURL = defaultAnthropicAPIURL
+		anthropicAPIURL = anthropic.DefaultUpstream
 	}
 	return credentialsDir, gitHubAPIURL, anthropicAPIURL
 }

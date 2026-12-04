@@ -340,6 +340,24 @@ func checkSecret(ctx context.Context, cache *HashCache, resolver SecretHashResol
 	return subtle.ConstantTimeCompare([]byte(presentedHash), []byte(expectedHash)) == 1, nil
 }
 
+// SecretVerifier checks a pod's presented secret against its execution's job-secret hash, as
+// every callback route does, for a route outside this package such as the model proxy.
+type SecretVerifier struct {
+	cache    *HashCache
+	resolver SecretHashResolver
+}
+
+// NewSecretVerifier builds a verifier over the callback routes' own cache and resolver; resolver may
+// be nil.
+func NewSecretVerifier(cache *HashCache, resolver SecretHashResolver) *SecretVerifier {
+	return &SecretVerifier{cache: cache, resolver: resolver}
+}
+
+// VerifySecret is checkSecret: false for a wrong secret, an error for a hash it could not recover.
+func (v *SecretVerifier) VerifySecret(ctx context.Context, runID, execID uuid.UUID, secret string) (bool, error) {
+	return checkSecret(ctx, v.cache, v.resolver, runID, execID, secret)
+}
+
 func extractBearer(r *http.Request) string {
 	auth := r.Header.Get("Authorization")
 	if !strings.HasPrefix(auth, "Bearer ") {

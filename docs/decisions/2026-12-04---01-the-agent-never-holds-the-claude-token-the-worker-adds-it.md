@@ -33,20 +33,20 @@ sessions authenticate.
 **What an AI node's pod gets** (`worker/activity/activities.go`). Script nodes get none of these.
 - `CLAUDE_CODE_OAUTH_TOKEN` set to the execution's own `JOB_SECRET`. This is a stand-in: the pod
   already holds that secret, so handing it out again gives nothing away.
-- `ANTHROPIC_BASE_URL` set to `<callback base>/api/v1/claude/<run_id>/<execution_id>`, where the
-  callback base is `CALLBACK_URL` without `/api/v1/callback`, as for the GitHub token URL.
+- `ANTHROPIC_BASE_URL` set to `<callback base>/api/v1/model/anthropic/<run_id>/<execution_id>`,
+  where the callback base is `CALLBACK_URL` without `/api/v1/callback`, as for the GitHub token URL.
 - `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. Without it Claude Code opens direct connections to
   `api.anthropic.com` that carry the stand-in and fail. The base image sets it already; the Worker
   sets it too, for images an organization configures itself.
 
-The real token goes into a per-run store in the Worker's memory (`worker/callback/claudetokens.go`),
+The real token goes into a per-run store in the Worker's memory (`worker/modelproxy/credentials.go`),
 dropped after an hour unused. It is never in `ExecutionParams`, `config.json`, a Secret, a
 container's environment, a log line or a Temporal payload.
 
-**The Worker's Claude route** (`worker/callback/claude.go`, mounted at
-`callback.ClaudeRoutePattern` on the callback server beside the GitHub-token route).
-[The Claude route](../../worker/README.md#the-claude-route) in `worker/README.md` lists what it
-forwards and every status it answers. What it guarantees:
+**The Worker's model proxy** (`worker/modelproxy/proxy.go`, with Anthropic's adapter in
+`worker/anthropic/auth.go`, mounted at `modelproxy.RoutePattern(anthropic.Vendor)` on the callback
+server beside the GitHub-token route). [The model proxy](../../worker/README.md#the-model-proxy)
+in `worker/README.md` lists what it forwards and every status it answers. What it guarantees:
 - It forwards a call only when the bearer verifies as the execution's secret and the execution is
   live (below). Claude Code's connectivity probe, `HEAD` or `GET` on `…/api/hello`, is answered
   locally without authentication and never forwarded.
@@ -57,6 +57,17 @@ forwards and every status it answers. What it guarantees:
 - On an upstream 401 it re-resolves the run's token once. It retries the call only if the token
   changed, that is, was rotated mid-run.
 - It never logs a header, a body or the token.
+
+**The mechanism is vendor-neutral; Anthropic is its adapter.** The proxy is a credential-injecting
+reverse proxy, split by dependency inversion in a ports-and-adapters shape. `worker/modelproxy`
+holds the mechanism (stand-in verification, liveness, the path cleaning, the body cap, streaming
+and the rejected-credential retry) and owns the port, `modelproxy.UpstreamAuth`, which says how a
+pod presents its stand-in, what is answered locally, which paths go upstream, how the real
+credential rides on a request and how upstream refuses it. Everything Anthropic-specific above,
+the `Bearer` stand-in, the `api/hello` probe, the `/v1/` allowlist, replacing `Authorization` and
+dropping `X-Api-Key`, and 401 as a refused token, is `anthropic.Auth`. It satisfies the port
+structurally, so neither package imports the other, and `worker/run.go` wires them. A test fails if
+the proxy's own code names a vendor, and the proxy's tests run against a fake adapter.
 
 Supported clients are the base image's pinned Claude Code and images built on it. Any other
 client must be Claude Code reached through `ANTHROPIC_BASE_URL`, calling only `/v1/` paths.
@@ -100,7 +111,7 @@ together: keyed by execution alone, a pod could name another run inside that win
 that run's token. So while the api-server can be reached, a finished execution's stand-in stops
 working within 60 s on every Worker, the one that launched it included.
 
-The route tells "not live" from "could not ask":
+The proxy tells "not live" from "could not ask":
 - **Not live:** the api-server reports another status, or refuses the execution with a 4xx. That
   is a 403, even on the Worker that launched the execution.
 - **Could not ask:** a network error, a timeout, an api-server 5xx, or a 401, 408 or 429, which
@@ -123,18 +134,19 @@ agents keep working through the outage.
 
 The secret check splits the same way as liveness: a secret that doesn't match is a 401, a hash
 the Worker couldn't recover is a 503. That split lives in `checkSecret`, which the existing
-`verifySecret` wraps, so the callback, heartbeat and GitHub-token routes answer exactly as before.
+`verifySecret` wraps and `callback.SecretVerifier` hands to the model proxy, so the callback,
+heartbeat and GitHub-token routes answer exactly as before.
 
 **The hash cache is left alone.** `HashCache` keeps a finished execution's hash for the life of the
 process. Dropping it at completion would also change how a late or retried callback and heartbeat
-from that execution are answered. Liveness is checked by the Claude route itself instead.
+from that execution are answered. Liveness is checked by the model proxy itself instead.
 
 ## Re-resolving the token is an optional interface
 
 A Worker that did not launch an execution, after a restart or as a second Worker of the Fleet,
 does not hold its run's token. It re-resolves it through `credential.ClaudeTokenSource`
-(`worker/credential/provider.go`), which the route finds by type-asserting the Worker's
-`credential.Provider`. The local provider implements it by re-reading its own folder or
+(`worker/credential/provider.go`), which `worker/run.go` finds by type-asserting the Worker's
+`credential.Provider` and hands the proxy as its `modelproxy.CredentialSource`. The local provider implements it by re-reading its own folder or
 environment. A Worker whose control plane attaches the token implements it by asking the control
 plane.
 
@@ -160,9 +172,9 @@ path that works without it:
 | Credential renewal | Each process renews only its own credentials. A blank answer keeps the live one. | `renewOnce`, `credentialCache` in `worker/run.go` |
 | Temporal | Both poll the Fleet's task queue, and Temporal gives each task to one of them. A launched node's activity is completed by id, so either Worker can relay the pod's callback and heartbeats. | `fleetSupervisor.serve` in `worker/run.go`, `activityCompleter.resolve` in `worker/completer.go` |
 | `HashCache` | On a miss the executor recovers the hash from the execution's Kubernetes Secret or container environment. | `checkSecret` in `worker/callback/handler.go`, `ResolveJobSecretHash` in each executor |
-| `PendingCache` | On a miss, callbacks and heartbeats rebuild the activity's by-id address from the run and execution ids. The GitHub-token and Claude routes ask the api-server; during an api-server outage the Claude route answers 503 instead of admitting the execution. | `worker/completer.go`, `runBinding` in `worker/run.go` |
-| `ClaudeTokens` | On a miss the route re-resolves through `credential.ClaudeTokenSource`. | `ClaudeHandler.token` in `worker/callback/claude.go` |
-| Liveness cache | It only caches the api-server's answer. On a miss the route asks again. | `refuseUnlessLive` in `worker/callback/claude.go` |
+| `PendingCache` | On a miss, callbacks and heartbeats rebuild the activity's by-id address from the run and execution ids. The GitHub-token route and the model proxy ask the api-server; during an api-server outage the model proxy answers 503 instead of admitting the execution. | `worker/completer.go`, `runBinding` in `worker/run.go` |
+| `CredentialStore` | On a miss the proxy re-resolves through its `CredentialSource`, which the Worker backs with `credential.ClaudeTokenSource`. | `Proxy.credential` in `worker/modelproxy/proxy.go` |
+| Liveness cache | It only caches the api-server's answer. On a miss the proxy asks again. | `refuseUnlessLive` in `worker/modelproxy/proxy.go` |
 | Loops | The renewal loop and the credential health monitor act only for their own process. The Kubernetes executor runs no loop, because each Job expires by its own TTL. The Docker janitor decides from labels on the daemon and tolerates an object already gone, so two janitors on one daemon apply the same rules. | `renewLoop` in `worker/run.go`, `worker/health.go`, `runJanitor` in `worker/executor/docker/docker.go` |
 
 Rebuilding a predecessor's by-id address needs the Worker to serve exactly one Temporal namespace
@@ -170,13 +182,13 @@ Rebuilding a predecessor's by-id address needs the Worker to serve exactly one T
 callbacks, whether the two overlap or one follows the other.
 
 **Drain.** On shutdown the callback server stops accepting new connections and lets in-flight
-requests finish for up to `CLAUDE_DRAIN_TIMEOUT`, which defaults to 10 minutes, Claude Code's own
+requests finish for up to `MODEL_PROXY_DRAIN_TIMEOUT`, which defaults to 10 minutes, Claude Code's own
 default API timeout (`worker/callback/server.go`, `worker/worker.go`). Before this entry it waited
 10 s. The server sets no read or write timeout, which would cut a streamed response short. A call
 cut anyway fails with a network error, and Claude Code retries it.
 
 What the drain does not cover:
-- One `http.Server` serves callbacks, heartbeats, GitHub tokens and the Claude route. So a stuck
+- One `http.Server` serves callbacks, heartbeats, GitHub tokens and the model proxy. So a stuck
   callback connection can also hold the process's exit for up to the drain limit.
 - New connections are refused from the moment shutdown starts. Claude Code retries a refused model
   call within the budget below, and a heartbeat is sent again on its next tick. A pod's final
@@ -201,7 +213,7 @@ drains, and Claude Code's retry covers a call cut at the limit.
 Kubernetes `Recreate` strategy, the old Worker refuses every new connection for its whole drain,
 and the new one starts only after it exits. A 10-minute drain there would turn the old 10 s gap
 into minutes of refused calls, longer than Claude Code retries. Such a deployment sets
-`CLAUDE_DRAIN_TIMEOUT` to about 90 s, leaving the new Worker over a minute to start within the
+`MODEL_PROXY_DRAIN_TIMEOUT` to about 90 s, leaving the new Worker over a minute to start within the
 budget, with a stop grace period to match (120 s). Or it keeps Docker's default 10 s stop timeout,
 which cuts the drain at 10 s, as before this entry. The default stays 10 minutes because it serves
 new-first; Docker's and Kubernetes' default stop grace periods (10 s and 30 s) cut it short unless
@@ -256,15 +268,17 @@ a capability or version check there is the follow-up if Fleets run by other oper
 
 ## How it is checked
 
-- `worker/callback/claude_test.go` covers authentication, liveness, the path rules, header and body
-  pass-through, streaming, the 401 retry, cancellation, and that no token reaches a log.
-  `worker/callback/server_test.go` covers the drain.
+- `worker/modelproxy/proxy_test.go` covers, through a fake adapter, authentication, liveness, the
+  path rules, pass-through, streaming, the rejected-credential retry and cancellation.
+  `worker/anthropic/proxy_test.go` runs the proxy with `anthropic.Auth` for Anthropic's header and
+  path rules, the 401 retry and that no token reaches a log; `worker/anthropic/auth_test.go` tests
+  each `Auth` method. `worker/callback/server_test.go` covers the drain.
 - `worker/activity/activities_test.go` checks what a pod launches with.
   `TestExecute_AINode_podGetsStandInAndBaseURL_notTheRealToken` asserts that an AI node's
   environment and credentials, which the executor writes into the pod and its Secret, carry the
   stand-in and base URL and never the real token; the script-node tests assert they carry neither.
 - `agent-images/claude-code/test/live/repo-sessions-live.sh` authenticates exactly as a pod does,
-  through a dev harness that serves the route alone (`worker/cmd/claude-route-dev`). The real token
+  through a dev harness that serves the proxy alone (`worker/cmd/model-proxy-dev`). The real token
   lives only in the harness. Run it whenever the Claude Code pin moves.
 - `web-ui/e2e/specs/claude-via-worker.spec.ts` runs a seeded AI node with the real Claude Code
   against a WireMock `/v1/messages` stub that accepts only the stack's test token, so the node

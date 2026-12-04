@@ -383,7 +383,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         GraphTemplate t = createTemplate(
                 GRAPH_ID_CLAUDE_VIA_WORKER,
                 "e2e-claude-via-worker",
-                "E2E test: a real Claude Code call goes through the Worker's Claude route");
+                "E2E test: a real Claude Code call goes through the Worker's model proxy");
         t.setSystem(true);
         templateRepo.save(t);
         createNode(t, ai, "ask_claude", true, "{\"max_turns\": 1}");

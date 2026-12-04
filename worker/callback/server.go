@@ -23,18 +23,18 @@ type Server struct {
 }
 
 // NewServer builds a Server listening on port, routing /api/v1/callback, /api/v1/heartbeat and
-// /api/v1/github-token to handler, heartbeat and githubToken respectively, and /api/v1/claude/ to
-// claude. A nil githubToken or claude leaves that route unserved. drain is how long Shutdown
-// lets an in-flight model call finish.
-func NewServer(port int, handler *Handler, heartbeat *HeartbeatHandler, githubToken, claude http.Handler, drain time.Duration) *Server {
+// /api/v1/github-token to handler, heartbeat and githubToken respectively, and each modelRoutes
+// pattern to its handler. A nil githubToken, or a nil or empty modelRoutes, leaves those routes
+// unserved. drain is how long Shutdown lets an in-flight model-proxy call finish.
+func NewServer(port int, handler *Handler, heartbeat *HeartbeatHandler, githubToken http.Handler, modelRoutes map[string]http.Handler, drain time.Duration) *Server {
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/callback", handler)
 	mux.Handle("/api/v1/heartbeat", heartbeat)
 	if githubToken != nil {
 		mux.Handle("/api/v1/github-token", githubToken)
 	}
-	if claude != nil {
-		mux.Handle(ClaudeRoutePattern, claude)
+	for pattern, h := range modelRoutes {
+		mux.Handle(pattern, h)
 	}
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

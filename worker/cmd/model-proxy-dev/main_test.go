@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestClaudeRouteDev_writesBaseURLAndSecret_neverPrintsThem(t *testing.T) {
+func TestModelProxyDev_writesBaseURLAndSecret_neverPrintsThem(t *testing.T) {
 	const realToken = "tok-123"
 	var gotAuth string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -29,7 +29,7 @@ func TestClaudeRouteDev_writesBaseURLAndSecret_neverPrintsThem(t *testing.T) {
 	defer upstream.Close()
 
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "claude-route-dev")
+	bin := filepath.Join(dir, "model-proxy-dev")
 	build := exec.Command("go", "build", "-o", bin, ".")
 	out, err := build.CombinedOutput()
 	require.NoError(t, err, string(out))
@@ -37,7 +37,7 @@ func TestClaudeRouteDev_writesBaseURLAndSecret_neverPrintsThem(t *testing.T) {
 	outFile := filepath.Join(dir, "route.json")
 	var stderr bytes.Buffer
 	cmd := exec.Command(bin, "-out", outFile)
-	cmd.Env = append(os.Environ(), "CLAUDE_ROUTE_DEV_TOKEN="+realToken, "ANTHROPIC_API_URL="+upstream.URL)
+	cmd.Env = append(os.Environ(), "MODEL_PROXY_DEV_TOKEN="+realToken, "ANTHROPIC_API_URL="+upstream.URL)
 	cmd.Stderr = &stderr
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
@@ -59,6 +59,7 @@ func TestClaudeRouteDev_writesBaseURLAndSecret_neverPrintsThem(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(raw, &cfg))
 	require.NotEmpty(t, cfg.Secret)
+	assert.Contains(t, cfg.BaseURL, "/api/v1/model/anthropic/")
 
 	req, err := http.NewRequest(http.MethodPost, cfg.BaseURL+"/v1/messages", strings.NewReader("{}"))
 	require.NoError(t, err)
@@ -77,14 +78,14 @@ func TestClaudeRouteDev_writesBaseURLAndSecret_neverPrintsThem(t *testing.T) {
 	assert.Contains(t, stderr.String(), "listening on")
 }
 
-func TestClaudeRouteDev_fatalWithoutToken(t *testing.T) {
+func TestModelProxyDev_fatalWithoutToken(t *testing.T) {
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "claude-route-dev")
+	bin := filepath.Join(dir, "model-proxy-dev")
 	out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput()
 	require.NoError(t, err, string(out))
 	cmd := exec.Command(bin, "-out", filepath.Join(dir, "r.json"))
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
 	msg, err := cmd.CombinedOutput()
 	require.Error(t, err)
-	assert.Contains(t, string(msg), "CLAUDE_ROUTE_DEV_TOKEN")
+	assert.Contains(t, string(msg), "MODEL_PROXY_DEV_TOKEN")
 }

@@ -17,9 +17,11 @@ import (
 	temporalactivity "go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dangtrivan15/choruskube/worker/anthropic"
 	"github.com/dangtrivan15/choruskube/worker/callback"
 	"github.com/dangtrivan15/choruskube/worker/credential"
 	"github.com/dangtrivan15/choruskube/worker/executor"
+	"github.com/dangtrivan15/choruskube/worker/modelproxy"
 	"github.com/dangtrivan15/choruskube/worker/workload"
 )
 
@@ -54,7 +56,7 @@ func newTestActivities(t *testing.T, captured *map[string]interface{}) *Activiti
 	acts.CallbackURL = "http://callback:9090/api/v1/callback"
 	acts.APIServerURL = "http://api-server.invalid"
 	acts.SetCredentials(passThroughCredentials{})
-	acts.SetClaudeTokens(callback.NewClaudeTokens(time.Now))
+	acts.SetAnthropicCredentials(modelproxy.NewCredentialStore(time.Now))
 	return acts
 }
 
@@ -184,7 +186,7 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor(t *testing.T) {
 	acts.CallbackURL = "http://worker:9090/api/v1/callback"
 	acts.APIServerURL = "http://api-server.invalid"
 	acts.SetCredentials(passThroughCredentials{})
-	acts.SetClaudeTokens(callback.NewClaudeTokens(time.Now))
+	acts.SetAnthropicCredentials(modelproxy.NewCredentialStore(time.Now))
 
 	params := ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{
@@ -271,7 +273,7 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor_CachesFullPendingCompletion(t *
 	acts.CallbackURL = "http://worker:9090/api/v1/callback"
 	acts.APIServerURL = "http://api-server.invalid"
 	acts.SetCredentials(passThroughCredentials{})
-	acts.SetClaudeTokens(callback.NewClaudeTokens(time.Now))
+	acts.SetAnthropicCredentials(modelproxy.NewCredentialStore(time.Now))
 
 	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{
@@ -328,7 +330,7 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor_ForwardsBounds(t *testing.T) {
 	acts.CallbackURL = "http://worker:9090/api/v1/callback"
 	acts.APIServerURL = "http://api-server.invalid"
 	acts.SetCredentials(passThroughCredentials{})
-	acts.SetClaudeTokens(callback.NewClaudeTokens(time.Now))
+	acts.SetAnthropicCredentials(modelproxy.NewCredentialStore(time.Now))
 
 	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{
@@ -375,7 +377,7 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor_ForwardsRegistryCredentials(t *
 	acts.CallbackURL = "http://worker:9090/api/v1/callback"
 	acts.APIServerURL = "http://api-server.invalid"
 	acts.SetCredentials(passThroughCredentials{})
-	acts.SetClaudeTokens(callback.NewClaudeTokens(time.Now))
+	acts.SetAnthropicCredentials(modelproxy.NewCredentialStore(time.Now))
 
 	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{
@@ -422,7 +424,7 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor_ForwardsDindImage(t *testing.T)
 	acts.CallbackURL = "http://worker:9090/api/v1/callback"
 	acts.APIServerURL = "http://api-server.invalid"
 	acts.SetCredentials(passThroughCredentials{})
-	acts.SetClaudeTokens(callback.NewClaudeTokens(time.Now))
+	acts.SetAnthropicCredentials(modelproxy.NewCredentialStore(time.Now))
 
 	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{
@@ -487,7 +489,7 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor_ForwardsMemoryRequests(t *testi
 			acts.CallbackURL = "http://worker:9090/api/v1/callback"
 			acts.APIServerURL = "http://api-server.invalid"
 			acts.SetCredentials(passThroughCredentials{})
-			acts.SetClaudeTokens(callback.NewClaudeTokens(time.Now))
+			acts.SetAnthropicCredentials(modelproxy.NewCredentialStore(time.Now))
 
 			_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 				Identity: Identity{NodeExecutionID: uuid.New(), RunID: stubbedRun(t), TemplateNodeID: uuid.New()},
@@ -523,7 +525,7 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor_PrepareErrorPropagates(t *testi
 	acts.CallbackURL = "http://worker:9090/api/v1/callback"
 	acts.APIServerURL = "http://api-server.invalid"
 	acts.SetCredentials(passThroughCredentials{})
-	acts.SetClaudeTokens(callback.NewClaudeTokens(time.Now))
+	acts.SetAnthropicCredentials(modelproxy.NewCredentialStore(time.Now))
 
 	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{
@@ -566,7 +568,7 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor_ExecuteErrorPropagates(t *testi
 	acts.CallbackURL = "http://worker:9090/api/v1/callback"
 	acts.APIServerURL = "http://api-server.invalid"
 	acts.SetCredentials(passThroughCredentials{})
-	acts.SetClaudeTokens(callback.NewClaudeTokens(time.Now))
+	acts.SetAnthropicCredentials(modelproxy.NewCredentialStore(time.Now))
 
 	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{
@@ -610,7 +612,7 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor_CompleteErrorPropagates(t *test
 	acts.CallbackURL = "http://worker:9090/api/v1/callback"
 	acts.APIServerURL = "http://api-server.invalid"
 	acts.SetCredentials(passThroughCredentials{})
-	acts.SetClaudeTokens(callback.NewClaudeTokens(time.Now))
+	acts.SetAnthropicCredentials(modelproxy.NewCredentialStore(time.Now))
 
 	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{
@@ -671,7 +673,7 @@ func TestExecuteLocally_RestoresAgentLaunchedLog(t *testing.T) {
 	acts.CallbackURL = "http://worker:9090/api/v1/callback"
 	acts.APIServerURL = "http://api-server.invalid"
 	acts.SetCredentials(passThroughCredentials{})
-	acts.SetClaudeTokens(callback.NewClaudeTokens(time.Now))
+	acts.SetAnthropicCredentials(modelproxy.NewCredentialStore(time.Now))
 
 	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{
@@ -724,7 +726,7 @@ func TestExecuteAINode_RestoresPromptResolvedLog(t *testing.T) {
 	acts.CallbackURL = "http://worker:9090/api/v1/callback"
 	acts.APIServerURL = "http://api-server.invalid"
 	acts.SetCredentials(passThroughCredentials{})
-	acts.SetClaudeTokens(callback.NewClaudeTokens(time.Now))
+	acts.SetAnthropicCredentials(modelproxy.NewCredentialStore(time.Now))
 
 	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{
@@ -2387,7 +2389,7 @@ func launchWithCredentials(t *testing.T, provider credential.Provider, executorT
 	acts := NewWithExecutor(mockClient, mockExec, callback.NewHashCache())
 	acts.CallbackURL = "http://worker:9090/api/v1/callback"
 	acts.APIServerURL = "http://api-server.invalid"
-	acts.SetClaudeTokens(callback.NewClaudeTokens(time.Now))
+	acts.SetAnthropicCredentials(modelproxy.NewCredentialStore(time.Now))
 	if provider != nil {
 		acts.SetCredentials(provider)
 	}
@@ -2471,7 +2473,7 @@ func TestExecuteLocally_LocalWorkerWithoutClaudeTokenFailsTheNodeBeforeLaunch(t 
 	acts.CallbackURL = "http://worker:9090/api/v1/callback"
 	acts.APIServerURL = "http://api-server.invalid"
 	acts.SetCredentials(credential.NewLocal(t.TempDir(), nil, nil, nil, nil, nil, nil))
-	acts.SetClaudeTokens(callback.NewClaudeTokens(time.Now))
+	acts.SetAnthropicCredentials(modelproxy.NewCredentialStore(time.Now))
 
 	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{NodeExecutionID: uuid.New(), RunID: runID, TemplateNodeID: uuid.New()},
@@ -2503,7 +2505,7 @@ func TestExecuteLocally_ProviderErrorFailsBeforeLaunch(t *testing.T) {
 	acts.CallbackURL = "http://worker:9090/api/v1/callback"
 	acts.APIServerURL = "http://api-server.invalid"
 	acts.SetCredentials(&fakeCredentials{err: boom})
-	acts.SetClaudeTokens(callback.NewClaudeTokens(time.Now))
+	acts.SetAnthropicCredentials(modelproxy.NewCredentialStore(time.Now))
 
 	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{NodeExecutionID: uuid.New(), RunID: runID, TemplateNodeID: uuid.New()},
@@ -2538,7 +2540,7 @@ func TestExecuteLocally_GitHubTokenURLPointsAtTheWorker(t *testing.T) {
 	acts.CallbackURL = "http://worker:9090/api/v1/callback"
 	acts.APIServerURL = "http://api-server.invalid"
 	acts.SetCredentials(passThroughCredentials{})
-	acts.SetClaudeTokens(callback.NewClaudeTokens(time.Now))
+	acts.SetAnthropicCredentials(modelproxy.NewCredentialStore(time.Now))
 
 	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{NodeExecutionID: nodeExecID, RunID: runID, TemplateNodeID: uuid.New()},
@@ -2565,9 +2567,9 @@ func TestGitHubTokenURL_CallbackBaseVariants(t *testing.T) {
 	}
 }
 
-// launchForClaudeTokens runs one local execution of a node of executorType with the given
+// launchForAnthropicCredentials runs one local execution of a node of executorType with the given
 // provider token and returns what the executor was asked to launch.
-func launchForClaudeTokens(t *testing.T, executorType string, tokens *callback.ClaudeTokens, prepToken string) (executor.ExecutionParams, uuid.UUID, uuid.UUID, error) {
+func launchForAnthropicCredentials(t *testing.T, executorType string, tokens *modelproxy.CredentialStore, prepToken string) (executor.ExecutionParams, uuid.UUID, uuid.UUID, error) {
 	t.Helper()
 	runID := stubbedRun(t)
 	nodeExecID := uuid.New()
@@ -2591,7 +2593,7 @@ func launchForClaudeTokens(t *testing.T, executorType string, tokens *callback.C
 	acts.APIServerURL = "http://api-server.invalid"
 	acts.SetCredentials(passThroughCredentials{})
 	if tokens != nil {
-		acts.SetClaudeTokens(tokens)
+		acts.SetAnthropicCredentials(tokens)
 	}
 	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{NodeExecutionID: nodeExecID, RunID: runID, TemplateNodeID: uuid.New()},
@@ -2604,12 +2606,12 @@ func launchForClaudeTokens(t *testing.T, executorType string, tokens *callback.C
 }
 
 func TestExecute_AINode_podGetsStandInAndBaseURL_notTheRealToken(t *testing.T) {
-	tokens := callback.NewClaudeTokens(time.Now)
-	params, run, exec, err := launchForClaudeTokens(t, "ai", tokens, "real-token-XYZ")
+	tokens := modelproxy.NewCredentialStore(time.Now)
+	params, run, exec, err := launchForAnthropicCredentials(t, "ai", tokens, "real-token-XYZ")
 	requirePending(t, err)
 
 	assert.Equal(t, params.JobSecret, params.Credentials.ClaudeOAuthToken)
-	assert.Equal(t, "http://worker:9090/api/v1/claude/"+run.String()+"/"+exec.String(), params.Environment["ANTHROPIC_BASE_URL"])
+	assert.Equal(t, "http://worker:9090/api/v1/model/anthropic/"+run.String()+"/"+exec.String(), params.Environment["ANTHROPIC_BASE_URL"])
 	assert.Equal(t, "1", params.Environment["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"])
 	assert.NotContains(t, fmt.Sprintf("%#v", params), "real-token-XYZ")
 	raw, mErr := json.Marshal(params)
@@ -2618,8 +2620,8 @@ func TestExecute_AINode_podGetsStandInAndBaseURL_notTheRealToken(t *testing.T) {
 }
 
 func TestExecute_AINode_storesTheRealTokenForTheRun(t *testing.T) {
-	tokens := callback.NewClaudeTokens(time.Now)
-	_, run, _, err := launchForClaudeTokens(t, "ai", tokens, "real-token-XYZ")
+	tokens := modelproxy.NewCredentialStore(time.Now)
+	_, run, _, err := launchForAnthropicCredentials(t, "ai", tokens, "real-token-XYZ")
 	requirePending(t, err)
 
 	got, ok := tokens.Get(run)
@@ -2628,8 +2630,8 @@ func TestExecute_AINode_storesTheRealTokenForTheRun(t *testing.T) {
 }
 
 func TestExecute_scriptNode_getsNoStandInNoBaseURL(t *testing.T) {
-	tokens := callback.NewClaudeTokens(time.Now)
-	params, run, _, err := launchForClaudeTokens(t, "script", tokens, "")
+	tokens := modelproxy.NewCredentialStore(time.Now)
+	params, run, _, err := launchForAnthropicCredentials(t, "script", tokens, "")
 	requirePending(t, err)
 
 	assert.Empty(t, params.Credentials.ClaudeOAuthToken)
@@ -2640,8 +2642,8 @@ func TestExecute_scriptNode_getsNoStandInNoBaseURL(t *testing.T) {
 }
 
 func TestExecute_scriptNode_launchesWithoutATokenItsProviderReturned(t *testing.T) {
-	tokens := callback.NewClaudeTokens(time.Now)
-	params, run, _, err := launchForClaudeTokens(t, "script", tokens, "real-token-XYZ")
+	tokens := modelproxy.NewCredentialStore(time.Now)
+	params, run, _, err := launchForAnthropicCredentials(t, "script", tokens, "real-token-XYZ")
 	requirePending(t, err)
 
 	assert.Empty(t, params.Credentials.ClaudeOAuthToken)
@@ -2651,15 +2653,15 @@ func TestExecute_scriptNode_launchesWithoutATokenItsProviderReturned(t *testing.
 	assert.False(t, ok)
 }
 
-func TestExecute_noClaudeTokenStore_failsBeforePrepare(t *testing.T) {
-	_, _, _, err := launchForClaudeTokens(t, "ai", nil, "real-token-XYZ")
+func TestExecute_noAnthropicCredentialStore_failsBeforePrepare(t *testing.T) {
+	_, _, _, err := launchForAnthropicCredentials(t, "ai", nil, "real-token-XYZ")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "SetClaudeTokens")
+	assert.Contains(t, err.Error(), "SetAnthropicCredentials")
 }
 
-func TestWorkerClaudeBaseURL(t *testing.T) {
+func TestWorkerModelBaseURL(t *testing.T) {
 	run, exec := uuid.New(), uuid.New()
-	suffix := "/api/v1/claude/" + run.String() + "/" + exec.String()
+	suffix := "/api/v1/model/anthropic/" + run.String() + "/" + exec.String()
 	for name, tc := range map[string]struct{ callback, want string }{
 		"standard":           {"http://worker:9090/api/v1/callback", "http://worker:9090" + suffix},
 		"trailing slash":     {"http://worker:9090/api/v1/callback/", "http://worker:9090" + suffix},
@@ -2667,6 +2669,6 @@ func TestWorkerClaudeBaseURL(t *testing.T) {
 		"no callback suffix": {"http://worker:9090", "http://worker:9090" + suffix},
 		"bare with slash":    {"http://worker:9090/", "http://worker:9090" + suffix},
 	} {
-		assert.Equal(t, tc.want, workerClaudeBaseURL(tc.callback, run, exec), name)
+		assert.Equal(t, tc.want, workerModelBaseURL(tc.callback, anthropic.Vendor, run, exec), name)
 	}
 }

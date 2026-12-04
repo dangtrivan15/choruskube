@@ -90,20 +90,20 @@ func TestDockerConfigFromEnv_StagingDirDefaultsToStablePath(t *testing.T) {
 	assert.Equal(t, "/tmp/choruskube-agent-staging", cfg.StagingDir)
 }
 
-func TestMain_badClaudeDrainTimeoutIsFatal(t *testing.T) {
-	_, err := baseConfigFromEnv(envMap(map[string]string{"CLAUDE_DRAIN_TIMEOUT": "ten minutes"}))
+func TestMain_badModelProxyDrainTimeoutIsFatal(t *testing.T) {
+	_, err := baseConfigFromEnv(envMap(map[string]string{"MODEL_PROXY_DRAIN_TIMEOUT": "ten minutes"}))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "CLAUDE_DRAIN_TIMEOUT")
+	assert.Contains(t, err.Error(), "MODEL_PROXY_DRAIN_TIMEOUT")
 }
 
-func TestMain_claudeDrainTimeoutParsedAndUnsetIsZero(t *testing.T) {
-	cfg, err := baseConfigFromEnv(envMap(map[string]string{"CLAUDE_DRAIN_TIMEOUT": "90s"}))
+func TestMain_modelProxyDrainTimeoutParsedAndUnsetIsZero(t *testing.T) {
+	cfg, err := baseConfigFromEnv(envMap(map[string]string{"MODEL_PROXY_DRAIN_TIMEOUT": "90s"}))
 	require.NoError(t, err)
-	assert.Equal(t, 90*time.Second, cfg.ClaudeDrainTimeout)
+	assert.Equal(t, 90*time.Second, cfg.ModelProxyDrainTimeout)
 
 	cfg, err = baseConfigFromEnv(envMap(nil))
 	require.NoError(t, err)
-	assert.Zero(t, cfg.ClaudeDrainTimeout)
+	assert.Zero(t, cfg.ModelProxyDrainTimeout)
 }
 
 func TestMain_anthropicAPIURLReachesConfig(t *testing.T) {

@@ -126,13 +126,13 @@ func main() {
 }
 
 // baseConfigFromEnv builds the part of worker.Config that comes straight from the environment.
-// A malformed CLAUDE_DRAIN_TIMEOUT is an error: a typo must not silently fall back to the default.
+// A malformed MODEL_PROXY_DRAIN_TIMEOUT is an error: a typo must not silently fall back to the default.
 func baseConfigFromEnv(getenv func(string) string) (worker.Config, error) {
 	var drain time.Duration
-	if raw := getenv("CLAUDE_DRAIN_TIMEOUT"); raw != "" {
+	if raw := getenv("MODEL_PROXY_DRAIN_TIMEOUT"); raw != "" {
 		d, err := time.ParseDuration(raw)
 		if err != nil {
-			return worker.Config{}, fmt.Errorf("invalid CLAUDE_DRAIN_TIMEOUT %q: %w", raw, err)
+			return worker.Config{}, fmt.Errorf("invalid MODEL_PROXY_DRAIN_TIMEOUT %q: %w", raw, err)
 		}
 		drain = d
 	}
@@ -141,10 +141,10 @@ func baseConfigFromEnv(getenv func(string) string) (worker.Config, error) {
 		APIServerURL:    getenv("API_SERVER_URL"),
 		CallbackURL:     getenv("CALLBACK_URL"),
 		// Opt-in, so a deployment against a TLS Temporal cannot lose TLS by omission.
-		TemporalTLSDisabled: getenv("TEMPORAL_TLS_DISABLED") == "true",
-		GitHubAPIURL:        getenv("GITHUB_API_URL"),
-		AnthropicAPIURL:     getenv("ANTHROPIC_API_URL"),
-		ClaudeDrainTimeout:  drain,
+		TemporalTLSDisabled:    getenv("TEMPORAL_TLS_DISABLED") == "true",
+		GitHubAPIURL:           getenv("GITHUB_API_URL"),
+		AnthropicAPIURL:        getenv("ANTHROPIC_API_URL"),
+		ModelProxyDrainTimeout: drain,
 	}
 	// This binary always holds its own credentials: there is no other plane to offer it.
 	cfg.CredentialPlane = worker.LocalCredentialPlane(

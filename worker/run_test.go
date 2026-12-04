@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dangtrivan15/choruskube/worker/callback"
 	credprov "github.com/dangtrivan15/choruskube/worker/credential"
+	"github.com/dangtrivan15/choruskube/worker/modelproxy"
 	"github.com/dangtrivan15/choruskube/worker/workload"
 )
 
@@ -342,7 +342,7 @@ func TestRunBinding_ExecutionLive_RunningIsLive(t *testing.T) {
 
 func TestRunBinding_ExecutionLive_CompletedIsNot(t *testing.T) {
 	b, runID, execID := liveBinding(t, "completed")
-	require.ErrorIs(t, b.ExecutionLive(context.Background(), runID, execID), callback.ErrExecutionNotLive)
+	require.ErrorIs(t, b.ExecutionLive(context.Background(), runID, execID), modelproxy.ErrExecutionNotLive)
 }
 
 // apiAnswering is a binding whose API server answers every request with code.
@@ -359,11 +359,11 @@ func apiAnswering(t *testing.T, code int) runBinding {
 func TestRunBinding_ExecutionLive_APIRefusesTheExecution_IsNotLive(t *testing.T) {
 	for _, code := range []int{http.StatusNotFound, http.StatusForbidden} {
 		err := apiAnswering(t, code).ExecutionLive(context.Background(), uuid.New(), uuid.New())
-		assert.ErrorIs(t, err, callback.ErrExecutionNotLive, "%d", code)
+		assert.ErrorIs(t, err, modelproxy.ErrExecutionNotLive, "%d", code)
 	}
 }
 
-// Getting no answer is not one, so the Claude route can answer it with a retryable 503.
+// Getting no answer is not one, so the model proxy can answer it with a retryable 503.
 func TestRunBinding_ExecutionLive_CouldNotAsk_IsNotNotLive(t *testing.T) {
 	gone := httptest.NewServer(http.NotFoundHandler())
 	gone.Close()
@@ -377,6 +377,32 @@ func TestRunBinding_ExecutionLive_CouldNotAsk_IsNotNotLive(t *testing.T) {
 	for name, b := range cases {
 		err := b.ExecutionLive(context.Background(), uuid.New(), uuid.New())
 		require.Error(t, err, name)
-		assert.NotErrorIs(t, err, callback.ErrExecutionNotLive, name)
+		assert.NotErrorIs(t, err, modelproxy.ErrExecutionNotLive, name)
 	}
+}
+
+// reResolvingProvider is a provider that can also re-resolve a run's Claude token.
+type reResolvingProvider struct {
+	fakeHealthProvider
+	gotRun uuid.UUID
+}
+
+func (p *reResolvingProvider) ClaudeToken(_ context.Context, runID uuid.UUID) (string, error) {
+	p.gotRun = runID
+	return "re-resolved-token", nil
+}
+
+// A provider that cannot re-resolve gives the proxy no source at all: a source wrapping a nil
+// interface's method would panic on a cold Worker's first call instead of answering 503.
+func TestClaudeTokenSource_onlyForAProviderThatCanReResolve(t *testing.T) {
+	assert.Nil(t, claudeTokenSource(&fakeHealthProvider{}))
+
+	p := &reResolvingProvider{}
+	src := claudeTokenSource(p)
+	require.NotNil(t, src)
+	run := uuid.New()
+	got, err := src.Credential(context.Background(), run)
+	require.NoError(t, err)
+	assert.Equal(t, "re-resolved-token", got)
+	assert.Equal(t, run, p.gotRun)
 }

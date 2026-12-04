@@ -4,7 +4,7 @@
 # Dockerfile pins; CI never runs it (not named test-*.sh). Re-run it whenever CLAUDE_CODE_VERSION
 # moves. It runs about a dozen Claude sessions.
 #
-# It authenticates exactly as a pod does: a dev harness runs the Worker's Claude route and holds
+# It authenticates exactly as a pod does: a dev harness runs the Worker's model proxy and holds
 # the real token, and claude gets only a stand-in secret and ANTHROPIC_BASE_URL pointing at it.
 #
 # WARNING: those sessions run with --dangerously-skip-permissions on this machine's real
@@ -55,7 +55,7 @@ source "$LIB"
 REPO_SESSION_SERVER=$SERVER
 REPO_SESSION_PROMPT=$PROMPT
 REPO_SESSION_BASE_PROMPT=$BASE_PROMPT
-ROUTE_DIR=${CLAUDE_ROUTE_WORKER_DIR:-$SRC/../../worker}
+PROXY_DIR=${MODEL_PROXY_WORKER_DIR:-$SRC/../../worker}
 
 # The image sets these for every process, so the checks run under them too.
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1 \
@@ -94,24 +94,24 @@ mkdir -p "$W/bin"
 # The repo-session server starts `claude` from PATH, so it must find the pinned binary.
 ln -s "$CLAUDE" "$W/bin/claude"
 
-# Start the Worker's Claude route alone. Only it holds the real token: LIVE_CLAUDE_TOKEN is
+# Start the Worker's model proxy alone. Only it holds the real token: LIVE_CLAUDE_TOKEN is
 # dropped from this shell, so every claude below sees the stand-in secret and nothing else.
-(cd "$ROUTE_DIR" && go build -o "$W/claude-route-dev" ./cmd/claude-route-dev) \
-  || die "could not build the Claude route harness in $ROUTE_DIR"
-CLAUDE_ROUTE_DEV_TOKEN="$LIVE_CLAUDE_TOKEN" "$W/claude-route-dev" -out "$W/route.json" \
-  < /dev/null 2> "$W/claude-route.log" &
-ROUTE_PID=$!
-LAUNCHED="$LAUNCHED $ROUTE_PID"
+(cd "$PROXY_DIR" && go build -o "$W/model-proxy-dev" ./cmd/model-proxy-dev) \
+  || die "could not build the model proxy harness in $PROXY_DIR"
+MODEL_PROXY_DEV_TOKEN="$LIVE_CLAUDE_TOKEN" "$W/model-proxy-dev" -out "$W/proxy.json" \
+  < /dev/null 2> "$W/model-proxy.log" &
+PROXY_PID=$!
+LAUNCHED="$LAUNCHED $PROXY_PID"
 unset LIVE_CLAUDE_TOKEN
 i=0
-while [ ! -s "$W/route.json" ]; do
-  kill -0 "$ROUTE_PID" 2>/dev/null || die "the Claude route harness exited: $(cat "$W/claude-route.log")"
-  [ "$i" -lt 100 ] || die "the Claude route harness did not start within 10 s"
+while [ ! -s "$W/proxy.json" ]; do
+  kill -0 "$PROXY_PID" 2>/dev/null || die "the model proxy harness exited: $(cat "$W/model-proxy.log")"
+  [ "$i" -lt 100 ] || die "the model proxy harness did not start within 10 s"
   sleep 0.1
   i=$((i+1))
 done
-ANTHROPIC_BASE_URL=$(jq -r '.base_url' "$W/route.json")
-STAND_IN=$(jq -r '.secret' "$W/route.json")
+ANTHROPIC_BASE_URL=$(jq -r '.base_url' "$W/proxy.json")
+STAND_IN=$(jq -r '.secret' "$W/proxy.json")
 export ANTHROPIC_BASE_URL CLAUDE_CODE_OAUTH_TOKEN=$STAND_IN JOB_SECRET=$STAND_IN
 unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
 
@@ -558,15 +558,15 @@ check_sigterm() {
   verdict "SIGTERM to the root mid-call leaves no repo session or Bash job behind"
 }
 
-# Run last: a path the route refuses fails a check only if claude reached for it.
+# Run last: a path the proxy refuses fails a check only if claude reached for it.
 check_no_blocked_paths() {
   local served
-  served=$(grep -c 'msg="claude route"' "$W/claude-route.log" 2>/dev/null || true)
-  [ "${served:-0}" -ge 1 ] || problem "the route served no request, so claude did not go through it"
-  if grep -q 'claude route: blocked path' "$W/claude-route.log" 2>/dev/null; then
-    problem "claude called a path the route blocks: $(grep -m1 'claude route: blocked path' "$W/claude-route.log" | cut -c1-200)"
+  served=$(grep -c 'msg="model proxy"' "$W/model-proxy.log" 2>/dev/null || true)
+  [ "${served:-0}" -ge 1 ] || problem "the proxy served no request, so claude did not go through it"
+  if grep -q 'model proxy: blocked path' "$W/model-proxy.log" 2>/dev/null; then
+    problem "claude called a path the proxy blocks: $(grep -m1 'model proxy: blocked path' "$W/model-proxy.log" | cut -c1-200)"
   fi
-  verdict "every request claude made went through the route, and none was a blocked path"
+  verdict "every request claude made went through the proxy, and none was a blocked path"
 }
 
 echo "claude $VERSION ($CLAUDE), model $MODEL, fixtures in $W"

@@ -1,5 +1,5 @@
-// Command claude-route-dev serves the Worker's Claude route alone, for live checks that must
-// authenticate through it as an agent pod does. The real token lives only in this process.
+// Command model-proxy-dev serves the Worker's Anthropic model proxy alone, for live checks that
+// must authenticate through it as an agent pod does. The real token lives only in this process.
 package main
 
 import (
@@ -18,8 +18,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/dangtrivan15/choruskube/worker/anthropic"
 	"github.com/dangtrivan15/choruskube/worker/callback"
 	"github.com/dangtrivan15/choruskube/worker/executor"
+	"github.com/dangtrivan15/choruskube/worker/modelproxy"
 )
 
 // staticRuns admits the one seeded execution of the one seeded run, always live.
@@ -27,20 +29,16 @@ type staticRuns struct{ run, exec uuid.UUID }
 
 func (s staticRuns) RunOf(execID uuid.UUID) (uuid.UUID, bool) { return s.run, execID == s.exec }
 
-func (s staticRuns) ExecutionInRun(_ context.Context, runID, execID uuid.UUID) error {
+func (s staticRuns) ExecutionLive(_ context.Context, runID, execID uuid.UUID) error {
 	if runID != s.run || execID != s.exec {
-		return callback.ErrExecutionNotLive
+		return modelproxy.ErrExecutionNotLive
 	}
 	return nil
 }
 
-func (s staticRuns) ExecutionLive(ctx context.Context, runID, execID uuid.UUID) error {
-	return s.ExecutionInRun(ctx, runID, execID)
-}
-
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "claude-route-dev:", err)
+		fmt.Fprintln(os.Stderr, "model-proxy-dev:", err)
 		os.Exit(1)
 	}
 }
@@ -52,15 +50,15 @@ func run() error {
 	if *out == "" {
 		return errors.New("-out is required")
 	}
-	token := os.Getenv("CLAUDE_ROUTE_DEV_TOKEN")
+	token := os.Getenv("MODEL_PROXY_DEV_TOKEN")
 	if token == "" {
-		return errors.New("CLAUDE_ROUTE_DEV_TOKEN is not set")
+		return errors.New("MODEL_PROXY_DEV_TOKEN is not set")
 	}
 	upstream := os.Getenv("ANTHROPIC_API_URL")
 	if upstream == "" {
-		upstream = "https://api.anthropic.com"
+		upstream = anthropic.DefaultUpstream
 	}
-	// The route logs through slog; the live script greps stderr for its blocked-path warning.
+	// The proxy logs through slog; the live script greps stderr for its blocked-path warning.
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 
 	secret, hash, err := executor.GenerateJobSecret()
@@ -70,24 +68,25 @@ func run() error {
 	runs := staticRuns{run: uuid.New(), exec: uuid.New()}
 	cache := callback.NewHashCache()
 	cache.Put(runs.exec, hash)
-	tokens := callback.NewClaudeTokens(time.Now)
+	tokens := modelproxy.NewCredentialStore(time.Now)
 	tokens.Put(runs.run, token)
 
-	handler, err := callback.NewClaudeHandler(callback.ClaudeHandlerConfig{
-		Cache: cache, Runs: runs, Tokens: tokens, Upstream: upstream,
+	proxy, err := modelproxy.New(modelproxy.Config{
+		Auth: anthropic.Auth{}, Verifier: callback.NewSecretVerifier(cache, nil), Runs: runs,
+		Credentials: tokens, Upstream: upstream,
 	})
 	if err != nil {
-		return fmt.Errorf("build Claude route: %w", err)
+		return fmt.Errorf("build model proxy: %w", err)
 	}
 	mux := http.NewServeMux()
-	mux.Handle(callback.ClaudeRoutePattern, handler)
+	mux.Handle(modelproxy.RoutePattern(anthropic.Vendor), proxy)
 
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", *listen, err)
 	}
 	cfg, err := json.Marshal(map[string]string{
-		"base_url": fmt.Sprintf("http://%s/api/v1/claude/%s/%s", ln.Addr(), runs.run, runs.exec),
+		"base_url": modelproxy.BaseURL("http://"+ln.Addr().String(), anthropic.Vendor, runs.run, runs.exec),
 		"secret":   secret,
 	})
 	if err != nil {
