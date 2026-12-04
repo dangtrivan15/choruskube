@@ -56,13 +56,20 @@ type Activities struct {
 	// executeLocally before launch and fails every gate GitHub step, which has no other token
 	// source.
 	credentials credential.Provider
-	gh          *github.Client
+	// claudeTokens holds each AI run's real Claude token for the Worker's Claude route; the pod
+	// only ever holds a stand-in. nil fails executeLocally for an AI node before prepare.
+	claudeTokens *callback.ClaudeTokens
+	gh           *github.Client
 }
 
 // SetCredentials sets the provider that decides what an agent pod launches with and where a
 // Worker's GitHub token comes from. Call it before registering the Activities with a Temporal
 // worker; executeLocally refuses to run without one.
 func (a *Activities) SetCredentials(p credential.Provider) { a.credentials = p }
+
+// SetClaudeTokens sets the store the Worker's Claude route reads each run's real token from.
+// Call it before registering the Activities; an AI node refuses to launch without one.
+func (a *Activities) SetClaudeTokens(s *callback.ClaudeTokens) { a.claudeTokens = s }
 
 // SetGitHub sets the client for GitHub calls made on the Worker. Call it before registering the
 // Activities with a Temporal worker.
@@ -391,6 +398,12 @@ func workerGitHubTokenURL(callbackURL string, runID, nodeExecID uuid.UUID) strin
 	return fmt.Sprintf("%s/api/v1/github-token?run_id=%s&execution_id=%s", base, runID, nodeExecID)
 }
 
+// workerClaudeBaseURL addresses the Worker's Claude route on the host the pod already calls back to.
+func workerClaudeBaseURL(callbackURL string, runID, nodeExecID uuid.UUID) string {
+	base := strings.TrimSuffix(strings.TrimRight(callbackURL, "/"), "/api/v1/callback")
+	return fmt.Sprintf("%s/api/v1/claude/%s/%s", base, runID, nodeExecID)
+}
+
 // executeLocally resolves credentials via prepare, launches the workload itself through
 // a.executor, then reports the result via complete.
 func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params ExecuteAINodeFromSnapshotParams, configJSON map[string]interface{}) (CallbackResult, error) {
@@ -398,6 +411,9 @@ func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params
 	// to decide what the pod launches with, so nothing about this node should proceed at all.
 	if a.credentials == nil {
 		return CallbackResult{}, errors.New("no credential provider set: call SetCredentials before registering the Activities")
+	}
+	if runsClaude(params.Node.ExecutorType) && a.claudeTokens == nil {
+		return CallbackResult{}, errors.New("no Claude token store set: call SetClaudeTokens before registering the Activities")
 	}
 
 	prep, err := a.client.PrepareWorkload(ctx, workload.PrepareParams{
@@ -441,7 +457,19 @@ func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params
 		Registry:         toExecRegistry(agent.Registry),
 	}
 
+	// The pod gets the execution's job secret as a stand-in; the real token stays in the Worker.
+	var env map[string]string
+	if runsClaude(params.Node.ExecutorType) {
+		a.claudeTokens.Put(runID, agent.ClaudeOAuthToken)
+		creds.ClaudeOAuthToken = secret
+		env = map[string]string{
+			"ANTHROPIC_BASE_URL":                       workerClaudeBaseURL(a.CallbackURL, runID, params.Identity.NodeExecutionID),
+			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+		}
+	}
+
 	execParams := executor.ExecutionParams{
+		Environment:     env,
 		RunID:           runID,
 		NodeExecutionID: params.Identity.NodeExecutionID,
 		NodeID:          params.Identity.TemplateNodeID,
