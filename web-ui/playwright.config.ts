@@ -69,8 +69,10 @@ export default defineConfig({
     /* Base URL for the web UI served by Docker Compose */
     baseURL: process.env.E2E_BASE_URL ?? "http://localhost:23000",
 
-    /* Collect trace on first retry */
-    trace: "on-first-retry",
+    /* Retain the trace of any attempt that FAILED, including one a retry later turns green.
+     * `on-first-retry` traces the retry instead, so a flake that passes on retry keeps a trace
+     * of the passing run and none of the failure. */
+    trace: "retain-on-failure",
 
     /* Screenshot on failure */
     screenshot: "only-on-failure",
