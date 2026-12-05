@@ -214,9 +214,10 @@ narrower mechanism than a serial project — but it needs a version bump and re-
 Failure modes here are schedule-dependent; a single green run is not evidence of a fix.
 
 - `E2E_WORKERS=4` (or higher) widens the overlap window.
-- Set `trace: "retain-on-failure"` in `playwright.config.ts`. The default `on-first-retry`
-  records the **retry**, so a flake that passes on retry keeps a trace of the passing
-  attempt and none of the failure.
+- Every failed attempt keeps its trace (`trace: "retain-on-failure"`), including one a
+  retry turns green, and a `browser-errors` attachment: console errors and warnings,
+  uncaught page errors, failed requests and each open page's URL. Read that first; it is in
+  `results.json` too, so a blank page's cause shows without opening the trace.
 - Failure screenshots are captured after the test body completes, so a `finally` block
   that deletes fixtures runs first and the screenshot shows post-cleanup state. Screenshot
   inside the `catch`, or move cleanup to an `afterEach`, when you need the real picture.

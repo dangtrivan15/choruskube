@@ -243,6 +243,26 @@ describe("AuthProvider", () => {
     expect(screen.getByText("Logout")).toBeInTheDocument();
   });
 
+  it("shows the error screen with Retry when init rejects, not the splash", async () => {
+    const { isAuthEnabled, initAuth } = await import("@/lib/oidc");
+    vi.mocked(isAuthEnabled).mockReturnValue(true);
+    vi.mocked(initAuth).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    render(
+      <AuthProvider>
+        <ContextProbe />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Authentication Error")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Authenticating...")).not.toBeInTheDocument();
+    expect(screen.getByText("Retry")).toBeInTheDocument();
+    expect(screen.getByText("Logout")).toBeInTheDocument();
+  });
+
   it("refetches /me when the window gains focus (debounced to once per 30s)", async () => {
     const { isAuthEnabled, initAuth, getToken, getClaims } = await import("@/lib/oidc");
     const { api } = await import("@/lib/api");
