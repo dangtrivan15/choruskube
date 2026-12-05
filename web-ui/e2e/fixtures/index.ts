@@ -2,6 +2,8 @@
  * Custom Playwright fixtures for ChorusKube E2E tests.
  *
  * Extends the base test with:
+ *   - a `context` that makes toasts click-through and, when a test fails, attaches the
+ *     browser's errors (`browser-errors`)
  *   - `api`: a TestApiClient instance for backend orchestration
  *   - Page Objects for each major UI area
  */
@@ -13,6 +15,7 @@ import {
   type RepoGroupSummary,
   type WorkflowRun,
 } from "../helpers/api-client";
+import { recordBrowserErrors } from "../helpers/browser-errors";
 import { installToastClickThrough } from "../helpers/toast";
 import { NavigationPage } from "../pages/navigation.page";
 import { RunListPage } from "../pages/run-list.page";
@@ -101,9 +104,11 @@ async function adoptOrStartRun(
 }
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
-  context: async ({ context }, use) => {
+  context: async ({ context }, use, testInfo) => {
     await installToastClickThrough(context);
+    const attachBrowserErrors = recordBrowserErrors(context);
     await use(context);
+    await attachBrowserErrors(testInfo);
   },
 
   api: async ({}, use) => {
