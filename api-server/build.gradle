@@ -86,6 +86,9 @@ dependencies {
     testFixturesApi 'org.springframework.boot:spring-boot-starter-test'
     testFixturesApi 'org.testcontainers:testcontainers:2.0.3'
     testFixturesApi 'org.testcontainers:testcontainers-postgresql:2.0.3'
+    // GateDecisionUpdateStandIn's public API takes/mocks a WorkflowStub and its Update types, so a
+    // consuming test class needs these on its own compile classpath too.
+    testFixturesApi 'io.temporal:temporal-sdk:1.27.0'
 
     // The control-plane GitHub call-site guard (test fixtures) is built on ArchUnit's bytecode
     // import. Implementation, not Api: the guard's own public API exposes no ArchUnit type, so a

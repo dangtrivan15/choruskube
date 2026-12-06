@@ -2,6 +2,7 @@ package com.choruskube.core.dto;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 /**
@@ -20,4 +21,12 @@ public record SignalRequest(
         @NotBlank String decision,
         @Size(max = 20000) String feedback,
         String attachmentRefs,
-        @Valid RoadmapCandidatesDocument editedCandidates) {}
+        @Valid RoadmapCandidatesDocument editedCandidates,
+        @Size(max = 64) @Pattern(regexp = "[A-Za-z0-9-]+") String clickKey) {
+
+    /** Pre-{@code clickKey} shape, kept so every existing caller compiles unchanged. */
+    public SignalRequest(
+            String decision, String feedback, String attachmentRefs, RoadmapCandidatesDocument editedCandidates) {
+        this(decision, feedback, attachmentRefs, editedCandidates, null);
+    }
+}

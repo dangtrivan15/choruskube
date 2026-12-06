@@ -14,6 +14,7 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/dangtrivan15/choruskube/orchestrator/internal/activity"
 	"github.com/dangtrivan15/choruskube/orchestrator/internal/state"
@@ -37,11 +38,20 @@ type DAGExecutorTestSuite struct {
 	heldApproval string
 	claimsMu     sync.Mutex
 	claims       []activity.GateRef
+	// claimHeldCall is the shared ClaimHeldApproval mock registration itself, so a test can
+	// delay it (e.g. to land a decision update while the gate is still mid-claimHeld, before
+	// gateState.waiting flips true) without registering a second, never-reached On() call.
+	claimHeldCall *testsuite.MockCallWrapper
 	// cleanupPlan and cleanupPlanErr back the shared PlanBranchCleanup stub (default: an empty
 	// plan, no error), for the same registration-order reason as placementDecision. Every
 	// completed run now reaches branch cleanup, so every such test needs the stub.
 	cleanupPlan    activity.BranchCleanupPlan
 	cleanupPlanErr error
+	// gateDecisionVersion backs the shared gateDecisionUpdateChange GetVersion mock, for the
+	// same registration-order reason as placementDecision. Default DefaultVersion keeps every
+	// existing human-gate test on the signal path unchanged; a Workflow-Update test sets this to
+	// workflow.Version(1) before running the workflow.
+	gateDecisionVersion workflow.Version
 }
 
 // claimedRefs returns every gate ClaimHeldApproval was asked about, in order.
@@ -65,7 +75,7 @@ func (s *DAGExecutorTestSuite) SetupTest() {
 
 	s.heldApproval = ""
 	s.claims = nil
-	s.env.OnActivity("ClaimHeldApproval", mock.Anything, mock.Anything).
+	s.claimHeldCall = s.env.OnActivity("ClaimHeldApproval", mock.Anything, mock.Anything).
 		Return(func(_ context.Context, ref activity.GateRef) (string, error) {
 			s.claimsMu.Lock()
 			defer s.claimsMu.Unlock()
@@ -78,6 +88,12 @@ func (s *DAGExecutorTestSuite) SetupTest() {
 	s.env.OnActivity("PlanBranchCleanup", mock.Anything, mock.Anything).
 		Return(func(_ context.Context, _ activity.BranchCleanupPlanParams) (activity.BranchCleanupPlan, error) {
 			return s.cleanupPlan, s.cleanupPlanErr
+		}).Maybe()
+
+	s.gateDecisionVersion = workflow.DefaultVersion
+	s.env.OnGetVersion(gateDecisionUpdateChange, workflow.DefaultVersion, workflow.Version(1)).
+		Return(func(string, workflow.Version, workflow.Version) workflow.Version {
+			return s.gateDecisionVersion
 		}).Maybe()
 }
 

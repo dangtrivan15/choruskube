@@ -1091,3 +1091,99 @@ func TestGateFinalize_TheContextStillBoundsTheCall(t *testing.T) {
 		}
 	})
 }
+
+// --- Gate decision (Workflow Update intake) ---
+
+func TestOpenGate_SendsDecisionIntakeAndParsesTheMarkerBack(t *testing.T) {
+	runID, execID := uuid.New(), uuid.New()
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPut, r.Method)
+		assert.Equal(t, fmt.Sprintf("/internal/runs/%s/node-executions/%s/status", runID, execID), r.URL.Path)
+		var got map[string]any
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&got))
+		assert.Equal(t, "update", got["decisionIntake"])
+		w.Write([]byte(`{"decisionIntake":"update"}`))
+	})
+
+	intake := "update"
+	resp, err := client.OpenGate(context.Background(), runID, execID, OpenGateRequest{
+		Status: "awaiting_human", DecisionIntake: &intake,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "update", resp.DecisionIntake)
+}
+
+func TestOpenGate_AbsentMarkerDecodesToEmptyNotAnError(t *testing.T) {
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{}`))
+	})
+
+	resp, err := client.OpenGate(context.Background(), uuid.New(), uuid.New(), OpenGateRequest{Status: "awaiting_human"})
+	require.NoError(t, err)
+	assert.Equal(t, "", resp.DecisionIntake)
+}
+
+func gateDecisionClaimPath(runID, execID uuid.UUID) string {
+	return fmt.Sprintf("/internal/runs/%s/node-executions/%s/gate-decision/claim", runID, execID)
+}
+
+func TestClaimGateDecision_SendsTheRightBody(t *testing.T) {
+	runID, execID, decisionID := uuid.New(), uuid.New(), uuid.New()
+	raw := json.RawMessage(`{"a":1}`)
+
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.Equal(t, gateDecisionClaimPath(runID, execID), r.URL.Path)
+		var got GateClaimRequest
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&got))
+		assert.Equal(t, GateClaimRequest{
+			Decision: "approved", Feedback: "lgtm", AttachmentRefs: "{}",
+			EditedCandidates: &raw,
+			StorySpecMove:    &GateClaimStorySpecMove{FromVersion: 1, ToVersion: 2, Guidance: "tighten scope"},
+			DecisionID:       decisionID,
+		}, got)
+		w.Write([]byte(`{"result":"done","attachmentRefs":"{}"}`))
+	})
+
+	resp, err := client.ClaimGateDecision(context.Background(), runID, execID, GateClaimRequest{
+		Decision: "approved", Feedback: "lgtm", AttachmentRefs: "{}",
+		EditedCandidates: &raw,
+		StorySpecMove:    &GateClaimStorySpecMove{FromVersion: 1, ToVersion: 2, Guidance: "tighten scope"},
+		DecisionID:       decisionID,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, resp.Result)
+	assert.Equal(t, "done", *resp.Result)
+}
+
+func TestClaimGateDecision_RejectionsAreNonRetryable(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusNotFound, http.StatusConflict} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(status)
+				w.Write([]byte("rejected"))
+			})
+
+			_, err := client.ClaimGateDecision(context.Background(), uuid.New(), uuid.New(), GateClaimRequest{Decision: "approved"})
+			appErr, ok := err.(*temporal.ApplicationError)
+			require.Truef(t, ok, "want the *ApplicationError itself, got %T: %v", err, err)
+			assert.True(t, appErr.NonRetryable())
+			assert.Equal(t, GateDecisionRejectedType, appErr.Type())
+		})
+	}
+}
+
+func TestClaimGateDecision_OtherStatusesStayRetryable(t *testing.T) {
+	for _, status := range []int{http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(status)
+			})
+
+			_, err := client.ClaimGateDecision(context.Background(), uuid.New(), uuid.New(), GateClaimRequest{Decision: "approved"})
+			require.Error(t, err)
+			var appErr *temporal.ApplicationError
+			assert.False(t, errors.As(err, &appErr), "a transport/server failure must stay retryable")
+		})
+	}
+}

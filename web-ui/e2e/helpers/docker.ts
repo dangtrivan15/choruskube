@@ -1,7 +1,8 @@
 /**
  * docker.ts — Docker-CLI helpers for e2e specs that need to see what the Docker executor
  * actually launched: `specs/workload-lifetime.spec.ts` (container/volume/staging-dir reclaim)
- * and `specs/agent-run-scope.spec.ts` (an agent's real `JOB_SECRET` and `output_path`).
+ * and `specs/agent-run-scope.spec.ts` (an agent's real `JOB_SECRET` and `output_path`), plus
+ * pausing a stack service for `specs/gate-decision-orchestrator-outage.spec.ts`.
  *
  * The REST API has no route for raw container/volume inspection -- the Worker's Docker executor
  * is the only thing that ever talks to the daemon directly (see
@@ -69,6 +70,59 @@ async function findWorkerContainer(): Promise<string | null> {
     "{{.Names}}",
   ]);
   return splitLines(stdout)[0] ?? null;
+}
+
+// docker-compose.e2e.yaml's `name:`. Other stacks on the same daemon define the same services, and
+// pausing one of theirs would leave this stack's orchestrator running while the spec asserts an outage.
+const E2E_COMPOSE_PROJECT = "choruskube-e2e";
+
+/** The e2e stack's one running `service` container; throws unless exactly one matches. */
+async function runningE2eServiceContainer(service: string): Promise<string> {
+  const { stdout } = await run("docker", [
+    "ps",
+    "--filter",
+    `label=com.docker.compose.project=${E2E_COMPOSE_PROJECT}`,
+    "--filter",
+    `label=com.docker.compose.service=${service}`,
+    "--filter",
+    "status=running",
+    "--format",
+    "{{.Names}}",
+  ]);
+  const names = splitLines(stdout);
+  if (names.length !== 1) {
+    throw new Error(
+      `expected one running ${service} container in compose project ${E2E_COMPOSE_PROJECT}, found ${names.length}`,
+    );
+  }
+  return names[0];
+}
+
+/**
+ * Pauses the e2e stack's `service` container (`docker pause`), freezing every process in it
+ * without stopping it -- e2e/specs/gate-decision-orchestrator-outage.spec.ts uses this on
+ * `orchestrator` to prove a gate decision's behavior when its workflow has no worker to process it.
+ */
+export async function pauseComposeService(service: string): Promise<void> {
+  await run("docker", ["pause", await runningE2eServiceContainer(service)]);
+}
+
+/** Reverses {@link pauseComposeService}; a no-op when the container is not paused. */
+export async function unpauseComposeService(service: string): Promise<void> {
+  const { stdout } = await run("docker", [
+    "ps",
+    "--filter",
+    `label=com.docker.compose.project=${E2E_COMPOSE_PROJECT}`,
+    "--filter",
+    `label=com.docker.compose.service=${service}`,
+    "--filter",
+    "status=paused",
+    "--format",
+    "{{.Names}}",
+  ]);
+  for (const name of splitLines(stdout)) {
+    await run("docker", ["unpause", name]);
+  }
 }
 
 // Must match the DOCKER_STAGING_DIR the worker service is given in docker-compose.e2e.yaml

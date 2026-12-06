@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.choruskube.core.GateDecisionUpdateStandIn;
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.dto.SignalRequest;
@@ -268,6 +269,106 @@ public class HumanGateDecisionFlowTest extends SharedContextTest {
         com.fasterxml.jackson.databind.JsonNode signalPayload = objectMapper.valueToTree(captor.getValue());
         assertThat(signalPayload.get("decision").asText()).isEqualTo("approved");
         assertThat(signalPayload.get("feedback").asText()).contains("Looks great");
+    }
+
+    @Test
+    void signalHumanDecision_onAnUpdateIntakeGate_claimsThroughTheStandIn_andRecordsTheDecision() throws Exception {
+        var run = createRunWithHumanGate();
+        NodeExecution exec = new NodeExecution();
+        exec.setWorkflowRunId(run.runId());
+        exec.setTemplateNodeId(run.humanTemplateNodeId());
+        exec.setGraphVersion(1);
+        exec.setIteration(1);
+        exec.setStatus(NodeExecutionStatus.awaiting_human);
+        exec.setArtifactRefs("{}");
+        exec.setFinalizeMode("async");
+        exec.setDecisionIntake("update");
+        exec = execRepo.save(exec);
+        UUID execId = exec.getId();
+
+        GateDecisionUpdateStandIn standIn = new GateDecisionUpdateStandIn(mockMvc, objectMapper);
+        standIn.acceptAndClaim(mockStub, run.runId(), execId, UUID.randomUUID());
+
+        Map<String, String> signalBody = Map.of("decision", "redraft", "feedback", "needs more detail");
+
+        mockMvc.perform(post("/api/v1/runs/" + run.runId() + "/nodes/" + execId + "/signal")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(signalBody)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.outcome").value("signaled"));
+
+        NodeExecution reloaded = execRepo.findById(execId).orElseThrow();
+        assertThat(reloaded.getStatus()).isEqualTo(NodeExecutionStatus.running);
+        assertThat(reloaded.getDecision()).isEqualTo("redraft");
+        // The decision reached the workflow as a durable Update, never a signal.
+        Mockito.verify(mockStub, Mockito.never()).signal(ArgumentMatchers.anyString(), ArgumentMatchers.any());
+
+        // A second click gets today's text, and no second update reaches Temporal.
+        mockMvc.perform(post("/api/v1/runs/" + run.runId() + "/nodes/" + execId + "/signal")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("decision", "redraft"))))
+                .andExpect(status().isConflict())
+                .andExpect(content()
+                        .string(org.hamcrest.Matchers.containsString(
+                                "Cannot signal decision: node execution is not awaiting a human decision")));
+        Mockito.verify(mockStub, Mockito.times(1))
+                .startUpdate(ArgumentMatchers.any(io.temporal.client.UpdateOptions.class), ArgumentMatchers.any());
+    }
+
+    @Test
+    void signalHumanDecision_onAnUpdateIntakeGate_refusedByTheValidator_answers409() throws Exception {
+        var run = createRunWithHumanGate();
+        NodeExecution exec = new NodeExecution();
+        exec.setWorkflowRunId(run.runId());
+        exec.setTemplateNodeId(run.humanTemplateNodeId());
+        exec.setGraphVersion(1);
+        exec.setIteration(1);
+        exec.setStatus(NodeExecutionStatus.awaiting_human);
+        exec.setArtifactRefs("{}");
+        exec.setFinalizeMode("async");
+        exec.setDecisionIntake("update");
+        exec = execRepo.save(exec);
+        UUID execId = exec.getId();
+
+        GateDecisionUpdateStandIn standIn = new GateDecisionUpdateStandIn(mockMvc, objectMapper);
+        // GateUnknown, not GateNotWaiting: on a row still awaiting a decision the API resends that
+        // one through the gate's opening window, which only stretches this test.
+        standIn.refuse(mockStub, "GateUnknown");
+
+        mockMvc.perform(post("/api/v1/runs/" + run.runId() + "/nodes/" + execId + "/signal")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("decision", "redraft"))))
+                .andExpect(status().isConflict());
+
+        // Never claimed: the gate is exactly as it was before the refused update.
+        assertThat(execRepo.findById(execId).orElseThrow().getStatus()).isEqualTo(NodeExecutionStatus.awaiting_human);
+    }
+
+    @Test
+    void signalHumanDecision_onAnUpdateIntakeGate_expiredBeforeCompletion_answers503() throws Exception {
+        var run = createRunWithHumanGate();
+        NodeExecution exec = new NodeExecution();
+        exec.setWorkflowRunId(run.runId());
+        exec.setTemplateNodeId(run.humanTemplateNodeId());
+        exec.setGraphVersion(1);
+        exec.setIteration(1);
+        exec.setStatus(NodeExecutionStatus.awaiting_human);
+        exec.setArtifactRefs("{}");
+        exec.setFinalizeMode("async");
+        exec.setDecisionIntake("update");
+        exec = execRepo.save(exec);
+        UUID execId = exec.getId();
+
+        GateDecisionUpdateStandIn standIn = new GateDecisionUpdateStandIn(mockMvc, objectMapper);
+        standIn.acceptThenExpire(mockStub);
+
+        mockMvc.perform(post("/api/v1/runs/" + run.runId() + "/nodes/" + execId + "/signal")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("decision", "redraft"))))
+                .andExpect(status().isServiceUnavailable());
+
+        // Nothing was recorded, so the gate still awaits a decision.
+        assertThat(execRepo.findById(execId).orElseThrow().getStatus()).isEqualTo(NodeExecutionStatus.awaiting_human);
     }
 
     @Test

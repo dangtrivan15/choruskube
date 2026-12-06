@@ -25,12 +25,16 @@ import io.temporal.api.workflowservice.v1.DescribeTaskQueueRequest;
 import io.temporal.api.workflowservice.v1.DescribeTaskQueueResponse;
 import io.temporal.api.workflowservice.v1.GetSystemInfoRequest;
 import io.temporal.api.workflowservice.v1.GetSystemInfoResponse;
+import io.temporal.api.workflowservice.v1.PollWorkflowExecutionUpdateRequest;
+import io.temporal.api.workflowservice.v1.PollWorkflowExecutionUpdateResponse;
 import io.temporal.api.workflowservice.v1.SignalWorkflowExecutionRequest;
 import io.temporal.api.workflowservice.v1.SignalWorkflowExecutionResponse;
 import io.temporal.api.workflowservice.v1.StartWorkflowExecutionRequest;
 import io.temporal.api.workflowservice.v1.StartWorkflowExecutionResponse;
 import io.temporal.api.workflowservice.v1.TerminateWorkflowExecutionRequest;
 import io.temporal.api.workflowservice.v1.TerminateWorkflowExecutionResponse;
+import io.temporal.api.workflowservice.v1.UpdateWorkflowExecutionRequest;
+import io.temporal.api.workflowservice.v1.UpdateWorkflowExecutionResponse;
 import io.temporal.api.workflowservice.v1.WorkflowServiceGrpc;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowClientOptions;
@@ -150,6 +154,24 @@ class TemporalNamespaceCredentialInterceptorTest {
         assertThat(service.authFor("SignalWorkflowExecution")).isEqualTo("Bearer tok-a");
         assertThat(service.authFor("TerminateWorkflowExecution")).isEqualTo("Bearer tok-a");
         assertThat(service.authFor("DescribeTaskQueue")).isEqualTo("Bearer tok-a");
+    }
+
+    /** The gate-decision Update path's two RPCs carry their namespace's token exactly like a signal. */
+    @Test
+    void updateAndPollWorkflowExecutionUpdate_carryTheirNamespacesToken() throws Exception {
+        RecordingService service = start(tokensFor(Map.of("ns-a", "tok-a", "ns-b", "tok-b")));
+
+        stubs.blockingStub()
+                .updateWorkflowExecution(UpdateWorkflowExecutionRequest.newBuilder()
+                        .setNamespace("ns-a")
+                        .build());
+        stubs.blockingStub()
+                .pollWorkflowExecutionUpdate(PollWorkflowExecutionUpdateRequest.newBuilder()
+                        .setNamespace("ns-b")
+                        .build());
+
+        assertThat(service.authFor("UpdateWorkflowExecution")).isEqualTo("Bearer tok-a");
+        assertThat(service.authFor("PollWorkflowExecutionUpdate")).isEqualTo("Bearer tok-b");
     }
 
     /** The path the api-server's own callers take: namespace-bound clients over the one shared stubs. */
@@ -373,6 +395,25 @@ class TemporalNamespaceCredentialInterceptorTest {
                 GetSystemInfoRequest request, StreamObserver<GetSystemInfoResponse> responseObserver) {
             record("GetSystemInfo");
             responseObserver.onNext(GetSystemInfoResponse.newBuilder().build());
+            responseObserver.onCompleted();
+        }
+
+        @Override
+        public void updateWorkflowExecution(
+                UpdateWorkflowExecutionRequest request,
+                StreamObserver<UpdateWorkflowExecutionResponse> responseObserver) {
+            record("UpdateWorkflowExecution");
+            responseObserver.onNext(UpdateWorkflowExecutionResponse.newBuilder().build());
+            responseObserver.onCompleted();
+        }
+
+        @Override
+        public void pollWorkflowExecutionUpdate(
+                PollWorkflowExecutionUpdateRequest request,
+                StreamObserver<PollWorkflowExecutionUpdateResponse> responseObserver) {
+            record("PollWorkflowExecutionUpdate");
+            responseObserver.onNext(
+                    PollWorkflowExecutionUpdateResponse.newBuilder().build());
             responseObserver.onCompleted();
         }
     }
