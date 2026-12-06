@@ -87,7 +87,10 @@ public class WorkerNodeExecutionController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         authorizer.requireMayActOn(credential, runId);
-        runService.writeExecutionLog(runId, nodeExecId, request);
+        // A Worker can be tenant-operated; an id it supplied could otherwise silently suppress a
+        // log line the orchestrator later writes under that same id through its own route.
+        runService.writeExecutionLog(
+                runId, nodeExecId, new InternalWriteLogRequest(null, request.level(), request.message()));
         return ResponseEntity.status(HttpStatus.CREATED).build();
     }
 

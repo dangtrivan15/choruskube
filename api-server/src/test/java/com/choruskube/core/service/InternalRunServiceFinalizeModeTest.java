@@ -101,6 +101,11 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
 
     @Test
     void statusUpdate_withFinalizeMode_storesIt() {
+        // A gate's first-ever open starts from `pending`, not the shared fixture's `running` --
+        // which the widened guard now reserves for a gate a final decision already claimed.
+        gateExec.setStatus(NodeExecutionStatus.pending);
+        gateExec = execRepo.save(gateExec);
+
         internalRunService.updateNodeExecutionStatus(
                 run.getId(),
                 gateExec.getId(),
@@ -112,6 +117,9 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
 
     @Test
     void statusUpdate_withoutFinalizeMode_leavesItUntouched() {
+        gateExec.setStatus(NodeExecutionStatus.pending);
+        gateExec = execRepo.save(gateExec);
+
         internalRunService.updateNodeExecutionStatus(
                 run.getId(),
                 gateExec.getId(),
@@ -264,6 +272,22 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
         assertThat(execRepo.findById(gateExec.getId()).orElseThrow().getStatus())
                 .isEqualTo(NodeExecutionStatus.finalizing);
         assertThat(stampRepo.findById(stamp.getId()).orElseThrow().getStatus()).isEqualTo(GateStampStatus.finalizing);
+    }
+
+    @Test
+    void gateOpenWriteRetriedAfterAFinalDecisionClaimedIt_leavesTheGateRunning() {
+        gateExec.setFinalizeMode("async");
+        gateExec.setStatus(NodeExecutionStatus.running);
+        gateExec = execRepo.save(gateExec);
+
+        internalRunService.updateNodeExecutionStatus(
+                run.getId(),
+                gateExec.getId(),
+                new InternalUpdateNodeExecutionRequest("awaiting_human", null, null, null, null, null, "async"));
+
+        NodeExecution reloaded = execRepo.findById(gateExec.getId()).orElseThrow();
+        assertThat(reloaded.getStatus()).isEqualTo(NodeExecutionStatus.running);
+        assertThat(reloaded.getFinalizeMode()).isEqualTo("async");
     }
 
     @Test

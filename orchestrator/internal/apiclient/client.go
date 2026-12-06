@@ -334,8 +334,10 @@ func (c *Client) MarkTaskIssueClosed(ctx context.Context, taskID uuid.UUID, issu
 
 // --- Execution Log ---
 
-func (c *Client) WriteExecutionLog(ctx context.Context, runID, nodeExecID uuid.UUID, level, message string) error {
-	body := map[string]string{"level": level, "message": message}
+// WriteExecutionLog writes one log line under logID, an id the caller fixes from its own
+// identity so a Temporal retry of this step inserts nothing the second time.
+func (c *Client) WriteExecutionLog(ctx context.Context, runID, nodeExecID, logID uuid.UUID, level, message string) error {
+	body := map[string]string{"id": logID.String(), "level": level, "message": message}
 	_, err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/internal/runs/%s/node-executions/%s/logs", runID, nodeExecID), body)
 	if err != nil {
 		return fmt.Errorf("write execution log: %w", err)

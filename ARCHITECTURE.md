@@ -201,7 +201,9 @@ undone.
 A run found stale against the current default branch holds the approval instead of
 acting on it and routes to its own re-check; the workflow re-applies the held approval
 itself, inside its own event stream, the moment the gate reopens, so no reviewer click
-can race it.
+can race it. If that claim cannot finish, the gate's node fails like every other
+exhausted gate step, and the run waits for a retry rather than leaving the gate claimed
+past a reviewer's reach until its timeout.
 
 Task Delivery's Approve Task Spec and Final Approval also declare
 `story_version_recheck`. While the Task's Story spec is under revision an approval is
