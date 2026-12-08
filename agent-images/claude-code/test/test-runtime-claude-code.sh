@@ -48,6 +48,7 @@ jq -n '{a: "x\n\n", b: null, c: {d: "e"}}' > "$REQ"
 [ "$(claude_rt_field "$REQ" .a; printf y)" = "$(printf 'x\n\ny')" ] && ok "field keeps trailing newlines" || fail "field keeps trailing newlines"
 [ -z "$(claude_rt_field "$REQ" .b)" ] && ok "field: null prints nothing" || fail "field: null prints nothing"
 [ "$(claude_rt_field "$REQ" .c.d)" = "e" ] && ok "field: nested path" || fail "field: nested path"
+claude_rt_field "$TESTDIR/missing-field.json" .a >/dev/null 2>&1 && fail "field: a failing read returns non-zero" || ok "field: a failing read returns non-zero"
 
 # --- claude_rt_load_request ---
 WS="$TESTDIR/ws"
@@ -108,12 +109,15 @@ cat > "$BIN/claude" <<'FAKE'
 #!/bin/bash
 for a in "$@"; do printf '%s' "$a" | jq -Rs .; done | jq -sc . > "$ARGV_OUT"
 printf '%s|%s|%s|%s\n' "${MAX_MCP_OUTPUT_TOKENS:-}" "${BASH_DEFAULT_TIMEOUT_MS:-}" "${BASH_MAX_TIMEOUT_MS:-}" "$PATH" > "$ENV_OUT"
+# Booleans only: the token and URL values must never reach a file.
+printf '%s|%s\n' "$([ "${ANTHROPIC_BASE_URL:-}" = "${EXPECT_URL:-unset}" ] && echo true || echo false)" \
+  "$([ "${CLAUDE_CODE_OAUTH_TOKEN:-}" = "${JOB_SECRET:-unset}" ] && echo true || echo false)" > "$MAP_OUT"
 printf '%s\n' "${FAKE_STREAM:-}"
 echo "fake claude stderr" >&2
 exit "${FAKE_RC:-0}"
 FAKE
 chmod +x "$BIN/stdbuf" "$BIN/claude"
-export ARGV_OUT="$TESTDIR/argv.json" ENV_OUT="$TESTDIR/env.txt"
+export ARGV_OUT="$TESTDIR/argv.json" ENV_OUT="$TESTDIR/env.txt" MAP_OUT="$TESTDIR/map.txt"
 RUNWS="$TESTDIR/runws"; mkdir -p "$RUNWS/alpha" "$RUNWS/beta"
 SYS="$TESTDIR/sys.md"; printf 'system text\nline 2\n\n' > "$SYS"
 RR="$TESTDIR/run-req.json"; RES="$TESTDIR/out/result.json"; PROG="$TESTDIR/prog/progress.jsonl"
@@ -168,6 +172,15 @@ for level in low medium high xhigh max ultracode; do
   jq -e --arg l "$level" '[.[index("--effort")+1], (map(select(. == "--effort")) | length)] == [$l, 1]' "$ARGV_OUT" >/dev/null \
     && ok "effort $level reaches argv verbatim" || fail "effort $level reaches argv verbatim: $(cat "$ARGV_OUT")"
 done
+
+# run maps the neutral model env onto what claude reads (booleans only: no value is recorded)
+mkreq '"deep"' null null false null '[]'
+rm -f "$RES" "$MAP_OUT"
+RUN_RC=0
+FAKE_STREAM="$(stream "$INIT" "$OKR")" EXPECT_URL=http://w.invalid/n JOB_SECRET=js-not-recorded CHORUSKUBE_MODEL_BASE_URL=http://w.invalid/n \
+  CLAUDE_RT_STATE="$ST" HOME="$HM" PATH="$BIN:$PATH" env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_BASE_URL \
+  bash "$ADAPTER" run --request "$RR" >/dev/null 2>&1 || RUN_RC=$?
+[ "$RUN_RC" = 0 ] && [ "$(cat "$MAP_OUT")" = "true|true" ] && ok "run maps the neutral env for claude" || fail "run neutral env mapping ($RUN_RC: $(cat "$MAP_OUT" 2>/dev/null))"
 
 # outcomes
 mkreq '"deep"' null null false null '[]'

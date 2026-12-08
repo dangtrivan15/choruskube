@@ -8,6 +8,7 @@ RT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$RT_DIR/repo-session-lib.sh"
 # shellcheck source=/dev/null
 source "$RT_DIR/quota-lib.sh"
+: "${CLAUDE_RT_STATE:=/tmp/agent-runtime-claude-code}"
 
 claude_rt_describe() {
   printf '%s\n' '{"name":"claude-code","capabilities":["effort","quota_park","repo_sessions","resume","skills"],"tiers":{"deep":"opus","fast":"sonnet"}}'
@@ -33,7 +34,7 @@ claude_rt_model_for_tier() {
 # The trailing x keeps $(...) from stripping the value's own trailing newlines.
 claude_rt_field() {
   local v
-  v=$(jq -j "$2 | select(. != null)" "$1"; printf x) || return 1
+  v=$(jq -j "$2 | select(. != null)" "$1" && printf x) || return 1
   printf '%s' "${v%x}"
 }
 
@@ -83,6 +84,8 @@ claude_rt_cwd() {
   printf '%s\n' "$cwd"
 }
 
+# Claude Code never looks in subfolders of its cwd, so each repo needs --add-dir; in mode
+# `one` the cwd is the repo and already loads its config, so adding it again would double it.
 claude_rt_add_dir_args() {
   local d
   ADD_DIR_ARGS=()
@@ -225,10 +228,11 @@ claude_rt_run() {
   claude_rt_load_request "$req" || return 1
   # A non-zero exit must never leave an earlier attempt's result for the driver to read.
   rm -f "$RT_RESULT_FILE" || return 1
-  CLAUDE_RT_STATE="${CLAUDE_RT_STATE:-/tmp/agent-runtime-claude-code}"
   mkdir -p "$CLAUDE_RT_STATE" "$(dirname "$RT_PROGRESS_FILE")" || return 1
   claude_rt_map_env
   cd "$(claude_rt_cwd)" || return 1
+  # Only repo-session runs get the shims; older template versions run tools directly. The
+  # 600000 ms Bash timeout is Claude Code's maximum and must stay under the heartbeat timeout.
   if [ "$RS_MODE" != off ]; then
     export PATH="/usr/local/lib/choruskube/heavy-shims:$PATH"
     export BASH_DEFAULT_TIMEOUT_MS=600000 BASH_MAX_TIMEOUT_MS=600000
@@ -301,7 +305,6 @@ claude_rt_prepare() {
     return 1
   fi
   rm -f "$load_err"
-  CLAUDE_RT_STATE="${CLAUDE_RT_STATE:-/tmp/agent-runtime-claude-code}"
   mkdir -p "$CLAUDE_RT_STATE" && cp "$req" "$CLAUDE_RT_STATE/node-request.json" || {
     echo "could not save the request in $CLAUDE_RT_STATE"
     return 1
@@ -312,7 +315,10 @@ claude_rt_prepare() {
     return 1
   fi
   # Floored to the second, in the runner's toISOString form: the cost summary counts only calls at or after it.
-  date -u +%Y-%m-%dT%H:%M:%S.000Z > "$CLAUDE_RT_STATE/pod_started_at" || return 1
+  date -u +%Y-%m-%dT%H:%M:%S.000Z > "$CLAUDE_RT_STATE/pod_started_at" || {
+    echo "could not record the pod start time in $CLAUDE_RT_STATE"
+    return 1
+  }
   if [ "$RS_MODE" = "multi" ]; then
     if ! { mkdir -p "$RS_DIR" && repo_sessions_write_system_prompt "$RS_DIR"; }; then
       echo "could not prepare the repo-session state in $RS_DIR"
@@ -345,7 +351,6 @@ claude_rt_prepare() {
 claude_rt_finish() {
   local req="$1" runs out pid
   claude_rt_load_request "$req" || return 0
-  CLAUDE_RT_STATE="${CLAUDE_RT_STATE:-/tmp/agent-runtime-claude-code}"
   runs=$(cat "$CLAUDE_RT_STATE/runs" 2>/dev/null || echo 0)
   case "$runs" in '' | *[!0-9]*) runs=0 ;; esac
   # Sessions stop before the tail: lines they write while stopping must still reach the log.
@@ -372,14 +377,11 @@ claude_rt_finish() {
 
 # prepare saved the request; export and import run in a later process and read it back.
 claude_rt_load_saved_request() {
-  CLAUDE_RT_STATE="${CLAUDE_RT_STATE:-/tmp/agent-runtime-claude-code}"
   claude_rt_load_request "$CLAUDE_RT_STATE/node-request.json"
 }
 
-# stdout carries only the written path: the driver reads it through $(...). The GitHub token
-# is a local with its export attribute removed (a plain local keeps it when the name is already
-# in the environment), because redact_transcript reads it from this shell and an export would
-# reach every child.
+# stdout carries only the written path, which the driver reads through $(...). The token
+# local drops its export attribute (a plain local keeps it): an export would reach every child.
 claude_rt_export_session() {
   local sid="$1" out_dir="$2" src dirs count err_file err out packed=0
   local +x GITHUB_TOKEN_FOR_REDACTION=""
@@ -420,6 +422,7 @@ claude_rt_export_session() {
   fi
   rm -f "$err_file"
   if [ "$RS_MODE" != off ]; then
+    # The bundle's paths are built from the cwd: discovering one directory would park one session.
     repo_sessions_park_bundle "$(claude_rt_cwd)" "$sid" "$RS_DIR" "$out" && packed=1
   else
     redact_transcript "$src" "$out" && packed=1

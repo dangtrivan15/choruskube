@@ -21,8 +21,8 @@ PATH, `agent-runtime-<name>`, and the driver calls it only through subcommands w
 first runtime: `agent-images/claude-code/agent-runtime-claude-code`, with `quota-lib.sh`, `repo-session-lib.sh` and
 `repo-session/` beside it. The driver sources none of them.
 
-The runtime is `.runtime` in `config.json`. The driver checks that its name is well formed for every node. For an AI node
-it also checks that `agent-runtime-<name>` is on PATH (a script node never calls a runtime). Both checks run before the
+The runtime is `.runtime` in `config.json`. The driver checks that its name is well formed for every node. For every node but a
+script node (an AI, human or both node) it also checks that `agent-runtime-<name>` is on PATH; a script node never calls a runtime. Both checks run before the
 driver fetches any artifact, so a node naming a runtime its image lacks fails without side effects.
 
 ### Subcommands
@@ -30,7 +30,7 @@ driver fetches any artifact, so a node naming a runtime its image lacks fails wi
 | Subcommand | When the driver calls it | stdout | Exit code |
 |---|---|---|---|
 | `describe` | Not called by the driver; a test checks it. | `{"name","capabilities":[…],"tiers":{"deep","fast"}}` | 0 |
-| `prepare --request F` | Once, after the clone, for AI nodes only, before the system prompt's workspace section. | This node's system-prompt section, which may be empty. On failure, a reason whose last non-blank line the driver reports. | 0 = ok. Non-zero fails the node before it runs. |
+| `prepare --request F` | Once, after the clone, for every node but a script node, before the system prompt's workspace section. | This node's system-prompt section, which may be empty. On failure, a reason whose last non-blank line the driver reports. | 0 = ok. Non-zero fails the node before it runs. |
 | `run --request F` | Once per attempt. | Empty; progress goes to stderr. | 0 whenever it wrote `result_file`, including an agent-side error. Non-zero means the adapter itself broke. |
 | `finish --request F` | Once, inline at the end of the node, before the failure safety net, iff `prepare` succeeded. | Logs only. | Ignored. |
 | `export-session --session ID --out-dir D` | On a quota park that has a session id. | The absolute path of the one file it wrote into `D`. | 0 = ok. Non-zero: the driver parks without a session. |
@@ -69,7 +69,7 @@ The driver writes `/tmp/agent-runtime/request.json` before every call. `prompt` 
 | `final_text` | The runtime's final text, even when `outcome` is not `completed`; `""` when there is none. |
 | `partial_text` | The last assistant text, or `""`. |
 | `turns` | The turn count, or `null`. |
-| `error` | The reason when `outcome` is not `completed`, else `null`. |
+| `error` | The reason: always set for `error` and `max_turns` (the driver supplies one when it is empty); `quota_exhausted` may omit it, and the driver falls back to `quota exhausted`. `null` for `completed`. |
 | `resume_at` | Integer epoch seconds, set iff `outcome` is `quota_exhausted`. |
 | `cost_usd` | This attempt's cost. |
 
@@ -137,6 +137,7 @@ unchanged. Each addition has a reason in what the old script did.
 - `the agent produced no result after N attempts`, only for outcome `completed` with an empty `final_text`.
 - `agent runtime <name> could not prepare this node: <reason>`, including repo-session state and MCP config failures
   and the driver's own failure to create its directories.
+- `agent runtime <name> reported outcome '<o>' without an error`, when an `error` or `max_turns` outcome carries no error.
 - The quota fallback at the end of the node is `quota exhausted` when nothing else names a reason.
 - From the driver's client of the contract, each followed by ` (after N attempts)`:
   `agent runtime <name> returned an unknown outcome '<o>'`,

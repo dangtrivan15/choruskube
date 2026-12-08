@@ -17,7 +17,7 @@ USER root
 ARG CLAUDE_CODE_VERSION=2.1.280
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
 
-# The driver (agent-base's entrypoint) calls this runtime's adapter and libraries
+# The adapter sources quota-lib.sh and repo-session-lib.sh from its own directory, so they stay beside it.
 COPY quota-lib.sh /usr/local/bin/quota-lib.sh
 COPY repo-session-lib.sh /usr/local/bin/repo-session-lib.sh
 COPY agent-runtime-claude-code /usr/local/bin/agent-runtime-claude-code

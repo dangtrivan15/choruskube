@@ -246,6 +246,18 @@ else
   fail "run_agent: adapter call ($(cat "$FAKE_RT_LOG"))"
 fi
 
+# An error or max_turns outcome always carries an error; quota keeps the driver's own fallback.
+for oc in error max_turns; do
+  reset_fake
+  fake_result 1 "{\"outcome\":\"$oc\",\"session_id\":null,\"final_text\":\"\",\"error\":\"\"}"
+  harness '{"runtime":"fake"}' ai "$RUN_BODY"
+  check "$oc with an empty error gets a fallback" ".o == \"$oc\" and .er == \"agent runtime fake reported outcome '$oc' without an error\""
+done
+reset_fake
+fake_result 1 '{"outcome":"quota_exhausted","session_id":"s-3","final_text":"","error":"","resume_at":1767225600}'
+harness '{"runtime":"fake"}' ai "$RUN_BODY"
+check "quota_exhausted with an empty error is not rewritten" '.o == "quota_exhausted" and .er == ""'
+
 # --- runtime_prepare / runtime_finish ---
 reset_fake
 printf 'section text\n\n' > "$FAKE_RT_DIR/prepare.1.stdout"
@@ -285,6 +297,19 @@ runtime_finish
 echo done'
 [ "$RC" = 0 ] && [ "$OUT" = done ] && grep -q '^finish --request ' "$FAKE_RT_LOG" \
   && ok "finish: runs after prepare and ignores a failure" || fail "finish: after prepare ($RC: $OUT)"
+
+reset_fake
+harness '{"runtime":"fake"}' ai "$REQ_BODY"'
+runtime_prepare
+SYSTEM_PROMPT=x
+run_agent "retry prompt" "sess-9"
+runtime_finish'
+FIN_REQ=$(awk '/^finish --request /{getline; print; exit}' "$FAKE_RT_LOG")
+if [ "$RC" = 0 ] && jq -e '.prompt == "" and .resume_session == null and .system_prompt_file == null' <<< "$FIN_REQ" >/dev/null 2>&1; then
+  ok "finish: the request is prepare-shaped, not the last attempt's"
+else
+  fail "finish: stale request ($RC: $FIN_REQ)"
+fi
 
 reset_fake
 printf 64 > "$FAKE_RT_DIR/prepare.1.rc"

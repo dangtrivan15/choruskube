@@ -169,7 +169,7 @@ agent_result_field() {
 # Loads AGENT_OUTCOME, AGENT_IS_ERROR, AGENT_SESSION_ID, AGENT_RESULT, AGENT_PARTIAL_TEXT,
 # AGENT_TURNS, AGENT_ERROR and AGENT_RESUME_AT; always returns 0.
 run_agent() {
-  local prompt="$1" resume="${2:-}" rc=0 outcome="" resume_at="" why=""
+  local prompt="$1" resume="${2:-}" rc=0 outcome="" resume_at=""
   AGENT_OUTCOME=error
   AGENT_IS_ERROR=true
   AGENT_SESSION_ID=""
@@ -181,7 +181,7 @@ run_agent() {
   # A truncated system prompt or request must never reach the adapter.
   if ! { agent_runtime_dir_init \
     && printf '%s' "$SYSTEM_PROMPT" > "$AGENT_SYSTEM_PROMPT_FILE" \
-    && write_agent_request "$prompt" "$resume" "$AGENT_SYSTEM_PROMPT_FILE"; } 2>/dev/null; then
+    && write_agent_request "$prompt" "$resume" "$AGENT_SYSTEM_PROMPT_FILE"; }; then
     AGENT_ERROR="agent runtime $RUNTIME could not write its request"
     return 0
   fi
@@ -214,6 +214,11 @@ run_agent() {
   agent_result_field AGENT_PARTIAL_TEXT .partial_text
   agent_result_field AGENT_TURNS .turns
   agent_result_field AGENT_ERROR .error
+  case "$outcome" in
+    error | max_turns)
+      [ -n "$AGENT_ERROR" ] || AGENT_ERROR="agent runtime $RUNTIME reported outcome '$outcome' without an error"
+      ;;
+  esac
   return 0
 }
 
@@ -232,6 +237,8 @@ runtime_prepare() {
 
 runtime_finish() {
   [ "$RUNTIME_PREPARED" = true ] || return 0
+  # Best-effort like finish itself: a failed write leaves the last request in place.
+  write_agent_request "" "" "" 2>/dev/null || true
   "$RUNTIME_BIN" finish --request "$AGENT_REQUEST_FILE" || true
 }
 

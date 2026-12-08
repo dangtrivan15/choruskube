@@ -105,7 +105,7 @@ env -u AGENT_PROGRESS_FILE -u REPO_SESSIONS_DIR PATH="$FAKE_BIN:$PATH" HEARTBEAT
 printf '%s\n' "$(wc -l <"$ROOT" | tr -d ' ')" >"$HEARTBEAT_COUNTER_FILE"; : >"$CURL_LOG"
 env -u AGENT_PROGRESS_FILE PATH="$FAKE_BIN:$PATH" HEARTBEAT_URL=http://api.example/hb JOB_SECRET=s NODE_EXECUTION_ID=n RUN_ID=r \
   CLAUDE_STREAM_FILE="$ROOT" bash "$SCRIPT" >/dev/null 2>&1
-[ -s "$CURL_LOG" ] && ok "the old variable name no longer gates the heartbeat" || fail "the old variable name no longer gates the heartbeat"
+[ -s "$CURL_LOG" ] && ok "CLAUDE_STREAM_FILE does not gate the heartbeat" || fail "CLAUDE_STREAM_FILE does not gate the heartbeat"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
