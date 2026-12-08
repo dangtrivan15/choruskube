@@ -7,23 +7,27 @@
 # hosts) we build them locally and natively here. The executor is local-first:
 # once these images exist locally it uses them without re-pulling.
 #
-# Build order matters: choruskube-dev (the "dev" agent) extends claude-code
-# (the base "agent"), so the base is built first and passed in via BASE_AGENT_IMAGE.
+# Build order matters: claude-code extends agent-base (AGENT_BASE_IMAGE) and choruskube-dev
+# extends claude-code (BASE_AGENT_IMAGE), so each parent is built first and passed in.
 #
 # Usage:
-#   ./scripts/build-agent-images.sh        # build both images for the host arch
+#   ./scripts/build-agent-images.sh        # build all three images for the host arch
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 IMAGES_DIR="$REPO_ROOT/agent-images"
 
 # Image refs the executor/run config expect. Override via env if needed.
+BASE_IMAGE="${BASE_IMAGE:-registry.choruskube.com/agent-base:latest}"
 AGENT_IMAGE="${AGENT_IMAGE:-registry.choruskube.com/claude-code:latest}"
 DEV_IMAGE="${DEV_IMAGE:-registry.choruskube.com/choruskube-dev:latest}"
 DIND_IMAGE="${DIND_IMAGE:-docker:29-dind}"
 
-echo "=== Building base agent image: $AGENT_IMAGE ==="
-docker build -t "$AGENT_IMAGE" "$IMAGES_DIR/claude-code"
+echo "=== Building agent-base image: $BASE_IMAGE ==="
+docker build -t "$BASE_IMAGE" "$IMAGES_DIR/agent-base"
+
+echo "=== Building agent image: $AGENT_IMAGE (AGENT_BASE_IMAGE=$BASE_IMAGE) ==="
+docker build --build-arg "AGENT_BASE_IMAGE=$BASE_IMAGE" -t "$AGENT_IMAGE" "$IMAGES_DIR/claude-code"
 
 # Every `COPY --from=<name>` in the dev Dockerfile needs a matching --build-context:
 # without one, Docker treats <name> as an image and fails on docker.io/library/<name>.

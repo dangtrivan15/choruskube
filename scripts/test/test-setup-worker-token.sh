@@ -12,7 +12,7 @@
 #
 # Capturing a command whose non-zero exit is the expected, asserted-on outcome (a
 # refused compose start, a bad argument, ...) always goes through `set +e` / `set -e`
-# around it, same as agent-images/claude-code/test/test-check-prs.sh: a bare failing
+# around it, same as agent-images/agent-base/test/test-check-prs.sh: a bare failing
 # assignment under this file's own `set -e` would abort the whole suite instead of
 # reporting one failed case.
 set -euo pipefail

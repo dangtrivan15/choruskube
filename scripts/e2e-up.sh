@@ -23,16 +23,19 @@ esac
 
 # build_image <local-tag> <context> <dockerfile>
 # The Go app images build FROM a warm dev base when the compose build arg E2E_DEV_BASE is
-# set (see docker-compose.e2e.yaml); this helper just builds the standalone agent image.
+# set (see docker-compose.e2e.yaml); this helper just runs one plain `docker build`.
 build_image() {
   local tag="$1" context="$2" dockerfile="$3"
   docker build -t "$tag" -f "$dockerfile" "$context"
 }
 
 if [ "$DO_IMAGES" = "1" ]; then
-  echo "--- Building agent images (claude-code:latest → claude-code:e2e) ---"
-  build_image claude-code:latest \
-    "${REPO_ROOT}/agent-images/claude-code" "${REPO_ROOT}/agent-images/claude-code/Dockerfile"
+  echo "--- Building agent images (agent-base:latest → claude-code:latest → claude-code:e2e) ---"
+  build_image agent-base:latest \
+    "${REPO_ROOT}/agent-images/agent-base" "${REPO_ROOT}/agent-images/agent-base/Dockerfile"
+  docker build --build-arg AGENT_BASE_IMAGE=agent-base:latest \
+    -f "${REPO_ROOT}/agent-images/claude-code/Dockerfile" \
+    -t claude-code:latest "${REPO_ROOT}/agent-images/claude-code"
   # The e2e derivative just layers the mock-agent onto claude-code:latest — a cheap local build.
   docker build --build-arg BASE_AGENT_IMAGE=claude-code:latest \
     -f "${REPO_ROOT}/agent-images/claude-code-e2e/Dockerfile" \

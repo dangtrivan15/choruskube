@@ -158,7 +158,7 @@ public class InternalRunController {
 
     /**
      * The create/list/update paths below are kept unchanged because the
-     * agent-images/claude-code/create-proposal, list-proposals, and update-proposal CLI
+     * agent-images/agent-base/create-proposal, list-proposals, and update-proposal CLI
      * scripts depend on these exact paths. Removing or renaming them would break deployed agent
      * images still running an older image during a rolling upgrade. {@code RunScopeInterceptor}
      * refuses a {@code nodeExecId} that does not belong to {@code runId} before any of these

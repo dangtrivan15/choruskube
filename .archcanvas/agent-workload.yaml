@@ -31,8 +31,9 @@ nodes:
       cloned repo. The image is claude-code, or choruskube-dev on top of it
       with a fuller toolchain.
     codeRefs:
+      - agent-images/agent-base/Dockerfile
       - agent-images/claude-code/Dockerfile
-      - agent-images/claude-code/system_prompt.md
+      - agent-images/agent-base/system_prompt.md
       - agent-images/claude-code/skills
       - agent-images/choruskube-dev
   - id: artifact-cli
@@ -43,15 +44,15 @@ nodes:
       execution, declaring each upload's exact size, and tells a missing
       object from a failed transfer.
     codeRefs:
-      - agent-images/claude-code/artifact
+      - agent-images/agent-base/artifact
   - id: decision-cli
     type: compute/function
     displayName: Result and decision tools
     description: Report the node's result and read or submit its routing decision.
     codeRefs:
-      - agent-images/claude-code/report-result
-      - agent-images/claude-code/check-decision
-      - agent-images/claude-code/list-decisions
+      - agent-images/agent-base/report-result
+      - agent-images/agent-base/check-decision
+      - agent-images/agent-base/list-decisions
   - id: roadmap-cli
     type: compute/function
     displayName: Roadmap tools
@@ -59,20 +60,20 @@ nodes:
       Read the roadmap and propose changes to it. A run whose workflow declares
       a roadmap gate may only propose; the direct create routes are refused.
     codeRefs:
-      - agent-images/claude-code/get-roadmap-graph
-      - agent-images/claude-code/propose-roadmap
-      - agent-images/claude-code/create-proposal
-      - agent-images/claude-code/create-story
-      - agent-images/claude-code/create-task
-      - agent-images/claude-code/update-task-status
+      - agent-images/agent-base/get-roadmap-graph
+      - agent-images/agent-base/propose-roadmap
+      - agent-images/agent-base/create-proposal
+      - agent-images/agent-base/create-story
+      - agent-images/agent-base/create-task
+      - agent-images/agent-base/update-task-status
   - id: repo-cli
     type: compute/function
     displayName: Pull-request and repo-base tools
     description: Record the run's pull requests and each repo's base commit on the execution; check pull-request state.
     codeRefs:
-      - agent-images/claude-code/register-pr
-      - agent-images/claude-code/check-prs
-      - agent-images/claude-code/record-base
+      - agent-images/agent-base/register-pr
+      - agent-images/agent-base/check-prs
+      - agent-images/agent-base/record-base
   - id: worker-link
     type: compute/function
     displayName: Callback, heartbeat and token fetch
@@ -81,16 +82,16 @@ nodes:
       heartbeat only while Claude's output stream advances, and the run's
       GitHub token.
     codeRefs:
-      - agent-images/claude-code/send-callback
-      - agent-images/claude-code/send-heartbeat
-      - agent-images/claude-code/fetch-github-token
+      - agent-images/agent-base/send-callback
+      - agent-images/agent-base/send-heartbeat
+      - agent-images/agent-base/fetch-github-token
   - id: test-runner
     type: compute/function
     displayName: Test runner
     description: Runs each repo's configured test command, optionally only for repos the run affected, and reports the result.
     codeRefs:
-      - agent-images/claude-code/run-all-tests
-      - agent-images/claude-code/harvest-junit.js
+      - agent-images/agent-base/run-all-tests
+      - agent-images/agent-base/harvest-junit.js
   - id: dind-sidecar
     type: compute/container
     displayName: Docker-in-Docker sidecar
