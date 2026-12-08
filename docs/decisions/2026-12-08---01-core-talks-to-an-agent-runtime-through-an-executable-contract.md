@@ -21,9 +21,9 @@ PATH, `agent-runtime-<name>`, and the driver calls it only through subcommands w
 first runtime: `agent-images/claude-code/agent-runtime-claude-code`, with `quota-lib.sh`, `repo-session-lib.sh` and
 `repo-session/` beside it. The driver sources none of them.
 
-The runtime is `.runtime` in `config.json`. The driver checks that its name is well formed and that
-`agent-runtime-<name>` is on PATH before it fetches any artifact, so a node naming a runtime its image lacks fails
-without side effects.
+The runtime is `.runtime` in `config.json`. The driver checks that its name is well formed for every node. For an AI node
+it also checks that `agent-runtime-<name>` is on PATH (a script node never calls a runtime). Both checks run before the
+driver fetches any artifact, so a node naming a runtime its image lacks fails without side effects.
 
 ### Subcommands
 
@@ -40,23 +40,25 @@ A malformed call (a missing flag, an unknown subcommand) exits 64.
 
 ### Request
 
-The driver writes `/tmp/agent-runtime/request.json` before every call. An absent value is JSON `null`. For
-`prepare` and `finish`, `prompt`, `system_prompt_file` and `resume_session` are `null`.
+The driver writes `/tmp/agent-runtime/request.json` before every call. `prompt` is always a string: `""` for
+`prepare` and `finish`. An empty `system_prompt_file`, `tier`, `effort`, `resume_session` or `progress_file` is JSON
+`null`, as is `repos` when `config.json` has none; for `prepare` and `finish`, `system_prompt_file` and
+`resume_session` are `null`.
 
 | Field | Meaning |
 |---|---|
 | `prompt` | The node's prompt for this attempt. |
 | `system_prompt_file` | The composed system prompt, written by the driver. |
-| `tier` | `config.json` `.model`, verbatim. |
-| `effort` | `.effort`, verbatim. |
+| `tier` | `config.json` `.model`, verbatim; `null` when empty. |
+| `effort` | `.effort`, verbatim; `null` when empty. |
 | `max_turns` | A number, default applied. |
 | `workdir` | `/workspace/repo` when it exists, else `/workspace`. |
 | `extra_dirs` | The extra directories the runtime should be given: `/workspace/repo/*/` with a trailing slash for a multi-repo run, `/workspace/repo` for one repo, `[]` with no clone. |
-| `repos` | `config.json` `.repos`, verbatim. |
+| `repos` | `config.json` `.repos`, verbatim; `null` when absent. |
 | `resume_session` | The session to resume, or `null`. |
 | `repo_sessions` | `true` iff `.repo_sessions == true`. |
 | `result_file` | Where `run` writes its result. |
-| `progress_file` | `/tmp/agent-progress/progress.jsonl`. |
+| `progress_file` | `/tmp/agent-progress/progress.jsonl`; `null` if the driver exported none. |
 
 ### Result
 

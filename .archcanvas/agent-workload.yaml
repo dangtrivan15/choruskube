@@ -5,10 +5,10 @@ displayName: Agent workload
 description: >-
   One container (or Kubernetes Job) per node execution, launched by the Worker
   from a published agent image. It runs an agent runtime (Claude Code today)
-  for an AI node, or a command for a script node, against a /workspace of config.json, in/, out/
-  and the cloned repos. It authenticates with its own execution's job secret
-  and moves artifacts only through presigned URLs; it never holds an
-  object-store or database credential.
+  for an AI node, or a command for a script node, against a /workspace of
+  config.json, in/, out/ and the cloned repos. It authenticates with its own
+  execution's job secret and moves artifacts only through presigned URLs; it
+  never holds an object-store or database credential.
 codeRefs:
   - agent-images
 nodes:
