@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "repo-session": {
+      "command": "node",
+      "args": [
+        "<SB>/lib/repo-session/server.mjs",
+        "--config",
+        "<REPOS_CONFIG>",
+        "--state-dir",
+        "<RS_DIR>",
+        "--max-turns",
+        "100",
+        "--model",
+        "sonnet",
+        "--system-prompt-file",
+        "<RS_DIR>/repo-session-system-prompt.md"
+      ],
+      "timeout": 86400000
+    }
+  }
+}

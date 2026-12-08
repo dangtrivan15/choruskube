@@ -1,0 +1,7 @@
+BASE PROMPT
+
+## Repository workspace
+This run works in one repository, `alpha`, cloned at <SB>/workspace/repo/alpha.
+Your working directory is that repository's root, so its own
+settings, hooks and rules (CLAUDE.md, .claude/) apply, as they would for a
+developer working in it.

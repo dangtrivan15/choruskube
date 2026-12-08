@@ -1,0 +1,12 @@
+{
+  "run_id": "r",
+  "node_execution_id": "e",
+  "prompt": "Fix the flaky test in alpha.",
+  "callback_url": "http://api.invalid/internal/runs/r/node-executions/e/callback",
+  "output_path": "acme/runs/r/e/out/",
+  "api_server_url": "http://api.invalid",
+  "repos": [
+    {"id": "11111111-1111-1111-1111-111111111111", "name": "alpha", "url": "file://{{SB}}/origins/alpha.git", "local_path": "{{SB}}/workspace/repo/alpha", "working_branch": "agent/r-one"}
+  ],
+  "repo_sessions": true
+}

@@ -1,0 +1,4 @@
+get acme/runs/r/plan/out/spec.md rc=0
+get acme/runs/r/review/out/notes.md rc=4
+get acme/runs/r/run_log.md rc=0
+put acme/runs/r/e/out/summary.md

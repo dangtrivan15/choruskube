@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","session_id":"ra1","model":"opus"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_9","content":"CLAUDE_CODE_OAUTH_TOKEN=fake-job-secret-0123456789 GH_TOKEN=ghs_FAKEGITHUBTOKEN0123456789"}]},"session_id":"ra1"}
+{"type":"result","subtype":"success","is_error":false,"num_turns":4,"result":"Added the endpoint.","session_id":"ra1","total_cost_usd":0.2}

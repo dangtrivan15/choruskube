@@ -1,0 +1,10 @@
+{
+  "run_id": "r",
+  "node_execution_id": "e",
+  "prompt": "Write the review report.",
+  "callback_url": "http://api.invalid/internal/runs/r/node-executions/e/callback",
+  "output_path": "acme/runs/r/e/out/",
+  "api_server_url": "http://api.invalid",
+  "repo_url": "file://{{SB}}/origins/alpha.git",
+  "output_spec": {"files": [{"name": "report.md", "required": true}]}
+}

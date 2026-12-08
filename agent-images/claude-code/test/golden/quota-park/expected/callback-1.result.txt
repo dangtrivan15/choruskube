@@ -1,0 +1,7 @@
+Node failed: Claude quota exhausted; resuming at <RESUME_AT>
+
+Repository state preserved for the retry:
+- (no repository work to preserve)
+
+Last agent output before the failure:
+<QUOTA_MESSAGE>

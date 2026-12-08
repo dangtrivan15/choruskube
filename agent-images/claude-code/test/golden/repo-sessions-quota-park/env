@@ -1,0 +1,3 @@
+JOB_SECRET=fake-job-secret-0123456789
+ANTHROPIC_BASE_URL=http://worker.invalid:8099
+CLAUDE_CODE_OAUTH_TOKEN=fake-job-secret-0123456789

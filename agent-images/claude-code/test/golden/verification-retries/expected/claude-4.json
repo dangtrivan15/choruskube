@@ -1,0 +1,30 @@
+{
+  "argv": [
+    "-p",
+    "You submitted the decision 'escalate' but did not write <SB>/workspace/out/escalation.md. Do one of two things before finishing. If you still need the Supervisor, write escalation.md now, using the front matter and section structure from your system prompt. If you resolved the blocker yourself after escalating, that escalation is stale — retract it by running: report-result --withdraw",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--dangerously-skip-permissions",
+    "--disallowed-tools",
+    "AskUserQuestion",
+    "--max-turns",
+    "100",
+    "--add-dir",
+    "<SB>/workspace/repo",
+    "--resume",
+    "s1"
+  ],
+  "cwd": "<SB>/workspace/repo",
+  "env": {
+    "ANTHROPIC_BASE_URL": null,
+    "CLAUDE_CODE_OAUTH_TOKEN": "<CLAUDE_CODE_OAUTH_TOKEN>",
+    "MAX_MCP_OUTPUT_TOKENS": null,
+    "BASH_DEFAULT_TIMEOUT_MS": null,
+    "BASH_MAX_TIMEOUT_MS": null,
+    "GH_TOKEN_set": false,
+    "PATH_first": "<SB>/fakebin"
+  },
+  "stream": "4.jsonl",
+  "resume_transcript": "770 bytes"
+}

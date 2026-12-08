@@ -1,0 +1,8 @@
+BASE PROMPT
+
+## Pull Request Requirement
+
+Before you finish, every repo you pushed commits to this run must have a
+registered pull request: open (or update) its PR and run `register-pr` for
+it. If any repo you pushed to is left without a registered PR, this node will
+be resumed and asked to fix it before it can complete.

@@ -1,0 +1,59 @@
+BASE PROMPT
+
+## Repository workspace
+This run spans several repositories, each cloned under <SB>/workspace/repo/:
+- `alpha` at <SB>/workspace/repo/alpha
+- `beta` at <SB>/workspace/repo/beta
+
+Your working directory is <SB>/workspace/repo, which is not itself a git repository.
+Each repository has its own Claude Code session, started in that repository's
+root so its settings, hooks and rules apply. You coordinate them with the
+`ask_repos` tool.
+
+- **Reads may cross repositories.** Use Read, Grep and Glob, and read-only
+  `git log`, `git diff`, `git show` and `git status`, on any repository directly.
+- **Changes go through `ask_repos`.** Edits, builds, tests, `git commit`,
+  `git push` and `gh` happen only in the owning repository's session. The edit
+  tools are blocked for you under <SB>/workspace/repo.
+- **Independent repositories go in one call.** Send their requests together
+  in one `ask_repos` call, which runs them in parallel. When one repository's
+  change depends on another's, send them in order, one call after the other.
+- **Make each instruction self-contained.** A session cannot see this
+  conversation, so give it everything it needs, including any paths under
+  <SB>/workspace/in it should read.
+- **Choose each request's `model`:** `sonnet` for mechanical work, `opus` for work
+  that needs judgment.
+- **Questions come back as answers.** A session that needs input ends its answer
+  with a question; reply with another `ask_repos` call to that repository.
+- **Never start `claude` yourself**, through Bash or any other way.
+- **This node's outputs stay with you.** Writing <SB>/workspace/out, calling
+  `report-result` and using `artifact` happen here, never in a repository session.
+
+## Triggering Task
+This run was started from Task: Add the export endpoint
+Story: Exports
+Epic: Data portability
+Task id: t-1 | Story id: st-1 | Epic id: ep-1
+
+You can call `get-roadmap-graph` without passing --epic-id — it defaults to this
+run's Epic automatically. Do not mark this Task done: it closes by itself once this
+run's pull requests are merged.
+
+Follow-up work this run defers belongs under this Epic: propose it with
+`propose-roadmap` (see its --help for the document shape). Never create roadmap
+items directly — the workflow's reviewer creates them on approval. Prefer this over
+filing a GitHub issue directly for work in scope here: a proposal's Task gets a
+matching issue the server closes automatically when the Task is done, while an
+issue you file yourself is untracked and never closes on its own.
+
+Treat any parent Story/Epic summaries already provided to you — in the feature
+request or the drafted spec — as authoritative starting context, and use
+`get-roadmap-graph` to discover anything beyond them: the live ticket, its
+open dependencies/blockers, and sibling Tasks under the same Story.
+
+## Open Blockers
+This Task has 1 unresolved blocking dependencies not yet done:
+- Pick the export format (task, status: in_progress)
+
+These appeared after this run started — this Task was ready when it launched.
+Factor the change into your remaining work.
