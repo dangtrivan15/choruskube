@@ -293,8 +293,14 @@ claude_rt_auth_diagnostic() {
 # stdout is the driver's system-prompt section, read through $(...): the progress tail
 # must not hold that pipe open, or the driver never gets the section back.
 claude_rt_prepare() {
-  local req="$1"
-  claude_rt_load_request "$req" || return 1
+  local req="$1" load_err
+  load_err=$(mktemp) || { echo "could not read the request"; return 1; }
+  if ! claude_rt_load_request "$req" 2>"$load_err"; then
+    cat "$load_err"
+    rm -f "$load_err"
+    return 1
+  fi
+  rm -f "$load_err"
   CLAUDE_RT_STATE="${CLAUDE_RT_STATE:-/tmp/agent-runtime-claude-code}"
   mkdir -p "$CLAUDE_RT_STATE" && cp "$req" "$CLAUDE_RT_STATE/node-request.json" || {
     echo "could not save the request in $CLAUDE_RT_STATE"
@@ -308,7 +314,7 @@ claude_rt_prepare() {
   # Floored to the second, in the runner's toISOString form: the cost summary counts only calls at or after it.
   date -u +%Y-%m-%dT%H:%M:%S.000Z > "$CLAUDE_RT_STATE/pod_started_at" || return 1
   if [ "$RS_MODE" = "multi" ]; then
-    if ! { mkdir -p "$RS_DIR" && repo_sessions_write_system_prompt "$RS_DIR"; } 2>/dev/null; then
+    if ! { mkdir -p "$RS_DIR" && repo_sessions_write_system_prompt "$RS_DIR"; }; then
       echo "could not prepare the repo-session state in $RS_DIR"
       return 1
     fi
@@ -317,17 +323,20 @@ claude_rt_prepare() {
       return 1
     }
     REPO_SESSION_CONFIG="$RS_DIR/repos.json"
-    if ! repo_sessions_write_mcp_config "$RS_DIR" "$RT_MAX_TURNS" "$(claude_rt_model_for_tier "$RT_TIER")" "$RT_EFFORT" 2>/dev/null; then
+    if ! repo_sessions_write_mcp_config "$RS_DIR" "$RT_MAX_TURNS" "$(claude_rt_model_for_tier "$RT_TIER")" "$RT_EFFORT"; then
       echo "could not write the repo-session MCP config in $RS_DIR"
       return 1
     fi
-    touch "$RS_DIR/progress.log"
+    touch "$RS_DIR/progress.log" || { echo "could not prepare the repo-session state in $RS_DIR"; return 1; }
     tail -n0 -F "$RS_DIR/progress.log" </dev/null >&2 &
-    echo "$!" > "$RS_DIR/tail.pid"
+    echo "$!" > "$RS_DIR/tail.pid" || { echo "could not record the progress tail in $RS_DIR"; return 1; }
   fi
   claude_rt_auth_diagnostic >&2
   if [ "$RS_MODE" != off ]; then
-    repo_sessions_system_prompt_section "$RS_MODE" "$REPOS_JSON"
+    repo_sessions_system_prompt_section "$RS_MODE" "$REPOS_JSON" || {
+      echo "could not compose the repository section"
+      return 1
+    }
   fi
   return 0
 }
@@ -337,15 +346,19 @@ claude_rt_finish() {
   local req="$1" runs out pid
   claude_rt_load_request "$req" || return 0
   CLAUDE_RT_STATE="${CLAUDE_RT_STATE:-/tmp/agent-runtime-claude-code}"
+  runs=$(cat "$CLAUDE_RT_STATE/runs" 2>/dev/null || echo 0)
+  case "$runs" in '' | *[!0-9]*) runs=0 ;; esac
+  # Sessions stop before the tail: lines they write while stopping must still reach the log.
+  if [ "$runs" -ge 1 ] && [ "$RS_MODE" = "multi" ]; then
+    repo_sessions_stop_all "$RS_DIR" || true
+  fi
   if [ -f "$RS_DIR/tail.pid" ]; then
     pid=$(cat "$RS_DIR/tail.pid" 2>/dev/null || true)
     case "$pid" in '' | *[!0-9]*) ;; *) kill "$pid" 2>/dev/null || true ;; esac
+    rm -f "$RS_DIR/tail.pid"
   fi
-  runs=$(cat "$CLAUDE_RT_STATE/runs" 2>/dev/null || echo 0)
-  case "$runs" in '' | *[!0-9]*) runs=0 ;; esac
   [ "$runs" -ge 1 ] || return 0
   if [ "$RS_MODE" = "multi" ]; then
-    repo_sessions_stop_all "$RS_DIR" || true
     repo_sessions_cost_summary "$RS_DIR" "$(cat "$CLAUDE_RT_STATE/root_cost" 2>/dev/null || echo 0)" \
       "$(cat "$CLAUDE_RT_STATE/pod_started_at" 2>/dev/null || true)" || true
   fi

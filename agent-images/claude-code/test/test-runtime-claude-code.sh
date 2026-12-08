@@ -5,7 +5,13 @@ set -euo pipefail
 PASS=0
 FAIL=0
 TESTDIR=$(mktemp -d)
-trap 'rm -rf "$TESTDIR"' EXIT
+# rm -rf does not stop a tail -F that prepare left running.
+cleanup() {
+  local f
+  for f in $(find "$TESTDIR" -name tail.pid 2>/dev/null); do kill "$(cat "$f")" 2>/dev/null || true; done
+  rm -rf "$TESTDIR"
+}
+trap cleanup EXIT
 
 ok() { echo "PASS: $1"; PASS=$((PASS+1)); }
 fail() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
@@ -326,9 +332,10 @@ OUT=$(adapter $NEUTRAL CLAUDE_RT_STATE="$PDIR/st" -- prepare --request "$PREQ" 2
 mk_req true "$TWO_JSON"
 REQ_MULTI="$PREQ"; DIR_MULTI="$PDIR"; ERR="$PDIR/err"; RSD="$PDIR/progress/repo-sessions"
 OUT=$(perl -e 'alarm 5; exec @ARGV' env -i PATH="$PATH" HOME=/h CHORUSKUBE_MODEL_BASE_URL=http://w/n JOB_SECRET=js-sekrit CLAUDE_RT_STATE="$PDIR/st" \
-  bash -c 'printf "<%s>" "$(bash "$0" prepare --request "$1" 2>"$2")"' "$WRAP" "$PREQ" "$ERR") \
+  bash -c 'printf "<%s>" "$(bash "$0" prepare --request "$1" 2>"$2"; echo "rc=$?")"' "$WRAP" "$PREQ" "$ERR") \
   && ok "prepare returns with its tail running" || fail "prepare hung or failed"
 OUT=${OUT#<}; OUT=${OUT%>}
+grep -qx 'rc=0' <<< "$OUT" && ok "prepare exits 0 in multi mode" || fail "prepare exit ($OUT)"
 grep -qxF '## Repository workspace' <<< "$OUT" && ok "multi section on stdout" || fail "multi section ($OUT)"
 grep -qF '{{REPO}}' "$RSD/repo-session-system-prompt.md" && ok "multi: system prompt written" || fail "multi system prompt"
 [ "$(jq -c .repos "$RSD/repos.json")" = "$TWO_JSON" ] && ok "multi: repos.json carries the request's repos" || fail "repos.json"
@@ -411,8 +418,9 @@ OUT=$(adapter $NEUTRAL CLAUDE_RT_STATE="$PDIR/st" -- prepare --request "$PREQ" 2
 mk_req true "$TWO_JSON"
 OUT=$(adapter CLAUDE_RT_STATE="$PDIR/st" -- prepare --request "$PREQ" 2>"$PDIR/err") && RC=0 || RC=$?
 [ "$RC" != 0 ] && grep -F 'CLAUDE_CODE_OAUTH_TOKEN' <<< "$OUT" >/dev/null && [ ! -e "$PDIR/st/pod_started_at" ] \
-  && [ ! -e "$PDIR/progress/repo-sessions" ] && [ ! -s "$PDIR/err" ] \
+  && [ ! -e "$PDIR/progress/repo-sessions" ] && [ ! -s "$PDIR/err" ] && [ "$(ls "$PDIR/st")" = node-request.json ] \
   && ok "no token: refused naming CLAUDE_CODE_OAUTH_TOKEN, nothing else written" || fail "credential check ($RC: $OUT)"
+mk_req false null
 OUT=$(adapter CLAUDE_CODE_OAUTH_TOKEN=tok-x ANTHROPIC_BASE_URL=http://w/o CLAUDE_RT_STATE="$PDIR/st2" -- prepare --request "$PREQ" 2>/dev/null) && RC=0 || RC=$?
 [ "$RC" = 0 ] && ok "an existing token is accepted" || fail "existing token ($RC)"
 mk_req false null
@@ -433,6 +441,30 @@ grep -qxF 'Claude: via Worker' <<< "$D_VIA" && ok "diagnostic: via Worker with a
 grep -qxF 'CLAUDE_CODE_OAUTH_TOKEN: present' <<< "$D_TOK" && ok "diagnostic: token present" || fail "diagnostic: present"
 grep -qxF 'CLAUDE_CODE_OAUTH_TOKEN: MISSING' <<< "$D_NONE" && ok "diagnostic: token missing" || fail "diagnostic: missing"
 if grep -qE 'sekrit|length|http://w' <<< "$D_VIA$D_TOK$D_NONE$(cat "$PDIR/err" "$PDIR/err3")"; then fail "diagnostic leaks a value or length"; else ok "diagnostic prints no value or length"; fi
+
+# M1/M3/M5: failures carry their reason on stdout and a non-zero status
+mk_req true "$TWO_JSON"
+mkdir -p "$PDIR/progress/repo-sessions/mcp.json"
+OUT=$(adapter $NEUTRAL CLAUDE_RT_STATE="$PDIR/st" -- prepare --request "$PREQ" 2>/dev/null) && RC=0 || RC=$?
+[ "$RC" != 0 ] && grep -F 'could not write the repo-session MCP config in' <<< "$OUT" >/dev/null \
+  && ok "an mcp.json it cannot write fails prepare" || fail "unwritable mcp.json ($RC: $OUT)"
+mk_req true "$ONE_JSON"
+WRAP_BAD="$TESTDIR/wrap-bad.sh"
+{ cat "$WRAP" | sed '$d'; echo 'repo_sessions_system_prompt_section() { return 1; }'; echo 'claude_rt_main "$@"'; } > "$WRAP_BAD"
+OUT=$(env -i PATH="$PATH" HOME=/h CHORUSKUBE_MODEL_BASE_URL=http://w/n JOB_SECRET=js CLAUDE_RT_STATE="$PDIR/st" bash "$WRAP_BAD" prepare --request "$PREQ" 2>/dev/null) && RC=0 || RC=$?
+[ "$RC" != 0 ] && grep -F 'could not compose the repository section' <<< "$OUT" >/dev/null \
+  && ok "a failing section fails prepare" || fail "failing section ($RC: $OUT)"
+OUT=$(adapter $NEUTRAL CLAUDE_RT_STATE="$PDIR/st" -- prepare --request "$TESTDIR/missing.json" 2>/dev/null) && RC=0 || RC=$?
+[ "$RC" != 0 ] && grep -F 'cannot read request file' <<< "$OUT" >/dev/null \
+  && ok "an unreadable request fails prepare with the reason on stdout" || fail "unreadable request ($RC: $OUT)"
+for sub in prepare finish; do
+  adapter -- "$sub" >/dev/null 2>&1 && RC=0 || RC=$?
+  [ "$RC" = 64 ] && ok "$sub without --request exits 64" || fail "$sub without --request ($RC)"
+done
+
+# M7: finish forgets the tail pid, so a second finish is harmless
+[ ! -e "$RSD/tail.pid" ] && ok "finish removes tail.pid" || fail "tail.pid left behind"
+adapter CLAUDE_RT_STATE="$DIR_MULTI/st" -- finish --request "$REQ_MULTI" >/dev/null 2>&1 && ok "a second finish is harmless" || fail "second finish"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
