@@ -163,7 +163,7 @@ function FitOnLayout({ positions }: { positions: Map<string, { x: number; y: num
 
 /**
  * Returns `value` as first seen until `key` changes. A host may rebuild these props on every
- * render, and React Flow re-measures, and briefly hides, any node whose object changed.
+ * render, and each new object would re-run the layout and refit the view.
  */
 function useHeldUntilChanged<T>(value: T, key: string): T {
   const [held, setHeld] = useState({ key, value });
@@ -229,6 +229,9 @@ export default function RepoDependencyGraph(props: Props) {
         id: m.gitRepoId,
         type: "repo",
         position: positions?.get(m.gitRepoId) ?? { x: 0, y: 0 },
+        // Without a size, React Flow hides each node of a new layout until it re-measures it, and a
+        // hidden dot drops keyboard focus. RepoNode's box is fixed at exactly this size.
+        measured: { width: REPO_NODE_WIDTH, height: REPO_NODE_HEIGHT },
         data: { name: m.name },
         ariaLabel: m.name,
         selectable: false,

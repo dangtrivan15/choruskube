@@ -79,11 +79,12 @@ export default function StartRunDialog() {
       }
     }
     setInputValues(defaults);
-    nameManuallyEdited.current = false;
 
-    // Auto-infer name from defaults
-    const newSchema = template?.inputSchema ?? [];
-    setRunName(inferRunName(newSchema, defaults as Record<string, string>));
+    // A name the user typed survives a template switch; only an inferred one is re-seeded.
+    if (!nameManuallyEdited.current) {
+      const newSchema = template?.inputSchema ?? [];
+      setRunName(inferRunName(newSchema, defaults as Record<string, string>));
+    }
   }
 
   function handleInputChange(name: string, value: unknown) {

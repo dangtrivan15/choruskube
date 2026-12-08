@@ -258,4 +258,24 @@ describe("StartRunDialog", () => {
     const nameInput = screen.getByTestId("start-run-name-input");
     expect(nameInput).toHaveAttribute("maxLength", "30");
   });
+
+  it("keeps a typed run name when the template is switched, and submits it", async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderWithProviders(<StartRunDialog />);
+
+    await user.click(screen.getByText("Start Run"));
+    await user.click(screen.getByText("Select a template..."));
+    await user.click(screen.getByText("Template A"));
+    await user.type(screen.getByTestId("start-run-name-input"), "my-typed-name");
+
+    await user.click(screen.getByTestId("start-run-template-select"));
+    await user.click(screen.getByRole("option", { name: /Template B/ }));
+
+    expect(screen.getByTestId("start-run-name-input")).toHaveValue("my-typed-name");
+    await user.click(screen.getByTestId("start-run-submit"));
+    expect(mockMutate).toHaveBeenCalledWith(
+      expect.objectContaining({ graphTemplateId: "tpl-2", name: "my-typed-name" }),
+      expect.anything(),
+    );
+  });
 });
