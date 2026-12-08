@@ -1,2 +1,2 @@
-get acme/runs/r/e/session/s1.jsonl rc=0
-put acme/runs/r/e/session/s1.jsonl
+after 0 claude calls: get acme/runs/r/e/session/s1.jsonl rc=0
+after 0 claude calls: put acme/runs/r/e/session/s1.jsonl

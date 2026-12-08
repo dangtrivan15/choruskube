@@ -121,6 +121,34 @@ if [ -n "$mcp" ] && [ -f "$mcp" ]; then
   if [ -n "$cfg" ] && [ -f "$cfg" ]; then cp "$cfg" "$rec.repos-config.json"; fi
   if [ -n "$spf" ] && [ -f "$spf" ]; then cp "$spf" "$rec.repo-session-system-prompt.md"; fi
 fi
+# The server resumes each session state.json names in its repo's root, so that session's
+# transcript must already be under the repo's encoded path, as --resume needs the root's.
+if [ -n "$state_dir" ] && [ -f "$state_dir/state.json" ]; then
+  cp "$state_dir/state.json" "$rec.repo-state.json"
+  repos_src="$cfg"
+  [ -n "$repos_src" ] && [ -f "$repos_src" ] || repos_src="$SB/workspace/config.json"
+  jq -r '(.repos // {}) | to_entries[] | select((.value.sessionId | type) == "string")
+    | [.key, .value.sessionId] | @tsv' "$state_dir/state.json" > "$rec.resumed-repos"
+  while IFS=$'\t' read -r name sid; do
+    lp=$(jq -r --arg n "$name" 'first(.repos[]? | select(.name == $n) | .local_path) // empty' "$repos_src")
+    f="$HOME/.claude/projects/$(printf %s "$lp" | LC_ALL=C tr -c A-Za-z0-9 -)/$sid.jsonl"
+    if [ -n "$lp" ] && [ -f "$f" ]; then
+      echo "$name $sid: $(wc -c < "$f" | tr -d ' ') bytes"
+    else
+      echo "$name $sid: missing"
+    fi
+  done < "$rec.resumed-repos" > "$rec.repo-transcripts"
+fi
+# Where the node's inputs landed, as the agent first sees them.
+if [ "$n" = 1 ]; then
+  if [ -d "$SB/workspace/in" ]; then
+    (cd "$SB/workspace/in" && find . -type f | LC_ALL=C sort | while IFS= read -r f; do
+      echo "${f#./} $(wc -c < "$f" | tr -d ' ') bytes"
+    done) > "$SB/calls/workspace-in"
+  else
+    echo "(no workspace/in)" > "$SB/calls/workspace-in"
+  fi
+fi
 
 if [ "$label" = UNEXPECTED_CALL ]; then
   echo "claude call $n has no streams/$n.jsonl" >> "$SB/calls/unexpected"
@@ -161,23 +189,27 @@ cat "$side.jsonl"
 exit "$(cat "$side.rc" 2>/dev/null || echo 0)"
 FAKE
 
+    # One store: a put replaces what a later get serves. Each call is logged with how many
+    # claude runs preceded it, so a parked session cleared before its fetch or after its
+    # resume shows. No size: a parked session's varies with the quota message and gzip.
     _sandbox_fake "$dir" artifact <<'FAKE' || return 1
+at="after $(cat "$SB/calls/claude.count" 2>/dev/null || echo 0) claude calls:"
 case "${1:-}" in
   get)
     if [ -f "$SB/objects/$2" ]; then
       cp "$SB/objects/$2" "$3"
-      echo "get $2 rc=0" >> "$SB/calls/artifact.log"
+      echo "$at get $2 rc=0" >> "$SB/calls/artifact.log"
       exit 0
     fi
-    echo "get $2 rc=4" >> "$SB/calls/artifact.log"
+    echo "$at get $2 rc=4" >> "$SB/calls/artifact.log"
     echo "artifact: no such object: $2" >&2
     exit 4
     ;;
   put)
-    mkdir -p "$(dirname "$SB/calls/uploads/$3")"
+    mkdir -p "$(dirname "$SB/calls/uploads/$3")" "$(dirname "$SB/objects/$3")"
     cp "$2" "$SB/calls/uploads/$3"
-    # No size: a parked session's varies with the hour in its quota message and the host's gzip.
-    echo "put $3" >> "$SB/calls/artifact.log"
+    cp "$2" "$SB/objects/$3"
+    echo "$at put $3" >> "$SB/calls/artifact.log"
     ;;
   *)
     echo "artifact ${1:-} is not a subcommand the entrypoint uses" >> "$SB/calls/unexpected"
@@ -390,8 +422,13 @@ sandbox_observe() {
         _sandbox_observe_callback "$dir" "$n" "$out" || return 1
         n=$((n + 1))
     done
+    # In call order, which pins when a parked session is fetched and cleared. Step 5 uploads
+    # in find order, which differs by filesystem, so a scenario writes one output file at most.
     if [ -f "$dir/calls/artifact.log" ]; then
-        LC_ALL=C sort "$dir/calls/artifact.log" > "$out/artifact-calls" || return 1
+        cp "$dir/calls/artifact.log" "$out/artifact-calls" || return 1
+    fi
+    if [ -f "$dir/calls/workspace-in" ]; then
+        cp "$dir/calls/workspace-in" "$out/workspace-in" || return 1
     fi
     if [ -f "$dir/calls/curl.log" ]; then
         cp "$dir/calls/curl.log" "$out/curl-calls" || return 1
@@ -401,10 +438,12 @@ sandbox_observe() {
             rel="${rel#./}"
             src="$dir/calls/uploads/$rel"
             mkdir -p "$(dirname "$out/uploads/$rel")" || return 1
-            case "$rel" in
-                *.tar.gz) _sandbox_observe_bundle "$dir" "$src" "$out/uploads/$rel" || return 1 ;;
-                *) cp "$src" "$out/uploads/$rel" || return 1 ;;
-            esac
+            # A cleared parked bundle is zero bytes, which tar cannot list.
+            if [ -s "$src" ] && [ "${rel%.tar.gz}" != "$rel" ]; then
+                _sandbox_observe_bundle "$dir" "$src" "$out/uploads/$rel" || return 1
+            else
+                cp "$src" "$out/uploads/$rel" || return 1
+            fi
         done < <(cd "$dir/calls/uploads" && find . -type f | LC_ALL=C sort)
     fi
     LC_ALL=C grep -E '^  ✓ Done: |^Repo session [^ ]+: calls=|^Node cost in this pod ' "$dir/run.log" \
@@ -433,6 +472,10 @@ _sandbox_observe_claude() {
         else
             echo "(no --system-prompt-file when claude started)" > "$out/claude-$n.repo-session-system-prompt.md"
         fi
+    fi
+    if [ -f "$rec.repo-state.json" ]; then
+        cp "$rec.repo-state.json" "$out/claude-$n.repo-state.json" || return 1
+        cp "$rec.repo-transcripts" "$out/claude-$n.repo-transcripts" || return 1
     fi
 }
 

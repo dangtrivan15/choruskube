@@ -1,4 +1,4 @@
-get acme/runs/r/plan/out/spec.md rc=0
-get acme/runs/r/review/out/notes.md rc=4
-get acme/runs/r/run_log.md rc=0
-put acme/runs/r/e/out/summary.md
+after 0 claude calls: get acme/runs/r/plan/out/spec.md rc=0
+after 0 claude calls: get acme/runs/r/review/out/notes.md rc=4
+after 0 claude calls: get acme/runs/r/run_log.md rc=0
+after 1 claude calls: put acme/runs/r/e/out/summary.md

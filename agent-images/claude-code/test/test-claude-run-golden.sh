@@ -34,9 +34,14 @@ show_log() {
 for scenario in "$HERE"/golden/*/; do
   scenario="${scenario%/}"
   name=$(basename "$scenario")
-  # Only GNU date renders a resume time; on a host without one the image run still gates.
+  # Only GNU date renders a resume time. A macOS host without gdate may skip, since the image
+  # run still gates; anywhere else a missing GNU date fails rather than turning the gate green.
   if grep -rlF --exclude-dir=expected '{{QUOTA_MESSAGE}}' "$scenario" >/dev/null && ! sandbox_has_gnu_date; then
-    skip "$name: needs GNU date (date -d or gdate)"
+    if [ "$(uname -s)" = Darwin ]; then
+      skip "$name: needs GNU date (date -d or gdate)"
+    else
+      fail "$name: needs GNU date (date -d), which this host lacks"
+    fi
     continue
   fi
   sb="$TESTDIR/$name"

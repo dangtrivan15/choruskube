@@ -1,0 +1,4 @@
+  ✓ Done: turns=3 cost=$0.04
+Repo session alpha: calls=0 turns=0 cost=$0.00
+Repo session beta: calls=0 turns=0 cost=$0.00
+Node cost in this pod (root + repo sessions): $0.04
