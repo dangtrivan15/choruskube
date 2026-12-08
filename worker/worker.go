@@ -9,7 +9,9 @@ package worker
 import (
 	"context"
 	"errors"
+	"time"
 
+	"github.com/dangtrivan15/choruskube/worker/anthropic"
 	"github.com/dangtrivan15/choruskube/worker/executor"
 )
 
@@ -83,7 +85,17 @@ type Config struct {
 	CredentialPlane CredentialPlane
 	// GitHubAPIURL is the GitHub API root for the Worker's own GitHub calls.
 	GitHubAPIURL string
+	// AnthropicAPIURL is where the Worker's model proxy forwards Anthropic calls. Blank means
+	// anthropic.DefaultUpstream.
+	AnthropicAPIURL string
+	// ModelProxyDrainTimeout is how long shutdown lets an in-flight model call finish. Zero means
+	// defaultModelProxyDrainTimeout.
+	ModelProxyDrainTimeout time.Duration
 }
+
+// defaultModelProxyDrainTimeout is Claude Code's default API timeout: a call it has not given up
+// on is one shutdown should not cut off.
+const defaultModelProxyDrainTimeout = 10 * time.Minute
 
 const defaultGitHubAPIURL = "https://api.github.com"
 
@@ -123,6 +135,12 @@ const defaultCallbackPort = 9090
 func (c Config) withDefaults() Config {
 	if c.CallbackPort == 0 {
 		c.CallbackPort = defaultCallbackPort
+	}
+	if c.AnthropicAPIURL == "" {
+		c.AnthropicAPIURL = anthropic.DefaultUpstream
+	}
+	if c.ModelProxyDrainTimeout == 0 {
+		c.ModelProxyDrainTimeout = defaultModelProxyDrainTimeout
 	}
 	if c.GitHubAPIURL == "" {
 		c.GitHubAPIURL = defaultGitHubAPIURL

@@ -40,6 +40,13 @@ type Agent struct {
 // message.
 var ErrNoClaudeToken = errors.New("no Claude token for this AI node")
 
+// ClaudeTokenSource re-resolves a run's Claude token for a Worker that no longer holds the one it
+// launched with. It is not a Provider method: a closed Worker build compiles against this
+// package, and a new Provider method would break it. Callers type-assert the provider.
+type ClaudeTokenSource interface {
+	ClaudeToken(ctx context.Context, runID uuid.UUID) (string, error)
+}
+
 // Provider supplies a Worker's credentials.
 type Provider interface {
 	GitHubToken(ctx context.Context, runID uuid.UUID) (Token, error)

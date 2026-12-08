@@ -312,25 +312,50 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // namespace from the run (this HTTP path carries no Temporal activity context to read it from); a
 // resolve error fails closed to 401 rather than any cluster-wide search.
 func verifySecret(ctx context.Context, cache *HashCache, resolver SecretHashResolver, runID, execID uuid.UUID, bearer string) bool {
+	ok, err := checkSecret(ctx, cache, resolver, runID, execID, bearer)
+	return ok && err == nil
+}
+
+// checkSecret is verifySecret that tells a wrong secret (false, nil) from a hash it could not
+// recover (an error), so a caller can answer the second with a retryable status.
+func checkSecret(ctx context.Context, cache *HashCache, resolver SecretHashResolver, runID, execID uuid.UUID, bearer string) (bool, error) {
 	expectedHash, ok := cache.Get(execID)
 	if !ok && resolver != nil {
 		resolved, err := resolver.ResolveJobSecretHash(ctx, runID, execID)
 		if err != nil {
 			slog.Warn("failed to resolve job secret hash", "execution_id", execID, "error", err)
-			return false
+			return false, fmt.Errorf("resolve job secret hash: %w", err)
 		}
 		expectedHash = resolved
 		cache.Put(execID, resolved)
 		ok = true
 	}
 	if !ok {
-		return false
+		return false, nil
 	}
 
 	// Constant-time: a length/byte-position leak here would let a caller who knows an
 	// execution ID brute-force its secret one byte at a time via response timing.
 	presentedHash := executor.HashSecret(bearer)
-	return subtle.ConstantTimeCompare([]byte(presentedHash), []byte(expectedHash)) == 1
+	return subtle.ConstantTimeCompare([]byte(presentedHash), []byte(expectedHash)) == 1, nil
+}
+
+// SecretVerifier checks a pod's presented secret against its execution's job-secret hash, as
+// every callback route does, for a route outside this package such as the model proxy.
+type SecretVerifier struct {
+	cache    *HashCache
+	resolver SecretHashResolver
+}
+
+// NewSecretVerifier builds a verifier over the callback routes' own cache and resolver; resolver may
+// be nil.
+func NewSecretVerifier(cache *HashCache, resolver SecretHashResolver) *SecretVerifier {
+	return &SecretVerifier{cache: cache, resolver: resolver}
+}
+
+// VerifySecret is checkSecret: false for a wrong secret, an error for a hash it could not recover.
+func (v *SecretVerifier) VerifySecret(ctx context.Context, runID, execID uuid.UUID, secret string) (bool, error) {
+	return checkSecret(ctx, v.cache, v.resolver, runID, execID, secret)
 }
 
 func extractBearer(r *http.Request) string {

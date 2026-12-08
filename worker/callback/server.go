@@ -18,26 +18,35 @@ const shutdownTimeout = 10 * time.Second
 type Server struct {
 	httpServer *http.Server
 	ln         net.Listener
+	drain      time.Duration
+	baseBound  time.Duration
 }
 
 // NewServer builds a Server listening on port, routing /api/v1/callback, /api/v1/heartbeat and
-// /api/v1/github-token to handler, heartbeat and githubToken respectively. A nil githubToken
-// leaves that route unserved.
-func NewServer(port int, handler *Handler, heartbeat *HeartbeatHandler, githubToken http.Handler) *Server {
+// /api/v1/github-token to handler, heartbeat and githubToken respectively, and each modelRoutes
+// pattern to its handler. A nil githubToken, or a nil or empty modelRoutes, leaves those routes
+// unserved. drain is how long Shutdown lets an in-flight model-proxy call finish.
+func NewServer(port int, handler *Handler, heartbeat *HeartbeatHandler, githubToken http.Handler, modelRoutes map[string]http.Handler, drain time.Duration) *Server {
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/callback", handler)
 	mux.Handle("/api/v1/heartbeat", heartbeat)
 	if githubToken != nil {
 		mux.Handle("/api/v1/github-token", githubToken)
 	}
+	for pattern, h := range modelRoutes {
+		mux.Handle(pattern, h)
+	}
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
 	return &Server{
+		// ReadTimeout and WriteTimeout stay zero: either would cut a streamed model response short.
 		httpServer: &http.Server{
 			Addr:    fmt.Sprintf(":%d", port),
 			Handler: mux,
 		},
+		drain:     drain,
+		baseBound: shutdownTimeout,
 	}
 }
 
@@ -62,10 +71,10 @@ func (s *Server) Serve() error {
 	return nil
 }
 
-// Shutdown gracefully stops the server, bounded by shutdownTimeout regardless of ctx's own
-// deadline — an agent pod stuck mid-callback must not block process exit indefinitely.
+// Shutdown gracefully stops the server, bounded by max(shutdownTimeout, drain) regardless of
+// ctx's own deadline — an agent pod stuck mid-callback must not block process exit indefinitely.
 func (s *Server) Shutdown(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, shutdownTimeout)
+	ctx, cancel := context.WithTimeout(ctx, max(s.baseBound, s.drain))
 	defer cancel()
 	return s.httpServer.Shutdown(ctx)
 }

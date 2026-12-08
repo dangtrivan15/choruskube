@@ -22,8 +22,9 @@ When the orchestrator dispatches an AI Agent Node, the Worker that picks it up:
 
 1. Asks the API server for the node's execution parameters, which carry no credential — the
    API server does not create a credential secret.
-2. Launches the agent workload (a Kubernetes Job, or a Docker container locally) with the
-   credentials the Worker holds, including the Claude OAuth token, in a per-execution secret.
+2. Launches the agent workload (a Kubernetes Job, or a Docker container locally) with a
+   per-execution secret. The Claude OAuth token stays in the Worker: the agent gets a stand-in and
+   the Worker's address, and the Worker adds the real token to each model call.
 3. The agent's `entrypoint.sh` sets up the environment and starts the Claude Code session.
 
 ### Reading Context: config.json

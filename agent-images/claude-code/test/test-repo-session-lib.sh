@@ -160,6 +160,8 @@ grep -qx 'BASE PROMPT BODY' "$SP" \
   && ok "system prompt keeps the base's last line whole" || fail "system prompt keeps the base's last line whole"
 
 # --- Test 6: mcp.json ---
+# An agent pod exports it; these cases set it only where they mean to.
+unset ANTHROPIC_BASE_URL
 repo_sessions_write_mcp_config "$SD" 150 opus high
 MCP="$SD/mcp.json"
 [ "$(jq -r '.mcpServers["repo-session"].command' "$MCP")" = "node" ] \
@@ -185,6 +187,31 @@ EXPECTED_ARGS=$(jq -cn --arg s "$SERVER" --arg d "$SD" \
 [ "$(jq -c '.mcpServers["repo-session"].args' "$MCP")" = "$EXPECTED_ARGS" ] \
   && ok "mcp.json: no --model/--effort when unset" \
   || fail "mcp.json: no --model/--effort when unset ($(jq -c '.mcpServers["repo-session"].args' "$MCP"))"
+
+ANTHROPIC_BASE_URL=http://w/api/v1/model/anthropic/r/e repo_sessions_write_mcp_config "$SD" 100 "" ""
+EXPECTED_ARGS=$(jq -cn --arg s "$SERVER" --arg d "$SD" \
+  '[$s, "--config", "/workspace/config.json", "--state-dir", $d, "--max-turns", "100",
+    "--system-prompt-file", ($d + "/repo-session-system-prompt.md"),
+    "--anthropic-base-url", "http://w/api/v1/model/anthropic/r/e"]')
+[ "$(jq -c '.mcpServers["repo-session"].args' "$MCP")" = "$EXPECTED_ARGS" ] \
+  && ok "mcp.json: ends with --anthropic-base-url when ANTHROPIC_BASE_URL is set" \
+  || fail "mcp.json: ends with --anthropic-base-url when ANTHROPIC_BASE_URL is set ($(jq -c '.mcpServers["repo-session"].args' "$MCP"))"
+
+# --- Auth diagnostic: reports presence only, never the token or its length ---
+DIAG="$TESTDIR/diag.sh"
+{
+  echo 'HOME=/h'
+  awk '/^  echo "=== Pre-claude auth diagnostic ==="/{f=1} f{print} /^  echo "=== End diagnostic ==="/{exit}' "$ENTRYPOINT" \
+    | grep -v 'claude --version'
+} > "$DIAG"
+diag() { env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_BASE_URL "$@" bash "$DIAG" 2>&1; }
+D_VIA=$(diag ANTHROPIC_BASE_URL=http://w/x CLAUDE_CODE_OAUTH_TOKEN=tok-sekrit-1)
+D_TOK=$(diag CLAUDE_CODE_OAUTH_TOKEN=tok-sekrit-1)
+D_NONE=$(diag)
+grep -qxF 'Claude: via Worker' <<< "$D_VIA" && ok "diagnostic: via Worker with a base URL" || fail "diagnostic: via Worker with a base URL"
+grep -qxF 'CLAUDE_CODE_OAUTH_TOKEN: present' <<< "$D_TOK" && ok "diagnostic: token present" || fail "diagnostic: token present"
+grep -qxF 'CLAUDE_CODE_OAUTH_TOKEN: MISSING' <<< "$D_NONE" && ok "diagnostic: token missing" || fail "diagnostic: token missing"
+if grep -qE 'sekrit|length|http://w' <<< "$D_VIA$D_TOK$D_NONE"; then fail "diagnostic leaks a value or length"; else ok "diagnostic prints no value or length"; fi
 
 # The generated command line must be one the real server accepts.
 SERVER_CONFIG="$TESTDIR/server-config.json"

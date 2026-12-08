@@ -1,5 +1,5 @@
-// Package anthropic is a minimal client for the one Anthropic API call a Worker's credential
-// health check needs: proving a Claude token is still accepted, without spending a real request.
+// Package anthropic holds the Worker's knowledge of Anthropic's API: a minimal client for the one
+// call its credential health check needs, and Auth, the model proxy's adapter for Anthropic.
 package anthropic
 
 import (
@@ -24,8 +24,7 @@ type Client struct {
 	http    *http.Client
 }
 
-// New returns a Client for the Anthropic API root at baseURL, for example
-// https://api.anthropic.com.
+// New returns a Client for the Anthropic API root at baseURL, for example DefaultUpstream.
 func New(baseURL string) *Client {
 	return &Client{baseURL: strings.TrimRight(baseURL, "/"), http: &http.Client{Timeout: 10 * time.Second}}
 }

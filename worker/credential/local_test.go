@@ -1397,3 +1397,43 @@ func TestCheckHealthAndGitHubTokenNeverLeakACredential(t *testing.T) {
 		}
 	}
 }
+
+func newTokenLocal(dir string) *local {
+	return NewLocal(dir, &fakeMinter{}, nil, newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).(*local)
+}
+
+func TestLocal_ClaudeToken_ReadsTheFolderOnEveryCall(t *testing.T) {
+	clearEnv(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "claude-oauth-token")
+	p := newTokenLocal(dir)
+
+	require.NoError(t, os.WriteFile(file, []byte("a\n"), 0o600))
+	got, err := p.ClaudeToken(context.Background(), uuid.New())
+	require.NoError(t, err)
+	assert.Equal(t, "a", got)
+
+	require.NoError(t, os.WriteFile(file, []byte("b\n"), 0o600))
+	got, err = p.ClaudeToken(context.Background(), uuid.New())
+	require.NoError(t, err)
+	assert.Equal(t, "b", got)
+}
+
+func TestLocal_ClaudeToken_FallsBackToEnv(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "from-env")
+
+	got, err := newTokenLocal(t.TempDir()).ClaudeToken(context.Background(), uuid.New())
+
+	require.NoError(t, err)
+	assert.Equal(t, "from-env", got)
+}
+
+func TestLocal_ClaudeToken_None_WrapsErrNoClaudeToken(t *testing.T) {
+	clearEnv(t)
+
+	_, err := newTokenLocal(t.TempDir()).ClaudeToken(context.Background(), uuid.New())
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrNoClaudeToken)
+}

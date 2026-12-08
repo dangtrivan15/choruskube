@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"sync"
 	"time"
 
@@ -13,10 +14,12 @@ import (
 	tworker "go.temporal.io/sdk/worker"
 
 	"github.com/dangtrivan15/choruskube/worker/activity"
+	"github.com/dangtrivan15/choruskube/worker/anthropic"
 	"github.com/dangtrivan15/choruskube/worker/callback"
 	credprov "github.com/dangtrivan15/choruskube/worker/credential"
 	"github.com/dangtrivan15/choruskube/worker/executor"
 	"github.com/dangtrivan15/choruskube/worker/github"
+	"github.com/dangtrivan15/choruskube/worker/modelproxy"
 	"github.com/dangtrivan15/choruskube/worker/workload"
 )
 
@@ -71,7 +74,48 @@ func (b runBinding) ExecutionInRun(ctx context.Context, runID, execID uuid.UUID)
 	return err
 }
 
+// ExecutionLive fails unless the API server records the execution as pending or running. Only the
+// API's answer wraps modelproxy.ErrExecutionNotLive; an error getting one does not.
+func (b runBinding) ExecutionLive(ctx context.Context, runID, execID uuid.UUID) error {
+	ne, err := b.api.GetNodeExecution(ctx, runID, execID)
+	if err != nil {
+		var apiErr *workload.APIError
+		if errors.As(err, &apiErr) && refusesExecution(apiErr.StatusCode) {
+			return fmt.Errorf("%w: %w", modelproxy.ErrExecutionNotLive, err)
+		}
+		return err
+	}
+	if !modelproxy.ExecutionLiveStatus(ne.Status) {
+		return fmt.Errorf("%w: status %s", modelproxy.ErrExecutionNotLive, ne.Status)
+	}
+	return nil
+}
+
+// refusesExecution reports whether an API status is a refusal of the execution itself. 401 (the
+// Worker's own credential), 408 and 429 are not: they say nothing about the execution, and are
+// answered as retryable.
+func refusesExecution(status int) bool {
+	switch status {
+	case http.StatusUnauthorized, http.StatusRequestTimeout, http.StatusTooManyRequests:
+		return false
+	}
+	return status >= 400 && status < 500
+}
+
+// claudeTokenSource is how the Anthropic proxy re-resolves a run's token: nil when the provider
+// cannot, since a method value taken from a nil interface panics.
+func claudeTokenSource(p credprov.Provider) modelproxy.CredentialSource {
+	src, ok := p.(credprov.ClaudeTokenSource)
+	if !ok {
+		return nil
+	}
+	return modelproxy.CredentialSourceFunc(src.ClaudeToken)
+}
+
 var _ callback.RunBinding = runBinding{}
+var _ modelproxy.LiveExecutions = runBinding{}
+var _ modelproxy.SecretVerifier = (*callback.SecretVerifier)(nil)
+var _ modelproxy.UpstreamAuth = anthropic.Auth{}
 
 // resolveAddress picks where to reach Temporal for one Fleet. An empty result means neither
 // registration nor configuration named one, which serve refuses before dialing.
@@ -582,8 +626,19 @@ func Run(ctx context.Context, cfg Config) error {
 	sc := &statusBridge{pending: acts.Pending, workloadClients: sup}
 	cbHandler := callback.NewHandler(hashCache, cfg.Executor, completer, sc)
 	hbHandler := callback.NewHeartbeatHandler(hashCache, cfg.Executor, completer)
-	tokenHandler := callback.NewGitHubTokenHandler(hashCache, cfg.Executor, runBinding{pending: acts.Pending, api: wc}, provider)
-	cbServer := callback.NewServer(cfg.CallbackPort, cbHandler, hbHandler, tokenHandler)
+	binding := runBinding{pending: acts.Pending, api: wc}
+	tokenHandler := callback.NewGitHubTokenHandler(hashCache, cfg.Executor, binding, provider)
+	anthropicCredentials := modelproxy.NewCredentialStore(time.Now)
+	acts.SetAnthropicCredentials(anthropicCredentials)
+	anthropicProxy, err := modelproxy.New(modelproxy.Config{
+		Auth: anthropic.Auth{}, Verifier: callback.NewSecretVerifier(hashCache, cfg.Executor), Runs: binding,
+		Credentials: anthropicCredentials, Source: claudeTokenSource(provider), Upstream: cfg.AnthropicAPIURL,
+	})
+	if err != nil {
+		return fmt.Errorf("model proxy: %w", err)
+	}
+	modelRoutes := map[string]http.Handler{modelproxy.RoutePattern(anthropic.Vendor): anthropicProxy}
+	cbServer := callback.NewServer(cfg.CallbackPort, cbHandler, hbHandler, tokenHandler, modelRoutes, cfg.ModelProxyDrainTimeout)
 	if err := cbServer.Listen(); err != nil {
 		return fmt.Errorf("callback server: %w", err)
 	}

@@ -1,0 +1,28 @@
+{
+  "mappings": [
+    {
+      "priority": 5,
+      "request": {
+        "method": "POST",
+        "urlPath": "/v1/messages",
+        "headers": {
+          "Authorization": { "equalTo": "Bearer e2e-dummy-claude-token-not-real" }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "application/json" },
+        "body": "{\"id\":\"msg_e2e\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-5-5\",\"content\":[{\"type\":\"text\",\"text\":\"E2E_CLAUDE_VIA_WORKER_OK\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}"
+      }
+    },
+    {
+      "priority": 10,
+      "request": { "method": "POST", "urlPath": "/v1/messages" },
+      "response": {
+        "status": 401,
+        "headers": { "Content-Type": "application/json" },
+        "body": "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid token\"}}"
+      }
+    }
+  ]
+}

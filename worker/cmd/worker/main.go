@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"strconv"
 	"syscall"
+	"time"
 
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -30,17 +31,10 @@ func main() {
 		log.Fatalf("%v", err)
 	}
 
-	cfg := worker.Config{
-		TemporalAddress: os.Getenv("TEMPORAL_ADDRESS"),
-		APIServerURL:    os.Getenv("API_SERVER_URL"),
-		CallbackURL:     os.Getenv("CALLBACK_URL"),
-		// Opt-in, so a deployment against a TLS Temporal cannot lose TLS by omission.
-		TemporalTLSDisabled: os.Getenv("TEMPORAL_TLS_DISABLED") == "true",
-		GitHubAPIURL:        os.Getenv("GITHUB_API_URL"),
+	cfg, err := baseConfigFromEnv(os.Getenv)
+	if err != nil {
+		log.Fatalf("%v", err)
 	}
-	// This binary always holds its own credentials: there is no other plane to offer it.
-	cfg.CredentialPlane = worker.LocalCredentialPlane(
-		os.Getenv("CREDENTIALS_DIR"), cfg.GitHubAPIURL, os.Getenv("ANTHROPIC_API_URL"))
 
 	// worker.Run requires an Executor, so a binary that cannot construct one must fail fast here.
 	executorType, err := executorTypeOf(os.Getenv("EXECUTOR_TYPE"))
@@ -129,6 +123,33 @@ func main() {
 	if err := worker.Run(ctx, cfg); err != nil {
 		log.Fatalf("worker exited: %v", err)
 	}
+}
+
+// baseConfigFromEnv builds the part of worker.Config that comes straight from the environment.
+// A malformed MODEL_PROXY_DRAIN_TIMEOUT is an error: a typo must not silently fall back to the default.
+func baseConfigFromEnv(getenv func(string) string) (worker.Config, error) {
+	var drain time.Duration
+	if raw := getenv("MODEL_PROXY_DRAIN_TIMEOUT"); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return worker.Config{}, fmt.Errorf("invalid MODEL_PROXY_DRAIN_TIMEOUT %q: %w", raw, err)
+		}
+		drain = d
+	}
+	cfg := worker.Config{
+		TemporalAddress: getenv("TEMPORAL_ADDRESS"),
+		APIServerURL:    getenv("API_SERVER_URL"),
+		CallbackURL:     getenv("CALLBACK_URL"),
+		// Opt-in, so a deployment against a TLS Temporal cannot lose TLS by omission.
+		TemporalTLSDisabled:    getenv("TEMPORAL_TLS_DISABLED") == "true",
+		GitHubAPIURL:           getenv("GITHUB_API_URL"),
+		AnthropicAPIURL:        getenv("ANTHROPIC_API_URL"),
+		ModelProxyDrainTimeout: drain,
+	}
+	// This binary always holds its own credentials: there is no other plane to offer it.
+	cfg.CredentialPlane = worker.LocalCredentialPlane(
+		getenv("CREDENTIALS_DIR"), cfg.GitHubAPIURL, cfg.AnthropicAPIURL)
+	return cfg, nil
 }
 
 // executorTypeOf validates EXECUTOR_TYPE, defaulting an unset value to "docker" rather than

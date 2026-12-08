@@ -180,39 +180,25 @@ test.describe("Repo Groups (UI) launches a run via software_project_id", () => {
     // 13. Override the auto-inferred name with a deterministic one for lookup.
     const nameInput = page.getByTestId("start-run-name-input");
     await nameInput.fill(runName);
+    await expect(nameInput).toHaveValue(runName);
 
-    // 14. Submit.
+    // 14. Submit; the UI navigates to the new run only after the POST succeeds.
     await page.getByTestId("start-run-submit").click();
-    await expect(page.getByText("Start a New Run")).not.toBeVisible();
+    await page.waitForURL(/\/runs\/[0-9a-f-]{36}$/);
+    const runId = new URL(page.url()).pathname.split("/").pop() as string;
 
-    // 15. Confirm via the public API that a run with our name was created and
-    //     that it is bound to the v17 "Feature Development" template.
-    await expect
-      .poll(
-        async () => {
-          const runs = await api.listRuns(undefined, runName);
-          return runs.content.some(
-            (r) =>
-              r.name === runName && r.templateName === "Feature Development",
-          );
-        },
-        {
-          message: `Run "${runName}" should appear after Start Run submit`,
-          timeout: 10_000,
-        },
-      )
-      .toBe(true);
+    // 15. Confirm via the public API, by id, that the run carries our name and
+    //     is bound to the v17 "Feature Development" template.
+    const created = await api.getRun(runId);
+    expect(created.name).toBe(runName);
+    expect(created.templateName).toBe("Feature Development");
 
     // Best-effort: cancel the run so it doesn't keep churning the mock-agent
     // worker after the test resolves. The afterEach above handles the group.
-    const runs = await api.listRuns(undefined, runName);
-    const created = runs.content.find((r) => r.name === runName);
-    if (created) {
-      await api.cancelRun(created.id).catch(() => {
-        // The run may already be in a terminal state by the time we get here
-        // (mock-agent is fast). Cancellation is a courtesy, not a contract.
-      });
-    }
+    await api.cancelRun(runId).catch(() => {
+      // The run may already be in a terminal state by the time we get here
+      // (mock-agent is fast). Cancellation is a courtesy, not a contract.
+    });
   });
 
   test("edits a Repo Group via UI: rename and toggle off a member", async ({

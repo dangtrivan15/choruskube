@@ -266,7 +266,7 @@ func TestTokenRoute_resolverFailure_401(t *testing.T) {
 
 func startTestServer(t *testing.T, githubToken http.Handler) string {
 	t.Helper()
-	s := NewServer(0, NewHandler(NewHashCache(), nil, &mockCompleter{}, nil), NewHeartbeatHandler(NewHashCache(), nil, &mockHeartbeater{}), githubToken)
+	s := NewServer(0, NewHandler(NewHashCache(), nil, &mockCompleter{}, nil), NewHeartbeatHandler(NewHashCache(), nil, &mockHeartbeater{}), githubToken, nil, 0)
 	require.NoError(t, s.Listen())
 	go func() { _ = s.Serve() }()
 	t.Cleanup(func() { _ = s.Shutdown(context.Background()) })

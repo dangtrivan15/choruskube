@@ -812,11 +812,13 @@ else
   fi
 
   # Pre-invocation diagnostic to distinguish auth failures from prompt/model issues.
-  # Reports only presence and length of the OAuth token, never its value.
+  # Reports presence only; neither the token nor its length is printed.
   echo "=== Pre-claude auth diagnostic ==="
   echo "HOME=$HOME  whoami=$(whoami)  id=$(id -u):$(id -g)"
-  if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-    echo "CLAUDE_CODE_OAUTH_TOKEN: present (length=${#CLAUDE_CODE_OAUTH_TOKEN})"
+  if [ -n "${ANTHROPIC_BASE_URL:-}" ]; then
+    echo "Claude: via Worker"
+  elif [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+    echo "CLAUDE_CODE_OAUTH_TOKEN: present"
   else
     echo "CLAUDE_CODE_OAUTH_TOKEN: MISSING"
   fi
