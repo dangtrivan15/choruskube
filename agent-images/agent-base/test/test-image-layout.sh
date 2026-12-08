@@ -79,5 +79,40 @@ for f in $(ls -A "$BASE"); do
 done
 [ -z "$dups" ] && ok "no shared file names" || fail "in both:$dups"
 
+echo "== build order: agent-base before claude-code"
+ROOT="$(cd "$BASE/../.." && pwd)"
+BAKE="$ROOT/docker-bake.hcl"
+# block <file> <target>: the body of one bake target.
+block() { awk -v t="target \"$2\"" 'index($0, t) == 1 { on = 1 } on { print } on && /^}/ { exit }' "$1"; }
+ab_block="$(block "$BAKE" agent-base)"
+case "$ab_block" in *'context   = "${CORE_ROOT}/agent-images/agent-base"'*) ok "bake: agent-base target has its context" ;; *) fail "bake: agent-base target context" ;; esac
+cc_block="$(block "$BAKE" claude-code)"
+case "$cc_block" in *'AGENT_BASE_IMAGE = "agent-base-target"'*) ok "bake: claude-code binds AGENT_BASE_IMAGE" ;; *) fail "bake: claude-code AGENT_BASE_IMAGE arg" ;; esac
+case "$cc_block" in *'"agent-base-target" = "target:agent-base"'*) ok "bake: claude-code context is target:agent-base" ;; *) fail "bake: claude-code agent-base context" ;; esac
+
+# cmd_of <file> <needle>: each whole shell command (backslash continuations joined) naming the
+# needle, so a build split over lines is judged as one command.
+cmd_of() {
+  awk -v c="$2" '
+    { cur = (cur == "") ? $0 : cur " " $0
+      if ($0 ~ /\\[[:space:]]*$/) next
+      if (index(cur, c) > 0 && cur !~ /^[[:space:]]*#/) print cur
+      cur = "" }' "$1"
+}
+for sc in scripts/build-agent-images.sh scripts/e2e-up.sh; do
+  base_n="$(grep -n '/agent-base"' "$ROOT/$sc" | head -1 | cut -d: -f1 || true)"
+  cc_n="$(grep -n '/claude-code"' "$ROOT/$sc" | head -1 | cut -d: -f1 || true)"
+  [ -n "$base_n" ] && [ -n "$cc_n" ] && [ "$base_n" -lt "$cc_n" ] \
+    && ok "$sc builds agent-base before claude-code" || fail "$sc order (base=$base_n cc=$cc_n)"
+  cmd="$(cmd_of "$ROOT/$sc" '/claude-code"' | grep -v 'claude-code-e2e' | head -1 || true)"
+  case "$cmd" in *AGENT_BASE_IMAGE=*) ok "$sc passes AGENT_BASE_IMAGE to the claude-code build" ;; *) fail "$sc claude-code build lacks AGENT_BASE_IMAGE" ;; esac
+done
+WF="$ROOT/.github/workflows/build-images.yml"
+filter="$(awk '/^            claude-code:$/ { on = 1; next } on && /^            [a-z-]+:$/ { exit } on { print }' "$WF")"
+case "$filter" in *"'agent-images/agent-base/**'"*) ok "workflow: claude-code filter lists agent-base" ;; *) fail "workflow: claude-code filter lacks agent-base" ;; esac
+has "$WF" '          targets: agent-base,claude-code' && ok "workflow: bakes agent-base,claude-code" || fail "workflow bake targets"
+has "$WF" '            agent-base.tags=${{ env.PUBLIC_REGISTRY }}/agent-base:latest' && has "$WF" '            agent-base.tags=${{ env.PUBLIC_REGISTRY }}/agent-base:${{ github.sha }}' \
+  && ok "workflow: publishes agent-base latest and sha tags" || fail "workflow agent-base tags"
+
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

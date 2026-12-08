@@ -2,7 +2,7 @@ name: Build Images
 run-name: Build Images (${{ github.event_name }})
 
 # Builds and publishes the OSS images — api-server, web-ui, orchestrator, worker, agent
-# (claude-code), and the dev image (choruskube-dev) — on push to main (lazily, per changed
+# (claude-code), its vendor-neutral base (agent-base), and the dev image (choruskube-dev) — on push to main (lazily, per changed
 # path) or on demand.
 #
 # api-server and web-ui are published for users pulling a full remote stack; docker-compose.yaml
@@ -12,8 +12,9 @@ run-name: Build Images (${{ github.event_name }})
 # public-bound workflow carries no registry hostname. Tags are intentionally project-less:
 # the supplied registry already namespaces published images.
 #
-# claude-code and choruskube-dev build through docker-bake.hcl, which builds choruskube-dev
-# FROM the claude-code target at the same commit rather than from a published tag.
+# agent-base, claude-code and choruskube-dev build through docker-bake.hcl, which builds each
+# FROM its parent target at the same commit (agent-base, then claude-code, then choruskube-dev)
+# rather than from a published tag. agent-base is published with claude-code, from its job.
 on:
   workflow_dispatch:
   repository_dispatch:
@@ -62,6 +63,8 @@ jobs:
               - 'worker/**'
             claude-code:
               - 'agent-images/claude-code/**'
+              # claude-code is built FROM agent-base, so a base change rebuilds both (and the dev image).
+              - 'agent-images/agent-base/**'
               - 'docker-bake.hcl'
             choruskube-dev:
               - 'agent-images/choruskube-dev/**'
@@ -292,11 +295,13 @@ jobs:
         with:
           source: .
           files: docker-bake.hcl
-          targets: claude-code
+          targets: agent-base,claude-code
           push: true
           # No registry cache-to: the registry rejects the cache index this builder's BuildKit writes,
           # failing the job after the image is already pushed. The persistent builder keeps its own cache.
           set: |
+            agent-base.tags=${{ env.PUBLIC_REGISTRY }}/agent-base:latest
+            agent-base.tags=${{ env.PUBLIC_REGISTRY }}/agent-base:${{ github.sha }}
             claude-code.tags=${{ env.PUBLIC_REGISTRY }}/claude-code:latest
             claude-code.tags=${{ env.PUBLIC_REGISTRY }}/claude-code:${{ github.sha }}
 

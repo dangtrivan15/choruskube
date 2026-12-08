@@ -41,8 +41,8 @@ the API is open and every request is scoped to a seeded "system" organization.
 - **worker** — Go + Temporal. Runs executors (Docker, Kubernetes) and the
   agent callback server; receives work from Fleets.
 - **web-ui** — React + Vite. Graph visualization, live monitoring, approval gates.
-- **agent images** — `claude-code` (the AI agent) and `choruskube-dev` (a fuller
-  dev toolchain on top).
+- **agent images** — `agent-base` (the vendor-neutral tools), `claude-code` (the AI
+  agent, built on it) and `choruskube-dev` (a fuller dev toolchain on top).
 
 The Worker holds the install's credentials — the Claude token and the GitHub PAT or
 App key — in its own credentials folder; see
