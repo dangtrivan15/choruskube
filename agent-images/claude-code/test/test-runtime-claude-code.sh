@@ -27,7 +27,7 @@ fi
 bash "$ADAPTER" bogus >/dev/null 2>&1 && RC=0 || RC=$?; [ "$RC" = 64 ] && ok "unknown subcommand exits 64" || fail "unknown subcommand ($RC)"
 bash "$ADAPTER" >/dev/null 2>&1 && RC=0 || RC=$?; [ "$RC" = 64 ] && ok "no subcommand exits 64" || fail "no subcommand ($RC)"
 for sub in export-session import-session; do
-  bash "$ADAPTER" "$sub" >/dev/null 2>&1 && RC=0 || RC=$?; [ "$RC" = 70 ] && ok "$sub stub exits 70" || fail "$sub stub ($RC)"
+  bash "$ADAPTER" "$sub" >/dev/null 2>&1 && RC=0 || RC=$?; [ "$RC" = 64 ] && ok "$sub without arguments exits 64" || fail "$sub without arguments ($RC)"
 done
 
 # shellcheck source=/dev/null

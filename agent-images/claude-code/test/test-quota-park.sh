@@ -1772,6 +1772,212 @@ for NR_FLAG in false true; do
   fi
 done
 
+# --- Test 49: the adapter's export-session and import-session ---
+# The adapter halves of Tests 26-27, 31, 45-48: run as the driver runs them, through the
+# subcommands, with the request that prepare saved.
+ADAPTER="$(dirname "${BASH_SOURCE[0]}")/../agent-runtime-claude-code"
+AD_OK=1
+
+ad_setup() {
+  # $1 = tag, $2 = repo_sessions flag, $3 = repos JSON. Sets AD_H (HOME), AD_ST (state), AD_WS, AD_OUT.
+  AD_H="$TESTDIR/ad_$1/home"; AD_ST="$TESTDIR/ad_$1/state"; AD_WS="$TESTDIR/ad_$1/ws"; AD_OUT="$TESTDIR/ad_$1/park"
+  rm -rf "$TESTDIR/ad_$1"
+  mkdir -p "$AD_H" "$AD_ST" "$AD_WS" "$AD_H/tmp"
+  jq -n --arg ws "$AD_WS" --arg rs "$TESTDIR/ad_$1/run" --argjson flag "$2" --argjson repos "$3" '{
+    prompt: "p", system_prompt_file: "/tmp/sp.md", tier: "deep", effort: "", max_turns: 10,
+    workdir: $ws, extra_dirs: [], repos: $repos, resume_session: null, repo_sessions: $flag,
+    result_file: ($rs + "/result.json"), progress_file: ($rs + "/progress.jsonl")}' > "$AD_ST/node-request.json"
+  AD_BIN="$TESTDIR/ad_$1/bin"; mkdir -p "$AD_BIN"
+  printf '#!/bin/bash\necho gh-token\n' > "$AD_BIN/fetch-github-token"; chmod +x "$AD_BIN/fetch-github-token"
+}
+ad_failing_token() {
+  printf '#!/bin/bash\necho "token endpoint unreachable" >&2\nexit 1\n' > "$AD_BIN/fetch-github-token"
+}
+ad_run() { # subcommand args...; sets AD_RC AD_STDOUT AD_STDERR, never fails the script
+  AD_RC=0
+  AD_STDOUT=$(env -u CLAUDE_CODE_OAUTH_TOKEN HOME="$AD_H" TMPDIR="$AD_H/tmp" PATH="$AD_BIN:$PATH" CLAUDE_RT_STATE="$AD_ST" \
+    ${AD_ENV:+$AD_ENV} bash "$ADAPTER" "$@" 2>"$TESTDIR/ad_stderr") || AD_RC=$?
+  AD_STDERR=$(cat "$TESTDIR/ad_stderr")
+}
+ad_check() { # name, condition-exit-status
+  if [ "$2" -eq 0 ]; then ok "$1"; else fail "$1 (rc=$AD_RC, stdout: $AD_STDOUT, stderr: $AD_STDERR)"; fi
+}
+AD_ENV=""
+
+# Flag off: the dir is discovered (a decoy sorts first and holds nothing) and only the redacted copy is written.
+ad_setup off false null
+mkdir -p "$AD_H/.claude/projects/-a-decoy" "$AD_H/.claude/projects/proj1"
+printf '{"t":"%s %s"}\n' "ghs_FAKEFAKEFAKEFAKEFAKEFAKE0000" "gh-token" > "$AD_H/.claude/projects/proj1/s1.jsonl"
+ad_run export-session --session s1 --out-dir "$AD_OUT"
+# The decoy is the first directory, so a run that found no transcript there parks nothing; proj1 holds it.
+[ "$AD_RC" -eq 1 ] && [ -z "$AD_STDOUT" ] && grep -q 'no transcript at' <<< "$AD_STDERR" && grep -q 'project directories found' <<< "$AD_STDERR"
+ad_check "export: the first of several project dirs is the one used, named in a warning" $?
+rmdir "$AD_H/.claude/projects/-a-decoy"
+ad_run export-session --session s1 --out-dir "$AD_OUT"
+[ "$AD_RC" -eq 0 ] && [ "$AD_STDOUT" = "$AD_OUT/s1.jsonl" ] && [ -f "$AD_OUT/s1.jsonl" ] \
+  && ! grep -qF 'ghs_FAKE' "$AD_OUT/s1.jsonl" && ! grep -qF 'gh-token' "$AD_OUT/s1.jsonl" \
+  && grep -qF '[redacted-github-token]' "$AD_OUT/s1.jsonl" && [ -z "$AD_STDERR" ] \
+  && [ "$(ls "$AD_OUT")" = "s1.jsonl" ]
+ad_check "export: discovers the dir, writes only the redacted copy, prints only its path" $?
+
+# The out dir does not exist yet, and a failed mkdir exits 1 with nothing on stdout.
+ad_setup mkd false null
+mkdir -p "$AD_H/.claude/projects/proj1"; echo '{}' > "$AD_H/.claude/projects/proj1/s1.jsonl"
+: > "$TESTDIR/ad_mkd/blocker"
+ad_run export-session --session s1 --out-dir "$TESTDIR/ad_mkd/blocker/park"
+[ "$AD_RC" -eq 1 ] && [ -z "$AD_STDOUT" ]
+ad_check "export: an out dir that cannot be created exits 1 with empty stdout" $?
+
+# Failure modes: each exits 1 (or continues, for the token) with an empty or path-only stdout.
+ad_setup nosess false null
+mkdir -p "$AD_H/.claude/projects/proj1"
+ad_run export-session --session "" --out-dir "$AD_OUT"
+[ "$AD_RC" -eq 1 ] && [ -z "$AD_STDOUT" ] && grep -qF 'the quota hit carries no Claude session id; parking without one, the retry will start fresh' <<< "$AD_STDERR"
+ad_check "export: no session id exits 1 with today's warning" $?
+ad_run export-session --session s1 --out-dir "$AD_OUT"
+[ "$AD_RC" -eq 1 ] && [ -z "$AD_STDOUT" ] && grep -q 'WARNING: no transcript at .*s1.jsonl; the retry will start fresh' <<< "$AD_STDERR"
+ad_check "export: no transcript exits 1 with a warning" $?
+rm -rf "$AD_H/.claude"
+ad_run export-session --session s1 --out-dir "$AD_OUT"
+[ "$AD_RC" -eq 1 ] && [ -z "$AD_STDOUT" ] && grep -q 'no transcript' <<< "$AD_STDERR"
+ad_check "export: no projects dir at all exits 1 without aborting" $?
+
+ad_setup tokfail false null
+mkdir -p "$AD_H/.claude/projects/proj1"; echo '{"a":1}' > "$AD_H/.claude/projects/proj1/s1.jsonl"
+ad_failing_token
+ad_run export-session --session s1 --out-dir "$AD_OUT"
+[ "$AD_RC" -eq 0 ] && [ "$AD_STDOUT" = "$AD_OUT/s1.jsonl" ] \
+  && grep -qF 'WARNING: could not fetch a GitHub token for redaction, continuing without it (token endpoint unreachable' <<< "$AD_STDERR"
+ad_check "export: a failed token fetch warns with the excerpt and still parks" $?
+
+# redact_transcript failing (sourced, stubbed): exit 1, nothing on stdout, no partial file left.
+ad_setup redfail false null
+mkdir -p "$AD_H/.claude/projects/proj1"; echo '{"a":1}' > "$AD_H/.claude/projects/proj1/s1.jsonl"
+AD_RC=0
+AD_STDOUT=$(
+  export HOME="$AD_H" CLAUDE_RT_STATE="$AD_ST" PATH="$AD_BIN:$PATH"
+  # shellcheck source=/dev/null
+  source "$ADAPTER"
+  redact_transcript() { echo partial > "$2"; return 1; }
+  claude_rt_export_session s1 "$AD_OUT" 2>"$TESTDIR/ad_stderr"
+) || AD_RC=$?
+AD_STDERR=$(cat "$TESTDIR/ad_stderr")
+[ "$AD_RC" -eq 1 ] && [ -z "$AD_STDOUT" ] && grep -qF 'could not pack the session transcript' <<< "$AD_STDERR" && [ -z "$(ls -A "$AD_OUT")" ]
+ad_check "export: a failed redaction exits 1, prints nothing and leaves no file" $?
+
+# Flag on with no repo: the mode is off and claude ran in /workspace, but the adapter's cwd is the workdir.
+ad_setup noRepos true '[]'
+mkdir -p "$AD_H/.claude/projects/proj1"; echo '{"a":1}' > "$AD_H/.claude/projects/proj1/s1.jsonl"
+ad_run export-session --session s1 --out-dir "$AD_OUT"
+[ "$AD_RC" -eq 0 ] && [ "$AD_STDOUT" = "$AD_OUT/s1.jsonl" ]
+ad_check "export: flag on without repos parks the plain jsonl" $?
+
+# token_scope: the function sees the token, a child does not. Sourced, with redact_transcript stubbed.
+ad_setup scope false null
+mkdir -p "$AD_H/.claude/projects/proj1"; echo '{"a":1}' > "$AD_H/.claude/projects/proj1/s1.jsonl"
+SCOPE_OUT=$(
+  export HOME="$AD_H" CLAUDE_RT_STATE="$AD_ST" PATH="$AD_BIN:$PATH"
+  # shellcheck source=/dev/null
+  source "$ADAPTER"
+  redact_transcript() {
+    echo "FUNC_SEES:${GITHUB_TOKEN_FOR_REDACTION:-<unset>}"
+    echo "CHILD_SEES:$(bash -c 'printf %s "${GITHUB_TOKEN_FOR_REDACTION:-<unset>}"')"
+    cp "$1" "$2"
+  }
+  claude_rt_export_session s1 "$AD_OUT"
+  echo "AFTER:${GITHUB_TOKEN_FOR_REDACTION:-<unset>}"
+) || true
+if grep -qx 'FUNC_SEES:gh-token' <<< "$SCOPE_OUT" && grep -qx 'CHILD_SEES:<unset>' <<< "$SCOPE_OUT" \
+    && grep -qx 'AFTER:<unset>' <<< "$SCOPE_OUT"; then
+  ok "export: the redaction token reaches the function, not its children, and is gone after"
+else
+  fail "export: the redaction token reaches the function, not its children, and is gone after (got: $SCOPE_OUT)"
+fi
+
+# The neutral env: only JOB_SECRET reaches the adapter, and it still never reaches the parked copy.
+ad_setup neutral false null
+mkdir -p "$AD_H/.claude/projects/proj1"
+printf '{"type":"x","t":"js-secret-123 ghp_%s"}\n' "$(printf 'A%.0s' {1..20})" > "$AD_H/.claude/projects/proj1/s1.jsonl"
+ad_failing_token
+AD_ENV="JOB_SECRET=js-secret-123 CHORUSKUBE_MODEL_BASE_URL=http://w/n"
+ad_run export-session --session s1 --out-dir "$AD_OUT"
+AD_ENV=""
+[ "$AD_RC" -eq 0 ] && ! grep -F js-secret-123 "$AD_STDOUT" >/dev/null 2>&1 \
+  && ! grep -qF js-secret-123 "$AD_OUT/s1.jsonl" && ! grep -qF ghp_AAAA "$AD_OUT/s1.jsonl" \
+  && ! grep -qF js-secret-123 <<< "$AD_STDERR"
+ad_check "export: with the neutral env the stand-in and token shapes are redacted" $?
+
+# Repo-sessions mode: one bundle carrying every session, redacted, in place of a jsonl.
+ad_repos_two() { jq -cn --arg a "$TESTDIR/ad_$1/ws/alpha" --arg b "$TESTDIR/ad_$1/ws/beta" '[{name:"alpha",local_path:$a},{name:"beta",local_path:$b}]'; }
+ad_setup bun true "$(ad_repos_two bun)"
+mkdir -p "$TESTDIR/ad_bun/ws/alpha" "$TESTDIR/ad_bun/ws/beta" "$TESTDIR/ad_bun/run/repo-sessions"
+BUN_PROJ() { HOME="$AD_H" repo_sessions_project_dir "$1"; }
+mkdir -p "$(BUN_PROJ "$AD_WS")" "$(BUN_PROJ "$AD_WS/alpha")" "$(BUN_PROJ "$AD_WS/beta")"
+write_secret_transcript "$(BUN_PROJ "$AD_WS")/sess-root.jsonl" root
+write_secret_transcript "$(BUN_PROJ "$AD_WS/alpha")/sid-alpha.jsonl" alpha
+write_secret_transcript "$(BUN_PROJ "$AD_WS/beta")/sid-beta.jsonl" beta
+printf '{"repos":{"alpha":{"sessionId":"sid-alpha","calls":[]},"beta":{"sessionId":"sid-beta","calls":[]}},"active":{"alpha":4242}}' \
+  > "$TESTDIR/ad_bun/run/repo-sessions/state.json"
+# Multi mode runs claude in the request's workdir, which is also where the bundle is cut from.
+ad_bundle_run() { AD_ENV="CLAUDE_CODE_OAUTH_TOKEN=$FAKE_OAUTH" ad_run "$@"; AD_ENV=""; }
+ad_bundle_run export-session --session sess-root --out-dir "$AD_OUT"
+BUN_MEMBERS=$(tar -tzf "$AD_OUT/sess-root.tar.gz" 2>/dev/null | grep -v '/$' | sort | tr '\n' ' ' || true)
+mkdir -p "$TESTDIR/ad_bun/x"; tar -xzf "$AD_OUT/sess-root.tar.gz" -C "$TESTDIR/ad_bun/x" 2>/dev/null || true
+[ "$AD_RC" -eq 0 ] && [ "$AD_STDOUT" = "$AD_OUT/sess-root.tar.gz" ] \
+  && [ "$BUN_MEMBERS" = "repos/alpha/sid-alpha.jsonl repos/beta/sid-beta.jsonl root/sess-root.jsonl state.json " ] \
+  && ! grep -rqF 'ghs_' "$TESTDIR/ad_bun/x" && ! grep -rqF "$FAKE_OAUTH" "$TESTDIR/ad_bun/x" \
+  && jq -e '.active == {}' "$TESTDIR/ad_bun/x/state.json" >/dev/null
+ad_check "export: repo-sessions mode writes one redacted bundle and prints its path" $?
+
+# Import: a bundle restores under each encoded project dir; the stdout is exactly the resume prompt.
+RESUME_PROMPT="Your previous session was paused because the Claude usage quota was exhausted. Quota has now reset. Continue exactly where you left off and finish the task."
+ad_setup imp true "$(ad_repos_two imp)"
+mkdir -p "$TESTDIR/ad_imp/ws/alpha" "$TESTDIR/ad_imp/ws/beta" "$TESTDIR/ad_imp/run"
+ad_bundle_run import-session --session sess-root --in "$GOOD_BUNDLE"
+[ "$AD_RC" -eq 0 ] && [ "$AD_STDOUT" = "$RESUME_PROMPT" ] \
+  && grep -qF '"root"' "$(HOME="$AD_H" repo_sessions_project_dir "$AD_WS")/sess-root.jsonl" \
+  && grep -qF '"alpha"' "$(HOME="$AD_H" repo_sessions_project_dir "$AD_WS/alpha")/sid-alpha.jsonl" \
+  && jq -e '.repos.alpha.sessionId == "sid-alpha"' "$TESTDIR/ad_imp/run/repo-sessions/state.json" >/dev/null \
+  && [ -z "$(ls -A "$AD_H/tmp")" ]
+ad_check "import: a bundle restores each transcript and prints exactly the resume prompt" $?
+
+for IMP_CASE in "bad_member:$BAD_BUNDLE" "no_root:$NOROOT_BUNDLE" "wrong_root:$WRONGROOT_BUNDLE" \
+    "link:$LINK_BUNDLE" "repo_link:$REPOLINK_BUNDLE" "corrupt:$CORRUPT_BUNDLE"; do
+  ad_setup "imp_${IMP_CASE%%:*}" true "$(ad_repos_two "imp_${IMP_CASE%%:*}")"
+  ad_bundle_run import-session --session sess-root --in "${IMP_CASE#*:}"
+  [ "$AD_RC" -eq 1 ] && [ -z "$AD_STDOUT" ] && [ -z "$(find "$AD_H/.claude" -type f 2>/dev/null)" ] && [ -z "$(ls -A "$AD_H/tmp")" ]
+  ad_check "import: an unusable bundle exits 1 with empty stdout and restores nothing: ${IMP_CASE%%:*}" $?
+done
+
+# A legacy .jsonl park still restores in repo-sessions mode; state.json is left alone.
+ad_setup legacy true "$(ad_repos_two legacy)"
+ad_bundle_run import-session --session sess-root --in "$LEGACY_JSONL"
+[ "$AD_RC" -eq 0 ] && [ "$AD_STDOUT" = "$RESUME_PROMPT" ] \
+  && grep -qF '"legacy"' "$(HOME="$AD_H" repo_sessions_project_dir "$AD_WS")/sess-root.jsonl"
+ad_check "import: a legacy jsonl restores in repo-sessions mode" $?
+
+# A run with no repo restores where claude_rt_run's cwd points, flag false and true.
+for AD_FLAG in false true; do
+  ad_setup "norepo_$AD_FLAG" "$AD_FLAG" null
+  ad_run import-session --session sess-norepo --in "$LEGACY_JSONL"
+  AD_REAL_WS="$(cd "$AD_WS" && pwd -P)"
+  [ "$AD_RC" -eq 0 ] && [ "$AD_STDOUT" = "$RESUME_PROMPT" ] \
+    && [ -f "$(HOME="$AD_H" repo_sessions_project_dir "$AD_WS")/sess-norepo.jsonl" ]
+  ad_check "import: a run with no repo restores where claude runs (repo_sessions=$AD_FLAG)" $?
+done
+
+# Argument checks and an unsafe session id.
+ad_setup args false null
+ad_run import-session --session ../x --in "$LEGACY_JSONL"
+[ "$AD_RC" -eq 1 ] && [ -z "$AD_STDOUT" ]
+ad_check "import: a session id that is not one path component is refused" $?
+ad_run export-session --session s1
+[ "$AD_RC" -eq 64 ] && [ -z "$AD_STDOUT" ]
+ad_check "export: missing --out-dir exits 64" $?
+ad_run import-session --session s1
+[ "$AD_RC" -eq 64 ] && [ -z "$AD_STDOUT" ]
+ad_check "import: missing --in exits 64" $?
+
 echo
 echo "PASS: $PASS  FAIL: $FAIL"
 [ "$FAIL" -eq 0 ]
