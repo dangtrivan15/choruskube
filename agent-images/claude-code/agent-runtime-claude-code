@@ -1,0 +1,116 @@
+#!/bin/bash
+# agent-runtime-claude-code — the Claude Code adapter behind the driver's runtime contract.
+# Sourced by tests: main runs only when the file is executed.
+set -euo pipefail
+
+RT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=/dev/null
+source "$RT_DIR/repo-session-lib.sh"
+
+claude_rt_describe() {
+  printf '%s\n' '{"name":"claude-code","capabilities":["effort","quota_park","repo_sessions","resume","skills"],"tiers":{"deep":"opus","fast":"sonnet"}}'
+}
+
+# Both variables change together: a token with no route to the Worker's proxy stays as found.
+claude_rt_map_env() {
+  if [ -n "${CHORUSKUBE_MODEL_BASE_URL:-}" ]; then
+    export ANTHROPIC_BASE_URL="$CHORUSKUBE_MODEL_BASE_URL"
+    export CLAUDE_CODE_OAUTH_TOKEN="${JOB_SECRET:-}"
+  fi
+}
+
+# Only deep and fast are translated; any other value reaches --model verbatim, empty means no --model.
+claude_rt_model_for_tier() {
+  case "$1" in
+    deep) printf 'opus' ;;
+    fast) printf 'sonnet' ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# The trailing x keeps $(...) from stripping the value's own trailing newlines.
+claude_rt_field() {
+  local v
+  v=$(jq -j "$2 | select(. != null)" "$1"; printf x) || return 1
+  printf '%s' "${v%x}"
+}
+
+claude_rt_load_request() {
+  local f="$1" d
+  if [ ! -r "$f" ] || [ ! -f "$f" ]; then
+    echo "agent-runtime-claude-code: cannot read request file: $f" >&2
+    return 1
+  fi
+  if ! jq -e '.max_turns | type == "number"' "$f" >/dev/null 2>&1; then
+    echo "agent-runtime-claude-code: max_turns must be a positive integer" >&2
+    return 1
+  fi
+  RT_MAX_TURNS=$(claude_rt_field "$f" .max_turns)
+  case "$RT_MAX_TURNS" in
+    '' | *[!0-9]* | 0*)
+      echo "agent-runtime-claude-code: max_turns must be a positive integer, got: $RT_MAX_TURNS" >&2
+      return 1
+      ;;
+  esac
+  RT_PROMPT=$(claude_rt_field "$f" .prompt)
+  RT_SYSTEM_PROMPT_FILE=$(claude_rt_field "$f" .system_prompt_file)
+  RT_TIER=$(claude_rt_field "$f" .tier)
+  RT_EFFORT=$(claude_rt_field "$f" .effort)
+  RT_WORKDIR=$(claude_rt_field "$f" .workdir)
+  RT_RESUME_SESSION=$(claude_rt_field "$f" .resume_session)
+  RT_RESULT_FILE=$(claude_rt_field "$f" .result_file)
+  RT_PROGRESS_FILE=$(claude_rt_field "$f" .progress_file)
+  if [ "$(claude_rt_field "$f" .repo_sessions)" = "true" ]; then RT_REPO_SESSIONS=true; else RT_REPO_SESSIONS=false; fi
+  REPOS_JSON=$(jq -c '.repos | select(. != null)' "$f")
+  RT_EXTRA_DIRS=()
+  while IFS= read -r -d '' d; do
+    RT_EXTRA_DIRS+=("$d")
+  done < <(jq -j '(.extra_dirs // [])[] | (., "\u0000")' "$f")
+  RS_MODE=$(repo_sessions_mode "$RT_REPO_SESSIONS" "$REPOS_JSON")
+  RS_DIR="$(dirname "$RT_PROGRESS_FILE")/repo-sessions"
+}
+
+# With the mode off claude runs where older images ran it, or a parked session is restored
+# where --resume never looks.
+claude_rt_cwd() {
+  local cwd="$RT_WORKDIR"
+  if [ "$RS_MODE" = "one" ]; then
+    cwd=$(repo_sessions_cwd one "$REPOS_JSON")
+  fi
+  [ -d "$cwd" ] || cwd=/workspace
+  printf '%s\n' "$cwd"
+}
+
+claude_rt_add_dir_args() {
+  local d
+  ADD_DIR_ARGS=()
+  [ "$RS_MODE" = "one" ] && return 0
+  for d in "${RT_EXTRA_DIRS[@]+"${RT_EXTRA_DIRS[@]}"}"; do
+    ADD_DIR_ARGS+=(--add-dir "$d")
+  done
+  return 0
+}
+
+claude_rt_usage() {
+  echo "usage: agent-runtime-claude-code describe|prepare|run|finish|export-session|import-session [args]" >&2
+}
+
+claude_rt_main() {
+  local sub="${1:-}"
+  case "$sub" in
+    describe) claude_rt_describe ;;
+    prepare | run | finish | export-session | import-session)
+      echo "agent-runtime-claude-code: $sub is not implemented" >&2
+      return 70
+      ;;
+    *)
+      claude_rt_usage
+      return 64
+      ;;
+  esac
+}
+
+# BASH_SOURCE == $0 is not enough: `bash -c 'source "$0"' file` makes them equal.
+if ! (return 0 2>/dev/null); then
+  claude_rt_main "$@"
+fi

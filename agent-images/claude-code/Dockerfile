@@ -21,7 +21,9 @@ RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY quota-lib.sh /usr/local/bin/quota-lib.sh
 COPY repo-session-lib.sh /usr/local/bin/repo-session-lib.sh
+COPY agent-runtime-claude-code /usr/local/bin/agent-runtime-claude-code
 RUN chmod +x /usr/local/bin/entrypoint.sh \
+    /usr/local/bin/agent-runtime-claude-code \
     /usr/local/bin/quota-lib.sh \
     /usr/local/bin/repo-session-lib.sh
 

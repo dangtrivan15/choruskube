@@ -68,6 +68,9 @@ has "$CC_DF" 'COPY --chown=agent:agent skills/ /home/agent/.claude/skills/' && o
 for f in quota-lib.sh repo-session-lib.sh; do
   has "$CC_DF" "COPY $f /usr/local/bin/$f" && ok "$f copied by claude-code" || fail "$f copied by claude-code"
 done
+has "$CC_DF" 'COPY agent-runtime-claude-code /usr/local/bin/agent-runtime-claude-code' && ok "agent-runtime-claude-code copied by claude-code" || fail "adapter copy"
+has "$CC_DF" '    /usr/local/bin/agent-runtime-claude-code \' && ok "adapter made executable" || fail "adapter chmod"
+[ -x "$CC/agent-runtime-claude-code" ] && ok "adapter is executable in the tree" || fail "adapter mode"
 has "$CC_DF" 'COPY repo-session/ /usr/local/lib/choruskube/repo-session/' && ok "repo-session/ copied by claude-code" || fail "repo-session/ copy"
 hasre "$CC_DF" '^USER root$' && ok "claude-code switches to USER root for its layers" || fail "USER root"
 
