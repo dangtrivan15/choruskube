@@ -20,7 +20,7 @@ fi
   && ok "describe" || fail "describe"
 bash "$ADAPTER" bogus >/dev/null 2>&1 && RC=0 || RC=$?; [ "$RC" = 64 ] && ok "unknown subcommand exits 64" || fail "unknown subcommand ($RC)"
 bash "$ADAPTER" >/dev/null 2>&1 && RC=0 || RC=$?; [ "$RC" = 64 ] && ok "no subcommand exits 64" || fail "no subcommand ($RC)"
-for sub in prepare finish export-session import-session; do
+for sub in export-session import-session; do
   bash "$ADAPTER" "$sub" >/dev/null 2>&1 && RC=0 || RC=$?; [ "$RC" = 70 ] && ok "$sub stub exits 70" || fail "$sub stub ($RC)"
 done
 
@@ -276,6 +276,163 @@ run_parse "$INIT_LINE
 if [ "$PARSE_RC" -eq 0 ] && grep -x 'RESULT:done' <<< "$PARSE_OUT" >/dev/null && grep -x 'COST:100.623456' <<< "$PARSE_OUT" >/dev/null; then
   ok "parse_claude_output adds the attempt's cost to the running total"
 else fail "parse cost (rc=$PARSE_RC: $PARSE_OUT)"; fi
+
+# --- prepare / finish ---
+IMAGE_DIR="$(cd "$(dirname "$ADAPTER")" && pwd)"
+SERVER="$IMAGE_DIR/repo-session/server.mjs"
+BASE_PROMPT="$TESTDIR/base-prompt.md"
+printf 'BASE PROMPT BODY\n' > "$BASE_PROMPT"
+# The adapter's lib defaults name image paths; the wrapper repoints them at the source tree.
+WRAP="$TESTDIR/wrap.sh"
+cat > "$WRAP" <<WRAPEND
+source "$ADAPTER"
+REPO_SESSION_SERVER="$SERVER"
+REPO_SESSION_PROMPT="$IMAGE_DIR/repo-session/prompt.md"
+REPO_SESSION_BASE_PROMPT="$BASE_PROMPT"
+claude_rt_main "\$@"
+WRAPEND
+adapter() { # env... -- args
+  local envs=()
+  while [ "$1" != -- ]; do envs+=("$1"); shift; done
+  shift
+  env -i PATH="$PATH" HOME=/h ${envs[@]+"${envs[@]}"} bash "$WRAP" "$@"
+}
+P_N=0
+mk_req() { # flag repos-json [tier] -> sets PREQ PDIR
+  P_N=$((P_N+1))
+  PDIR="$TESTDIR/p$P_N"; mkdir -p "$PDIR"; PREQ="$PDIR/request.json"
+  jq -n --arg d "$PDIR" --argjson flag "$1" --argjson repos "$2" --arg tier "${3:-deep}" '{
+    prompt: null, system_prompt_file: null, tier: $tier, effort: "high", max_turns: 150, workdir: "/workspace",
+    extra_dirs: [], repos: $repos, resume_session: null, repo_sessions: $flag,
+    result_file: ($d + "/result.json"), progress_file: ($d + "/progress/progress.jsonl")}' > "$PREQ"
+  mkdir -p "$PDIR/progress"
+}
+NEUTRAL="CHORUSKUBE_MODEL_BASE_URL=http://w/n JOB_SECRET=js-sekrit"
+
+# Section and state per mode
+mk_req false null
+OUT=$(adapter $NEUTRAL CLAUDE_RT_STATE="$PDIR/st" -- prepare --request "$PREQ" 2>"$PDIR/err") && RC=0 || RC=$?
+[ "$RC" = 0 ] && [ -z "$OUT" ] && [ ! -e "$PDIR/progress/repo-sessions" ] && ok "prepare off: empty section, no RS_DIR" || fail "prepare off ($RC: $OUT)"
+cmp -s "$PREQ" "$PDIR/st/node-request.json" && ok "prepare saves node-request.json" || fail "node-request.json"
+grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}\.000Z$' "$PDIR/st/pod_started_at" && ok "prepare stamps pod_started_at" || fail "pod_started_at"
+
+ONE_JSON='[{"name":"alpha","url":"file:///x/alpha.git","local_path":"/workspace/repo/alpha"}]'
+TWO_JSON='[{"name":"alpha","url":"file:///x/alpha.git","local_path":"/workspace/repo/alpha"},{"name":"beta","url":"file:///x/beta.git","local_path":"/workspace/repo/beta"}]'
+mk_req true "$ONE_JSON"
+OUT=$(adapter $NEUTRAL CLAUDE_RT_STATE="$PDIR/st" -- prepare --request "$PREQ" 2>"$PDIR/err") && RC=0 || RC=$?
+[ "$RC" = 0 ] && [ "$OUT" = "$(repo_sessions_system_prompt_section one "$ONE_JSON")" ] && [ ! -e "$PDIR/progress/repo-sessions" ] \
+  && ok "prepare one: the one-repo section, no RS_DIR" || fail "prepare one ($RC: $OUT)"
+
+mk_req true "$TWO_JSON"
+REQ_MULTI="$PREQ"; DIR_MULTI="$PDIR"; ERR="$PDIR/err"; RSD="$PDIR/progress/repo-sessions"
+OUT=$(perl -e 'alarm 5; exec @ARGV' env -i PATH="$PATH" HOME=/h CHORUSKUBE_MODEL_BASE_URL=http://w/n JOB_SECRET=js-sekrit CLAUDE_RT_STATE="$PDIR/st" \
+  bash -c 'printf "<%s>" "$(bash "$0" prepare --request "$1" 2>"$2")"' "$WRAP" "$PREQ" "$ERR") \
+  && ok "prepare returns with its tail running" || fail "prepare hung or failed"
+OUT=${OUT#<}; OUT=${OUT%>}
+grep -qxF '## Repository workspace' <<< "$OUT" && ok "multi section on stdout" || fail "multi section ($OUT)"
+grep -qF '{{REPO}}' "$RSD/repo-session-system-prompt.md" && ok "multi: system prompt written" || fail "multi system prompt"
+[ "$(jq -c .repos "$RSD/repos.json")" = "$TWO_JSON" ] && ok "multi: repos.json carries the request's repos" || fail "repos.json"
+EXPECTED_ARGS=$(jq -cn --arg s "$SERVER" --arg d "$RSD" '[$s, "--config", ($d + "/repos.json"), "--state-dir", $d, "--max-turns", "150",
+  "--model", "opus", "--effort", "high", "--system-prompt-file", ($d + "/repo-session-system-prompt.md"), "--anthropic-base-url", "http://w/n"]')
+[ "$(jq -c '.mcpServers["repo-session"].args' "$RSD/mcp.json")" = "$EXPECTED_ARGS" ] && ok "mcp.json args" || fail "mcp.json args ($(jq -c '.mcpServers["repo-session"].args' "$RSD/mcp.json"))"
+
+# mcp.json still starts the real server
+MCP_ARGS=()
+while IFS= read -r a; do MCP_ARGS+=("$a"); done < <(jq -r '.mcpServers["repo-session"].args[]' "$RSD/mcp.json")
+set +e
+SERVER_OUT=$(printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  | JOB_SECRET=js-sekrit perl -e 'alarm 20; exec @ARGV' "$(jq -r '.mcpServers["repo-session"].command' "$RSD/mcp.json")" "${MCP_ARGS[@]}" 2>&1)
+SERVER_RC=$?
+set -e
+[ "$SERVER_RC" -eq 0 ] && grep -q '"name":"ask_repos"' <<< "$SERVER_OUT" \
+  && ok "prepared mcp.json starts the real server and lists ask_repos" || fail "prepared mcp.json server (rc=$SERVER_RC: $SERVER_OUT)"
+
+# The tail: a late line reaches stderr, and finish ends the tail
+echo 'late-line-from-a-repo-session' >> "$RSD/progress.log"
+SEEN=no
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if grep -F 'late-line-from-a-repo-session' "$ERR" >/dev/null; then SEEN=yes; break; fi
+  sleep 0.2
+done
+[ "$SEEN" = yes ] && ok "tail carries a progress.log line to stderr" || fail "tail line (err: $(cat "$ERR"))"
+TAIL_PID=$(cat "$RSD/tail.pid")
+kill -0 "$TAIL_PID" 2>/dev/null && ok "tail runs after prepare" || fail "tail not running"
+
+# finish: summary, stop_all, tail death
+echo 1 > "$DIR_MULTI/st/runs"; echo 0.5 > "$DIR_MULTI/st/root_cost"; echo 'stderr-line-x' > "$DIR_MULTI/st/stderr.log"
+echo '{"type":"result"}' > "$DIR_MULTI/progress/progress.jsonl"
+rm -f "$DIR_MULTI/child"
+perl -e '$SIG{TERM}="IGNORE"; setpgrp(0,0); exec @ARGV' bash -c 'sleep 30 & echo $! > "$1"; wait' _ "$DIR_MULTI/child" &
+SLEEP_PID=$!; disown "$SLEEP_PID" 2>/dev/null || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$DIR_MULTI/child" ] && break; sleep 0.2; done
+CHILD_PID=$(cat "$DIR_MULTI/child")
+jq -n --argjson p "$SLEEP_PID" --arg t "$(cat "$DIR_MULTI/st/pod_started_at")" \
+  '{repos:{alpha:{calls:[{startedAt:"2999-01-01T00:00:00.000Z",turns:2,costUsd:0.25}]}},active:{alpha:$p}}' > "$RSD/state.json"
+FIN=$(adapter CLAUDE_RT_STATE="$DIR_MULTI/st" -- finish --request "$REQ_MULTI" 2>&1) && RC=0 || RC=$?
+[ "$RC" = 0 ] && ok "finish exits 0" || fail "finish exit $RC"
+grep -F 'Repo session alpha: calls=' <<< "$FIN" >/dev/null && grep -F 'Node cost in this pod (root + repo sessions): $' <<< "$FIN" >/dev/null \
+  && ok "finish prints the repo-session cost summary" || fail "finish summary ($FIN)"
+grep -qxF '=== Claude stderr ===' <<< "$FIN" && grep -qxF 'stderr-line-x' <<< "$FIN" && grep -qxF '=== Claude JSON output (first 1000 chars) ===' <<< "$FIN" \
+  && grep -qxF '{"type":"result"}' <<< "$FIN" && ok "finish prints the Claude diagnostics" || fail "finish diagnostics ($FIN)"
+GONE=no
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
+  if ! kill -0 "$SLEEP_PID" 2>/dev/null && ! kill -0 "$CHILD_PID" 2>/dev/null; then GONE=yes; break; fi
+  sleep 0.5
+done
+[ "$GONE" = yes ] && ok "finish kills the process group named in state.json" || { fail "finish stop_all"; kill -KILL "$SLEEP_PID" "$CHILD_PID" 2>/dev/null || true; }
+wait "$SLEEP_PID" 2>/dev/null || true
+DEAD=no
+for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$TAIL_PID" 2>/dev/null || { DEAD=yes; break; }; sleep 0.2; done
+[ "$DEAD" = yes ] && ok "the tail is dead after finish" || { fail "tail alive after finish"; kill "$TAIL_PID" 2>/dev/null || true; }
+
+# finish: runs=0 is quiet; modes off and one print diagnostics but no summary
+echo 0 > "$DIR_MULTI/st/runs"
+FIN=$(adapter CLAUDE_RT_STATE="$DIR_MULTI/st" -- finish --request "$REQ_MULTI" 2>&1) && RC=0 || RC=$?
+[ "$RC" = 0 ] && [ -z "$FIN" ] && ok "finish with runs=0 is quiet" || fail "finish runs=0 ($RC: $FIN)"
+for m in off one; do
+  if [ "$m" = off ]; then mk_req false null; else mk_req true "$ONE_JSON"; fi
+  mkdir -p "$PDIR/st"; echo 1 > "$PDIR/st/runs"; echo diag-err > "$PDIR/st/stderr.log"
+  FIN=$(adapter CLAUDE_RT_STATE="$PDIR/st" -- finish --request "$PREQ" 2>&1) && RC=0 || RC=$?
+  [ "$RC" = 0 ] && grep -qxF 'diag-err' <<< "$FIN" && ! grep -F 'Node cost' <<< "$FIN" >/dev/null \
+    && ok "finish in mode $m: diagnostics, no cost summary" || fail "finish mode $m ($RC: $FIN)"
+done
+adapter CLAUDE_RT_STATE="$TESTDIR/none" -- finish --request "$TESTDIR/missing.json" >/dev/null 2>&1 && ok "finish exits 0 on an unreadable request" || fail "finish with a bad request"
+
+# Uncreatable RS_DIR: a regular file where its parent should be
+mk_req true "$TWO_JSON"
+rm -rf "$PDIR/progress"; : > "$PDIR/progress"
+OUT=$(adapter $NEUTRAL CLAUDE_RT_STATE="$PDIR/st" -- prepare --request "$PREQ" 2>/dev/null) && RC=0 || RC=$?
+[ "$RC" != 0 ] && grep -F 'could not prepare the repo-session state in' <<< "$OUT" >/dev/null \
+  && ok "uncreatable RS_DIR fails with the reason on stdout" || fail "uncreatable RS_DIR ($RC: $OUT)"
+
+# Credential check
+mk_req true "$TWO_JSON"
+OUT=$(adapter CLAUDE_RT_STATE="$PDIR/st" -- prepare --request "$PREQ" 2>"$PDIR/err") && RC=0 || RC=$?
+[ "$RC" != 0 ] && grep -F 'CLAUDE_CODE_OAUTH_TOKEN' <<< "$OUT" >/dev/null && [ ! -e "$PDIR/st/pod_started_at" ] \
+  && [ ! -e "$PDIR/progress/repo-sessions" ] && [ ! -s "$PDIR/err" ] \
+  && ok "no token: refused naming CLAUDE_CODE_OAUTH_TOKEN, nothing else written" || fail "credential check ($RC: $OUT)"
+OUT=$(adapter CLAUDE_CODE_OAUTH_TOKEN=tok-x ANTHROPIC_BASE_URL=http://w/o CLAUDE_RT_STATE="$PDIR/st2" -- prepare --request "$PREQ" 2>/dev/null) && RC=0 || RC=$?
+[ "$RC" = 0 ] && ok "an existing token is accepted" || fail "existing token ($RC)"
+mk_req false null
+OUT=$(adapter CHORUSKUBE_MODEL_BASE_URL=http://w/n JOB_SECRET=js CLAUDE_RT_STATE="$PDIR/st" -- prepare --request "$PREQ" 2>/dev/null) && RC=0 || RC=$?
+[ "$RC" = 0 ] && ok "neutral env alone passes the credential check" || fail "neutral env ($RC)"
+
+# The diagnostic: presence only
+mk_req false null
+adapter $NEUTRAL CLAUDE_RT_STATE="$PDIR/st" -- prepare --request "$PREQ" 2>"$PDIR/err" >/dev/null || true
+grep -qxF 'Claude: via Worker' "$PDIR/err" && ok "prepare diagnostic: via Worker" || fail "prepare diagnostic via Worker"
+adapter CLAUDE_CODE_OAUTH_TOKEN=tok-sekrit-1 CLAUDE_RT_STATE="$PDIR/st3" -- prepare --request "$PREQ" 2>"$PDIR/err3" >/dev/null || true
+grep -qxF 'CLAUDE_CODE_OAUTH_TOKEN: present' "$PDIR/err3" && ok "prepare diagnostic: token present" || fail "prepare diagnostic present"
+diag() { env -i PATH="$PATH" HOME=/h "$@" bash -c 'source "$0"; claude_rt_auth_diagnostic' "$ADAPTER" 2>&1; }
+D_VIA=$(diag ANTHROPIC_BASE_URL=http://w/x CLAUDE_CODE_OAUTH_TOKEN=tok-sekrit-1)
+D_TOK=$(diag CLAUDE_CODE_OAUTH_TOKEN=tok-sekrit-1)
+D_NONE=$(diag)
+grep -qxF 'Claude: via Worker' <<< "$D_VIA" && ok "diagnostic: via Worker with a base URL" || fail "diagnostic: via Worker"
+grep -qxF 'CLAUDE_CODE_OAUTH_TOKEN: present' <<< "$D_TOK" && ok "diagnostic: token present" || fail "diagnostic: present"
+grep -qxF 'CLAUDE_CODE_OAUTH_TOKEN: MISSING' <<< "$D_NONE" && ok "diagnostic: token missing" || fail "diagnostic: missing"
+if grep -qE 'sekrit|length|http://w' <<< "$D_VIA$D_TOK$D_NONE$(cat "$PDIR/err" "$PDIR/err3")"; then fail "diagnostic leaks a value or length"; else ok "diagnostic prints no value or length"; fi
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
