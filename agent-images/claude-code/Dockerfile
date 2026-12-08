@@ -17,13 +17,11 @@ USER root
 ARG CLAUDE_CODE_VERSION=2.1.280
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
 
-# Copy entrypoint
-COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+# The driver (agent-base's entrypoint) calls this runtime's adapter and libraries
 COPY quota-lib.sh /usr/local/bin/quota-lib.sh
 COPY repo-session-lib.sh /usr/local/bin/repo-session-lib.sh
 COPY agent-runtime-claude-code /usr/local/bin/agent-runtime-claude-code
-RUN chmod +x /usr/local/bin/entrypoint.sh \
-    /usr/local/bin/agent-runtime-claude-code \
+RUN chmod +x /usr/local/bin/agent-runtime-claude-code \
     /usr/local/bin/quota-lib.sh \
     /usr/local/bin/repo-session-lib.sh
 
@@ -62,5 +60,3 @@ COPY --chown=agent:agent skills/ /home/agent/.claude/skills/
 
 USER 1000
 WORKDIR /workspace
-
-ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

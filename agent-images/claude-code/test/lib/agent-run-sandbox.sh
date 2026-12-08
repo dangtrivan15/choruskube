@@ -295,7 +295,6 @@ _sandbox_rewrite() {
 sandbox_install() {
     local dir="$1" src="$AGENT_RUN_SANDBOX_IMAGES" entry f rel
     entry="$src/agent-base/entrypoint.sh"
-    [ -f "$entry" ] || entry="$src/claude-code/entrypoint.sh"
     _sandbox_rewrite "$dir" "$entry" "$dir/bin/entrypoint.sh" || return 1
     for f in quota-lib.sh repo-session-lib.sh; do
         _sandbox_rewrite "$dir" "$src/claude-code/$f" "$dir/bin/$f" || return 1

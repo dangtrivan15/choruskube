@@ -1,5 +1,5 @@
 #!/bin/bash
-# agent-images/claude-code/entrypoint.sh
+# agent-images/agent-base/entrypoint.sh
 set -euo pipefail
 
 # --- Configuration ---
@@ -94,16 +94,7 @@ if [ "$EXECUTOR_TYPE" != "script" ] && [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; th
   exit 1
 fi
 
-# Step 3 composes the system prompt with these helpers, so they load before it.
-# shellcheck source=/dev/null
-source /usr/local/bin/repo-session-lib.sh
-
-# --- Step 1: Pull input artifacts via presigned URLs ---
-# Keys are paths ("<source_label>/<filename>"), not flat names, so create each
-# parent dir. Only a missing object (artifact's exit 4) reads as absent — a prior
-# iteration missing on iteration 1, an unattached gate file. Any other failure
-# fails the node instead of running without an input it never confirmed absent.
-
+# --- Failing a node before the agent runs ---
 # Sends a failed callback and exits, for an input failure discovered before the
 # agent ever runs. Running anyway would let the node report success against
 # whatever inputs it happened to have — worse than a failure the platform retries.
@@ -128,6 +119,143 @@ fail_node_before_run() {
   send-callback "$body"
   exit 1
 }
+
+# --- Agent runtime: selection and contract calls ---
+# Both selection checks run before any library is sourced or artifact fetched, so a node
+# naming a runtime this image lacks fails without side effects.
+RUNTIME=$(jq -r '(.runtime // "") | if . == "" then "claude-code" else . end' "$CONFIG_FILE")
+if ! [[ "$RUNTIME" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+  fail_node_before_run "unsupported agent runtime name '$RUNTIME'"
+fi
+RUNTIME_BIN="agent-runtime-$RUNTIME"
+if [ "$EXECUTOR_TYPE" != "script" ] && ! command -v "$RUNTIME_BIN" >/dev/null 2>&1; then
+  fail_node_before_run "agent runtime '$RUNTIME' is not installed in this image ($RUNTIME_BIN is not on PATH)"
+fi
+
+AGENT_RUNTIME_DIR=/tmp/agent-runtime
+AGENT_REQUEST_FILE="$AGENT_RUNTIME_DIR/request.json"
+AGENT_RESULT_FILE="$AGENT_RUNTIME_DIR/result.json"
+AGENT_SYSTEM_PROMPT_FILE="$AGENT_RUNTIME_DIR/system_prompt.md"
+RUNTIME_PREPARED=false
+RUNTIME_PROMPT_SECTION=""
+
+# The request and the system prompt hold the node's prompt, so the directory stays private.
+agent_runtime_dir_init() {
+  mkdir -p "$AGENT_RUNTIME_DIR" && chmod 700 "$AGENT_RUNTIME_DIR"
+}
+
+# An empty argument becomes null. Reads the globals MODEL, EFFORT, MAX_TURNS, AGENT_WORKDIR,
+# AGENT_EXTRA_DIRS (an array), REPOS_JSON, REPO_SESSIONS and AGENT_PROGRESS_FILE.
+write_agent_request() {
+  local prompt="$1" resume="$2" sysfile="$3" repos="${REPOS_JSON:-}" rs=false
+  [ -n "$repos" ] || repos=null
+  [ "${REPO_SESSIONS:-}" = true ] && rs=true
+  agent_runtime_dir_init || return 1
+  # `--` ends jq's own options, which jq 1.6 would otherwise still read after --args.
+  jq -n \
+    --arg prompt "$prompt" --arg resume "$resume" --arg sysfile "$sysfile" \
+    --arg tier "${MODEL:-}" --arg effort "${EFFORT:-}" --argjson max_turns "${MAX_TURNS:-100}" \
+    --arg workdir "${AGENT_WORKDIR:-/workspace}" --argjson repos "$repos" \
+    --argjson repo_sessions "$rs" --arg result_file "$AGENT_RESULT_FILE" \
+    --arg progress_file "${AGENT_PROGRESS_FILE:-}" '
+    def nn: if . == "" then null else . end;
+    {prompt: $prompt, system_prompt_file: ($sysfile | nn), tier: ($tier | nn), effort: ($effort | nn),
+     max_turns: $max_turns, workdir: $workdir, extra_dirs: $ARGS.positional, repos: $repos,
+     resume_session: ($resume | nn), repo_sessions: $repo_sessions, result_file: $result_file,
+     progress_file: ($progress_file | nn)}' \
+    --args -- ${AGENT_EXTRA_DIRS[@]+"${AGENT_EXTRA_DIRS[@]}"} > "$AGENT_REQUEST_FILE"
+}
+
+# agent_result_field <var> <jq path>: the string exactly, trailing newlines included.
+agent_result_field() {
+  local v
+  v=$(jq -j "$2 | select(. != null)" "$AGENT_RESULT_FILE"; printf x)
+  printf -v "$1" '%s' "${v%x}"
+}
+
+# Loads AGENT_OUTCOME, AGENT_IS_ERROR, AGENT_SESSION_ID, AGENT_RESULT, AGENT_PARTIAL_TEXT,
+# AGENT_TURNS, AGENT_ERROR and AGENT_RESUME_AT; always returns 0.
+run_agent() {
+  local prompt="$1" resume="${2:-}" rc=0 outcome="" resume_at="" why=""
+  AGENT_OUTCOME=error
+  AGENT_IS_ERROR=true
+  AGENT_SESSION_ID=""
+  AGENT_RESULT=""
+  AGENT_PARTIAL_TEXT=""
+  AGENT_TURNS=""
+  AGENT_ERROR=""
+  AGENT_RESUME_AT=""
+  agent_runtime_dir_init || true
+  printf '%s' "$SYSTEM_PROMPT" > "$AGENT_SYSTEM_PROMPT_FILE" || true
+  write_agent_request "$prompt" "$resume" "$AGENT_SYSTEM_PROMPT_FILE" || true
+  rm -f "$AGENT_RESULT_FILE"
+  "$RUNTIME_BIN" run --request "$AGENT_REQUEST_FILE" || rc=$?
+  if [ "$rc" -ne 0 ] || ! jq -e 'type == "object"' "$AGENT_RESULT_FILE" >/dev/null 2>&1; then
+    AGENT_ERROR="agent runtime $RUNTIME failed without a result (exit $rc)"
+    return 0
+  fi
+  agent_result_field outcome .outcome
+  case "$outcome" in
+    completed | error | max_turns | quota_exhausted) ;;
+    *)
+      AGENT_ERROR="agent runtime $RUNTIME returned an unknown outcome '$outcome'"
+      return 0
+      ;;
+  esac
+  if jq -e '.resume_at | type == "number" and . >= 0 and . == floor' "$AGENT_RESULT_FILE" >/dev/null 2>&1; then
+    agent_result_field resume_at .resume_at
+  fi
+  if [ "$outcome" = quota_exhausted ] && [ -z "$resume_at" ]; then
+    AGENT_ERROR="agent runtime $RUNTIME reported a quota stop without a resume time"
+    return 0
+  fi
+  AGENT_OUTCOME="$outcome"
+  [ "$outcome" = completed ] && AGENT_IS_ERROR=false
+  AGENT_RESUME_AT="$resume_at"
+  agent_result_field AGENT_SESSION_ID .session_id
+  agent_result_field AGENT_RESULT .final_text
+  agent_result_field AGENT_PARTIAL_TEXT .partial_text
+  agent_result_field AGENT_TURNS .turns
+  agent_result_field AGENT_ERROR .error
+  return 0
+}
+
+# Captures stdout only: the adapter may leave a background process holding its stderr.
+runtime_prepare() {
+  local out rc=0 last
+  write_agent_request "" "" "" || fail_node_before_run "agent runtime $RUNTIME could not prepare this node: the request could not be written"
+  out=$("$RUNTIME_BIN" prepare --request "$AGENT_REQUEST_FILE") || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    last=$(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -n 1 || true)
+    fail_node_before_run "agent runtime $RUNTIME could not prepare this node: $last"
+  fi
+  RUNTIME_PROMPT_SECTION="$out"
+  RUNTIME_PREPARED=true
+}
+
+runtime_finish() {
+  [ "$RUNTIME_PREPARED" = true ] || return 0
+  "$RUNTIME_BIN" finish --request "$AGENT_REQUEST_FILE" || true
+}
+
+runtime_export_session() {
+  "$RUNTIME_BIN" export-session --session "$1" --out-dir "$2"
+}
+
+runtime_import_session() {
+  "$RUNTIME_BIN" import-session --session "$1" --in "$2"
+}
+
+# --- Shell libraries ---
+# Step 3 composes the system prompt with these helpers, so they load before it.
+# shellcheck source=/dev/null
+source /usr/local/bin/repo-session-lib.sh
+
+# --- Step 1: Pull input artifacts via presigned URLs ---
+# Keys are paths ("<source_label>/<filename>"), not flat names, so create each
+# parent dir. Only a missing object (artifact's exit 4) reads as absent — a prior
+# iteration missing on iteration 1, an unattached gate file. Any other failure
+# fails the node instead of running without an input it never confirmed absent.
 
 mkdir -p "$WORKSPACE_IN"
 REQUIRED_KEYS=$(jq -r '.required_input_artifacts // [] | .[]' "$CONFIG_FILE" 2>/dev/null || true)

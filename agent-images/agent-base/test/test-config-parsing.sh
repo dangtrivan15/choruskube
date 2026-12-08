@@ -309,8 +309,8 @@ grep -q "JOB_SECRET environment variable not set" <<< "$EFFORT_OUTPUT" \
   || fail "unknown effort value runs past the effort read"
 
 # --- Test 19: input artifact download loop — absent vs failed, required vs optional ---
-# Runs the real Step 1 block (now through its "# --- Step 2" marker, since the run
-# log fetch and the fail_node_before_run helper both moved inside Step 1) against a
+# Runs the real fail_node_before_run helper and Step 1 block (through its "# --- Step 2"
+# marker, which includes the run log fetch) against a
 # stub `artifact` and a stub `send-callback`, so the exit-4-is-absent /
 # anything-else-fails-the-node branch is exercised without object storage.
 IA_CONFIG="$TESTDIR/config_input_artifacts.json"
@@ -351,7 +351,7 @@ build_step1_harness() {
     printf '  printf stub > "$3"\n'
     printf '  return 0\n'
     printf '}\n'
-    awk '/^# --- Step 1: Pull input artifacts/{f=1} /^# --- Step 2: Configure/{f=0} f' "$ENTRYPOINT"
+    awk '/^# --- Failing a node before the agent runs/{f=1} /^# --- Agent runtime: selection/{f=0} /^# --- Step 1: Pull input artifacts/{f=1} /^# --- Step 2: Configure/{f=0} f' "$ENTRYPOINT"
   }
 }
 

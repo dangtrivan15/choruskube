@@ -174,7 +174,7 @@ fi
 
 unset CLAUDE_CODE_OAUTH_TOKEN
 
-ENTRYPOINT="$(dirname "${BASH_SOURCE[0]}")/../entrypoint.sh"
+ENTRYPOINT="$(dirname "${BASH_SOURCE[0]}")/../../agent-base/entrypoint.sh"
 
 # --- Test 17: the entrypoint sources the library ---
 grep -q 'source .*quota-lib.sh' "$ENTRYPOINT" \

@@ -12,7 +12,7 @@ fail() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
 
 IMAGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LIB="$IMAGE_DIR/repo-session-lib.sh"
-ENTRYPOINT="$IMAGE_DIR/entrypoint.sh"
+ENTRYPOINT="$IMAGE_DIR/../agent-base/entrypoint.sh"
 PROMPT_MD="$IMAGE_DIR/repo-session/prompt.md"
 SERVER="$IMAGE_DIR/repo-session/server.mjs"
 
