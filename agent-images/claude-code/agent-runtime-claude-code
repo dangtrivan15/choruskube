@@ -6,6 +6,8 @@ set -euo pipefail
 RT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=/dev/null
 source "$RT_DIR/repo-session-lib.sh"
+# shellcheck source=/dev/null
+source "$RT_DIR/quota-lib.sh"
 
 claude_rt_describe() {
   printf '%s\n' '{"name":"claude-code","capabilities":["effort","quota_park","repo_sessions","resume","skills"],"tiers":{"deep":"opus","fast":"sonnet"}}'
@@ -91,6 +93,181 @@ claude_rt_add_dir_args() {
   return 0
 }
 
+# /dev/stderr is /proc/self/fd/2, so the stdout redirect must come before 2>/dev/null:
+# the reverse order sends every progress line to /dev/null.
+log_progress() {
+  local line="$1"
+  local msg_type
+  msg_type=$(echo "$line" | jq -r '.type // empty' 2>/dev/null) || return 0
+  if [ "$msg_type" = "assistant" ]; then
+    echo "$line" | jq -r '
+      .message.content[]? | select(.type == "tool_use") |
+      if .name == "Read" then "  → Read " + (.input.file_path // "")
+      elif .name == "Edit" then "  → Edit " + (.input.file_path // "")
+      elif .name == "Write" then "  → Write " + (.input.file_path // "")
+      elif .name == "Bash" then "  → Bash " + (.input.command // (.input.description // "") | .[0:80])
+      elif .name == "Glob" then "  → Glob " + (.input.pattern // "")
+      elif .name == "Grep" then "  → Grep " + (.input.pattern // "")
+      else "  → " + .name
+      end
+    ' > /dev/stderr 2>/dev/null || true
+  elif [ "$msg_type" = "result" ]; then
+    echo "$line" | jq -r '
+      "  ✓ Done: turns=" + (.num_turns // "?" | tostring) +
+      " cost=$" + (.total_cost_usd // 0 | tostring)
+    ' > /dev/stderr 2>/dev/null || true
+  fi
+}
+
+# Helper: run claude with streaming progress output
+run_claude() {
+  local prompt="$1"
+  local extra_flags="${2:-}"
+  local sys_prompt="${3:-}"
+  local sys_args=""
+  if [ -n "$sys_prompt" ]; then
+    sys_args="--system-prompt"
+  fi
+  local stream_file="$RT_PROGRESS_FILE"
+  # Truncate before each invocation so send-heartbeat's line-count comparison
+  # observes a fresh stream for every claude run (retries, decision retries).
+  : > "$stream_file"
+  # stdbuf -oL forces line-buffered stdout so events flow through the tee|while
+  # pipeline in real time instead of block-buffering; tee also saves the stream for
+  # parse_claude_output.
+  # --max-turns is a CLI flag, not a settings.json key: an unrecognized settings key
+  # rejects the whole file. Hitting the cap exits non-zero with is_error set, which
+  # the caller gates on.
+  set +e
+  stdbuf -oL claude -p "$prompt" \
+    --output-format stream-json \
+    --verbose \
+    --dangerously-skip-permissions \
+    --disallowed-tools "AskUserQuestion" \
+    --max-turns "$MAX_TURNS" \
+    ${MODEL:+--model "$MODEL"} \
+    ${EFFORT:+--effort "$EFFORT"} \
+    ${ADD_DIR_ARGS[@]+"${ADD_DIR_ARGS[@]}"} \
+    ${RS_ROOT_ARGS[@]+"${RS_ROOT_ARGS[@]}"} \
+    $sys_args ${sys_prompt:+"$sys_prompt"} \
+    $extra_flags \
+    2>"$CLAUDE_RT_STATE/stderr.log" | stdbuf -oL tee "$stream_file" | while IFS= read -r line; do
+      log_progress "$line"
+    done
+  # PIPESTATUS[0] is claude's own status, not tee's or the read loop's. The
+  # caller runs run_claude inside $(...), so a variable cannot carry this out
+  # of the subshell — hand it over through a file instead.
+  local rc=${PIPESTATUS[0]}
+  set -e
+  echo "$rc" > "$CLAUDE_RT_STATE/exit_code"
+  if [ "$rc" -ne 0 ]; then
+    echo "Claude Code exited with status $rc" >&2
+    cat "$CLAUDE_RT_STATE/stderr.log" >&2
+  fi
+  cat "$stream_file"
+}
+
+# Helper: extract fields from Claude stream-json output
+parse_claude_output() {
+  local output="$1"
+  CLAUDE_SESSION_ID=$(echo "$output" | grep '"subtype":"init"' | head -1 | jq -r '.session_id // empty' 2>/dev/null || true)
+  local result_line
+  # || true: a stream with no result line fails grep, and pipefail would end the pod
+  # here, before the safety net and the callback.
+  result_line=$(echo "$output" | grep '"type":"result"' | tail -1 || true)
+  CLAUDE_RESULT=$(echo "$result_line" | jq -r '.result // empty' 2>/dev/null || true)
+  CLAUDE_SUBTYPE=$(echo "$result_line" | jq -r '.subtype // empty' 2>/dev/null || true)
+  CLAUDE_TURNS=$(echo "$result_line" | jq -r '.num_turns // empty' 2>/dev/null || true)
+  # Branch on is_error, not subtype: is_error is stable across SDK surfaces, the
+  # subtype enum is not (TS and Python references differ). subtype/terminal_reason/
+  # errors are opaque strings for the message only.
+  CLAUDE_IS_ERROR=$(echo "$result_line" | jq -r 'if .is_error == true then "true" else "false" end' 2>/dev/null || true)
+  [ -n "$CLAUDE_IS_ERROR" ] || CLAUDE_IS_ERROR="false"
+  CLAUDE_ERRORS=$(echo "$result_line" | jq -r '(.errors // []) | join("; ")' 2>/dev/null || true)
+  CLAUDE_TERMINAL_REASON=$(echo "$result_line" | jq -r '.terminal_reason // empty' 2>/dev/null || true)
+  # Last assistant message, kept separate from CLAUDE_RESULT: an error result has no
+  # .result, so folding it in would make a truncated run look finished, skip the
+  # retry loop, and call back "completed" on a mid-task message.
+  CLAUDE_PARTIAL_TEXT=$(echo "$output" | grep '"type":"assistant"' | tail -1 | \
+    jq -r '[.message.content[]? | select(.type == "text") | .text] | join("\n")' 2>/dev/null || true)
+  # total_cost_usd is cumulative per process, so one attempt adds exactly one value.
+  local attempt_cost
+  attempt_cost=$(echo "$result_line" | jq -r '.total_cost_usd // 0' 2>/dev/null || true)
+  ROOT_COST_USD=$(awk -v a="$ROOT_COST_USD" -v b="${attempt_cost:-0}" 'BEGIN { printf "%.6f", a + b }' 2>/dev/null || echo "$ROOT_COST_USD")
+}
+
+# Outcome rules 1-5, reading the parse_claude_output variables. Sets RT_OUTCOME, RT_ERROR, RT_RESUME_AT.
+claude_rt_outcome() {
+  local output="$1" rc="$2" reset
+  RT_OUTCOME=completed RT_ERROR="" RT_RESUME_AT=""
+  if ! printf '%s\n' "$output" | grep '"type":"result"' >/dev/null; then
+    RT_OUTCOME=error
+    RT_ERROR="Claude produced no result (last subtype=${CLAUDE_SUBTYPE:-none}, exit=$rc)"
+    return 0
+  fi
+  [ "$CLAUDE_IS_ERROR" = "true" ] || return 0
+  reset=$(quota_reset_at "$CLAUDE_RESULT") || reset=""
+  if [ -z "$reset" ] && [ "$RS_MODE" = "multi" ]; then
+    reset=$(repo_sessions_quota_reset_at "$RS_DIR") || reset=""
+  fi
+  if [ -n "$reset" ]; then
+    RT_OUTCOME=quota_exhausted RT_ERROR="Claude quota exhausted" RT_RESUME_AT="$reset"
+    return 0
+  fi
+  # max_turns reports the same text as any other is_error: an empty error would hide why it failed.
+  RT_ERROR="Claude reported is_error (subtype=${CLAUDE_SUBTYPE:-unknown}${CLAUDE_TERMINAL_REASON:+, terminal_reason=$CLAUDE_TERMINAL_REASON})${CLAUDE_ERRORS:+: $CLAUDE_ERRORS}"
+  if [ "$CLAUDE_SUBTYPE" = "error_max_turns" ]; then RT_OUTCOME=max_turns; else RT_OUTCOME=error; fi
+}
+
+claude_rt_run() {
+  local req="$1" sys_prompt="" out rc cost_before attempt_cost result_line runs tmp
+  claude_rt_load_request "$req" || return 1
+  CLAUDE_RT_STATE="${CLAUDE_RT_STATE:-/tmp/agent-runtime-claude-code}"
+  mkdir -p "$CLAUDE_RT_STATE" "$(dirname "$RT_PROGRESS_FILE")" || return 1
+  claude_rt_map_env
+  cd "$(claude_rt_cwd)" || return 1
+  if [ "$RS_MODE" != off ]; then
+    export PATH="/usr/local/lib/choruskube/heavy-shims:$PATH"
+    export BASH_DEFAULT_TIMEOUT_MS=600000 BASH_MAX_TIMEOUT_MS=600000
+  fi
+  RS_ROOT_ARGS=()
+  if [ "$RS_MODE" = "multi" ]; then
+    RS_ROOT_ARGS=(--mcp-config "$RS_DIR/mcp.json" --settings "$(repo_sessions_root_settings multi)")
+    # One ask_repos result carries every repo's answer; above Claude Code's default of
+    # 25,000 tokens it is cut off, and the root never sees the rest.
+    export MAX_MCP_OUTPUT_TOKENS=100000
+  fi
+  claude_rt_add_dir_args
+  # run_claude and the moved parse read these names.
+  MAX_TURNS="$RT_MAX_TURNS" EFFORT="$RT_EFFORT" MODEL=$(claude_rt_model_for_tier "$RT_TIER")
+  ROOT_COST_USD=$(cat "$CLAUDE_RT_STATE/root_cost" 2>/dev/null || echo 0)
+  : > "$CLAUDE_RT_STATE/exit_code"
+  if [ -n "$RT_RESUME_SESSION" ]; then
+    out=$(run_claude "$RT_PROMPT" "--resume $RT_RESUME_SESSION")
+  else
+    # The trailing x keeps $(...) from stripping the file's own trailing newlines.
+    sys_prompt=$(cat "$RT_SYSTEM_PROMPT_FILE"; printf x) || return 1
+    out=$(run_claude "$RT_PROMPT" "" "${sys_prompt%x}")
+  fi
+  rc=$(cat "$CLAUDE_RT_STATE/exit_code" 2>/dev/null || echo 0)
+  parse_claude_output "$out"
+  claude_rt_outcome "$out" "${rc:-0}"
+  result_line=$(printf '%s\n' "$out" | grep '"type":"result"' | tail -1 || true)
+  attempt_cost=$(printf '%s\n' "$result_line" | jq -r '.total_cost_usd // 0' 2>/dev/null || true)
+  runs=$(cat "$CLAUDE_RT_STATE/runs" 2>/dev/null || echo 0)
+  printf '%s\n' "$ROOT_COST_USD" > "$CLAUDE_RT_STATE/root_cost" || return 1
+  printf '%s\n' "$((runs + 1))" > "$CLAUDE_RT_STATE/runs" || return 1
+  tmp="$RT_RESULT_FILE.tmp.$$"
+  jq -n --arg outcome "$RT_OUTCOME" --arg sid "$CLAUDE_SESSION_ID" --arg final "$CLAUDE_RESULT" \
+    --arg partial "$CLAUDE_PARTIAL_TEXT" --arg turns "$CLAUDE_TURNS" --arg err "$RT_ERROR" \
+    --arg at "$RT_RESUME_AT" --arg cost "${attempt_cost:-0}" '{
+      outcome: $outcome, session_id: (if $sid == "" then null else $sid end), final_text: $final,
+      partial_text: $partial, turns: (if $turns == "" then null else ($turns | tonumber) end),
+      error: (if $err == "" then null else $err end), resume_at: (if $at == "" then null else ($at | tonumber) end),
+      cost_usd: ($cost | tonumber? // 0)}' > "$tmp" || { rm -f "$tmp"; return 1; }
+  mv "$tmp" "$RT_RESULT_FILE" || { rm -f "$tmp"; return 1; }
+}
+
 claude_rt_usage() {
   echo "usage: agent-runtime-claude-code describe|prepare|run|finish|export-session|import-session [args]" >&2
 }
@@ -99,7 +276,12 @@ claude_rt_main() {
   local sub="${1:-}"
   case "$sub" in
     describe) claude_rt_describe ;;
-    prepare | run | finish | export-session | import-session)
+    run)
+      shift
+      [ "${1:-}" = "--request" ] && [ -n "${2:-}" ] || { claude_rt_usage; return 64; }
+      claude_rt_run "$2"
+      ;;
+    prepare | finish | export-session | import-session)
       echo "agent-runtime-claude-code: $sub is not implemented" >&2
       return 70
       ;;
