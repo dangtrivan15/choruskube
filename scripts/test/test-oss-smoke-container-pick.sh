@@ -16,6 +16,10 @@ trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/docker" <<'STUB'
 #!/bin/bash
+# Fail unless the exact filter and format arrive, so a typo in either is caught.
+args=" $* "
+case "$args" in *" --filter label=choruskube/run-id=run-1 "*) : ;; *) echo "bad filter: $*" >&2; exit 2 ;; esac
+case "$args" in *' --format {{.ID}} {{.Label "choruskube/dind"}} '*) : ;; *) echo "bad format: $*" >&2; exit 2 ;; esac
 [ -n "${DOCKER_PS_ROWS:-}" ] && printf '%b\n' "$DOCKER_PS_ROWS"
 exit 0
 STUB
