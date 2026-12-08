@@ -214,11 +214,12 @@ runit "$(stream "$INIT" '{"type":"result","subtype":"success","is_error":false,"
 [ "$(cat "$ST/root_cost")" = "0.350000" ] && [ "$(cat "$ST/runs")" = 2 ] && [ "$(cat "$ST/exit_code")" = 0 ] && [ -f "$ST/stderr.log" ] \
   && ok "cost ledger and run count" || fail "ledger: $(cat "$ST/root_cost") $(cat "$ST/runs")"
 
-# a stale result never survives a failed run
-mkreq '"deep"' null null false null '[]'
-echo STALE > "$RES"; jq '.max_turns = "x"' "$RR" > "$RR.2" && mv "$RR.2" "$RR"
-runit "$(stream "$INIT" "$OKR")" 
-[ "$RUN_RC" != 0 ] && [ ! -e "$RES" ] && ok "stale result removed on a bad request" || fail "stale result ($RUN_RC)"
+# a stale result never survives a failed run: fail after the request loads, seeding the result past runit's pre-delete
+mkreq '"deep"' null null false null '[]'; jq '.system_prompt_file = "/nonexistent/sys.md"' "$RR" > "$RR.2" && mv "$RR.2" "$RR"
+echo STALE > "$RES"
+RUN_RC=0
+CLAUDE_RT_STATE="$ST" HOME="$HM" PATH="$BIN:$PATH" bash "$ADAPTER" run --request "$RR" >/dev/null 2>&1 || RUN_RC=$?
+[ "$RUN_RC" != 0 ] && [ ! -e "$RES" ] && ok "stale result removed when a loaded request fails" || fail "stale result ($RUN_RC)"
 mkreq '"deep"' null null false null '[]'
 runit "$(stream "$INIT" '{"type":"result","subtype":"success","is_error":false,"result":"d","num_turns":"x"}')"
 [ "$RUN_RC" = 0 ] && [ "$(rf '.turns|tojson')" = null ] && [ "$(rf .outcome)" = completed ] && ok "malformed num_turns -> null turns" || fail "num_turns ($RUN_RC)"
