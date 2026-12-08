@@ -64,10 +64,11 @@ cd api-server && ./gradlew jacocoTestCoverageVerification
 ## Shell Conventions (agent-images, scripts)
 
 - Use `set -euo pipefail` in all bash scripts
-- Agent entrypoint is `agent-images/claude-code/entrypoint.sh` — changes affect all agent pods and ship via the published agent image
+- Agent entrypoint is `agent-images/agent-base/entrypoint.sh`, a vendor-neutral driver; the Claude Code runtime is the adapter `agent-images/claude-code/agent-runtime-claude-code`, which the driver calls through a JSON contract (see `docs/decisions/2026-12-08---01-core-talks-to-an-agent-runtime-through-an-executable-contract.md`). Changes to either affect all agent pods and ship via the published agent images
 - The dev image (`agent-images/choruskube-dev`) builds on top of `claude-code` (which builds on `agent-base`) with a fuller toolchain
 - Agent-facing CLI scripts (on PATH in the agent image): `report-result`, `fetch-github-token`, `check-decision`, `list-decisions`, `artifact`, `create-proposal`, `list-proposals`, `update-proposal`, `create-story`, `create-task`, `register-pr`, `check-prs`, `run-all-tests`, `get-roadmap-graph`, `update-task-status`, `create-dependency`, `create-milestone`, `propose-roadmap`
-- Entrypoint-only scripts: `send-heartbeat`, `send-callback`, `record-base`, `heavy-job-shim`, `repo-session-lib.sh`
+- Entrypoint-only scripts: `send-heartbeat`, `send-callback`, `record-base`, `heavy-job-shim`, `agent-runtime-claude-code`
+- `repo-session-lib.sh`, `quota-lib.sh` and `repo-session/` belong to the Claude adapter and live in `agent-images/claude-code/`; the driver sources none of them
 - All scripts use `JOB_SECRET` Bearer auth for API calls
 - Agents access object storage through **presigned URLs** issued by the API server (`artifact` CLI) — object-store credentials never enter the pod
 
@@ -104,7 +105,7 @@ When running inside a ChorusKube agent container, the filesystem is:
 
 ## Per-Repo Agent Configuration
 
-The entrypoint passes every clone to Claude Code as a working directory (`--add-dir`), so each repo supplies its own agent configuration from its own tree:
+The Claude runtime passes every clone to Claude Code as a working directory (`--add-dir`), so each repo supplies its own agent configuration from its own tree:
 
 | Path in the repo | Effect |
 |---|---|
@@ -114,7 +115,7 @@ The entrypoint passes every clone to Claude Code as a working directory (`--add-
 
 - Repo-specific agent guidance belongs in the repo, not in the agent image — that is how it reaches only the repos it applies to
 - Only generic, repo-agnostic skills are baked into the image at `agent-images/claude-code/skills/`
-- Claude Code does **not** descend into subdirectories of the working directory on its own; a repo is discovered only because the entrypoint names it explicitly
+- Claude Code does **not** descend into subdirectories of the working directory on its own; a repo is discovered only because the Claude runtime names it explicitly
 - Loading `CLAUDE.md` from an added directory requires `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` (set in the agent Dockerfile); skills and subagents are discovered without it
 
 ## Local Stack
@@ -125,7 +126,7 @@ The entrypoint passes every clone to Claude Code as a working directory (`--add-
 - **New API env var / secret** → supply a working default in `docker-compose.yaml` so the stack boots from a clean volume with **one setup step, every prompt optional** (the OSS promise: no OIDC, no GitHub App, no Claude token required just to come up). The one exception is a generated secret shared between services, like the Worker's Fleet token: it has no compose default and is instead a required variable that `./scripts/setup.sh` writes into `.env` per install — see `docs/decisions/2026-11-13---02-compose-worker-token-generated-per-install.md`
 - **Temporal version** → compose image tag + matching Go SDK in `orchestrator/go.mod`
 - **Object storage** → the `OBJECT_STORE_*` env vars (`OBJECT_STORE_ENDPOINT`, `_ACCESS_KEY`, `_SECRET_KEY`, `_BUCKET`) configure the API server; the agent never sees them (presigned URLs only)
-- **Agent entrypoint contract** (`agent-images/claude-code/entrypoint.sh`: env vars set, CLI tools on PATH, workspace layout) changes ripple to every agent run
+- **Agent entrypoint contract** (`agent-images/agent-base/entrypoint.sh`: env vars set, CLI tools on PATH, workspace layout, and the runtime contract it calls) changes ripple to every agent run
 
 **The compose stacks are a trusted single-operator environment, not a security boundary.** A container on a stack's network may reach every service in it. Don't add isolation whose only purpose is to stop one stack container reaching another (loopback binds, forwarders, split networks, egress rules), or a spec or smoke step that asserts it; prove a security property where a deployment enforces it. See `docs/decisions/2026-11-28---01-compose-stacks-are-a-trusted-environment-not-a-boundary.md`
 
