@@ -185,9 +185,13 @@ run_agent() {
   AGENT_TURNS=""
   AGENT_ERROR=""
   AGENT_RESUME_AT=""
-  agent_runtime_dir_init || true
-  printf '%s' "$SYSTEM_PROMPT" > "$AGENT_SYSTEM_PROMPT_FILE" || true
-  write_agent_request "$prompt" "$resume" "$AGENT_SYSTEM_PROMPT_FILE" || true
+  # A truncated system prompt or request must never reach the adapter.
+  if ! { agent_runtime_dir_init \
+    && printf '%s' "$SYSTEM_PROMPT" > "$AGENT_SYSTEM_PROMPT_FILE" \
+    && write_agent_request "$prompt" "$resume" "$AGENT_SYSTEM_PROMPT_FILE"; } 2>/dev/null; then
+    AGENT_ERROR="agent runtime $RUNTIME could not write its request"
+    return 0
+  fi
   rm -f "$AGENT_RESULT_FILE"
   "$RUNTIME_BIN" run --request "$AGENT_REQUEST_FILE" || rc=$?
   if [ "$rc" -ne 0 ] || ! jq -e 'type == "object"' "$AGENT_RESULT_FILE" >/dev/null 2>&1; then
@@ -227,7 +231,7 @@ runtime_prepare() {
   out=$("$RUNTIME_BIN" prepare --request "$AGENT_REQUEST_FILE") || rc=$?
   if [ "$rc" -ne 0 ]; then
     last=$(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -n 1 || true)
-    fail_node_before_run "agent runtime $RUNTIME could not prepare this node: $last"
+    fail_node_before_run "agent runtime $RUNTIME could not prepare this node: ${last:-exit $rc}"
   fi
   RUNTIME_PROMPT_SECTION="$out"
   RUNTIME_PREPARED=true

@@ -92,8 +92,7 @@ done
 reset_fake
 harness '{"runtime":"fake"}' ai 'echo "$RUNTIME $RUNTIME_BIN"'
 [ "$OUT" = "fake agent-runtime-fake" ] && ok "selection: a named runtime is used" || fail "selection: a named runtime ($OUT)"
-for bad in '../x' 'Fake!' '-x' 'a b' ''; do
-  [ -n "$bad" ] || continue
+for bad in '../x' 'Fake!' 'Fake' '-x' 'a b'; do
   reset_fake
   harness "$(jq -n --arg r "$bad" '{runtime: $r}')" ai 'echo reached'
   if [ "$RC" = 1 ] && [ "$OUT" != reached ] \
@@ -212,6 +211,18 @@ fake_result 1 '{"outcome":"quota_exhausted","session_id":"s-5","final_text":"","
 harness '{"runtime":"fake"}' ai "$RUN_BODY"
 check "quota_exhausted with a null resume_at is downgraded" '.o == "error" and .s == ""'
 
+# An unwritable system prompt or request file never reaches the adapter.
+for target in AGENT_SYSTEM_PROMPT_FILE AGENT_REQUEST_FILE; do
+  reset_fake
+  harness '{"runtime":"fake"}' ai "$REQ_BODY"'
+SYSTEM_PROMPT=x
+mkdir -p "$AGENT_RUNTIME_DIR"; mkdir "$'"$target"'"
+run_agent "hello"
+printf "%s|%s|%s" "$AGENT_OUTCOME" "$AGENT_SESSION_ID" "$AGENT_ERROR"'
+  [ "$RC" = 0 ] && [ "$OUT" = "error||agent runtime fake could not write its request" ] && [ ! -s "$FAKE_RT_LOG" ] \
+    && ok "run_agent: an unwritable $target skips the adapter" || fail "run_agent: unwritable $target ($RC: $OUT)"
+done
+
 # A leftover result must not be read when the adapter writes none.
 reset_fake
 harness '{"runtime":"fake"}' ai "$REQ_BODY"'
@@ -275,6 +286,17 @@ echo done'
 [ "$RC" = 0 ] && [ "$OUT" = done ] && grep -q '^finish --request ' "$FAKE_RT_LOG" \
   && ok "finish: runs after prepare and ignores a failure" || fail "finish: after prepare ($RC: $OUT)"
 
+reset_fake
+printf 64 > "$FAKE_RT_DIR/prepare.1.rc"
+harness '{"runtime":"fake"}' ai "$REQ_BODY"'
+runtime_prepare
+echo reached'
+if [ "$RC" = 1 ] && jq -e '.error_message | endswith("could not prepare this node: exit 64")' "$CAPTURE" >/dev/null 2>&1; then
+  ok "prepare: a failure with no stdout reports the exit status"
+else
+  fail "prepare: empty failure ($RC: $(cat "$CAPTURE" 2>/dev/null))"
+fi
+
 # --- export / import pass-through ---
 reset_fake
 printf '/out/dir/sess.jsonl.gz\n' > "$FAKE_RT_DIR/export-session.1.stdout"
@@ -321,7 +343,7 @@ whole_driver_fails "a runtime missing from the image fails before any artifact c
 if jq -e '.error_message | contains("'"'"'nosuch'"'"'")' "$SB/calls/callback/1.json" >/dev/null 2>&1; then ok "driver: the failure names the runtime"; else fail "driver: the failure names the runtime"; fi
 
 sandbox_case script-missing-runtime script-node '.runtime = "nosuch"' || true
-if jq -e '.status == "completed"' "$SB/calls/callback/1.json" >/dev/null 2>&1 && grep -q 'hi' "$SB/run.log"; then
+if jq -e '.status == "completed"' "$SB/calls/callback/1.json" >/dev/null 2>&1 && grep -qx hi "$SB/run.log"; then
   ok "driver: a script node reaches its command with no runtime installed"
 else
   fail "driver: a script node reaches its command ($(head -c 300 "$SB/calls/callback/1.json" 2>/dev/null))"

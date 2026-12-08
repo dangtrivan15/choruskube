@@ -29,7 +29,8 @@ echo "== agent-base/Dockerfile"
 first_from="$(grep -m1 '^FROM ' "$BASE_DF" || true)"
 [ "$first_from" = "FROM debian:bookworm-slim" ] && ok "first FROM is debian:bookworm-slim" || fail "first FROM ($first_from)"
 hasre "$BASE_DF" 'useradd -u 1000 -g agent' && ok "creates agent with -u 1000 -g agent" || fail "agent user"
-# USER and WORKDIR must precede the ENTRYPOINT, so the driver runs as the agent user in /workspace.
+# Docker uses the last USER and WORKDIR whatever their position, and that last one is what the driver
+# runs as; both must also precede the ENTRYPOINT.
 df_lines="$(grep -v '^[[:space:]]*#' "$BASE_DF" | grep -v '^[[:space:]]*$')"
 last_line() { printf '%s\n' "$df_lines" | grep -n -x -F -e "$1" | tail -1 | cut -d: -f1; }
 user_n="$(last_line 'USER 1000')"
@@ -37,6 +38,14 @@ wd_n="$(last_line 'WORKDIR /workspace')"
 ep_n="$(last_line 'ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]')"
 [ -n "$user_n" ] && [ -n "$wd_n" ] && [ -n "$ep_n" ] && [ "$user_n" -lt "$ep_n" ] && [ "$wd_n" -lt "$ep_n" ] \
   && ok "USER 1000 and WORKDIR /workspace precede the ENTRYPOINT" || fail "USER/WORKDIR/ENTRYPOINT order ($user_n $wd_n $ep_n)"
+[ "$(printf '%s\n' "$df_lines" | grep '^USER ' | tail -1)" = 'USER 1000' ] \
+  && [ "$(printf '%s\n' "$df_lines" | grep '^WORKDIR ' | tail -1)" = 'WORKDIR /workspace' ] \
+  && ok "agent-base's last USER is 1000 and last WORKDIR is /workspace" || fail "agent-base last USER/WORKDIR"
+[ "$(grep -v '^[[:space:]]*#' "$CC_DF" | grep '^USER ' | tail -1)" = 'USER 1000' ] \
+  && ok "claude-code's last USER is 1000" || fail "claude-code last USER"
+if grep '^WORKDIR ' "$CC_DF" >/dev/null 2>&1; then
+  [ "$(grep '^WORKDIR ' "$CC_DF" | tail -1)" = 'WORKDIR /workspace' ] && ok "claude-code's last WORKDIR is /workspace" || fail "claude-code last WORKDIR"
+fi
 [ "$(printf '%s\n' "$df_lines" | tail -1)" = 'ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]' ] \
   && ok "the ENTRYPOINT is agent-base's last instruction" || fail "ENTRYPOINT is last"
 [ "$(grep -c -E '^(ENTRYPOINT|CMD) ' "$BASE_DF")" = 1 ] && ok "agent-base declares one ENTRYPOINT and no CMD" || fail "agent-base ENTRYPOINT/CMD count"
