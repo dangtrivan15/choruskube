@@ -67,8 +67,8 @@ beat "$TESTDIR/missing.jsonl" ""
 beat "$TESTDIR/missing.jsonl" ""
 [ "$POSTED" = yes ] && ok "keeps posting unconditionally on later ticks" || fail "keeps posting unconditionally on later ticks"
 
-# The counter is primed to the file's line count, so only a script that reads the old
-# variable name would skip; the current one ignores it and posts unconditionally.
+# Primed to the file's line count: a script gated on CLAUDE_STREAM_FILE would skip;
+# one that ignores it posts unconditionally.
 printf '%s\n' "$(wc -l <"$ROOT" | tr -d ' ')" >"$HEARTBEAT_COUNTER_FILE"; : >"$CURL_LOG"
 env -u AGENT_PROGRESS_FILE PATH="$FAKE_BIN:$PATH" HEARTBEAT_URL=http://api.example/hb JOB_SECRET=s NODE_EXECUTION_ID=n RUN_ID=r \
   CLAUDE_STREAM_FILE="$ROOT" bash "$SCRIPT" >/dev/null 2>&1

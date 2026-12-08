@@ -1,6 +1,6 @@
 # The agent image chain, built from one source tree: agent-base, then claude-code on it, then
-# choruskube-dev on that, each bound to the previous target and never to a published tag. A downstream build includes this file, so renaming a target or
-# CORE_ROOT breaks it.
+# choruskube-dev on that, each bound to the previous target and never to a published tag.
+# A downstream build includes this file, so renaming a target or CORE_ROOT breaks it.
 
 # Prefix every path below with it: a downstream runs bake from its own root, where an unprefixed
 # path such as api-server silently resolves to the downstream's directory instead of this one.

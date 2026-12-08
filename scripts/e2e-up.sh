@@ -23,7 +23,7 @@ esac
 
 # build_image <local-tag> <context> <dockerfile>
 # The Go app images build FROM a warm dev base when the compose build arg E2E_DEV_BASE is
-# set (see docker-compose.e2e.yaml); this helper just builds the standalone agent image.
+# set (see docker-compose.e2e.yaml); this helper just runs one plain `docker build`.
 build_image() {
   local tag="$1" context="$2" dockerfile="$3"
   docker build -t "$tag" -f "$dockerfile" "$context"
