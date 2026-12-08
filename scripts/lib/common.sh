@@ -42,3 +42,13 @@ wait_for_health() {
 templates_open_probe() {
   curl -sf "${1%/}/api/v1/graph-templates?size=1" >/dev/null
 }
+
+# Prints the id of the first agent container labelled with run <run_id>, or nothing.
+# The Worker's DinD sidecar carries the same run-id label (plus choruskube/dind=true) and
+# starts first; docker's --filter cannot negate a label, so the sidecar is dropped here.
+# awk must read to EOF: exiting early would SIGPIPE docker under pipefail.
+# Args: <run_id>
+agent_container_id() {
+  docker ps -a --filter "label=choruskube/run-id=$1" \
+    --format '{{.ID}} {{.Label "choruskube/dind"}}' | awk '$2 != "true" && !found { print $1; found = 1 }'
+}

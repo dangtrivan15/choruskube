@@ -47,7 +47,7 @@
 set -euo pipefail
 
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
-    sed -n '2,/^set -euo pipefail$/{ /^set -euo pipefail$/d; s/^# \?//; p }' "$0"
+    sed -n '2,/^set -euo pipefail$/{ /^set -euo pipefail$/d; s/^# \{0,1\}//; p; }' "$0"
     exit 0
 fi
 
@@ -110,7 +110,8 @@ else
     METHOD="PUT"
     # Measured before presigning, never after: the api-server books and signs this exact byte
     # count, so an unreadable file must fail here rather than reach the presign request at all.
-    DECLARED_SIZE=$(wc -c < "$LOCAL_PATH") || {
+    # BSD wc pads the count with spaces, which makes the presign URL malformed.
+    DECLARED_SIZE=$(wc -c < "$LOCAL_PATH" | tr -d ' ') || {
         echo "ERROR: cannot read local file: $LOCAL_PATH" >&2
         exit 1
     }

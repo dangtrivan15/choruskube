@@ -237,7 +237,8 @@ runtime_prepare() {
 
 runtime_finish() {
   [ "$RUNTIME_PREPARED" = true ] || return 0
-  # Best-effort like finish itself: a failed write leaves the last request in place.
+  # A failed write leaves the request file empty or partial (the redirect truncates first);
+  # the adapter's finish treats that as a no-op, so ignoring the failure is safe.
   write_agent_request "" "" "" 2>/dev/null || true
   "$RUNTIME_BIN" finish --request "$AGENT_REQUEST_FILE" || true
 }
