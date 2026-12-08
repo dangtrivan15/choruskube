@@ -1775,12 +1775,11 @@ done
 # --- Test 49: the adapter's export-session and import-session ---
 # The adapter halves of Tests 26-27, 31, 45-48: run as the driver runs them, through the
 # subcommands, with the request that prepare saved.
-ADAPTER="$(dirname "${BASH_SOURCE[0]}")/../agent-runtime-claude-code"
-AD_OK=1
+ADAPTER="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)/agent-runtime-claude-code"
 
 ad_setup() {
   # $1 = tag, $2 = repo_sessions flag, $3 = repos JSON. Sets AD_H (HOME), AD_ST (state), AD_WS, AD_OUT.
-  AD_H="$TESTDIR/ad_$1/home"; AD_ST="$TESTDIR/ad_$1/state"; AD_WS="$TESTDIR/ad_$1/ws"; AD_OUT="$TESTDIR/ad_$1/park"
+  AD_H="$TESTDIR/ad_$1/home"; AD_ST="$TESTDIR/ad_$1/state"; AD_WS="$TESTDIR/ad_$1/ws"; AD_OUT="$(cd "$TESTDIR" && pwd -P)/ad_$1/park"
   rm -rf "$TESTDIR/ad_$1"
   mkdir -p "$AD_H" "$AD_ST" "$AD_WS" "$AD_H/tmp"
   jq -n --arg ws "$AD_WS" --arg rs "$TESTDIR/ad_$1/run" --argjson flag "$2" --argjson repos "$3" '{
@@ -1795,7 +1794,7 @@ ad_failing_token() {
 }
 ad_run() { # subcommand args...; sets AD_RC AD_STDOUT AD_STDERR, never fails the script
   AD_RC=0
-  AD_STDOUT=$(env -u CLAUDE_CODE_OAUTH_TOKEN HOME="$AD_H" TMPDIR="$AD_H/tmp" PATH="$AD_BIN:$PATH" CLAUDE_RT_STATE="$AD_ST" \
+  AD_STDOUT=$(cd "${AD_CD:-$PWD}" && env -u CLAUDE_CODE_OAUTH_TOKEN HOME="$AD_H" TMPDIR="$AD_H/tmp" PATH="$AD_BIN:$PATH" CLAUDE_RT_STATE="$AD_ST" \
     ${AD_ENV:+$AD_ENV} bash "$ADAPTER" "$@" 2>"$TESTDIR/ad_stderr") || AD_RC=$?
   AD_STDERR=$(cat "$TESTDIR/ad_stderr")
 }
@@ -1803,6 +1802,7 @@ ad_check() { # name, condition-exit-status
   if [ "$2" -eq 0 ]; then ok "$1"; else fail "$1 (rc=$AD_RC, stdout: $AD_STDOUT, stderr: $AD_STDERR)"; fi
 }
 AD_ENV=""
+AD_CD=""
 
 # Flag off: the dir is discovered (a decoy sorts first and holds nothing) and only the redacted copy is written.
 ad_setup off false null
@@ -1810,8 +1810,9 @@ mkdir -p "$AD_H/.claude/projects/-a-decoy" "$AD_H/.claude/projects/proj1"
 printf '{"t":"%s %s"}\n' "ghs_FAKEFAKEFAKEFAKEFAKEFAKE0000" "gh-token" > "$AD_H/.claude/projects/proj1/s1.jsonl"
 ad_run export-session --session s1 --out-dir "$AD_OUT"
 # The decoy is the first directory, so a run that found no transcript there parks nothing; proj1 holds it.
-[ "$AD_RC" -eq 1 ] && [ -z "$AD_STDOUT" ] && grep -q 'no transcript at' <<< "$AD_STDERR" && grep -q 'project directories found' <<< "$AD_STDERR"
-ad_check "export: the first of several project dirs is the one used, named in a warning" $?
+[ "$AD_RC" -eq 1 ] && [ -z "$AD_STDOUT" ] && grep -q 'no transcript at' <<< "$AD_STDERR" && grep -q 'project directories found' <<< "$AD_STDERR" \
+  && grep -qF -- 'proj1' <<< "$AD_STDERR" && grep -qF -- '-a-decoy' <<< "$AD_STDERR"
+ad_check "export: the first of several project dirs is the one used, and the warning names the others" $?
 rmdir "$AD_H/.claude/projects/-a-decoy"
 ad_run export-session --session s1 --out-dir "$AD_OUT"
 [ "$AD_RC" -eq 0 ] && [ "$AD_STDOUT" = "$AD_OUT/s1.jsonl" ] && [ -f "$AD_OUT/s1.jsonl" ] \
@@ -1820,12 +1821,23 @@ ad_run export-session --session s1 --out-dir "$AD_OUT"
   && [ "$(ls "$AD_OUT")" = "s1.jsonl" ]
 ad_check "export: discovers the dir, writes only the redacted copy, prints only its path" $?
 
+# Two project dirs where the transcript is in the first: the park still succeeds and the second is named.
+ad_setup two false null
+mkdir -p "$AD_H/.claude/projects/proj1" "$AD_H/.claude/projects/proj2"; echo '{"a":1}' > "$AD_H/.claude/projects/proj1/s1.jsonl"
+ad_run export-session --session s1 --out-dir "$AD_OUT"
+[ "$AD_RC" -eq 0 ] && [ "$AD_STDOUT" = "$AD_OUT/s1.jsonl" ] && [ -f "$AD_OUT/s1.jsonl" ] \
+  && grep -q '2 Claude project directories found' <<< "$AD_STDERR" && grep -qF -- 'proj2' <<< "$AD_STDERR"
+ad_check "export: several project dirs still park, with the second named in a warning" $?
+
 # The out dir does not exist yet, and a failed mkdir exits 1 with nothing on stdout.
 ad_setup mkd false null
 mkdir -p "$AD_H/.claude/projects/proj1"; echo '{}' > "$AD_H/.claude/projects/proj1/s1.jsonl"
 : > "$TESTDIR/ad_mkd/blocker"
+printf '#!/bin/bash\ntouch %q\necho gh-token\n' "$TESTDIR/ad_mkd/token_fetched" > "$AD_BIN/fetch-github-token"
 ad_run export-session --session s1 --out-dir "$TESTDIR/ad_mkd/blocker/park"
-[ "$AD_RC" -eq 1 ] && [ -z "$AD_STDOUT" ]
+# The token fetch never ran and no pack was tried, so the mkdir is what failed.
+[ "$AD_RC" -eq 1 ] && [ -z "$AD_STDOUT" ] && [ ! -e "$TESTDIR/ad_mkd/token_fetched" ] \
+  && ! grep -q 'could not pack\|GitHub token' <<< "$AD_STDERR"
 ad_check "export: an out dir that cannot be created exits 1 with empty stdout" $?
 
 # Failure modes: each exits 1 (or continues, for the token) with an empty or path-only stdout.
@@ -1894,6 +1906,24 @@ else
   fail "export: the redaction token reaches the function, not its children, and is gone after (got: $SCOPE_OUT)"
 fi
 
+# The name already in the caller's environment: a plain local would keep the export attribute.
+ENVSCOPE_OUT=$(
+  export HOME="$AD_H" CLAUDE_RT_STATE="$AD_ST" PATH="$AD_BIN:$PATH" GITHUB_TOKEN_FOR_REDACTION=from-env
+  # shellcheck source=/dev/null
+  source "$ADAPTER"
+  redact_transcript() {
+    echo "FUNC_SEES:${GITHUB_TOKEN_FOR_REDACTION:-<unset>}"
+    echo "CHILD_SEES:$(bash -c 'printf %s "${GITHUB_TOKEN_FOR_REDACTION:-<unset>}"')"
+    cp "$1" "$2"
+  }
+  claude_rt_export_session s1 "$AD_OUT"
+) || true
+if grep -qx 'FUNC_SEES:gh-token' <<< "$ENVSCOPE_OUT" && ! grep -qx 'CHILD_SEES:gh-token' <<< "$ENVSCOPE_OUT"; then
+  ok "export: a token name already in the environment does not carry the fetched token to children"
+else
+  fail "export: a token name already in the environment does not carry the fetched token to children (got: $ENVSCOPE_OUT)"
+fi
+
 # The neutral env: only JOB_SECRET reaches the adapter, and it still never reaches the parked copy.
 ad_setup neutral false null
 mkdir -p "$AD_H/.claude/projects/proj1"
@@ -1907,12 +1937,22 @@ AD_ENV=""
   && ! grep -qF js-secret-123 <<< "$AD_STDERR"
 ad_check "export: with the neutral env the stand-in and token shapes are redacted" $?
 
+# A relative --out-dir comes back as an absolute path.
+ad_setup rel false null
+mkdir -p "$AD_H/.claude/projects/proj1" "$TESTDIR/ad_rel/cwd"; echo '{"a":1}' > "$AD_H/.claude/projects/proj1/s1.jsonl"
+AD_CD="$TESTDIR/ad_rel/cwd" ad_run export-session --session s1 --out-dir rel/park
+AD_CD=""
+[ "$AD_RC" -eq 0 ] && [ "$AD_STDOUT" = "$(cd "$TESTDIR/ad_rel/cwd" && pwd -P)/rel/park/s1.jsonl" ] && [ -f "$AD_STDOUT" ]
+ad_check "export: a relative --out-dir prints an absolute path" $?
+
 # Repo-sessions mode: one bundle carrying every session, redacted, in place of a jsonl.
 ad_repos_two() { jq -cn --arg a "$TESTDIR/ad_$1/ws/alpha" --arg b "$TESTDIR/ad_$1/ws/beta" '[{name:"alpha",local_path:$a},{name:"beta",local_path:$b}]'; }
 ad_setup bun true "$(ad_repos_two bun)"
 mkdir -p "$TESTDIR/ad_bun/ws/alpha" "$TESTDIR/ad_bun/ws/beta" "$TESTDIR/ad_bun/run/repo-sessions"
 BUN_PROJ() { HOME="$AD_H" repo_sessions_project_dir "$1"; }
 mkdir -p "$(BUN_PROJ "$AD_WS")" "$(BUN_PROJ "$AD_WS/alpha")" "$(BUN_PROJ "$AD_WS/beta")"
+# Sorts first: an export that still discovered one directory would pick this one.
+mkdir -p "$AD_H/.claude/projects/-a-decoy"
 write_secret_transcript "$(BUN_PROJ "$AD_WS")/sess-root.jsonl" root
 write_secret_transcript "$(BUN_PROJ "$AD_WS/alpha")/sid-alpha.jsonl" alpha
 write_secret_transcript "$(BUN_PROJ "$AD_WS/beta")/sid-beta.jsonl" beta
@@ -1925,9 +1965,31 @@ BUN_MEMBERS=$(tar -tzf "$AD_OUT/sess-root.tar.gz" 2>/dev/null | grep -v '/$' | s
 mkdir -p "$TESTDIR/ad_bun/x"; tar -xzf "$AD_OUT/sess-root.tar.gz" -C "$TESTDIR/ad_bun/x" 2>/dev/null || true
 [ "$AD_RC" -eq 0 ] && [ "$AD_STDOUT" = "$AD_OUT/sess-root.tar.gz" ] \
   && [ "$BUN_MEMBERS" = "repos/alpha/sid-alpha.jsonl repos/beta/sid-beta.jsonl root/sess-root.jsonl state.json " ] \
-  && ! grep -rqF 'ghs_' "$TESTDIR/ad_bun/x" && ! grep -rqF "$FAKE_OAUTH" "$TESTDIR/ad_bun/x" \
-  && jq -e '.active == {}' "$TESTDIR/ad_bun/x/state.json" >/dev/null
-ad_check "export: repo-sessions mode writes one redacted bundle and prints its path" $?
+  && ! grep -rqF 'ghs_' "$TESTDIR/ad_bun/x" && ! grep -rqF 'ghp_' "$TESTDIR/ad_bun/x" && ! grep -rqF "$FAKE_OAUTH" "$TESTDIR/ad_bun/x" \
+  && grep -qF '[redacted-github-token]' "$TESTDIR/ad_bun/x/root/sess-root.jsonl" \
+  && grep -qF '[redacted-github-token]' "$TESTDIR/ad_bun/x/repos/alpha/sid-alpha.jsonl" \
+  && grep -qF '[redacted-oauth-token]' "$TESTDIR/ad_bun/x/repos/beta/sid-beta.jsonl" \
+  && jq -e '.active == {} and .repos.alpha.sessionId == "sid-alpha" and .repos.beta.sessionId == "sid-beta"' "$TESTDIR/ad_bun/x/state.json" >/dev/null \
+  && ! grep -q 'project directories found' <<< "$AD_STDERR" && [ -z "$(ls -A "$AD_H/tmp")" ] \
+  && [ "$(ls "$AD_OUT")" = "sess-root.tar.gz" ]
+ad_check "export: repo-sessions mode writes one redacted bundle, with no discovery and no temp files" $?
+
+# A repo whose transcript is missing is left out with a warning, and its session id goes too.
+rm -f "$(BUN_PROJ "$AD_WS/beta")/sid-beta.jsonl"
+rm -rf "$AD_OUT"
+ad_bundle_run export-session --session sess-root --out-dir "$AD_OUT"
+rm -rf "$TESTDIR/ad_bun/y"; mkdir -p "$TESTDIR/ad_bun/y"; tar -xzf "$AD_OUT/sess-root.tar.gz" -C "$TESTDIR/ad_bun/y" 2>/dev/null || true
+[ "$AD_RC" -eq 0 ] && grep -q 'WARNING:.*beta' <<< "$AD_STDERR" && [ ! -e "$TESTDIR/ad_bun/y/repos/beta" ] \
+  && jq -e '.repos.beta.sessionId == null and .repos.alpha.sessionId == "sid-alpha"' "$TESTDIR/ad_bun/y/state.json" >/dev/null
+ad_check "export: a repo with no transcript is skipped with a warning" $?
+
+# No root transcript: nothing to park.
+rm -f "$(BUN_PROJ "$AD_WS")/sess-root.jsonl"
+rm -rf "$AD_OUT"
+ad_bundle_run export-session --session sess-root --out-dir "$AD_OUT"
+[ "$AD_RC" -eq 1 ] && [ -z "$AD_STDOUT" ] && grep -q 'WARNING:' <<< "$AD_STDERR" && [ -z "$(find "$AD_OUT" -type f)" ] \
+  && [ -z "$(ls -A "$AD_H/tmp")" ]
+ad_check "export: repo-sessions mode without a root transcript exits 1 and writes nothing" $?
 
 # Import: a bundle restores under each encoded project dir; the stdout is exactly the resume prompt.
 RESUME_PROMPT="Your previous session was paused because the Claude usage quota was exhausted. Quota has now reset. Continue exactly where you left off and finish the task."
@@ -1937,15 +1999,26 @@ ad_bundle_run import-session --session sess-root --in "$GOOD_BUNDLE"
 [ "$AD_RC" -eq 0 ] && [ "$AD_STDOUT" = "$RESUME_PROMPT" ] \
   && grep -qF '"root"' "$(HOME="$AD_H" repo_sessions_project_dir "$AD_WS")/sess-root.jsonl" \
   && grep -qF '"alpha"' "$(HOME="$AD_H" repo_sessions_project_dir "$AD_WS/alpha")/sid-alpha.jsonl" \
+  && grep -qF '"beta"' "$(HOME="$AD_H" repo_sessions_project_dir "$AD_WS/beta")/sid-beta.jsonl" \
   && jq -e '.repos.alpha.sessionId == "sid-alpha"' "$TESTDIR/ad_imp/run/repo-sessions/state.json" >/dev/null \
   && [ -z "$(ls -A "$AD_H/tmp")" ]
 ad_check "import: a bundle restores each transcript and prints exactly the resume prompt" $?
+
+# A bundle naming a repo this run does not have: that repo is skipped, the rest restores.
+ad_setup imp_unknown true "$(jq -cn --arg a "$TESTDIR/ad_imp_unknown/ws/alpha" '[{name:"alpha",local_path:$a}]')"
+mkdir -p "$TESTDIR/ad_imp_unknown/ws/alpha"
+ad_bundle_run import-session --session sess-root --in "$GOOD_BUNDLE"
+[ "$AD_RC" -eq 0 ] && [ "$AD_STDOUT" = "$RESUME_PROMPT" ] && grep -qF 'which this run does not have' <<< "$AD_STDERR" \
+  && [ -f "$(HOME="$AD_H" repo_sessions_project_dir "$AD_WS/alpha")/sid-alpha.jsonl" ] \
+  && [ ! -e "$(HOME="$AD_H" repo_sessions_project_dir "$AD_WS/beta")" ]
+ad_check "import: a bundle naming a repo this run does not have skips it with a warning" $?
 
 for IMP_CASE in "bad_member:$BAD_BUNDLE" "no_root:$NOROOT_BUNDLE" "wrong_root:$WRONGROOT_BUNDLE" \
     "link:$LINK_BUNDLE" "repo_link:$REPOLINK_BUNDLE" "corrupt:$CORRUPT_BUNDLE"; do
   ad_setup "imp_${IMP_CASE%%:*}" true "$(ad_repos_two "imp_${IMP_CASE%%:*}")"
   ad_bundle_run import-session --session sess-root --in "${IMP_CASE#*:}"
-  [ "$AD_RC" -eq 1 ] && [ -z "$AD_STDOUT" ] && [ -z "$(find "$AD_H/.claude" -type f 2>/dev/null)" ] && [ -z "$(ls -A "$AD_H/tmp")" ]
+  [ "$AD_RC" -eq 1 ] && [ -z "$AD_STDOUT" ] && [ -z "$(find "$AD_H/.claude" -type f 2>/dev/null)" ] && [ -z "$(ls -A "$AD_H/tmp")" ] \
+    && [ ! -e "$TESTDIR/ad_imp_${IMP_CASE%%:*}/run/repo-sessions/state.json" ]
   ad_check "import: an unusable bundle exits 1 with empty stdout and restores nothing: ${IMP_CASE%%:*}" $?
 done
 
@@ -1953,16 +2026,18 @@ done
 ad_setup legacy true "$(ad_repos_two legacy)"
 ad_bundle_run import-session --session sess-root --in "$LEGACY_JSONL"
 [ "$AD_RC" -eq 0 ] && [ "$AD_STDOUT" = "$RESUME_PROMPT" ] \
-  && grep -qF '"legacy"' "$(HOME="$AD_H" repo_sessions_project_dir "$AD_WS")/sess-root.jsonl"
+  && grep -qF '"legacy"' "$(HOME="$AD_H" repo_sessions_project_dir "$AD_WS")/sess-root.jsonl" \
+  && [ ! -e "$TESTDIR/ad_legacy/run/repo-sessions/state.json" ]
 ad_check "import: a legacy jsonl restores in repo-sessions mode" $?
 
 # A run with no repo restores where claude_rt_run's cwd points, flag false and true.
 for AD_FLAG in false true; do
   ad_setup "norepo_$AD_FLAG" "$AD_FLAG" null
   ad_run import-session --session sess-norepo --in "$LEGACY_JSONL"
-  AD_REAL_WS="$(cd "$AD_WS" && pwd -P)"
-  [ "$AD_RC" -eq 0 ] && [ "$AD_STDOUT" = "$RESUME_PROMPT" ] \
-    && [ -f "$(HOME="$AD_H" repo_sessions_project_dir "$AD_WS")/sess-norepo.jsonl" ]
+  # What claude_rt_run would cd into: the cwd the sourced adapter derives from the same saved request.
+  AD_RUNS_IN=$(CLAUDE_RT_STATE="$AD_ST" bash -c 'source "$0"; claude_rt_load_saved_request; claude_rt_cwd' "$ADAPTER")
+  [ "$AD_RC" -eq 0 ] && [ "$AD_STDOUT" = "$RESUME_PROMPT" ] && [ "$AD_RUNS_IN" = "$AD_WS" ] \
+    && [ -f "$(HOME="$AD_H" repo_sessions_project_dir "$AD_RUNS_IN")/sess-norepo.jsonl" ]
   ad_check "import: a run with no repo restores where claude runs (repo_sessions=$AD_FLAG)" $?
 done
 

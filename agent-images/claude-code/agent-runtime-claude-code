@@ -377,10 +377,12 @@ claude_rt_load_saved_request() {
 }
 
 # stdout carries only the written path: the driver reads it through $(...). The GitHub token
-# is a local that is never exported, because redact_transcript reads it from this shell and
-# an export would reach every child.
+# is a local with its export attribute removed (a plain local keeps it when the name is already
+# in the environment), because redact_transcript reads it from this shell and an export would
+# reach every child.
 claude_rt_export_session() {
-  local sid="$1" out_dir="$2" src dirs count err_file err out packed=0 GITHUB_TOKEN_FOR_REDACTION=""
+  local sid="$1" out_dir="$2" src dirs count err_file err out packed=0
+  local +x GITHUB_TOKEN_FOR_REDACTION=""
   claude_rt_load_saved_request || return 1
   if [ -z "$sid" ]; then
     echo "WARNING: the quota hit carries no Claude session id; parking without one, the retry will start fresh" >&2
@@ -390,7 +392,7 @@ claude_rt_export_session() {
     echo "WARNING: unsafe Claude session id; parking without one, the retry will start fresh" >&2
     return 1
   fi
-  mkdir -p "$out_dir" || return 1
+  mkdir -p "$out_dir" && out_dir=$(cd "$out_dir" && pwd -P) || return 1
   claude_rt_map_env
   if [ "$RS_MODE" != off ]; then
     src="$(repo_sessions_project_dir "$(claude_rt_cwd)")/$sid.jsonl"
@@ -400,9 +402,9 @@ claude_rt_export_session() {
     dirs=$(ls -d "$HOME"/.claude/projects/*/ 2>/dev/null || true)
     count=$(printf '%s' "$dirs" | grep -c . || true)
     if [ "${count:-0}" -gt 1 ]; then
-      echo "WARNING: $count Claude project directories found ($(printf '%s' "$dirs" | tr '\n' ' ')); parking the session under $(printf '%s\n' "$dirs" | head -1)" >&2
+      echo "WARNING: $count Claude project directories found ($(printf '%s' "$dirs" | tr '\n' ' ')); parking the session under $(printf '%s\n' "$dirs" | head -1 || true)" >&2
     fi
-    src="$(printf '%s\n' "$dirs" | head -1)"
+    src="$(printf '%s\n' "$dirs" | head -1 || true)"
     src="${src%/}/$sid.jsonl"
     out="$out_dir/$sid.jsonl"
   fi
@@ -474,12 +476,12 @@ claude_rt_main() {
     export-session)
       shift
       [ "${1:-}" = "--session" ] && [ "${3:-}" = "--out-dir" ] && [ -n "${4:-}" ] || { claude_rt_usage; return 64; }
-      claude_rt_export_session "$2" "$4"
+      claude_rt_export_session "$2" "$4" || return $?
       ;;
     import-session)
       shift
       [ "${1:-}" = "--session" ] && [ -n "${2:-}" ] && [ "${3:-}" = "--in" ] && [ -n "${4:-}" ] || { claude_rt_usage; return 64; }
-      claude_rt_import_session "$2" "$4"
+      claude_rt_import_session "$2" "$4" || return $?
       ;;
     *)
       claude_rt_usage
