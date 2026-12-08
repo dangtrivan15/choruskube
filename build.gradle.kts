@@ -215,7 +215,7 @@ objects.newInstance(ListenerRegistrar::class).registry.onTaskCompletion(timingSe
 val e2eNoTeardown = project.hasProperty("e2eNoTeardown")
 
 // The agent image's scripts are plain bash on the container's PATH, so they have no Gradle
-// project of their own. Their tests (agent-images/agent-base/test and agent-images/claude-code/test, test-*.sh) are
+// project of their own. Their tests (agent-images/{agent-base,claude-code,choruskube-dind}/test, test-*.sh) are
 // self-contained bash — each sets up a mktemp fixture, runs the real script, and exits
 // non-zero on failure. Before this task they ran from nothing: no Gradle task, no workflow
 // step (build-images.yml names agent-images/** only as an image-rebuild path filter), so a
@@ -223,8 +223,8 @@ val e2eNoTeardown = project.hasProperty("e2eNoTeardown")
 //
 // A single Exec over globs rather than one task per file: the set changes as scripts are
 // added, and a per-file task list would have to be edited in lockstep with the directory.
-// The two directories are named, not globbed as agent-images/*/test: choruskube-dind/test
-// holds suites no runner runs.
+// The three directories are named, not globbed as agent-images/*/test: a new image's
+// suites must be added here deliberately, or no runner runs them.
 val agentScriptTest = tasks.register<Exec>("agentScriptTest") {
     description = "Run the agent image's bash script unit tests"
     group = "verification"
@@ -234,7 +234,7 @@ val agentScriptTest = tasks.register<Exec>("agentScriptTest") {
         """
         set -u
         failed=0
-        for t in agent-images/agent-base/test/test-*.sh agent-images/claude-code/test/test-*.sh; do
+        for t in agent-images/agent-base/test/test-*.sh agent-images/claude-code/test/test-*.sh agent-images/choruskube-dind/test/test-*.sh; do
           echo "=== ${'$'}t ==="
           bash "${'$'}t" || failed=1
         done
