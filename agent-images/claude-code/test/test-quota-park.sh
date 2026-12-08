@@ -1,5 +1,5 @@
 #!/bin/bash
-# Unit tests for quota-lib.sh and the entrypoint's quota handling.
+# Unit tests for quota-lib.sh, the adapter's park and resume, and the driver's quota handling.
 set -euo pipefail
 
 PASS=0
@@ -175,14 +175,17 @@ fi
 unset CLAUDE_CODE_OAUTH_TOKEN
 
 ENTRYPOINT="$(dirname "${BASH_SOURCE[0]}")/../../agent-base/entrypoint.sh"
+ADAPTER="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)/agent-runtime-claude-code"
 
-# --- Test 17: the entrypoint sources the library ---
-grep -q 'source .*quota-lib.sh' "$ENTRYPOINT" \
-  && ok "entrypoint sources quota-lib.sh" || fail "entrypoint sources quota-lib.sh"
+# --- Test 17: the adapter sources the library; the driver sources neither library ---
+grep -q '^source "\$RT_DIR/quota-lib.sh"$' "$ADAPTER" \
+  && ok "the adapter sources quota-lib.sh" || fail "the adapter sources quota-lib.sh"
+grep -qE '(source|\.) .*(quota-lib|repo-session-lib)\.sh' "$ENTRYPOINT" \
+  && fail "the driver sources neither library" || ok "the driver sources neither library"
 
 # --- Test 18: a quota hit is detected off the result text ---
-grep -q 'QUOTA_RESET_AT=$(quota_reset_at' "$ENTRYPOINT" \
-  && ok "entrypoint detects a quota hit" || fail "entrypoint detects a quota hit"
+grep -qF 'reset=$(quota_reset_at "$CLAUDE_RESULT")' "$ADAPTER" \
+  && ok "the adapter detects a quota hit off the result text" || fail "the adapter detects a quota hit off the result text"
 
 # --- Test 19: every post-main retry loop is guarded on QUOTA_RESET_AT ---
 # The reference failure spent all three attempts in 28 seconds because the
@@ -192,8 +195,11 @@ GUARDED=$(grep -c 'z "\$QUOTA_RESET_AT" \] && \[ \$ATTEMPT -lt \$MAX_RETRIES' "$
   && ok "all four retry loops guarded" || fail "all four retry loops guarded (found $GUARDED of 4)"
 
 # --- Test 20: the quota reason is not overwritten by a later branch ---
-grep -q 'ERROR_MESSAGE="Claude quota exhausted' "$ENTRYPOINT" \
-  && ok "quota reason is set" || fail "quota reason is set"
+# The runtime names the reason; the driver adds when the park resumes.
+grep -qF 'RT_ERROR="Claude quota exhausted"' "$ADAPTER" \
+  && ok "the adapter names the quota as the reason" || fail "the adapter names the quota as the reason"
+grep -qF 'ERROR_MESSAGE="${AGENT_ERROR:-quota exhausted}; resuming at' "$ENTRYPOINT" \
+  && ok "the driver composes the runtime's reason with the resume time" || fail "the driver composes the runtime's reason with the resume time"
 grep -q 'if \[ -z "\$QUOTA_RESET_AT" \] && \[ -n "\$MISSING_FILES" \]' "$ENTRYPOINT" \
   && ok "artifact branch cannot overwrite the quota reason" \
   || fail "artifact branch cannot overwrite the quota reason"
@@ -266,24 +272,24 @@ else
 fi
 
 # --- Test 25: the call site still carries the errexit fallback ---
-# Structural counterpart to Tests 23/24: Test 18 only greps the
-# `QUOTA_RESET_AT=$(quota_reset_at` prefix, so it would still pass even if the
-# trailing `|| QUOTA_RESET_AT=""` at entrypoint.sh:796 were deleted.
-grep -qF 'QUOTA_RESET_AT=$(quota_reset_at "${CLAUDE_RESULT:-}") || QUOTA_RESET_AT=""' "$ENTRYPOINT" \
+# Structural counterpart to Tests 23/24: Test 18 only greps the call's prefix, so it would
+# still pass with the adapter's trailing `|| reset=""` deleted.
+grep -qF 'reset=$(quota_reset_at "$CLAUDE_RESULT") || reset=""' "$ADAPTER" \
   && ok "quota_reset_at call site keeps its errexit fallback" \
   || fail "quota_reset_at call site keeps its errexit fallback"
 
 # --- Test 26: the transcript directory is discovered, not reconstructed ---
-grep -q 'CLAUDE_PROJECT_DIR=\$(ls -d "\$HOME"/.claude/projects/\*' "$ENTRYPOINT" \
+grep -qF 'dirs=$(ls -d "$HOME"/.claude/projects/*/' "$ADAPTER" \
   && ok "transcript directory is discovered" || fail "transcript directory is discovered"
 
 # --- Test 27: the uploaded copy is the redacted one, never the original ---
-grep -q 'redact_transcript "\$TRANSCRIPT_SRC" "\$TRANSCRIPT_REDACTED"' "$ENTRYPOINT" \
-  && ok "transcript is redacted before upload" || fail "transcript is redacted before upload"
-grep -q 'artifact put "\$TRANSCRIPT_REDACTED" "\$SESSION_ARTIFACT_PATH"' "$ENTRYPOINT" \
-  && ok "the redacted copy is what is uploaded" || fail "the redacted copy is what is uploaded"
-grep -q 'artifact put "\$TRANSCRIPT_SRC"' "$ENTRYPOINT" \
-  && fail "the raw transcript is never uploaded" || ok "the raw transcript is never uploaded"
+# The adapter redacts into the file it exports; the driver uploads exactly that file.
+grep -qF 'redact_transcript "$src" "$out"' "$ADAPTER" \
+  && ok "transcript is redacted into the exported file" || fail "transcript is redacted into the exported file"
+grep -qF 'artifact put "$SESSION_FILE" "$SESSION_ARTIFACT_PATH"' "$ENTRYPOINT" \
+  && ok "the exported (redacted) copy is what is uploaded" || fail "the exported (redacted) copy is what is uploaded"
+grep -q 'artifact put' "$ADAPTER" \
+  && fail "the adapter never uploads, so the raw transcript cannot be" || ok "the adapter never uploads, so the raw transcript cannot be"
 
 # --- Test 28: the callback carries the park fields ---
 for f in resume_at session_id session_artifact_path; do
@@ -326,7 +332,7 @@ elif command -v gdate >/dev/null 2>&1 && gdate -u -d "@0" '+%Y' >/dev/null 2>&1;
 fi
 
 build_callback_harness() {
-  # $1 = QUOTA_RESET_AT, $2 = SESSION_ARTIFACT_PATH, $3 = CLAUDE_SESSION_ID,
+  # $1 = QUOTA_RESET_AT, $2 = SESSION_ARTIFACT_PATH, $3 = AGENT_SESSION_ID,
   # $4 = RESULT_STATUS on entry (default "failed"; the park block would have set
   # "rate_limited" before this region runs).
   # send-callback is stubbed to capture its argument instead of POSTing it.
@@ -341,7 +347,7 @@ build_callback_harness() {
     echo 'ERROR_MESSAGE="boom"'
     printf 'QUOTA_RESET_AT=%q\n' "$1"
     printf 'SESSION_ARTIFACT_PATH=%q\n' "$2"
-    printf 'CLAUDE_SESSION_ID=%q\n' "$3"
+    printf 'AGENT_SESSION_ID=%q\n' "$3"
     awk '/^# --- Step 6: POST callback to orchestrator ---/{f=1} f{print} /^send-callback "\$CALLBACK_BODY"/{f=0}' "$ENTRYPOINT"
   }
 }
@@ -403,102 +409,64 @@ else
   fail "an unrenderable reset instant reports a failure instead of a rejectable park ($(cat "$CALLBACK_CAPTURE" 2>/dev/null) $(cat "$TESTDIR/callback_run.err" 2>/dev/null))"
 fi
 
-# --- Test 31: the park block survives every named failure mode, for real ---
-# The property with no assertion at all until now: an unguarded failing
-# command inside the quota-park block would abort the pod under
-# `set -euo pipefail` *before the callback is ever sent* -- a worse outcome
-# than the quota-hit bug this feature exists to fix. Extracts the real
-# `# --- Quota park:` block by marker (the same technique
-# test-config-parsing.sh already uses for its safety-net fragment, and the
-# same boundary that fragment now stops at) and runs it with
-# fetch-github-token, redact_transcript, and artifact stubbed as shell
-# functions, once per failure mode, asserting the harness both survives
-# (reaches a sentinel after the block) and leaves SESSION_ARTIFACT_PATH in the
-# state that failure mode should produce.
+# --- Test 31: the driver's park block survives every named failure mode, for real ---
+# An unguarded failing command in the park block would abort the pod under `set -euo
+# pipefail` before the callback is sent. The real `# --- Quota park:` block, cut by marker,
+# runs against a stub runtime_export_session and artifact, once per mode; the adapter's own
+# failure modes are Test 49's.
 build_park_harness() {
-  # $1 = scenario tag, selecting which single stub fails and whether a
-  # transcript file exists at the discovered path.
-  local scenario="$1"
-  local home_dir="$TESTDIR/park_home_$scenario"
-  local proj_dir="$home_dir/.claude/projects/proj1"
-  # The flag on with no repo: no /workspace/repo exists, so claude ran in /workspace.
-  [ "$scenario" = "flag_on_no_repos" ] && proj_dir="$home_dir/.claude/projects/-workspace"
-  mkdir -p "$proj_dir"
-  local sess="sess-$scenario"
-  # A quota hit that lands before the stream's `init` event carries no session
-  # id at all, so the harness must be able to express that.
-  case "$scenario" in no_session|no_projects_dir) sess="" ;; esac
-  if [ "$scenario" != "no_transcript" ] && [ -n "$sess" ]; then
-    echo '{"type":"result","result":"partial"}' > "$proj_dir/$sess.jsonl"
-  fi
-  # A second project directory makes `head -1`'s pick arbitrary.
-  [ "$scenario" = "multi_dirs" ] && mkdir -p "$home_dir/.claude/projects/proj2"
-  # ...and no projects directory at all is now reachable: parking no longer
-  # implies that claude ever ran far enough to create one.
-  [ "$scenario" = "no_projects_dir" ] && rm -rf "$home_dir/.claude"
-
+  # $1 = scenario: ok (a .jsonl), ok_bundle (a .tar.gz), export_fails, export_silent,
+  # no_session, upload_fails. $2 = the harness's dir.
+  local scenario="$1" dir="$2" sess="sess-$1"
+  [ "$scenario" = no_session ] && sess=""
+  local ext=jsonl
+  [ "$scenario" = ok_bundle ] && ext=tar.gz
+  mkdir -p "$dir/rt"
   {
     echo 'set -euo pipefail'
-    printf 'export HOME=%q\n' "$home_dir"
     printf 'QUOTA_RESET_AT=%q\n' "1787230680"
-    printf 'CLAUDE_SESSION_ID=%q\n' "$sess"
+    printf 'AGENT_SESSION_ID=%q\n' "$sess"
+    printf 'AGENT_RUNTIME_DIR=%q\n' "$dir/rt"
     printf 'OUTPUT_PATH=%q\n' "acme/runs/run-1/exec-1/out/"
+    printf 'CALL_LOG=%q\n' "$dir/calls.log"
     echo 'RESULT_STATUS=failed'
-    printf 'source %q\n' "$RS_LIB"
-    if [ "$scenario" = "flag_on_no_repos" ]; then echo 'REPO_SESSIONS=true'; else echo 'REPO_SESSIONS=false'; fi
-    echo 'RS_MODE=off'
-    if [ "$scenario" = "flag_on_no_repos" ]; then echo 'CLAUDE_CWD=/workspace'; else echo 'CLAUDE_CWD=/workspace/repo'; fi
-
-    if [ "$scenario" = "token_fetch_fail" ]; then
-      echo 'fetch-github-token() { echo "token endpoint unreachable" >&2; return 1; }'
+    echo 'RUNTIME=fake'
+    case "$scenario" in
+      export_fails) echo 'runtime_export_session() { echo "export $*" >> "$CALL_LOG"; echo "WARNING: no transcript" >&2; return 1; }' ;;
+      export_silent) echo 'runtime_export_session() { echo "export $*" >> "$CALL_LOG"; return 0; }' ;;
+      *) printf 'runtime_export_session() { echo "export $*" >> "$CALL_LOG"; mkdir -p "$2" && echo redacted > "$2/$1.%s" && echo "$2/$1.%s"; }\n' "$ext" "$ext" ;;
+    esac
+    if [ "$scenario" = upload_fails ]; then
+      echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; echo "presign failed" >&2; return 1; }'
     else
-      echo 'fetch-github-token() { echo "gh-token"; return 0; }'
+      echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; [ "$1" = put ] && cp "$2" "$CALL_LOG.uploaded"; return 0; }'
     fi
-
-    if [ "$scenario" = "redact_fail" ]; then
-      echo 'redact_transcript() { echo "redaction failed" >&2; return 1; }'
-    elif [ "$scenario" = "token_scope" ]; then
-      # Reports what the redaction function itself sees versus what a child
-      # process spawned from the same shell sees.
-      cat <<'STUB'
-redact_transcript() {
-  echo "FUNC_SEES:${GITHUB_TOKEN_FOR_REDACTION:-<unset>}"
-  echo "CHILD_SEES:$(bash -c 'printf %s "${GITHUB_TOKEN_FOR_REDACTION:-<unset>}"')"
-  cp "$1" "$2"
-}
-STUB
-    else
-      echo 'redact_transcript() { cp "$1" "$2"; }'
-    fi
-
-    if [ "$scenario" = "upload_fail" ]; then
-      echo 'artifact() { [ "$1" = "put" ] && { echo "presign failed" >&2; return 1; } || return 0; }'
-    else
-      echo 'artifact() { return 0; }'
-    fi
-
     awk '/^# --- Quota park:/{f=1} /^# --- Step 5:/{f=0} f' "$ENTRYPOINT"
     echo 'echo "PARK_BLOCK_SENTINEL"'
     echo 'echo "SESSION_ARTIFACT_PATH_RESULT:${SESSION_ARTIFACT_PATH}"'
     echo 'echo "RESULT_STATUS_RESULT:${RESULT_STATUS}"'
+    echo '[ -e "$AGENT_RUNTIME_DIR/park" ] && echo "PARK_DIR_LEFT" || true'
   }
 }
 
 run_park_scenario() {
-  local scenario="$1" expect_session="$2"
-  build_park_harness "$scenario" > "$TESTDIR/park_$scenario.sh"
+  local scenario="$1" expect_session="$2" dir="$TESTDIR/park_$1"
+  rm -rf "$dir"; mkdir -p "$dir"; : > "$dir/calls.log"
+  build_park_harness "$scenario" "$dir" > "$dir/park.sh"
   local out rc
   set +e
-  out=$(bash "$TESTDIR/park_$scenario.sh" 2>&1)
+  out=$(bash "$dir/park.sh" 2>&1)
   rc=$?
   set -e
+  PARK_SCENARIO_OUT="$out"
+  PARK_CALLS=$(cat "$dir/calls.log")
+  PARK_DIR="$dir"
 
   if [ "$rc" -eq 0 ] && grep -q '^PARK_BLOCK_SENTINEL$' <<< "$out"; then
     ok "park block survives: $scenario"
   else
     fail "park block survives: $scenario (exit=$rc, output: $out)"
   fi
-
   local got_path
   got_path=$(printf '%s\n' "$out" | sed -n 's/^SESSION_ARTIFACT_PATH_RESULT://p')
   if [ "$expect_session" = "empty" ]; then
@@ -506,91 +474,48 @@ run_park_scenario() {
       && ok "SESSION_ARTIFACT_PATH stays empty: $scenario" \
       || fail "SESSION_ARTIFACT_PATH stays empty: $scenario (got '$got_path')"
   else
-    [ -n "$got_path" ] \
-      && ok "SESSION_ARTIFACT_PATH still carries a session: $scenario" \
-      || fail "SESSION_ARTIFACT_PATH still carries a session: $scenario (got empty)"
+    [ "$got_path" = "$expect_session" ] \
+      && ok "SESSION_ARTIFACT_PATH names the exported file's object: $scenario" \
+      || fail "SESSION_ARTIFACT_PATH names the exported file's object: $scenario (got '$got_path')"
   fi
-
-  # The park itself -- distinct from whether a session reference survived. Every
-  # degraded mode above must still leave RESULT_STATUS at rate_limited: losing
-  # the session costs the resume, never the park. Without this assertion a gate
-  # that refused to park at all would still pass the two checks above, because
-  # "no session" is exactly what they expect from a degraded scenario.
+  # Losing the session costs the resume, never the park.
   local got_status
   got_status=$(printf '%s\n' "$out" | sed -n 's/^RESULT_STATUS_RESULT://p')
   [ "$got_status" = "rate_limited" ] \
     && ok "the node still parks: $scenario" \
     || fail "the node still parks: $scenario (RESULT_STATUS='$got_status')"
-
-  PARK_SCENARIO_OUT="$out"
+  ! grep -qx 'PARK_DIR_LEFT' <<< "$out" \
+    && ok "nothing exported is left behind: $scenario" || fail "nothing exported is left behind: $scenario"
 }
 PARK_SCENARIO_OUT=""
 
-# No transcript at the discovered path, redaction failing, and upload failing
-# each cut the chain before a session reference is produced -- the node still
-# parks (see Test 31's survival assertion), just without one.
-run_park_scenario no_transcript empty
-run_park_scenario redact_fail empty
-run_park_scenario upload_fail empty
-# fetch-github-token failing is deliberately NOT fatal to parking: the block
-# continues with GITHUB_TOKEN_FOR_REDACTION empty (redact_transcript simply
-# skips the exact-value GitHub-token substitution), and quota-lib.sh's
-# shape-based scrub (Test 13) still catches common GitHub token shapes
-# regardless of whether the exact value was ever fetched. The correct outcome
-# here is therefore a *sessioned* park, not a sessionless one -- confirmed
-# against a mutation that made a token-fetch failure wrongly skip parking
-# entirely (see the fix-round-1 report for the mutation and its result).
-run_park_scenario token_fetch_fail nonempty
-
-# A quota hit that lands before the stream's `init` event has no session id to
-# park. That is a supported degraded outcome -- the next iteration starts fresh
-# -- and strictly better than not parking at all, since parking is what stops
-# the node spending its retries against an exhausted quota. Same expected shape
-# as a failed upload: parked, with session_id and session_artifact_path null.
+run_park_scenario ok "acme/runs/run-1/exec-1/session/sess-ok.jsonl"
+if grep -qxF "export sess-ok $TESTDIR/park_ok/rt/park" <<< "$PARK_CALLS" \
+    && grep -qxF "artifact put $TESTDIR/park_ok/rt/park/sess-ok.jsonl acme/runs/run-1/exec-1/session/sess-ok.jsonl" <<< "$PARK_CALLS" \
+    && [ "$(cat "$TESTDIR/park_ok/calls.log.uploaded" 2>/dev/null)" = redacted ]; then
+  ok "the park exports into the runtime dir and uploads exactly the exported file"
+else
+  fail "the park exports into the runtime dir and uploads exactly the exported file (calls: $PARK_CALLS)"
+fi
+grep -qF 'QUOTA: parked session sess-ok at acme/runs/run-1/exec-1/session/sess-ok.jsonl' <<< "$PARK_SCENARIO_OUT" \
+  && ok "a park names the session and the object" || fail "a park names the session and the object ($PARK_SCENARIO_OUT)"
+# The object keeps the exported file's extension, which a later import reads the format from.
+run_park_scenario ok_bundle "acme/runs/run-1/exec-1/session/sess-ok_bundle.tar.gz"
+run_park_scenario export_fails empty
+! grep -q '^artifact ' <<< "$PARK_CALLS" \
+  && ok "a failed export uploads nothing" || fail "a failed export uploads nothing ($PARK_CALLS)"
+run_park_scenario export_silent empty
+! grep -q '^artifact ' <<< "$PARK_CALLS" \
+  && ok "an export that names no file uploads nothing" || fail "an export that names no file uploads nothing ($PARK_CALLS)"
+# A quota hit that lands before the runtime reported a session has no id to park.
 run_park_scenario no_session empty
-
-# The same park with no ~/.claude/projects at all -- a quota hit before claude
-# created it. The discovery `ls` fails outright here, and under `set -o pipefail`
-# an unguarded pipeline assignment would abort the pod before the callback: the
-# same class of defect as reading an uninitialised variable, in the same block.
-run_park_scenario no_projects_dir empty
-
-# Two project directories under ~/.claude/projects: `head -1` then picks one
-# arbitrarily and can park a transcript from the wrong session, whose resume
-# fails obscurely a pod later. The park must still happen; the anomaly must be
-# named at park time.
-run_park_scenario multi_dirs nonempty
-if grep -q 'Claude project directories found' <<< "$PARK_SCENARIO_OUT" \
-    && grep -q 'proj2' <<< "$PARK_SCENARIO_OUT"; then
-  ok "multiple project directories are named in a warning"
-else
-  fail "multiple project directories are named in a warning (got: $PARK_SCENARIO_OUT)"
-fi
-
-# The redaction token must reach redact_transcript -- a shell function in this
-# same shell -- without being exported into the environment of the `artifact`
-# and `curl` children the block spawns straight afterwards.
-run_park_scenario token_scope nonempty
-if grep -q '^FUNC_SEES:gh-token$' <<< "$PARK_SCENARIO_OUT" \
-    && grep -q '^CHILD_SEES:<unset>$' <<< "$PARK_SCENARIO_OUT"; then
-  ok "the redaction token reaches the function but not its child processes"
-else
-  fail "the redaction token reaches the function but not its child processes (got: $PARK_SCENARIO_OUT)"
-fi
-# Flag off parks the root's transcript alone, as a plain .jsonl object.
-if grep -qx 'SESSION_ARTIFACT_PATH_RESULT:acme/runs/run-1/exec-1/session/sess-token_scope.jsonl' <<< "$PARK_SCENARIO_OUT"; then
-  ok "flag off parks a single jsonl exactly as before"
-else
-  fail "flag off parks a single jsonl exactly as before (got: $PARK_SCENARIO_OUT)"
-fi
-
-# The flag on but no repo to give a session: the mode is off, so the park is the plain one.
-run_park_scenario flag_on_no_repos nonempty
-if grep -qx 'SESSION_ARTIFACT_PATH_RESULT:acme/runs/run-1/exec-1/session/sess-flag_on_no_repos.jsonl' <<< "$PARK_SCENARIO_OUT"; then
-  ok "flag on without repos parks the root's transcript as a plain jsonl"
-else
-  fail "flag on without repos parks the root's transcript as a plain jsonl (got: $PARK_SCENARIO_OUT)"
-fi
+[ -z "$PARK_CALLS" ] && grep -qF 'the quota hit carries no session id; parking without one' <<< "$PARK_SCENARIO_OUT" \
+  && ok "no session id: the runtime is not asked to export, and the warning says so" \
+  || fail "no session id: the runtime is not asked to export, and the warning says so (calls: $PARK_CALLS, out: $PARK_SCENARIO_OUT)"
+run_park_scenario upload_fails empty
+grep -qF 'the retry will start fresh (presign failed)' <<< "$PARK_SCENARIO_OUT" \
+  && ok "a failed upload warns with artifact's own diagnostic" \
+  || fail "a failed upload warns with artifact's own diagnostic ($PARK_SCENARIO_OUT)"
 
 # --- Test 32: the session reference is read from config.json ---
 grep -q "RESUME_SESSION_ID=\$(jq -r '.session_id // empty'" "$ENTRYPOINT" \
@@ -646,7 +571,7 @@ else
 fi
 
 # --- Test 34: a restored session resumes instead of starting fresh ---
-grep -q 'run_claude "\$RESUME_PROMPT" "--resume \$RESUME_SESSION_ID"' "$ENTRYPOINT" \
+grep -qF 'run_agent "$RESUME_PROMPT" "$RESUME_SESSION_ID"' "$ENTRYPOINT" \
   && ok "restored session is resumed" || fail "restored session is resumed"
 
 # --- Test 35: the parked object is consumed exactly once ---
@@ -659,78 +584,65 @@ grep -q 'RESUME_SESSION_ID=""  # restore failed' "$ENTRYPOINT" \
   && ok "failed restore falls back to a fresh run" || fail "failed restore falls back to a fresh run"
 
 # --- Test 37: Attempt 1 actually branches on RESUME_SESSION_ID, exercised for real (behavioral) ---
-# Tests 34 and the fresh-path invocation (entrypoint.sh:773 historically) are both
-# source-text greps; neither runs the branch. Extract the real "Attempt 1" block by
-# marker and run it twice with run_claude stubbed to capture its arguments: once
-# with a resume session set, once without. This also answers the self-review
-# question of whether the fresh path still gets FULL_PROMPT/SYSTEM_PROMPT correctly
-# now that the branch exists.
+# The real "Attempt 1" block, cut by marker, with run_agent stubbed to capture its arguments:
+# a resumed run passes the session and the resume prompt, a fresh one the full prompt alone.
+# The adapter half (--resume, no --system-prompt) is the adapter suite's "resume argv".
 build_attempt1_harness() {
-  # $1 = RESUME_SESSION_ID, $2 = FULL_PROMPT, $3 = SYSTEM_PROMPT, $4 = call-log path
+  # $1 = RESUME_SESSION_ID, $2 = RESUME_PROMPT, $3 = FULL_PROMPT, $4 = call-log path
   {
     echo 'set -euo pipefail'
     printf 'RESUME_SESSION_ID=%q\n' "$1"
-    printf 'FULL_PROMPT=%q\n' "$2"
-    printf 'SYSTEM_PROMPT=%q\n' "$3"
+    printf 'RESUME_PROMPT=%q\n' "$2"
+    printf 'FULL_PROMPT=%q\n' "$3"
     printf 'CALL_LOG=%q\n' "$4"
     echo 'MAX_RETRIES=3'
     echo 'ATTEMPT=1'
-    echo 'CLAUDE_SUBTYPE=""; CLAUDE_TURNS=""; CLAUDE_RESULT=""'
-    echo 'run_claude() { { printf "ARG1:%s\n" "$1"; printf "ARG2:%s\n" "${2:-}"; printf "ARG3:%s\n" "${3:-}"; } >> "$CALL_LOG"; echo ""; }'
-    echo 'parse_claude_output() { :; }'
+    echo 'run_agent() { { printf "ARGC:%s\n" "$#"; printf "ARG1:%s\n" "$1"; printf "ARG2:%s\n" "${2:-}"; } >> "$CALL_LOG"; AGENT_OUTCOME=completed AGENT_TURNS=1 AGENT_RESULT=""; }'
     awk '/^  # Attempt 1:/{f=1} /^  # Retry loop:/{f=0} f' "$ENTRYPOINT"
   }
 }
 
 ATTEMPT1_LOG_RESUME="$TESTDIR/attempt1_resume.log"
-build_attempt1_harness "sess-resume-1" "Run ID: r1
+build_attempt1_harness "sess-resume-1" "the runtime's resume prompt" "Run ID: r1
 
-do the thing" "sys prompt text" "$ATTEMPT1_LOG_RESUME" > "$TESTDIR/attempt1_resume.sh"
+do the thing" "$ATTEMPT1_LOG_RESUME" > "$TESTDIR/attempt1_resume.sh"
 set +e
 bash "$TESTDIR/attempt1_resume.sh" >/dev/null 2>"$TESTDIR/attempt1_resume.err"
 set -e
 if [ -f "$ATTEMPT1_LOG_RESUME" ] \
-    && grep -q '^ARG2:--resume sess-resume-1$' "$ATTEMPT1_LOG_RESUME" \
-    && grep -q '^ARG3:$' "$ATTEMPT1_LOG_RESUME"; then
-  ok "resume branch calls run_claude with --resume and no system prompt (behavioral)"
+    && [ "$(cat "$ATTEMPT1_LOG_RESUME")" = "$(printf 'ARGC:2\nARG1:%s\nARG2:%s' "the runtime's resume prompt" sess-resume-1)" ]; then
+  ok "resume branch calls run_agent with the resume prompt and the session (behavioral)"
 else
-  fail "resume branch calls run_claude with --resume and no system prompt (behavioral) (log: $(cat "$ATTEMPT1_LOG_RESUME" 2>/dev/null))"
+  fail "resume branch calls run_agent with the resume prompt and the session (behavioral) (log: $(cat "$ATTEMPT1_LOG_RESUME" 2>/dev/null))"
 fi
 
 ATTEMPT1_LOG_FRESH="$TESTDIR/attempt1_fresh.log"
-build_attempt1_harness "" "Run ID: r1
+build_attempt1_harness "" "unused" "Run ID: r1
 
-do the thing" "sys prompt text" "$ATTEMPT1_LOG_FRESH" > "$TESTDIR/attempt1_fresh.sh"
+do the thing" "$ATTEMPT1_LOG_FRESH" > "$TESTDIR/attempt1_fresh.sh"
 set +e
 bash "$TESTDIR/attempt1_fresh.sh" >/dev/null 2>"$TESTDIR/attempt1_fresh.err"
 set -e
 if [ -f "$ATTEMPT1_LOG_FRESH" ] \
-    && grep -qF 'ARG1:Run ID: r1' "$ATTEMPT1_LOG_FRESH" \
-    && grep -q '^ARG2:$' "$ATTEMPT1_LOG_FRESH" \
-    && grep -qF 'ARG3:sys prompt text' "$ATTEMPT1_LOG_FRESH"; then
-  ok "fresh path still calls run_claude with FULL_PROMPT and SYSTEM_PROMPT (behavioral)"
+    && [ "$(cat "$ATTEMPT1_LOG_FRESH")" = "$(printf 'ARGC:1\nARG1:Run ID: r1\n\ndo the thing\nARG2:')" ]; then
+  ok "fresh path calls run_agent with FULL_PROMPT alone (behavioral)"
 else
-  fail "fresh path still calls run_claude with FULL_PROMPT and SYSTEM_PROMPT (behavioral) (log: $(cat "$ATTEMPT1_LOG_FRESH" 2>/dev/null))"
+  fail "fresh path calls run_agent with FULL_PROMPT alone (behavioral) (log: $(cat "$ATTEMPT1_LOG_FRESH" 2>/dev/null))"
 fi
 
 # --- Test 38: the quota-resume restore block, exercised for real (behavioral) ---
-# Mirrors the quota-park block harness (Test 31 above): extract the real
-# "# --- Quota resume:" block by marker and run it with `artifact` stubbed as a
-# shell function, once per scenario. Verifies four properties that no grep above
-# can: the restore destination path is correct, the consume-once overwrite ships
-# a genuinely empty file, a failed restore clears RESUME_SESSION_ID so Attempt 1
-# takes the fresh path, and a failed clear does not undo a successful restore.
+# The real "# --- Quota resume:" block, cut by marker, with `artifact` and
+# runtime_import_session stubbed, once per scenario. The driver fetches the parked object under
+# the runtime dir with its basename, hands it to the runtime, and clears the object once it was
+# fetched; where the runtime restores it is Test 49's.
+NEUTRAL_RESUME_PROMPT="Your previous session was paused. Continue exactly where you left off and finish the task."
 build_resume_harness() {
-  # $1 = scenario, $2 = HOME dir, $3 = call-log path, $4 = the claude cwd (Step 3b's CLAUDE_CWD)
-  local scenario="$1" home_dir="$2" call_log="$3" cwd="${4:-/workspace/repo}"
+  # $1 = scenario, $2 = runtime dir, $3 = call-log path
+  local scenario="$1" rt="$2" call_log="$3"
   {
     echo 'set -euo pipefail'
-    printf 'source %q\n' "$RS_LIB"
-    printf 'export HOME=%q\n' "$home_dir"
+    printf 'AGENT_RUNTIME_DIR=%q\n' "$rt"
     printf 'CALL_LOG=%q\n' "$call_log"
-    printf 'CLAUDE_CWD=%q\n' "$cwd"
-    echo 'RS_MODE=off'
-
     if [ "$scenario" = "not_configured" ]; then
       printf 'RESUME_SESSION_ID=%q\n' ""
       printf 'RESUME_SESSION_PATH=%q\n' ""
@@ -738,141 +650,109 @@ build_resume_harness() {
       printf 'RESUME_SESSION_ID=%q\n' "sess-resume-2"
       printf 'RESUME_SESSION_PATH=%q\n' "acme/runs/r1/e1/session/sess-resume-2.jsonl"
     fi
-
-    if [ "$scenario" = "get_fails" ]; then
-      # Writes a realistic diagnostic to stderr: `artifact` prints the presign
-      # endpoint's error body there, never the signed URL, so it is exactly the
-      # text the warning must carry.
-      echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; if [ "$1" = "get" ]; then echo "Access denied: path outside allowed scope" >&2; return 1; fi; return 0; }'
-    elif [ "$scenario" = "get_absent" ]; then
-      # Exit 4: the store answered 404, the one status `artifact` reserves for
-      # "no such object".
-      echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; if [ "$1" = "get" ]; then echo "artifact: GET (attempt 1/5): HTTP 404" >&2; return 4; fi; return 0; }'
-    elif [ "$scenario" = "put_fails" ]; then
-      echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; if [ "$1" = "get" ]; then printf stub > "$3"; return 0; fi; [ "$1" = "put" ] && { echo "SIZE:$(wc -c < "$2" | tr -d " ")" >> "$CALL_LOG"; return 1; }; return 0; }'
-    else
-      echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; if [ "$1" = "get" ]; then printf stub > "$3"; return 0; fi; if [ "$1" = "put" ]; then echo "SIZE:$(wc -c < "$2" | tr -d " ")" >> "$CALL_LOG"; return 0; fi; return 0; }'
-    fi
-
+    case "$scenario" in
+      get_fails)
+        # `artifact` prints the presign endpoint's error body on stderr, never the signed URL.
+        echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; if [ "$1" = "get" ]; then echo "Access denied: path outside allowed scope" >&2; return 1; fi; return 0; }' ;;
+      get_absent)
+        # Exit 4: the store answered 404, the one status `artifact` reserves for "no such object".
+        echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; if [ "$1" = "get" ]; then echo "artifact: GET (attempt 1/5): HTTP 404" >&2; return 4; fi; return 0; }' ;;
+      put_fails)
+        echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; if [ "$1" = "get" ]; then printf stub > "$3"; return 0; fi; [ "$1" = "put" ] && { echo "SIZE:$(wc -c < "$2" | tr -d " ")" >> "$CALL_LOG"; return 1; }; return 0; }' ;;
+      *)
+        echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; if [ "$1" = "get" ]; then printf stub > "$3"; return 0; fi; if [ "$1" = "put" ]; then echo "SIZE:$(wc -c < "$2" | tr -d " ")" >> "$CALL_LOG"; return 0; fi; return 0; }' ;;
+    esac
+    case "$scenario" in
+      import_fails)
+        echo 'runtime_import_session() { echo "import $1 $2 $(cat "$2")" >> "$CALL_LOG"; echo "WARNING: the parked session bundle is unreadable" >&2; return 1; }' ;;
+      import_silent)
+        echo 'runtime_import_session() { echo "import $1 $2 $(cat "$2")" >> "$CALL_LOG"; return 0; }' ;;
+      *)
+        echo 'runtime_import_session() { echo "import $1 $2 $(cat "$2")" >> "$CALL_LOG"; printf "the runtime resume prompt\n"; }' ;;
+    esac
     awk '/^  # --- Quota resume:/{f=1} /^  # Attempt 1:/{f=0} f' "$ENTRYPOINT"
     echo 'echo "RESUME_BLOCK_SENTINEL"'
     echo 'echo "RESUME_SESSION_ID_RESULT:${RESUME_SESSION_ID}"'
+    echo 'echo "RESUME_PROMPT_RESULT:${RESUME_PROMPT}"'
+    echo '[ -e "$AGENT_RUNTIME_DIR/restore" ] && echo "RESTORE_DIR_LEFT" || true'
   }
 }
 
 run_resume_scenario() {
-  # $1 = scenario, $2 = the claude cwd (default /workspace/repo), $3 = tag naming the case's files
-  local scenario="$1" cwd="${2:-/workspace/repo}" tag="${3:-$1}"
-  local home_dir="$TESTDIR/resume_home_$tag"
-  mkdir -p "$home_dir"
+  # $1 = scenario. Echoes the block's output, its status and the call log.
+  local scenario="$1" rt="$TESTDIR/resume_rt_$1"
+  rm -rf "$rt"; mkdir -p "$rt"
   if [ "$scenario" = "mkdir_fails" ]; then
-    # Pre-create the exact target path as a regular FILE, not a directory, so
-    # `mkdir -p` deterministically fails with "not a directory"/"File exists"
-    # rather than relying on something environmental (permissions, disk
-    # pressure) that would make the scenario flaky.
-    mkdir -p "$home_dir/.claude/projects"
-    touch "$home_dir/.claude/projects/-workspace-repo"
+    # A regular file where the restore dir goes makes `mkdir -p` fail deterministically.
+    : > "$rt/restore"
   fi
-  local call_log="$TESTDIR/resume_calls_$tag.log"
+  local call_log="$TESTDIR/resume_calls_$1.log"
   : > "$call_log"
-  build_resume_harness "$scenario" "$home_dir" "$call_log" "$cwd" > "$TESTDIR/resume_$tag.sh"
+  build_resume_harness "$scenario" "$rt" "$call_log" > "$TESTDIR/resume_$1.sh"
   local out rc
   set +e
-  out=$(bash "$TESTDIR/resume_$tag.sh" 2>&1)
+  out=$(bash "$TESTDIR/resume_$1.sh" 2>&1)
   rc=$?
   set -e
-  # Newline-separated on purpose (not a single echo's space-joined args): the
-  # script's own output can end mid-word, and joining it to $rc / the call log
-  # with a bare space would silently glue two unrelated tokens onto one line.
+  # Newline-separated: the block's own output can end mid-word.
   printf '%s\n---RC:%s---\n%s\n' "$out" "$rc" "$(cat "$call_log" 2>/dev/null)"
 }
 
 # 38a: no session parked for this run -- the block must be a complete no-op.
 OUT_NOT_CONFIGURED=$(run_resume_scenario not_configured)
 if grep -q "RESUME_BLOCK_SENTINEL" <<< "$OUT_NOT_CONFIGURED" \
-    && ! grep -q "^artifact " <<< "$OUT_NOT_CONFIGURED"; then
+    && ! grep -q "^artifact " <<< "$OUT_NOT_CONFIGURED" && ! grep -q "^import " <<< "$OUT_NOT_CONFIGURED"; then
   ok "resume block: no-op when nothing is parked"
 else
   fail "resume block: no-op when nothing is parked (got: $OUT_NOT_CONFIGURED)"
 fi
 
-# 38b: successful restore -- correct destination path, consume-once ships zero bytes,
-# RESUME_SESSION_ID survives so Attempt 1 will take the resume branch, and the
-# restored transcript's absolute path is echoed (fix round 1, REQUIRED 2) so a
-# real pod's log shows exactly where the file landed.
+# 38b: a successful restore fetches under the runtime dir with the object's basename, hands that
+# file to the runtime, takes its prompt, clears the object with zero bytes and keeps the session.
 OUT_SUCCESS=$(run_resume_scenario restore_success)
-EXPECT_DEST="resume_home_restore_success/.claude/projects/-workspace-repo/sess-resume-2.jsonl"
+RESTORE_AT="$TESTDIR/resume_rt_restore_success/restore/sess-resume-2.jsonl"
 if grep -q "RESUME_BLOCK_SENTINEL" <<< "$OUT_SUCCESS" \
-    && grep -qF "artifact get acme/runs/r1/e1/session/sess-resume-2.jsonl" <<< "$OUT_SUCCESS" \
-    && grep -qF "$EXPECT_DEST" <<< "$OUT_SUCCESS" \
-    && grep -qF "Restored parked session sess-resume-2 -> " <<< "$OUT_SUCCESS" \
-    && grep -qF "artifact put /tmp/empty_session acme/runs/r1/e1/session/sess-resume-2.jsonl" <<< "$OUT_SUCCESS" \
-    && grep -qF "SIZE:0" <<< "$OUT_SUCCESS" \
-    && grep -q '^RESUME_SESSION_ID_RESULT:sess-resume-2$' <<< "$OUT_SUCCESS"; then
-  ok "resume block: successful restore lands at the right path, echoes it, and clears the object with zero bytes"
+    && grep -qxF "artifact get acme/runs/r1/e1/session/sess-resume-2.jsonl $RESTORE_AT" <<< "$OUT_SUCCESS" \
+    && grep -qxF "import sess-resume-2 $RESTORE_AT stub" <<< "$OUT_SUCCESS" \
+    && grep -qxF "artifact put /tmp/empty_session acme/runs/r1/e1/session/sess-resume-2.jsonl" <<< "$OUT_SUCCESS" \
+    && grep -qxF "SIZE:0" <<< "$OUT_SUCCESS" \
+    && grep -qx 'RESUME_SESSION_ID_RESULT:sess-resume-2' <<< "$OUT_SUCCESS" \
+    && grep -qx 'RESUME_PROMPT_RESULT:the runtime resume prompt' <<< "$OUT_SUCCESS"; then
+  ok "resume block: the object is fetched for the runtime, imported, and cleared with zero bytes"
 else
-  fail "resume block: successful restore lands at the right path, echoes it, and clears the object with zero bytes (got: $OUT_SUCCESS)"
+  fail "resume block: the object is fetched for the runtime, imported, and cleared with zero bytes (got: $OUT_SUCCESS)"
 fi
+# The fetch precedes the import, which precedes the clear: an object cleared first is lost.
+[ "$(grep -E '^(artifact|import) ' <<< "$OUT_SUCCESS" | cut -d' ' -f1-2 | tr '\n' ' ')" = "artifact get import sess-resume-2 artifact put " ] \
+  && ok "resume block: fetch, import, then clear" \
+  || fail "resume block: fetch, import, then clear (got: $OUT_SUCCESS)"
+grep -qF "Restored parked session sess-resume-2" <<< "$OUT_SUCCESS" && ! grep -qx RESTORE_DIR_LEFT <<< "$OUT_SUCCESS" \
+  && ok "resume block: the restore is logged and the fetched file removed" \
+  || fail "resume block: the restore is logged and the fetched file removed (got: $OUT_SUCCESS)"
 
-# 38b2: the echoed line names the resolved transcript path specifically, not
-# merely some line elsewhere in the output that happens to contain the path
-# substring (which 38b's grep alone would not distinguish). EXPECT_DEST above
-# is deliberately just a suffix (portable across whatever $TESTDIR mktemp
-# picked), so build the exact full path here for an exact-line check.
-FULL_EXPECTED_TRANSCRIPT="$TESTDIR/resume_home_restore_success/.claude/projects/-workspace-repo/sess-resume-2.jsonl"
-if grep -qF "Restored parked session sess-resume-2 -> $FULL_EXPECTED_TRANSCRIPT" <<< "$OUT_SUCCESS"; then
-  ok "resume block: the restored transcript path is echoed on its own line"
-else
-  fail "resume block: the restored transcript path is echoed on its own line (got: $OUT_SUCCESS)"
-fi
+# 38b2: an import that succeeds but names no prompt resumes with the neutral one.
+OUT_SILENT=$(run_resume_scenario import_silent)
+grep -qx 'RESUME_SESSION_ID_RESULT:sess-resume-2' <<< "$OUT_SILENT" \
+    && grep -qxF "RESUME_PROMPT_RESULT:$NEUTRAL_RESUME_PROMPT" <<< "$OUT_SILENT" \
+  && ok "resume block: an import with no prompt resumes with the neutral prompt" \
+  || fail "resume block: an import with no prompt resumes with the neutral prompt (got: $OUT_SILENT)"
 
-# 38b3: with repo sessions on and one repo, claude runs in that repo's root, so the
-# transcript must land under that cwd's project directory or --resume finds nothing.
-OUT_ONE_REPO=$(run_resume_scenario restore_success /workspace/repo/alpha one_repo)
-if grep -qF "Restored parked session sess-resume-2 -> $TESTDIR/resume_home_one_repo/.claude/projects/-workspace-repo-alpha/sess-resume-2.jsonl" <<< "$OUT_ONE_REPO" \
-    && grep -q '^RESUME_SESSION_ID_RESULT:sess-resume-2$' <<< "$OUT_ONE_REPO"; then
-  ok "resume block: the transcript lands under the claude cwd's project directory"
-else
-  fail "resume block: the transcript lands under the claude cwd's project directory (got: $OUT_ONE_REPO)"
-fi
-
-# 38b4: Claude encodes every non-alphanumeric character of the cwd as '-', not only '/'.
-# A repo name with '.' or '_' is where the two differ; alpha above cannot show it.
-OUT_DOTTED=$(run_resume_scenario restore_success /workspace/repo/my_svc.io dotted_repo)
-if grep -qF "Restored parked session sess-resume-2 -> $TESTDIR/resume_home_dotted_repo/.claude/projects/-workspace-repo-my-svc-io/sess-resume-2.jsonl" <<< "$OUT_DOTTED" \
-    && grep -q '^RESUME_SESSION_ID_RESULT:sess-resume-2$' <<< "$OUT_DOTTED"; then
-  ok "resume block: a repo name with '.' and '_' restores where Claude Code looks"
-else
-  fail "resume block: a repo name with '.' and '_' restores where Claude Code looks (got: $OUT_DOTTED)"
-fi
-
-# 38c: restore fails -- RESUME_SESSION_ID must be cleared (fresh-path fallback), the
-# object must NOT be touched (nothing to clear -- restore never happened), and the
-# block must survive under set -euo pipefail rather than aborting the pod.
+# 38c: the fetch fails -- fresh run, nothing imported, nothing to clear, the cause in the warning.
 OUT_GET_FAILS=$(run_resume_scenario get_fails)
 if grep -q "RESUME_BLOCK_SENTINEL" <<< "$OUT_GET_FAILS" \
     && grep -q '^RESUME_SESSION_ID_RESULT:$' <<< "$OUT_GET_FAILS" \
-    && ! grep -q "^artifact put" <<< "$OUT_GET_FAILS"; then
+    && ! grep -q "^artifact put" <<< "$OUT_GET_FAILS" && ! grep -q "^import " <<< "$OUT_GET_FAILS"; then
   ok "resume block: failed restore falls back and never attempts to clear the object"
 else
   fail "resume block: failed restore falls back and never attempts to clear the object (got: $OUT_GET_FAILS)"
 fi
-
-# 38c2: the warning names the cause. `artifact` never prints the signed URL --
-# on failure it prints the presign endpoint's error body or its own per-attempt
-# status line, neither carrying a signature -- so discarding its stderr threw away
-# the whole diagnosis of a silently degrading restore. Asserted as an exact
-# substring of the warning line, not merely as "the text appears somewhere in the
-# output".
 if grep -qF "could not restore the parked session; starting fresh (Access denied: path outside allowed scope)" <<< "$OUT_GET_FAILS"; then
   ok "resume block: the restore warning carries artifact's own diagnostic"
 else
   fail "resume block: the restore warning carries artifact's own diagnostic (got: $OUT_GET_FAILS)"
 fi
 
-# 38c3: a parked session whose object is gone (artifact's exit 4, "no such
-# object") falls back to a fresh run exactly like any other failed restore -- the
-# distinct status that lets Step 1 skip an optional input earns no special case here.
+# 38c3: an object that is gone (exit 4) falls back like any other failed fetch.
 OUT_GET_ABSENT=$(run_resume_scenario get_absent)
 if grep -q "RESUME_BLOCK_SENTINEL" <<< "$OUT_GET_ABSENT" \
     && grep -q '^RESUME_SESSION_ID_RESULT:$' <<< "$OUT_GET_ABSENT" \
@@ -883,9 +763,7 @@ else
   fail "resume block: a missing parked session (exit 4) also falls back to a fresh run (got: $OUT_GET_ABSENT)"
 fi
 
-# 38d: restore succeeds but the consume-once clear fails -- the node must still
-# resume (losing the clear costs a lingering parked object, not the node), and the
-# block must survive.
+# 38d: the clear fails after a good restore -- the node still resumes.
 OUT_PUT_FAILS=$(run_resume_scenario put_fails)
 if grep -q "RESUME_BLOCK_SENTINEL" <<< "$OUT_PUT_FAILS" \
     && grep -q '^RESUME_SESSION_ID_RESULT:sess-resume-2$' <<< "$OUT_PUT_FAILS" \
@@ -895,15 +773,7 @@ else
   fail "resume block: a failed consume-once clear still lets the node resume (got: $OUT_PUT_FAILS)"
 fi
 
-# 38e: mkdir -p fails -- fix round 1. A stray non-directory file already
-# occupies the exact target path (planted by run_resume_scenario), so
-# `mkdir -p "$RESTORE_DIR"` fails deterministically. Before this fix the mkdir
-# ran as a bare command under `set -euo pipefail`, so its failure aborted the
-# whole script before the else-branch fallback ever ran -- a lost session
-# costing the node, not just the resume. It must now degrade exactly like a
-# failed fetch: RESUME_SESSION_ID cleared, the block survives to its sentinel,
-# and `artifact` is never called at all (the mkdir failure short-circuits the
-# `&&` before the fetch is even attempted).
+# 38e: the restore dir cannot be made -- fresh run, and `artifact` is never called.
 OUT_MKDIR_FAILS=$(run_resume_scenario mkdir_fails)
 if grep -q "RESUME_BLOCK_SENTINEL" <<< "$OUT_MKDIR_FAILS" \
     && grep -q '^RESUME_SESSION_ID_RESULT:$' <<< "$OUT_MKDIR_FAILS" \
@@ -913,8 +783,32 @@ else
   fail "resume block: a failed mkdir degrades to a fresh run without calling artifact (got: $OUT_MKDIR_FAILS)"
 fi
 
+# 38f: fetched but the runtime cannot import it -- a bundle that is corrupt, names another root
+# session, or holds a link. Nothing reads the object again and it may hold what redaction missed,
+# so it is cleared once like a restored one, and the run starts fresh.
+OUT_IMPORT_FAILS=$(run_resume_scenario import_fails)
+if grep -q "RESUME_BLOCK_SENTINEL" <<< "$OUT_IMPORT_FAILS" \
+    && grep -q '^RESUME_SESSION_ID_RESULT:$' <<< "$OUT_IMPORT_FAILS" \
+    && grep -qF "could not restore the parked session; starting fresh" <<< "$OUT_IMPORT_FAILS" \
+    && [ "$(grep -c '^artifact put' <<< "$OUT_IMPORT_FAILS")" = 1 ] \
+    && grep -qxF "artifact put /tmp/empty_session acme/runs/r1/e1/session/sess-resume-2.jsonl" <<< "$OUT_IMPORT_FAILS" \
+    && grep -qxF "SIZE:0" <<< "$OUT_IMPORT_FAILS" && ! grep -qx RESTORE_DIR_LEFT <<< "$OUT_IMPORT_FAILS"; then
+  ok "resume block: an import that fails after the fetch starts fresh and clears the object once"
+else
+  fail "resume block: an import that fails after the fetch starts fresh and clears the object once (got: $OUT_IMPORT_FAILS)"
+fi
+
+# The runtime's import reads the request its prepare saved and restores into the state prepare
+# set up, so the driver prepares before it ever imports.
+# || true: a missing call must fail this test by name, not end the suite.
+PREPARE_CALL_LINE=$(grep -n '^  runtime_prepare$' "$ENTRYPOINT" | head -1 | cut -d: -f1 || true)
+IMPORT_CALL_LINE=$(grep -n 'runtime_import_session "\$RESUME_SESSION_ID"' "$ENTRYPOINT" | head -1 | cut -d: -f1 || true)
+[ -n "$PREPARE_CALL_LINE" ] && [ -n "$IMPORT_CALL_LINE" ] && [ "$PREPARE_CALL_LINE" -lt "$IMPORT_CALL_LINE" ] \
+  && ok "the driver calls runtime_prepare before runtime_import_session" \
+  || fail "the driver calls runtime_prepare before runtime_import_session (prepare at '$PREPARE_CALL_LINE', import at '$IMPORT_CALL_LINE')"
+
 # --- Test 39: a node that never enters the AI branch still reaches the callback ---
-# Every park test above pre-seeds QUOTA_RESET_AT and CLAUDE_SESSION_ID into its
+# Every park test above pre-seeds QUOTA_RESET_AT and AGENT_SESSION_ID into its
 # harness, so none of them can see what happens when nothing ever assigns them.
 # Only the AI branch does: a script-executor node and a skipped-agent node both
 # fall straight through to the quota-park block and the callback without
@@ -998,17 +892,12 @@ else
 fi
 
 # --- Test 40: a quota hit inside a retry loop parks instead of burning the budget ---
-# QUOTA_RESET_AT was computed once, from attempt 1's result. Quota is fleet-wide
-# and resets on a wall clock, so a hit can land on any later attempt just as
-# easily -- and an artifact/decision/escalation/PR retry that met one still spent
-# the rest of the budget and still reported its own diagnostic ("Required output
-# files not produced after N attempts"), which is the exact pair of defects this
-# feature exists to remove, in a narrower window.
+# Quota is fleet-wide and resets on a wall clock, so a hit can land on any later attempt. An
+# artifact/decision/escalation/PR retry that met one must stop and report the quota, not spend
+# the rest of the budget and report its own diagnostic.
 #
-# Run the real artifact-enforcement block (extracted by marker) with the real
-# refresh_quota_reset_at helper (also extracted by marker) and the real
-# quota_reset_at from quota-lib.sh. Only run_claude and parse_claude_output are
-# stubbed, and parse_claude_output returns a genuine quota message.
+# The real artifact-enforcement block and refresh_quota_reset_at, cut by marker, with run_agent
+# stubbed to report the runtime's quota_exhausted outcome on its first in-loop call.
 
 # The library parses a wall-clock time against the real "now", so the fixture
 # has to be built relative to it. Inverse of quota_reset_at's own arithmetic.
@@ -1032,43 +921,40 @@ make_quota_message() {
 # Sanity-check the fixture itself before relying on it: a message the library
 # refuses would make the assertions below vacuous in the wrong direction.
 LOOP_QUOTA_MSG=$(make_quota_message 3600)
-quota_reset_at "$LOOP_QUOTA_MSG" >/dev/null \
+LOOP_RESET=$(quota_reset_at "$LOOP_QUOTA_MSG") \
   && ok "the in-loop quota fixture is one the library actually parses" \
   || fail "the in-loop quota fixture is one the library actually parses ($LOOP_QUOTA_MSG)"
 
 build_artifact_loop_harness() {
-  # $1 = call log, $2 = WORKSPACE_OUT, $3 = config file, $4 = the quota message
-  # parse_claude_output will report on the first in-loop attempt.
+  # $1 = call log, $2 = WORKSPACE_OUT, $3 = config file, $4 = the quota message and $5 the
+  # reset instant the runtime reports on the first in-loop attempt.
   {
     echo 'set -euo pipefail'
-    printf 'source %q\n' "$LIB"
     printf 'CALL_LOG=%q\n' "$1"
     printf 'WORKSPACE_OUT=%q\n' "$2"
     printf 'CONFIG_FILE=%q\n' "$3"
-    printf 'QUOTA_MESSAGE=%q\n' "$4"
+    printf 'QUOTA_MESSAGE=%q\nQUOTA_AT=%q\n' "$4" "$5"
     # Attempt 1 succeeded: a result, no error, status still completed. Only the
     # required output file is missing, which is what sends the loop round again.
     echo 'ATTEMPT=1'
     echo 'MAX_RETRIES=3'
-    echo 'RS_MODE=off'
-    echo 'CLAUDE_SESSION_ID=sess-loop'
-    echo 'CLAUDE_RESULT="the first attempt finished"'
-    echo 'CLAUDE_PARTIAL_TEXT=""'
-    echo 'CLAUDE_IS_ERROR=false'
-    echo 'CLAUDE_SUBTYPE=""; CLAUDE_TERMINAL_REASON=""; CLAUDE_ERRORS=""'
+    echo 'AGENT_SESSION_ID=sess-loop'
+    echo 'AGENT_RESULT="the first attempt finished"'
+    echo 'AGENT_PARTIAL_TEXT=""'
+    echo 'AGENT_OUTCOME=completed; AGENT_ERROR=""; AGENT_RESUME_AT=""'
     echo 'QUOTA_RESET_AT=""'
     echo 'RESULT="the first attempt finished"'
     echo 'RESULT_STATUS="completed"'
     echo 'ERROR_MESSAGE=""'
-    echo 'run_claude() { echo "call" >> "$CALL_LOG"; echo ""; }'
-    echo 'parse_claude_output() { CLAUDE_IS_ERROR=true; CLAUDE_RESULT="$QUOTA_MESSAGE"; }'
-    awk '/^  # Helper: \(re-\)decide/{f=1} /^  # Defaults; config.json/{f=0} f' "$ENTRYPOINT"
+    echo 'run_agent() { echo "call $2" >> "$CALL_LOG"; AGENT_OUTCOME=quota_exhausted; AGENT_SESSION_ID=sess-loop; AGENT_RESULT="$QUOTA_MESSAGE"; AGENT_PARTIAL_TEXT=""; AGENT_ERROR="Claude quota exhausted"; AGENT_RESUME_AT="$QUOTA_AT"; }'
+    awk '/^  # Helper: \(re-\)decide/{f=1} /^  # Prepend Run ID/{f=0} f' "$ENTRYPOINT"
     awk '/^  # --- Artifact enforcement:/{f=1} /^  # Decision verification:/{f=0} f' "$ENTRYPOINT"
     echo 'echo "LOOP_SENTINEL"'
     echo 'echo "QUOTA_RESET_AT_RESULT:${QUOTA_RESET_AT}"'
     echo 'echo "RESULT_STATUS_RESULT:${RESULT_STATUS}"'
     echo 'echo "ERROR_MESSAGE_RESULT:${ERROR_MESSAGE}"'
-    echo 'echo "RUN_CLAUDE_CALLS:$(grep -c . "$CALL_LOG" || true)"'
+    echo 'echo "RESULT_RESULT:${RESULT}"'
+    echo 'echo "RUN_AGENT_CALLS:$(grep -c . "$CALL_LOG" || true)"'
   }
 }
 
@@ -1080,7 +966,7 @@ cat > "$LOOP_CONFIG" <<'EOF'
 EOF
 LOOP_CALL_LOG="$TESTDIR/loop_calls.log"
 : > "$LOOP_CALL_LOG"
-build_artifact_loop_harness "$LOOP_CALL_LOG" "$LOOP_OUT_DIR" "$LOOP_CONFIG" "$LOOP_QUOTA_MSG" \
+build_artifact_loop_harness "$LOOP_CALL_LOG" "$LOOP_OUT_DIR" "$LOOP_CONFIG" "$LOOP_QUOTA_MSG" "${LOOP_RESET:-}" \
   > "$TESTDIR/artifact_loop.sh"
 set +e
 LOOP_OUT=$(bash "$TESTDIR/artifact_loop.sh" 2>&1)
@@ -1089,29 +975,29 @@ set -e
 
 # 40a: the loop stops the moment the quota is seen. MAX_RETRIES is 3 and the
 # required file never appears, so without the re-evaluation the loop makes two
-# calls (attempts 2 and 3); with it, exactly one.
+# calls (attempts 2 and 3); with it, exactly one, resuming the session.
 if [ "$LOOP_RC" -eq 0 ] \
     && grep -q '^LOOP_SENTINEL$' <<< "$LOOP_OUT" \
-    && grep -q '^RUN_CLAUDE_CALLS:1$' <<< "$LOOP_OUT"; then
+    && grep -q '^RUN_AGENT_CALLS:1$' <<< "$LOOP_OUT" \
+    && grep -qx 'call sess-loop' "$LOOP_CALL_LOG"; then
   ok "an in-loop quota hit stops the retry loop after one attempt"
 else
   fail "an in-loop quota hit stops the retry loop after one attempt (rc=$LOOP_RC, got: $LOOP_OUT)"
 fi
 
-# 40b: the park is armed, so the quota-park block downstream will actually park.
-if grep -qE '^QUOTA_RESET_AT_RESULT:[0-9]+$' <<< "$LOOP_OUT"; then
+# 40b: the park is armed with the runtime's reset instant, so the park block downstream parks.
+if [ -n "${LOOP_RESET:-}" ] && grep -qx "QUOTA_RESET_AT_RESULT:$LOOP_RESET" <<< "$LOOP_OUT"; then
   ok "an in-loop quota hit sets the reset instant"
 else
   fail "an in-loop quota hit sets the reset instant (got: $LOOP_OUT)"
 fi
 
-# 40c: the reported reason is the quota, not the loop's own diagnostic. This is
-# the half a purely count-based assertion would miss -- and RESULT_STATUS must
-# be "failed" here, because that is what runs the failure safety net (committing
-# and pushing the pod's work) before the park block flips it to rate_limited.
-if grep -q '^ERROR_MESSAGE_RESULT:Claude quota exhausted' <<< "$LOOP_OUT" \
+# 40c: the reported reason is the quota, not the loop's own diagnostic -- and RESULT_STATUS is
+# "failed", which runs the failure safety net before the park block flips it to rate_limited.
+if grep -q '^ERROR_MESSAGE_RESULT:Claude quota exhausted; resuming at ' <<< "$LOOP_OUT" \
     && ! grep -q 'Required output files not produced' <<< "$LOOP_OUT" \
-    && grep -q '^RESULT_STATUS_RESULT:failed$' <<< "$LOOP_OUT"; then
+    && grep -q '^RESULT_STATUS_RESULT:failed$' <<< "$LOOP_OUT" \
+    && grep -qxF "RESULT_RESULT:$LOOP_QUOTA_MSG" <<< "$LOOP_OUT"; then
   ok "an in-loop quota hit reports the quota, not the missing-artifact diagnostic"
 else
   fail "an in-loop quota hit reports the quota, not the missing-artifact diagnostic (got: $LOOP_OUT)"
@@ -1150,14 +1036,14 @@ build_step5_then_6_harness() {
       echo 'RESULT=""'
       echo 'ERROR_MESSAGE="Claude quota exhausted; resuming at 15:00 UTC"'
       printf 'QUOTA_RESET_AT=%q\n' "1787230680"
-      echo 'CLAUDE_SESSION_ID=sess-quota-1'
+      echo 'AGENT_SESSION_ID=sess-quota-1'
       echo 'SESSION_ARTIFACT_PATH="acme/runs/run-1/exec-1/session/sess-quota-1.jsonl"'
     else
       echo 'RESULT_STATUS=completed'
       echo 'RESULT="all done"'
       echo 'ERROR_MESSAGE=""'
       echo 'QUOTA_RESET_AT=""'
-      echo 'CLAUDE_SESSION_ID=sess-1'
+      echo 'AGENT_SESSION_ID=sess-1'
       echo 'SESSION_ARTIFACT_PATH=""'
     fi
     printf 'FAIL_PUT=%q\nPUT_LOG=%q\n' "${4:+$1/$4}" "$5"
@@ -1288,77 +1174,7 @@ set -e
   && ok "repo-session quota: a set -e caller survives finding nothing" \
   || fail "repo-session quota: a set -e caller survives finding nothing (got '$RSQ_SETE')"
 
-# --- Test 44: a repo session's quota hit parks the node when the root's error names none ---
-# The real refresh_quota_reset_at, cut by marker, with the real quota-lib and repo-session lib.
-build_refresh_harness() {
-  # $1 = RS_MODE, $2 = CLAUDE_IS_ERROR, $3 = the root's result text,
-  # $4 = the repo-session state dir
-  {
-    echo 'set -euo pipefail'
-    printf 'source %q\n' "$LIB"
-    printf 'source %q\n' "$RS_LIB"
-    printf 'RS_MODE=%q\n' "$1"
-    printf 'REPO_SESSIONS_DIR=%q\n' "$4"
-    echo 'QUOTA_RESET_AT=""'
-    printf 'CLAUDE_IS_ERROR=%q\n' "$2"
-    printf 'CLAUDE_RESULT=%q\n' "$3"
-    echo 'CLAUDE_PARTIAL_TEXT="partial"'
-    echo 'RESULT=""; RESULT_STATUS=completed; ERROR_MESSAGE=""'
-    awk '/^  # Helper: \(re-\)decide/{f=1} /^  # Defaults; config.json/{f=0} f' "$ENTRYPOINT"
-    echo 'refresh_quota_reset_at'
-    echo 'echo "QUOTA_RESET_AT_RESULT:${QUOTA_RESET_AT}"'
-    echo 'echo "RESULT_STATUS_RESULT:${RESULT_STATUS}"'
-    echo 'echo "ERROR_MESSAGE_RESULT:${ERROR_MESSAGE}"'
-  }
-}
-run_refresh() {
-  build_refresh_harness "$@" > "$TESTDIR/refresh.sh"
-  set +e
-  REFRESH_OUT=$(bash "$TESTDIR/refresh.sh" 2>&1)
-  REFRESH_RC=$?
-  set -e
-}
-RS_REFRESH="$TESTDIR/rs_refresh"
-mkdir -p "$RS_REFRESH"
-REPO_RESET=$(( $(date +%s) + 3600 ))
-printf '{"repos":{"alpha":{"sessionId":"a","calls":[{"isError":true,"quotaResetAt":%s}]}},"active":{}}' "$REPO_RESET" \
-  > "$RS_REFRESH/state.json"
-
-run_refresh multi true "API Error: 529 overloaded" "$RS_REFRESH"
-if [ "$REFRESH_RC" -eq 0 ] \
-    && grep -qx "QUOTA_RESET_AT_RESULT:$REPO_RESET" <<< "$REFRESH_OUT" \
-    && grep -qx 'RESULT_STATUS_RESULT:failed' <<< "$REFRESH_OUT" \
-    && grep -q '^ERROR_MESSAGE_RESULT:Claude quota exhausted' <<< "$REFRESH_OUT"; then
-  ok "repo-session quota sets the reset time when the root's text has none"
-else
-  fail "repo-session quota sets the reset time when the root's text has none (rc=$REFRESH_RC, got: $REFRESH_OUT)"
-fi
-
-run_refresh multi false "all done" "$RS_REFRESH"
-if [ "$REFRESH_RC" -eq 0 ] && grep -qx 'QUOTA_RESET_AT_RESULT:' <<< "$REFRESH_OUT" \
-    && grep -qx 'RESULT_STATUS_RESULT:completed' <<< "$REFRESH_OUT"; then
-  ok "repo-session quota: a root result that is no error still never parks"
-else
-  fail "repo-session quota: a root result that is no error still never parks (rc=$REFRESH_RC, got: $REFRESH_OUT)"
-fi
-
-run_refresh off true "API Error: 529 overloaded" "$RS_REFRESH"
-if [ "$REFRESH_RC" -eq 0 ] && grep -qx 'QUOTA_RESET_AT_RESULT:' <<< "$REFRESH_OUT"; then
-  ok "repo-session quota: consulted only in multi mode"
-else
-  fail "repo-session quota: consulted only in multi mode (rc=$REFRESH_RC, got: $REFRESH_OUT)"
-fi
-
-ROOT_QUOTA_MSG=$(make_quota_message 1800)
-ROOT_RESET=$(quota_reset_at "$ROOT_QUOTA_MSG")
-run_refresh multi true "$ROOT_QUOTA_MSG" "$RS_REFRESH"
-if [ "$REFRESH_RC" -eq 0 ] && grep -qx "QUOTA_RESET_AT_RESULT:$ROOT_RESET" <<< "$REFRESH_OUT"; then
-  ok "repo-session quota: the root's own reset time wins"
-else
-  fail "repo-session quota: the root's own reset time wins (want $ROOT_RESET, rc=$REFRESH_RC, got: $REFRESH_OUT)"
-fi
-
-# --- Test 45: with repo sessions on, the park carries every session in one redacted bundle ---
+# --- Test 45: the bundle library packs only the sessions it has transcripts for ---
 FAKE_GH="ghs_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE0000"
 FAKE_GH_OTHER="ghp_OTHEROTHEROTHEROTHEROTHER000000"
 FAKE_OAUTH="sk-ant-oat01-FAKEFAKEFAKEFAKEFAKE"
@@ -1369,122 +1185,6 @@ write_secret_transcript() {
   printf '{"type":"assistant","message":{"content":"%s saw %s, %s and %s"}}\n' \
     "$2" "$FAKE_GH" "$FAKE_GH_OTHER" "$FAKE_OAUTH" > "$1"
 }
-
-build_bundle_park_harness() {
-  # $1 = scenario: bundle (every transcript present), repo_missing (beta's absent),
-  # root_missing (the root's absent)
-  local scenario="$1"
-  local home_dir="$TESTDIR/bundle_park_$scenario"
-  local proj="$home_dir/.claude/projects"
-  mkdir -p "$proj/-workspace-repo" "$proj/-workspace-repo-alpha" "$proj/-workspace-repo-beta" \
-    "$home_dir/rs" "$home_dir/tmp"
-  # Sorts first: a park that still discovered one directory would pick this one.
-  mkdir -p "$proj/-aaa-decoy"
-  [ "$scenario" = root_missing ] || write_secret_transcript "$proj/-workspace-repo/sess-root.jsonl" root
-  write_secret_transcript "$proj/-workspace-repo-alpha/sid-alpha.jsonl" alpha
-  [ "$scenario" = repo_missing ] || write_secret_transcript "$proj/-workspace-repo-beta/sid-beta.jsonl" beta
-  cat > "$home_dir/rs/state.json" <<'JSON'
-{"repos":{"alpha":{"sessionId":"sid-alpha","calls":[{"turns":2,"costUsd":0.1,"isError":false,"quotaResetAt":null}]},
-          "beta":{"sessionId":"sid-beta","calls":[]}},"active":{"alpha":4242}}
-JSON
-  {
-    echo 'set -euo pipefail'
-    printf 'source %q\n' "$LIB"
-    printf 'source %q\n' "$RS_LIB"
-    printf 'export HOME=%q TMPDIR=%q\n' "$home_dir" "$home_dir/tmp"
-    printf 'export CLAUDE_CODE_OAUTH_TOKEN=%q\n' "$FAKE_OAUTH"
-    printf 'QUOTA_RESET_AT=%q\n' "1787230680"
-    echo 'CLAUDE_SESSION_ID=sess-root'
-    printf 'OUTPUT_PATH=%q\n' "acme/runs/run-1/exec-1/out/"
-    echo 'RESULT_STATUS=failed'
-    echo 'REPO_SESSIONS=true'
-    echo 'RS_MODE=multi'
-    echo 'CLAUDE_CWD=/workspace/repo'
-    printf 'REPO_SESSIONS_DIR=%q\n' "$home_dir/rs"
-    printf 'REPOS_JSON=%q\n' "$RS_REPOS_JSON"
-    printf 'fetch-github-token() { echo %q; }\n' "$FAKE_GH"
-    printf 'artifact() { if [ "$1" = put ]; then cp "$2" %q && echo "PUT:$3"; fi; return 0; }\n' "$home_dir/parked.tar.gz"
-    awk '/^# --- Quota park:/{f=1} /^# --- Step 5:/{f=0} f' "$ENTRYPOINT"
-    echo 'echo "PARK_BLOCK_SENTINEL"'
-    echo 'echo "SESSION_ARTIFACT_PATH_RESULT:${SESSION_ARTIFACT_PATH}"'
-    echo 'echo "RESULT_STATUS_RESULT:${RESULT_STATUS}"'
-  }
-}
-
-run_bundle_park() {
-  BP_HOME="$TESTDIR/bundle_park_$1"
-  build_bundle_park_harness "$1" > "$TESTDIR/bundle_park_$1.sh"
-  set +e
-  BP_OUT=$(bash "$TESTDIR/bundle_park_$1.sh" 2>&1)
-  BP_RC=$?
-  set -e
-  BP_MEMBERS=""
-  BP_EXTRACT="$BP_HOME/extracted"
-  if [ -f "$BP_HOME/parked.tar.gz" ]; then
-    BP_MEMBERS=$(tar -tzf "$BP_HOME/parked.tar.gz" 2>/dev/null | grep -v '/$' | sort | tr '\n' ' ' || true)
-    mkdir -p "$BP_EXTRACT"
-    tar -xzf "$BP_HOME/parked.tar.gz" -C "$BP_EXTRACT" 2>/dev/null || true
-  fi
-}
-
-run_bundle_park bundle
-BUNDLE_PATH="acme/runs/run-1/exec-1/session/sess-root.tar.gz"
-if [ "$BP_RC" -eq 0 ] && grep -q '^PARK_BLOCK_SENTINEL$' <<< "$BP_OUT" \
-    && grep -qx "SESSION_ARTIFACT_PATH_RESULT:$BUNDLE_PATH" <<< "$BP_OUT" \
-    && grep -qx "PUT:$BUNDLE_PATH" <<< "$BP_OUT" \
-    && grep -qx 'RESULT_STATUS_RESULT:rate_limited' <<< "$BP_OUT"; then
-  ok "bundle park uploads one .tar.gz at the session path and parks"
-else
-  fail "bundle park uploads one .tar.gz at the session path and parks (rc=$BP_RC, got: $BP_OUT)"
-fi
-[ "$BP_MEMBERS" = "repos/alpha/sid-alpha.jsonl repos/beta/sid-beta.jsonl root/sess-root.jsonl state.json " ] \
-  && ok "bundle park holds root, each repo transcript and state" \
-  || fail "bundle park holds root, each repo transcript and state (members: '$BP_MEMBERS')"
-if [ -d "$BP_EXTRACT" ] \
-    && ! grep -rqF 'ghs_' "$BP_EXTRACT" && ! grep -rqF 'ghp_' "$BP_EXTRACT" && ! grep -rqF "$FAKE_OAUTH" "$BP_EXTRACT" \
-    && grep -qF '[redacted-github-token]' "$BP_EXTRACT/root/sess-root.jsonl" \
-    && grep -qF '[redacted-github-token]' "$BP_EXTRACT/repos/alpha/sid-alpha.jsonl" \
-    && grep -qF '[redacted-oauth-token]' "$BP_EXTRACT/repos/beta/sid-beta.jsonl"; then
-  ok "bundle park holds root, each repo transcript and state, all redacted"
-else
-  fail "bundle park holds root, each repo transcript and state, all redacted ($(grep -rl 'ghs_\|ghp_\|sk-ant' "$BP_EXTRACT" 2>/dev/null))"
-fi
-# A pid means nothing in the next pod, and the runner there signals every group .active names.
-jq -e '.active == {} and .repos.alpha.sessionId == "sid-alpha" and .repos.beta.sessionId == "sid-beta"' \
-    "$BP_EXTRACT/state.json" >/dev/null 2>&1 \
-  && ok "bundle park clears .active in the parked state" \
-  || fail "bundle park clears .active in the parked state ($(cat "$BP_EXTRACT/state.json" 2>/dev/null))"
-grep -q 'Claude project directories found' <<< "$BP_OUT" \
-  && fail "bundle park builds each path from its cwd instead of discovering one directory" \
-  || ok "bundle park builds each path from its cwd instead of discovering one directory"
-[ -z "$(ls -A "$BP_HOME/tmp" 2>/dev/null)" ] \
-  && ok "bundle park leaves no temp files behind" \
-  || fail "bundle park leaves no temp files behind ($(ls -A "$BP_HOME/tmp"))"
-
-run_bundle_park repo_missing
-if [ "$BP_RC" -eq 0 ] && grep -qx "SESSION_ARTIFACT_PATH_RESULT:$BUNDLE_PATH" <<< "$BP_OUT" \
-    && [ "$BP_MEMBERS" = "repos/alpha/sid-alpha.jsonl root/sess-root.jsonl state.json " ] \
-    && grep -q 'WARNING:.*beta' <<< "$BP_OUT"; then
-  ok "bundle park skips a repo whose transcript is missing, with a warning"
-else
-  fail "bundle park skips a repo whose transcript is missing, with a warning (rc=$BP_RC, members '$BP_MEMBERS', got: $BP_OUT)"
-fi
-# The skipped repo's session id goes too, or the next pod spends a --resume that cannot work.
-jq -e '.repos.beta.sessionId == null and .repos.alpha.sessionId == "sid-alpha" and (.repos.alpha.calls | length) == 1' \
-    "$BP_EXTRACT/state.json" >/dev/null 2>&1 \
-  && ok "bundle park clears the session id of a repo it left out" \
-  || fail "bundle park clears the session id of a repo it left out ($(cat "$BP_EXTRACT/state.json" 2>/dev/null))"
-
-run_bundle_park root_missing
-if [ "$BP_RC" -eq 0 ] && grep -q '^PARK_BLOCK_SENTINEL$' <<< "$BP_OUT" \
-    && grep -qx 'SESSION_ARTIFACT_PATH_RESULT:' <<< "$BP_OUT" \
-    && grep -qx 'RESULT_STATUS_RESULT:rate_limited' <<< "$BP_OUT" \
-    && ! grep -q '^PUT:' <<< "$BP_OUT" \
-    && grep -q 'WARNING:' <<< "$BP_OUT"; then
-  ok "bundle park without a root transcript parks without a session"
-else
-  fail "bundle park without a root transcript parks without a session (rc=$BP_RC, got: $BP_OUT)"
-fi
 
 # The library call alone: a repo with no established session is left out, and a
 # missing root transcript writes nothing and leaves no temp dir.
@@ -1542,7 +1242,7 @@ tar -xzf "$OVERLAP/out.tar.gz" -C "$OVERLAP/x" 2>/dev/null || true
   && ok "park_bundle clears a left-out repo whose name is inside a packed one's" \
   || fail "park_bundle clears a left-out repo whose name is inside a packed one's (rc=$OVERLAP_RC, $(cat "$OVERLAP/x/state.json" 2>/dev/null))"
 
-# --- Test 46: a bundle restores each transcript under its encoded project dir ---
+# --- Test 46: bundle fixtures for the adapter's import, and the bundle member check ---
 make_bundle() {
   # $1 = output .tar.gz, $2 = staging dir; every top-level entry becomes a member
   local entries
@@ -1593,113 +1293,6 @@ echo 'not a tarball' > "$CORRUPT_BUNDLE"
 LEGACY_JSONL="$TESTDIR/legacy.jsonl"
 echo '{"line":"legacy"}' > "$LEGACY_JSONL"
 
-build_bundle_resume_harness() {
-  # $1 = tag, $2 = fixture the stubbed GET returns, $3 = parked object path, $4 = REPOS_JSON
-  local home_dir="$TESTDIR/bundle_resume_$1"
-  mkdir -p "$home_dir/rs" "$home_dir/tmp"
-  {
-    echo 'set -euo pipefail'
-    printf 'source %q\n' "$RS_LIB"
-    printf 'export HOME=%q TMPDIR=%q\n' "$home_dir" "$home_dir/tmp"
-    printf 'CALL_LOG=%q\n' "$home_dir/calls.log"
-    echo 'REPO_SESSIONS=true'
-    echo 'RS_MODE=multi'
-    echo 'CLAUDE_CWD=/workspace/repo'
-    printf 'REPO_SESSIONS_DIR=%q\n' "$home_dir/rs"
-    printf 'REPOS_JSON=%q\n' "$4"
-    echo 'RESUME_SESSION_ID=sess-root'
-    printf 'RESUME_SESSION_PATH=%q\n' "$3"
-    printf 'FIXTURE=%q\n' "$2"
-    echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; if [ "$1" = get ]; then cp "$FIXTURE" "$3"; return 0; fi; echo "SIZE:$(wc -c < "$2" | tr -d " ")" >> "$CALL_LOG"; return 0; }'
-    awk '/^  # --- Quota resume:/{f=1} /^  # Attempt 1:/{f=0} f' "$ENTRYPOINT" \
-      | sed "s#/tmp/session_restore.tar.gz#$home_dir/session_restore.tar.gz#"
-    # The cut includes the multi-mode progress tail, which would hold this script's
-    # output pipe open forever.
-    echo 'if [ -n "${RS_TAIL_PID:-}" ]; then kill "$RS_TAIL_PID" 2>/dev/null || true; fi'
-    echo 'echo "RESUME_BLOCK_SENTINEL"'
-    echo 'echo "RESUME_SESSION_ID_RESULT:${RESUME_SESSION_ID}"'
-  }
-}
-
-run_bundle_resume() {
-  BR_HOME="$TESTDIR/bundle_resume_$1"
-  BR_PROJ="$BR_HOME/.claude/projects"
-  build_bundle_resume_harness "$@" > "$TESTDIR/bundle_resume_$1.sh"
-  : > "$BR_HOME/calls.log"
-  set +e
-  BR_OUT=$(bash "$TESTDIR/bundle_resume_$1.sh" 2>&1)
-  BR_RC=$?
-  set -e
-  BR_CALLS=$(cat "$BR_HOME/calls.log")
-}
-
-TGZ_PATH="acme/runs/r1/e1/session/sess-root.tar.gz"
-run_bundle_resume restore_bundle "$GOOD_BUNDLE" "$TGZ_PATH" "$RS_REPOS_JSON"
-if [ "$BR_RC" -eq 0 ] && grep -qx 'RESUME_SESSION_ID_RESULT:sess-root' <<< "$BR_OUT" \
-    && grep -qF '"root"' "$BR_PROJ/-workspace-repo/sess-root.jsonl" 2>/dev/null \
-    && grep -qF '"alpha"' "$BR_PROJ/-workspace-repo-alpha/sid-alpha.jsonl" 2>/dev/null \
-    && grep -qF '"beta"' "$BR_PROJ/-workspace-repo-beta/sid-beta.jsonl" 2>/dev/null \
-    && jq -e '.repos.alpha.sessionId == "sid-alpha"' "$BR_HOME/rs/state.json" >/dev/null 2>&1; then
-  ok "bundle restore puts transcripts under their encoded project dirs"
-else
-  fail "bundle restore puts transcripts under their encoded project dirs (rc=$BR_RC, got: $BR_OUT, files: $(cd "$BR_HOME" && find . -type f | tr '\n' ' '))"
-fi
-if grep -qxF "artifact put /tmp/empty_session $TGZ_PATH" <<< "$BR_CALLS" && grep -qx 'SIZE:0' <<< "$BR_CALLS"; then
-  ok "bundle restore clears the parked object once"
-else
-  fail "bundle restore clears the parked object once (calls: $BR_CALLS)"
-fi
-[ -z "$(ls -A "$BR_HOME/tmp" 2>/dev/null)" ] && [ ! -e "$BR_HOME/session_restore.tar.gz" ] \
-  && ok "bundle restore leaves no temp files or downloaded bundle behind" \
-  || fail "bundle restore leaves no temp files or downloaded bundle behind ($(ls -A "$BR_HOME/tmp" "$BR_HOME"))"
-
-run_bundle_resume unknown_repo "$GOOD_BUNDLE" "$TGZ_PATH" '[{"name":"alpha","local_path":"/workspace/repo/alpha"}]'
-if [ "$BR_RC" -eq 0 ] && grep -qx 'RESUME_SESSION_ID_RESULT:sess-root' <<< "$BR_OUT" \
-    && [ -f "$BR_PROJ/-workspace-repo-alpha/sid-alpha.jsonl" ] \
-    && [ ! -e "$BR_PROJ/-workspace-repo-beta" ] \
-    && grep -q 'WARNING:.*beta' <<< "$BR_OUT"; then
-  ok "bundle restore skips a repo this run does not have"
-else
-  fail "bundle restore skips a repo this run does not have (rc=$BR_RC, got: $BR_OUT)"
-fi
-
-# Each of these was fetched but cannot be restored. Nothing will read the object again, and it
-# may hold what redaction missed, so it is cleared like a restored one. Nothing of it is
-# restored either, the repo sessions and state.json included.
-for BR_CASE in "bad_member:$BAD_BUNDLE" "no_root:$NOROOT_BUNDLE" "wrong_root:$WRONGROOT_BUNDLE" \
-    "link:$LINK_BUNDLE" "repo_link:$REPOLINK_BUNDLE" "corrupt:$CORRUPT_BUNDLE"; do
-  run_bundle_resume "${BR_CASE%%:*}" "${BR_CASE#*:}" "$TGZ_PATH" "$RS_REPOS_JSON"
-  if [ "$BR_RC" -eq 0 ] && grep -q 'RESUME_BLOCK_SENTINEL' <<< "$BR_OUT" \
-      && grep -qx 'RESUME_SESSION_ID_RESULT:' <<< "$BR_OUT" \
-      && grep -qF 'could not restore the parked session; starting fresh' <<< "$BR_OUT" \
-      && [ "$(grep -c '^artifact put' <<< "$BR_CALLS")" = 1 ] \
-      && grep -qxF "artifact put /tmp/empty_session $TGZ_PATH" <<< "$BR_CALLS" && grep -qx 'SIZE:0' <<< "$BR_CALLS" \
-      && [ -z "$(find "$BR_HOME/.claude" -type f 2>/dev/null)" ] \
-      && [ ! -e "$BR_HOME/rs/state.json" ] \
-      && [ ! -e "$BR_HOME/session_restore.tar.gz" ] \
-      && [ -z "$(ls -A "$BR_HOME/tmp" 2>/dev/null)" ]; then
-    ok "bundle restore falls back to a fresh run and clears the object: ${BR_CASE%%:*}"
-  else
-    fail "bundle restore falls back to a fresh run and clears the object: ${BR_CASE%%:*} (rc=$BR_RC, got: $BR_OUT, calls: $BR_CALLS, files: $(cd "$BR_HOME" && find . -type f | tr '\n' ' '))"
-  fi
-done
-
-# A bundle that never arrived was never read, so there is nothing to clear.
-build_bundle_resume_harness get_fails "$GOOD_BUNDLE" "$TGZ_PATH" "$RS_REPOS_JSON" \
-  | sed 's#if \[ "\$1" = get \]; then cp "\$FIXTURE" "\$3"; return 0; fi#if [ "$1" = get ]; then echo "presign refused" >\&2; return 1; fi#' \
-  > "$TESTDIR/bundle_resume_get_fails.sh"
-: > "$TESTDIR/bundle_resume_get_fails/calls.log"
-BR_RC=0
-BR_OUT=$(bash "$TESTDIR/bundle_resume_get_fails.sh" 2>&1) || BR_RC=$?
-if [ "$BR_RC" -eq 0 ] && grep -qx 'RESUME_SESSION_ID_RESULT:' <<< "$BR_OUT" \
-    && grep -qF 'starting fresh (presign refused)' <<< "$BR_OUT" \
-    && grep -q '^artifact get' "$TESTDIR/bundle_resume_get_fails/calls.log" \
-    && ! grep -q '^artifact put' "$TESTDIR/bundle_resume_get_fails/calls.log"; then
-  ok "a bundle that could not be fetched is not cleared"
-else
-  fail "a bundle that could not be fetched is not cleared (rc=$BR_RC, got: $BR_OUT, calls: $(cat "$TESTDIR/bundle_resume_get_fails/calls.log"))"
-fi
-
 # Names tar would refuse to create, so the member check is exercised directly.
 MEMBER_OK=yes
 for M in state.json root/ root/sess.jsonl repos/ repos/alpha/ repos/alpha/sid.jsonl; do
@@ -1713,69 +1306,9 @@ done
   && ok "bundle member check admits only root/, repos/<name>/ and state.json" \
   || fail "bundle member check admits only root/, repos/<name>/ and state.json: $MEMBER_OK"
 
-# --- Test 47: a legacy .jsonl park still restores in repo-sessions mode ---
-run_bundle_resume legacy "$LEGACY_JSONL" "acme/runs/r1/e1/session/sess-root.jsonl" "$RS_REPOS_JSON"
-if [ "$BR_RC" -eq 0 ] && grep -qx 'RESUME_SESSION_ID_RESULT:sess-root' <<< "$BR_OUT" \
-    && grep -qF '"legacy"' "$BR_PROJ/-workspace-repo/sess-root.jsonl" 2>/dev/null \
-    && [ ! -e "$BR_HOME/rs/state.json" ] \
-    && grep -qxF "artifact put /tmp/empty_session acme/runs/r1/e1/session/sess-root.jsonl" <<< "$BR_CALLS"; then
-  ok "legacy jsonl park restores in repo-sessions mode"
-else
-  fail "legacy jsonl park restores in repo-sessions mode (rc=$BR_RC, got: $BR_OUT, calls: $BR_CALLS)"
-fi
-
-# --- Test 48: a run with no repo restores its parked session where claude runs ---
-# Step 3b, the AI path's cd and the resume block, cut by marker and run in order with
-# /workspace standing in a temp dir: claude keys its transcripts on the folder it runs
-# in, so the restore must land under that folder's project directory.
-NR_WS="$(cd "$TESTDIR" && pwd -P)/norepo_ws"
-# The lib names /workspace/repo too: left as it is, a real /workspace/repo (any agent pod) would
-# stand in for the clone this run doesn't have.
-sed "s#/workspace#$NR_WS#g" "$RS_LIB" > "$TESTDIR/norepo-lib.sh"
-build_norepo_resume_harness() {
-  # $1 = REPO_SESSIONS, $2 = HOME, $3 = call log
-  echo 'set -euo pipefail'
-  printf 'source %q\n' "$TESTDIR/norepo-lib.sh"
-  printf 'export HOME=%q\n' "$2"
-  printf 'CALL_LOG=%q\n' "$3"
-  printf 'REPO_SESSIONS=%q\n' "$1"
-  echo 'REPOS_JSON=""'
-  echo 'RESUME_SESSION_ID=sess-norepo'
-  echo 'RESUME_SESSION_PATH=acme/runs/r1/e1/session/sess-norepo.jsonl'
-  echo 'fail_node_before_run() { echo "FAIL_NODE:$1"; exit 1; }'
-  echo 'artifact() { echo "artifact $*" >> "$CALL_LOG"; if [ "$1" = get ]; then printf stub > "$3"; fi; return 0; }'
-  # The image's WORKDIR, which a run with no repo never leaves.
-  printf 'cd %q\n' "$NR_WS"
-  {
-    awk '/^# --- Step 3b:/{f=1} /^export HEARTBEAT_URL=/{f=0} f' "$ENTRYPOINT"
-    awk '/^  # CLAUDE_CWD \(Step 3b\)/{f=1} /^  # Refresh GitHub token/{f=0} f' "$ENTRYPOINT"
-    awk '/^  # --- Quota resume:/{f=1} /^  # Attempt 1:/{f=0} f' "$ENTRYPOINT"
-  } | sed "s#/workspace#$NR_WS#g"
-  echo 'echo "CLAUDE_RUNS_IN:$(pwd -P)"'
-  echo 'echo "RESUME_SESSION_ID_RESULT:${RESUME_SESSION_ID}"'
-}
-for NR_FLAG in false true; do
-  NR_HOME="$TESTDIR/norepo_home_$NR_FLAG"
-  rm -rf "$NR_WS"
-  mkdir -p "$NR_WS" "$NR_HOME"
-  : > "$TESTDIR/norepo_calls.log"
-  build_norepo_resume_harness "$NR_FLAG" "$NR_HOME" "$TESTDIR/norepo_calls.log" > "$TESTDIR/norepo_resume.sh"
-  NR_RC=0
-  NR_OUT=$(bash "$TESTDIR/norepo_resume.sh" 2>&1) || NR_RC=$?
-  NR_RUNS_IN=$(sed -n 's/^CLAUDE_RUNS_IN://p' <<< "$NR_OUT")
-  NR_EXPECT="$(HOME="$NR_HOME" repo_sessions_project_dir "$NR_WS")/sess-norepo.jsonl"
-  if [ "$NR_RC" -eq 0 ] && [ "$NR_RUNS_IN" = "$NR_WS" ] && [ -f "$NR_EXPECT" ] \
-      && grep -qx 'RESUME_SESSION_ID_RESULT:sess-norepo' <<< "$NR_OUT"; then
-    ok "a run with no repo restores its session where claude runs (repo_sessions=$NR_FLAG)"
-  else
-    fail "a run with no repo restores its session where claude runs (repo_sessions=$NR_FLAG; rc=$NR_RC, want $NR_EXPECT, got: $NR_OUT, files: $(cd "$NR_HOME" && find . -type f | tr '\n' ' '))"
-  fi
-done
-
 # --- Test 49: the adapter's export-session and import-session ---
-# The adapter halves of Tests 26-27, 31, 45-48: run as the driver runs them, through the
-# subcommands, with the request that prepare saved.
-ADAPTER="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)/agent-runtime-claude-code"
+# Park and resume as the runtime does them, through the subcommands, with the request prepare
+# saved: discovery, redaction, the bundle, and where each transcript is restored.
 
 ad_setup() {
   # $1 = tag, $2 = repo_sessions flag, $3 = repos JSON. Sets AD_H (HOME), AD_ST (state), AD_WS, AD_OUT.
@@ -2040,6 +1573,18 @@ for AD_FLAG in false true; do
     && [ -f "$(HOME="$AD_H" repo_sessions_project_dir "$AD_RUNS_IN")/sess-norepo.jsonl" ]
   ad_check "import: a run with no repo restores where claude runs (repo_sessions=$AD_FLAG)" $?
 done
+
+# One repo with repo sessions on: claude runs in that repo's root, so the transcript is restored
+# under that root's project dir, where Claude encodes every character outside [A-Za-z0-9] as '-'.
+ad_setup one true "$(jq -cn --arg p "$TESTDIR/ad_one/ws/my_svc.io" '[{name:"my_svc.io",local_path:$p}]')"
+mkdir -p "$AD_WS/my_svc.io"
+ad_run import-session --session sess-one --in "$LEGACY_JSONL"
+AD_ONE_DIR="$AD_H/.claude/projects/$(printf %s "$AD_WS/my_svc.io" | LC_ALL=C tr -c A-Za-z0-9 -)"
+[ "$AD_RC" -eq 0 ] && [ "$AD_STDOUT" = "$RESUME_PROMPT" ] && grep -qF '"legacy"' "$AD_ONE_DIR/sess-one.jsonl" 2>/dev/null
+ad_check "import: one repo restores under its root's project dir" $?
+# Encoding only '/' would differ here, and alpha alone cannot show it.
+[ ! -e "$AD_H/.claude/projects/$(printf %s "$AD_WS/my_svc.io" | tr / -)/sess-one.jsonl" ] && [ -f "$AD_ONE_DIR/sess-one.jsonl" ]
+ad_check "import: a repo name with '.' and '_' restores where Claude Code looks" $?
 
 # Argument checks and an unsafe session id.
 ad_setup args false null

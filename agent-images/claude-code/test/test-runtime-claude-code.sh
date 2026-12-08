@@ -161,6 +161,13 @@ jq -e 'index("--model") == null and index("--effort") == null' "$ARGV_OUT" >/dev
 mkreq '"fast"' '"ultracode"' null false null '[]'
 runit "$(stream "$INIT" "$OKR")"
 jq -e '.[index("--model")+1] == "sonnet" and .[index("--effort")+1] == "ultracode"' "$ARGV_OUT" >/dev/null && ok "fast tier, ultracode effort" || fail "fast/ultracode"
+# No allowlist: which levels exist is claude's contract, and an unknown one only costs a fallback.
+for level in low medium high xhigh max ultracode; do
+  mkreq null "\"$level\"" null false null '[]'
+  runit "$(stream "$INIT" "$OKR")"
+  jq -e --arg l "$level" '[.[index("--effort")+1], (map(select(. == "--effort")) | length)] == [$l, 1]' "$ARGV_OUT" >/dev/null \
+    && ok "effort $level reaches argv verbatim" || fail "effort $level reaches argv verbatim: $(cat "$ARGV_OUT")"
+done
 
 # outcomes
 mkreq '"deep"' null null false null '[]'
@@ -196,6 +203,21 @@ runit "$(stream "$INIT" "$ERR500")"
 jq -e --arg m "$RSD/mcp.json" '.[index("--mcp-config")+1] == $m and (index("--settings") != null)' "$ARGV_OUT" >/dev/null && ok "multi: root args" || fail "multi root args: $(cat "$ARGV_OUT")"
 envcheck
 [ "$E_TOK|$E_T1|$E_T2|$P_OK" = "100000|600000|600000|1" ] && ok "multi: MCP output cap, shims, bash timeouts" || fail "multi env: $E_TOK|$E_T1|$E_T2|$P_OK"
+# The repo sessions' state counts only behind a root error, only in multi mode, and the root's
+# own reset wins over it.
+mkreq '"deep"' null null true "$WS_TWO" "$EXTRA_TWO"
+runit "$(stream "$INIT" "$OKR")"
+[ "$(rf .outcome)" = completed ] && [ "$(rf '.resume_at|tojson')" = null ] \
+  && ok "multi: a root result that is no error never parks" || fail "multi, no error: $(cat "$RES")"
+mkreq '"deep"' null null false "$WS_TWO" "$EXTRA_TWO"
+runit "$(stream "$INIT" "$ERR500")"
+[ "$(rf .outcome)" = error ] && [ "$(rf '.resume_at|tojson')" = null ] \
+  && ok "off: the repo sessions' state is not consulted" || fail "off with a repo-session quota: $(cat "$RES")"
+ROOT_RESET=$(quota_reset_at "$(jq -r .result <<< "$QR")")
+mkreq '"deep"' null null true "$WS_TWO" "$EXTRA_TWO"
+runit "$(stream "$INIT" "$QR")"
+[ -n "$ROOT_RESET" ] && [ "$ROOT_RESET" != "$FUT" ] && [ "$(rf .outcome)" = quota_exhausted ] && [ "$(rf .resume_at)" = "$ROOT_RESET" ] \
+  && ok "multi: the root's own reset time wins over the repo sessions'" || fail "multi, root reset ($ROOT_RESET vs $FUT): $(cat "$RES")"
 rm -rf "$RSD"
 mkreq '"deep"' null null false null '[]'
 runit "$(stream "$INIT" "$OKR")"
@@ -461,6 +483,52 @@ for sub in prepare finish; do
   adapter -- "$sub" >/dev/null 2>&1 && RC=0 || RC=$?
   [ "$RC" = 64 ] && ok "$sub without --request exits 64" || fail "$sub without --request ($RC)"
 done
+
+# --- Repo sessions: a prepare followed by an import leaves the restored state.json for run ---
+# The driver prepares before it imports, and run's MCP server reads state.json from the state
+# dir prepare set up, so the import's restored copy must be the one there when run starts.
+ORD="$TESTDIR/order"; ORD_WS="$ORD/ws"; ORD_H="$ORD/home"; ORD_BIN="$ORD/bin"
+mkdir -p "$ORD_WS/alpha" "$ORD_WS/beta" "$ORD_H" "$ORD/progress" "$ORD/stage/root" "$ORD/stage/repos/alpha" "$ORD_BIN"
+cp "$BIN/stdbuf" "$ORD_BIN/stdbuf"
+cat > "$ORD_BIN/claude" <<'FAKE'
+#!/bin/bash
+if [ "${1:-}" = --version ]; then echo "2.1.280 (Claude Code)"; exit 0; fi
+prev="" mcp=""
+for a in "$@"; do [ "$prev" = --mcp-config ] && mcp="$a"; prev="$a"; done
+sd=$(jq -r '.mcpServers["repo-session"].args as $a | $a[($a | index("--state-dir")) + 1]' "$mcp")
+cp "$sd/state.json" "$ORD_SEEN"
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"sess-root"}' \
+  '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
+FAKE
+chmod +x "$ORD_BIN/claude"
+ORD_REPOS=$(jq -cn --arg a "$ORD_WS/alpha" --arg b "$ORD_WS/beta" '[{name:"alpha",local_path:$a},{name:"beta",local_path:$b}]')
+ord_req() { # prompt resume sysfile -> stdout
+  jq -n --arg ws "$ORD_WS" --arg d "$ORD" --argjson repos "$ORD_REPOS" --argjson p "$1" --argjson r "$2" --argjson sp "$3" '{
+    prompt: $p, system_prompt_file: $sp, tier: "deep", effort: null, max_turns: 9, workdir: $ws, extra_dirs: [],
+    repos: $repos, resume_session: $r, repo_sessions: true, result_file: ($d + "/result.json"),
+    progress_file: ($d + "/progress/progress.jsonl")}'
+}
+ord_req null null null > "$ORD/node.json"
+ord_req '"go on"' '"sess-root"' null > "$ORD/run.json"
+echo '{"line":"root"}' > "$ORD/stage/root/sess-root.jsonl"
+echo '{"line":"alpha"}' > "$ORD/stage/repos/alpha/sid-alpha.jsonl"
+printf '{"repos":{"alpha":{"sessionId":"sid-alpha","calls":[]}},"active":{}}' > "$ORD/stage/state.json"
+(cd "$ORD/stage" && COPYFILE_DISABLE=1 tar -czf "$ORD/sess-root.tar.gz" root repos state.json)
+ord() { env -i PATH="$ORD_BIN:$PATH" HOME="$ORD_H" CHORUSKUBE_MODEL_BASE_URL=http://w/n JOB_SECRET=js-sekrit \
+  CLAUDE_RT_STATE="$ORD/st" ORD_SEEN="$ORD/seen.json" "$@"; }
+ORD_RSD="$ORD/progress/repo-sessions"
+ORD_P_RC=0; ord bash "$WRAP" prepare --request "$ORD/node.json" > "$ORD/section" 2> "$ORD/prepare.err" || ORD_P_RC=$?
+ORD_I_RC=0; ORD_PROMPT=$(ord bash "$ADAPTER" import-session --session sess-root --in "$ORD/sess-root.tar.gz" 2> "$ORD/import.err") || ORD_I_RC=$?
+[ "$ORD_P_RC" = 0 ] && [ "$ORD_I_RC" = 0 ] && [ -n "$ORD_PROMPT" ] && [ -f "$ORD_RSD/mcp.json" ] \
+  && jq -e '.repos.alpha.sessionId == "sid-alpha"' "$ORD_RSD/state.json" >/dev/null 2>&1 \
+  && ok "repo sessions: an import after prepare leaves the restored state.json beside prepare's mcp.json" \
+  || fail "repo sessions: an import after prepare ($ORD_P_RC/$ORD_I_RC: $(cat "$ORD/prepare.err" "$ORD/import.err" 2>/dev/null | tail -5))"
+ORD_R_RC=0; ord bash "$ADAPTER" run --request "$ORD/run.json" > /dev/null 2> "$ORD/run.err" || ORD_R_RC=$?
+[ "$ORD_R_RC" = 0 ] && jq -e '.repos.alpha.sessionId == "sid-alpha"' "$ORD/seen.json" >/dev/null 2>&1 \
+  && [ "$(jq -r .outcome "$ORD/result.json" 2>/dev/null)" = completed ] \
+  && ok "repo sessions: the resumed run's MCP server finds the restored state.json" \
+  || fail "repo sessions: the resumed run's MCP server finds the restored state.json ($ORD_R_RC: $(cat "$ORD/seen.json" 2>/dev/null) $(tail -3 "$ORD/run.err"))"
+ord bash "$WRAP" finish --request "$ORD/node.json" >/dev/null 2>&1 || true
 
 # M7: finish forgets the tail pid, so a second finish is harmless
 [ ! -e "$RSD/tail.pid" ] && ok "finish removes tail.pid" || fail "tail.pid left behind"

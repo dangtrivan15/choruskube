@@ -2,13 +2,14 @@
 # send-heartbeat — post a liveness heartbeat to the orchestrator.
 # Entrypoint-only; not intended for direct agent use.
 #
-# Liveness is gated on agent progress: we only POST when the event
-# count in $AGENT_PROGRESS_FILE has changed since the last tick. A stuck or
-# hung agent run therefore stops heartbeating, letting Temporal's heartbeat
-# timeout fire instead of waiting out the full activity deadline.
+# Liveness is gated on agent progress: we only POST when the total line count of
+# every *.jsonl under $AGENT_PROGRESS_FILE's directory has changed since the last
+# tick. A stuck or hung agent run therefore stops heartbeating, letting Temporal's
+# heartbeat timeout fire instead of waiting out the full activity deadline.
 #
-# Fallback: if the progress file doesn't exist (setup phase or script-executor
-# path), we POST unconditionally so Temporal sees liveness for the pod.
+# Fallback: until the progress file exists (setup phase or script-executor path),
+# or with AGENT_PROGRESS_FILE unset, we POST unconditionally so Temporal sees
+# liveness for the pod.
 set -euo pipefail
 
 COUNTER_FILE="${HEARTBEAT_COUNTER_FILE:-/tmp/agent_last_event_count}"
@@ -18,15 +19,12 @@ send_unconditional=true
 count=0
 
 if [ -n "$STREAM_FILE" ] && [ -f "$STREAM_FILE" ]; then
-    count=$(wc -l < "$STREAM_FILE" 2>/dev/null | tr -d ' ')
-    # The root's stream is silent while a blocking ask_repos call runs, so repo
-    # session streams count too or a healthy long call looks hung.
-    if [ -n "${REPO_SESSIONS_DIR:-}" ]; then
-        for f in "$REPO_SESSIONS_DIR"/stream-*.jsonl; do
-            [ -f "$f" ] || continue
-            count=$((count + $(wc -l < "$f" 2>/dev/null | tr -d ' ')))
-        done
-    fi
+    # A runtime's sub-sessions stream into files beside the progress file while the main
+    # stream waits on them, so every *.jsonl there counts or a healthy long call looks hung.
+    while IFS= read -r -d '' f; do
+        lines=$(wc -l 2>/dev/null < "$f" | tr -d ' ' || true)
+        count=$((count + ${lines:-0}))
+    done < <(find "$(dirname "$STREAM_FILE")" -type f -name '*.jsonl' -print0 2>/dev/null)
     last=$(cat "$COUNTER_FILE" 2>/dev/null || echo "")
     if [ "$count" = "$last" ]; then
         # Stream hasn't advanced — skip the heartbeat.

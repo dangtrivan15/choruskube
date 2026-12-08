@@ -54,7 +54,7 @@ reset_fake() {
 
 # The failing-node helper and the runtime block, as they ship, with the run directory moved.
 extract_block() {
-  awk '/^# --- Failing a node before the agent runs/{f=1} /^# --- Shell libraries/{f=0} f' "$DRIVER" \
+  awk '/^# --- Failing a node before the agent runs/{f=1} /^# --- Step 1: Pull input artifacts/{f=0} f' "$DRIVER" \
     | sed "s|/tmp/agent-runtime|$RTDIR|g"
 }
 
