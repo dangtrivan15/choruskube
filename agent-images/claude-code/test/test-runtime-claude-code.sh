@@ -100,8 +100,8 @@ BIN="$TESTDIR/bin"; mkdir -p "$BIN"
 printf '#!/bin/bash\nshift\nexec "$@"\n' > "$BIN/stdbuf"
 cat > "$BIN/claude" <<'FAKE'
 #!/bin/bash
-printf '%s\0' "$@" | jq -Rsc 'split("\u0000")[:-1]' > "$ARGV_OUT"
-printf '%s|%s|%s|%s|%s|%s\n' "${MAX_MCP_OUTPUT_TOKENS:-}" "${BASH_DEFAULT_TIMEOUT_MS:-}" "${BASH_MAX_TIMEOUT_MS:-}" "$PATH" "${ANTHROPIC_BASE_URL:-}" "${CLAUDE_CODE_OAUTH_TOKEN:-}" > "$ENV_OUT"
+for a in "$@"; do printf '%s' "$a" | jq -Rs .; done | jq -sc . > "$ARGV_OUT"
+printf '%s|%s|%s|%s\n' "${MAX_MCP_OUTPUT_TOKENS:-}" "${BASH_DEFAULT_TIMEOUT_MS:-}" "${BASH_MAX_TIMEOUT_MS:-}" "$PATH" > "$ENV_OUT"
 printf '%s\n' "${FAKE_STREAM:-}"
 echo "fake claude stderr" >&2
 exit "${FAKE_RC:-0}"
@@ -123,6 +123,7 @@ runit() { # fake-stream [rc]
   rm -f "$RES" "$ARGV_OUT" "$ENV_OUT"
   RUN_RC=0
   FAKE_STREAM="$1" FAKE_RC="${2:-0}" CLAUDE_RT_STATE="$ST" HOME="$HM" PATH="$BIN:$PATH" \
+    env -u BASH_DEFAULT_TIMEOUT_MS -u BASH_MAX_TIMEOUT_MS -u MAX_MCP_OUTPUT_TOKENS -u CHORUSKUBE_MODEL_BASE_URL \
     bash "$ADAPTER" run --request "$RR" > "$TESTDIR/run.out" 2> "$TESTDIR/run.err" || RUN_RC=$?
 }
 INIT='{"type":"system","subtype":"init","session_id":"sess-1"}'
@@ -131,7 +132,7 @@ OKR='{"type":"result","subtype":"success","is_error":false,"result":"done","num_
 stream() { printf '%s\n' "$@"; }
 rf() { jq -r "$1" "$RES"; }
 envcheck() { # sets E_TOK E_T1 E_T2 P_OK from the fake's env capture
-  IFS='|' read -r E_TOK E_T1 E_T2 E_PATH _ < "$ENV_OUT"
+  IFS='|' read -r E_TOK E_T1 E_T2 E_PATH < "$ENV_OUT"
   case "$E_PATH" in /usr/local/lib/choruskube/heavy-shims:*) P_OK=1 ;; *) P_OK=0 ;; esac
 }
 
@@ -170,7 +171,7 @@ runit "$(stream "$INIT" "$ASST")"
 [ "$(rf .outcome)" = error ] && [ "$(rf .error)" = "Claude produced no result (last subtype=none, exit=0)" ] && [ "$(rf .partial_text)" = halfway ] \
   && ok "no result -> error with partial_text" || fail "no result: $(cat "$RES")"
 NOW=$(date -u +%s)
-QH=$(( (NOW / 3600 + 1) % 24 )) # the next top of the hour: inside the park cap
+QH=$(( (NOW / 3600 + 3) % 24 )) # 2-3h ahead: inside the 6h park cap even if the hour turns mid-test
 if [ "$QH" -ge 12 ]; then QM=pm; else QM=am; fi
 QH12=$(( QH % 12 )); [ "$QH12" -ne 0 ] || QH12=12
 QR=$(jq -cn --arg t "You have hit your session limit - resets $QH12:00$QM (UTC)" '{type:"result",subtype:"success",is_error:true,result:$t,num_turns:1}')
@@ -188,16 +189,16 @@ runit "$(stream "$INIT" "$ERR500")"
 [ "$(rf .outcome)" = quota_exhausted ] && [ "$(rf .resume_at)" = "$FUT" ] && ok "multi: repo-session quota -> quota_exhausted" || fail "multi quota: $(cat "$RES")"
 jq -e --arg m "$RSD/mcp.json" '.[index("--mcp-config")+1] == $m and (index("--settings") != null)' "$ARGV_OUT" >/dev/null && ok "multi: root args" || fail "multi root args: $(cat "$ARGV_OUT")"
 envcheck
-[ "$E_TOK|$E_T1|$E_T2|$P_OK" = "100000|600000|600000|1" ] && ok "multi: MCP output cap, shims, bash timeouts" || fail "multi env: $(cat "$ENV_OUT")"
+[ "$E_TOK|$E_T1|$E_T2|$P_OK" = "100000|600000|600000|1" ] && ok "multi: MCP output cap, shims, bash timeouts" || fail "multi env: $E_TOK|$E_T1|$E_T2|$P_OK"
 rm -rf "$RSD"
 mkreq '"deep"' null null false null '[]'
 runit "$(stream "$INIT" "$OKR")"
 envcheck
-[ "$E_TOK|$E_T1|$E_T2|$P_OK" = "|||0" ] && ok "off: none of them" || fail "off env: $(cat "$ENV_OUT")"
+[ "$E_TOK|$E_T1|$E_T2|$P_OK" = "|||0" ] && ok "off: none of them" || fail "off env: $E_TOK|$E_T1|$E_T2|$P_OK"
 mkreq '"deep"' null null true "$WS_ONE" "$(jq -cn --arg w "$WS" '[$w + "/alpha"]')"
 runit "$(stream "$INIT" "$OKR")"
 envcheck
-[ "$E_TOK|$E_T1|$E_T2|$P_OK" = "|600000|600000|1" ] && ok "one: shims and timeouts, no MCP cap" || fail "one env: $(cat "$ENV_OUT")"
+[ "$E_TOK|$E_T1|$E_T2|$P_OK" = "|600000|600000|1" ] && ok "one: shims and timeouts, no MCP cap" || fail "one env: $E_TOK|$E_T1|$E_T2|$P_OK"
 
 # exit rule, progress, ledger
 mkreq '"deep"' null null false null '[]'
@@ -213,7 +214,23 @@ runit "$(stream "$INIT" '{"type":"result","subtype":"success","is_error":false,"
 [ "$(cat "$ST/root_cost")" = "0.350000" ] && [ "$(cat "$ST/runs")" = 2 ] && [ "$(cat "$ST/exit_code")" = 0 ] && [ -f "$ST/stderr.log" ] \
   && ok "cost ledger and run count" || fail "ledger: $(cat "$ST/root_cost") $(cat "$ST/runs")"
 
+# a stale result never survives a failed run
+mkreq '"deep"' null null false null '[]'
+echo STALE > "$RES"; jq '.max_turns = "x"' "$RR" > "$RR.2" && mv "$RR.2" "$RR"
+runit "$(stream "$INIT" "$OKR")" 
+[ "$RUN_RC" != 0 ] && [ ! -e "$RES" ] && ok "stale result removed on a bad request" || fail "stale result ($RUN_RC)"
+mkreq '"deep"' null null false null '[]'
+runit "$(stream "$INIT" '{"type":"result","subtype":"success","is_error":false,"result":"d","num_turns":"x"}')"
+[ "$RUN_RC" = 0 ] && [ "$(rf '.turns|tojson')" = null ] && [ "$(rf .outcome)" = completed ] && ok "malformed num_turns -> null turns" || fail "num_turns ($RUN_RC)"
+
 # bad requests
+for sp in null '"/nonexistent/sys.md"'; do
+  mkreq '"deep"' null null false null '[]'; jq --argjson sp "$sp" '.system_prompt_file = $sp' "$RR" > "$RR.2" && mv "$RR.2" "$RR"
+  runit "$(stream "$INIT" "$OKR")"
+  [ "$RUN_RC" != 0 ] && [ ! -e "$RES" ] && [ ! -e "$ARGV_OUT" ] && ok "fresh run, system_prompt_file $sp: non-zero, no claude, no result" || fail "system_prompt_file $sp ($RUN_RC)"
+done
+RUN_RC=0; CLAUDE_RT_STATE="$ST" bash "$ADAPTER" run >/dev/null 2>&1 || RUN_RC=$?
+[ "$RUN_RC" = 64 ] && ok "run without --request exits 64" || fail "run without --request ($RUN_RC)"
 rm -f "$RES"
 RUN_RC=0; CLAUDE_RT_STATE="$ST" HOME="$HM" PATH="$BIN:$PATH" bash "$ADAPTER" run --request "$TESTDIR/nope.json" >/dev/null 2>&1 || RUN_RC=$?
 [ "$RUN_RC" != 0 ] && [ ! -e "$RES" ] && ok "missing request: non-zero, no result" || fail "missing request ($RUN_RC)"
@@ -224,7 +241,7 @@ mkreq '"deep"' null null false null '[]'; jq '.result_file = "/nonexistent-dir/x
 runit "$(stream "$INIT" "$OKR")"
 [ "$RUN_RC" != 0 ] && ok "unwritable result: non-zero" || fail "unwritable result"
 
-# --- ported from test-config-parsing.sh ---
+# --- log_progress and parse_claude_output, exercised through the adapter ---
 # /dev/stderr is /proc/self/fd/2, so `2>/dev/null > /dev/stderr` would discard every line.
 grep -F "2>/dev/null > /dev/stderr" "$ADAPTER" >/dev/null && fail "log_progress redirect order discards output" || ok "log_progress redirect order preserved"
 EMITTED=$( ( echo '{"a":1}' | jq -r '.a' > /dev/stderr 2>/dev/null ) 2>&1 )

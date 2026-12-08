@@ -196,7 +196,8 @@ parse_claude_output() {
   ROOT_COST_USD=$(awk -v a="$ROOT_COST_USD" -v b="${attempt_cost:-0}" 'BEGIN { printf "%.6f", a + b }' 2>/dev/null || echo "$ROOT_COST_USD")
 }
 
-# Outcome rules 1-5, reading the parse_claude_output variables. Sets RT_OUTCOME, RT_ERROR, RT_RESUME_AT.
+# Order matters: no result, then success, then quota, then max-turns, then any other error.
+# Reads the parse_claude_output variables; sets RT_OUTCOME, RT_ERROR, RT_RESUME_AT.
 claude_rt_outcome() {
   local output="$1" rc="$2" reset
   RT_OUTCOME=completed RT_ERROR="" RT_RESUME_AT=""
@@ -222,6 +223,8 @@ claude_rt_outcome() {
 claude_rt_run() {
   local req="$1" sys_prompt="" out rc cost_before attempt_cost result_line runs tmp
   claude_rt_load_request "$req" || return 1
+  # A non-zero exit must never leave an earlier attempt's result for the driver to read.
+  rm -f "$RT_RESULT_FILE" || return 1
   CLAUDE_RT_STATE="${CLAUDE_RT_STATE:-/tmp/agent-runtime-claude-code}"
   mkdir -p "$CLAUDE_RT_STATE" "$(dirname "$RT_PROGRESS_FILE")" || return 1
   claude_rt_map_env
@@ -238,7 +241,7 @@ claude_rt_run() {
     export MAX_MCP_OUTPUT_TOKENS=100000
   fi
   claude_rt_add_dir_args
-  # run_claude and the moved parse read these names.
+  # run_claude and parse_claude_output read these global names.
   MAX_TURNS="$RT_MAX_TURNS" EFFORT="$RT_EFFORT" MODEL=$(claude_rt_model_for_tier "$RT_TIER")
   ROOT_COST_USD=$(cat "$CLAUDE_RT_STATE/root_cost" 2>/dev/null || echo 0)
   : > "$CLAUDE_RT_STATE/exit_code"
@@ -246,7 +249,11 @@ claude_rt_run() {
     out=$(run_claude "$RT_PROMPT" "--resume $RT_RESUME_SESSION")
   else
     # The trailing x keeps $(...) from stripping the file's own trailing newlines.
-    sys_prompt=$(cat "$RT_SYSTEM_PROMPT_FILE"; printf x) || return 1
+    if [ -z "$RT_SYSTEM_PROMPT_FILE" ] || [ ! -r "$RT_SYSTEM_PROMPT_FILE" ] || [ ! -f "$RT_SYSTEM_PROMPT_FILE" ]; then
+      echo "agent-runtime-claude-code: a fresh run needs a readable system_prompt_file" >&2
+      return 1
+    fi
+    sys_prompt=$(cat "$RT_SYSTEM_PROMPT_FILE" && printf x) || return 1
     out=$(run_claude "$RT_PROMPT" "" "${sys_prompt%x}")
   fi
   rc=$(cat "$CLAUDE_RT_STATE/exit_code" 2>/dev/null || echo 0)
@@ -262,7 +269,7 @@ claude_rt_run() {
     --arg partial "$CLAUDE_PARTIAL_TEXT" --arg turns "$CLAUDE_TURNS" --arg err "$RT_ERROR" \
     --arg at "$RT_RESUME_AT" --arg cost "${attempt_cost:-0}" '{
       outcome: $outcome, session_id: (if $sid == "" then null else $sid end), final_text: $final,
-      partial_text: $partial, turns: (if $turns == "" then null else ($turns | tonumber) end),
+      partial_text: $partial, turns: (if $turns == "" then null else ($turns | tonumber? // null) end),
       error: (if $err == "" then null else $err end), resume_at: (if $at == "" then null else ($at | tonumber) end),
       cost_usd: ($cost | tonumber? // 0)}' > "$tmp" || { rm -f "$tmp"; return 1; }
   mv "$tmp" "$RT_RESULT_FILE" || { rm -f "$tmp"; return 1; }
