@@ -427,7 +427,7 @@ export HEARTBEAT_URL="${CALLBACK_URL%/callback}/heartbeat"
 # Shared stream file: run_claude writes it, send-heartbeat reads it. Heartbeats
 # only POST when the event count advances, so a stuck Claude session stops
 # heartbeating and Temporal's timeout fires instead of running out the full deadline.
-export CLAUDE_STREAM_FILE="/tmp/claude_stream_current.jsonl"
+export AGENT_PROGRESS_FILE="/tmp/claude_stream_current.jsonl"
 
 # shellcheck source=/dev/null
 source /usr/local/bin/quota-lib.sh
@@ -694,7 +694,7 @@ else
     if [ -n "$sys_prompt" ]; then
       sys_args="--system-prompt"
     fi
-    local stream_file="${CLAUDE_STREAM_FILE:-/tmp/claude_stream_$$.jsonl}"
+    local stream_file="${AGENT_PROGRESS_FILE:-/tmp/claude_stream_$$.jsonl}"
     # Truncate before each invocation so send-heartbeat's line-count comparison
     # observes a fresh stream for every claude run (retries, decision retries).
     : > "$stream_file"

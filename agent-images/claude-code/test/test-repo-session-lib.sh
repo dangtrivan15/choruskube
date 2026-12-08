@@ -423,7 +423,7 @@ chmod +x "$TESTDIR/argv-bin/claude"
 {
   echo 'set -euo pipefail'
   printf 'export PATH=%q\n' "$TESTDIR/argv-bin:$PATH"
-  printf 'CLAUDE_STREAM_FILE=%q\n' "$TESTDIR/claude-stream"
+  printf 'AGENT_PROGRESS_FILE=%q\n' "$TESTDIR/claude-stream"
   echo 'stdbuf() { shift; "$@"; }'
   echo 'MAX_TURNS=7; MODEL=""; EFFORT=""'
   echo 'ADD_DIR_ARGS=(--add-dir /r/a/)'
