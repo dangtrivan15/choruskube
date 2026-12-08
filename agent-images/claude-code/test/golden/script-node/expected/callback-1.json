@@ -1,0 +1,13 @@
+{
+  "node_execution_id": "e",
+  "run_id": "r",
+  "status": "completed",
+  "result": "<see callback-1.result.txt>",
+  "artifact_refs": {
+    "output": "acme/runs/r/e/out/"
+  },
+  "error_message": null,
+  "resume_at": null,
+  "session_id": null,
+  "session_artifact_path": null
+}

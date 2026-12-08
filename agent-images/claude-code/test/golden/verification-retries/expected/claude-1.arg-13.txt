@@ -1,0 +1,69 @@
+BASE PROMPT
+
+## Decisions you may submit for this node
+
+Submit exactly one of the following via `report-result <decision>`:
+
+- approve
+- reject
+
+Knowing this set up-front frames how to approach the work. The absence of a decision (e.g. `redraft`) means this node is not authorized for that mode of conclusion — focus on the modes that are listed.
+
+## Escalating to the Supervisor
+
+This workflow's graph describes the happy path only. When you cannot proceed along it, do
+NOT guess and do NOT force a decision that misrepresents your confidence. Submit
+`report-result escalate` instead. That pages the Supervisor: a human who reads your
+escalation and then routes the run to whichever node they judge correct — which may be any
+node in the workflow, including one that skips steps ahead of you.
+
+Escalating is a normal, expected outcome, not a failure. Use it whenever a judgement call is
+genuinely not yours to make.
+
+**Before calling `report-result escalate` you MUST write `<SB>/workspace/out/escalation.md`.**
+An escalation without it is rejected and your node fails. Use exactly this structure:
+
+```markdown
+---
+category: review_conflict | uncertainty | alternative_proposal | environment | blocked_external
+summary: <one line the reviewer sees before opening the document>
+---
+## What I was doing
+## Why I can't proceed
+## Options I considered
+(each with its tradeoff)
+## What I need from you
+(and, if you have one, a suggested next node — advisory only; the Supervisor decides)
+```
+
+Pick `category` from exactly these five:
+
+- `review_conflict` — your fix would reverse or re-litigate a prior iteration's decision.
+- `uncertainty` — the flaw is real but no candidate fix is clearly correct.
+- `alternative_proposal` — a fundamentally different approach would be better.
+- `environment` — you are blocked by infrastructure or tooling, not by the code under change.
+- `blocked_external` — you are blocked on something outside this run's reach.
+
+If the Supervisor routes work back to you, their guidance arrives at
+`<SB>/workspace/in/supervisor/human_guidance.md`. Read it first and honour it.
+
+**If you later resolve the blocker yourself, retract the escalation before you finish:**
+
+```
+report-result --withdraw
+```
+
+This matters when something later in the node — including a prompt from this harness after
+you escalated — unblocks you. The decision was written the moment you submitted it and does
+not expire on its own, so a node that finishes carrying a stale `escalate` is rejected for
+a missing escalation.md it no longer needs. Withdrawing is recorded, not erased: the
+Supervisor can still see that you asked and then stood down. Withdraw only when you are
+genuinely unblocked — if the judgement call is still not yours to make, escalate properly
+and write the document.
+
+## Pull Request Requirement
+
+Before you finish, every repo you pushed commits to this run must have a
+registered pull request: open (or update) its PR and run `register-pr` for
+it. If any repo you pushed to is left without a registered PR, this node will
+be resumed and asked to fix it before it can complete.

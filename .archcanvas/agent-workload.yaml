@@ -4,11 +4,11 @@ type: ai/agent
 displayName: Agent workload
 description: >-
   One container (or Kubernetes Job) per node execution, launched by the Worker
-  from a published agent image. It runs Claude Code for an AI node, or a
-  command for a script node, against a /workspace of config.json, in/, out/
-  and the cloned repos. It authenticates with its own execution's job secret
-  and moves artifacts only through presigned URLs; it never holds an
-  object-store or database credential.
+  from a published agent image. It runs an agent runtime (Claude Code today)
+  for an AI node, or a command for a script node, against a /workspace of
+  config.json, in/, out/ and the cloned repos. It authenticates with its own
+  execution's job secret and moves artifacts only through presigned URLs; it
+  never holds an object-store or database credential.
 codeRefs:
   - agent-images
 nodes:
@@ -17,10 +17,24 @@ nodes:
     displayName: Entrypoint
     description: >-
       The node's whole lifecycle: read config.json, pull inputs and the run
-      log, clone and rebase each repo, build the system prompt, run Claude
-      Code or the script, verify, upload outputs, call back.
+      log, clone and rebase each repo, build the system prompt, run the agent
+      runtime or the script, verify, upload outputs, call back. Vendor-neutral:
+      it reaches the runtime only through a JSON request and result.
     codeRefs:
-      - agent-images/claude-code/entrypoint.sh
+      - agent-images/agent-base/entrypoint.sh
+  - id: claude-runtime
+    type: compute/function
+    displayName: Claude Code runtime adapter
+    description: >-
+      The executable agent-runtime-claude-code behind the driver's runtime
+      contract: prepare, run, finish, and export and import of a parked
+      session. It builds the Claude Code invocation, parses its stream,
+      detects a quota stop and runs the repo sessions.
+    codeRefs:
+      - agent-images/claude-code/agent-runtime-claude-code
+      - agent-images/claude-code/quota-lib.sh
+      - agent-images/claude-code/repo-session-lib.sh
+      - agent-images/claude-code/repo-session
   - id: claude-code
     type: ai/agent
     args: { framework: Custom }
@@ -113,6 +127,11 @@ edges:
     label: GitHub token before cloning; heartbeats; the final result
   - from:
       node: entrypoint
+    to:
+      node: claude-runtime
+    label: Runtime contract calls with a request file; the result file comes back
+  - from:
+      node: claude-runtime
     to:
       node: claude-code
     label: System prompt, workspace roots, turn budget

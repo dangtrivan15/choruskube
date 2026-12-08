@@ -1,0 +1,379 @@
+#!/bin/bash
+# Tests for the driver's client side of the agent runtime contract: runtime selection, the
+# request it writes, the result it reads, and the prepare/finish/export/import calls. The
+# block is extracted from entrypoint.sh and run against agent-runtime-fake; the selection
+# checks also run through the whole driver in the golden suite's sandbox.
+set -euo pipefail
+
+PASS=0
+FAIL=0
+ok() { echo "PASS: $1"; PASS=$((PASS+1)); }
+fail() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+BASE="$(cd "$HERE/.." && pwd -P)"
+DRIVER="$BASE/entrypoint.sh"
+FAKE="$HERE/fixtures/agent-runtime-fake"
+SANDBOX_LIB="$BASE/../claude-code/test/lib/agent-run-sandbox.sh"
+
+TESTDIR=$(mktemp -d)
+TESTDIR=$(cd "$TESTDIR" && pwd -P)
+# rm -rf does not stop the sleep the fake leaves running.
+cleanup() {
+  local p
+  if [ -f "$TESTDIR/rt-state/bg.pids" ]; then
+    for p in $(cat "$TESTDIR/rt-state/bg.pids"); do kill "$p" 2>/dev/null || true; done
+  fi
+  rm -rf "$TESTDIR"
+}
+trap cleanup EXIT
+
+if [ ! -f "$FAKE" ] || [ ! -f "$SANDBOX_LIB" ]; then
+  echo "FAIL: the fake runtime and the sandbox library exist"
+  exit 1
+fi
+
+FAKEBIN="$TESTDIR/fakebin"
+mkdir -p "$FAKEBIN"
+cp "$FAKE" "$FAKEBIN/agent-runtime-claude-code"
+cp "$FAKE" "$FAKEBIN/agent-runtime-fake"
+chmod +x "$FAKEBIN"/agent-runtime-*
+export FAKE_RT_DIR="$TESTDIR/rt-state"
+export FAKE_RT_LOG="$TESTDIR/rt.log"
+CAPTURE="$TESTDIR/callback.json"
+RTDIR="$TESTDIR/agent-runtime"
+
+reset_fake() {
+  if [ -f "$FAKE_RT_DIR/bg.pids" ]; then
+    for p in $(cat "$FAKE_RT_DIR/bg.pids"); do kill "$p" 2>/dev/null || true; done
+  fi
+  rm -rf "$FAKE_RT_DIR" "$RTDIR" "$CAPTURE"
+  mkdir -p "$FAKE_RT_DIR"
+  : > "$FAKE_RT_LOG"
+}
+
+# The failing-node helper and the runtime block, as they ship, with the run directory moved.
+extract_block() {
+  awk '/^# --- Failing a node before the agent runs/{f=1} /^# --- Step 1: Pull input artifacts/{f=0} f' "$DRIVER" \
+    | sed "s|/tmp/agent-runtime|$RTDIR|g"
+}
+
+# harness <config-json> <executor> <body>: runs the block, then the body; sets OUT, ERR and RC.
+harness() {
+  local cfg="$TESTDIR/config.json" script="$TESTDIR/harness.sh"
+  printf '%s' "$1" > "$cfg"
+  {
+    echo 'set -euo pipefail'
+    printf 'export PATH=%q:$PATH\n' "$FAKEBIN"
+    printf 'CONFIG_FILE=%q\n' "$cfg"
+    printf 'EXECUTOR_TYPE=%q\n' "$2"
+    echo 'NODE_EXECUTION_ID=exec-1'
+    echo 'RUN_ID=run-1'
+    printf 'send-callback() { printf %%s "$1" > %q; }\n' "$CAPTURE"
+    extract_block
+    printf '%s\n' "$3"
+  } > "$script"
+  RC=0
+  if [ -n "${HARNESS_ALARM:-}" ]; then
+    OUT=$(perl -e 'alarm $ARGV[0]; shift; exec @ARGV' "$HARNESS_ALARM" bash "$script" 2> "$TESTDIR/harness.err") || RC=$?
+  else
+    OUT=$(bash "$script" 2> "$TESTDIR/harness.err") || RC=$?
+  fi
+  ERR=$(cat "$TESTDIR/harness.err")
+}
+
+# --- Runtime selection (the block) ---
+for cfg in '{}' '{"runtime":null}' '{"runtime":""}'; do
+  reset_fake
+  harness "$cfg" ai 'echo "$RUNTIME $RUNTIME_BIN"'
+  [ "$RC" = 0 ] && [ "$OUT" = "claude-code agent-runtime-claude-code" ] \
+    && ok "selection: $cfg picks claude-code" || fail "selection: $cfg picks claude-code ($RC: $OUT)"
+done
+reset_fake
+harness '{"runtime":"fake"}' ai 'echo "$RUNTIME $RUNTIME_BIN"'
+[ "$OUT" = "fake agent-runtime-fake" ] && ok "selection: a named runtime is used" || fail "selection: a named runtime ($OUT)"
+for bad in '../x' 'Fake!' 'Fake' '-x' 'a b'; do
+  reset_fake
+  harness "$(jq -n --arg r "$bad" '{runtime: $r}')" ai 'echo reached'
+  if [ "$RC" = 1 ] && [ "$OUT" != reached ] \
+    && jq -e '.status == "failed" and (.error_message | contains("unsupported agent runtime name"))' "$CAPTURE" >/dev/null 2>&1; then
+    ok "selection: '$bad' fails the node"
+  else
+    fail "selection: '$bad' fails the node ($RC: $OUT)"
+  fi
+done
+reset_fake
+harness '{"runtime":"nosuch"}' ai 'echo reached'
+if [ "$RC" = 1 ] && jq -e '.error_message | contains("nosuch") and contains("agent-runtime-nosuch")' "$CAPTURE" >/dev/null 2>&1; then
+  ok "selection: a missing executable names the runtime and the binary"
+else
+  fail "selection: a missing executable ($RC)"
+fi
+reset_fake
+harness '{"runtime":"nosuch"}' script 'echo "$RUNTIME_BIN"'
+[ "$RC" = 0 ] && [ "$OUT" = agent-runtime-nosuch ] && [ ! -f "$CAPTURE" ] \
+  && ok "selection: a script node needs no runtime installed" || fail "selection: a script node ($RC: $OUT)"
+
+# --- Request shape ---
+REQ_BODY='
+MODEL=deep; EFFORT=high; MAX_TURNS=7; AGENT_WORKDIR=/workspace/repo/alpha
+AGENT_EXTRA_DIRS=("/workspace/repo/b/" "/workspace/repo/a/" "/workspace/dir with space/")
+REPOS_JSON=$(printf "%s" "[{\"name\": \"alpha\",  \"local_path\": \"/workspace/repo/alpha/\"}]")
+REPO_SESSIONS=true; AGENT_PROGRESS_FILE=/tmp/agent-progress/progress.jsonl
+'
+reset_fake
+harness '{}' ai "$REQ_BODY"'
+write_agent_request "do it" "" "/x/sp.md"
+cat "$AGENT_REQUEST_FILE"'
+KEYS='["effort","extra_dirs","max_turns","progress_file","prompt","repo_sessions","repos","result_file","resume_session","system_prompt_file","tier","workdir"]'
+if [ "$RC" = 0 ] && jq -e --argjson k "$KEYS" 'keys == $k' <<< "$OUT" >/dev/null 2>&1; then ok "request: exactly the documented keys"; else fail "request: key set ($RC: $OUT $ERR)"; fi
+jq -e --arg rf "$RTDIR/result.json" '.prompt == "do it" and .resume_session == null and .system_prompt_file == "/x/sp.md"
+  and .tier == "deep" and .effort == "high" and .workdir == "/workspace/repo/alpha" and .repo_sessions == true
+  and .result_file == $rf and .progress_file == "/tmp/agent-progress/progress.jsonl"' <<< "$OUT" >/dev/null 2>&1 \
+  && ok "request: scalar fields" || fail "request: scalar fields"
+jq -e '.max_turns == 7 and (.max_turns | type) == "number"' <<< "$OUT" >/dev/null 2>&1 \
+  && ok "request: max_turns is a number" || fail "request: max_turns is a number"
+jq -e '.repos == [{"name":"alpha","local_path":"/workspace/repo/alpha/"}]' <<< "$OUT" >/dev/null 2>&1 \
+  && ok "request: repos verbatim" || fail "request: repos verbatim"
+jq -e '.extra_dirs == ["/workspace/repo/b/","/workspace/repo/a/","/workspace/dir with space/"]' <<< "$OUT" >/dev/null 2>&1 \
+  && ok "request: extra_dirs keeps order, trailing slashes and spaces" || fail "request: extra_dirs"
+reset_fake
+harness '{}' ai "$REQ_BODY"'
+write_agent_request "go on" "sess-1" "/x/sp.md"
+cat "$AGENT_REQUEST_FILE"'
+jq -e '.resume_session == "sess-1" and .system_prompt_file == "/x/sp.md"' <<< "$OUT" >/dev/null 2>&1 \
+  && ok "request: a resume run carries the session and the system prompt file" || fail "request: resume ($OUT)"
+reset_fake
+harness '{}' ai 'MODEL=; EFFORT=; MAX_TURNS=100; REPOS_JSON=; REPO_SESSIONS=false; AGENT_PROGRESS_FILE=/p
+write_agent_request "x" "" ""
+cat "$AGENT_REQUEST_FILE"'
+jq -e '.extra_dirs == [] and .repos == null and .tier == null and .effort == null and .repo_sessions == false and .workdir == "/workspace"' <<< "$OUT" >/dev/null 2>&1 \
+  && ok "request: empty extra_dirs, repos and tier" || fail "request: empty values ($RC: $OUT $ERR)"
+reset_fake
+harness '{}' ai 'MAX_TURNS=100; AGENT_PROGRESS_FILE=/p
+write_agent_request "x" "" ""
+stat_mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+stat_mode "$AGENT_RUNTIME_DIR"'
+[ "$OUT" = 700 ] && ok "the runtime directory is mode 700" || fail "runtime directory mode ($OUT)"
+
+# --- run_agent ---
+DUMP='dump() { jq -nc --arg o "$AGENT_OUTCOME" --arg e "$AGENT_IS_ERROR" --arg s "$AGENT_SESSION_ID" --arg r "$AGENT_RESULT" --arg p "$AGENT_PARTIAL_TEXT" --arg t "$AGENT_TURNS" --arg er "$AGENT_ERROR" --arg a "$AGENT_RESUME_AT" "{o:\$o,e:\$e,s:\$s,r:\$r,p:\$p,t:\$t,er:\$er,a:\$a}"; }'
+RUN_BODY="$REQ_BODY"'
+SYSTEM_PROMPT=$(printf "line one\n\nline two\n")
+'"$DUMP"'
+run_agent "hello" "${RESUME:-}"
+dump'
+fake_result() { # <n> <json>
+  printf '%s' "$2" > "$FAKE_RT_DIR/run.$1.result.json"
+}
+check() { # <label> <jq expr over the dump>
+  if [ "$RC" = 0 ] && jq -e "$2" <<< "$OUT" >/dev/null 2>&1; then ok "run_agent: $1"; else fail "run_agent: $1 ($RC: $OUT $ERR)"; fi
+}
+reset_fake
+fake_result 1 '{"outcome":"completed","session_id":"s-1","final_text":"all done\n\n","partial_text":"","turns":4,"error":null,"resume_at":null,"cost_usd":0.5}'
+harness '{"runtime":"fake"}' ai "$RUN_BODY"
+check "completed" '.o == "completed" and .e == "false" and .s == "s-1" and .r == "all done\n\n" and .t == "4" and .er == "" and .a == ""'
+reset_fake
+fake_result 1 '{"outcome":"max_turns","session_id":"s-2","final_text":"","partial_text":"half","turns":100,"error":"Reached maximum number of turns","resume_at":null}'
+harness '{"runtime":"fake"}' ai "$RUN_BODY"
+check "max_turns" '.o == "max_turns" and .e == "true" and .s == "s-2" and .p == "half" and .er == "Reached maximum number of turns"'
+reset_fake
+fake_result 1 '{"outcome":"error","session_id":null,"final_text":"x","partial_text":"","turns":null,"error":"boom","resume_at":null}'
+harness '{"runtime":"fake"}' ai "$RUN_BODY"
+check "error" '.o == "error" and .e == "true" and .s == "" and .t == "" and .er == "boom"'
+reset_fake
+fake_result 1 '{"outcome":"quota_exhausted","session_id":"s-3","final_text":"","partial_text":"p","turns":2,"error":null,"resume_at":1767225600}'
+harness '{"runtime":"fake"}' ai "$RUN_BODY"
+check "quota_exhausted keeps session and resume_at" '.o == "quota_exhausted" and .e == "true" and .s == "s-3" and .a == "1767225600"'
+
+reset_fake
+fake_result 1 '{"outcome":"completed","session_id":"s-9","final_text":"x"}'
+printf 3 > "$FAKE_RT_DIR/run.1.rc"
+harness '{"runtime":"fake"}' ai "$RUN_BODY"
+check "adapter exit 3 is an error with no session" '.o == "error" and .e == "true" and .s == "" and .er == "agent runtime fake failed without a result (exit 3)"'
+reset_fake
+harness '{"runtime":"fake"}' ai "$RUN_BODY"
+check "no result file is an error" '.o == "error" and .s == "" and (.er | contains("fake") and contains("exit 0"))'
+reset_fake
+fake_result 1 '{oops'
+harness '{"runtime":"fake"}' ai "$RUN_BODY"
+check "a non-JSON result is an error" '.o == "error" and .s == "" and (.er | contains("fake"))'
+reset_fake
+fake_result 1 '{"outcome":"weird","session_id":"s-4","final_text":"x"}'
+harness '{"runtime":"fake"}' ai "$RUN_BODY"
+check "an unknown outcome is an error" '.o == "error" and .e == "true" and .s == "" and (.er | contains("fake"))'
+reset_fake
+fake_result 1 '{"outcome":"quota_exhausted","session_id":"s-5","final_text":"","resume_at":"soon"}'
+harness '{"runtime":"fake"}' ai "$RUN_BODY"
+check "quota_exhausted without an integer resume_at is downgraded" '.o == "error" and .s == "" and .a == "" and (.er | contains("fake"))'
+reset_fake
+fake_result 1 '{"outcome":"quota_exhausted","session_id":"s-5","final_text":"","resume_at":null}'
+harness '{"runtime":"fake"}' ai "$RUN_BODY"
+check "quota_exhausted with a null resume_at is downgraded" '.o == "error" and .s == ""'
+
+# An unwritable system prompt or request file never reaches the adapter.
+for target in AGENT_SYSTEM_PROMPT_FILE AGENT_REQUEST_FILE; do
+  reset_fake
+  harness '{"runtime":"fake"}' ai "$REQ_BODY"'
+SYSTEM_PROMPT=x
+mkdir -p "$AGENT_RUNTIME_DIR"; mkdir "$'"$target"'"
+run_agent "hello"
+printf "%s|%s|%s" "$AGENT_OUTCOME" "$AGENT_SESSION_ID" "$AGENT_ERROR"'
+  [ "$RC" = 0 ] && [ "$OUT" = "error||agent runtime fake could not write its request" ] && [ ! -s "$FAKE_RT_LOG" ] \
+    && ok "run_agent: an unwritable $target skips the adapter" || fail "run_agent: unwritable $target ($RC: $OUT)"
+done
+
+# A leftover result must not be read when the adapter writes none.
+reset_fake
+harness '{"runtime":"fake"}' ai "$REQ_BODY"'
+SYSTEM_PROMPT=$(printf "x")
+'"$DUMP"'
+mkdir -p "$AGENT_RUNTIME_DIR"; echo "{\"outcome\":\"completed\",\"session_id\":\"stale\"}" > "$AGENT_RESULT_FILE"
+run_agent "hello"
+dump'
+check "a stale result is removed before the run" '.o == "error" and .s == ""'
+
+reset_fake
+harness '{"runtime":"fake"}' ai "$REQ_BODY"'
+SYSTEM_PROMPT=$(printf "line one\n\nline two\n\n\n"; printf x); SYSTEM_PROMPT=${SYSTEM_PROMPT%x}
+run_agent "hello" "sess-7"
+cmp -s "$AGENT_SYSTEM_PROMPT_FILE" <(printf "%s" "$SYSTEM_PROMPT") && echo same || echo differs'
+[ "$OUT" = same ] && ok "run_agent: the system prompt file holds \$SYSTEM_PROMPT byte for byte" || fail "run_agent: system prompt file ($RC: $OUT)"
+if grep -q '^run --request ' "$FAKE_RT_LOG" && [ "$(sed -n 2p "$FAKE_RT_LOG" | jq -r '.resume_session')" = sess-7 ] \
+  && [ "$(sed -n 2p "$FAKE_RT_LOG" | jq -r '.system_prompt_file')" = "$RTDIR/system_prompt.md" ]; then
+  ok "run_agent: runs the adapter with the request, resume session and prompt file"
+else
+  fail "run_agent: adapter call ($(cat "$FAKE_RT_LOG"))"
+fi
+
+# An error or max_turns outcome always carries an error; quota keeps the driver's own fallback.
+for oc in error max_turns; do
+  reset_fake
+  fake_result 1 "{\"outcome\":\"$oc\",\"session_id\":null,\"final_text\":\"\",\"error\":\"\"}"
+  harness '{"runtime":"fake"}' ai "$RUN_BODY"
+  check "$oc with an empty error gets a fallback" ".o == \"$oc\" and .er == \"agent runtime fake reported outcome '$oc' without an error\""
+done
+reset_fake
+fake_result 1 '{"outcome":"quota_exhausted","session_id":"s-3","final_text":"","error":"","resume_at":1767225600}'
+harness '{"runtime":"fake"}' ai "$RUN_BODY"
+check "quota_exhausted with an empty error is not rewritten" '.o == "quota_exhausted" and .er == ""'
+
+# --- runtime_prepare / runtime_finish ---
+reset_fake
+printf 'section text\n\n' > "$FAKE_RT_DIR/prepare.1.stdout"
+harness '{"runtime":"fake"}' ai "$REQ_BODY"'
+runtime_prepare
+printf "%s|%s" "$RUNTIME_PREPARED" "$RUNTIME_PROMPT_SECTION"'
+[ "$RC" = 0 ] && [ "$OUT" = "true|section text" ] && ok "prepare: the section is captured as \$(...) captures it" || fail "prepare: section ($RC: $OUT)"
+reset_fake
+printf 'first\nbad thing\n' > "$FAKE_RT_DIR/prepare.1.stdout"
+printf 1 > "$FAKE_RT_DIR/prepare.1.rc"
+harness '{"runtime":"fake"}' ai "$REQ_BODY"'
+runtime_prepare
+echo reached'
+if [ "$RC" = 1 ] && [ "$OUT" != reached ] && jq -e '.status == "failed" and (.error_message | contains("could not prepare this node: bad thing"))' "$CAPTURE" >/dev/null 2>&1; then
+  ok "prepare: a failure fails the node with the adapter's last line"
+else
+  fail "prepare: failure ($RC: $OUT)"
+fi
+reset_fake
+: > "$FAKE_RT_DIR/prepare.1.bg"
+printf 'with background\n' > "$FAKE_RT_DIR/prepare.1.stdout"
+HARNESS_ALARM=5 harness '{"runtime":"fake"}' ai "$REQ_BODY"'
+runtime_prepare
+echo "$RUNTIME_PROMPT_SECTION"'
+[ "$RC" = 0 ] && [ "$OUT" = "with background" ] && ok "prepare: a background process on the adapter's stderr does not hang it" || fail "prepare: background process ($RC: $OUT)"
+
+reset_fake
+harness '{"runtime":"fake"}' ai "$REQ_BODY"'
+runtime_finish
+echo done'
+[ "$RC" = 0 ] && [ ! -s "$FAKE_RT_LOG" ] && ok "finish: a no-op before prepare" || fail "finish: no-op ($RC: $(cat "$FAKE_RT_LOG"))"
+reset_fake
+printf 1 > "$FAKE_RT_DIR/finish.1.rc"
+harness '{"runtime":"fake"}' ai "$REQ_BODY"'
+runtime_prepare
+runtime_finish
+echo done'
+[ "$RC" = 0 ] && [ "$OUT" = done ] && grep -q '^finish --request ' "$FAKE_RT_LOG" \
+  && ok "finish: runs after prepare and ignores a failure" || fail "finish: after prepare ($RC: $OUT)"
+
+reset_fake
+harness '{"runtime":"fake"}' ai "$REQ_BODY"'
+runtime_prepare
+SYSTEM_PROMPT=x
+run_agent "retry prompt" "sess-9"
+runtime_finish'
+FIN_REQ=$(awk '/^finish --request /{getline; print; exit}' "$FAKE_RT_LOG")
+if [ "$RC" = 0 ] && jq -e '.prompt == "" and .resume_session == null and .system_prompt_file == null' <<< "$FIN_REQ" >/dev/null 2>&1; then
+  ok "finish: the request is prepare-shaped, not the last attempt's"
+else
+  fail "finish: stale request ($RC: $FIN_REQ)"
+fi
+
+reset_fake
+printf 64 > "$FAKE_RT_DIR/prepare.1.rc"
+harness '{"runtime":"fake"}' ai "$REQ_BODY"'
+runtime_prepare
+echo reached'
+if [ "$RC" = 1 ] && jq -e '.error_message | endswith("could not prepare this node: exit 64")' "$CAPTURE" >/dev/null 2>&1; then
+  ok "prepare: a failure with no stdout reports the exit status"
+else
+  fail "prepare: empty failure ($RC: $(cat "$CAPTURE" 2>/dev/null))"
+fi
+
+# --- export / import pass-through ---
+reset_fake
+printf '/out/dir/sess.jsonl.gz\n' > "$FAKE_RT_DIR/export-session.1.stdout"
+printf 'resume prompt\n' > "$FAKE_RT_DIR/import-session.1.stdout"
+printf 1 > "$FAKE_RT_DIR/export-session.2.rc"
+printf 1 > "$FAKE_RT_DIR/import-session.2.rc"
+harness '{"runtime":"fake"}' ai '
+a=$(runtime_export_session sess-1 /out/dir)
+b=$(runtime_import_session sess-1 /in/file)
+c=0; runtime_export_session sess-2 /out/dir || c=$?
+d=0; runtime_import_session sess-2 /in/file || d=$?
+printf "%s|%s|%s|%s" "$a" "$b" "$c" "$d"'
+[ "$OUT" = "/out/dir/sess.jsonl.gz|resume prompt|1|1" ] && ok "export and import keep their stdout and status" || fail "export/import ($RC: $OUT)"
+grep -qx 'export-session --session sess-1 --out-dir /out/dir' "$FAKE_RT_LOG" \
+  && grep -qx 'import-session --session sess-1 --in /in/file' "$FAKE_RT_LOG" \
+  && ok "export and import pass the adapter's flags" || fail "export/import flags ($(cat "$FAKE_RT_LOG"))"
+
+# --- The whole driver, through the golden suite's sandbox ---
+# shellcheck source=/dev/null
+source "$SANDBOX_LIB"
+GOLD="$BASE/../claude-code/test/golden"
+sandbox_case() { # <name> <config-source> <jq filter for the config>; sets SB
+  local name="$1" src="$2" filter="$3" scn="$TESTDIR/scn-$1"
+  SB="$TESTDIR/sb-$name"
+  mkdir -p "$scn" "$SB"
+  jq "$filter" "$GOLD/$src/config.json" > "$scn/config.json"
+  cp "$GOLD/$src/env" "$scn/env"
+  sandbox_init "$SB" && sandbox_install "$SB" && sandbox_run "$SB" "$scn"
+}
+whole_driver_fails() { # <label> <config-source> <jq filter> <expected substring>
+  local cb
+  if sandbox_case "$1" "$2" "$3"; then :; fi
+  cb="$SB/calls/callback/1.json"
+  if jq -e --arg m "$4" '.status == "failed" and (.error_message | contains($m))' "$cb" >/dev/null 2>&1 \
+    && [ ! -f "$SB/calls/artifact.log" ] && [ ! -s "$SB/calls/unexpected" ] && [ "$(cat "$SB/calls/exit-code")" = 1 ]; then
+    ok "driver: $1"
+  else
+    fail "driver: $1 ($(cat "$cb" 2>/dev/null | head -c 300))"
+  fi
+}
+whole_driver_fails "a path-like runtime name fails before any artifact call" single-fresh-success '.runtime = "../x"' "unsupported agent runtime name"
+whole_driver_fails "an uppercase runtime name fails before any artifact call" single-fresh-success '.runtime = "Fake!"' "unsupported agent runtime name"
+whole_driver_fails "a runtime missing from the image fails before any artifact call" single-fresh-success '.runtime = "nosuch"' "agent-runtime-nosuch"
+if jq -e '.error_message | contains("'"'"'nosuch'"'"'")' "$SB/calls/callback/1.json" >/dev/null 2>&1; then ok "driver: the failure names the runtime"; else fail "driver: the failure names the runtime"; fi
+
+sandbox_case script-missing-runtime script-node '.runtime = "nosuch"' || true
+if jq -e '.status == "completed"' "$SB/calls/callback/1.json" >/dev/null 2>&1 && grep -qx hi "$SB/run.log"; then
+  ok "driver: a script node reaches its command with no runtime installed"
+else
+  fail "driver: a script node reaches its command ($(head -c 300 "$SB/calls/callback/1.json" 2>/dev/null))"
+fi
+
+echo ""
+echo "Results: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

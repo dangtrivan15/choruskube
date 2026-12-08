@@ -1,0 +1,21 @@
+{
+  "run_id": "r",
+  "node_execution_id": "e",
+  "prompt": "Implement the change the spec describes.\nKeep the public API unchanged.",
+  "callback_url": "http://api.invalid/internal/runs/r/node-executions/e/callback",
+  "output_path": "acme/runs/r/e/out/",
+  "api_server_url": "http://api.invalid",
+  "github_token_url": "http://api.invalid/internal/runs/r/node-executions/e/github-token",
+  "repo_url": "file://{{SB}}/origins/alpha.git",
+  "working_branch": "agent/r-single",
+  "model": "opus",
+  "effort": "high",
+  "max_turns": 7,
+  "needs_pr": true,
+  "run_log_path": "acme/runs/r/run_log.md",
+  "input_artifacts": {
+    "plan/spec.md": "acme/runs/r/plan/out/spec.md",
+    "review/notes.md": "acme/runs/r/review/out/notes.md"
+  },
+  "required_input_artifacts": ["plan/spec.md"]
+}

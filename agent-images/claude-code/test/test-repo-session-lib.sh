@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests for repo-session-lib.sh and the entrypoint blocks that switch on repo_sessions.
+# Tests for repo-session-lib.sh, and the driver blocks that hand repo_sessions to the runtime.
 set -euo pipefail
 
 PASS=0
@@ -12,7 +12,8 @@ fail() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
 
 IMAGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LIB="$IMAGE_DIR/repo-session-lib.sh"
-ENTRYPOINT="$IMAGE_DIR/entrypoint.sh"
+ENTRYPOINT="$IMAGE_DIR/../agent-base/entrypoint.sh"
+ADAPTER="$IMAGE_DIR/agent-runtime-claude-code"
 PROMPT_MD="$IMAGE_DIR/repo-session/prompt.md"
 SERVER="$IMAGE_DIR/repo-session/server.mjs"
 
@@ -197,22 +198,6 @@ EXPECTED_ARGS=$(jq -cn --arg s "$SERVER" --arg d "$SD" \
   && ok "mcp.json: ends with --anthropic-base-url when ANTHROPIC_BASE_URL is set" \
   || fail "mcp.json: ends with --anthropic-base-url when ANTHROPIC_BASE_URL is set ($(jq -c '.mcpServers["repo-session"].args' "$MCP"))"
 
-# --- Auth diagnostic: reports presence only, never the token or its length ---
-DIAG="$TESTDIR/diag.sh"
-{
-  echo 'HOME=/h'
-  awk '/^  echo "=== Pre-claude auth diagnostic ==="/{f=1} f{print} /^  echo "=== End diagnostic ==="/{exit}' "$ENTRYPOINT" \
-    | grep -v 'claude --version'
-} > "$DIAG"
-diag() { env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_BASE_URL "$@" bash "$DIAG" 2>&1; }
-D_VIA=$(diag ANTHROPIC_BASE_URL=http://w/x CLAUDE_CODE_OAUTH_TOKEN=tok-sekrit-1)
-D_TOK=$(diag CLAUDE_CODE_OAUTH_TOKEN=tok-sekrit-1)
-D_NONE=$(diag)
-grep -qxF 'Claude: via Worker' <<< "$D_VIA" && ok "diagnostic: via Worker with a base URL" || fail "diagnostic: via Worker with a base URL"
-grep -qxF 'CLAUDE_CODE_OAUTH_TOKEN: present' <<< "$D_TOK" && ok "diagnostic: token present" || fail "diagnostic: token present"
-grep -qxF 'CLAUDE_CODE_OAUTH_TOKEN: MISSING' <<< "$D_NONE" && ok "diagnostic: token missing" || fail "diagnostic: token missing"
-if grep -qE 'sekrit|length|http://w' <<< "$D_VIA$D_TOK$D_NONE"; then fail "diagnostic leaks a value or length"; else ok "diagnostic prints no value or length"; fi
-
 # The generated command line must be one the real server accepts.
 SERVER_CONFIG="$TESTDIR/server-config.json"
 jq -n --argjson r "$TWO" '{repos: $r}' > "$SERVER_CONFIG"
@@ -232,7 +217,9 @@ set -e
   || fail "mcp.json's command line starts the real server and lists ask_repos (rc=$SERVER_RC: $SERVER_OUT)"
 REPO_SESSION_CONFIG=/workspace/config.json
 
-# --- Test 7: Step 3 appends the section only with the flag on ---
+# --- Test 7: the workspace section follows Step 3's clones; repo sessions put the runtime's there ---
+# Step 3, cut at its first unindented fi, then the workspace-section block, with the section the
+# runtime's prepare printed stubbed. The adapter suite pins what prepare prints.
 make_origin() {
   # $1 = repo name; leaves a bare repo at $TESTDIR/origins/$1.git with one commit
   local seed="$TESTDIR/origins/$1-seed"
@@ -245,244 +232,154 @@ make_origin() {
 }
 make_origin alpha
 make_origin beta
+RT_SECTION_STUB=$(printf '## Repository workspace\nTHE RUNTIME SECTION\n')
 
 run_step3() {
-  # $1 = REPO_SESSIONS value, $2 = case dir. Writes the composed SYSTEM_PROMPT to $2/prompt.
+  # $1 = REPO_SESSIONS value, $2 = case dir, $3 = EXECUTOR_TYPE, $4 = "norepos" for a run with
+  # no repos. Writes the composed SYSTEM_PROMPT to $2/prompt.
   local case_dir="$2"
   mkdir -p "$case_dir"
-  jq -n --arg ua "file://$TESTDIR/origins/alpha.git" --arg pa "$case_dir/repo/alpha" \
-    --arg ub "file://$TESTDIR/origins/beta.git" --arg pb "$case_dir/repo/beta" \
-    '{repos: [{name: "alpha", url: $ua, local_path: $pa}, {name: "beta", url: $ub, local_path: $pb}]}' \
-    > "$case_dir/config.json"
+  if [ "${4:-}" = norepos ]; then
+    echo '{}' > "$case_dir/config.json"
+  else
+    jq -n --arg ua "file://$TESTDIR/origins/alpha.git" --arg pa "$case_dir/repo/alpha" \
+      --arg ub "file://$TESTDIR/origins/beta.git" --arg pb "$case_dir/repo/beta" \
+      '{repos: [{name: "alpha", url: $ua, local_path: $pa}, {name: "beta", url: $ub, local_path: $pb}]}' \
+      > "$case_dir/config.json"
+  fi
   {
     echo 'set -euo pipefail'
-    printf 'source %q\n' "$LIB"
     echo 'SYSTEM_PROMPT="BASE"'
     echo 'REPO_URL=""'
     echo 'WORKING_BRANCH=""'
     printf 'REPO_SESSIONS=%q\n' "$1"
+    printf 'EXECUTOR_TYPE=%q\n' "$3"
+    printf 'RUNTIME_PROMPT_SECTION=%q\n' "$RT_SECTION_STUB"
     echo 'rebase_onto_default() { :; }'
     echo 'finish_repo_bases() { :; }'
     awk '/^# --- Step 3:/{f=1} f{print} f && /^fi$/{exit}' "$ENTRYPOINT" | sed "s#/workspace/config.json#$case_dir/config.json#g"
+    awk '/^# --- Workspace section of the system prompt ---/{f=1} /^# Narrate the Task identity/{f=0} f' "$ENTRYPOINT"
     printf 'printf "%%s" "$SYSTEM_PROMPT" > %q\n' "$case_dir/prompt"
   } > "$case_dir/step3.sh"
   bash "$case_dir/step3.sh" > "$case_dir/out" 2>&1
 }
 
-if run_step3 false "$TESTDIR/s3-off"; then
+if run_step3 false "$TESTDIR/s3-off" ai; then
   ok "Step 3, flag off: exits 0"
 else
   fail "Step 3, flag off: exits 0 ($(cat "$TESTDIR/s3-off/out"))"
 fi
 P_OFF=$(cat "$TESTDIR/s3-off/prompt" 2>/dev/null || true)
 grep -q '^## Multi-Repository Workspace$' <<< "$P_OFF" && ! grep -q '^## Repository workspace$' <<< "$P_OFF" \
-  && ok "Step 3, flag off: today's Multi-Repository Workspace section only" \
-  || fail "Step 3, flag off: today's Multi-Repository Workspace section only ($P_OFF)"
+  && grep -qF "$TESTDIR/s3-off/repo/beta" <<< "$P_OFF" \
+  && ok "Step 3, flag off: today's Multi-Repository Workspace section only, naming the clones" \
+  || fail "Step 3, flag off: today's Multi-Repository Workspace section only, naming the clones ($P_OFF)"
 [ -f "$TESTDIR/s3-off/repo/alpha/README" ] && [ -f "$TESTDIR/s3-off/repo/beta/README" ] \
   && ok "Step 3, flag off: both repos cloned" || fail "Step 3, flag off: both repos cloned"
 
-if run_step3 true "$TESTDIR/s3-on"; then
+if run_step3 true "$TESTDIR/s3-on" ai; then
   ok "Step 3, flag on: exits 0"
 else
   fail "Step 3, flag on: exits 0 ($(cat "$TESTDIR/s3-on/out"))"
 fi
-P_ON=$(cat "$TESTDIR/s3-on/prompt" 2>/dev/null || true)
-grep -q '^## Repository workspace$' <<< "$P_ON" && ! grep -q '^## Multi-Repository Workspace$' <<< "$P_ON" \
-  && ok "Step 3, flag on: the Repository workspace section replaces it" \
-  || fail "Step 3, flag on: the Repository workspace section replaces it ($P_ON)"
-grep -qF "$TESTDIR/s3-on/repo/beta" <<< "$P_ON" && grep -q 'ask_repos' <<< "$P_ON" \
-  && ok "Step 3, flag on: the multi section names the clones" || fail "Step 3, flag on: the multi section names the clones"
+# Byte for byte: the base, one blank line, the runtime's section, nothing after it.
+[ "$(cat "$TESTDIR/s3-on/prompt" 2>/dev/null; printf x)" = "$(printf 'BASE\n\n%sx' "$RT_SECTION_STUB")" ] \
+  && ok "Step 3, flag on: the runtime's section replaces it, after one blank line" \
+  || fail "Step 3, flag on: the runtime's section replaces it, after one blank line ($(cat "$TESTDIR/s3-on/prompt" 2>/dev/null))"
 [ -f "$TESTDIR/s3-on/repo/alpha/README" ] && [ -f "$TESTDIR/s3-on/repo/beta/README" ] \
   && ok "Step 3, flag on: both repos cloned" || fail "Step 3, flag on: both repos cloned"
 
-# --- Test 8: Step 3b sets the mode, cwd, workspace roots and state dir ---
-# Extracted up to the heartbeat setup, which needs the image's quota-lib.sh.
+# A script node never prepares a runtime, so it has no runtime section to show.
+run_step3 true "$TESTDIR/s3-script" script || true
+P_SCRIPT=$(cat "$TESTDIR/s3-script/prompt" 2>/dev/null || true)
+grep -q '^## Multi-Repository Workspace$' <<< "$P_SCRIPT" && ! grep -qF 'THE RUNTIME SECTION' <<< "$P_SCRIPT" \
+  && ok "Step 3, flag on, script node: the Multi-Repository Workspace section" \
+  || fail "Step 3, flag on, script node: the Multi-Repository Workspace section ($P_SCRIPT)"
+run_step3 true "$TESTDIR/s3-norepos" ai norepos || true
+[ "$(cat "$TESTDIR/s3-norepos/prompt" 2>/dev/null)" = BASE ] \
+  && ok "Step 3, no repos: no workspace section at all" \
+  || fail "Step 3, no repos: no workspace section at all ($(cat "$TESTDIR/s3-norepos/prompt" 2>/dev/null))"
+
+# --- Test 8: Step 3b hands the runtime its workdir, every clone, and the progress file ---
+# Step 3b cut by marker, with runtime_prepare stubbed to report what it was handed. The
+# adapter suite's mode/cwd/--add-dir matrix pins what the runtime makes of them.
 run_step3b() {
-  # $1 = REPO_SESSIONS, $2 = repos json, $3 = dir standing in for /workspace/repo, $4 = state dir
+  # $1 = REPOS_JSON, $2 = dir standing in for /workspace/repo, $3 = dir standing in for /tmp,
+  # $4 = EXECUTOR_TYPE
   local harness="$TESTDIR/step3b.sh"
-  # The lib names /workspace/repo too, and Step 3b checks that the folder exists.
-  sed "s#/workspace/repo#$3#g" "$LIB" > "$TESTDIR/step3b-lib.sh"
   {
     echo 'set -euo pipefail'
-    printf 'source %q\n' "$TESTDIR/step3b-lib.sh"
-    printf 'REPO_SESSION_BASE_PROMPT=%q\n' "$BASE_PROMPT_FIXTURE"
-    printf 'REPO_SESSION_PROMPT=%q\n' "$PROMPT_MD"
-    printf 'REPO_SESSIONS=%q\n' "$1"
-    printf 'REPOS_JSON=%q\n' "$2"
+    printf 'REPOS_JSON=%q\n' "$1"
+    printf 'EXECUTOR_TYPE=%q\n' "$4"
+    echo 'RUNTIME=fake'
     echo 'fail_node_before_run() { echo "FAIL_NODE:$1"; exit 1; }'
-    awk '/^# --- Step 3b:/{f=1} /^export HEARTBEAT_URL=/{f=0} f' "$ENTRYPOINT" \
-      | sed -e "s#/workspace/repo#$3#g" -e "s#/tmp/repo-sessions#$4#g"
-    echo 'echo "RS_MODE=$RS_MODE"'
-    echo 'echo "CLAUDE_CWD=$CLAUDE_CWD"'
-    echo 'echo "ADD_DIRS=${ADD_DIR_ARGS[*]:-none}"'
-    echo 'echo "RS_DIR=${REPO_SESSIONS_DIR:-unset}"'
-    echo "bash -c 'echo \"CHILD_RS_DIR=\${REPO_SESSIONS_DIR:-unset}\"'"
+    echo 'runtime_prepare() { echo "PREPARED:$AGENT_WORKDIR|${AGENT_EXTRA_DIRS[*]:-none}|$AGENT_PROGRESS_FILE"; }'
+    # Only the driver's own /tmp/agent-* paths move: a temp dir may itself sit under /tmp/.
+    grep '^AGENT_RUNTIME_DIR=' "$ENTRYPOINT" | sed "s#/tmp/agent-#$3/agent-#g"
+    awk '/^agent_runtime_dir_init\(\) \{/{f=1} f{print} f && /^}/{exit}' "$ENTRYPOINT"
+    awk '/^# --- Step 3b:/{f=1} /^# --- Workspace section of the system prompt ---/{f=0} f' "$ENTRYPOINT" \
+      | sed -e "s#/tmp/agent-#$3/agent-#g" -e "s#/workspace/repo#$2#g"
+    echo 'echo "WORKDIR=$AGENT_WORKDIR"'
+    echo 'echo "EXTRA=${AGENT_EXTRA_DIRS[*]:-none}"'
+    echo "bash -c 'echo \"CHILD_PROGRESS=\${AGENT_PROGRESS_FILE:-unset}\"'"
   } > "$harness"
   bash "$harness" 2>&1
 }
 
 WS="$TESTDIR/ws"
 mkdir -p "$WS/alpha" "$WS/beta"
-WS_ONE=$(jq -cn --arg p "$WS/alpha" '[{name: "alpha", local_path: $p}]')
 WS_TWO=$(jq -cn --arg a "$WS/alpha" --arg b "$WS/beta" '[{name: "alpha", local_path: $a}, {name: "beta", local_path: $b}]')
 
-OUT=$(run_step3b false "$WS_TWO" "$WS" "$TESTDIR/rs-off" || true)
-grep -qx 'RS_MODE=off' <<< "$OUT" && grep -qx "CLAUDE_CWD=$WS" <<< "$OUT" \
-  && grep -qx "ADD_DIRS=--add-dir $WS/alpha/ --add-dir $WS/beta/" <<< "$OUT" && grep -qx 'RS_DIR=unset' <<< "$OUT" \
-  && [ ! -e "$TESTDIR/rs-off" ] \
-  && ok "Step 3b, flag off: today's cwd and --add-dir per repo, no state dir" \
-  || fail "Step 3b, flag off: today's cwd and --add-dir per repo, no state dir ($OUT)"
+T3B="$TESTDIR/tmp-multi"; mkdir -p "$T3B"
+OUT=$(run_step3b "$WS_TWO" "$WS" "$T3B" ai || true)
+grep -qx "WORKDIR=$WS" <<< "$OUT" && grep -qx "EXTRA=$WS/alpha/ $WS/beta/" <<< "$OUT" \
+  && ok "Step 3b, repos: the workdir is the repo root, and every clone is an extra dir with its trailing slash" \
+  || fail "Step 3b, repos: the workdir is the repo root, and every clone is an extra dir with its trailing slash ($OUT)"
+grep -qx "PREPARED:$WS|$WS/alpha/ $WS/beta/|$T3B/agent-progress/progress.jsonl" <<< "$OUT" \
+  && ok "Step 3b: an AI node's runtime is prepared with them" \
+  || fail "Step 3b: an AI node's runtime is prepared with them ($OUT)"
+grep -qx "CHILD_PROGRESS=$T3B/agent-progress/progress.jsonl" <<< "$OUT" && [ -d "$T3B/agent-progress" ] \
+  && ok "Step 3b: the progress file is exported to children and its dir created" \
+  || fail "Step 3b: the progress file is exported to children and its dir created ($OUT)"
+[ -d "$T3B/agent-runtime" ] && [ "$(stat -c %a "$T3B/agent-runtime" 2>/dev/null || stat -f %Lp "$T3B/agent-runtime")" = 700 ] \
+  && ok "Step 3b: the runtime dir is created private" || fail "Step 3b: the runtime dir is created private"
 
-# No repo cloned: claude runs in the image's WORKDIR, so its transcripts are keyed there.
-for flag in false true; do
-  OUT=$(run_step3b "$flag" "" "$TESTDIR/no-clone" "$TESTDIR/rs-none" || true)
-  grep -qx 'RS_MODE=off' <<< "$OUT" && grep -qx 'CLAUDE_CWD=/workspace' <<< "$OUT" \
-    && grep -qx 'ADD_DIRS=none' <<< "$OUT" && grep -qx 'RS_DIR=unset' <<< "$OUT" \
-    && ok "Step 3b, no repo, flag $flag: cwd /workspace, no --add-dir, no state dir" \
-    || fail "Step 3b, no repo, flag $flag: cwd /workspace, no --add-dir, no state dir ($OUT)"
-done
+# No repo cloned: the runtime runs in the image's WORKDIR, so a parked session is keyed there.
+OUT=$(run_step3b "" "$TESTDIR/no-clone" "$T3B" ai || true)
+grep -qx 'WORKDIR=/workspace' <<< "$OUT" && grep -qx 'EXTRA=none' <<< "$OUT" \
+  && ok "Step 3b, no repo: workdir /workspace, no extra dir" \
+  || fail "Step 3b, no repo: workdir /workspace, no extra dir ($OUT)"
 
-OUT=$(run_step3b true "$WS_ONE" "$WS" "$TESTDIR/rs-one" || true)
-grep -qx 'RS_MODE=one' <<< "$OUT" && grep -qx "CLAUDE_CWD=$WS/alpha" <<< "$OUT" \
-  && grep -qx 'ADD_DIRS=none' <<< "$OUT" && grep -qx 'RS_DIR=unset' <<< "$OUT" && [ ! -e "$TESTDIR/rs-one" ] \
-  && ok "Step 3b, one repo: cwd is the repo root, no --add-dir, no state dir" \
-  || fail "Step 3b, one repo: cwd is the repo root, no --add-dir, no state dir ($OUT)"
+# The legacy single clone is /workspace/repo itself, with no trailing slash.
+mkdir -p "$TESTDIR/single-clone"
+OUT=$(run_step3b "" "$TESTDIR/single-clone" "$T3B" ai || true)
+grep -qx "WORKDIR=$TESTDIR/single-clone" <<< "$OUT" && grep -qx "EXTRA=$TESTDIR/single-clone" <<< "$OUT" \
+  && ok "Step 3b, single repo: the clone is the workdir and its one extra dir" \
+  || fail "Step 3b, single repo: the clone is the workdir and its one extra dir ($OUT)"
 
-OUT=$(run_step3b true "$WS_TWO" "$WS" "$TESTDIR/rs-multi" || true)
-grep -qx 'RS_MODE=multi' <<< "$OUT" && grep -qx "CLAUDE_CWD=$WS" <<< "$OUT" \
-  && grep -qx "ADD_DIRS=--add-dir $WS/alpha/ --add-dir $WS/beta/" <<< "$OUT" \
-  && ok "Step 3b, multi: cwd /workspace/repo, every repo still added" \
-  || fail "Step 3b, multi: cwd /workspace/repo, every repo still added ($OUT)"
-grep -qx "CHILD_RS_DIR=$TESTDIR/rs-multi" <<< "$OUT" \
-  && ok "Step 3b, multi: REPO_SESSIONS_DIR exported to children" \
-  || fail "Step 3b, multi: REPO_SESSIONS_DIR exported to children ($OUT)"
-grep -qF '{{REPO}}' "$TESTDIR/rs-multi/repo-session-system-prompt.md" 2>/dev/null \
-  && ok "Step 3b, multi: repo-session system prompt written" \
-  || fail "Step 3b, multi: repo-session system prompt written"
+OUT=$(run_step3b "$WS_TWO" "$WS" "$T3B" script || true)
+! grep -q '^PREPARED:' <<< "$OUT" && grep -qx "WORKDIR=$WS" <<< "$OUT" \
+  && ok "Step 3b, script node: no runtime is prepared" || fail "Step 3b, script node: no runtime is prepared ($OUT)"
 
 : > "$TESTDIR/not-a-dir"
-OUT=$(run_step3b true "$WS_TWO" "$WS" "$TESTDIR/not-a-dir/rs" || true)
-grep -q '^FAIL_NODE:' <<< "$OUT" \
-  && ok "Step 3b, multi: a state dir it cannot create fails the node through the callback" \
-  || fail "Step 3b, multi: a state dir it cannot create fails the node through the callback ($OUT)"
-
-# --- Test 9: the AI path writes mcp.json after MAX_TURNS gets its default ---
-run_root_args() {
-  # $1 = RS_MODE, $2 = state dir, $3 = MAX_TURNS as read from config.json
-  local harness="$TESTDIR/root_args.sh"
-  {
-    echo 'set -euo pipefail'
-    printf 'source %q\n' "$LIB"
-    printf 'REPO_SESSION_SERVER=%q\n' "$SERVER"
-    printf 'RS_MODE=%q\n' "$1"
-    printf 'REPO_SESSIONS_DIR=%q\n' "$2"
-    printf 'MAX_TURNS=%q\n' "$3"
-    echo 'MAX_RETRIES=""; MODEL=""; EFFORT=""'
-    echo 'unset MAX_MCP_OUTPUT_TOKENS'
-    echo 'fail_node_before_run() { echo "FAIL_NODE:$1"; exit 1; }'
-    awk '/^  # Defaults; config.json/{f=1} /^  # Pre-invocation diagnostic/{f=0} f' "$ENTRYPOINT"
-    echo 'printf "ROOT_ARG:%s\n" ${RS_ROOT_ARGS[@]+"${RS_ROOT_ARGS[@]}"}'
-    echo "bash -c 'echo \"MCP_TOKENS:\${MAX_MCP_OUTPUT_TOKENS:-unset}\"'"
-  } > "$harness"
-  bash "$harness" 2>&1
-}
-
-mkdir -p "$TESTDIR/ai-multi"
-OUT=$(run_root_args multi "$TESTDIR/ai-multi" "" || true)
-[ "$(jq -r '.mcpServers["repo-session"].args | index("--max-turns") as $i | .[$i + 1]' "$TESTDIR/ai-multi/mcp.json" 2>/dev/null)" = "100" ] \
-  && ok "AI path, multi: mcp.json carries the defaulted max turns" \
-  || fail "AI path, multi: mcp.json carries the defaulted max turns ($OUT)"
-EXPECTED_ROOT_ARGS=$(printf 'ROOT_ARG:%s\n' --mcp-config "$TESTDIR/ai-multi/mcp.json" --settings "$EXPECTED_ROOT_SETTINGS")
-[ "$(grep '^ROOT_ARG:' <<< "$OUT")" = "$EXPECTED_ROOT_ARGS" ] \
-  && ok "AI path, multi: run_claude gets --mcp-config and the root's --settings" \
-  || fail "AI path, multi: run_claude gets --mcp-config and the root's --settings ($OUT)"
-# ask_repos returns every repo's answer in one result, which Claude Code cuts at 25,000 tokens by default.
-grep -qx 'MCP_TOKENS:100000' <<< "$OUT" \
-  && ok "AI path, multi: the root claude gets MAX_MCP_OUTPUT_TOKENS=100000" \
-  || fail "AI path, multi: the root claude gets MAX_MCP_OUTPUT_TOKENS=100000 ($OUT)"
-
-for mode in off one; do
-  mkdir -p "$TESTDIR/ai-$mode"
-  OUT=$(run_root_args "$mode" "$TESTDIR/ai-$mode" "" || true)
-  [ "$(grep '^ROOT_ARG:' <<< "$OUT")" = "ROOT_ARG:" ] && [ ! -e "$TESTDIR/ai-$mode/mcp.json" ] \
-    && grep -qx 'MCP_TOKENS:unset' <<< "$OUT" \
-    && ok "AI path, $mode: no MCP server, no extra settings, no MCP output limit" \
-    || fail "AI path, $mode: no MCP server, no extra settings, no MCP output limit ($OUT)"
-done
-
-OUT=$(run_root_args multi "$TESTDIR/not-a-dir/rs" "" || true)
-grep -q '^FAIL_NODE:' <<< "$OUT" \
-  && ok "AI path, multi: an mcp.json it cannot write fails the node through the callback" \
-  || fail "AI path, multi: an mcp.json it cannot write fails the node through the callback ($OUT)"
+OUT=$(run_step3b "$WS_TWO" "$WS" "$TESTDIR/not-a-dir" ai || true)
+grep -q '^FAIL_NODE:agent runtime fake could not prepare this node: ' <<< "$OUT" && ! grep -q '^PREPARED:' <<< "$OUT" \
+  && ok "Step 3b: a runtime dir it cannot create fails the node through the callback" \
+  || fail "Step 3b: a runtime dir it cannot create fails the node through the callback ($OUT)"
 
 # --- Test 10: the rest of the wiring ---
-# run_claude, cut by marker and run with a claude on PATH that prints its own argv.
-mkdir -p "$TESTDIR/argv-bin"
-printf '#!/bin/bash\nprintf "ARG:%%s\\n" "$@" > "%s"\n' "$TESTDIR/claude-argv" > "$TESTDIR/argv-bin/claude"
-chmod +x "$TESTDIR/argv-bin/claude"
-{
-  echo 'set -euo pipefail'
-  printf 'export PATH=%q\n' "$TESTDIR/argv-bin:$PATH"
-  printf 'AGENT_PROGRESS_FILE=%q\n' "$TESTDIR/claude-stream"
-  echo 'stdbuf() { shift; "$@"; }'
-  echo 'MAX_TURNS=7; MODEL=""; EFFORT=""'
-  echo 'ADD_DIR_ARGS=(--add-dir /r/a/)'
-  echo 'RS_ROOT_ARGS=(--mcp-config /s/mcp.json --settings "{\"permissions\":{}}")'
-  awk '/^  # Log tool_use events to \/dev\/stderr/{f=1} /^  # Helper: extract fields/{f=0} f' "$ENTRYPOINT" \
-    | sed "s#/tmp/claude_#$TESTDIR/claude_#g"
-  echo 'run_claude "the prompt" "" "the system prompt" > /dev/null'
-} > "$TESTDIR/run_claude.sh"
-bash "$TESTDIR/run_claude.sh" 2>/dev/null || true
-# || true: a run_claude that never reached claude must fail this test, not end the suite.
-GOT_ARGV=$(grep -A1 -e '^ARG:--add-dir$' -e '^ARG:--mcp-config$' -e '^ARG:--settings$' -e '^ARG:--system-prompt$' \
-  "$TESTDIR/claude-argv" 2>/dev/null | grep -v '^--$' | tr '\n' ' ' || true)
-[ "$GOT_ARGV" = 'ARG:--add-dir ARG:/r/a/ ARG:--mcp-config ARG:/s/mcp.json ARG:--settings ARG:{"permissions":{}} ARG:--system-prompt ARG:the system prompt ' ] \
-  && ok "run_claude passes the workspace roots and RS_ROOT_ARGS to claude, each argument whole" \
-  || fail "run_claude passes the workspace roots and RS_ROOT_ARGS to claude, each argument whole (got: $GOT_ARGV)"
-
-# The AI path's cd and PATH, cut by marker.
-run_cwd_block() {
-  # $1 = RS_MODE, $2 = CLAUDE_CWD
-  {
-    echo 'set -euo pipefail'
-    echo 'unset BASH_DEFAULT_TIMEOUT_MS BASH_MAX_TIMEOUT_MS'
-    printf 'RS_MODE=%q CLAUDE_CWD=%q\n' "$1" "$2"
-    awk '/^  # CLAUDE_CWD \(Step 3b\)/{f=1} /^  # Refresh GitHub token/{f=0} f' "$ENTRYPOINT"
-    echo 'echo "PWD:$(pwd -P)"'
-    echo 'echo "PATH1:${PATH%%:*}"'
-    echo "bash -c 'echo \"BASH_TIMEOUTS:\${BASH_DEFAULT_TIMEOUT_MS:-unset}/\${BASH_MAX_TIMEOUT_MS:-unset}\"'"
-  } > "$TESTDIR/cwd_block.sh"
-  (cd "$TESTDIR" && bash "$TESTDIR/cwd_block.sh" 2>&1)
-}
-CWD_DIR="$(cd "$TESTDIR" && pwd -P)/cwd-target"
-mkdir -p "$CWD_DIR"
-for mode in one multi; do
-  OUT=$(run_cwd_block "$mode" "$CWD_DIR" || true)
-  grep -qx "PWD:$CWD_DIR" <<< "$OUT" && grep -qx 'PATH1:/usr/local/lib/choruskube/heavy-shims' <<< "$OUT" \
-    && ok "AI path, $mode: claude starts in CLAUDE_CWD with the heavy-tool shims first on PATH" \
-    || fail "AI path, $mode: claude starts in CLAUDE_CWD with the heavy-tool shims first on PATH ($OUT)"
-  # A Bash call that waits on the shim's lock past its timeout moves to the background, where
-  # claude -p can kill it at the final answer; children must see the longer default.
-  grep -qx 'BASH_TIMEOUTS:600000/600000' <<< "$OUT" \
-    && ok "AI path, $mode: claude's Bash calls default to the 10-minute maximum" \
-    || fail "AI path, $mode: claude's Bash calls default to the 10-minute maximum ($OUT)"
-done
-OUT=$(run_cwd_block off "$CWD_DIR" || true)
-grep -qx "PWD:$CWD_DIR" <<< "$OUT" && ! grep -q 'heavy-shims' <<< "$OUT" && grep -qx 'BASH_TIMEOUTS:unset/unset' <<< "$OUT" \
-  && ok "AI path, off: claude starts in CLAUDE_CWD without the shims or a changed Bash timeout" \
-  || fail "AI path, off: claude starts in CLAUDE_CWD without the shims or a changed Bash timeout ($OUT)"
 # The node fails when every stream is silent for its heartbeat timeout, and a foreground Bash
 # call is silent: the longest call must end, or move to the background, before that.
 DAG_EXECUTOR="$IMAGE_DIR/../../orchestrator/internal/workflow/dag_executor.go"
 # || true: a moved source file must fail this test by name, not end the suite.
 HEARTBEAT_MIN=$(sed -n 's/^[[:space:]]*heartbeatDuration := \([0-9]*\) \* time.Minute.*/\1/p' "$DAG_EXECUTOR" 2>/dev/null | head -1 || true)
-BASH_MAX_MS=$(sed -n 's/.*export BASH_DEFAULT_TIMEOUT_MS=[0-9]* BASH_MAX_TIMEOUT_MS=\([0-9]*\).*/\1/p' "$ENTRYPOINT" | head -1 || true)
+BASH_MAX_MS=$(sed -n 's/.*export BASH_DEFAULT_TIMEOUT_MS=[0-9]* BASH_MAX_TIMEOUT_MS=\([0-9]*\).*/\1/p' "$ADAPTER" | head -1 || true)
 [ -n "$HEARTBEAT_MIN" ] && [ -n "$BASH_MAX_MS" ] && [ "$BASH_MAX_MS" -lt $(( HEARTBEAT_MIN * 60000 )) ] \
   && ok "the longest Bash call ($BASH_MAX_MS ms) ends inside the agent heartbeat timeout (${HEARTBEAT_MIN} min)" \
   || fail "the longest Bash call ends inside the agent heartbeat timeout (Bash '$BASH_MAX_MS' ms, heartbeat '$HEARTBEAT_MIN' min)"
 
-grep -q '^source /usr/local/bin/repo-session-lib.sh$' "$ENTRYPOINT" \
-  && ok "entrypoint sources repo-session-lib.sh" || fail "entrypoint sources repo-session-lib.sh"
+grep -q '^source "\$RT_DIR/repo-session-lib.sh"$' "$ADAPTER" \
+  && ok "the adapter sources repo-session-lib.sh" || fail "the adapter sources repo-session-lib.sh"
 DOCKERFILE="$IMAGE_DIR/Dockerfile"
 grep -q '^COPY repo-session-lib.sh /usr/local/bin/repo-session-lib.sh$' "$DOCKERFILE" \
   && ok "repo-session-lib.sh is copied into the image" || fail "repo-session-lib.sh is copied into the image"
@@ -635,73 +532,21 @@ printf '%s\n' "$SUMMARY" | grep -qxF 'Repo session alpha: calls=1 turns=2 cost=$
   && printf '%s\n' "$SUMMARY" | grep -qxF 'Repo session beta: calls=0 turns=0 cost=$0.00' \
   && printf '%s\n' "$SUMMARY" | grep -qxF 'Node cost in this pod (root + repo sessions): $0.65' \
   && ok "cost summary counts only the calls this pod started" || fail "cost summary counts only the calls this pod started ($SUMMARY)"
-# The entrypoint's own stamp line, run: it must have the runner's toISOString shape, and a
-# call the runner starts after it must compare at or after it as a string.
-STAMP_LINE=$(grep -m1 '^ *RS_POD_STARTED_AT=' "$ENTRYPOINT" || true)
-STAMP=$(eval "${STAMP_LINE#"${STAMP_LINE%%[! ]*}"}"; printf '%s' "${RS_POD_STARTED_AT:-}")
+# The adapter's own stamp, run: it must have the runner's toISOString shape, and a call the
+# runner starts after it must compare at or after it as a string.
+STAMP_DIR="$TESTDIR/stamp"
+mkdir -p "$STAMP_DIR/progress"
+jq -n --arg d "$STAMP_DIR" '{prompt: null, system_prompt_file: null, tier: null, effort: null, max_turns: 1,
+  workdir: "/workspace", extra_dirs: [], repos: null, resume_session: null, repo_sessions: false,
+  result_file: ($d + "/result.json"), progress_file: ($d + "/progress/progress.jsonl")}' > "$STAMP_DIR/request.json"
+env -i PATH="$PATH" HOME="$STAMP_DIR" CLAUDE_CODE_OAUTH_TOKEN=tok CLAUDE_RT_STATE="$STAMP_DIR/st" \
+  bash "$ADAPTER" prepare --request "$STAMP_DIR/request.json" >/dev/null 2>&1 || true
+STAMP=$(cat "$STAMP_DIR/st/pod_started_at" 2>/dev/null || true)
 LATER=$(node -e 'console.log(new Date().toISOString())')
 if [[ $STAMP =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.000Z$ ]] && [[ ! $LATER < $STAMP ]]; then
   ok "the pod's start stamp has the runner's timestamp form and sorts before its later calls"
 else
   fail "the pod's start stamp has the runner's timestamp form and sorts before its later calls (stamp '$STAMP', later '$LATER')"
-fi
-
-# Entrypoint wiring
-grep -q '^# --- Repo sessions: stop stragglers and report cost ---$' "$ENTRYPOINT" \
-  && ok "entrypoint has the stop-and-report block" || fail "entrypoint has the stop-and-report block"
-
-run_stop_block() {
-  # $1 = RS_MODE, $2 = EXECUTOR_TYPE, $3 = SKIP_AGENT_INVOCATION
-  local harness="$TESTDIR/stop_block.sh"
-  {
-    echo 'set -euo pipefail'
-    printf 'RS_MODE=%q EXECUTOR_TYPE=%q SKIP_AGENT_INVOCATION=%q\n' "$1" "$2" "$3"
-    printf 'REPO_SESSIONS_DIR=%q ROOT_COST_USD=0\n' "$TESTDIR/nostate/none"
-    echo 'repo_sessions_stop_all() { echo STOP_ALL; }'
-    echo 'repo_sessions_cost_summary() { echo COST_SUMMARY; }'
-    awk '/^# --- Repo sessions: stop stragglers/{f=1} /^# --- Failure safety net/{f=0} f' "$ENTRYPOINT"
-    echo 'echo STOP_BLOCK_DONE'
-  } > "$harness"
-  bash "$harness" 2>&1 | tr '\n' ' '
-}
-OUT=$(run_stop_block multi ai false || true)
-[ "$OUT" = 'STOP_ALL COST_SUMMARY STOP_BLOCK_DONE ' ] \
-  && ok "stop-and-report runs after a multi-repo AI node" \
-  || fail "stop-and-report runs after a multi-repo AI node ($OUT)"
-for c in "multi script false" "multi ai true" "off ai false" "one ai false"; do
-  # shellcheck disable=SC2086
-  OUT=$(run_stop_block $c || true)
-  [ "$OUT" = 'STOP_BLOCK_DONE ' ] \
-    && ok "stop-and-report stays silent: RS_MODE/executor/skipped = $c" \
-    || fail "stop-and-report stays silent: RS_MODE/executor/skipped = $c ($OUT)"
-done
-# The progress tail, cut by marker: a line a repo session logs reaches the node's log, and the
-# exit trap stops the tail.
-TAIL_DIR="$TESTDIR/tail"
-mkdir -p "$TAIL_DIR"
-{
-  echo 'set -euo pipefail'
-  echo 'RS_MODE=multi'
-  printf 'REPO_SESSIONS_DIR=%q\n' "$TAIL_DIR"
-  echo 'HEARTBEAT_PID=""'
-  awk '/^cleanup_heartbeat\(\) \{/{f=1} f{print} f && /^}/{exit}' "$ENTRYPOINT"
-  awk '/^  # Repo-session progress lines reach the node log/{f=1} /^  # Attempt 1:/{f=0} f' "$ENTRYPOINT"
-  echo 'sleep 0.5'
-  echo 'echo "[alpha]   → Bash npm test" >> "$REPO_SESSIONS_DIR/progress.log"'
-  echo 'sleep 1'
-  echo 'echo "TAIL_PID:$RS_TAIL_PID"'
-  echo 'cleanup_heartbeat'
-} > "$TESTDIR/tail.sh"
-# To a file, not a pipe: a tail the trap missed would hold a pipe open and hang this suite.
-perl -e 'alarm 10; exec @ARGV' bash "$TESTDIR/tail.sh" > "$TESTDIR/tail.out" 2>&1 || true
-TAIL_OUT=$(cat "$TESTDIR/tail.out")
-TAIL_PID=$(sed -n 's/^TAIL_PID://p' <<< "$TAIL_OUT")
-sleep 0.3
-if grep -qxF '[alpha]   → Bash npm test' <<< "$TAIL_OUT" && [ -n "$TAIL_PID" ] && ! kill -0 "$TAIL_PID" 2>/dev/null; then
-  ok "the progress tail carries repo-session lines to the log, and the exit trap stops it"
-else
-  fail "the progress tail carries repo-session lines to the log, and the exit trap stops it ($TAIL_OUT)"
-  [ -z "$TAIL_PID" ] || kill "$TAIL_PID" 2>/dev/null || true
 fi
 
 # --- Summary ---

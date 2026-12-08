@@ -1,0 +1,31 @@
+{
+  "repos": {
+    "alpha": {
+      "sessionId": "ra1",
+      "calls": [
+        {
+          "startedAt": "2999-01-01T00:00:00.000Z",
+          "endedAt": "2999-01-01T00:01:00.000Z",
+          "turns": 4,
+          "costUsd": 0.2,
+          "isError": false,
+          "quotaResetAt": null
+        }
+      ]
+    },
+    "beta": {
+      "sessionId": null,
+      "calls": [
+        {
+          "startedAt": "2999-01-01T00:00:00.000Z",
+          "endedAt": "2999-01-01T00:00:10.000Z",
+          "turns": 1,
+          "costUsd": 0.01,
+          "isError": true,
+          "quotaResetAt": null
+        }
+      ]
+    }
+  },
+  "active": {}
+}

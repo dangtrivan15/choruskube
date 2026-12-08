@@ -1,0 +1,6 @@
+
+Repository state preserved for the retry:
+- (no repository work to preserve)
+
+Last agent output before the failure:
+API Error: 500 Internal server error

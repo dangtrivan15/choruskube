@@ -1,0 +1,30 @@
+BASE PROMPT
+
+## Repository workspace
+This run spans several repositories, each cloned under <SB>/workspace/repo/:
+- `alpha` at <SB>/workspace/repo/alpha
+- `beta` at <SB>/workspace/repo/beta
+
+Your working directory is <SB>/workspace/repo, which is not itself a git repository.
+Each repository has its own Claude Code session, started in that repository's
+root so its settings, hooks and rules apply. You coordinate them with the
+`ask_repos` tool.
+
+- **Reads may cross repositories.** Use Read, Grep and Glob, and read-only
+  `git log`, `git diff`, `git show` and `git status`, on any repository directly.
+- **Changes go through `ask_repos`.** Edits, builds, tests, `git commit`,
+  `git push` and `gh` happen only in the owning repository's session. The edit
+  tools are blocked for you under <SB>/workspace/repo.
+- **Independent repositories go in one call.** Send their requests together
+  in one `ask_repos` call, which runs them in parallel. When one repository's
+  change depends on another's, send them in order, one call after the other.
+- **Make each instruction self-contained.** A session cannot see this
+  conversation, so give it everything it needs, including any paths under
+  <SB>/workspace/in it should read.
+- **Choose each request's `model`:** `sonnet` for mechanical work, `opus` for work
+  that needs judgment.
+- **Questions come back as answers.** A session that needs input ends its answer
+  with a question; reply with another `ask_repos` call to that repository.
+- **Never start `claude` yourself**, through Bash or any other way.
+- **This node's outputs stay with you.** Writing <SB>/workspace/out, calling
+  `report-result` and using `artifact` happen here, never in a repository session.

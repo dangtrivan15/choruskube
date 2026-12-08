@@ -27,41 +27,17 @@ RUN_ID=$(jq -r '.run_id' "$CONFIG")
 EXECUTOR=$(jq -r '.executor_type // "ai"' "$CONFIG")
 [ "$EXECUTOR" = "ai" ] && ok "executor_type parsed" || fail "executor_type parsed"
 
-# --- Test 2: the turn cap reaches claude as a CLI flag ---
-# settings.json has no maxTurns key, and user settings files are validated
-# strictly — one unrecognized key rejects the whole file, so a cap declared
-# there is silently never applied. --max-turns is the supported mechanism.
+# --- Test 2: the budget block holds both defaults ---
+# The runtime's prepare runs long before the agent branch and is handed the turn cap, so a
+# default applied anywhere later would reach it unset.
 ENTRYPOINT="$(dirname "${BASH_SOURCE[0]}")/../entrypoint.sh"
-grep -q -- '--max-turns "\$MAX_TURNS"' "$ENTRYPOINT" \
-  && ok "claude invoked with --max-turns" || fail "claude invoked with --max-turns"
-grep -qF '  MAX_TURNS="${MAX_TURNS:-100}"' "$ENTRYPOINT" \
-  && ok "MAX_TURNS defined, defaulting to 100" || fail "MAX_TURNS defined, defaulting to 100"
+BUDGET_BLOCK=$(awk '/^# --- Per-node turn\/retry budget/{f=1} /^# Build system prompt/{f=0} f' "$ENTRYPOINT")
+grep -qxF 'MAX_TURNS="${MAX_TURNS:-100}"' <<< "$BUDGET_BLOCK" \
+  && ok "MAX_TURNS defaults to 100 in the budget block" || fail "MAX_TURNS defaults to 100 in the budget block"
+grep -qxF 'MAX_RETRIES="${MAX_RETRIES:-3}"' <<< "$BUDGET_BLOCK" \
+  && ok "MAX_RETRIES defaults to 3 in the budget block" || fail "MAX_RETRIES defaults to 3 in the budget block"
 [ ! -f "$(dirname "${BASH_SOURCE[0]}")/../settings.json" ] \
   && ok "no settings.json shipping an unsupported key" || fail "no settings.json shipping an unsupported key"
-
-# --- Test 2b: progress logging reaches stderr, not /dev/null ---
-# /dev/stderr is a symlink to /proc/self/fd/2, so `2>/dev/null > /dev/stderr`
-# resolves the target to /dev/null and silently discards every line. Assert the
-# ordering in the file, and that the ordering it uses actually emits.
-grep -q "2>/dev/null > /dev/stderr" "$ENTRYPOINT" \
-  && fail "log_progress redirect order discards output" || ok "log_progress redirect order preserved"
-EMITTED=$( ( echo '{"a":1}' | jq -r '.a' > /dev/stderr 2>/dev/null ) 2>&1 )
-[ "$EMITTED" = "1" ] && ok "chosen redirect order emits to stderr" || fail "chosen redirect order emits to stderr"
-
-# --- Test 2c: an errored result is distinguishable from a finished one ---
-# Error results carry is_error and no .result field at all. Folding the last
-# assistant message into CLAUDE_RESULT would make a truncated run look finished.
-ERR_RESULT='{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":2,"terminal_reason":"max_turns","errors":["Reached maximum number of turns (1)"]}'
-R=$(echo "$ERR_RESULT" | jq -r '.result // empty')
-IS_ERR=$(echo "$ERR_RESULT" | jq -r 'if .is_error == true then "true" else "false" end')
-ERRS=$(echo "$ERR_RESULT" | jq -r '(.errors // []) | join("; ")')
-[ -z "$R" ] && ok "error result has no .result" || fail "error result has no .result"
-[ "$IS_ERR" = "true" ] && ok "is_error extracted from error result" || fail "is_error extracted from error result"
-[ -n "$ERRS" ] && ok "errors[] joined for error message" || fail "errors[] joined for error message"
-
-OK_RESULT='{"type":"result","subtype":"success","is_error":false,"result":"done"}'
-[ "$(echo "$OK_RESULT" | jq -r 'if .is_error == true then "true" else "false" end')" = "false" ] \
-  && ok "is_error false on success result" || fail "is_error false on success result"
 
 # --- Test 3: // empty pattern returns blank for absent optional fields ---
 # entrypoint.sh uses `.field // empty` for repo_url, working_branch, etc.
@@ -242,13 +218,6 @@ grep -qF 'Story id: ${STORY_ID}' <<< "$TASK_BLOCK" \
 grep -qF 'Epic id: ${EPIC_ID}' <<< "$TASK_BLOCK" \
   && ok "Triggering Task ids include the Epic id" || fail "Triggering Task ids include the Epic id"
 
-# --- Test 15: --effort reaches run_claude()'s argv construction (structural) ---
-# Mirrors the existing --max-turns assertion style (Test 2): grep the actual
-# entrypoint.sh text rather than a hand-copied fragment, so the assertion tracks
-# the real argv construction.
-grep -qF '${EFFORT:+--effort "$EFFORT"}' "$ENTRYPOINT" \
-  && ok "claude invoked with --effort interpolation" || fail "claude invoked with --effort interpolation"
-
 # --- Test 16: effort field parsing — "xhigh" produces EFFORT=xhigh ---
 # Same jq parsing logic used for MODEL (`.model // empty`).
 cat > "$CONFIG" <<'EOF'
@@ -257,35 +226,10 @@ EOF
 EFFORT=$(jq -r '.effort // empty' "$CONFIG")
 [ "$EFFORT" = "xhigh" ] && ok "effort=xhigh parsed" || fail "effort=xhigh parsed"
 
-# --- Test 17: effort field absent — EFFORT empty, no --effort token in argv ---
-cat > "$CONFIG" <<'EOF'
-{"run_id":"abc","node_execution_id":"xyz","prompt":"test"}
-EOF
-EFFORT=$(jq -r '.effort // empty' "$CONFIG")
-[ -z "$EFFORT" ] && ok "missing effort field // empty returns blank" || fail "missing effort field // empty returns blank"
-# The same ${EFFORT:+--effort "$EFFORT"} interpolation entrypoint.sh uses — with
-# EFFORT empty, bash parameter expansion yields nothing, so no --effort token
-# reaches claude's argv at all.
-ARGV_FRAGMENT="${EFFORT:+--effort "$EFFORT"}"
-[ -z "$ARGV_FRAGMENT" ] && ok "empty EFFORT produces no --effort token in argv" || fail "empty EFFORT produces no --effort token in argv"
-
-# --- Test 18: any effort value reaches claude's argv verbatim ---
-# The entrypoint keeps no allowlist: which levels exist is claude's contract, and
-# a value it does not know only costs a fallback to default effort. Assert the
-# pass-through directly, over levels claude documents plus one it does not, so a
-# re-introduced allowlist fails here instead of silently dropping a valid level.
-for level in low medium high xhigh max ultracode; do
-  printf '{"run_id":"abc","node_execution_id":"xyz","prompt":"test","effort":"%s"}\n' "$level" > "$CONFIG"
-  EFFORT=$(jq -r '.effort // empty' "$CONFIG")
-  ARGV_FRAGMENT="${EFFORT:+--effort "$EFFORT"}"
-  [ "$ARGV_FRAGMENT" = "--effort $level" ] \
-    && ok "effort=$level reaches argv verbatim" || fail "effort=$level reaches argv verbatim"
-done
-
 # --- Test 18b: an unknown effort value does not abort the entrypoint ---
 # Runs the actual entrypoint.sh text (CONFIG_FILE path swapped to a fixture) rather
-# than a hand-copied re-implementation. Nothing between the top of the script and
-# run_claude() inspects the effort value, so an unrecognized one must reach claude.
+# than a hand-copied re-implementation. Nothing between the top of the script and the
+# runtime's request inspects the effort value, so an unrecognized one must reach the runtime.
 # The anchor is the JOB_SECRET check — the next thing that can halt the script after
 # the effort read. Reaching it proves execution passed the read without a gate; an
 # allowlist re-introduced above it would exit first and this message would be absent.
@@ -309,8 +253,8 @@ grep -q "JOB_SECRET environment variable not set" <<< "$EFFORT_OUTPUT" \
   || fail "unknown effort value runs past the effort read"
 
 # --- Test 19: input artifact download loop — absent vs failed, required vs optional ---
-# Runs the real Step 1 block (now through its "# --- Step 2" marker, since the run
-# log fetch and the fail_node_before_run helper both moved inside Step 1) against a
+# Runs the real fail_node_before_run helper and Step 1 block (through its "# --- Step 2"
+# marker, which includes the run log fetch) against a
 # stub `artifact` and a stub `send-callback`, so the exit-4-is-absent /
 # anything-else-fails-the-node branch is exercised without object storage.
 IA_CONFIG="$TESTDIR/config_input_artifacts.json"
@@ -351,7 +295,7 @@ build_step1_harness() {
     printf '  printf stub > "$3"\n'
     printf '  return 0\n'
     printf '}\n'
-    awk '/^# --- Step 1: Pull input artifacts/{f=1} /^# --- Step 2: Configure/{f=0} f' "$ENTRYPOINT"
+    awk '/^# --- Failing a node before the agent runs/{f=1} /^# --- Agent runtime: selection/{f=0} /^# --- Step 1: Pull input artifacts/{f=1} /^# --- Step 2: Configure/{f=0} f' "$ENTRYPOINT"
   }
 }
 
@@ -642,17 +586,14 @@ set -e
   || fail "diverged branch: the rewritten branch reaches origin ($SN_OUT_F)"
 
 # --- Test 22: per-node turn/retry budget — configured values win, absent keeps 100/3 ---
-# The read and the defaults sit in two different parts of entrypoint.sh (config parsing at
-# the top, the assignment inside the AI branch), and a value read at the top is worthless
-# if the assignment shadows it. Extract BOTH real fragments and run them together, same
-# style as Tests 19/21, so the test observes the value claude would actually be launched with.
+# The read, its validation and the defaults all sit in the budget block. Extracted alone it must
+# yield the values the runtime is handed: a default applied later would leave prepare without one.
 build_budget_harness() {
   # $1 = config.json fixture path
   {
     echo 'set -euo pipefail'
     printf 'CONFIG_FILE=%q\n' "$1"
     awk '/^# --- Per-node turn\/retry budget/{f=1} /^# Build system prompt/{f=0} f' "$ENTRYPOINT"
-    grep -E '^  MAX_(TURNS|RETRIES)=' "$ENTRYPOINT"
     echo 'echo "MAX_TURNS=$MAX_TURNS MAX_RETRIES=$MAX_RETRIES"'
   }
 }
@@ -688,44 +629,58 @@ BUDGET_OUT_C=$(bash "$TESTDIR/budget_partial.sh")
   && ok "max_turns configured alone leaves max_retries at its default" \
   || fail "max_turns configured alone leaves max_retries at its default ($BUDGET_OUT_C)"
 
-# --- Test 23: malformed budget values fail loudly before any claude invocation ---
-# Same technique as Test 18 (run the real entrypoint.sh with CONFIG_FILE swapped for a
-# fixture): the guard sits with the other config reads, ahead of JOB_SECRET validation,
-# BuildKit setup and run_claude's definition, so a value that trips it never reaches claude.
+# --- Test 23: malformed budget values fail loudly before the agent runtime is reached ---
+# The whole driver, run in the golden suite's sandbox with a recording agent-runtime-claude-code
+# first on PATH. A value that trips the guard must stop the driver before that runtime is called;
+# the valid control proves the same run does reach it.
+SANDBOX_LIB="$(dirname "${BASH_SOURCE[0]}")/../../claude-code/test/lib/agent-run-sandbox.sh"
+# shellcheck source=/dev/null
+source "$SANDBOX_LIB"
 run_budget_guard() {
-  # $1 = config.json body. Leaves the run's stderr in BUDGET_ERR and its status in BUDGET_RC.
-  local cfg="$TESTDIR/bad_budget_config.json"
-  printf '%s\n' "$1" > "$cfg"
-  local copy="$TESTDIR/entrypoint_budget_check.sh"
-  sed "s#/workspace/config.json#$cfg#g" "$ENTRYPOINT" > "$copy"
-  set +e
-  BUDGET_ERR=$(bash "$copy" 2>&1 >/dev/null)
-  BUDGET_RC=$?
-  set -e
+  # $1 = tag, $2 = config.json keys merged over a minimal AI node. Sets BUDGET_ERR (the run's
+  # output), BUDGET_RC and BUDGET_RT_CALLS (the runtime subcommands called, one per line).
+  local sb="$TESTDIR/budget-sb-$1" scn="$TESTDIR/budget-scn-$1"
+  mkdir -p "$sb" "$scn"
+  jq -n --argjson extra "$2" '{run_id: "r", node_execution_id: "e", prompt: "p", output_path: "acme/runs/r/e/out/",
+    callback_url: "http://api.invalid/internal/runs/r/node-executions/e/callback"} + $extra' > "$scn/config.json"
+  printf 'JOB_SECRET=fake-job-secret-0123456789\n' > "$scn/env"
+  BUDGET_RC=setup BUDGET_ERR="" BUDGET_RT_CALLS=""
+  sandbox_init "$sb" && sandbox_install "$sb" || return 0
+  printf '#!/bin/bash\necho "$1" >> %q\n' "$sb/calls/runtime.log" > "$sb/fakebin/agent-runtime-claude-code"
+  chmod +x "$sb/fakebin/agent-runtime-claude-code"
+  sandbox_run "$sb" "$scn" || true
+  BUDGET_RC=$(cat "$sb/calls/exit-code" 2>/dev/null || echo missing)
+  BUDGET_ERR=$(cat "$sb/run.log" 2>/dev/null || true)
+  BUDGET_RT_CALLS=$(cat "$sb/calls/runtime.log" 2>/dev/null || true)
 }
 
 assert_budget_rejected() {
-  # $1 = label, $2 = config.json body, $3 = substring the error must name
-  run_budget_guard "$2"
-  [ "$BUDGET_RC" -ne 0 ] && ok "$1 exits non-zero" || fail "$1 exits non-zero"
+  # $1 = label, $2 = config.json keys, $3 = substring the error must name
+  run_budget_guard "$(printf '%s' "$1" | tr -c 'A-Za-z0-9' -)" "$2"
+  [ "$BUDGET_RC" != 0 ] && [ "$BUDGET_RC" != setup ] && [ "$BUDGET_RC" != missing ] \
+    && ok "$1 exits non-zero" || fail "$1 exits non-zero (rc=$BUDGET_RC)"
   grep -qF "$3" <<< "$BUDGET_ERR" \
     && ok "$1 logs a clear error" || fail "$1 logs a clear error ($BUDGET_ERR)"
-  grep -q "Claude Code exited" <<< "$BUDGET_ERR" \
-    && fail "$1 reached a claude invocation" || ok "$1 fires before any run_claude()/claude invocation"
+  [ -z "$BUDGET_RT_CALLS" ] \
+    && ok "$1 fires before the agent runtime is called" || fail "$1 reached the agent runtime ($BUDGET_RT_CALLS)"
 }
 
 assert_budget_rejected "non-numeric max_turns" \
-  '{"run_id":"abc","node_execution_id":"xyz","prompt":"test","max_turns":"many"}' \
+  '{"max_turns":"many"}' \
   "unsupported max_turns value 'many'"
 assert_budget_rejected "zero max_turns" \
-  '{"run_id":"abc","node_execution_id":"xyz","prompt":"test","max_turns":0}' \
+  '{"max_turns":0}' \
   "unsupported max_turns value '0'"
 assert_budget_rejected "negative max_retries" \
-  '{"run_id":"abc","node_execution_id":"xyz","prompt":"test","max_retries":-1}' \
+  '{"max_retries":-1}' \
   "unsupported max_retries value '-1'"
 assert_budget_rejected "whitespace-only max_retries" \
-  '{"run_id":"abc","node_execution_id":"xyz","prompt":"test","max_retries":"  "}' \
+  '{"max_retries":"  "}' \
   "must be a positive integer"
+run_budget_guard valid-control '{"max_turns":5,"max_retries":2}'
+grep -qx prepare <<< "$BUDGET_RT_CALLS" \
+  && ok "a valid budget runs on into the agent runtime's prepare (control)" \
+  || fail "a valid budget runs on into the agent runtime's prepare (control: rc=$BUDGET_RC calls='$BUDGET_RT_CALLS')"
 
 # --- Test 24: MAX_RETRIES bounds every attempt loop, and they share one counter ---
 # The main retry, artifact-enforcement, decision-verification, PR-verification and
@@ -740,7 +695,7 @@ ATTEMPT_LOOPS=$(grep -cF '[ $ATTEMPT -lt $MAX_RETRIES ]' "$ENTRYPOINT")
 
 # --- Test 25: the escalation gate runs after every phase that can resume the session ---
 # The gate reads the decision the agent submitted, but each verification phase can resume
-# Claude, and a resumed Claude can call report-result. A gate placed before any of them
+# the agent, and a resumed agent can call report-result. A gate placed before any of them
 # reads a decision that isn't final yet: an agent that escalates while answering the
 # PR-verification retry prompt sails past a gate that already ran, and the completion is
 # then rejected server-side for a missing escalation.md. The gate must therefore sit after
@@ -777,6 +732,23 @@ ESC_BLOCK=$(awk '/# --- Escalation artifact enforcement ---/,/^fi$/' "$ENTRYPOIN
 grep -qF 'additionally' <<< "$ESC_BLOCK" \
   && ok "the escalation gate appends to an earlier phase's ERROR_MESSAGE instead of overwriting it" \
   || fail "the escalation gate appends to an earlier phase's ERROR_MESSAGE instead of overwriting it"
+
+# --- Test: the runtime finishes inline, after the last phase that can resume it ---
+# Whatever the runtime left running must stop before the safety net commits the work it may
+# still be editing; an early exit ends the container, so the EXIT trap need stop only the heartbeat.
+# || true: a missing marker must fail this test by name, not end the suite.
+FINISH_LINE=$(grep -nxF -- '# --- Agent runtime: finish ---' "$ENTRYPOINT" | cut -d: -f1 || true)
+NET_LINE=$(grep -nF -- '# --- Failure safety net' "$ENTRYPOINT" | cut -d: -f1 || true)
+FINISH_BLOCK=$(awk '/^# --- Agent runtime: finish ---/{f=1} /^# --- Failure safety net/{f=0} f' "$ENTRYPOINT")
+[ -n "$FINISH_LINE" ] && [ -n "$NET_LINE" ] && [ -n "$ESC_LINE" ] \
+  && [ "$FINISH_LINE" -gt "$ESC_LINE" ] && [ "$FINISH_LINE" -lt "$NET_LINE" ] \
+  && grep -qx 'runtime_finish' <<< "$FINISH_BLOCK" \
+  && ok "runtime_finish runs inline between the last verification phase and the safety net" \
+  || fail "runtime_finish runs inline between the last verification phase and the safety net (finish=$FINISH_LINE esc=$ESC_LINE net=$NET_LINE)"
+TRAP_FN=$(awk '/^cleanup_heartbeat\(\) \{/{f=1} f{print} f && /^}/{exit}' "$ENTRYPOINT")
+[ "$TRAP_FN" = "$(printf '%s\n' 'cleanup_heartbeat() {' '    kill $HEARTBEAT_PID 2>/dev/null || true' '}')" ] \
+  && grep -qx 'trap cleanup_heartbeat EXIT' "$ENTRYPOINT" \
+  && ok "the EXIT trap stops only the heartbeat" || fail "the EXIT trap stops only the heartbeat ($TRAP_FN)"
 
 # --- Test 19: needs_pr field parsing (mirrors Test 10's need_decision coverage) ---
 # A regression here (e.g. a typo turning .needs_pr into .need_pr) would silently disable
@@ -834,13 +806,16 @@ grep -qF 'git clone --depth 1 --no-single-branch "$repo_url" "$repo_path"' <<< "
   && grep -qF "done < <(echo \"\$REPOS_JSON\" | jq -c '.[]')" <<< "$STEP3_BLOCK" \
   && ok "Step 3 extraction contains the multi-repo clone loop" \
   || fail "Step 3 extraction contains the multi-repo clone loop"
-grep -qF 'repo_sessions_system_prompt_section' <<< "$STEP3_BLOCK" \
-  && grep -qF '## Multi-Repository Workspace' <<< "$STEP3_BLOCK" \
-  && ok "Step 3 extraction contains both system-prompt sections" \
-  || fail "Step 3 extraction contains both system-prompt sections"
 grep -qF 'elif [ -n "$REPO_URL" ]; then' <<< "$STEP3_BLOCK" \
   && ok "Step 3 extraction runs on into the legacy single-repo branch" \
   || fail "Step 3 extraction runs on into the legacy single-repo branch"
+# The runtime's section exists only once its prepare ran, which follows the clones.
+WS_SECTION_BLOCK=$(awk '/^# --- Workspace section of the system prompt ---/{f=1} /^# Narrate the Task identity/{f=0} f' "$ENTRYPOINT")
+grep -qF '${RUNTIME_PROMPT_SECTION}' <<< "$WS_SECTION_BLOCK" \
+  && grep -qF '## Multi-Repository Workspace' <<< "$WS_SECTION_BLOCK" \
+  && ! grep -qF '## Multi-Repository Workspace' <<< "$STEP3_BLOCK" \
+  && ok "both system-prompt sections live in the workspace-section block, not in Step 3" \
+  || fail "both system-prompt sections live in the workspace-section block, not in Step 3"
 
 # --- Test 20: entrypoint.sh's PR-verification block branches on check-prs's exit
 # status (not stdout text, unlike DECISION's "(none)" string-equality idiom), and
@@ -913,62 +888,93 @@ grep -qF 'RESULT_IS:Read test_output.txt for full script output' <<< "$SR_OUT_B"
   && ok "test_output.txt still written when no index exists" \
   || fail "test_output.txt still written when no index exists"
 
-# --- parse_claude_output, run for real under set -euo pipefail ---
-# A stream with no result line (claude killed, crashed or cut off) must leave the
-# shell running: an abort here skips the failure safety net and the callback.
-build_parse_harness() {
-  # $1 = file holding the claude output, $2 = ROOT_COST_USD before the call
+# --- The AI path's result branches, run for real with run_agent stubbed ---
+# Attempt 1 through the result branches, with the real quota helper. Each run_agent call takes
+# the next line of a queue: outcome|session_id|final_text|partial_text|error|resume_at.
+build_branch_harness() {
+  # $1 = queue file, $2 = call log (one "<first prompt line>|<resume session>" per call)
   {
     echo 'set -euo pipefail'
-    printf 'ROOT_COST_USD=%q\n' "$2"
-    awk '/^  # Helper: extract fields from Claude stream-json output/{f=1} /^  # Helper: \(re-\)decide/{f=0} f' "$ENTRYPOINT"
-    printf 'parse_claude_output "$(cat %q)"\n' "$1"
-    echo 'echo "SENTINEL"'
-    echo 'echo "SESSION:$CLAUDE_SESSION_ID"'
-    echo 'echo "RESULT:$CLAUDE_RESULT"'
-    echo 'echo "IS_ERROR:$CLAUDE_IS_ERROR"'
-    echo 'echo "PARTIAL:$CLAUDE_PARTIAL_TEXT"'
-    echo 'echo "COST:$ROOT_COST_USD"'
+    printf 'QUEUE=%q\nCALL_LOG=%q\n' "$1" "$2"
+    echo 'MAX_RETRIES=3; ATTEMPT=1; RESUME_SESSION_ID=""; RESUME_PROMPT="resume"; FULL_PROMPT="the full prompt"'
+    echo 'QUOTA_RESET_AT=""; RESULT="completed"; RESULT_STATUS=completed; ERROR_MESSAGE=""'
+    cat <<'STUB'
+run_agent() {
+  local n line
+  n=$(( $(wc -l < "$CALL_LOG" | tr -d ' ') + 1 ))
+  printf '%s|%s\n' "${1%%$'\n'*}" "${2:-}" >> "$CALL_LOG"
+  line=$(sed -n "${n}p" "$QUEUE")
+  IFS='|' read -r AGENT_OUTCOME AGENT_SESSION_ID AGENT_RESULT AGENT_PARTIAL_TEXT AGENT_ERROR AGENT_RESUME_AT <<< "$line"
+  AGENT_IS_ERROR=true
+  [ "$AGENT_OUTCOME" != completed ] || AGENT_IS_ERROR=false
+  AGENT_TURNS=1
+}
+STUB
+    awk '/^  # Helper: \(re-\)decide/{f=1} /^  # Prepend Run ID/{f=0} f' "$ENTRYPOINT"
+    awk '/^  # Attempt 1:/{f=1} /^  # \$ATTEMPT is shared/{f=0} f' "$ENTRYPOINT"
+    echo 'printf "STATUS:%s\nERROR:%s\nRESULT:%s\nATTEMPTS:%s\nQUOTA:%s\n" "$RESULT_STATUS" "$ERROR_MESSAGE" "$RESULT" "$ATTEMPT" "$QUOTA_RESET_AT"'
   }
 }
-run_parse() {
-  # $1 = tag, $2 = claude output, $3 = ROOT_COST_USD before the call
-  printf '%s' "$2" > "$TESTDIR/parse_$1.out"
-  build_parse_harness "$TESTDIR/parse_$1.out" "$3" > "$TESTDIR/parse_$1.sh"
-  PARSE_RC=0
-  PARSE_OUT=$(bash "$TESTDIR/parse_$1.sh" 2>&1) || PARSE_RC=$?
+BR_N=0
+run_branches() {
+  # $@ = queue lines. Sets BR_OUT, BR_RC and BR_CALLS.
+  BR_N=$((BR_N + 1))
+  local q="$TESTDIR/branch_$BR_N.queue" log="$TESTDIR/branch_$BR_N.calls"
+  printf '%s\n' "$@" > "$q"
+  : > "$log"
+  build_branch_harness "$q" "$log" > "$TESTDIR/branch_$BR_N.sh"
+  BR_RC=0
+  BR_OUT=$(bash "$TESTDIR/branch_$BR_N.sh" 2>&1) || BR_RC=$?
+  BR_CALLS=$(cat "$log")
 }
-INIT_LINE='{"type":"system","subtype":"init","session_id":"sess-cut"}'
-ASSISTANT_LINE='{"type":"assistant","message":{"content":[{"type":"text","text":"halfway there"}]}}'
+br_has() { grep -qxF "$1" <<< "$BR_OUT"; }
 
-run_parse no_result "$INIT_LINE
-$ASSISTANT_LINE
-" 0.5
-if [ "$PARSE_RC" -eq 0 ] && grep -qx 'SENTINEL' <<< "$PARSE_OUT" \
-    && grep -qx 'SESSION:sess-cut' <<< "$PARSE_OUT" && grep -qx 'RESULT:' <<< "$PARSE_OUT" \
-    && grep -qx 'IS_ERROR:false' <<< "$PARSE_OUT" && grep -qx 'PARTIAL:halfway there' <<< "$PARSE_OUT" \
-    && grep -qx 'COST:0.500000' <<< "$PARSE_OUT"; then
-  ok "parse_claude_output survives a stream with no result line"
+# An error outcome reports the runtime's own error, then the attempts it took.
+MAXT_ERR='Claude reported is_error (subtype=error_max_turns, terminal_reason=max_turns): Reached maximum number of turns (100)'
+run_branches "max_turns|s1||half|$MAXT_ERR|" "max_turns|s1||half|$MAXT_ERR|" "max_turns|s1||half|$MAXT_ERR|"
+if [ "$BR_RC" = 0 ] && br_has "ERROR:$MAXT_ERR (after 3 attempts)" && br_has 'STATUS:failed' && br_has 'RESULT:half' \
+    && br_has 'ATTEMPTS:3'; then
+  ok "an error outcome's message is the runtime's error, then (after N attempts)"
 else
-  fail "parse_claude_output survives a stream with no result line (rc=$PARSE_RC: $PARSE_OUT)"
+  fail "an error outcome's message is the runtime's error, then (after N attempts) (rc=$BR_RC: $BR_OUT)"
 fi
+[ "$BR_CALLS" = "$(printf '%s\n' 'the full prompt|' 'Your previous session was interrupted before producing a final result. Either you were cut off mid-task and should continue where you left off, or you completed the work but forgot to write your result as a final message. Please complete the task and provide your result as your final response.|s1' 'Your previous session was interrupted before producing a final result. Either you were cut off mid-task and should continue where you left off, or you completed the work but forgot to write your result as a final message. Please complete the task and provide your result as your final response.|s1')" ] \
+  && ok "the retry loop resumes the session with today's retry prompt" \
+  || fail "the retry loop resumes the session with today's retry prompt ($BR_CALLS)"
 
-run_parse empty "" 0
-if [ "$PARSE_RC" -eq 0 ] && grep -qx 'SENTINEL' <<< "$PARSE_OUT" && grep -qx 'SESSION:' <<< "$PARSE_OUT"; then
-  ok "parse_claude_output survives an empty stream"
-else
-  fail "parse_claude_output survives an empty stream (rc=$PARSE_RC: $PARSE_OUT)"
-fi
+NORES_ERR='Claude produced no result (last subtype=none, exit=1)'
+run_branches "error|s1||cut|$NORES_ERR|" "error|s1||cut|$NORES_ERR|" "error|s1||cut|$NORES_ERR|"
+br_has "ERROR:$NORES_ERR (after 3 attempts)" && br_has 'RESULT:cut' \
+  && ok "a stream with no result reads as the runtime's error, then (after N attempts)" \
+  || fail "a stream with no result reads as the runtime's error, then (after N attempts) ($BR_OUT)"
 
-# total_cost_usd adds to the running total without awk's 6-significant-digit rounding.
-run_parse cost "$INIT_LINE
-"'{"type":"result","subtype":"success","is_error":false,"result":"done","num_turns":2,"total_cost_usd":0.123456}
-' 100.5
-if [ "$PARSE_RC" -eq 0 ] && grep -qx 'RESULT:done' <<< "$PARSE_OUT" && grep -qx 'COST:100.623456' <<< "$PARSE_OUT"; then
-  ok "parse_claude_output adds the attempt's cost to the root's running total"
-else
-  fail "parse_claude_output adds the attempt's cost to the root's running total (rc=$PARSE_RC: $PARSE_OUT)"
-fi
+run_branches "completed|s1||partial||" "completed|s1||partial||" "completed|s1||partial||"
+br_has 'ERROR:the agent produced no result after 3 attempts' && br_has 'STATUS:failed' && br_has 'RESULT:partial' \
+  && ok "a completed run with no final text reports that the agent produced no result" \
+  || fail "a completed run with no final text reports that the agent produced no result ($BR_OUT)"
+
+# The retry is keyed on the final text, never on the outcome: an error with text is not resumed.
+run_branches "error|s1|API Error: 500||Claude reported is_error (subtype=error_during_execution)|"
+br_has 'ATTEMPTS:1' && br_has 'ERROR:Claude reported is_error (subtype=error_during_execution) (after 1 attempts)' \
+  && br_has 'RESULT:API Error: 500' && [ "$(grep -c . <<< "$BR_CALLS")" = 1 ] \
+  && ok "an error outcome with final text is not retried" || fail "an error outcome with final text is not retried ($BR_OUT / $BR_CALLS)"
+run_branches "completed|s1||||" "completed|s1|done|||"
+br_has 'ATTEMPTS:2' && br_has 'STATUS:completed' && br_has 'RESULT:done' && br_has 'ERROR:' \
+  && ok "a completed run with no final text is resumed until one arrives" \
+  || fail "a completed run with no final text is resumed until one arrives ($BR_OUT)"
+run_branches "error||||agent runtime claude-code failed without a result (exit 3)|"
+br_has 'ATTEMPTS:1' && br_has 'ERROR:agent runtime claude-code failed without a result (exit 3) (after 1 attempts)' \
+  && ok "a run with no session id is not resumed" || fail "a run with no session id is not resumed ($BR_OUT)"
+
+# A quota stop parks: status failed until the park block, the reason the runtime gave, no retry.
+run_branches "quota_exhausted|s1|You've hit your limit||Claude quota exhausted|1787230680"
+br_has 'QUOTA:1787230680' && br_has 'STATUS:failed' && br_has 'ATTEMPTS:1' && br_has "RESULT:You've hit your limit" \
+  && grep -q '^ERROR:Claude quota exhausted; resuming at ' <<< "$BR_OUT" \
+  && ok "a quota outcome arms the park with the runtime's reason" || fail "a quota outcome arms the park with the runtime's reason ($BR_OUT)"
+run_branches "quota_exhausted|s1|limit text|||1787230680"
+grep -q '^ERROR:quota exhausted; resuming at ' <<< "$BR_OUT" && br_has 'RESULT:limit text' && br_has 'ATTEMPTS:1' \
+  && ok "a quota outcome without an error text still names the quota" \
+  || fail "a quota outcome without an error text still names the quota ($BR_OUT)"
 
 # --- Summary ---
 echo ""

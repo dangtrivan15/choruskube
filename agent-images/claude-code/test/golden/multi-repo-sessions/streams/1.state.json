@@ -1,0 +1,7 @@
+{
+  "repos": {
+    "alpha": {"sessionId": "ra1", "calls": [{"startedAt": "2999-01-01T00:00:00.000Z", "endedAt": "2999-01-01T00:01:00.000Z", "turns": 4, "costUsd": 0.2, "isError": false, "quotaResetAt": null}]},
+    "beta": {"sessionId": "rb1", "calls": [{"startedAt": "2999-01-01T00:00:00.000Z", "endedAt": "2999-01-01T00:00:30.000Z", "turns": 2, "costUsd": 0.1, "isError": false, "quotaResetAt": null}]}
+  },
+  "active": {}
+}

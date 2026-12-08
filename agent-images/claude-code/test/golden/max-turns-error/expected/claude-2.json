@@ -1,0 +1,30 @@
+{
+  "argv": [
+    "-p",
+    "Your previous session was interrupted before producing a final result. Either you were cut off mid-task and should continue where you left off, or you completed the work but forgot to write your result as a final message. Please complete the task and provide your result as your final response.",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--dangerously-skip-permissions",
+    "--disallowed-tools",
+    "AskUserQuestion",
+    "--max-turns",
+    "7",
+    "--add-dir",
+    "<SB>/workspace/repo",
+    "--resume",
+    "s1"
+  ],
+  "cwd": "<SB>/workspace/repo",
+  "env": {
+    "ANTHROPIC_BASE_URL": null,
+    "CLAUDE_CODE_OAUTH_TOKEN": "<CLAUDE_CODE_OAUTH_TOKEN>",
+    "MAX_MCP_OUTPUT_TOKENS": null,
+    "BASH_DEFAULT_TIMEOUT_MS": null,
+    "BASH_MAX_TIMEOUT_MS": null,
+    "GH_TOKEN_set": false,
+    "PATH_first": "<SB>/fakebin"
+  },
+  "stream": "2.jsonl",
+  "resume_transcript": "391 bytes"
+}

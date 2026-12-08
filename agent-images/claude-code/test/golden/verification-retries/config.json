@@ -1,0 +1,14 @@
+{
+  "run_id": "r",
+  "node_execution_id": "e",
+  "prompt": "Ship the fix, open its PR and decide.",
+  "callback_url": "http://api.invalid/internal/runs/r/node-executions/e/callback",
+  "output_path": "acme/runs/r/e/out/",
+  "api_server_url": "http://api.invalid",
+  "repo_url": "file://{{SB}}/origins/alpha.git",
+  "working_branch": "agent/r-verify",
+  "need_decision": true,
+  "needs_pr": true,
+  "supervisor": {"label": "supervisor"},
+  "max_retries": 4
+}

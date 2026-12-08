@@ -1,0 +1,11 @@
+{
+  "node_execution_id": "e",
+  "run_id": "r",
+  "status": "rate_limited",
+  "result": "<see callback-1.result.txt>",
+  "artifact_refs": {},
+  "error_message": "Claude quota exhausted; resuming at <RESUME_AT>",
+  "resume_at": "<RESUME_AT>",
+  "session_id": "s1",
+  "session_artifact_path": "acme/runs/r/e/session/s1.tar.gz"
+}

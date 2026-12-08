@@ -1,0 +1,25 @@
+{
+  "mcpServers": {
+    "repo-session": {
+      "command": "node",
+      "args": [
+        "<SB>/lib/repo-session/server.mjs",
+        "--config",
+        "<REPOS_CONFIG>",
+        "--state-dir",
+        "<RS_DIR>",
+        "--max-turns",
+        "100",
+        "--model",
+        "opus",
+        "--effort",
+        "high",
+        "--system-prompt-file",
+        "<RS_DIR>/repo-session-system-prompt.md",
+        "--anthropic-base-url",
+        "http://worker.invalid:8099"
+      ],
+      "timeout": 86400000
+    }
+  }
+}

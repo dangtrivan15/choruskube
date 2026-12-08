@@ -1,0 +1,2 @@
+.error_message
+.result |= sub("^[^\n]*\n"; "")

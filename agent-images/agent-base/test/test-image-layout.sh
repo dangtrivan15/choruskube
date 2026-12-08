@@ -29,9 +29,29 @@ echo "== agent-base/Dockerfile"
 first_from="$(grep -m1 '^FROM ' "$BASE_DF" || true)"
 [ "$first_from" = "FROM debian:bookworm-slim" ] && ok "first FROM is debian:bookworm-slim" || fail "first FROM ($first_from)"
 hasre "$BASE_DF" 'useradd -u 1000 -g agent' && ok "creates agent with -u 1000 -g agent" || fail "agent user"
-last_two="$(grep -v '^[[:space:]]*#' "$BASE_DF" | grep -v '^[[:space:]]*$' | tail -2 | tr '\n' '|')"
-[ "$last_two" = "USER 1000|WORKDIR /workspace|" ] && ok "ends with USER 1000 and WORKDIR /workspace" || fail "tail is ($last_two)"
-if grep -E '^(ENTRYPOINT|CMD) ' "$BASE_DF" >/dev/null 2>&1; then fail "agent-base sets no ENTRYPOINT/CMD"; else ok "agent-base sets no ENTRYPOINT/CMD"; fi
+# Docker uses the last USER and WORKDIR whatever their position, and that last one is what the driver
+# runs as; both must also precede the ENTRYPOINT.
+df_lines="$(grep -v '^[[:space:]]*#' "$BASE_DF" | grep -v '^[[:space:]]*$')"
+last_line() { printf '%s\n' "$df_lines" | grep -n -x -F -e "$1" | tail -1 | cut -d: -f1; }
+user_n="$(last_line 'USER 1000')"
+wd_n="$(last_line 'WORKDIR /workspace')"
+ep_n="$(last_line 'ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]')"
+[ -n "$user_n" ] && [ -n "$wd_n" ] && [ -n "$ep_n" ] && [ "$user_n" -lt "$ep_n" ] && [ "$wd_n" -lt "$ep_n" ] \
+  && ok "USER 1000 and WORKDIR /workspace precede the ENTRYPOINT" || fail "USER/WORKDIR/ENTRYPOINT order ($user_n $wd_n $ep_n)"
+[ "$(printf '%s\n' "$df_lines" | grep '^USER ' | tail -1)" = 'USER 1000' ] \
+  && [ "$(printf '%s\n' "$df_lines" | grep '^WORKDIR ' | tail -1)" = 'WORKDIR /workspace' ] \
+  && ok "agent-base's last USER is 1000 and last WORKDIR is /workspace" || fail "agent-base last USER/WORKDIR"
+[ "$(grep -v '^[[:space:]]*#' "$CC_DF" | grep '^USER ' | tail -1)" = 'USER 1000' ] \
+  && ok "claude-code's last USER is 1000" || fail "claude-code last USER"
+if grep '^WORKDIR ' "$CC_DF" >/dev/null 2>&1; then
+  [ "$(grep '^WORKDIR ' "$CC_DF" | tail -1)" = 'WORKDIR /workspace' ] && ok "claude-code's last WORKDIR is /workspace" || fail "claude-code last WORKDIR"
+fi
+[ "$(printf '%s\n' "$df_lines" | tail -1)" = 'ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]' ] \
+  && ok "the ENTRYPOINT is agent-base's last instruction" || fail "ENTRYPOINT is last"
+[ "$(grep -c -E '^(ENTRYPOINT|CMD) ' "$BASE_DF")" = 1 ] && ok "agent-base declares one ENTRYPOINT and no CMD" || fail "agent-base ENTRYPOINT/CMD count"
+has "$BASE_DF" 'COPY entrypoint.sh /usr/local/bin/entrypoint.sh' && ok "agent-base copies the driver" || fail "driver copy"
+hasre "$BASE_DF" '^[[:space:]]+/usr/local/bin/entrypoint.sh$' && ok "the driver is in the chmod +x list" || fail "driver chmod"
+[ ! -e "$CC/entrypoint.sh" ] && ok "claude-code has no entrypoint.sh of its own" || fail "claude-code/entrypoint.sh exists"
 
 echo "== neutral tools"
 n=0
@@ -68,6 +88,10 @@ has "$CC_DF" 'COPY --chown=agent:agent skills/ /home/agent/.claude/skills/' && o
 for f in quota-lib.sh repo-session-lib.sh; do
   has "$CC_DF" "COPY $f /usr/local/bin/$f" && ok "$f copied by claude-code" || fail "$f copied by claude-code"
 done
+has "$CC_DF" 'COPY agent-runtime-claude-code /usr/local/bin/agent-runtime-claude-code' && ok "agent-runtime-claude-code copied by claude-code" || fail "adapter copy"
+has "$CC_DF" 'RUN chmod +x /usr/local/bin/agent-runtime-claude-code \' && ok "adapter made executable" || fail "adapter chmod"
+[ -x "$CC/agent-runtime-claude-code" ] && ok "adapter is executable in the tree" || fail "adapter mode"
+if grep -E '^(ENTRYPOINT|CMD) |entrypoint\.sh' "$CC_DF" >/dev/null 2>&1; then fail "claude-code neither copies the driver nor declares an ENTRYPOINT"; else ok "claude-code neither copies the driver nor declares an ENTRYPOINT"; fi
 has "$CC_DF" 'COPY repo-session/ /usr/local/lib/choruskube/repo-session/' && ok "repo-session/ copied by claude-code" || fail "repo-session/ copy"
 hasre "$CC_DF" '^USER root$' && ok "claude-code switches to USER root for its layers" || fail "USER root"
 

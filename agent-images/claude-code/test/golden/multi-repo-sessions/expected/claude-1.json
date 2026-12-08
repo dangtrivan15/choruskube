@@ -1,0 +1,38 @@
+{
+  "argv": [
+    "-p",
+    "<see claude-1.arg-01.txt>",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--dangerously-skip-permissions",
+    "--disallowed-tools",
+    "AskUserQuestion",
+    "--max-turns",
+    "100",
+    "--model",
+    "sonnet",
+    "--add-dir",
+    "<SB>/workspace/repo/alpha/",
+    "--add-dir",
+    "<SB>/workspace/repo/beta/",
+    "--mcp-config",
+    "<RS_DIR>/mcp.json",
+    "--settings",
+    "{\"permissions\":{\"deny\":[\"Edit(/<SB>/workspace/repo/**)\",\"Write(/<SB>/workspace/repo/**)\",\"NotebookEdit(/<SB>/workspace/repo/**)\",\"Bash(claude:*)\"]}}",
+    "--system-prompt",
+    "<see claude-1.arg-21.txt>"
+  ],
+  "cwd": "<SB>/workspace/repo",
+  "env": {
+    "ANTHROPIC_BASE_URL": null,
+    "CLAUDE_CODE_OAUTH_TOKEN": "<CLAUDE_CODE_OAUTH_TOKEN>",
+    "MAX_MCP_OUTPUT_TOKENS": "100000",
+    "BASH_DEFAULT_TIMEOUT_MS": "600000",
+    "BASH_MAX_TIMEOUT_MS": "600000",
+    "GH_TOKEN_set": false,
+    "PATH_first": "<SB>/lib/heavy-shims"
+  },
+  "stream": "1.jsonl",
+  "resume_transcript": null
+}

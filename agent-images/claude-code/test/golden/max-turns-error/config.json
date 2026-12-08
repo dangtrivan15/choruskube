@@ -1,0 +1,12 @@
+{
+  "run_id": "r",
+  "node_execution_id": "e",
+  "prompt": "Finish all five steps of the plan.",
+  "callback_url": "http://api.invalid/internal/runs/r/node-executions/e/callback",
+  "output_path": "acme/runs/r/e/out/",
+  "api_server_url": "http://api.invalid",
+  "repo_url": "file://{{SB}}/origins/alpha.git",
+  "working_branch": "agent/r-turns",
+  "max_turns": 7,
+  "max_retries": 2
+}

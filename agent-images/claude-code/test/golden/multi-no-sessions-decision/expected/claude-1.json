@@ -1,0 +1,32 @@
+{
+  "argv": [
+    "-p",
+    "<see claude-1.arg-01.txt>",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--dangerously-skip-permissions",
+    "--disallowed-tools",
+    "AskUserQuestion",
+    "--max-turns",
+    "100",
+    "--add-dir",
+    "<SB>/workspace/repo/alpha/",
+    "--add-dir",
+    "<SB>/workspace/repo/beta/",
+    "--system-prompt",
+    "<see claude-1.arg-15.txt>"
+  ],
+  "cwd": "<SB>/workspace/repo",
+  "env": {
+    "ANTHROPIC_BASE_URL": null,
+    "CLAUDE_CODE_OAUTH_TOKEN": "<CLAUDE_CODE_OAUTH_TOKEN>",
+    "MAX_MCP_OUTPUT_TOKENS": null,
+    "BASH_DEFAULT_TIMEOUT_MS": null,
+    "BASH_MAX_TIMEOUT_MS": null,
+    "GH_TOKEN_set": false,
+    "PATH_first": "<SB>/fakebin"
+  },
+  "stream": "1.jsonl",
+  "resume_transcript": null
+}
