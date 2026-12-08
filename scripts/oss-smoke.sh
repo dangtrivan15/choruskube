@@ -117,7 +117,7 @@ echo "=== Waiting for an agent container from ${EXPECTED_IMAGE_PREFIX}* (timeout
 deadline=$((SECONDS + SPAWN_TIMEOUT))
 CONTAINER=""
 while [ $SECONDS -lt $deadline ]; do
-    CONTAINER=$(docker ps -a --filter "label=choruskube/run-id=$RUN_ID" --format '{{.ID}}' | head -1)
+    CONTAINER=$(agent_container_id "$RUN_ID")
     [ -n "$CONTAINER" ] && break
     sleep 3
 done
