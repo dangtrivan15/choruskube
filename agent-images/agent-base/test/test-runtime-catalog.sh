@@ -14,13 +14,14 @@ trap 'rm -rf "$SCRATCH"' EXIT
 # Entries are listed in $CATALOG_FILES (space-separated); the default is the two real property files.
 : "${CATALOG_FILES:=$ROOT/api-server/src/main/resources/application.properties $ROOT/api-server/src/e2e/resources/application-e2e.properties}"
 
-# catalog_names: one runtime name per line, from every executor.runtimes.<name>.capabilities line.
+# Accepted format: `key=value` at column 0, no spaces around `=`; a trailing CR is stripped.
+# catalog_names: one runtime name per line (repeated if defined in several files).
 catalog_names() {
   local f
   for f in $CATALOG_FILES; do
     [ -f "$f" ] || continue
-    sed -n 's/^executor\.runtimes\.\([a-z0-9-]*\)\.capabilities=.*/\1/p' "$f"
-  done | sort -u
+    tr -d '\r' <"$f" | sed -n 's/^executor\.runtimes\.\([a-z0-9-]*\)\.capabilities=.*/\1/p'
+  done
 }
 
 # catalog_caps <name>: the entry's capabilities, sorted, one per line.
@@ -28,7 +29,7 @@ catalog_caps() {
   local f line
   for f in $CATALOG_FILES; do
     [ -f "$f" ] || continue
-    line=$(sed -n "s/^executor\.runtimes\.$1\.capabilities=//p" "$f" | tail -n 1)
+    line=$(tr -d '\r' <"$f" | sed -n "s/^executor\.runtimes\.$1\.capabilities=//p" | tail -n 1)
     if [ -n "$line" ]; then
       printf '%s\n' "$line" | tr ',' '\n' | sed 's/^ *//; s/ *$//' | sort
       return 0
@@ -53,7 +54,11 @@ check_adapters() {
     elif [ "$dcaps" != "$ccaps" ]; then fail "$name catalog [$(echo $ccaps)] differs from describe [$(echo $dcaps)]"
     else ok "$name catalog and describe agree"; fi
   done
-  for name in $(catalog_names); do
+  # The e2e profile overrides main in Spring, so a name in both files would hide one definition.
+  for name in $(catalog_names | sort | uniq -d); do
+    fail "$name is defined in both catalogs"
+  done
+  for name in $(catalog_names | sort -u); do
     grep -qx "$name" "$SCRATCH/seen" || fail "$name has a catalog entry but no adapter"
   done
 }
@@ -69,6 +74,19 @@ SELF=$(CATALOG_FILES="$BAD" check_adapters "$ROOT/agent-images/claude-code/agent
 case "$SELF" in
   *"FAIL: mock catalog [resume] differs"*) ok "parser self-check flags a disagreeing catalog" ;;
   *) fail "parser self-check did not flag a disagreeing catalog: $SELF" ;;
+esac
+
+# Same runtime in two catalog files must fail, whatever the capabilities say.
+printf 'executor.runtimes.mock.capabilities=quota_park,repo_sessions,resume\r\n' >"$SCRATCH/a.properties"
+cp "$SCRATCH/a.properties" "$SCRATCH/b.properties"
+SELF=$(CATALOG_FILES="$SCRATCH/a.properties $SCRATCH/b.properties" check_adapters "$ROOT/agent-images/claude-code/agent-runtime-mock" 2>&1 || true)
+case "$SELF" in
+  *"FAIL: mock is defined in both catalogs"*) ok "parser self-check flags a runtime defined in both catalogs" ;;
+  *) fail "parser self-check did not flag a duplicate: $SELF" ;;
+esac
+case "$SELF" in
+  *"PASS: mock catalog and describe agree"*) ok "parser self-check reads a CRLF catalog" ;;
+  *) fail "parser self-check misread a CRLF catalog: $SELF" ;;
 esac
 
 # shellcheck disable=SC2086
