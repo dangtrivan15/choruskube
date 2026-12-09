@@ -195,6 +195,60 @@ func (s *DAGExecutorTestSuite) TestLinearTwoNodeGraph() {
 	s.NoError(s.env.GetWorkflowError())
 }
 
+// TestExecuteAINode_CarriesRuntimeAndVendorFromSnapshotInputs verifies the run's runtime and
+// model vendor, written into the run inputs at start, reach the Worker through the payload;
+// a snapshot without them yields empty strings.
+func (s *DAGExecutorTestSuite) TestExecuteAINode_CarriesRuntimeAndVendorFromSnapshotInputs() {
+	cases := []struct {
+		name, inputs, wantRuntime, wantVendor string
+	}{
+		{"present", `,"inputs": {"runtime": "mock", "model_vendor": "none"}`, "mock", "none"},
+		{"absent", ``, "", ""},
+	}
+	for _, tc := range cases {
+		s.Run(tc.name, func() {
+			s.SetupTest()
+			nodeA := uuid.New()
+			execA := uuid.New()
+			runID := s.dagRunID()
+
+			snapshot := `{
+				"nodes": [
+					{"templateNodeId": "` + nodeA.String() + `", "label": "A", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true}
+				],
+				"edges": []` + tc.inputs + `
+			}`
+
+			s.env.OnActivity("UpdateWorkflowRunStatus", mock.Anything, mock.Anything).Return(nil)
+			s.env.OnActivity("GetGraphRuntime", mock.Anything, runID).Return(snapshot, nil)
+			s.env.OnActivity("UpdateNodeExecutionStatus", mock.Anything, mock.Anything).Return(nil).Maybe()
+			s.env.OnActivity("WriteExecutionLog", mock.Anything, mock.Anything).Return(nil).Maybe()
+			s.env.OnActivity("LoadPredecessorInputs", mock.Anything, mock.Anything).Return(map[string]string{}, nil).Maybe()
+			s.env.OnActivity("LoadRequiredInputArtifacts", mock.Anything, mock.Anything).Return(activity.LoadRequiredInputArtifactsResult{}, nil).Maybe()
+			s.env.OnActivity("LoadReviewHistoryJSON", mock.Anything, mock.Anything).Return("[]", nil).Maybe()
+			s.env.OnActivity("InitRunLog", mock.Anything, mock.Anything).Return(nil).Maybe()
+			s.env.OnActivity("AppendRunLog", mock.Anything, mock.Anything).Return(nil).Maybe()
+			s.env.OnActivity("CreateNodeExecution", mock.Anything, mock.Anything).Return(execA, nil).Once()
+			s.env.OnActivity("GetNodeDecision", mock.Anything, mock.Anything).Return("no_decision", nil).Maybe()
+
+			var got activity.ExecuteAINodeFromSnapshotParams
+			s.env.OnActivity("ExecuteAINodeFromSnapshot", mock.Anything, mock.MatchedBy(func(p activity.ExecuteAINodeFromSnapshotParams) bool {
+				got = p
+				return true
+			})).Return(activity.CallbackResult{}, nil)
+
+			s.env.ExecuteWorkflow(DAGExecutorWorkflow, DAGExecutorParams{
+				RunID: runID, GraphVersion: 1, WorkerTaskQueue: testWorkerQueue,
+			})
+
+			s.True(s.env.IsWorkflowCompleted())
+			s.NoError(s.env.GetWorkflowError())
+			s.Equal(tc.wantRuntime, got.Node.Runtime)
+			s.Equal(tc.wantVendor, got.Node.ModelVendor)
+		})
+	}
+}
+
 // TestLinearTwoNodeGraph_TaskContextPropagatesToAllNodes verifies that a
 // snapshot's taskContext (Task -> Story -> Epic identity, and its openBlockers)
 // must reach EVERY node execution's config.json, not just the

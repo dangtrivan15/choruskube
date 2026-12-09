@@ -2216,6 +2216,8 @@ func TestExecuteAINodeFromSnapshotParams_JSONRoundTrip(t *testing.T) {
 			NeedDecision:    true,
 			NeedsPR:         true,
 			RepoSessions:    true,
+			Runtime:         "claude-code",
+			ModelVendor:     "anthropic",
 		},
 		Inputs: Inputs{
 			InputArtifacts:         map[string]string{"gate/file.png": "orgs/x/file.png"},
@@ -2265,7 +2267,9 @@ func TestExecuteAINodeFromSnapshotParams_JSONRoundTrip(t *testing.T) {
 			"Iteration": 2,
 			"NeedDecision": true,
 			"NeedsPR": true,
-			"RepoSessions": true
+			"RepoSessions": true,
+			"Runtime": "claude-code",
+			"ModelVendor": "anthropic"
 		},
 		"Inputs": {
 			"InputArtifacts": {"gate/file.png": "orgs/x/file.png"},

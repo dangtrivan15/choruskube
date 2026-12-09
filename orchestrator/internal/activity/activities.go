@@ -190,7 +190,11 @@ type Node struct {
 	Iteration       int
 	NeedDecision    bool // true if node has conditional edges and is AI type
 	NeedsPR         bool // true if node must open/register a PR before finishing (config_overrides.needs_pr)
-	RepoSessions    bool // true if the agent runs one Claude Code session per repo (config_overrides.repo_sessions)
+	RepoSessions    bool // true if the agent runs one agent session per repo (config_overrides.repo_sessions)
+	// Runtime and ModelVendor are the run's agent runtime and model vendor, copied from the
+	// run inputs; "" = the run recorded none.
+	Runtime     string
+	ModelVendor string
 }
 
 type Inputs struct {
@@ -229,7 +233,7 @@ type TaskContext struct {
 
 type Session struct {
 	// Set only when this iteration resumes a session parked by a previous one.
-	// The entrypoint restores the transcript and runs `claude --resume`; empty
+	// The entrypoint restores the transcript and resumes the agent's session; empty
 	// means start a fresh session.
 	ID           string
 	ArtifactPath string
