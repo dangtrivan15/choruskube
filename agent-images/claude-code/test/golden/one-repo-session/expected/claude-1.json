@@ -15,8 +15,8 @@
   ],
   "cwd": "<SB>/workspace/repo/alpha",
   "env": {
-    "ANTHROPIC_BASE_URL": null,
-    "CLAUDE_CODE_OAUTH_TOKEN": "<CLAUDE_CODE_OAUTH_TOKEN>",
+    "ANTHROPIC_BASE_URL": "http://worker.invalid:8099",
+    "CLAUDE_CODE_OAUTH_TOKEN": "<JOB_SECRET>",
     "MAX_MCP_OUTPUT_TOKENS": null,
     "BASH_DEFAULT_TIMEOUT_MS": "600000",
     "BASH_MAX_TIMEOUT_MS": "600000",

@@ -36,22 +36,25 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-// The pod's token never reaches an MCP server, so the tests' own copy is dropped too.
+// The pod's token never reaches an MCP server, so the tests' own copy is dropped too. JOB_SECRET
+// is the server's own stand-in unless a test sets it, or drops it with null.
 function childEnv(mode, extraEnv) {
-  const env = { ...process.env, FAKE_CLAUDE_LOG: logFile, FAKE_CLAUDE_MODE: mode, ...extraEnv };
+  const env = { ...process.env, FAKE_CLAUDE_LOG: logFile, FAKE_CLAUDE_MODE: mode, JOB_SECRET: 'js-default', ...extraEnv };
   delete env.CLAUDE_CODE_OAUTH_TOKEN;
   delete env.ANTHROPIC_BASE_URL;
-  if (!('JOB_SECRET' in extraEnv)) delete env.JOB_SECRET;
+  if (env.JOB_SECRET === null) delete env.JOB_SECRET;
   return env;
 }
+
+// A later --anthropic-base-url in extraArgs replaces this one.
+const BASE_ARGS = () => [SERVER, '--config', join(root, 'config.json'), '--state-dir', stateDir, '--max-turns', '5',
+  '--system-prompt-file', join(root, 'sys.md'), '--claude-bin', FAKE, '--anthropic-base-url', 'http://w/default'];
 
 // Minimal newline-delimited JSON-RPC client over the server's stdio.
 function start(mode = 'ok', extraEnv = {}, extraArgs = []) {
   const child = spawn(
     process.execPath,
-    [SERVER, '--config', join(root, 'config.json'), '--state-dir', stateDir, '--max-turns', '5',
-      '--system-prompt-file', join(root, 'sys.md'), '--claude-bin', FAKE,
-      '--deep-model', 'opus', '--fast-model', 'sonnet', ...extraArgs],
+    [...BASE_ARGS(), '--deep-model', 'opus', '--fast-model', 'sonnet', ...extraArgs],
     { env: childEnv(mode, extraEnv), stdio: ['pipe', 'pipe', 'pipe'] },
   );
   procs.push(child);
@@ -400,18 +403,24 @@ test("repo sessions get the stand-in and the Worker's address", async () => {
   await c.exited;
 });
 
-test('without a base URL the env is unchanged (old Worker)', async () => {
-  const c = start('ok', { JOB_SECRET: 's1' });
-  await init(c);
-  await c.ask([{ repo: 'alpha', instruction: 'x' }]).reply;
-  assert.equal(calls()[0].env.ANTHROPIC_BASE_URL, null);
-  assert.equal(calls()[0].env.hasToken, false);
-  c.child.stdin.end();
-  await c.exited;
+test('without a base URL the server refuses to start', () => {
+  const r = spawnSync(process.execPath, [SERVER, '--config', join(root, 'config.json'), '--state-dir', stateDir, '--max-turns', '5',
+    '--system-prompt-file', join(root, 'sys.md'), '--claude-bin', FAKE, '--deep-model', 'opus', '--fast-model', 'sonnet'],
+  { env: childEnv('ok', { JOB_SECRET: 's1' }), encoding: 'utf8', input: '' });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /repo-session: --anthropic-base-url is required/);
+  assert.equal(calls().length, 0);
+});
+
+test('an empty base URL is refused like a missing one', () => {
+  const r = spawnSync(process.execPath, [...BASE_ARGS(), '--deep-model', 'opus', '--fast-model', 'sonnet', '--anthropic-base-url', ''],
+    { env: childEnv('ok', { JOB_SECRET: 's1' }), encoding: 'utf8', input: '' });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /repo-session: --anthropic-base-url is required/);
 });
 
 test('a base URL without JOB_SECRET fails at startup', async () => {
-  const c = start('ok', {}, ['--anthropic-base-url', 'http://w/x']);
+  const c = start('ok', { JOB_SECRET: null }, ['--anthropic-base-url', 'http://w/x']);
   let err = '';
   c.child.stderr.on('data', (d) => (err += d));
   assert.equal(await c.exited, 2);
@@ -450,8 +459,7 @@ for (const missing of ['--deep-model', '--fast-model']) {
     const keep = ['--deep-model', 'opus', '--fast-model', 'sonnet'];
     const i = keep.indexOf(missing);
     keep.splice(i, 2);
-    const r = spawnSync(process.execPath, [SERVER, '--config', join(root, 'config.json'), '--state-dir', stateDir, '--max-turns', '5',
-      '--system-prompt-file', join(root, 'sys.md'), '--claude-bin', FAKE, ...keep], { env: childEnv('ok', {}), encoding: 'utf8', input: '' });
+    const r = spawnSync(process.execPath, [...BASE_ARGS(), ...keep], { env: childEnv('ok', {}), encoding: 'utf8', input: '' });
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, new RegExp(`${missing}`));
   });

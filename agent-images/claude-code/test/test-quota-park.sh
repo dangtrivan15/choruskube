@@ -1337,7 +1337,9 @@ ad_run() { # subcommand args...; sets AD_RC AD_STDOUT AD_STDERR, never fails the
 ad_check() { # name, condition-exit-status
   if [ "$2" -eq 0 ]; then ok "$1"; else fail "$1 (rc=$AD_RC, stdout: $AD_STDOUT, stderr: $AD_STDERR)"; fi
 }
-AD_ENV=""
+# Every agent pod has the neutral env; export-session refuses without it.
+AD_NEUTRAL="JOB_SECRET=js-ad CHORUSKUBE_MODEL_BASE_URL=http://w/n"
+AD_ENV="$AD_NEUTRAL"
 AD_CD=""
 
 # Flag off: the dir is discovered (a decoy sorts first and holds nothing) and only the redacted copy is written.
@@ -1403,7 +1405,7 @@ ad_setup redfail false null
 mkdir -p "$AD_H/.claude/projects/proj1"; echo '{"a":1}' > "$AD_H/.claude/projects/proj1/s1.jsonl"
 AD_RC=0
 AD_STDOUT=$(
-  export HOME="$AD_H" CLAUDE_RT_STATE="$AD_ST" PATH="$AD_BIN:$PATH"
+  export HOME="$AD_H" CLAUDE_RT_STATE="$AD_ST" PATH="$AD_BIN:$PATH" JOB_SECRET=js-ad CHORUSKUBE_MODEL_BASE_URL=http://w/n
   # shellcheck source=/dev/null
   source "$ADAPTER"
   redact_transcript() { echo partial > "$2"; return 1; }
@@ -1424,7 +1426,7 @@ ad_check "export: flag on without repos parks the plain jsonl" $?
 ad_setup scope false null
 mkdir -p "$AD_H/.claude/projects/proj1"; echo '{"a":1}' > "$AD_H/.claude/projects/proj1/s1.jsonl"
 SCOPE_OUT=$(
-  export HOME="$AD_H" CLAUDE_RT_STATE="$AD_ST" PATH="$AD_BIN:$PATH"
+  export HOME="$AD_H" CLAUDE_RT_STATE="$AD_ST" PATH="$AD_BIN:$PATH" JOB_SECRET=js-ad CHORUSKUBE_MODEL_BASE_URL=http://w/n
   # shellcheck source=/dev/null
   source "$ADAPTER"
   redact_transcript() {
@@ -1444,7 +1446,8 @@ fi
 
 # The name already in the caller's environment: a plain local would keep the export attribute.
 ENVSCOPE_OUT=$(
-  export HOME="$AD_H" CLAUDE_RT_STATE="$AD_ST" PATH="$AD_BIN:$PATH" GITHUB_TOKEN_FOR_REDACTION=from-env
+  export HOME="$AD_H" CLAUDE_RT_STATE="$AD_ST" PATH="$AD_BIN:$PATH" GITHUB_TOKEN_FOR_REDACTION=from-env \
+    JOB_SECRET=js-ad CHORUSKUBE_MODEL_BASE_URL=http://w/n
   # shellcheck source=/dev/null
   source "$ADAPTER"
   redact_transcript() {
@@ -1460,6 +1463,23 @@ else
   fail "export: a token name already in the environment does not carry the fetched token to children (got: $ENVSCOPE_OUT)"
 fi
 
+# Without the neutral env export-session refuses, naming the variable, before any transcript is read.
+for AD_MISSING in CHORUSKUBE_MODEL_BASE_URL JOB_SECRET; do
+  ad_setup "no$AD_MISSING" false null
+  mkdir -p "$AD_H/.claude/projects/proj1"; echo '{"a":1}' > "$AD_H/.claude/projects/proj1/s1.jsonl"
+  printf '#!/bin/bash\ntouch %q\necho gh-token\n' "$TESTDIR/ad_no$AD_MISSING/token_fetched" > "$AD_BIN/fetch-github-token"
+  if [ "$AD_MISSING" = JOB_SECRET ]; then AD_ENV="CHORUSKUBE_MODEL_BASE_URL=http://w/n-sekrit"; else AD_ENV="JOB_SECRET=js-sekrit"; fi
+  AD_RC=0
+  AD_STDOUT=$(env -u JOB_SECRET -u CHORUSKUBE_MODEL_BASE_URL HOME="$AD_H" TMPDIR="$AD_H/tmp" PATH="$AD_BIN:$PATH" \
+    CLAUDE_RT_STATE="$AD_ST" $AD_ENV bash "$ADAPTER" export-session --session s1 --out-dir "$AD_OUT" 2>"$TESTDIR/ad_stderr") || AD_RC=$?
+  AD_STDERR=$(cat "$TESTDIR/ad_stderr")
+  AD_ENV="$AD_NEUTRAL"
+  [ "$AD_RC" -eq 1 ] && [ -z "$AD_STDOUT" ] && grep -qF "$AD_MISSING is empty" <<< "$AD_STDERR" \
+    && ! grep -qE 'sekrit|http://' <<< "$AD_STDERR" && [ ! -e "$TESTDIR/ad_no$AD_MISSING/token_fetched" ] \
+    && [ -z "$(ls -A "$AD_OUT")" ]
+  ad_check "export: without $AD_MISSING refuses naming it, before any transcript is read" $?
+done
+
 # The neutral env: only JOB_SECRET reaches the adapter, and it still never reaches the parked copy.
 ad_setup neutral false null
 mkdir -p "$AD_H/.claude/projects/proj1"
@@ -1467,7 +1487,7 @@ printf '{"type":"x","t":"js-secret-123 ghp_%s"}\n' "$(printf 'A%.0s' {1..20})" >
 ad_failing_token
 AD_ENV="JOB_SECRET=js-secret-123 CHORUSKUBE_MODEL_BASE_URL=http://w/n"
 ad_run export-session --session s1 --out-dir "$AD_OUT"
-AD_ENV=""
+AD_ENV="$AD_NEUTRAL"
 [ "$AD_RC" -eq 0 ] && ! grep -F js-secret-123 "$AD_STDOUT" >/dev/null 2>&1 \
   && ! grep -qF js-secret-123 "$AD_OUT/s1.jsonl" && ! grep -qF ghp_AAAA "$AD_OUT/s1.jsonl" \
   && ! grep -qF js-secret-123 <<< "$AD_STDERR"
@@ -1495,7 +1515,7 @@ write_secret_transcript "$(BUN_PROJ "$AD_WS/beta")/sid-beta.jsonl" beta
 printf '{"repos":{"alpha":{"sessionId":"sid-alpha","calls":[]},"beta":{"sessionId":"sid-beta","calls":[]}},"active":{"alpha":4242}}' \
   > "$TESTDIR/ad_bun/run/repo-sessions/state.json"
 # Multi mode runs claude in the request's workdir, which is also where the bundle is cut from.
-ad_bundle_run() { AD_ENV="CLAUDE_CODE_OAUTH_TOKEN=$FAKE_OAUTH" ad_run "$@"; AD_ENV=""; }
+ad_bundle_run() { AD_ENV="JOB_SECRET=$FAKE_OAUTH CHORUSKUBE_MODEL_BASE_URL=http://w/n" ad_run "$@"; AD_ENV="$AD_NEUTRAL"; }
 ad_bundle_run export-session --session sess-root --out-dir "$AD_OUT"
 BUN_MEMBERS=$(tar -tzf "$AD_OUT/sess-root.tar.gz" 2>/dev/null | grep -v '/$' | sort | tr '\n' ' ' || true)
 mkdir -p "$TESTDIR/ad_bun/x"; tar -xzf "$AD_OUT/sess-root.tar.gz" -C "$TESTDIR/ad_bun/x" 2>/dev/null || true

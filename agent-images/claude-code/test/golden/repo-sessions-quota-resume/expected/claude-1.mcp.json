@@ -17,7 +17,9 @@
         "--fast-model",
         "sonnet",
         "--system-prompt-file",
-        "<RS_DIR>/repo-session-system-prompt.md"
+        "<RS_DIR>/repo-session-system-prompt.md",
+        "--anthropic-base-url",
+        "http://worker.invalid:8099"
       ],
       "timeout": 86400000
     }

@@ -36,27 +36,18 @@ func ModelVendorNames() []string {
 	return slices.Sorted(maps.Keys(ModelVendors()))
 }
 
-// legacyUpstreamEnv is the pre-vendor-keyed upstream setting of a vendor; it goes with the
-// compatibility shims, and MODEL_API_URL_<VENDOR> always wins over it.
-var legacyUpstreamEnv = map[string]string{anthropic.Vendor: "ANTHROPIC_API_URL"}
-
 // upstreamEnvName is the env var naming vendor's upstream: MODEL_API_URL_ plus the id upper-cased
 // with "-" as "_".
 func upstreamEnvName(vendor string) string {
 	return "MODEL_API_URL_" + strings.ToUpper(strings.ReplaceAll(vendor, "-", "_"))
 }
 
-// ModelUpstreamsFromEnv is every registered vendor's upstream: MODEL_API_URL_<VENDOR>, else the
-// vendor's legacy variable, else its adapter default.
+// ModelUpstreamsFromEnv is every registered vendor's upstream: MODEL_API_URL_<VENDOR>, else its
+// adapter default.
 func ModelUpstreamsFromEnv(getenv func(string) string) map[string]string {
 	out := map[string]string{}
 	for vendor, v := range ModelVendors() {
 		url := getenv(upstreamEnvName(vendor))
-		if url == "" {
-			if legacy := legacyUpstreamEnv[vendor]; legacy != "" {
-				url = getenv(legacy)
-			}
-		}
 		if url == "" {
 			url = v.DefaultUpstream
 		}

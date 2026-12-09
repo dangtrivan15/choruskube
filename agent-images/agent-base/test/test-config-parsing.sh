@@ -641,7 +641,7 @@ run_budget_guard() {
   # output), BUDGET_RC and BUDGET_RT_CALLS (the runtime subcommands called, one per line).
   local sb="$TESTDIR/budget-sb-$1" scn="$TESTDIR/budget-scn-$1"
   mkdir -p "$sb" "$scn"
-  jq -n --argjson extra "$2" '{run_id: "r", node_execution_id: "e", prompt: "p", output_path: "acme/runs/r/e/out/",
+  jq -n --argjson extra "$2" '{run_id: "r", node_execution_id: "e", prompt: "p", output_path: "acme/runs/r/e/out/", runtime: "claude-code",
     callback_url: "http://api.invalid/internal/runs/r/node-executions/e/callback"} + $extra' > "$scn/config.json"
   printf 'JOB_SECRET=fake-job-secret-0123456789\n' > "$scn/env"
   BUDGET_RC=setup BUDGET_ERR="" BUDGET_RT_CALLS=""

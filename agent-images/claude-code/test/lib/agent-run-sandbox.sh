@@ -525,10 +525,10 @@ sandbox_log() {
 
 # Replaces what differs per host and per run with placeholders, in every file under <out>.
 _sandbox_normalize() {
-    local dir="$1" out="$2" f job="" oauth=""
+    local dir="$1" out="$2" f job=""
+    # claude's token is JOB_SECRET's value: this one redaction keeps both out of expected/.
     if [ -f "$dir/scenario/env" ]; then
         job=$(awk '/^JOB_SECRET=/ { sub(/^[^=]*=/, ""); print; exit }' "$dir/scenario/env") || return 1
-        oauth=$(awk '/^CLAUDE_CODE_OAUTH_TOKEN=/ { sub(/^[^=]*=/, ""); print; exit }' "$dir/scenario/env") || return 1
     fi
     while IFS= read -r f; do
         SB_DIR="$dir" \
@@ -537,7 +537,6 @@ _sandbox_normalize() {
         SB_RFC="$(cat "$dir/scenario/resume-at.rfc3339")" \
         SB_HHMM="$(cat "$dir/scenario/resume-at.hhmm")" \
         SB_JOB="$job" \
-        SB_OAUTH="$oauth" \
         SB_GH="$SANDBOX_GITHUB_TOKEN" \
         perl -0777 -pi -e '
             sub lit { my ($v, $to) = @_; s/\Q$v\E/$to/g if length $v; }
@@ -547,7 +546,6 @@ _sandbox_normalize() {
             lit($ENV{SB_DIR}, "<SB>");
             lit($ENV{SB_ENC}, "<SB-ENC>");
             lit($ENV{SB_JOB}, "<JOB_SECRET>");
-            lit($ENV{SB_OAUTH}, "<CLAUDE_CODE_OAUTH_TOKEN>");
             lit($ENV{SB_GH}, "<GITHUB_TOKEN>");
             lit($ENV{SB_RFC}, "<RESUME_AT>");
             lit($ENV{SB_HHMM}, "<RESUME_AT>");

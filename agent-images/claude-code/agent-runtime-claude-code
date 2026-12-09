@@ -14,13 +14,24 @@ claude_rt_describe() {
   printf '%s\n' '{"name":"claude-code","capabilities":["effort","quota_park","repo_sessions","resume","skills"],"tiers":{"deep":"opus","fast":"sonnet"}}'
 }
 
-# The variables change together: a token with no route to the Worker's proxy stays as found.
+# Names the variable, never its value: JOB_SECRET must not reach a log. With no base URL,
+# claude would send the stand-in to the vendor's default endpoint instead of the Worker.
+claude_rt_require_route() {
+  local v
+  for v in CHORUSKUBE_MODEL_BASE_URL JOB_SECRET; do
+    if [ -z "${!v:-}" ]; then
+      echo "$v is empty: the Worker sets it in every agent pod"
+      return 1
+    fi
+  done
+}
+
+# Claude's names come only from the neutral env: a token or base URL already in the
+# environment must never reach claude, which would then bypass the Worker's proxy.
 claude_rt_map_env() {
-  if [ -n "${CHORUSKUBE_MODEL_BASE_URL:-}" ]; then
-    export ANTHROPIC_BASE_URL="$CHORUSKUBE_MODEL_BASE_URL"
-    export CLAUDE_CODE_OAUTH_TOKEN="${JOB_SECRET:-}"
-    export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-  fi
+  export ANTHROPIC_BASE_URL="${CHORUSKUBE_MODEL_BASE_URL:-}"
+  export CLAUDE_CODE_OAUTH_TOKEN="${JOB_SECRET:-}"
+  export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 }
 
 # Only deep and fast are translated; any other value reaches --model verbatim, empty means no --model.
@@ -230,6 +241,7 @@ claude_rt_run() {
   # A non-zero exit must never leave an earlier attempt's result for the driver to read.
   rm -f "$RT_RESULT_FILE" || return 1
   mkdir -p "$CLAUDE_RT_STATE" "$(dirname "$RT_PROGRESS_FILE")" || return 1
+  claude_rt_require_route >&2 || return 1
   claude_rt_map_env
   cd "$(claude_rt_cwd)" || return 1
   # Only repo-session runs get the shims; older template versions run tools directly. The
@@ -285,11 +297,9 @@ claude_rt_auth_diagnostic() {
   echo "=== Pre-claude auth diagnostic ==="
   echo "HOME=${HOME:-}  whoami=$(whoami)  id=$(id -u):$(id -g)"
   if [ -n "${ANTHROPIC_BASE_URL:-}" ]; then
-    echo "Claude: via Worker"
-  elif [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-    echo "CLAUDE_CODE_OAUTH_TOKEN: present"
+    echo "model route: present"
   else
-    echo "CLAUDE_CODE_OAUTH_TOKEN: MISSING"
+    echo "model route: MISSING"
   fi
   echo "claude-version: $(claude --version 2>&1)"
   echo "=== End diagnostic ==="
@@ -310,11 +320,8 @@ claude_rt_prepare() {
     echo "could not save the request in $CLAUDE_RT_STATE"
     return 1
   }
+  claude_rt_require_route || return 1
   claude_rt_map_env
-  if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-    echo 'CLAUDE_CODE_OAUTH_TOKEN is empty: the Worker supplies it; for a local install generate one with `claude setup-token`'
-    return 1
-  fi
   # Floored to the second, in the runner's toISOString form: the cost summary counts only calls at or after it.
   date -u +%Y-%m-%dT%H:%M:%S.000Z > "$CLAUDE_RT_STATE/pod_started_at" || {
     echo "could not record the pod start time in $CLAUDE_RT_STATE"
@@ -397,6 +404,7 @@ claude_rt_export_session() {
     return 1
   fi
   mkdir -p "$out_dir" && out_dir=$(cd "$out_dir" && pwd -P) || return 1
+  claude_rt_require_route >&2 || return 1
   claude_rt_map_env
   if [ "$RS_MODE" != off ]; then
     src="$(repo_sessions_project_dir "$(claude_rt_cwd)")/$sid.jsonl"

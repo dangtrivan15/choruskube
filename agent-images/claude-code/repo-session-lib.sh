@@ -100,8 +100,8 @@ repo_sessions_root_settings() {
 # An empty model or effort is left out, so the server falls back to claude's own default.
 # timeout is ExecutorType.ai's cap on a node's timeout, in ms, so Temporal's deadline, not
 # this, ends a long call; test-repo-session-lib.sh holds the two equal.
-# The base URL goes in args: Claude Code strips the OAuth token from an MCP server's env, and the
-# server must not rely on inheriting the rest.
+# The base URL goes in args, even empty, so the server refuses to start without one: Claude Code
+# strips the OAuth token from an MCP server's env, and the server must not rely on inheriting the rest.
 repo_sessions_write_mcp_config() {
     local dir="$1" turns="$2" model="$3" effort="$4" deep="$5" fast="$6"
     jq -n --arg server "$REPO_SESSION_SERVER" --arg config "$REPO_SESSION_CONFIG" --arg dir "$dir" \
@@ -113,7 +113,7 @@ repo_sessions_write_mcp_config() {
                 + (if $effort == "" then [] else ["--effort", $effort] end)
                 + ["--deep-model", $deep, "--fast-model", $fast]
                 + ["--system-prompt-file", ($dir + "/repo-session-system-prompt.md")]
-                + (if $base == "" then [] else ["--anthropic-base-url", $base] end)),
+                + ["--anthropic-base-url", $base]),
             timeout: 86400000
         }}}' > "$dir/mcp.json"
 }

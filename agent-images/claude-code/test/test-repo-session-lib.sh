@@ -163,8 +163,8 @@ grep -qx 'BASE PROMPT BODY' "$SP" \
   && ok "system prompt keeps the base's last line whole" || fail "system prompt keeps the base's last line whole"
 
 # --- Test 6: mcp.json ---
-# An agent pod exports it; these cases set it only where they mean to.
-unset ANTHROPIC_BASE_URL
+# The adapter exports it from the Worker's base URL before writing mcp.json.
+ANTHROPIC_BASE_URL=http://w/api/v1/model/anthropic/r/e
 repo_sessions_write_mcp_config "$SD" 150 opus high opus sonnet
 MCP="$SD/mcp.json"
 [ "$(jq -r '.mcpServers["repo-session"].command' "$MCP")" = "node" ] \
@@ -178,7 +178,8 @@ AI_CAP=$(sed -n 's/^ *ai(\([0-9_]*\)),.*/\1/p' "$EXECUTOR_TYPE_JAVA" 2>/dev/null
   || fail "mcp.json: timeout is ExecutorType.ai's cap in ms (cap '${AI_CAP}', got $(jq '.mcpServers["repo-session"].timeout' "$MCP"))"
 EXPECTED_ARGS=$(jq -cn --arg s "$SERVER" --arg d "$SD" \
   '[$s, "--config", "/workspace/config.json", "--state-dir", $d, "--max-turns", "150",
-    "--model", "opus", "--effort", "high", "--deep-model", "opus", "--fast-model", "sonnet", "--system-prompt-file", ($d + "/repo-session-system-prompt.md")]')
+    "--model", "opus", "--effort", "high", "--deep-model", "opus", "--fast-model", "sonnet", "--system-prompt-file", ($d + "/repo-session-system-prompt.md"),
+    "--anthropic-base-url", "http://w/api/v1/model/anthropic/r/e"]')
 [ "$(jq -c '.mcpServers["repo-session"].args' "$MCP")" = "$EXPECTED_ARGS" ] \
   && ok "mcp.json: server args with model and effort" \
   || fail "mcp.json: server args with model and effort ($(jq -c '.mcpServers["repo-session"].args' "$MCP"))"
@@ -186,19 +187,17 @@ EXPECTED_ARGS=$(jq -cn --arg s "$SERVER" --arg d "$SD" \
 repo_sessions_write_mcp_config "$SD" 100 "" "" opus sonnet
 EXPECTED_ARGS=$(jq -cn --arg s "$SERVER" --arg d "$SD" \
   '[$s, "--config", "/workspace/config.json", "--state-dir", $d, "--max-turns", "100",
-    "--deep-model", "opus", "--fast-model", "sonnet", "--system-prompt-file", ($d + "/repo-session-system-prompt.md")]')
+    "--deep-model", "opus", "--fast-model", "sonnet", "--system-prompt-file", ($d + "/repo-session-system-prompt.md"),
+    "--anthropic-base-url", "http://w/api/v1/model/anthropic/r/e"]')
 [ "$(jq -c '.mcpServers["repo-session"].args' "$MCP")" = "$EXPECTED_ARGS" ] \
   && ok "mcp.json: no --model/--effort when unset" \
   || fail "mcp.json: no --model/--effort when unset ($(jq -c '.mcpServers["repo-session"].args' "$MCP"))"
 
-ANTHROPIC_BASE_URL=http://w/api/v1/model/anthropic/r/e repo_sessions_write_mcp_config "$SD" 100 "" "" opus sonnet
-EXPECTED_ARGS=$(jq -cn --arg s "$SERVER" --arg d "$SD" \
-  '[$s, "--config", "/workspace/config.json", "--state-dir", $d, "--max-turns", "100",
-    "--deep-model", "opus", "--fast-model", "sonnet", "--system-prompt-file", ($d + "/repo-session-system-prompt.md"),
-    "--anthropic-base-url", "http://w/api/v1/model/anthropic/r/e"]')
-[ "$(jq -c '.mcpServers["repo-session"].args' "$MCP")" = "$EXPECTED_ARGS" ] \
-  && ok "mcp.json: ends with --anthropic-base-url when ANTHROPIC_BASE_URL is set" \
-  || fail "mcp.json: ends with --anthropic-base-url when ANTHROPIC_BASE_URL is set ($(jq -c '.mcpServers["repo-session"].args' "$MCP"))"
+# No base URL is still written, empty, so the server refuses to start rather than run without the route.
+ANTHROPIC_BASE_URL="" repo_sessions_write_mcp_config "$SD" 100 "" "" opus sonnet
+[ "$(jq -c '.mcpServers["repo-session"].args[-2:]' "$MCP")" = '["--anthropic-base-url",""]' ] \
+  && ok "mcp.json: --anthropic-base-url is written even when ANTHROPIC_BASE_URL is empty" \
+  || fail "mcp.json: --anthropic-base-url is written even when ANTHROPIC_BASE_URL is empty ($(jq -c '.mcpServers["repo-session"].args' "$MCP"))"
 
 # The generated command line must be one the real server accepts.
 SERVER_CONFIG="$TESTDIR/server-config.json"
@@ -211,13 +210,14 @@ set +e
 SERVER_OUT=$(printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-  | perl -e 'alarm 20; exec @ARGV' "$(jq -r '.mcpServers["repo-session"].command' "$MCP")" "${MCP_ARGS[@]}" 2>&1)
+  | JOB_SECRET=js perl -e 'alarm 20; exec @ARGV' "$(jq -r '.mcpServers["repo-session"].command' "$MCP")" "${MCP_ARGS[@]}" 2>&1)
 SERVER_RC=$?
 set -e
 [ "$SERVER_RC" -eq 0 ] && grep -q '"name":"ask_repos"' <<< "$SERVER_OUT" \
   && ok "mcp.json's command line starts the real server and lists ask_repos" \
   || fail "mcp.json's command line starts the real server and lists ask_repos (rc=$SERVER_RC: $SERVER_OUT)"
 REPO_SESSION_CONFIG=/workspace/config.json
+unset ANTHROPIC_BASE_URL
 
 # --- Test 7: the workspace section follows Step 3's clones; repo sessions put the runtime's there ---
 # Step 3, cut at its first unindented fi, then the workspace-section block, with the section the
@@ -541,7 +541,7 @@ mkdir -p "$STAMP_DIR/progress"
 jq -n --arg d "$STAMP_DIR" '{prompt: null, system_prompt_file: null, tier: null, effort: null, max_turns: 1,
   workdir: "/workspace", extra_dirs: [], repos: null, resume_session: null, repo_sessions: false,
   result_file: ($d + "/result.json"), progress_file: ($d + "/progress/progress.jsonl")}' > "$STAMP_DIR/request.json"
-env -i PATH="$PATH" HOME="$STAMP_DIR" CLAUDE_CODE_OAUTH_TOKEN=tok CLAUDE_RT_STATE="$STAMP_DIR/st" \
+env -i PATH="$PATH" HOME="$STAMP_DIR" CHORUSKUBE_MODEL_BASE_URL=http://w/n JOB_SECRET=tok CLAUDE_RT_STATE="$STAMP_DIR/st" \
   bash "$ADAPTER" prepare --request "$STAMP_DIR/request.json" >/dev/null 2>&1 || true
 STAMP=$(cat "$STAMP_DIR/st/pod_started_at" 2>/dev/null || true)
 LATER=$(node -e 'console.log(new Date().toISOString())')

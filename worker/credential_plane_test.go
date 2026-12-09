@@ -47,7 +47,7 @@ func TestLocalCredentialPlane_DeclaresLocal(t *testing.T) {
 }
 
 func TestLocalCredentialPlane_ReadsTheMountedFolder_NeverCallsATokenEndpoint(t *testing.T) {
-	for _, n := range []string{"GITHUB_PAT", "GITHUB_APP_ID", "CLAUDE_CODE_OAUTH_TOKEN"} {
+	for _, n := range []string{"GITHUB_PAT", "GITHUB_APP_ID", "MODEL_CREDENTIAL_ANTHROPIC"} {
 		t.Setenv(n, "")
 	}
 	dir := t.TempDir()

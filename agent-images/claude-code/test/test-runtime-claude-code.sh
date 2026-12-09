@@ -39,13 +39,13 @@ done
 
 envmap() { env -i PATH="$PATH" "$@" bash -c 'source "$0"; claude_rt_map_env; printf "%s|%s" "${ANTHROPIC_BASE_URL:-}" "${CLAUDE_CODE_OAUTH_TOKEN:-}"' "$ADAPTER"; }
 [ "$(envmap JOB_SECRET=js CHORUSKUBE_MODEL_BASE_URL=http://w/n ANTHROPIC_BASE_URL=http://w/o CLAUDE_CODE_OAUTH_TOKEN=old)" = "http://w/n|js" ] && ok "neutral env wins" || fail "neutral env wins"
-[ "$(envmap JOB_SECRET=js ANTHROPIC_BASE_URL=http://w/o CLAUDE_CODE_OAUTH_TOKEN=old)" = "http://w/o|old" ] && ok "old Worker env kept" || fail "old Worker env kept"
-[ "$(envmap JOB_SECRET=js CLAUDE_CODE_OAUTH_TOKEN=real)" = "|real" ] && ok "a token with no route is left alone" || fail "token alone"
+[ "$(envmap ANTHROPIC_BASE_URL=http://w/o CLAUDE_CODE_OAUTH_TOKEN=old)" = "|" ] && ok "the Claude env as found is not kept" || fail "the Claude env as found is not kept"
+[ "$(envmap JOB_SECRET=js CLAUDE_CODE_OAUTH_TOKEN=real)" = "|js" ] && ok "a token with no route is replaced by the stand-in" || fail "token alone"
 
 dnt() { env -i PATH="$PATH" "$@" bash -c 'source "$0"; claude_rt_map_env; printf "%s" "${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-}"' "$ADAPTER"; }
-[ "$(dnt JOB_SECRET=js CHORUSKUBE_MODEL_BASE_URL=http://w/n)" = "1" ] && [ "$(dnt JOB_SECRET=js)" = "" ] \
-  && [ "$(dnt JOB_SECRET=js CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0)" = "0" ] \
-  && ok "neutral env sets DISABLE_NONESSENTIAL_TRAFFIC" || fail "neutral env sets DISABLE_NONESSENTIAL_TRAFFIC"
+[ "$(dnt JOB_SECRET=js CHORUSKUBE_MODEL_BASE_URL=http://w/n)" = "1" ] \
+  && [ "$(dnt JOB_SECRET=js CHORUSKUBE_MODEL_BASE_URL=http://w/n CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0)" = "1" ] \
+  && ok "the env map sets DISABLE_NONESSENTIAL_TRAFFIC" || fail "the env map sets DISABLE_NONESSENTIAL_TRAFFIC"
 
 # --- claude_rt_field ---
 REQ="$TESTDIR/request.json"
@@ -138,7 +138,8 @@ runit() { # fake-stream [rc]
   rm -f "$RES" "$ARGV_OUT" "$ENV_OUT"
   RUN_RC=0
   FAKE_STREAM="$1" FAKE_RC="${2:-0}" CLAUDE_RT_STATE="$ST" HOME="$HM" PATH="$BIN:$PATH" \
-    env -u BASH_DEFAULT_TIMEOUT_MS -u BASH_MAX_TIMEOUT_MS -u MAX_MCP_OUTPUT_TOKENS -u CHORUSKUBE_MODEL_BASE_URL \
+    CHORUSKUBE_MODEL_BASE_URL=http://w.invalid/n JOB_SECRET=js-run \
+    env -u BASH_DEFAULT_TIMEOUT_MS -u BASH_MAX_TIMEOUT_MS -u MAX_MCP_OUTPUT_TOKENS \
     bash "$ADAPTER" run --request "$RR" > "$TESTDIR/run.out" 2> "$TESTDIR/run.err" || RUN_RC=$?
 }
 INIT='{"type":"system","subtype":"init","session_id":"sess-1"}'
@@ -186,6 +187,23 @@ FAKE_STREAM="$(stream "$INIT" "$OKR")" EXPECT_URL=http://w.invalid/n JOB_SECRET=
   CLAUDE_RT_STATE="$ST" HOME="$HM" PATH="$BIN:$PATH" env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_BASE_URL \
   bash "$ADAPTER" run --request "$RR" >/dev/null 2>&1 || RUN_RC=$?
 [ "$RUN_RC" = 0 ] && [ "$(cat "$MAP_OUT")" = "true|true" ] && ok "run maps the neutral env for claude" || fail "run neutral env mapping ($RUN_RC: $(cat "$MAP_OUT" 2>/dev/null))"
+
+# run refuses without the neutral env before claude starts, naming the variable and printing no value
+for MISSING in CHORUSKUBE_MODEL_BASE_URL JOB_SECRET; do
+  if [ "$MISSING" = JOB_SECRET ]; then HAVE="CHORUSKUBE_MODEL_BASE_URL=http://w.invalid/n-sekrit"; else HAVE="JOB_SECRET=js-sekrit"; fi
+  mkreq '"deep"' null null false null '[]'
+  rm -f "$ARGV_OUT" "$MAP_OUT"; echo STALE > "$RES"
+  RUN_RC=0
+  env -i PATH="$BIN:$PATH" HOME="$HM" CLAUDE_RT_STATE="$ST" ARGV_OUT="$ARGV_OUT" ENV_OUT="$ENV_OUT" MAP_OUT="$MAP_OUT" \
+    FAKE_STREAM="$(stream "$INIT" "$OKR")" CLAUDE_CODE_OAUTH_TOKEN=tok-sekrit ANTHROPIC_BASE_URL=http://w.invalid/o-sekrit "$HAVE" \
+    bash "$ADAPTER" run --request "$RR" > "$TESTDIR/run.out" 2> "$TESTDIR/run.err" || RUN_RC=$?
+  if [ "$RUN_RC" != 0 ] && [ ! -e "$ARGV_OUT" ] && [ ! -e "$MAP_OUT" ] && [ ! -e "$RES" ] \
+    && grep -qF "$MISSING is empty" "$TESTDIR/run.err" && ! grep -qE 'sekrit|http://' "$TESTDIR/run.out" "$TESTDIR/run.err"; then
+    ok "run without $MISSING refuses before invoking claude, naming it"
+  else
+    fail "run without $MISSING ($RUN_RC: $(cat "$TESTDIR/run.err"))"
+  fi
+done
 
 # outcomes
 mkreq '"deep"' null null false null '[]'
@@ -264,7 +282,8 @@ runit "$(stream "$INIT" '{"type":"result","subtype":"success","is_error":false,"
 mkreq '"deep"' null null false null '[]'; jq '.system_prompt_file = "/nonexistent/sys.md"' "$RR" > "$RR.2" && mv "$RR.2" "$RR"
 echo STALE > "$RES"
 RUN_RC=0
-CLAUDE_RT_STATE="$ST" HOME="$HM" PATH="$BIN:$PATH" bash "$ADAPTER" run --request "$RR" >/dev/null 2>&1 || RUN_RC=$?
+CLAUDE_RT_STATE="$ST" HOME="$HM" PATH="$BIN:$PATH" CHORUSKUBE_MODEL_BASE_URL=http://w.invalid/n JOB_SECRET=js-run \
+  bash "$ADAPTER" run --request "$RR" >/dev/null 2>&1 || RUN_RC=$?
 [ "$RUN_RC" != 0 ] && [ ! -e "$RES" ] && ok "stale result removed when a loaded request fails" || fail "stale result ($RUN_RC)"
 mkreq '"deep"' null null false null '[]'
 runit "$(stream "$INIT" '{"type":"result","subtype":"success","is_error":false,"result":"d","num_turns":"x"}')"
@@ -454,33 +473,42 @@ OUT=$(adapter $NEUTRAL CLAUDE_RT_STATE="$PDIR/st" -- prepare --request "$PREQ" 2
 [ "$RC" != 0 ] && grep -F 'could not prepare the repo-session state in' <<< "$OUT" >/dev/null \
   && ok "uncreatable RS_DIR fails with the reason on stdout" || fail "uncreatable RS_DIR ($RC: $OUT)"
 
-# Credential check
-mk_req true "$TWO_JSON"
-OUT=$(adapter CLAUDE_RT_STATE="$PDIR/st" -- prepare --request "$PREQ" 2>"$PDIR/err") && RC=0 || RC=$?
-[ "$RC" != 0 ] && grep -F 'CLAUDE_CODE_OAUTH_TOKEN' <<< "$OUT" >/dev/null && [ ! -e "$PDIR/st/pod_started_at" ] \
-  && [ ! -e "$PDIR/progress/repo-sessions" ] && [ ! -s "$PDIR/err" ] && [ "$(ls "$PDIR/st")" = node-request.json ] \
-  && ok "no token: refused naming CLAUDE_CODE_OAUTH_TOKEN, nothing else written" || fail "credential check ($RC: $OUT)"
-mk_req false null
-OUT=$(adapter CLAUDE_CODE_OAUTH_TOKEN=tok-x ANTHROPIC_BASE_URL=http://w/o CLAUDE_RT_STATE="$PDIR/st2" -- prepare --request "$PREQ" 2>/dev/null) && RC=0 || RC=$?
-[ "$RC" = 0 ] && ok "an existing token is accepted" || fail "existing token ($RC)"
+# Credential check: refused before any claude call, naming the variable and printing no value
+refused() { # label missing-var env...
+  local label="$1" var="$2" all
+  shift 2
+  mk_req true "$TWO_JSON"
+  OUT=$(adapter "$@" CLAUDE_RT_STATE="$PDIR/st" -- prepare --request "$PREQ" 2>"$PDIR/err") && RC=0 || RC=$?
+  all="$OUT$(cat "$PDIR/err")"
+  if [ "$RC" != 0 ] && grep -F "$var" <<< "$OUT" >/dev/null && ! grep -qE 'sekrit|http://' <<< "$all" \
+    && [ ! -e "$PDIR/st/pod_started_at" ] && [ ! -e "$PDIR/progress/repo-sessions" ] && [ ! -s "$PDIR/err" ] \
+    && [ "$(ls "$PDIR/st")" = node-request.json ]; then
+    ok "$label: refused naming $var, nothing else written"
+  else
+    fail "$label ($RC: $OUT)"
+  fi
+}
+refused "prepare refuses without CHORUSKUBE_MODEL_BASE_URL" CHORUSKUBE_MODEL_BASE_URL JOB_SECRET=js-sekrit
+refused "prepare refuses without JOB_SECRET" JOB_SECRET CHORUSKUBE_MODEL_BASE_URL=http://w/n-sekrit
+refused "prepare refuses the Claude env alone" CHORUSKUBE_MODEL_BASE_URL \
+  CLAUDE_CODE_OAUTH_TOKEN=tok-sekrit-x ANTHROPIC_BASE_URL=http://w/o-sekrit
+refused "prepare refuses with no env" CHORUSKUBE_MODEL_BASE_URL HOME=/h
 mk_req false null
 OUT=$(adapter CHORUSKUBE_MODEL_BASE_URL=http://w/n JOB_SECRET=js CLAUDE_RT_STATE="$PDIR/st" -- prepare --request "$PREQ" 2>/dev/null) && RC=0 || RC=$?
 [ "$RC" = 0 ] && ok "neutral env alone passes the credential check" || fail "neutral env ($RC)"
 
 # The diagnostic: presence only
 mk_req false null
-adapter $NEUTRAL CLAUDE_RT_STATE="$PDIR/st" -- prepare --request "$PREQ" 2>"$PDIR/err" >/dev/null || true
-grep -qxF 'Claude: via Worker' "$PDIR/err" && ok "prepare diagnostic: via Worker" || fail "prepare diagnostic via Worker"
-adapter CLAUDE_CODE_OAUTH_TOKEN=tok-sekrit-1 CLAUDE_RT_STATE="$PDIR/st3" -- prepare --request "$PREQ" 2>"$PDIR/err3" >/dev/null || true
-grep -qxF 'CLAUDE_CODE_OAUTH_TOKEN: present' "$PDIR/err3" && ok "prepare diagnostic: token present" || fail "prepare diagnostic present"
+adapter CHORUSKUBE_MODEL_BASE_URL=http://w/n JOB_SECRET=js-sekrit CLAUDE_RT_STATE="$PDIR/st" -- prepare --request "$PREQ" 2>"$PDIR/err" >/dev/null || true
+grep -qxF 'model route: present' "$PDIR/err" && ok "prepare diagnostic: model route present" || fail "prepare diagnostic: model route present"
 diag() { env -i PATH="$PATH" HOME=/h "$@" bash -c 'source "$0"; claude_rt_auth_diagnostic' "$ADAPTER" 2>&1; }
 D_VIA=$(diag ANTHROPIC_BASE_URL=http://w/x CLAUDE_CODE_OAUTH_TOKEN=tok-sekrit-1)
 D_TOK=$(diag CLAUDE_CODE_OAUTH_TOKEN=tok-sekrit-1)
 D_NONE=$(diag)
-grep -qxF 'Claude: via Worker' <<< "$D_VIA" && ok "diagnostic: via Worker with a base URL" || fail "diagnostic: via Worker"
-grep -qxF 'CLAUDE_CODE_OAUTH_TOKEN: present' <<< "$D_TOK" && ok "diagnostic: token present" || fail "diagnostic: present"
-grep -qxF 'CLAUDE_CODE_OAUTH_TOKEN: MISSING' <<< "$D_NONE" && ok "diagnostic: token missing" || fail "diagnostic: missing"
-if grep -qE 'sekrit|length|http://w' <<< "$D_VIA$D_TOK$D_NONE$(cat "$PDIR/err" "$PDIR/err3")"; then fail "diagnostic leaks a value or length"; else ok "diagnostic prints no value or length"; fi
+grep -qxF 'model route: present' <<< "$D_VIA" && ok "diagnostic: model route present" || fail "diagnostic: model route present"
+grep -qxF 'model route: MISSING' <<< "$D_TOK" && ok "diagnostic: a token alone is no model route" || fail "diagnostic: token alone"
+grep -qxF 'model route: MISSING' <<< "$D_NONE" && ok "diagnostic: model route missing" || fail "diagnostic: model route missing"
+if grep -qE 'sekrit|length|http://w' <<< "$D_VIA$D_TOK$D_NONE$(cat "$PDIR/err")"; then fail "diagnostic leaks a value or length"; else ok "diagnostic prints no value or length"; fi
 
 # M1/M3/M5: failures carry their reason on stdout and a non-zero status
 mk_req true "$TWO_JSON"

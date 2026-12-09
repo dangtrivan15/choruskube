@@ -85,7 +85,7 @@ func TestPrepareWorkload(t *testing.T) {
 		DindImage:          "registry.example/custom-dind:v2",
 		AgentMemoryRequest: "1792Mi",
 		DindMemoryRequest:  "256Mi",
-		ClaudeOAuthToken:   "tok_test",
+		ModelCredentials:   map[string]string{"anthropic": "tok_test"},
 		Namespace:          "org-ns",
 		ServiceAccount:     "choruskube-agent",
 	}

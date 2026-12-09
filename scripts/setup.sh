@@ -58,14 +58,20 @@ for arg in "$@"; do
   esac
 done
 
-# Credentials used to live in .env for the api-server; nothing reads those lines now.
-# Only point at them: .env may hold the operator's other settings, and setup edits only
-# its own WORKER_REGISTRATION_TOKEN line in it.
+# Credentials used to live in .env for the api-server, and the Claude token in a file under
+# an older name; nothing reads either now. Only point at them: .env may hold the operator's
+# other settings, and setup edits only its own WORKER_REGISTRATION_TOKEN line in it.
 notice_stale_env() {
-  if [[ -f "$ENV_FILE" ]] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?(CLAUDE_CODE_OAUTH_TOKEN=|MODEL_CREDENTIAL_ANTHROPIC=|GITHUB_PAT=|GITHUB_APP_)' "$ENV_FILE"; then
+  if [[ -f "$ENV_FILE" ]] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?(CLAUDE_CODE_OAUTH_TOKEN=|ANTHROPIC_API_URL=|MODEL_CREDENTIAL_ANTHROPIC=|GITHUB_PAT=|GITHUB_APP_)' "$ENV_FILE"; then
     echo
-    echo "Note: $ENV_FILE still has CLAUDE_CODE_OAUTH_TOKEN / GITHUB_PAT / GITHUB_APP_* lines."
-    echo "      They are no longer read (credentials live in $CRED_DIR); you can delete them."
+    echo "Note: $ENV_FILE still has CLAUDE_CODE_OAUTH_TOKEN / MODEL_CREDENTIAL_ANTHROPIC / ANTHROPIC_API_URL / GITHUB_PAT / GITHUB_APP_* lines."
+    echo "      Nothing reads them: credentials live in $CRED_DIR, and the Worker reads a model"
+    echo "      upstream URL from MODEL_API_URL_ANTHROPIC, not ANTHROPIC_API_URL. You can delete them."
+  fi
+  if [[ -f "$CRED_DIR/claude-oauth-token" ]]; then
+    echo
+    echo "Note: $CRED_DIR/claude-oauth-token is no longer read. Rename it to"
+    echo "      model-credential-anthropic, or delete it if that file already holds the token."
   fi
 }
 

@@ -35,7 +35,6 @@ fi
 
 FAKEBIN="$TESTDIR/fakebin"
 mkdir -p "$FAKEBIN"
-cp "$FAKE" "$FAKEBIN/agent-runtime-claude-code"
 cp "$FAKE" "$FAKEBIN/agent-runtime-fake"
 chmod +x "$FAKEBIN"/agent-runtime-*
 export FAKE_RT_DIR="$TESTDIR/rt-state"
@@ -86,10 +85,18 @@ harness() {
 # --- Runtime selection (the block) ---
 for cfg in '{}' '{"runtime":null}' '{"runtime":""}'; do
   reset_fake
-  harness "$cfg" ai 'echo "$RUNTIME $RUNTIME_BIN"'
-  [ "$RC" = 0 ] && [ "$OUT" = "claude-code agent-runtime-claude-code" ] \
-    && ok "selection: $cfg picks claude-code" || fail "selection: $cfg picks claude-code ($RC: $OUT)"
+  harness "$cfg" ai 'echo reached'
+  if [ "$RC" = 1 ] && [ "$OUT" != reached ] \
+    && jq -e '.status == "failed" and (.error_message | contains("config.json names no agent runtime"))' "$CAPTURE" >/dev/null 2>&1; then
+    ok "selection: $cfg fails an agent node before it runs"
+  else
+    fail "selection: $cfg fails an agent node before it runs ($RC: $OUT)"
+  fi
 done
+reset_fake
+harness '{}' script 'echo reached'
+[ "$RC" = 0 ] && [ "$OUT" = reached ] && [ ! -f "$CAPTURE" ] \
+  && ok "selection: a script node naming no runtime runs" || fail "selection: a script node naming no runtime ($RC: $OUT)"
 reset_fake
 harness '{"runtime":"fake"}' ai 'echo "$RUNTIME $RUNTIME_BIN"'
 [ "$OUT" = "fake agent-runtime-fake" ] && ok "selection: a named runtime is used" || fail "selection: a named runtime ($OUT)"
@@ -123,7 +130,7 @@ REPOS_JSON=$(printf "%s" "[{\"name\": \"alpha\",  \"local_path\": \"/workspace/r
 REPO_SESSIONS=true; AGENT_PROGRESS_FILE=/tmp/agent-progress/progress.jsonl
 '
 reset_fake
-harness '{}' ai "$REQ_BODY"'
+harness '{"runtime":"fake"}' ai "$REQ_BODY"'
 write_agent_request "do it" "" "/x/sp.md"
 cat "$AGENT_REQUEST_FILE"'
 KEYS='["effort","extra_dirs","iteration","max_turns","progress_file","prompt","repo_sessions","repos","result_file","resume_session","system_prompt_file","tier","workdir"]'
@@ -139,19 +146,19 @@ jq -e '.repos == [{"name":"alpha","local_path":"/workspace/repo/alpha/"}]' <<< "
 jq -e '.extra_dirs == ["/workspace/repo/b/","/workspace/repo/a/","/workspace/dir with space/"]' <<< "$OUT" >/dev/null 2>&1 \
   && ok "request: extra_dirs keeps order, trailing slashes and spaces" || fail "request: extra_dirs"
 reset_fake
-harness '{}' ai "$REQ_BODY"'
+harness '{"runtime":"fake"}' ai "$REQ_BODY"'
 write_agent_request "go on" "sess-1" "/x/sp.md"
 cat "$AGENT_REQUEST_FILE"'
 jq -e '.resume_session == "sess-1" and .system_prompt_file == "/x/sp.md"' <<< "$OUT" >/dev/null 2>&1 \
   && ok "request: a resume run carries the session and the system prompt file" || fail "request: resume ($OUT)"
 reset_fake
-harness '{}' ai 'MODEL=; EFFORT=; MAX_TURNS=100; REPOS_JSON=; REPO_SESSIONS=false; AGENT_PROGRESS_FILE=/p
+harness '{"runtime":"fake"}' ai 'MODEL=; EFFORT=; MAX_TURNS=100; REPOS_JSON=; REPO_SESSIONS=false; AGENT_PROGRESS_FILE=/p
 write_agent_request "x" "" ""
 cat "$AGENT_REQUEST_FILE"'
 jq -e '.extra_dirs == [] and .repos == null and .tier == null and .effort == null and .repo_sessions == false and .workdir == "/workspace"' <<< "$OUT" >/dev/null 2>&1 \
   && ok "request: empty extra_dirs, repos and tier" || fail "request: empty values ($RC: $OUT $ERR)"
 reset_fake
-harness '{}' ai 'MAX_TURNS=100; AGENT_PROGRESS_FILE=/p
+harness '{"runtime":"fake"}' ai 'MAX_TURNS=100; AGENT_PROGRESS_FILE=/p
 write_agent_request "x" "" ""
 stat_mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 stat_mode "$AGENT_RUNTIME_DIR"'
@@ -400,7 +407,7 @@ harness '{"runtime":"fake"}' ai 'echo ok'
   && ok "capabilities: each missing capability logs once; effort only when the node set one" || fail "capabilities: logs ($RC: $OUT)"
 
 # --- iteration ---
-for case_ in '{"iteration":3}|3' '{}|1' '{"iteration":null}|1'; do
+for case_ in '{"runtime":"fake","iteration":3}|3' '{"runtime":"fake"}|1' '{"runtime":"fake","iteration":null}|1'; do
   reset_fake
   harness "${case_%|*}" ai 'MAX_TURNS=5; AGENT_PROGRESS_FILE=/p
 write_agent_request "x" "" ""
@@ -435,12 +442,19 @@ whole_driver_fails "a path-like runtime name fails before any artifact call" sin
 whole_driver_fails "an uppercase runtime name fails before any artifact call" single-fresh-success '.runtime = "Fake!"' "unsupported agent runtime name"
 whole_driver_fails "a runtime missing from the image fails before any artifact call" single-fresh-success '.runtime = "nosuch"' "agent-runtime-nosuch"
 if jq -e '.error_message | contains("'"'"'nosuch'"'"'")' "$SB/calls/callback/1.json" >/dev/null 2>&1; then ok "driver: the failure names the runtime"; else fail "driver: the failure names the runtime"; fi
+whole_driver_fails "an agent node naming no runtime fails before any artifact call" single-fresh-success 'del(.runtime)' "config.json names no agent runtime"
 
 sandbox_case script-missing-runtime script-node '.runtime = "nosuch"' || true
 if jq -e '.status == "completed"' "$SB/calls/callback/1.json" >/dev/null 2>&1 && grep -qx hi "$SB/run.log"; then
   ok "driver: a script node reaches its command with no runtime installed"
 else
   fail "driver: a script node reaches its command ($(head -c 300 "$SB/calls/callback/1.json" 2>/dev/null))"
+fi
+sandbox_case script-no-runtime script-node 'del(.runtime)' || true
+if jq -e '.status == "completed"' "$SB/calls/callback/1.json" >/dev/null 2>&1 && grep -qx hi "$SB/run.log"; then
+  ok "driver: a script node naming no runtime reaches its command"
+else
+  fail "driver: a script node naming no runtime reaches its command ($(head -c 300 "$SB/calls/callback/1.json" 2>/dev/null))"
 fi
 
 # --- Whole driver: a runtime without resume or quota_park ---
