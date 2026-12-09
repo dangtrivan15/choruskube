@@ -16,7 +16,7 @@ import org.springframework.stereotype.Component;
 public class AgentRuntimeCatalog {
 
     // Names and vendors reach image tags and run inputs, so they stay lowercase DNS-label-like.
-    private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]*");
+    private static final Pattern NAME = Pattern.compile("[a-z0-9][a-z0-9-]*");
 
     private final Map<String, AgentRuntime> byName;
     private final AgentRuntime defaultRuntime;

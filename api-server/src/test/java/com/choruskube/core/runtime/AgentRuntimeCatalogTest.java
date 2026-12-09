@@ -60,6 +60,13 @@ class AgentRuntimeCatalogTest {
     }
 
     @Test
+    void startup_digitLeadingNameAndVendor_areAccepted() {
+        AgentRuntimeCatalog c = catalogWith("2fa-agent", new AgentRuntimeProperties.Entry("3rd-party", List.of()));
+
+        assertThat(c.require("2fa-agent").modelVendor()).isEqualTo("3rd-party");
+    }
+
+    @Test
     void startup_badVendor_fails() {
         assertThatThrownBy(() -> catalogWith("a", new AgentRuntimeProperties.Entry("", List.of())))
                 .isInstanceOf(IllegalStateException.class);
