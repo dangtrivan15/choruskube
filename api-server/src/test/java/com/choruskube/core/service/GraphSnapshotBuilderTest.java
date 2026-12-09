@@ -373,7 +373,7 @@ public class GraphSnapshotBuilderTest extends SharedContextTest {
         }
         UUID projectId = repoGroupService
                 .createInternal(new RepoGroupRequest(
-                        "repos-for-run-" + UUID.randomUUID(), null, null, memberIds, null, null, null, null))
+                        "repos-for-run-" + UUID.randomUUID(), null, null, memberIds, null, null, null, null, null))
                 .getId();
 
         try {

@@ -48,6 +48,7 @@ public class SoftwareProjectController {
                 p.getDescription(),
                 p.getRuntimeRequirements(),
                 p.getCreatedAt(),
-                p.getUpdatedAt());
+                p.getUpdatedAt(),
+                p.getRuntime());
     }
 }

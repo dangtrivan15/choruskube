@@ -208,6 +208,8 @@ export interface GitRepoResponse {
   /** Kubernetes quantity (e.g. "1792Mi"); null = the deployment default. Sets the request only. */
   agentMemoryRequest: string | null;
   dindMemoryRequest: string | null;
+  /** Chosen agent runtime name; null = the deployment default. */
+  runtime: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -1369,6 +1371,7 @@ export interface SoftwareProject {
   agentImage: string | null;
   description: string | null;
   runtimeRequirements: RuntimeRequirements;
+  runtime: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -1402,6 +1405,7 @@ export interface RepoGroup {
   members: RepoGroupMember[];
   testAffectedOnly: boolean;
   dependencies: RepoDependency[];
+  runtime?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -1414,7 +1418,13 @@ export interface RepoGroupRequest {
   agentMemoryRequest?: string | null;
   dindMemoryRequest?: string | null;
   description?: string | null;
+  runtime?: string | null;
   memberRepoIds: string[];
+}
+
+export interface AgentRuntimesResponse {
+  defaultRuntime: string;
+  runtimes: { name: string; modelVendor: string; capabilities: string[] }[];
 }
 
 // --- GitHub Credential ---

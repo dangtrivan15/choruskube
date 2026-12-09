@@ -3,6 +3,7 @@ import { useUpdateGitRepo } from "@/hooks/useGitRepos";
 import type { GitRepoResponse } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import RuntimeSelect from "@/components/projects/RuntimeSelect";
 import {
   Dialog,
   DialogContent,
@@ -23,6 +24,7 @@ export default function EditGitRepoDialog({ gitRepo, open, onOpenChange }: Props
   const [defaultBranch, setDefaultBranch] = useState("main");
   const [testCommand, setTestCommand] = useState("");
   const [agentImage, setAgentImage] = useState("");
+  const [runtime, setRuntime] = useState("");
   const [enableDocker, setEnableDocker] = useState(false);
   const [dindImage, setDindImage] = useState("");
   const [agentMemoryRequest, setAgentMemoryRequest] = useState("");
@@ -36,6 +38,7 @@ export default function EditGitRepoDialog({ gitRepo, open, onOpenChange }: Props
       setDefaultBranch(gitRepo.defaultBranch);
       setTestCommand(gitRepo.testCommand ?? "");
       setAgentImage(gitRepo.agentImage ?? "");
+      setRuntime(gitRepo.runtime ?? "");
       setEnableDocker(gitRepo.enableDocker);
       setDindImage(gitRepo.dindImage ?? "");
       setAgentMemoryRequest(gitRepo.agentMemoryRequest ?? "");
@@ -54,6 +57,7 @@ export default function EditGitRepoDialog({ gitRepo, open, onOpenChange }: Props
           defaultBranch: defaultBranch.trim() || "main",
           testCommand: testCommand.trim() || undefined,
           agentImage: agentImage.trim() || undefined,
+          runtime: runtime || undefined,
           enableDocker,
           dindImage: dindImage.trim() || undefined,
           agentMemoryRequest: agentMemoryRequest.trim() || null,
@@ -115,6 +119,13 @@ export default function EditGitRepoDialog({ gitRepo, open, onOpenChange }: Props
               value={agentImage}
               onChange={(e) => setAgentImage(e.target.value)}
             />
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label htmlFor="edit-repo-runtime" className="text-sm font-medium">
+              Agent runtime
+            </label>
+            <RuntimeSelect id="edit-repo-runtime" value={runtime} onChange={setRuntime} />
           </div>
 
           <div className="flex flex-col gap-1">

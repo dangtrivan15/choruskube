@@ -133,6 +133,7 @@ public class Phase2WorkHierarchyIntegrationTest extends SharedContextTest {
                 null,
                 null,
                 null,
+                null,
                 null));
         cleaner.trackSoftwareProject(group.getId());
 

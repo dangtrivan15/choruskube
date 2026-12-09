@@ -12,4 +12,5 @@ public record SoftwareProjectResponse(
         String description,
         RuntimeRequirements runtimeRequirements,
         Instant createdAt,
-        Instant updatedAt) {}
+        Instant updatedAt,
+        String runtime) {}

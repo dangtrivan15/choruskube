@@ -4,6 +4,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { useGitHubCredential } from "@/hooks/useGitHubCredential";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import RuntimeSelect from "@/components/projects/RuntimeSelect";
 import StatusCallout from "@/components/ui/StatusCallout";
 import {
   Dialog,
@@ -24,6 +25,7 @@ export default function CreateGitRepoDialog({ open, onOpenChange }: Props) {
   const [defaultBranch, setDefaultBranch] = useState("main");
   const [testCommand, setTestCommand] = useState("");
   const [agentImage, setAgentImage] = useState("");
+  const [runtime, setRuntime] = useState("");
   const [enableDocker, setEnableDocker] = useState(false);
   const [dindImage, setDindImage] = useState("");
   const [agentMemoryRequest, setAgentMemoryRequest] = useState("");
@@ -44,6 +46,7 @@ export default function CreateGitRepoDialog({ open, onOpenChange }: Props) {
         defaultBranch: defaultBranch.trim() || "main",
         testCommand: testCommand.trim() || undefined,
         agentImage: agentImage.trim() || undefined,
+        runtime: runtime || undefined,
         enableDocker,
         dindImage: dindImage.trim() || undefined,
         agentMemoryRequest: agentMemoryRequest.trim() || null,
@@ -63,6 +66,7 @@ export default function CreateGitRepoDialog({ open, onOpenChange }: Props) {
     setDefaultBranch("main");
     setTestCommand("");
     setAgentImage("");
+    setRuntime("");
     setEnableDocker(false);
     setDindImage("");
     setAgentMemoryRequest("");
@@ -139,6 +143,13 @@ export default function CreateGitRepoDialog({ open, onOpenChange }: Props) {
               onChange={(e) => setAgentImage(e.target.value)}
               placeholder="agent:latest"
             />
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label htmlFor="repo-runtime" className="text-sm font-medium">
+              Agent runtime
+            </label>
+            <RuntimeSelect id="repo-runtime" value={runtime} onChange={setRuntime} />
           </div>
 
           <div className="flex flex-col gap-1">

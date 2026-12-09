@@ -168,6 +168,7 @@ function EditRepoGroupBody({
       initial={{
         name: group.name,
         agentImage: group.agentImage ?? "",
+        runtime: group.runtime ?? "",
         enableDocker: group.enableDocker ?? false,
         dindImage: group.dindImage ?? "",
         agentMemoryRequest: group.agentMemoryRequest ?? "",

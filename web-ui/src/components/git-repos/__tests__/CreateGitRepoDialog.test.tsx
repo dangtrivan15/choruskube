@@ -14,6 +14,15 @@ vi.mock("@/hooks/useGitRepos", () => ({
   })),
 }));
 
+vi.mock("@/hooks/useAgentRuntimes", () => ({
+  useAgentRuntimes: () => ({
+    data: {
+      defaultRuntime: "claude-code",
+      runtimes: [{ name: "claude-code", modelVendor: "anthropic", capabilities: [] }],
+    },
+  }),
+}));
+
 vi.mock("@/components/AuthProvider", () => ({
   useAuth: vi.fn(() => ({
     organizationId: "org-1",
@@ -142,5 +151,20 @@ describe("CreateGitRepoDialog", () => {
       expect.objectContaining({ agentMemoryRequest: null, dindMemoryRequest: null }),
       expect.anything()
     );
+  });
+
+  it("sends the picked runtime and omits the field when none is picked", async () => {
+    mockUseGitHubCredential.mockReturnValue({ data: { id: "cred-1", credentialType: "pat" } });
+    renderWithProviders(<CreateGitRepoDialog open={true} onOpenChange={vi.fn()} />);
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+
+    await user.type(screen.getByLabelText(/Repository URL/i), "https://github.com/org/repo");
+    await user.click(screen.getByRole("button", { name: /Create/i }));
+    expect(mockMutate.mock.calls[0][0].runtime).toBeUndefined();
+
+    await user.click(screen.getByTestId("runtime-select"));
+    await user.click(screen.getByTestId("runtime-option-claude-code"));
+    await user.click(screen.getByRole("button", { name: /Create/i }));
+    expect(mockMutate.mock.calls[1][0]).toEqual(expect.objectContaining({ runtime: "claude-code" }));
   });
 });

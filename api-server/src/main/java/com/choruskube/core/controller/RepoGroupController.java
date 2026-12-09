@@ -158,6 +158,7 @@ public class RepoGroupController {
                 g.getCreatedAt(),
                 g.getUpdatedAt(),
                 g.isTestAffectedOnly(),
-                dependencies);
+                dependencies,
+                g.getRuntime());
     }
 }

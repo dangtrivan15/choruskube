@@ -167,7 +167,7 @@ class MappableCreatedPublicationTest extends SharedContextTest {
     @Test
     void gitRepoCreate_publishesMappableCreated_withSoftwareProjectType_andNoParent() {
         var resp = gitRepoService.create(new GitRepoRequest(
-                "https://github.com/test/event-pub-test.git", "main", null, null, "[]", false, null, null, null));
+                "https://github.com/test/event-pub-test.git", "main", null, null, "[]", false, null, null, null, null));
 
         List<MappableCreated> events = collector.getCaptured();
         assertThat(events)
@@ -319,6 +319,7 @@ class MappableCreatedPublicationTest extends SharedContextTest {
                 null,
                 null,
                 null,
+                null,
                 null));
 
         List<MappableCreated> events = collector.getCaptured();
@@ -398,6 +399,7 @@ class MappableCreatedPublicationTest extends SharedContextTest {
                 "registry/agent:latest",
                 "Test group — seeder path, must emit no event",
                 List.of(repo.getId()),
+                null,
                 null,
                 null,
                 null,

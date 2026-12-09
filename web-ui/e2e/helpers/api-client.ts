@@ -115,6 +115,7 @@ export interface GitRepo {
   id: string;
   url: string;
   defaultBranch: string;
+  runtime?: string | null;
 }
 
 export interface Epic {
@@ -396,6 +397,10 @@ export class TestApiClient {
       secrets: body.secrets ?? null,
       enableDocker: body.enableDocker ?? null,
     });
+  }
+
+  async getGitRepo(id: string): Promise<GitRepo> {
+    return this.get(`/api/v1/git-repos/${id}`);
   }
 
   async deleteGitRepo(id: string): Promise<void> {

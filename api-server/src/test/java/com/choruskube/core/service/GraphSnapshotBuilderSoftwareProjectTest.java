@@ -74,7 +74,7 @@ class GraphSnapshotBuilderSoftwareProjectTest extends SharedContextTest {
         GitRepo r2 = createGitRepoWithName("r2", "https://github.com/test/r2", null, false);
 
         RepoGroup group = repoGroupService.create(new RepoGroupRequest(
-                "g", "registry/group-agent:v1", null, List.of(r1.getId(), r2.getId()), true, null, null, null));
+                "g", "registry/group-agent:v1", null, List.of(r1.getId(), r2.getId()), true, null, null, null, null));
 
         GraphTemplate template = createTemplateWithSoftwareProjectSchema();
 
@@ -111,6 +111,7 @@ class GraphSnapshotBuilderSoftwareProjectTest extends SharedContextTest {
                 null,
                 "registry.example/grp-dind:latest",
                 null,
+                null,
                 null));
 
         GraphTemplate template = createTemplateWithSoftwareProjectSchema();
@@ -132,7 +133,7 @@ class GraphSnapshotBuilderSoftwareProjectTest extends SharedContextTest {
         GitRepo r1 = createGitRepoWithName("rm1-" + suffix, "https://github.com/test/rm1-" + suffix, null, true);
 
         RepoGroup group = repoGroupService.create(
-                new RepoGroupRequest("gm-" + suffix, null, null, List.of(r1.getId()), true, null, "4Gi", "3Gi"));
+                new RepoGroupRequest("gm-" + suffix, null, null, List.of(r1.getId()), true, null, "4Gi", "3Gi", null));
 
         WorkflowRun run = new WorkflowRun();
         run.setGraphTemplateId(createTemplateWithSoftwareProjectSchema().getId());
@@ -151,7 +152,7 @@ class GraphSnapshotBuilderSoftwareProjectTest extends SharedContextTest {
         GitRepo x = createGitRepoWithName("dx-" + suffix, "https://github.com/test/dx-" + suffix, null, false);
         GitRepo y = createGitRepoWithName("dy-" + suffix, "https://github.com/test/dy-" + suffix, null, false);
         RepoGroup group = repoGroupService.create(new RepoGroupRequest(
-                "gdep-" + suffix, null, null, List.of(x.getId(), y.getId()), null, null, null, null));
+                "gdep-" + suffix, null, null, List.of(x.getId(), y.getId()), null, null, null, null, null));
         repoGroupService.replaceTestScope(group.getId(), true, Map.of(x.getId(), Set.of(y.getId())));
 
         JsonNode repos = objectMapper
@@ -169,7 +170,7 @@ class GraphSnapshotBuilderSoftwareProjectTest extends SharedContextTest {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         GitRepo x = createGitRepoWithName("sx-" + suffix, "https://github.com/test/sx-" + suffix, null, false);
         RepoGroup group = repoGroupService.create(
-                new RepoGroupRequest("gsw-" + suffix, null, null, List.of(x.getId()), null, null, null, null));
+                new RepoGroupRequest("gsw-" + suffix, null, null, List.of(x.getId()), null, null, null, null, null));
 
         JsonNode off = objectMapper.readTree(snapshotBuilder.buildSnapshotForRun(runFor(group.getId())));
         assertThat(off.get("test_affected_only").asBoolean()).isFalse();

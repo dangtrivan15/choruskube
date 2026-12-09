@@ -49,6 +49,7 @@ const softwareProjects: SoftwareProject[] = [
     agentImage: null,
     description: null,
     runtimeRequirements: { agentImage: null, enableDocker: false },
+    runtime: null,
     createdAt: "2026-01-01",
     updatedAt: "2026-01-01",
   },

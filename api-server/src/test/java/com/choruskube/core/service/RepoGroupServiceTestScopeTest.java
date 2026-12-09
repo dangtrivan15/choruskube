@@ -51,7 +51,7 @@ class RepoGroupServiceTestScopeTest extends SharedContextTest {
         y = saveRepo("dep-y");
         z = saveRepo("dep-z");
         groupId = service.create(new RepoGroupRequest(
-                        "dep-group-" + UUID.randomUUID(), null, null, List.of(x, y, z), null, null, null, null))
+                        "dep-group-" + UUID.randomUUID(), null, null, List.of(x, y, z), null, null, null, null, null))
                 .getId();
     }
 

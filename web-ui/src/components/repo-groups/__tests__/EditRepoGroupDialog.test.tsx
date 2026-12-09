@@ -110,6 +110,7 @@ describe("EditRepoGroupDialog", () => {
       expect(mockApi.put).toHaveBeenCalledWith("/repo-groups/g1", {
         name: "renamed",
         agentImage: "img:1",
+        runtime: null,
         enableDocker: false,
         agentMemoryRequest: null,
         dindMemoryRequest: null,

@@ -71,6 +71,12 @@ public class AgentRuntimeCatalog {
         return name == null || name.isBlank() ? defaultRuntime : require(name);
     }
 
+    /** A project's choice as stored: blank means none (the default applies at run time), otherwise a catalog name. */
+    @Nullable
+    public String requireOrNull(@Nullable String name) {
+        return name == null || name.isBlank() ? null : require(name).name();
+    }
+
     public List<AgentRuntime> all() {
         return byName.values().stream()
                 .sorted(Comparator.comparing(AgentRuntime::name))

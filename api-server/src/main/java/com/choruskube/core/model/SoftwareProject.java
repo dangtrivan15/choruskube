@@ -31,6 +31,9 @@ public abstract class SoftwareProject extends BaseEntity {
     @Column(name = "agent_image")
     private String agentImage;
 
+    @Column(name = "runtime")
+    private String runtime;
+
     @Column
     private String description;
 
@@ -64,6 +67,14 @@ public abstract class SoftwareProject extends BaseEntity {
 
     public void setAgentImage(String agentImage) {
         this.agentImage = agentImage;
+    }
+
+    public String getRuntime() {
+        return runtime;
+    }
+
+    public void setRuntime(String runtime) {
+        this.runtime = runtime;
     }
 
     public String getDescription() {
