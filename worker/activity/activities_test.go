@@ -215,7 +215,7 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor(t *testing.T) {
 	assert.Equal(t, "ghcr.io/test/agent:latest", executedParams.Image)
 	assert.NotEmpty(t, executedParams.JobSecret)
 	assert.Equal(t, "http://worker:9090/api/v1/callback", executedParams.CallbackURL)
-	assert.Equal(t, executedParams.JobSecret, executedParams.Credentials.ClaudeOAuthToken, "the pod holds the stand-in, never the real token")
+	assert.Equal(t, map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": executedParams.JobSecret}, executedParams.Credentials.SecretEnv, "the pod holds the stand-in, never the real token")
 	assert.Equal(t, "choruskube-agent", executedParams.Identity.ServiceAccount)
 	assert.Nil(t, executedParams.Credentials.Registry)
 
@@ -2327,9 +2327,9 @@ type fakeCredentials struct {
 	agent credential.Agent
 	err   error
 
-	gotRunID      uuid.UUID
-	gotAttached   credential.Agent
-	gotRunsClaude bool
+	gotRunID    uuid.UUID
+	gotAttached credential.Agent
+	gotVendor   string
 }
 
 func (f *fakeCredentials) GitHubToken(context.Context, uuid.UUID) (credential.Token, error) {
@@ -2341,7 +2341,7 @@ func (f *fakeCredentials) AgentCredentials(
 ) (credential.Agent, error) {
 	f.gotRunID = runID
 	f.gotAttached = attached
-	f.gotRunsClaude = vendor != ""
+	f.gotVendor = vendor
 	if f.err != nil {
 		return credential.Agent{}, f.err
 	}
@@ -2414,7 +2414,7 @@ func TestExecuteLocally_LaunchesWithWhatTheProviderReturns(t *testing.T) {
 
 	requirePending(t, err)
 	assert.Equal(t, runID, provider.gotRunID)
-	assert.Equal(t, executed.JobSecret, executed.Credentials.ClaudeOAuthToken)
+	assert.Equal(t, map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": executed.JobSecret}, executed.Credentials.SecretEnv)
 	assert.Equal(t, &executor.RegistryCredentials{Host: "local.registry", Username: "local-user", Password: "local-pass"}, executed.Credentials.Registry)
 }
 
@@ -2426,16 +2426,36 @@ func TestExecuteLocally_HandsPreparesCredentialsToTheProvider(t *testing.T) {
 	requirePending(t, err)
 	assert.Equal(t, "tok_from_api", provider.gotAttached.ModelCredential)
 	assert.Equal(t, &credential.Registry{Host: "api.registry", Username: "api-user", Password: "api-pass"}, provider.gotAttached.Registry)
-	assert.True(t, provider.gotRunsClaude)
+	assert.Equal(t, anthropic.Vendor, provider.gotVendor)
 }
 
-func TestExecuteLocally_ScriptNodeAsksForNoClaudeToken(t *testing.T) {
+func TestExecuteLocally_ScriptNodeAsksForNoCredential(t *testing.T) {
 	provider := &fakeCredentials{}
 
 	_, _, err := launchWithCredentials(t, provider, "script")
 
 	requirePending(t, err)
-	assert.False(t, provider.gotRunsClaude)
+	assert.Equal(t, "", provider.gotVendor)
+}
+
+func TestExecuteLocally_HumanNodeAsksForNoCredential(t *testing.T) {
+	provider := &fakeCredentials{}
+
+	executed, _, err := launchWithCredentials(t, provider, "human")
+
+	requirePending(t, err)
+	assert.Equal(t, "", provider.gotVendor)
+	assert.Empty(t, executed.Credentials.SecretEnv)
+	assert.NotContains(t, executed.Environment, "CHORUSKUBE_MODEL_BASE_URL")
+}
+
+func TestLaunchesAgent_TruthTable(t *testing.T) {
+	for in, want := range map[string]bool{
+		"ai": true, "AI": true, "both": true,
+		"script": false, "human": false, "": false, "garbage": false,
+	} {
+		assert.Equal(t, want, launchesAgent(in), "executor type %q", in)
+	}
 }
 
 func TestExecuteLocally_NoProviderFailsBeforeLaunch(t *testing.T) {
@@ -2484,7 +2504,7 @@ func TestExecuteLocally_LocalWorkerWithoutClaudeTokenFailsTheNodeBeforeLaunch(t 
 		Node:     Node{ExecutorType: "ai", PromptTemplate: "irrelevant"},
 	})
 
-	requireNonRetryable(t, err, "NoClaudeToken")
+	requireNonRetryable(t, err, "NoModelCredential")
 	assert.Contains(t, err.Error(), "CREDENTIALS_DIR")
 	assert.False(t, launched, "a pod must not launch with no Claude token of its own")
 	assert.False(t, completed, "complete must not be called when the node never launched")
@@ -2614,7 +2634,7 @@ func TestExecute_AINode_podGetsStandInAndBaseURL_notTheRealToken(t *testing.T) {
 	params, run, exec, err := launchForAnthropicCredentials(t, "ai", tokens, "real-token-XYZ")
 	requirePending(t, err)
 
-	assert.Equal(t, params.JobSecret, params.Credentials.ClaudeOAuthToken)
+	assert.Equal(t, map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": params.JobSecret}, params.Credentials.SecretEnv)
 	assert.Equal(t, "http://worker:9090/api/v1/model/anthropic/"+run.String()+"/"+exec.String(), params.Environment["ANTHROPIC_BASE_URL"])
 	assert.Equal(t, "1", params.Environment["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"])
 	assert.NotContains(t, fmt.Sprintf("%#v", params), "real-token-XYZ")
@@ -2638,7 +2658,7 @@ func TestExecute_scriptNode_getsNoStandInNoBaseURL(t *testing.T) {
 	params, run, _, err := launchForAnthropicCredentials(t, "script", tokens, "")
 	requirePending(t, err)
 
-	assert.Empty(t, params.Credentials.ClaudeOAuthToken)
+	assert.Empty(t, params.Credentials.SecretEnv)
 	assert.NotContains(t, params.Environment, "ANTHROPIC_BASE_URL")
 	assert.NotContains(t, params.Environment, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
 	_, ok := tokens.Get(run)
@@ -2650,7 +2670,7 @@ func TestExecute_scriptNode_launchesWithoutATokenItsProviderReturned(t *testing.
 	params, run, _, err := launchForAnthropicCredentials(t, "script", tokens, "real-token-XYZ")
 	requirePending(t, err)
 
-	assert.Empty(t, params.Credentials.ClaudeOAuthToken)
+	assert.Empty(t, params.Credentials.SecretEnv)
 	assert.NotContains(t, params.Environment, "ANTHROPIC_BASE_URL")
 	assert.NotContains(t, fmt.Sprintf("%#v", params), "real-token-XYZ")
 	_, ok := tokens.Get(run)
@@ -2675,4 +2695,140 @@ func TestWorkerModelBaseURL(t *testing.T) {
 	} {
 		assert.Equal(t, tc.want, workerModelBaseURL(tc.callback, anthropic.Vendor, run, exec), name)
 	}
+}
+
+// launchRuntime runs one local execution of node against prep with the given stores and returns
+// what the executor was handed and what the provider was asked for.
+func launchRuntime(t *testing.T, node Node, prep *workload.PrepareResponse, stores map[string]*modelproxy.CredentialStore) (executor.ExecutionParams, *fakeCredentials, uuid.UUID, uuid.UUID, error) {
+	t.Helper()
+	runID := stubbedRun(t)
+	nodeExecID := uuid.New()
+	var executed executor.ExecutionParams
+	mockExec := &mockExecutor{
+		executeFn: func(_ context.Context, params executor.ExecutionParams) (executor.ExecutionResult, error) {
+			executed = params
+			return executor.ExecutionResult{PodName: "agent-abc", JobSecretHash: "hash123"}, nil
+		},
+	}
+	mockClient := &mockWorkloadClient{
+		prepareFn: func(context.Context, workload.PrepareParams) (*workload.PrepareResponse, error) {
+			return prep, nil
+		},
+		completeFn: func(context.Context, workload.CompleteParams) error { return nil },
+	}
+	acts := NewWithExecutor(mockClient, mockExec, callback.NewHashCache())
+	acts.CallbackURL = "http://worker:9090/api/v1/callback"
+	acts.APIServerURL = "http://api-server.invalid"
+	provider := &fakeCredentials{}
+	// Echo what prepare attached, so the credential source order is visible in the store.
+	acts.SetCredentials(echoAttached{provider})
+	if stores != nil {
+		acts.SetModelCredentials(stores)
+	}
+	node.PromptTemplate = "irrelevant"
+	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
+		Identity: Identity{NodeExecutionID: nodeExecID, RunID: runID, TemplateNodeID: uuid.New()},
+		Node:     node,
+	})
+	return executed, provider, runID, nodeExecID, err
+}
+
+// echoAttached records the request on its fakeCredentials and returns what prepare attached.
+type echoAttached struct{ rec *fakeCredentials }
+
+func (e echoAttached) GitHubToken(context.Context, uuid.UUID) (credential.Token, error) {
+	return credential.Token{}, nil
+}
+
+func (e echoAttached) AgentCredentials(ctx context.Context, runID uuid.UUID, attached credential.Agent, vendor string) (credential.Agent, error) {
+	_, _ = e.rec.AgentCredentials(ctx, runID, attached, vendor)
+	if vendor != "" && attached.ModelCredential == "" {
+		return credential.Agent{}, credential.ErrNoModelCredential
+	}
+	return attached, nil
+}
+
+func (e echoAttached) CheckHealth(context.Context) []credential.HealthResult { return nil }
+
+func anthropicStores() (map[string]*modelproxy.CredentialStore, *modelproxy.CredentialStore) {
+	st := modelproxy.NewCredentialStore(time.Now)
+	return map[string]*modelproxy.CredentialStore{anthropic.Vendor: st}, st
+}
+
+func TestExecuteLocally_ClaudeCodeRuntime(t *testing.T) {
+	stores, st := anthropicStores()
+	params, _, run, exec, err := launchRuntime(t,
+		Node{ExecutorType: "ai", Runtime: "claude-code", ModelVendor: "anthropic"},
+		&workload.PrepareResponse{Image: "img", ModelCredentials: map[string]string{"anthropic": "real-XYZ"}}, stores)
+	requirePending(t, err)
+
+	url := "http://worker:9090/api/v1/model/anthropic/" + run.String() + "/" + exec.String()
+	assert.Equal(t, url, params.Environment["CHORUSKUBE_MODEL_BASE_URL"])
+	assert.Equal(t, url, params.Environment["ANTHROPIC_BASE_URL"])
+	assert.Equal(t, "1", params.Environment["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"])
+	assert.Equal(t, map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": params.JobSecret}, params.Credentials.SecretEnv)
+	assert.Equal(t, "claude-code", params.ConfigJSON["runtime"])
+	got, ok := st.Get(run)
+	require.True(t, ok)
+	assert.Equal(t, "real-XYZ", got)
+	assert.NotContains(t, fmt.Sprintf("%#v", params), "real-XYZ")
+}
+
+func TestExecuteLocally_NoneVendorGetsNoCredentialAndNoModelEnv(t *testing.T) {
+	params, provider, _, _, err := launchRuntime(t,
+		Node{ExecutorType: "ai", Runtime: "mock", ModelVendor: "none"},
+		&workload.PrepareResponse{Image: "img"}, nil)
+	requirePending(t, err)
+
+	assert.Equal(t, "", provider.gotVendor)
+	for k := range params.Environment {
+		assert.False(t, strings.HasPrefix(k, "ANTHROPIC_") || strings.HasPrefix(k, "CLAUDE_") || k == "CHORUSKUBE_MODEL_BASE_URL", "unexpected env %s", k)
+	}
+	assert.Empty(t, params.Credentials.SecretEnv)
+	assert.Equal(t, "mock", params.ConfigJSON["runtime"])
+}
+
+func TestExecuteLocally_EmptyRuntimeIsLegacyClaudeCode(t *testing.T) {
+	stores, _ := anthropicStores()
+	params, _, run, exec, err := launchRuntime(t,
+		Node{ExecutorType: "ai"},
+		&workload.PrepareResponse{Image: "img", ClaudeOAuthToken: "legacy"}, stores)
+	requirePending(t, err)
+
+	url := "http://worker:9090/api/v1/model/anthropic/" + run.String() + "/" + exec.String()
+	assert.Equal(t, url, params.Environment["CHORUSKUBE_MODEL_BASE_URL"])
+	assert.Equal(t, url, params.Environment["ANTHROPIC_BASE_URL"])
+	assert.Equal(t, map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": params.JobSecret}, params.Credentials.SecretEnv)
+	assert.Equal(t, "claude-code", params.ConfigJSON["runtime"])
+}
+
+func TestExecuteLocally_PrefersModelCredentialsOverLegacyField(t *testing.T) {
+	stores, st := anthropicStores()
+	_, _, run, _, err := launchRuntime(t, Node{ExecutorType: "ai"},
+		&workload.PrepareResponse{Image: "img", ClaudeOAuthToken: "legacy", ModelCredentials: map[string]string{"anthropic": "new"}}, stores)
+	requirePending(t, err)
+	got, _ := st.Get(run)
+	assert.Equal(t, "new", got)
+
+	stores, st = anthropicStores()
+	_, _, run, _, err = launchRuntime(t, Node{ExecutorType: "ai"},
+		&workload.PrepareResponse{Image: "img", ClaudeOAuthToken: "legacy"}, stores)
+	requirePending(t, err)
+	got, _ = st.Get(run)
+	assert.Equal(t, "legacy", got)
+}
+
+func TestExecuteLocally_NoCredentialIsNonRetryable(t *testing.T) {
+	stores, _ := anthropicStores()
+	_, _, _, _, err := launchRuntime(t, Node{ExecutorType: "ai"}, &workload.PrepareResponse{Image: "img"}, stores)
+	requireNonRetryable(t, err, "NoModelCredential")
+}
+
+func TestExecuteLocally_UnregisteredVendorIsNonRetryable(t *testing.T) {
+	executed, _, _, _, err := launchRuntime(t,
+		Node{ExecutorType: "ai", Runtime: "other", ModelVendor: "v2"},
+		&workload.PrepareResponse{Image: "img", ModelCredentials: map[string]string{"v2": "c"}}, nil)
+	requireNonRetryable(t, err, "UnknownModelVendor")
+	assert.Contains(t, err.Error(), "v2")
+	assert.Equal(t, executor.ExecutionParams{}, executed)
 }

@@ -140,9 +140,12 @@ type AgentResources struct {
 }
 
 // NodeCredentials are the credentials injected into a node execution's workload.
+//
+// SecretEnv holds environment variables that must not be visible as plain pod configuration: the
+// caller names the keys and the executor delivers each pair through its secret channel.
 type NodeCredentials struct {
-	ClaudeOAuthToken string
-	Registry         *RegistryCredentials
+	SecretEnv map[string]string
+	Registry  *RegistryCredentials
 }
 
 // RegistryCredentials authenticate a workload's image pull against a container registry.

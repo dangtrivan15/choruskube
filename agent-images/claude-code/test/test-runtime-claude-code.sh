@@ -42,6 +42,11 @@ envmap() { env -i PATH="$PATH" "$@" bash -c 'source "$0"; claude_rt_map_env; pri
 [ "$(envmap JOB_SECRET=js ANTHROPIC_BASE_URL=http://w/o CLAUDE_CODE_OAUTH_TOKEN=old)" = "http://w/o|old" ] && ok "old Worker env kept" || fail "old Worker env kept"
 [ "$(envmap JOB_SECRET=js CLAUDE_CODE_OAUTH_TOKEN=real)" = "|real" ] && ok "a token with no route is left alone" || fail "token alone"
 
+dnt() { env -i PATH="$PATH" "$@" bash -c 'source "$0"; claude_rt_map_env; printf "%s" "${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-}"' "$ADAPTER"; }
+[ "$(dnt JOB_SECRET=js CHORUSKUBE_MODEL_BASE_URL=http://w/n)" = "1" ] && [ "$(dnt JOB_SECRET=js)" = "" ] \
+  && [ "$(dnt JOB_SECRET=js CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0)" = "0" ] \
+  && ok "neutral env sets DISABLE_NONESSENTIAL_TRAFFIC" || fail "neutral env sets DISABLE_NONESSENTIAL_TRAFFIC"
+
 # --- claude_rt_field ---
 REQ="$TESTDIR/request.json"
 jq -n '{a: "x\n\n", b: null, c: {d: "e"}}' > "$REQ"

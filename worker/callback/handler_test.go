@@ -392,6 +392,10 @@ func TestHandler_RateLimited_CompletesWithPark(t *testing.T) {
 	var resp map[string]string
 	_ = json.Unmarshal(w.Body.Bytes(), &resp)
 	assert.Equal(t, "parked", resp["status"])
+
+	if assert.Len(t, sc.logCalls, 1) {
+		assert.Regexp(t, `^Model quota exhausted\. Resuming automatically at \d\d:\d\d UTC \(in ~.+\)\. No action needed\.$`, sc.logCalls[0].message)
+	}
 }
 
 func TestHandler_RateLimited_MissingResumeAt_Returns400(t *testing.T) {

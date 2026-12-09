@@ -182,11 +182,14 @@ type PrepareResponse struct {
 	DindMemoryRequest  string `json:"dindMemoryRequest"`
 	// MemoryCeilingExempt lets those requests exceed the deployment's default requests. Absent (an
 	// older API server) decodes as false, so a version skew caps rather than uncaps.
-	MemoryCeilingExempt bool                 `json:"memoryCeilingExempt"`
-	ClaudeOAuthToken    string               `json:"claudeOAuthToken"`
-	Registry            *RegistryCredentials `json:"registryCredentials"`
-	Namespace           string               `json:"namespace"`
-	ServiceAccount      string               `json:"serviceAccount"`
+	MemoryCeilingExempt bool `json:"memoryCeilingExempt"`
+	// ModelCredentials is the run's model credential per vendor. ClaudeOAuthToken is the older
+	// spelling of the anthropic entry, still sent by an API server that predates ModelCredentials.
+	ModelCredentials map[string]string    `json:"modelCredentials"`
+	ClaudeOAuthToken string               `json:"claudeOAuthToken"`
+	Registry         *RegistryCredentials `json:"registryCredentials"`
+	Namespace        string               `json:"namespace"`
+	ServiceAccount   string               `json:"serviceAccount"`
 }
 
 // PrepareParams contains everything needed to resolve a workload's launch inputs via the API

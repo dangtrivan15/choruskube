@@ -134,13 +134,12 @@ func newTestParams() coreexec.ExecutionParams {
 	}
 }
 
-func TestKubernetesExecutor_Execute_ClaudeOAuthToken_InjectedForAiExecution(t *testing.T) {
+func TestKubernetesExecutor_Execute_SecretEnvGoesToTheSecret(t *testing.T) {
 	fakeClient := fake.NewSimpleClientset()
-
 	exec := NewKubernetesExecutor(fakeClient, Config{Namespace: testNamespace, AgentServiceAccount: "choruskube-agent"})
 
 	params := newTestParams()
-	params.Credentials.ClaudeOAuthToken = "oauth-token-value"
+	params.Credentials.SecretEnv = map[string]string{"SOME_SECRET_KEY": "secret-value", "OTHER": "o"}
 
 	_, err := exec.Execute(context.Background(), params)
 	require.NoError(t, err)
@@ -148,46 +147,23 @@ func TestKubernetesExecutor_Execute_ClaudeOAuthToken_InjectedForAiExecution(t *t
 	secretName := fmt.Sprintf("job-secret-%s", params.NodeExecutionID.String()[:8])
 	secret, err := fakeClient.CoreV1().Secrets(testNamespace).Get(context.Background(), secretName, metav1.GetOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, []byte("oauth-token-value"), secret.Data["CLAUDE_CODE_OAUTH_TOKEN"])
+	assert.Equal(t, []byte("secret-value"), secret.Data["SOME_SECRET_KEY"])
+	assert.Equal(t, []byte("o"), secret.Data["OTHER"])
+	assert.Contains(t, secret.Data, "JOB_SECRET")
+
+	job, err := fakeClient.BatchV1().Jobs(testNamespace).List(context.Background(), metav1.ListOptions{})
+	require.NoError(t, err)
+	require.Len(t, job.Items, 1)
+	for _, c := range job.Items[0].Spec.Template.Spec.Containers {
+		for _, e := range c.Env {
+			assert.NotEqual(t, "SOME_SECRET_KEY", e.Name, "a secret must not be a plain env var")
+		}
+	}
 }
 
 // testAgentResources is the default sizing a real deployment supplies via Config.
 func testAgentResources() coreexec.AgentResources {
 	return coreexec.AgentResources{CPURequest: "200m", MemoryRequest: "1Gi", CPULimit: "1"}
-}
-
-// The executor injects whatever credential it is handed and decides nothing from node type:
-// present -> in the Secret; empty (the caller/prepare omits it for e.g. script nodes) -> absent.
-func TestKubernetesExecutor_Execute_ClaudeOAuthToken_InjectedWhenPresentOnly(t *testing.T) {
-	cases := []struct {
-		name  string
-		token string
-		want  bool
-	}{
-		{"token present", "oauth-token-value", true},
-		{"token empty", "", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			fakeClient := fake.NewSimpleClientset()
-			exec := NewKubernetesExecutor(fakeClient, Config{Namespace: testNamespace, AgentServiceAccount: "choruskube-agent"})
-
-			params := newTestParams()
-			params.Credentials.ClaudeOAuthToken = tc.token
-			// executor_type is deliberately "script" to prove the executor does NOT gate the token
-			// on node type -- only on whether a value was supplied.
-			params.ConfigJSON = map[string]any{"executor_type": "script"}
-
-			_, err := exec.Execute(context.Background(), params)
-			require.NoError(t, err)
-
-			secretName := fmt.Sprintf("job-secret-%s", params.NodeExecutionID.String()[:8])
-			secret, err := fakeClient.CoreV1().Secrets(testNamespace).Get(context.Background(), secretName, metav1.GetOptions{})
-			require.NoError(t, err)
-			_, ok := secret.Data["CLAUDE_CODE_OAUTH_TOKEN"]
-			assert.Equal(t, tc.want, ok)
-		})
-	}
 }
 
 func TestKubernetesExecutor_Execute_RegistryCredentials_CreatesPullSecretAndMounts(t *testing.T) {

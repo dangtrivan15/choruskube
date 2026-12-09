@@ -14,11 +14,12 @@ claude_rt_describe() {
   printf '%s\n' '{"name":"claude-code","capabilities":["effort","quota_park","repo_sessions","resume","skills"],"tiers":{"deep":"opus","fast":"sonnet"}}'
 }
 
-# Both variables change together: a token with no route to the Worker's proxy stays as found.
+# The variables change together: a token with no route to the Worker's proxy stays as found.
 claude_rt_map_env() {
   if [ -n "${CHORUSKUBE_MODEL_BASE_URL:-}" ]; then
     export ANTHROPIC_BASE_URL="$CHORUSKUBE_MODEL_BASE_URL"
     export CLAUDE_CODE_OAUTH_TOKEN="${JOB_SECRET:-}"
+    export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
   fi
 }
 

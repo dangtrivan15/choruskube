@@ -209,8 +209,8 @@ func (d *DockerExecutor) Execute(ctx context.Context, params executor.ExecutionP
 	hash := executor.HashSecret(params.JobSecret)
 
 	env := []string{"JOB_SECRET=" + params.JobSecret}
-	if params.Credentials.ClaudeOAuthToken != "" {
-		env = append(env, "CLAUDE_CODE_OAUTH_TOKEN="+params.Credentials.ClaudeOAuthToken)
+	for k, v := range params.Credentials.SecretEnv {
+		env = append(env, k+"="+v)
 	}
 	for k, v := range params.Environment {
 		env = append(env, k+"="+v)
