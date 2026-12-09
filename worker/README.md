@@ -220,6 +220,7 @@ callback port inside the Fleet's own network.
 | `CREDENTIALS_DIR` | no | Folder the local credential plane reads. Default `/etc/choruskube/credentials`. |
 | `GITHUB_API_URL` | no | GitHub API root for the Worker's own GitHub calls (gate compares and merges, run-branch cleanup, roadmap issue filing and closing). Default `https://api.github.com`. |
 | `MODEL_API_URL_<VENDOR>` | no | A model vendor's API root; `<VENDOR>` is the vendor id upper-cased with `-` as `_`, so `MODEL_API_URL_ANTHROPIC`. The [model proxy](#the-model-proxy) forwards that vendor's calls here, and the credential health check reads the vendor's credential against it. Default `https://api.anthropic.com` for `anthropic`. |
+| `ANTHROPIC_API_URL` | — | Removed: set `MODEL_API_URL_ANTHROPIC` instead. A Worker that still sets only the old name sends model calls, and its credential health check, to the vendor default. |
 | `MODEL_PROXY_DRAIN_TIMEOUT` | no | Go duration; default `10m`, Claude Code's own default API timeout. How long shutdown lets in-flight requests, model calls included, finish. The default suits a new-first rollout; a stop-first Worker keeps it near `90s` — see [Restarts and rollouts](#restarts-and-rollouts). An unparseable value fails startup. |
 
 `TEMPORAL_TLS_DISABLED` is opt-in so a deployment against a TLS Temporal cannot lose TLS by
@@ -292,6 +293,7 @@ credential it holds. Every GitHub request the Worker makes identifies itself wit
 | `github-pat` | `GITHUB_PAT` | A personal access token, used as is. Wins over a GitHub App from the same source (folder or environment). Cannot be narrowed; prefer a fine-grained PAT limited to the repositories runs use. |
 | `github-app/app-id`, `github-app/installation-id`, `github-app/private-key.pem` | `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY_PATH` (a path to the PEM) | A GitHub App; the Worker mints installation tokens and reuses one until 5 minutes before it expires. All three are required. |
 | `model-credential-<vendor>` (e.g. `model-credential-anthropic`) | `MODEL_CREDENTIAL_<VENDOR>` (e.g. `MODEL_CREDENTIAL_ANTHROPIC`) | The model credential the Worker adds to agents' model calls for that vendor; it never enters a pod. Required for AI nodes whose runtime uses the vendor; a `local` Worker never uses one from the api-server, which on a self-hosted install holds none. The file is read before the env. |
+| `claude-oauth-token` | `CLAUDE_CODE_OAUTH_TOKEN` | Removed: rename the file to `model-credential-anthropic`, or set `MODEL_CREDENTIAL_ANTHROPIC`. A Worker that holds the token only under an old name has no Claude token, and its AI nodes fail before launch. |
 | `registry/host`, `registry/username`, `registry/password` | `REGISTRY_HOST`, `REGISTRY_USERNAME`, `REGISTRY_PASSWORD` | Registry login for the agent image. Optional — none means an anonymous pull; all three or none. |
 
 This Worker launches only with what it holds; an AI node with no Claude token fails before
@@ -309,9 +311,6 @@ node gets no base URL. The Worker sets nothing named for a vendor: the runtime's
 image maps those two values onto what its client reads. The base URL is
 `<callback base>/api/v1/model/<vendor>/<run_id>/<execution_id>`, where the callback base is
 `CALLBACK_URL` without `/api/v1/callback`.
-
-A run whose nodes name no agent runtime or model vendor predates runtime selection; its agent
-nodes fail before prepare with `NoAgentRuntime` and the run must be started again.
 
 Claude Code then sends every model call to the Worker's callback port, where the proxy:
 
@@ -341,6 +340,9 @@ Claude Code then sends every model call to the Worker's callback port, where the
 | 502 | Anthropic unreachable | yes |
 | anything else | Anthropic's own answer, passed through | as Anthropic's |
 
+A run whose nodes name no agent runtime or model vendor predates runtime selection; its agent
+nodes fail before prepare with `NoAgentRuntime` and the run must be started again.
+
 A Worker that did not launch the execution, after a restart or as a second Worker of the Fleet,
 re-resolves the run's token: the `local` plane re-reads its folder or environment, and a Worker
 whose control plane attaches the token asks the control plane. An embedding binary's `credential.Provider`
@@ -356,6 +358,11 @@ the Worker mounts at `/api/v1/model/anthropic/`. Another vendor would be one mor
 **Supported clients.** The base agent image's pinned Claude Code, and images built on it. Any other
 image must run Claude Code reached through the base URL its adapter sets, calling only `/v1/` paths. A call to
 another path fails with 403 and shows in the Worker's log.
+
+An agent image must be built `FROM` a `claude-code` image that carries the runtime adapter
+(`agent-runtime-claude-code`). An older one reads only the Claude Code names the Worker no longer
+sets, so its agent exits before calling back and the node shows only a heartbeat timeout. Rebuild
+such an image on a current `claude-code`.
 
 The adapter's `ANTHROPIC_BASE_URL` also reaches every command the agent runs: Claude Code strips
 `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` from its children's environment, but not the base

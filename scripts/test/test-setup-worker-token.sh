@@ -384,18 +384,45 @@ test_up_refuses_before_building() {
 
 # --- Case 13: a stale .env credential line is pointed at ---------------------------------------
 test_stale_env_notice() {
-  local root out line
-  for line in 'ANTHROPIC_API_URL=http://x' 'CLAUDE_CODE_OAUTH_TOKEN=x'; do
+  local root out line name
+  for line in 'ANTHROPIC_API_URL=http://x' 'CLAUDE_CODE_OAUTH_TOKEN=x' 'MODEL_CREDENTIAL_ANTHROPIC=x'; do
     root="$(make_root)"
     mkdir -p "$root/.secrets/credentials"
     printf 'x\n' > "$root/.secrets/credentials/github-pat"
     printf '%s\n' "$line" > "$root/.env"
     out="$(in_root "$root" bash scripts/setup.sh <<< "n" 2>&1)" || true
-    grep -qF "${line%%=*}" <<< "$out" && ok "case13: notice names ${line%%=*}" \
-      || fail "case13: no stale-line notice for ${line%%=*}: $out"
+    for name in CLAUDE_CODE_OAUTH_TOKEN MODEL_CREDENTIAL_ANTHROPIC ANTHROPIC_API_URL MODEL_API_URL_ANTHROPIC; do
+      grep -qF "$name" <<< "$out" && ok "case13 (${line%%=*}): notice names $name" \
+        || fail "case13 (${line%%=*}): notice does not name $name: $out"
+    done
   done
 }
 
+# --- Case 14: a Claude token under its pre-vendor-keyed file name is pointed at ------------------
+test_legacy_credential_file_notice() {
+  local root out
+  root="$(make_root)"
+  mkdir -p "$root/.secrets/credentials"
+  printf 'x\n' > "$root/.secrets/credentials/claude-oauth-token"
+  out="$(in_root "$root" bash scripts/setup.sh <<< "n" 2>&1)" || true
+  grep -qF 'claude-oauth-token is no longer read' <<< "$out" \
+    && ok "case14: notice says claude-oauth-token is no longer read" \
+    || fail "case14: no notice for a leftover claude-oauth-token: $out"
+  grep -qF 'Rename it to' <<< "$out" && grep -qF 'model-credential-anthropic' <<< "$out" \
+    && ok "case14: notice names the rename to model-credential-anthropic" \
+    || fail "case14: notice does not name the rename to model-credential-anthropic: $out"
+  [[ -f "$root/.secrets/credentials/claude-oauth-token" ]] \
+    && ok "case14: setup leaves the legacy file in place" \
+    || fail "case14: setup moved or deleted the legacy file"
+
+  root="$(make_root)"
+  mkdir -p "$root/.secrets/credentials"
+  printf 'x\n' > "$root/.secrets/credentials/model-credential-anthropic"
+  out="$(in_root "$root" bash scripts/setup.sh <<< "n" 2>&1)" || true
+  ! grep -qF 'claude-oauth-token' <<< "$out" \
+    && ok "case14: no legacy-file notice when only model-credential-anthropic is present" \
+    || fail "case14: legacy-file notice without a legacy file: $out"
+}
 
 test_fresh_installs_differ
 test_rerun_keeps
@@ -411,6 +438,7 @@ test_wiring
 test_teardown_without_token
 test_up_refuses_before_building
 test_stale_env_notice
+test_legacy_credential_file_notice
 
 echo
 echo "== $PASS passed, $FAIL failed =="

@@ -108,6 +108,10 @@ Worker uses the PAT. The full precedence and the registry login are in
 > **Upgrading an install that kept its credentials in `.env`?** Those lines are no
 > longer read. Re-run `./scripts/setup.sh` to write the folder, then delete the
 > `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_URL`, `MODEL_CREDENTIAL_ANTHROPIC`, `GITHUB_PAT` and `GITHUB_APP_*` lines from `.env`.
+>
+> **Upgrading an install whose folder holds `claude-oauth-token`?** That file name is no
+> longer read: rename it to `model-credential-anthropic`, or delete it if that file already
+> holds the token. `./scripts/setup.sh` points at a leftover one when you keep the folder.
 
 Approving the Final Approval of Feature Development or Task Delivery merges the run's
 registered pull requests, so the credential needs write access to repository contents and pull
