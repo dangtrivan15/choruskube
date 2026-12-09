@@ -1,6 +1,6 @@
 # Core talks to an agent runtime through an executable contract
 
-**Status:** current
+**Status:** current; its request table (no `iteration`) and its `describe` row ("Not called by the driver") are superseded by [2026-12-09---02-the-e2e-mock-is-a-second-agent-runtime](2026-12-09---02-the-e2e-mock-is-a-second-agent-runtime.md)
 
 ## Context
 
