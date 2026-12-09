@@ -34,9 +34,9 @@ public final class StoryDesignGraph {
             "{\"loop_group\": \"story-spec\", \"effort\": \"xhigh\", \"repo_sessions\": \"true\"}";
 
     private static final String REVIEW_CONFIG = "{\"loop_group\": \"story-spec\", "
-            + "\"model_first_iteration\": \"" + ModelIds.MODEL_OPUS + "\", "
+            + "\"model_first_iteration\": \"" + ModelTiers.DEEP + "\", "
             + "\"effort_first_iteration\": \"xhigh\", "
-            + "\"model_subsequent_iteration\": \"" + ModelIds.MODEL_SONNET + "\", "
+            + "\"model_subsequent_iteration\": \"" + ModelTiers.FAST + "\", "
             + "\"effort_subsequent_iteration\": \"high\", "
             + "\"repo_sessions\": \"true\"}";
 
@@ -81,7 +81,7 @@ public final class StoryDesignGraph {
                 ExecutorType.ai,
                 StoryDesignPrompts.DRAFT_STORY_SPEC_PROMPT,
                 3600,
-                ModelIds.MODEL_OPUS,
+                ModelTiers.DEEP,
                 DRAFT_OUTPUTS);
         NodeDefinition reviewDef = w.nodeDef(
                 "Story Spec Review",

@@ -40,7 +40,7 @@ class BaseRoadmapProvisionerSeederTest extends SharedContextTest {
         assertThat(template).isPresent();
         assertThat(template.get().getGraphId()).isEqualTo("roadmap-provisioner");
         assertThat(template.get().getVersion()).isEqualTo(BaseRoadmapProvisionerSeeder.VERSION);
-        assertThat(BaseRoadmapProvisionerSeeder.VERSION).isEqualTo(18);
+        assertThat(BaseRoadmapProvisionerSeeder.VERSION).isEqualTo(19);
     }
 
     @Test
@@ -58,14 +58,14 @@ class BaseRoadmapProvisionerSeederTest extends SharedContextTest {
     }
 
     @Test
-    void analyzerCarriesStaticOpusModelAndXhighEffort() {
-        // Research node: always Opus/xhigh, unaffected by iteration — Roadmap Analyzer
+    void analyzerCarriesStaticDeepModelAndXhighEffort() {
+        // Research node: always deep tier, xhigh effort, unaffected by iteration — Roadmap Analyzer
         // has no self-loop review-decision counter to key off of.
         var nd = nodeDefRepo.findAll().stream()
                 .filter(n -> "Roadmap Analyzer".equals(n.getName()))
                 .findFirst()
                 .orElseThrow();
-        assertThat(nd.getModel()).isEqualTo(ModelIds.MODEL_OPUS);
+        assertThat(nd.getModel()).isEqualTo(ModelTiers.DEEP);
 
         var template = templateRepo.findByName("Roadmap Provisioner").orElseThrow();
         var analyzer = templateNodeRepo.findByGraphTemplateId(template.getId()).stream()

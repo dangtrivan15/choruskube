@@ -62,8 +62,8 @@ class BaseStoryDesignSeederTest extends SharedContextTest {
     // What VERSION 6 seeds: its prompts, node configs, input specs and graph. A stored version is
     // never re-seeded, so a change here without a bump leaves existing databases on the old
     // template: bump VERSION and update both pins together.
-    private static final int PINNED_VERSION = 6;
-    private static final String PINNED_SHA256 = "33a9abaebf8da9a2a3f34ea2906864b2453c03f67a4d18237e5ba390f2499166";
+    private static final int PINNED_VERSION = 7;
+    private static final String PINNED_SHA256 = "79de9c78bc4056b0208a74f6b0e330d08cc305d75b39c100d36856b9bb469d32";
 
     @Test
     void versionTripwire() throws Exception {
@@ -146,8 +146,8 @@ class BaseStoryDesignSeederTest extends SharedContextTest {
                 .containsExactlyInAnyOrder(StoryDesignGraph.DRAFT, StoryDesignGraph.REVIEW);
         assertThat(review.getConfigOverrides())
                 .contains("\"loop_group\": \"story-spec\"")
-                .contains("\"model_first_iteration\": \"" + ModelIds.MODEL_OPUS + "\"")
-                .contains("\"model_subsequent_iteration\": \"" + ModelIds.MODEL_SONNET + "\"");
+                .contains("\"model_first_iteration\": \"" + ModelTiers.DEEP + "\"")
+                .contains("\"model_subsequent_iteration\": \"" + ModelTiers.FAST + "\"");
     }
 
     @Test
@@ -158,7 +158,7 @@ class BaseStoryDesignSeederTest extends SharedContextTest {
                 .orElseThrow();
         assertThat(draft.getName()).isEqualTo("Draft Story Spec");
         assertThat(draft.getExecutorType()).isEqualTo(ExecutorType.ai);
-        assertThat(draft.getModel()).isEqualTo(ModelIds.MODEL_OPUS);
+        assertThat(draft.getModel()).isEqualTo(ModelTiers.DEEP);
         assertThat(draft.getTimeoutSeconds()).isEqualTo(3600);
         assertThat(draft.getOutputSpec()).contains("story_spec.md").contains("roadmap_candidates.json");
         assertThat(nodes.get(StoryDesignGraph.DRAFT).getConfigOverrides()).contains("\"effort\": \"xhigh\"");

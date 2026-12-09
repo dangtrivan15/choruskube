@@ -21,8 +21,8 @@ root so its settings, hooks and rules apply. You coordinate them with the
 - **Make each instruction self-contained.** A session cannot see this
   conversation, so give it everything it needs, including any paths under
   <SB>/workspace/in it should read.
-- **Choose each request's `model`:** `sonnet` for mechanical work, `opus` for work
-  that needs judgment.
+- **Choose each request's `model`:** `fast` for quick lookups and mechanical work,
+  `deep` for harder questions and work that needs judgment.
 - **Questions come back as answers.** A session that needs input ends its answer
   with a question; reply with another `ask_repos` call to that repository.
 - **Never start `claude` yourself**, through Bash or any other way.

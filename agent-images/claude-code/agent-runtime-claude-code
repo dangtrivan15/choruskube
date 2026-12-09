@@ -330,7 +330,8 @@ claude_rt_prepare() {
       return 1
     }
     REPO_SESSION_CONFIG="$RS_DIR/repos.json"
-    if ! repo_sessions_write_mcp_config "$RS_DIR" "$RT_MAX_TURNS" "$(claude_rt_model_for_tier "$RT_TIER")" "$RT_EFFORT"; then
+    if ! repo_sessions_write_mcp_config "$RS_DIR" "$RT_MAX_TURNS" "$(claude_rt_model_for_tier "$RT_TIER")" "$RT_EFFORT" \
+      "$(claude_rt_model_for_tier deep)" "$(claude_rt_model_for_tier fast)"; then
       echo "could not write the repo-session MCP config in $RS_DIR"
       return 1
     fi

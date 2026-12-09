@@ -25,12 +25,15 @@ const DESCRIPTION = [
   'Requests in one call run in parallel, so send independent repos together in a single call.',
   "A session cannot see your conversation: make each instruction self-contained. It can read files under /workspace/in/... by path.",
   'A session that needs input ends its answer with a question; answer it with another call to that repo.',
-  "`model` is optional: sonnet for mechanical work, opus for work needing judgment. The default is this node's model.",
+  "`model` is optional: fast for quick lookups and mechanical work, deep for harder questions and work needing judgment. The default is this node's model.",
 ].join('\n');
 
 const fail = (text) => ({ content: [{ type: 'text', text }], isError: true });
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const TIERS = ['deep', 'fast'];
+// Runs on older seeded template versions have prompts naming these; dropping them breaks their ask_repos.
+const MODEL_ALIASES = ['sonnet', 'opus'];
 const REQUEST_FIELDS = ['repo', 'instruction', 'model'];
 
 // Enforces the input schema by hand, additionalProperties included: a client may not check it.
@@ -49,7 +52,7 @@ function validate(args, names) {
     if (seen.has(q.repo)) return `duplicate repo: ${q.repo}`;
     seen.add(q.repo);
     if (typeof q.instruction !== 'string' || q.instruction === '') return `instruction for ${q.repo} must be a non-empty string`;
-    if (q.model !== undefined && !['sonnet', 'opus'].includes(q.model)) return `model for ${q.repo} must be sonnet or opus`;
+    if (q.model !== undefined && ![...TIERS, ...MODEL_ALIASES].includes(q.model)) return `model for ${q.repo} must be deep or fast`;
   }
   return null;
 }
@@ -61,6 +64,8 @@ function main() {
       'state-dir': { type: 'string' },
       'max-turns': { type: 'string' },
       model: { type: 'string' },
+      'deep-model': { type: 'string' },
+      'fast-model': { type: 'string' },
       effort: { type: 'string' },
       'system-prompt-file': { type: 'string' },
       'anthropic-base-url': { type: 'string' },
@@ -68,6 +73,13 @@ function main() {
       'quota-lib': { type: 'string', default: '/usr/local/bin/quota-lib.sh' },
     },
   });
+  for (const flag of ['deep-model', 'fast-model']) {
+    if (!a[flag]) {
+      process.stderr.write(`repo-session: --${flag} is required\n`);
+      process.exit(2);
+    }
+  }
+  const tierModels = { deep: a['deep-model'], fast: a['fast-model'] };
   const repos = JSON.parse(readFileSync(a.config, 'utf8')).repos;
   const names = repos.map((r) => r.name);
   const promptTemplate = readFileSync(a['system-prompt-file'], 'utf8');
@@ -112,7 +124,7 @@ function main() {
             properties: {
               repo: { type: 'string', enum: names },
               instruction: { type: 'string', minLength: 1 },
-              model: { type: 'string', enum: ['sonnet', 'opus'] },
+              model: { type: 'string', enum: TIERS },
             },
             required: ['repo', 'instruction'],
             additionalProperties: false,
@@ -137,7 +149,8 @@ function main() {
     const ctl = new AbortController();
     inflight.set(id, ctl);
     try {
-      const results = await runner.ask(params.arguments.requests, ctl.signal);
+      const requests = params.arguments.requests.map((q) => (q.model in tierModels ? { ...q, model: tierModels[q.model] } : q));
+      const results = await runner.ask(requests, ctl.signal);
       if (ctl.signal.aborted) return; // cancelled requests get no response
       write({ id, result: { content: [{ type: 'text', text: formatResults(results) }] } });
     } catch (e) {

@@ -26,7 +26,7 @@ public class BaseRoadmapProvisionerSeeder implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(BaseRoadmapProvisionerSeeder.class);
 
     static final String GRAPH_ID = GraphIds.ROADMAP_PROVISIONER;
-    static final int VERSION = 18;
+    static final int VERSION = 19;
 
     private static final String TEMPLATE_NAME = "Roadmap Provisioner";
 
@@ -55,7 +55,7 @@ public class BaseRoadmapProvisionerSeeder implements ApplicationRunner {
             the user experience has gaps or friction. When the run has several repos,
             explore them in parallel with one `ask_repos` call, one request per repo, and
             consolidate the answers before you write. Choose each request's `model`:
-            `sonnet` for mechanical exploration, `opus` for anything needing judgment
+            `fast` for mechanical exploration, `deep` for anything needing judgment
             about user workflows, ambiguous feature framing or cross-cutting product
             tradeoffs.
 
@@ -237,7 +237,7 @@ public class BaseRoadmapProvisionerSeeder implements ApplicationRunner {
     private void seedTemplate() {
         // Create node definitions
         NodeDefinition analyzer = createNodeDef("Roadmap Analyzer", ExecutorType.ai, ANALYZER_PROMPT, 1800);
-        analyzer.setModel(ModelIds.MODEL_OPUS);
+        analyzer.setModel(ModelTiers.DEEP);
         analyzer.setOutputSpec(
                 "{\"files\":[{\"name\":\"roadmap_analysis.md\",\"required\":true,\"description\":\"Analysis of roadmap proposals for human review\"},"
                         + "{\"name\":\"roadmap_candidates.json\",\"required\":true,\"description\":\"Structured candidate Epic/Story/Task breakdown for human review\"}]}");

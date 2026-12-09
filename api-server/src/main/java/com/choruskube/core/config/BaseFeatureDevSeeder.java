@@ -70,7 +70,9 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
     // lines, not At a glance's Adds, Needs you, My calls and Not doing.
     // v57: every AI node turns repo_sessions on, and the prompts reach repos through ask_repos
     // instead of per-repo Task subagents.
-    static final int CURRENT_VERSION = 57;
+    // v58: node models, per-iteration models and the ask_repos prompt sentence name a tier (deep,
+    // fast) instead of a vendor model name.
+    static final int CURRENT_VERSION = 58;
 
     private static final String TEMPLATE_NAME = "Feature Development";
 
@@ -96,7 +98,7 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
             Read each repo's architecture, patterns and conventions before writing. When
             the run has several repos, explore them in parallel with one `ask_repos` call,
             one request per repo, and consolidate the answers before you draft. Choose
-            each request's `model`: `sonnet` for mechanical exploration, `opus` for
+            each request's `model`: `fast` for mechanical exploration, `deep` for
             anything needing judgment about architecture, ambiguous requirements or
             cross-cutting tradeoffs.
 
@@ -768,7 +770,7 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
         Map<String, NodeDefinition> defs = new HashMap<>();
         NodeDefinition draftSpecAndPlan =
                 createNodeDef("Draft Spec & Plan", ExecutorType.ai, SPEC_AND_PLAN_PROMPT, 3600);
-        draftSpecAndPlan.setModel(ModelIds.MODEL_OPUS);
+        draftSpecAndPlan.setModel(ModelTiers.DEEP);
         draftSpecAndPlan.setOutputSpec(
                 "{\"files\":[{\"name\":\"spec_and_plan.md\",\"required\":true,\"description\":\"Technical specification and implementation plan\"}]}");
         nodeDefRepo.save(draftSpecAndPlan);
@@ -791,7 +793,7 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
 
         NodeDefinition implement = createNodeDef(
                 "Implement", ExecutorType.ai, DeliveryPrompts.implement(SpecSource.FEATURE_DEVELOPMENT), 10800);
-        implement.setModel(ModelIds.MODEL_SONNET);
+        implement.setModel(ModelTiers.FAST);
         implement.setOutputSpec(
                 "{\"files\":[{\"name\":\"summary.md\",\"required\":true,\"description\":\"Implementation summary describing changes made\"},"
                         + "{\"name\":\"roadmap_candidates.json\",\"required\":false,\"description\":\"Proposed roadmap extension for Final Approval (only when deferred work is proposed)\"}]}");
@@ -874,9 +876,9 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
                 "spec_review",
                 false,
                 "{\"loop_group\": \"spec-review\", "
-                        + "\"model_first_iteration\": \"" + ModelIds.MODEL_OPUS + "\", "
+                        + "\"model_first_iteration\": \"" + ModelTiers.DEEP + "\", "
                         + "\"effort_first_iteration\": \"xhigh\", "
-                        + "\"model_subsequent_iteration\": \"" + ModelIds.MODEL_SONNET + "\", "
+                        + "\"model_subsequent_iteration\": \"" + ModelTiers.FAST + "\", "
                         + "\"effort_subsequent_iteration\": \"high\", "
                         + "\"repo_sessions\": \"true\"}",
                 "[{\"template_node_label\":\"draft_spec_and_plan\",\"artifacts\":[{\"name\":\"spec_and_plan.md\",\"description\":\"Original draft spec from the first author\",\"required\":true}]},{\"template_node_label\":\"spec_review\",\"artifacts\":[{\"name\":\"spec_and_plan.md\",\"description\":\"Prior iteration's revised spec (only present if iteration > 1)\",\"required\":false},{\"name\":\"spec_review.md\",\"description\":\"Prior iteration's review notes including Reasoning for fixes (only present if iteration > 1)\",\"required\":false}]}]");
@@ -925,9 +927,9 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
                 "code_review",
                 false,
                 "{\"loop_group\": \"impl-review\", \"needs_branch\": \"true\", \"needs_pr\": \"true\", "
-                        + "\"model_first_iteration\": \"" + ModelIds.MODEL_OPUS + "\", "
+                        + "\"model_first_iteration\": \"" + ModelTiers.DEEP + "\", "
                         + "\"effort_first_iteration\": \"xhigh\", "
-                        + "\"model_subsequent_iteration\": \"" + ModelIds.MODEL_SONNET + "\", "
+                        + "\"model_subsequent_iteration\": \"" + ModelTiers.FAST + "\", "
                         + "\"effort_subsequent_iteration\": \"high\", "
                         + "\"repo_sessions\": \"true\"}",
                 "[{\"template_node_label\":\"code_review\",\"artifacts\":[{\"name\":\"review.md\",\"description\":\"Prior iteration's code review notes including Reasoning for fixes (only present if iteration > 1)\",\"required\":false}]},"

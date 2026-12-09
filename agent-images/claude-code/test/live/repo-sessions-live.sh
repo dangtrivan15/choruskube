@@ -331,7 +331,7 @@ make_workspace() {
   jq -n --argjson repos "$REPOS_JSON" '{repos: $repos}' > "$ws/config.json"
   # shellcheck disable=SC2034 # read by the sourced lib
   REPO_SESSION_CONFIG="$ws/config.json"
-  repo_sessions_write_mcp_config "$ws/state" 6 "$MODEL" ""
+  repo_sessions_write_mcp_config "$ws/state" 6 "$MODEL" "" "$MODEL" "$MODEL"
   repo_sessions_write_system_prompt "$ws/state"
 }
 

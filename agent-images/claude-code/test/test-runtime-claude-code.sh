@@ -380,7 +380,7 @@ grep -qxF '## Repository workspace' <<< "$OUT" && ok "multi section on stdout" |
 grep -qF '{{REPO}}' "$RSD/repo-session-system-prompt.md" && ok "multi: system prompt written" || fail "multi system prompt"
 [ "$(jq -c .repos "$RSD/repos.json")" = "$TWO_JSON" ] && ok "multi: repos.json carries the request's repos" || fail "repos.json"
 EXPECTED_ARGS=$(jq -cn --arg s "$SERVER" --arg d "$RSD" '[$s, "--config", ($d + "/repos.json"), "--state-dir", $d, "--max-turns", "150",
-  "--model", "opus", "--effort", "high", "--system-prompt-file", ($d + "/repo-session-system-prompt.md"), "--anthropic-base-url", "http://w/n"]')
+  "--model", "opus", "--effort", "high", "--deep-model", "opus", "--fast-model", "sonnet", "--system-prompt-file", ($d + "/repo-session-system-prompt.md"), "--anthropic-base-url", "http://w/n"]')
 [ "$(jq -c '.mcpServers["repo-session"].args' "$RSD/mcp.json")" = "$EXPECTED_ARGS" ] && ok "mcp.json args" || fail "mcp.json args ($(jq -c '.mcpServers["repo-session"].args' "$RSD/mcp.json"))"
 
 # mcp.json still starts the real server

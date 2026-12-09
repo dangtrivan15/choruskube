@@ -1,6 +1,6 @@
 # Core talks to an agent runtime through an executable contract
 
-**Status:** current; its request table (no `iteration`) and its `describe` row ("Not called by the driver") are superseded by [2026-12-09---02-the-e2e-mock-is-a-second-agent-runtime](2026-12-09---02-the-e2e-mock-is-a-second-agent-runtime.md)
+**Status:** current; its request table (no `iteration`) and its `describe` row ("Not called by the driver") are superseded by [2026-12-09---02-the-e2e-mock-is-a-second-agent-runtime](2026-12-09---02-the-e2e-mock-is-a-second-agent-runtime.md); its tier mapping is now what seeded templates name, see [2026-12-09---03-templates-name-a-model-tier-not-a-model](2026-12-09---03-templates-name-a-model-tier-not-a-model.md)
 
 ## Context
 

@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,7 +50,8 @@ function start(mode = 'ok', extraEnv = {}, extraArgs = []) {
   const child = spawn(
     process.execPath,
     [SERVER, '--config', join(root, 'config.json'), '--state-dir', stateDir, '--max-turns', '5',
-      '--system-prompt-file', join(root, 'sys.md'), '--claude-bin', FAKE, ...extraArgs],
+      '--system-prompt-file', join(root, 'sys.md'), '--claude-bin', FAKE,
+      '--deep-model', 'opus', '--fast-model', 'sonnet', ...extraArgs],
     { env: childEnv(mode, extraEnv), stdio: ['pipe', 'pipe', 'pipe'] },
   );
   procs.push(child);
@@ -118,7 +119,7 @@ test('initialize and tools/list expose ask_repos with the repo enum', async () =
   assert.equal(t[0].name, 'ask_repos');
   const item = t[0].inputSchema.properties.requests.items;
   assert.deepEqual(item.properties.repo.enum, ['alpha', 'beta']);
-  assert.deepEqual(item.properties.model.enum, ['sonnet', 'opus']);
+  assert.deepEqual(item.properties.model.enum, ['deep', 'fast']);
   assert.equal(item.additionalProperties, false);
   assert.equal(t[0].inputSchema.properties.requests.minItems, 1);
   assert.deepEqual((await c.call('ping').reply).result, {});
@@ -245,19 +246,20 @@ test('the tool description carries every point the root needs', async () => {
   await init(c);
   const { description } = (await c.call('tools/list').reply).result.tools[0];
   for (const point of ["repo's own settings, hooks and rules apply", 'later calls to the same repo continue',
-    'run in parallel', 'self-contained', '/workspace/in', 'ends its answer with a question', 'sonnet', 'opus']) {
+    'run in parallel', 'self-contained', '/workspace/in', 'ends its answer with a question', 'deep', 'fast']) {
     assert.ok(description.includes(point), `description lacks: ${point}`);
   }
+  assert.ok(!/sonnet|opus/.test(description), 'description names a Claude model');
   c.child.stdin.end();
   await c.exited;
 });
 
-test('a model other than sonnet or opus is rejected and spawns nothing', async () => {
+test('a model other than deep, fast or the sonnet/opus aliases is rejected and spawns nothing', async () => {
   const c = start();
   await init(c);
   const r = (await c.ask([{ repo: 'alpha', instruction: 'x', model: 'haiku' }]).reply).result;
   assert.equal(r.isError, true);
-  assert.match(r.content[0].text, /model for alpha must be sonnet or opus/);
+  assert.match(r.content[0].text, /model for alpha must be deep or fast/);
   assert.equal(calls().length, 0);
   c.child.stdin.end();
   await c.exited;
@@ -415,3 +417,42 @@ test('a base URL without JOB_SECRET fails at startup', async () => {
   assert.equal(await c.exited, 2);
   assert.match(err, /repo-session: --anthropic-base-url needs JOB_SECRET/);
 });
+
+const modelOf = (log, repo) => {
+  const l = log.find((x) => x.cwd.endsWith(`/${repo}`));
+  return l.argv[l.argv.indexOf('--model') + 1];
+};
+
+test('a tier maps through the models the adapter supplied', async () => {
+  const c = start('ok', {}, ['--deep-model', 'm-deep', '--fast-model', 'm-fast']);
+  await init(c);
+  const r = (await c.ask([{ repo: 'alpha', instruction: 'a', model: 'deep' }, { repo: 'beta', instruction: 'b', model: 'fast' }]).reply).result;
+  assert.equal(r.isError, undefined);
+  assert.equal(modelOf(calls(), 'alpha'), 'm-deep');
+  assert.equal(modelOf(calls(), 'beta'), 'm-fast');
+  c.child.stdin.end();
+  await c.exited;
+});
+
+test('ask_repos accepts the sonnet and opus aliases and passes them verbatim', async () => {
+  const c = start('ok', {}, ['--deep-model', 'm-deep', '--fast-model', 'm-fast']);
+  await init(c);
+  const r = (await c.ask([{ repo: 'alpha', instruction: 'a', model: 'opus' }, { repo: 'beta', instruction: 'b', model: 'sonnet' }]).reply).result;
+  assert.equal(r.isError, undefined);
+  assert.equal(modelOf(calls(), 'alpha'), 'opus');
+  assert.equal(modelOf(calls(), 'beta'), 'sonnet');
+  c.child.stdin.end();
+  await c.exited;
+});
+
+for (const missing of ['--deep-model', '--fast-model']) {
+  test(`the server exits non-zero at start without ${missing}`, () => {
+    const keep = ['--deep-model', 'opus', '--fast-model', 'sonnet'];
+    const i = keep.indexOf(missing);
+    keep.splice(i, 2);
+    const r = spawnSync(process.execPath, [SERVER, '--config', join(root, 'config.json'), '--state-dir', stateDir, '--max-turns', '5',
+      '--system-prompt-file', join(root, 'sys.md'), '--claude-bin', FAKE, ...keep], { env: childEnv('ok', {}), encoding: 'utf8', input: '' });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, new RegExp(`${missing}`));
+  });
+}
