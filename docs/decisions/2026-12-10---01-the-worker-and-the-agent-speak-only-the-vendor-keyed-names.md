@@ -25,14 +25,16 @@ legacy names are gone, and the order they had to go in.
 **The order: Worker side first, api-server second.** One core merge redeploys the Worker and any downstream api-server
 in no guaranteed order. The side that sends the new names must already be running before the side that stops accepting
 the old ones, or a Worker still sending `claude` registers against an api-server that refuses it. So the Worker, driver
-and adapter change merges and deploys first; the api-server change merges after it has deployed.
+and adapter change merges and deploys first; the api-server change merges after it has deployed. A Worker outside
+the deploy (a self-hosted or organization-owned Fleet) must run a release that sends `anthropic` before its api-server
+takes this change, or it is refused with 400 at registration and at every renewal.
 
 **A run that predates runtime selection fails at its first agent node** with the non-retryable `NoAgentRuntime` ("the
 run names no agent runtime (it predates runtime selection); start a new run"). Nothing backfills it.
 
 **The vendor-neutrality check polices this.** Its `shim:` and `template:` reason prefixes are gone, since no allowlist
-line needs them, and it also flags the tier names `opus`, `sonnet` and `haiku` wherever they sit between non-letters (so `MODEL_OPUS`
-counts, `octopus` does not), case-insensitively.
+line needs them, and it also flags the tier names `opus`, `sonnet` and `haiku` wherever they sit between non-letters
+(so `MODEL_OPUS` counts, `octopus` does not), case-insensitively.
 
 ## Supersedes
 
