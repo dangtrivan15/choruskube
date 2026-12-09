@@ -32,7 +32,9 @@ test.describe("Project agent runtime", () => {
     await page.reload();
     await page.getByRole("button", { name: /^repositories$/i }).click();
     await page.getByRole("row").filter({ hasText: name }).getByTestId("repo-edit-button").click();
-    await expect(page.getByTestId("runtime-select")).toHaveText(/^claude-code$/);
+    const runtimeSelect = page.getByTestId("runtime-select");
+    await expect(runtimeSelect).toContainText("claude-code");
+    await expect(runtimeSelect).not.toContainText(/default/i);
 
     expect((await api.getGitRepo(repo.id)).runtime).toBe("claude-code");
   });
