@@ -60,9 +60,6 @@ func newTestActivities(t *testing.T, captured *map[string]interface{}) *Activiti
 	return acts
 }
 
-// stubbedRun pins the activity context to a fresh run and returns its id, so a test can pass the
-// same id in the activity's parameters. Without it every activity call reaches the SDK's real
-// GetInfo, which panics outside a running activity.
 // testRuntime and testModelVendor are what a run's nodes carry: an agent node without them is
 // refused before prepare.
 const (
@@ -70,6 +67,9 @@ const (
 	testModelVendor = "anthropic"
 )
 
+// stubbedRun pins the activity context to a fresh run and returns its id, so a test can pass the
+// same id in the activity's parameters. Without it every activity call reaches the SDK's real
+// GetInfo, which panics outside a running activity.
 func stubbedRun(t *testing.T) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
@@ -2565,7 +2565,7 @@ func TestExecuteLocally_NoProviderFailsBeforeLaunch(t *testing.T) {
 // Claude-running node before anything launches — non-retryably, naming where the token belongs —
 // never falling back to what prepare attached.
 func TestExecuteLocally_LocalWorkerWithoutClaudeTokenFailsTheNodeBeforeLaunch(t *testing.T) {
-	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
+	t.Setenv("MODEL_CREDENTIAL_ANTHROPIC", "")
 	t.Setenv("REGISTRY_HOST", "")
 	t.Setenv("REGISTRY_USERNAME", "")
 	t.Setenv("REGISTRY_PASSWORD", "")
@@ -2925,6 +2925,8 @@ func TestExecuteLocally_ScriptNodeWithoutRuntime_Runs(t *testing.T) {
 	requirePending(t, err)
 	assert.Equal(t, "img", params.Image)
 	assert.Equal(t, "", provider.gotVendor)
+	assert.NotContains(t, params.ConfigJSON, "runtime")
+	assert.NotContains(t, params.Environment, "CHORUSKUBE_MODEL_BASE_URL")
 }
 
 func TestExecuteLocally_LegacyPrepareFieldAloneAttachesNothing(t *testing.T) {
