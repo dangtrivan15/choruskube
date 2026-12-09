@@ -1,6 +1,6 @@
 # A project picks its agent runtime, and the Worker keys model credentials by vendor
 
-**Status:** current; its Compatibility section and the "What operators see" rows describing legacy names are superseded by [2026-12-10---01-the-worker-and-the-agent-speak-only-the-vendor-keyed-names](2026-12-10---01-the-worker-and-the-agent-speak-only-the-vendor-keyed-names.md)
+**Status:** current; its Compatibility section, the "What operators see" rows describing legacy names and its reason-prefix table (four prefixes; the allowlist now takes `data:` and `vendor:` only) are superseded by [2026-12-10---01-the-worker-and-the-agent-speak-only-the-vendor-keyed-names](2026-12-10---01-the-worker-and-the-agent-speak-only-the-vendor-keyed-names.md)
 
 ## Context
 

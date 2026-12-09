@@ -104,14 +104,14 @@ for prefix in shim template; do
 done
 
 fresh_repo
-printf '%s\n' 'package x;' '// picks Opus for hard nodes' > "$REPO/orchestrator/internal/a.go"
-printf '%s\n' 'package x;' '// the opuses and a sonnetry' > "$REPO/orchestrator/internal/b.go"
+printf '%s\n' 'package x;' '// picks Opus' '// or SONNET' '// or haiku' 'MODEL_OPUS = 1' > "$REPO/orchestrator/internal/a.go"
+printf '%s\n' 'package x;' '// the octopus and a sonneteer' > "$REPO/orchestrator/internal/b.go"
 run_check
-if [ "$STATUS" -eq 1 ] && printf '%s' "$OUT" | grep -qF 'orchestrator/internal/a.go:2:' \
+if [ "$STATUS" -eq 1 ] && [ "$(printf '%s' "$OUT" | grep -c 'orchestrator/internal/a.go:')" -eq 4 ] \
   && ! printf '%s' "$OUT" | grep -qF 'b.go'; then
-  ok "a tier name is flagged as a whole word, case-insensitively"
+  ok "each tier name is flagged between non-letters, in any case, and not inside a longer word"
 else
-  fail "a tier name is flagged as a whole word, case-insensitively (status $STATUS, out: $OUT)"
+  fail "each tier name is flagged between non-letters, in any case, and not inside a longer word (status $STATUS, out: $OUT)"
 fi
 rm -rf "$REPO"
 

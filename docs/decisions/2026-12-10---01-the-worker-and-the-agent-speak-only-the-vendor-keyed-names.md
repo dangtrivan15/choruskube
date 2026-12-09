@@ -31,13 +31,18 @@ and adapter change merges and deploys first; the api-server change merges after 
 run names no agent runtime (it predates runtime selection); start a new run"). Nothing backfills it.
 
 **The vendor-neutrality check polices this.** Its `shim:` and `template:` reason prefixes are gone, since no allowlist
-line needs them, and it also flags the tier names `opus`, `sonnet` and `haiku` as whole words, case-insensitively.
+line needs them, and it also flags the tier names `opus`, `sonnet` and `haiku` wherever they sit between non-letters (so `MODEL_OPUS`
+counts, `octopus` does not), case-insensitively.
 
 ## Supersedes
 
-The Compatibility section and the "What operators see" rows of 2026-12-09---01 that describe legacy names still being
-read, and the missing-runtime-means-`claude-code` compatibility of
-[2026-12-08---01](2026-12-08---01-core-talks-to-an-agent-runtime-through-an-executable-contract.md).
+- [2026-12-08---01](2026-12-08---01-core-talks-to-an-agent-runtime-through-an-executable-contract.md): its whole
+  Compatibility section (a missing runtime reads as `claude-code`; the neutral environment is optional).
+- [2026-12-09---01](2026-12-09---01-a-project-picks-its-agent-runtime-and-the-worker-keys-credentials-by-vendor.md):
+  its Compatibility section, the "What operators see" rows that describe legacy names, and its reason-prefix table.
+- The end-state notes in
+  [2026-11-10---01](2026-11-10---01-self-hosted-server-holds-no-credential.md) and
+  [2026-12-04---01](2026-12-04---01-the-agent-never-holds-the-claude-token-the-worker-adds-it.md).
 
 ## Rejected alternatives
 

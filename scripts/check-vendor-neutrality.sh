@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fails when vendor-neutral code names a model vendor or its CLI.
+# Fails when vendor-neutral code names a model vendor, its CLI or a model tier it uses (opus, sonnet, haiku).
 #
 # Scope: the api-server main sources, the orchestrator and Worker Go sources (tests and
 # worker/anthropic and the worker/cmd/model-proxy-dev harness excluded) and the agent-base driver. A hit passes only through a line in
@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 ALLOWLIST=scripts/vendor-neutrality-allowlist.txt
-PATTERN='claude|anthropic|\<(opus|sonnet|haiku)\>'
+PATTERN='claude|anthropic|(^|[^a-z])(opus|sonnet|haiku)([^a-z]|$)'
 TAB=$'\t'
 
 list_file=$(mktemp)
