@@ -54,7 +54,17 @@ class WorkerWorkloadControllerTest {
     @Test
     void prepareAuthorizesTheRunThenDelegates() throws Exception {
         var response = new PrepareWorkloadResponse(
-                "agent:latest", true, null, "1792Mi", "256Mi", true, "oauth-token", null, null, "choruskube-agent");
+                "agent:latest",
+                true,
+                null,
+                "1792Mi",
+                "256Mi",
+                true,
+                "oauth-token",
+                null,
+                null,
+                "choruskube-agent",
+                java.util.Map.of("anthropic", "oauth-token"));
         when(workloadService.prepareWorkload(eq(runId), eq(nodeExecId), any())).thenReturn(response);
 
         mvc.perform(post(path("/prepare"))
@@ -68,6 +78,7 @@ class WorkerWorkloadControllerTest {
                 .andExpect(jsonPath("$.dindMemoryRequest").value("256Mi"))
                 .andExpect(jsonPath("$.memoryCeilingExempt").value(true))
                 .andExpect(jsonPath("$.serviceAccount").value("choruskube-agent"))
+                .andExpect(jsonPath("$.modelCredentials.anthropic").value("oauth-token"))
                 .andExpect(jsonPath("$.githubTokenUrl").doesNotExist());
 
         verify(authorizer).requireMayActOn("ckw_abc", runId);

@@ -5,8 +5,8 @@ package com.choruskube.core.executor;
  *
  * <p>The meaning of {@code source} depends on the executor backend:
  * <ul>
- *   <li>K8s: Kubernetes Secret object name (e.g., "anthropic-api-key")</li>
- *   <li>Docker: host filesystem path (e.g., "/home/user/.secrets/anthropic-api-key")</li>
+ *   <li>K8s: Kubernetes Secret object name (e.g., "agent-secret")</li>
+ *   <li>Docker: host filesystem path (e.g., "/home/user/.secrets/agent-secret")</li>
  * </ul>
  *
  * @param source    where the credential comes from (executor-specific)

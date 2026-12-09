@@ -11,12 +11,15 @@ import com.choruskube.core.model.enums.ExecutorType;
 import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.repository.NodeExecutionRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
+import com.choruskube.core.runtime.AgentRuntimeCatalog;
+import com.choruskube.core.runtime.RunRuntime;
 import com.choruskube.core.util.NodeExecutionUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,11 +38,16 @@ public class WorkloadService {
 
     private static final Logger log = LoggerFactory.getLogger(WorkloadService.class);
 
+    // Workers that predate modelCredentials read only claudeOAuthToken; drop this once every
+    // Fleet's Worker reads modelCredentials.
+    private static final String LEGACY_CLAUDE_TOKEN_VENDOR = "anthropic";
+
     private final NodeExecutionRepository execRepo;
     private final RunEventPublisher eventPublisher;
     private final WorkflowRunRepository runRepo;
     private final GraphSnapshotBuilder snapshotBuilder;
     private final ObjectMapper objectMapper;
+    private final AgentRuntimeCatalog runtimeCatalog;
     private final String defaultAgentImage;
     private final String defaultServiceAccount;
     private final WorkloadNamespaceResolver namespaceResolver;
@@ -52,6 +60,7 @@ public class WorkloadService {
             WorkflowRunRepository runRepo,
             GraphSnapshotBuilder snapshotBuilder,
             ObjectMapper objectMapper,
+            AgentRuntimeCatalog runtimeCatalog,
             @Qualifier("executorDefaultAgentImage") String defaultAgentImage,
             @Value("${executor.k8s.agent-service-account:choruskube-agent}") String defaultServiceAccount,
             ObjectProvider<WorkloadNamespaceResolver> namespaceResolverProvider,
@@ -62,6 +71,7 @@ public class WorkloadService {
         this.runRepo = runRepo;
         this.snapshotBuilder = snapshotBuilder;
         this.objectMapper = objectMapper;
+        this.runtimeCatalog = runtimeCatalog;
         this.defaultAgentImage = defaultAgentImage;
         this.defaultServiceAccount = defaultServiceAccount;
         this.namespaceResolver = namespaceResolverProvider.getIfAvailable(NoWorkloadNamespaceResolver::new);
@@ -88,7 +98,10 @@ public class WorkloadService {
 
         ExecutionParams params = resolveExecutionParams(nodeExecId, run, exec.getTemplateNodeId(), req);
 
-        WorkloadAgentCredentials agent = agentCredentialResolver.resolve(runId, launchesAgent(params));
+        RunRuntime runtime = params.runtime();
+        String modelVendor = launchesAgent(params) && runtime.hasModel() ? runtime.modelVendor() : null;
+        WorkloadAgentCredentials agent = agentCredentialResolver.resolve(runId, modelVendor);
+        String modelCredential = modelVendor == null ? null : agent.modelCredential();
 
         // Launch namespace and the teardown namespace (resolved later through this same seam by the
         // /worker node-exec GET) must agree; one resolver for both is what guarantees it.
@@ -101,10 +114,11 @@ public class WorkloadService {
                 params.agentMemoryRequest(),
                 params.dindMemoryRequest(),
                 memoryCeilingExempt(runId),
-                agent.claudeOAuthToken(),
+                LEGACY_CLAUDE_TOKEN_VENDOR.equals(modelVendor) ? modelCredential : null,
                 agent.registryCredentials(),
                 namespace,
-                params.identity() != null ? params.identity().name() : null);
+                params.identity() != null ? params.identity().name() : null,
+                modelCredential == null ? null : Map.of(modelVendor, modelCredential));
     }
 
     /**
@@ -234,7 +248,15 @@ public class WorkloadService {
                 agentMemoryRequest,
                 dindMemoryRequest,
                 nodeCredentials,
-                identity);
+                identity,
+                runtimeOf(snapshot.path("inputs")));
+    }
+
+    private RunRuntime runtimeOf(JsonNode inputs) {
+        Map<String, Object> asMap = inputs.isObject()
+                ? objectMapper.convertValue(inputs, new com.fasterxml.jackson.core.type.TypeReference<>() {})
+                : Map.of();
+        return runtimeCatalog.ofRunInputs(asMap);
     }
 
     private static String textOrNull(JsonNode snapshot, String field) {

@@ -11,7 +11,7 @@ import java.util.UUID;
 public class NoWorkloadAgentCredentialResolver implements WorkloadAgentCredentialResolver {
 
     @Override
-    public WorkloadAgentCredentials resolve(UUID runId, boolean runsClaude) {
+    public WorkloadAgentCredentials resolve(UUID runId, String modelVendor) {
         return WorkloadAgentCredentials.NONE;
     }
 }

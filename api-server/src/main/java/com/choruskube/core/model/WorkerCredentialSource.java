@@ -5,7 +5,7 @@ import com.fasterxml.jackson.annotation.JsonValue;
 
 /**
  * Which credential mode a Worker declared at registration: whether it holds its own GitHub,
- * Claude and registry credentials ({@link #LOCAL}), or asks the API server to broker them
+ * model-vendor and registry credentials ({@link #LOCAL}), or asks the API server to broker them
  * ({@link #CONTROL_PLANE}). The wire string is the contract a Worker binary and this server agree
  * on, so it is fixed here rather than derived from the enum name.
  */

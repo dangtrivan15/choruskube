@@ -25,7 +25,7 @@ class WorkerCredentialHealthTest {
 
     @Test
     void nullDetail_isAccepted() {
-        assertThat(new WorkerCredentialHealth(CredentialKind.CLAUDE, CredentialHealthStatus.NOT_HELD, null, NOW)
+        assertThat(new WorkerCredentialHealth(CredentialKind.ANTHROPIC, CredentialHealthStatus.NOT_HELD, null, NOW)
                         .detail())
                 .isNull();
     }
