@@ -29,7 +29,7 @@ final class StoryDesignPrompts {
             Read each repo's architecture, patterns and conventions before writing. When
             the run has several repos, explore them in parallel with one `ask_repos` call,
             one request per repo, and consolidate the answers before you draft. Choose
-            each request's `model`: `sonnet` for mechanical exploration, `opus` for
+            each request's `model`: `fast` for mechanical exploration, `deep` for
             anything needing judgment about architecture, ambiguous requirements or
             cross-cutting tradeoffs.
 

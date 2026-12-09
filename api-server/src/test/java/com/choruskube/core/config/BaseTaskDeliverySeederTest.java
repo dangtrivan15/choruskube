@@ -75,8 +75,8 @@ class BaseTaskDeliverySeederTest extends SharedContextTest {
     // What VERSION 6 seeds: its prompts (shared DeliveryPrompts text included), node configs,
     // input specs and graph. A stored version is never re-seeded, so a change here without a bump
     // leaves existing databases on the old template: bump VERSION and update both pins together.
-    private static final int PINNED_VERSION = 6;
-    private static final String PINNED_SHA256 = "4d91bb1b6b6d6ecf790b1e7d83771f1409a2d29e6b79c3533d8bfe2b36f4ba16";
+    private static final int PINNED_VERSION = 7;
+    private static final String PINNED_SHA256 = "dbde5c79fc515eb2cfc9ef55c102b97c01cacabf102c32c937d17147044e0669";
 
     @Test
     void versionTripwire() throws Exception {
@@ -236,7 +236,7 @@ class BaseTaskDeliverySeederTest extends SharedContextTest {
         NodeDefinition def = definitionOf(analyze);
         assertThat(def.getName()).isEqualTo("Analyze Task");
         assertThat(def.getExecutorType()).isEqualTo(ExecutorType.ai);
-        assertThat(def.getModel()).isEqualTo(ModelIds.MODEL_OPUS);
+        assertThat(def.getModel()).isEqualTo(ModelTiers.DEEP);
         assertThat(def.getTimeoutSeconds()).isEqualTo(3600);
         assertThat(def.getPromptTemplate()).isEqualTo(TaskDeliveryPrompts.ANALYZE_PROMPT);
         assertThat(outputFlags(def))

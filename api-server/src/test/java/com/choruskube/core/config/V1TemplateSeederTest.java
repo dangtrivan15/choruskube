@@ -832,11 +832,12 @@ class V1TemplateSeederTest extends SharedContextTest {
 
     @Test
     void currentVersionIsBumpedForRepoSessions() {
-        // v57: AI nodes turn repo_sessions on and reach repos through ask_repos; v54 made every human gate wait a
+        // v58: nodes name a model tier, not a model; v57: AI nodes reach repos through ask_repos; v54 made every human
+        // gate wait a
         // week. This is the rolling version tripwire: rewrite it and bump the literal whenever CURRENT_VERSION
         // changes, so a template edit that forgets the bump cannot ship silently.
-        assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(57);
-        assertThat(templateRepo.findByGraphIdAndVersion(GraphIds.FEATURE_DEVELOPMENT, 57))
+        assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(58);
+        assertThat(templateRepo.findByGraphIdAndVersion(GraphIds.FEATURE_DEVELOPMENT, 58))
                 .isPresent();
         for (String gate : List.of("approve_spec_and_plan", "final_approval", "supervisor")) {
             assertThat(timeoutSecondsFor(gate)).as(gate).isEqualTo(604800);
@@ -990,8 +991,8 @@ class V1TemplateSeederTest extends SharedContextTest {
 
     @Test
     void draftSpecAndPlanAndImplementCarryStaticModelAndExpectedEffort() {
-        // Draft Spec & Plan: static Opus model, xhigh effort (research node). Implement:
-        // static Sonnet model, downshifted to "high" effort from the pre-v36 "xhigh".
+        // Draft Spec & Plan: static deep-tier model, xhigh effort (research node). Implement:
+        // static fast-tier model, downshifted to "high" effort from the pre-v36 "xhigh".
         var template = templateRepo
                 .findByGraphIdAndVersion(GraphIds.FEATURE_DEVELOPMENT, BaseFeatureDevSeeder.CURRENT_VERSION)
                 .orElseThrow();
@@ -1002,7 +1003,7 @@ class V1TemplateSeederTest extends SharedContextTest {
                 .findFirst()
                 .orElseThrow();
         var draftDef = nodeDefRepo.findById(draftNode.getNodeDefinitionId()).orElseThrow();
-        assertThat(draftDef.getModel()).isEqualTo(ModelIds.MODEL_OPUS);
+        assertThat(draftDef.getModel()).isEqualTo(ModelTiers.DEEP);
         assertThat(draftNode.getConfigOverrides()).contains("\"effort\": \"xhigh\"");
 
         var implementNode = nodes.stream()
@@ -1011,7 +1012,7 @@ class V1TemplateSeederTest extends SharedContextTest {
                 .orElseThrow();
         var implementDef =
                 nodeDefRepo.findById(implementNode.getNodeDefinitionId()).orElseThrow();
-        assertThat(implementDef.getModel()).isEqualTo(ModelIds.MODEL_SONNET);
+        assertThat(implementDef.getModel()).isEqualTo(ModelTiers.FAST);
         assertThat(implementNode.getConfigOverrides())
                 .contains("\"effort\": \"high\"")
                 .doesNotContain("\"effort\": \"xhigh\"");
@@ -1039,9 +1040,9 @@ class V1TemplateSeederTest extends SharedContextTest {
         for (var node : List.of(specReview, codeReview)) {
             assertThat(node.getConfigOverrides())
                     .as("%s config_overrides", node.getLabel())
-                    .contains("\"model_first_iteration\": \"" + ModelIds.MODEL_OPUS + "\"")
+                    .contains("\"model_first_iteration\": \"" + ModelTiers.DEEP + "\"")
                     .contains("\"effort_first_iteration\": \"xhigh\"")
-                    .contains("\"model_subsequent_iteration\": \"" + ModelIds.MODEL_SONNET + "\"")
+                    .contains("\"model_subsequent_iteration\": \"" + ModelTiers.FAST + "\"")
                     .contains("\"effort_subsequent_iteration\": \"high\"");
         }
         // Neither node declares a static flat `effort` key anymore — the iteration-aware

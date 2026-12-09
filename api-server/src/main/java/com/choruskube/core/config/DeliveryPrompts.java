@@ -93,7 +93,7 @@ final class DeliveryPrompts {
 
             Give a genuinely hard sub-problem (an ambiguous design decision, a tricky
             concurrency or migration edge case) to the more capable model: request it
-            with `model: opus`, or tell the repo session to hand it to a subagent on
+            with `model: deep`, or tell the repo session to hand it to a subagent on
             that model. With one repo, hand it to such a subagent yourself.
 
             Note: this node may be a retry of a previous attempt. Before you start,

@@ -38,8 +38,8 @@ final class TaskDeliveryPrompts {
             Read each repo's CLAUDE.md and architecture, then the code this Task touches,
             before you plan. When the run has several repos, explore them in parallel with
             one `ask_repos` call, one request per repo, and consolidate the answers before
-            you write. Choose each request's `model`: `sonnet` for mechanical exploration,
-            `opus` for anything needing judgment about architecture or ambiguous
+            you write. Choose each request's `model`: `fast` for mechanical exploration,
+            `deep` for anything needing judgment about architecture or ambiguous
             requirements.
 
             Run `get-roadmap-graph` for the status of the Story's other Tasks. A sibling

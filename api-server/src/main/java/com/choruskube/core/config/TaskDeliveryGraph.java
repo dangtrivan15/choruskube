@@ -62,9 +62,9 @@ public final class TaskDeliveryGraph {
     private static final String ANALYZE_CONFIG = "{\"effort\": \"high\", \"repo_sessions\": \"true\"}";
 
     private static final String TASK_SPEC_REVIEW_CONFIG = "{\"loop_group\": \"task-spec\", "
-            + "\"model_first_iteration\": \"" + ModelIds.MODEL_OPUS + "\", "
+            + "\"model_first_iteration\": \"" + ModelTiers.DEEP + "\", "
             + "\"effort_first_iteration\": \"xhigh\", "
-            + "\"model_subsequent_iteration\": \"" + ModelIds.MODEL_SONNET + "\", "
+            + "\"model_subsequent_iteration\": \"" + ModelTiers.FAST + "\", "
             + "\"effort_subsequent_iteration\": \"high\", "
             + "\"repo_sessions\": \"true\"}";
 
@@ -82,9 +82,9 @@ public final class TaskDeliveryGraph {
 
     private static final String CODE_REVIEW_CONFIG =
             "{\"loop_group\": \"impl-review\", \"needs_branch\": \"true\", \"needs_pr\": \"true\", "
-                    + "\"model_first_iteration\": \"" + ModelIds.MODEL_OPUS + "\", "
+                    + "\"model_first_iteration\": \"" + ModelTiers.DEEP + "\", "
                     + "\"effort_first_iteration\": \"xhigh\", "
-                    + "\"model_subsequent_iteration\": \"" + ModelIds.MODEL_SONNET + "\", "
+                    + "\"model_subsequent_iteration\": \"" + ModelTiers.FAST + "\", "
                     + "\"effort_subsequent_iteration\": \"high\", "
                     + "\"repo_sessions\": \"true\"}";
 
@@ -163,7 +163,7 @@ public final class TaskDeliveryGraph {
                 ExecutorType.ai,
                 TaskDeliveryPrompts.ANALYZE_PROMPT,
                 3600,
-                ModelIds.MODEL_OPUS,
+                ModelTiers.DEEP,
                 ANALYZE_OUTPUTS);
         NodeDefinition taskSpecReviewDef = w.nodeDef(
                 "Task Spec Review",
@@ -183,7 +183,7 @@ public final class TaskDeliveryGraph {
                 ExecutorType.ai,
                 DeliveryPrompts.implement(SpecSource.TASK_DELIVERY),
                 10800,
-                ModelIds.MODEL_SONNET,
+                ModelTiers.FAST,
                 IMPLEMENT_OUTPUTS);
         NodeDefinition testDef = w.nodeDef("Test", ExecutorType.script, null, 7200, null, null);
         NodeDefinition codeReviewDef = w.nodeDef(
