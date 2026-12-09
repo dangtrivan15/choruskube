@@ -14,6 +14,18 @@ claude_rt_describe() {
   printf '%s\n' '{"name":"claude-code","capabilities":["effort","quota_park","repo_sessions","resume","skills"],"tiers":{"deep":"opus","fast":"sonnet"}}'
 }
 
+# Names the variable, never its value: JOB_SECRET must not reach a log. With no base URL,
+# claude would send the stand-in to the vendor's default endpoint instead of the Worker.
+claude_rt_require_route() {
+  local v
+  for v in CHORUSKUBE_MODEL_BASE_URL JOB_SECRET; do
+    if [ -z "${!v:-}" ]; then
+      echo "$v is empty: the Worker sets it in every agent pod"
+      return 1
+    fi
+  done
+}
+
 # Claude's names come only from the neutral env: a token or base URL already in the
 # environment must never reach claude, which would then bypass the Worker's proxy.
 claude_rt_map_env() {
@@ -229,6 +241,7 @@ claude_rt_run() {
   # A non-zero exit must never leave an earlier attempt's result for the driver to read.
   rm -f "$RT_RESULT_FILE" || return 1
   mkdir -p "$CLAUDE_RT_STATE" "$(dirname "$RT_PROGRESS_FILE")" || return 1
+  claude_rt_require_route >&2 || return 1
   claude_rt_map_env
   cd "$(claude_rt_cwd)" || return 1
   # Only repo-session runs get the shims; older template versions run tools directly. The
@@ -295,7 +308,7 @@ claude_rt_auth_diagnostic() {
 # stdout is the driver's system-prompt section, read through $(...): the progress tail
 # must not hold that pipe open, or the driver never gets the section back.
 claude_rt_prepare() {
-  local req="$1" load_err v
+  local req="$1" load_err
   load_err=$(mktemp) || { echo "could not read the request"; return 1; }
   if ! claude_rt_load_request "$req" 2>"$load_err"; then
     cat "$load_err"
@@ -307,13 +320,7 @@ claude_rt_prepare() {
     echo "could not save the request in $CLAUDE_RT_STATE"
     return 1
   }
-  # Names the variable, never its value: JOB_SECRET must not reach a log.
-  for v in CHORUSKUBE_MODEL_BASE_URL JOB_SECRET; do
-    if [ -z "${!v:-}" ]; then
-      echo "$v is empty: the Worker sets it in every agent pod"
-      return 1
-    fi
-  done
+  claude_rt_require_route || return 1
   claude_rt_map_env
   # Floored to the second, in the runner's toISOString form: the cost summary counts only calls at or after it.
   date -u +%Y-%m-%dT%H:%M:%S.000Z > "$CLAUDE_RT_STATE/pod_started_at" || {
@@ -397,6 +404,7 @@ claude_rt_export_session() {
     return 1
   fi
   mkdir -p "$out_dir" && out_dir=$(cd "$out_dir" && pwd -P) || return 1
+  claude_rt_require_route >&2 || return 1
   claude_rt_map_env
   if [ "$RS_MODE" != off ]; then
     src="$(repo_sessions_project_dir "$(claude_rt_cwd)")/$sid.jsonl"

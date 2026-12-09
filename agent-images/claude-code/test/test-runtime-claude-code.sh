@@ -138,7 +138,8 @@ runit() { # fake-stream [rc]
   rm -f "$RES" "$ARGV_OUT" "$ENV_OUT"
   RUN_RC=0
   FAKE_STREAM="$1" FAKE_RC="${2:-0}" CLAUDE_RT_STATE="$ST" HOME="$HM" PATH="$BIN:$PATH" \
-    env -u BASH_DEFAULT_TIMEOUT_MS -u BASH_MAX_TIMEOUT_MS -u MAX_MCP_OUTPUT_TOKENS -u CHORUSKUBE_MODEL_BASE_URL \
+    CHORUSKUBE_MODEL_BASE_URL=http://w.invalid/n JOB_SECRET=js-run \
+    env -u BASH_DEFAULT_TIMEOUT_MS -u BASH_MAX_TIMEOUT_MS -u MAX_MCP_OUTPUT_TOKENS \
     bash "$ADAPTER" run --request "$RR" > "$TESTDIR/run.out" 2> "$TESTDIR/run.err" || RUN_RC=$?
 }
 INIT='{"type":"system","subtype":"init","session_id":"sess-1"}'
@@ -186,6 +187,23 @@ FAKE_STREAM="$(stream "$INIT" "$OKR")" EXPECT_URL=http://w.invalid/n JOB_SECRET=
   CLAUDE_RT_STATE="$ST" HOME="$HM" PATH="$BIN:$PATH" env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_BASE_URL \
   bash "$ADAPTER" run --request "$RR" >/dev/null 2>&1 || RUN_RC=$?
 [ "$RUN_RC" = 0 ] && [ "$(cat "$MAP_OUT")" = "true|true" ] && ok "run maps the neutral env for claude" || fail "run neutral env mapping ($RUN_RC: $(cat "$MAP_OUT" 2>/dev/null))"
+
+# run refuses without the neutral env before claude starts, naming the variable and printing no value
+for MISSING in CHORUSKUBE_MODEL_BASE_URL JOB_SECRET; do
+  if [ "$MISSING" = JOB_SECRET ]; then HAVE="CHORUSKUBE_MODEL_BASE_URL=http://w.invalid/n-sekrit"; else HAVE="JOB_SECRET=js-sekrit"; fi
+  mkreq '"deep"' null null false null '[]'
+  rm -f "$ARGV_OUT" "$MAP_OUT"; echo STALE > "$RES"
+  RUN_RC=0
+  env -i PATH="$BIN:$PATH" HOME="$HM" CLAUDE_RT_STATE="$ST" ARGV_OUT="$ARGV_OUT" ENV_OUT="$ENV_OUT" MAP_OUT="$MAP_OUT" \
+    FAKE_STREAM="$(stream "$INIT" "$OKR")" CLAUDE_CODE_OAUTH_TOKEN=tok-sekrit ANTHROPIC_BASE_URL=http://w.invalid/o-sekrit "$HAVE" \
+    bash "$ADAPTER" run --request "$RR" > "$TESTDIR/run.out" 2> "$TESTDIR/run.err" || RUN_RC=$?
+  if [ "$RUN_RC" != 0 ] && [ ! -e "$ARGV_OUT" ] && [ ! -e "$MAP_OUT" ] && [ ! -e "$RES" ] \
+    && grep -qF "$MISSING is empty" "$TESTDIR/run.err" && ! grep -qE 'sekrit|http://' "$TESTDIR/run.out" "$TESTDIR/run.err"; then
+    ok "run without $MISSING refuses before invoking claude, naming it"
+  else
+    fail "run without $MISSING ($RUN_RC: $(cat "$TESTDIR/run.err"))"
+  fi
+done
 
 # outcomes
 mkreq '"deep"' null null false null '[]'
@@ -264,7 +282,8 @@ runit "$(stream "$INIT" '{"type":"result","subtype":"success","is_error":false,"
 mkreq '"deep"' null null false null '[]'; jq '.system_prompt_file = "/nonexistent/sys.md"' "$RR" > "$RR.2" && mv "$RR.2" "$RR"
 echo STALE > "$RES"
 RUN_RC=0
-CLAUDE_RT_STATE="$ST" HOME="$HM" PATH="$BIN:$PATH" bash "$ADAPTER" run --request "$RR" >/dev/null 2>&1 || RUN_RC=$?
+CLAUDE_RT_STATE="$ST" HOME="$HM" PATH="$BIN:$PATH" CHORUSKUBE_MODEL_BASE_URL=http://w.invalid/n JOB_SECRET=js-run \
+  bash "$ADAPTER" run --request "$RR" >/dev/null 2>&1 || RUN_RC=$?
 [ "$RUN_RC" != 0 ] && [ ! -e "$RES" ] && ok "stale result removed when a loaded request fails" || fail "stale result ($RUN_RC)"
 mkreq '"deep"' null null false null '[]'
 runit "$(stream "$INIT" '{"type":"result","subtype":"success","is_error":false,"result":"d","num_turns":"x"}')"
