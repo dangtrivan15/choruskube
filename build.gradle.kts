@@ -402,8 +402,14 @@ val checkCommentRefs = tasks.register<Exec>("checkCommentRefs") {
     commandLine("./scripts/check-comment-refs.sh")
 }
 
+val checkVendorNeutrality = tasks.register<Exec>("checkVendorNeutrality") {
+    group = "verification"
+    description = "Fails when vendor-neutral code names a model vendor outside scripts/vendor-neutrality-allowlist.txt"
+    commandLine("./scripts/check-vendor-neutrality.sh")
+}
+
 tasks.named("test") {
-    dependsOn(checkCommentRefs)
+    dependsOn(checkCommentRefs, checkVendorNeutrality)
 }
 
 tasks.register("coverageCheck") {

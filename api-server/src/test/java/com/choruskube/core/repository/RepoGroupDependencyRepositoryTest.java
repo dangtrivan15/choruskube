@@ -47,7 +47,8 @@ class RepoGroupDependencyRepositoryTest extends SharedContextTest {
 
     private RepoGroup newGroup(GitRepo... members) {
         List<UUID> ids = java.util.Arrays.stream(members).map(GitRepo::getId).toList();
-        return groups.create(new RepoGroupRequest("grp-" + UUID.randomUUID(), null, null, ids, null, null, null, null));
+        return groups.create(
+                new RepoGroupRequest("grp-" + UUID.randomUUID(), null, null, ids, null, null, null, null, null));
     }
 
     @Test

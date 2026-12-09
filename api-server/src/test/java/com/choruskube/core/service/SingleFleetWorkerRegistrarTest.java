@@ -28,7 +28,7 @@ class SingleFleetWorkerRegistrarTest {
         Instant now = Instant.now();
         return List.of(
                 new WorkerCredentialHealth(CredentialKind.GITHUB, CredentialHealthStatus.NOT_HELD, null, now),
-                new WorkerCredentialHealth(CredentialKind.CLAUDE, CredentialHealthStatus.NOT_HELD, null, now),
+                new WorkerCredentialHealth(CredentialKind.ANTHROPIC, CredentialHealthStatus.NOT_HELD, null, now),
                 new WorkerCredentialHealth(CredentialKind.REGISTRY, CredentialHealthStatus.NOT_HELD, null, now));
     }
 

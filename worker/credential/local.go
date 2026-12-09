@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -39,11 +41,11 @@ type GitHubChecker interface {
 	Repository(ctx context.Context, token, ownerRepo string) error
 }
 
-// AnthropicChecker checks a Claude token the lightest way the API offers. *anthropic.Client
-// satisfies it structurally -- this package never imports anthropic, so the dependency runs the
-// other way: anthropic imports credential for the Status type it returns.
-type AnthropicChecker interface {
-	Check(ctx context.Context, token string) (Status, string)
+// ModelChecker checks a model vendor's credential the lightest way its API offers. A vendor
+// adapter's client satisfies it structurally -- this package never imports an adapter, so the
+// dependency runs the other way: adapters import credential for the Status type they return.
+type ModelChecker interface {
+	Check(ctx context.Context, credential string) (Status, string)
 }
 
 // RegistryChecker checks a registry login the lightest way the API offers. registry.Check (the
@@ -81,9 +83,9 @@ type local struct {
 	scopes ScopeClient
 	now    func() time.Time
 
-	ghChecker        GitHubChecker
-	anthropicChecker AnthropicChecker
-	registryChecker  RegistryChecker
+	ghChecker       GitHubChecker
+	modelCheckers   map[string]ModelChecker
+	registryChecker RegistryChecker
 
 	mu            sync.Mutex
 	installations map[[sha256.Size]byte]cachedInstallation
@@ -103,31 +105,32 @@ type cachedInstallation struct {
 
 // NewLocal returns a Provider that reads credentials from dir, falling back to the environment
 // for anything dir does not hold: GITHUB_PAT, GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID,
-// GITHUB_APP_PRIVATE_KEY_PATH, CLAUDE_CODE_OAUTH_TOKEN, REGISTRY_HOST, REGISTRY_USERNAME and
+// GITHUB_APP_PRIVATE_KEY_PATH, MODEL_CREDENTIAL_<VENDOR>, REGISTRY_HOST, REGISTRY_USERNAME and
 // REGISTRY_PASSWORD. An empty dir means environment only. scopes supplies the run scope an App
 // credential's mint is narrowed to, and the repositories a PAT's first use for a run checks it can
 // reach; it is never consulted for a PAT's minting (there is none). AgentCredentials never reads
-// what prepare attached — a Claude-running node with no Claude token of its own is an error.
-// ghChecker, anthropic and registryChecker are consulted only by CheckHealth and, for ghChecker,
-// a PAT's first-token repository check.
+// what prepare attached — a node needing a model vendor it holds no credential for is an error.
+// modelCheckers is keyed by vendor and also names the vendors CheckHealth reports. ghChecker,
+// modelCheckers and registryChecker are consulted only by CheckHealth and, for ghChecker, a PAT's
+// first-token repository check.
 func NewLocal(
 	dir string, gh AppTokenMinter, scopes ScopeClient, now func() time.Time,
-	ghChecker GitHubChecker, anthropic AnthropicChecker, registryChecker RegistryChecker,
+	ghChecker GitHubChecker, modelCheckers map[string]ModelChecker, registryChecker RegistryChecker,
 ) Provider {
 	if now == nil {
 		now = time.Now
 	}
 	return &local{
-		dir:              dir,
-		gh:               gh,
-		scopes:           scopes,
-		now:              now,
-		ghChecker:        ghChecker,
-		anthropicChecker: anthropic,
-		registryChecker:  registryChecker,
-		installations:    make(map[[sha256.Size]byte]cachedInstallation),
-		tokens:           make(map[string]github.InstallationToken),
-		verifiedRuns:     make(map[uuid.UUID]struct{}),
+		dir:             dir,
+		gh:              gh,
+		scopes:          scopes,
+		now:             now,
+		ghChecker:       ghChecker,
+		modelCheckers:   modelCheckers,
+		registryChecker: registryChecker,
+		installations:   make(map[[sha256.Size]byte]cachedInstallation),
+		tokens:          make(map[string]github.InstallationToken),
+		verifiedRuns:    make(map[uuid.UUID]struct{}),
 	}
 }
 
@@ -257,36 +260,73 @@ func (l *local) markRunVerified(runID uuid.UUID) {
 
 // AgentCredentials ignores attached: this Worker holds its own credentials and never launches on
 // what the control plane attached. A registry login is optional (nil means an anonymous pull),
-// but a Claude-running node with no Claude token of its own is an error.
-func (l *local) AgentCredentials(ctx context.Context, runID uuid.UUID, _ Agent, runsClaude bool) (Agent, error) {
+// but a node needing a model vendor with no credential of its own is an error.
+func (l *local) AgentCredentials(ctx context.Context, runID uuid.UUID, _ Agent, vendor string) (Agent, error) {
 	registry, err := l.registry()
 	if err != nil {
 		return Agent{}, err
 	}
-	if !runsClaude {
+	if vendor == "" {
 		return Agent{Registry: registry}, nil
 	}
-	claude, err := l.ClaudeToken(ctx, runID)
+	credential, err := l.ModelCredential(ctx, vendor, runID)
 	if err != nil {
 		return Agent{}, err
 	}
-	return Agent{ClaudeOAuthToken: claude, Registry: registry}, nil
+	return Agent{ModelCredential: credential, Registry: registry}, nil
 }
 
-// ClaudeToken reads the token on every call so a rotated file takes effect without a restart.
-func (l *local) ClaudeToken(_ context.Context, _ uuid.UUID) (string, error) {
-	claude, err := l.fileOrEnv("claude-oauth-token", "CLAUDE_CODE_OAUTH_TOKEN")
+// modelCredentialNames is where vendor's credential is looked for, in read order: the vendor's
+// own file, its legacy file, its own env, its legacy env. Empty entries are skipped.
+func modelCredentialNames(vendor string) (files, envs []string) {
+	legacyFile, legacyEnv := legacyModelCredentialNames(vendor)
+	files = []string{"model-credential-" + vendor, legacyFile}
+	envs = []string{modelCredentialEnv(vendor), legacyEnv}
+	return files, envs
+}
+
+func modelCredentialEnv(vendor string) string {
+	return "MODEL_CREDENTIAL_" + strings.ToUpper(strings.ReplaceAll(vendor, "-", "_"))
+}
+
+// readModelCredential returns "" when vendor has no credential anywhere. A file that exists but
+// cannot be read is an error, never a silent fallback.
+func (l *local) readModelCredential(vendor string) (string, error) {
+	files, envs := modelCredentialNames(vendor)
+	for _, f := range files {
+		if f == "" {
+			continue
+		}
+		if v, err := l.fileValue(f); err != nil || v != "" {
+			return v, err
+		}
+	}
+	for _, e := range envs {
+		if e == "" {
+			continue
+		}
+		if v := strings.TrimSpace(os.Getenv(e)); v != "" {
+			return v, nil
+		}
+	}
+	return "", nil
+}
+
+// ModelCredential reads the credential on every call so a rotated file takes effect without a
+// restart.
+func (l *local) ModelCredential(_ context.Context, vendor string, _ uuid.UUID) (string, error) {
+	credential, err := l.readModelCredential(vendor)
 	if err != nil {
 		return "", err
 	}
-	if claude == "" {
-		return "", fmt.Errorf("%w: put claude-oauth-token in CREDENTIALS_DIR (%s) or set CLAUDE_CODE_OAUTH_TOKEN",
-			ErrNoClaudeToken, l.dirLabel())
+	if credential == "" {
+		return "", fmt.Errorf("%w: put model-credential-%s in CREDENTIALS_DIR (%s) or set %s",
+			ErrNoModelCredential, vendor, l.dirLabel(), modelCredentialEnv(vendor))
 	}
-	return claude, nil
+	return credential, nil
 }
 
-var _ ClaudeTokenSource = (*local)(nil)
+var _ ModelCredentialSource = (*local)(nil)
 
 func (l *local) registry() (*Registry, error) {
 	fields := []struct{ file, env string }{
@@ -522,7 +562,11 @@ func (l *local) dirLabel() string {
 // The kinds are checked concurrently, so the startup check that precedes the first registration
 // waits at most one healthCheckTimeout rather than one per kind.
 func (l *local) CheckHealth(ctx context.Context) []HealthResult {
-	checks := []func(context.Context) HealthResult{l.checkGitHub, l.checkClaude, l.checkRegistryHealth}
+	checks := []func(context.Context) HealthResult{l.checkGitHub}
+	for _, vendor := range slices.Sorted(maps.Keys(l.modelCheckers)) {
+		checks = append(checks, func(ctx context.Context) HealthResult { return l.checkModel(ctx, vendor) })
+	}
+	checks = append(checks, l.checkRegistryHealth)
 	out := make([]HealthResult, len(checks))
 	var wg sync.WaitGroup
 	for i, check := range checks {
@@ -653,25 +697,27 @@ func (l *local) checkApp(ctx context.Context, app appCredential, now time.Time) 
 	return HealthResult{Kind: KindGitHub, Status: StatusValid, CheckedAt: now}
 }
 
-// checkClaude reads the Claude token the same way AgentCredentials does; an absent token is
-// NotHeld rather than a failing check, since a Worker that never runs Claude nodes legitimately
-// holds none.
-func (l *local) checkClaude(ctx context.Context) HealthResult {
+// checkModel reads vendor's credential the same way AgentCredentials does; an absent credential
+// is NotHeld rather than a failing check, since a Worker that never runs that vendor's nodes
+// legitimately holds none.
+func (l *local) checkModel(ctx context.Context, vendor string) HealthResult {
 	now := l.now()
-	claude, err := l.fileOrEnv("claude-oauth-token", "CLAUDE_CODE_OAUTH_TOKEN")
+	kind := ModelKind(vendor)
+	credential, err := l.readModelCredential(vendor)
 	if err != nil {
-		return HealthResult{Kind: KindClaude, Status: StatusExpired, Detail: truncateDetail(err.Error()), CheckedAt: now}
+		return HealthResult{Kind: kind, Status: StatusExpired, Detail: truncateDetail(err.Error()), CheckedAt: now}
 	}
-	if claude == "" {
-		return HealthResult{Kind: KindClaude, Status: StatusNotHeld, CheckedAt: now}
+	if credential == "" {
+		return HealthResult{Kind: kind, Status: StatusNotHeld, CheckedAt: now}
 	}
-	if l.anthropicChecker == nil {
-		return HealthResult{Kind: KindClaude, Status: StatusUnreachable, Detail: "no Anthropic checker configured", CheckedAt: now}
+	checker := l.modelCheckers[vendor]
+	if checker == nil {
+		return HealthResult{Kind: kind, Status: StatusUnreachable, Detail: "no " + vendor + " checker configured", CheckedAt: now}
 	}
 	cctx, cancel := context.WithTimeout(ctx, healthCheckTimeout)
 	defer cancel()
-	status, detail := l.anthropicChecker.Check(cctx, claude)
-	return HealthResult{Kind: KindClaude, Status: status, Detail: truncateDetail(detail), CheckedAt: now}
+	status, detail := checker.Check(cctx, credential)
+	return HealthResult{Kind: kind, Status: status, Detail: truncateDetail(detail), CheckedAt: now}
 }
 
 // checkRegistryHealth reads the registry login the same way AgentCredentials does, via the

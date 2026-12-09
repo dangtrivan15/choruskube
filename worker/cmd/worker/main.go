@@ -143,12 +143,12 @@ func baseConfigFromEnv(getenv func(string) string) (worker.Config, error) {
 		// Opt-in, so a deployment against a TLS Temporal cannot lose TLS by omission.
 		TemporalTLSDisabled:    getenv("TEMPORAL_TLS_DISABLED") == "true",
 		GitHubAPIURL:           getenv("GITHUB_API_URL"),
-		AnthropicAPIURL:        getenv("ANTHROPIC_API_URL"),
+		ModelUpstreams:         worker.ModelUpstreamsFromEnv(getenv),
 		ModelProxyDrainTimeout: drain,
 	}
 	// This binary always holds its own credentials: there is no other plane to offer it.
 	cfg.CredentialPlane = worker.LocalCredentialPlane(
-		getenv("CREDENTIALS_DIR"), cfg.GitHubAPIURL, cfg.AnthropicAPIURL)
+		getenv("CREDENTIALS_DIR"), cfg.GitHubAPIURL, cfg.ModelUpstreams)
 	return cfg, nil
 }
 

@@ -8,7 +8,7 @@ import com.choruskube.core.dto.PrepareWorkloadResponse;
  * nothing.
  */
 public record WorkloadAgentCredentials(
-        String claudeOAuthToken, PrepareWorkloadResponse.RegistryCredentialsDto registryCredentials) {
+        String modelCredential, PrepareWorkloadResponse.RegistryCredentialsDto registryCredentials) {
 
     public static final WorkloadAgentCredentials NONE = new WorkloadAgentCredentials(null, null);
 }

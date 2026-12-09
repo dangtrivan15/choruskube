@@ -94,20 +94,20 @@ write it by hand? Use the Worker's layout, one value per file:
 
 | File under `.secrets/credentials/` | Purpose |
 |------------------------------------|---------|
-| `claude-oauth-token` | Claude token for AI agent nodes (`claude setup-token`). |
+| `model-credential-anthropic` | Claude token for AI agent nodes (`claude setup-token`). The legacy name `claude-oauth-token` is still read. |
 | `github-pat` | A GitHub Personal Access Token. |
 | `github-app/app-id`, `github-app/installation-id`, `github-app/private-key.pem` | A GitHub App credential: its id, its installation id, and its private-key PEM. All three are required. |
 
 The Worker reads the folder on every use, so a file replaced on disk takes effect on
 the next run without a restart. The folder comes before the Worker's own environment
-(`CLAUDE_CODE_OAUTH_TOKEN`, `GITHUB_PAT`, `GITHUB_APP_*`, which the compose stack
+(`MODEL_CREDENTIAL_ANTHROPIC`, `GITHUB_PAT`, `GITHUB_APP_*`, which the compose stack
 does not set), and a PAT comes before a GitHub App: with both in the folder, the
 Worker uses the PAT. The full precedence and the registry login are in
 [worker/README.md](worker/README.md#credentials).
 
 > **Upgrading an install that kept its credentials in `.env`?** Those lines are no
 > longer read. Re-run `./scripts/setup.sh` to write the folder, then delete the
-> `CLAUDE_CODE_OAUTH_TOKEN`, `GITHUB_PAT` and `GITHUB_APP_*` lines from `.env`.
+> `CLAUDE_CODE_OAUTH_TOKEN` (or `MODEL_CREDENTIAL_ANTHROPIC`), `GITHUB_PAT` and `GITHUB_APP_*` lines from `.env`.
 
 Approving the Final Approval of Feature Development or Task Delivery merges the run's
 registered pull requests, so the credential needs write access to repository contents and pull

@@ -15,12 +15,13 @@
 # Prompts one input at a time and writes them into the gitignored folder
 # .secrets/credentials/, which docker-compose.yaml mounts read-only on the Worker
 # (the api-server holds no credential). All credentials are OPTIONAL: the stack
-# boots and serves the full API with none of them. The Claude token is needed to
+# boots and serves the full API with none of them. The Claude token (written as
+# model-credential-anthropic, the model credential for vendor anthropic) is needed to
 # run AI agent nodes; a GitHub credential (PAT or App) is needed only to push /
 # open PRs against a target repo.
 #
 # Layout written (the Worker's credentials folder):
-#   claude-oauth-token
+#   model-credential-anthropic
 #   github-pat
 #   github-app/app-id, github-app/installation-id, github-app/private-key.pem
 set -euo pipefail
@@ -61,7 +62,7 @@ done
 # Only point at them: .env may hold the operator's other settings, and setup edits only
 # its own WORKER_REGISTRATION_TOKEN line in it.
 notice_stale_env() {
-  if [[ -f "$ENV_FILE" ]] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?(CLAUDE_CODE_OAUTH_TOKEN=|GITHUB_PAT=|GITHUB_APP_)' "$ENV_FILE"; then
+  if [[ -f "$ENV_FILE" ]] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?(CLAUDE_CODE_OAUTH_TOKEN=|MODEL_CREDENTIAL_ANTHROPIC=|GITHUB_PAT=|GITHUB_APP_)' "$ENV_FILE"; then
     echo
     echo "Note: $ENV_FILE still has CLAUDE_CODE_OAUTH_TOKEN / GITHUB_PAT / GITHUB_APP_* lines."
     echo "      They are no longer read (credentials live in $CRED_DIR); you can delete them."
@@ -193,7 +194,7 @@ find "$CRED_DIR" -mindepth 1 -delete
 # umask 077 so no credential is ever readable by others, even before its chmod.
 write_secret() { (umask 077; printf '%s\n' "$2" > "$CRED_DIR/$1"); chmod 600 "$CRED_DIR/$1"; }
 
-[[ -n "$CLAUDE_TOKEN" ]] && write_secret claude-oauth-token "$CLAUDE_TOKEN"
+[[ -n "$CLAUDE_TOKEN" ]] && write_secret model-credential-anthropic "$CLAUDE_TOKEN"
 [[ -n "$PAT" ]]          && write_secret github-pat "$PAT"
 if [[ -n "$PEM_SRC" ]]; then
   mkdir -p "$CRED_DIR/github-app" ; chmod 700 "$CRED_DIR/github-app"
@@ -206,7 +207,7 @@ fi
 hint() { local s="$1"; [[ ${#s} -ge 4 ]] && printf '…%s' "${s: -4}" || printf '(set)'; }
 echo
 echo "Wrote $CRED_DIR (mounted read-only on the Worker):"
-[[ -n "$CLAUDE_TOKEN" ]] && echo "  claude-oauth-token            $(hint "$CLAUDE_TOKEN")"
+[[ -n "$CLAUDE_TOKEN" ]] && echo "  model-credential-anthropic    $(hint "$CLAUDE_TOKEN")"
 [[ -n "$PAT" ]]          && echo "  github-pat                    $(hint "$PAT")"
 [[ -n "$APP_ID" ]]       && echo "  github-app/app-id             $APP_ID"
 [[ -n "$APP_INSTALL" ]]  && echo "  github-app/installation-id    $APP_INSTALL"

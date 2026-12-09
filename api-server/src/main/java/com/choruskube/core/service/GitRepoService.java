@@ -12,6 +12,7 @@ import com.choruskube.core.observability.UsageSink;
 import com.choruskube.core.repository.GitRepoRepository;
 import com.choruskube.core.repository.RepoGroupMemberRepository;
 import com.choruskube.core.repository.TombstonedGitRepoRef;
+import com.choruskube.core.runtime.AgentRuntimeCatalog;
 import com.choruskube.core.scope.ScopeProvider;
 import com.choruskube.core.util.MemoryQuantity;
 import com.choruskube.core.util.RepoNameUtil;
@@ -53,6 +54,7 @@ public class GitRepoService {
     private final TransactionTemplate transactionTemplate;
     private final ApplicationEventPublisher applicationEventPublisher;
     private final ScopeProvider scopeProvider;
+    private final AgentRuntimeCatalog runtimeCatalog;
 
     public GitRepoService(
             GitRepoRepository repo,
@@ -66,7 +68,8 @@ public class GitRepoService {
             RepoGroupMemberRepository groupMembers,
             PlatformTransactionManager txManager,
             ApplicationEventPublisher applicationEventPublisher,
-            ScopeProvider scopeProvider) {
+            ScopeProvider scopeProvider,
+            AgentRuntimeCatalog runtimeCatalog) {
         this.repo = repo;
         this.objectMapper = objectMapper;
         this.orgReadinessGate = orgReadinessGate;
@@ -79,6 +82,7 @@ public class GitRepoService {
         this.transactionTemplate = new TransactionTemplate(txManager);
         this.applicationEventPublisher = applicationEventPublisher;
         this.scopeProvider = scopeProvider;
+        this.runtimeCatalog = runtimeCatalog;
     }
 
     @Transactional
@@ -210,6 +214,7 @@ public class GitRepoService {
         snapshot.put("url", entity.getUrl());
         snapshot.put("defaultBranch", entity.getDefaultBranch());
         snapshot.put("agentImage", entity.getAgentImage());
+        snapshot.put("runtime", entity.getRuntime());
         snapshot.put("enableDocker", entity.isEnableDocker());
         return snapshot;
     }
@@ -228,6 +233,7 @@ public class GitRepoService {
         entity.setDefaultBranch(request.defaultBranch() != null ? request.defaultBranch() : "main");
         entity.setTestCommand(request.testCommand());
         entity.setAgentImage(request.agentImage());
+        entity.setRuntime(runtimeCatalog.requireOrNull(request.runtime()));
         entity.setSecrets(request.secrets() != null ? request.secrets() : "[]");
         entity.setEnableDocker(request.enableDocker() != null ? request.enableDocker() : false);
         entity.setDindImage(request.dindImage());
@@ -262,6 +268,7 @@ public class GitRepoService {
                 secretsNode,
                 entity.isEnableDocker(),
                 entity.getCreatedAt(),
-                entity.getUpdatedAt());
+                entity.getUpdatedAt(),
+                entity.getRuntime());
     }
 }

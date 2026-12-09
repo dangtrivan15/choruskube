@@ -11,6 +11,7 @@ import com.choruskube.core.model.RepoGroupMember;
 import com.choruskube.core.repository.GitRepoRepository;
 import com.choruskube.core.repository.RepoGroupDependencyRepository;
 import com.choruskube.core.repository.RepoGroupRepository;
+import com.choruskube.core.runtime.AgentRuntimeCatalog;
 import com.choruskube.core.util.MemoryQuantity;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -39,6 +40,7 @@ public class RepoGroupService {
     private final ApplicationEventPublisher applicationEventPublisher;
     private final AuthorizationService authService;
     private final RepoGroupDependencyRepository dependencies;
+    private final AgentRuntimeCatalog runtimeCatalog;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -49,13 +51,15 @@ public class RepoGroupService {
             RepoUniquenessChecker uniquenessChecker,
             ApplicationEventPublisher applicationEventPublisher,
             AuthorizationService authService,
-            RepoGroupDependencyRepository dependencies) {
+            RepoGroupDependencyRepository dependencies,
+            AgentRuntimeCatalog runtimeCatalog) {
         this.groups = groups;
         this.gitRepos = gitRepos;
         this.uniquenessChecker = uniquenessChecker;
         this.applicationEventPublisher = applicationEventPublisher;
         this.authService = authService;
         this.dependencies = dependencies;
+        this.runtimeCatalog = runtimeCatalog;
     }
 
     @Transactional
@@ -72,6 +76,7 @@ public class RepoGroupService {
         RepoGroup group = new RepoGroup();
         group.setName(request.name());
         group.setAgentImage(request.agentImage());
+        group.setRuntime(runtimeCatalog.requireOrNull(request.runtime()));
         group.setDescription(request.description());
         group.setEnableDocker(request.enableDocker() != null ? request.enableDocker() : false);
         group.setDindImage(request.dindImage());
@@ -167,6 +172,7 @@ public class RepoGroupService {
             group.setName(request.name());
         }
         group.setAgentImage(request.agentImage());
+        group.setRuntime(runtimeCatalog.requireOrNull(request.runtime()));
         group.setDescription(request.description());
         group.setEnableDocker(request.enableDocker() != null ? request.enableDocker() : false);
         group.setDindImage(request.dindImage());

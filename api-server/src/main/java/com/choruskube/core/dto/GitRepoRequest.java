@@ -11,4 +11,5 @@ public record GitRepoRequest(
         Boolean enableDocker,
         String dindImage,
         String agentMemoryRequest,
-        String dindMemoryRequest) {}
+        String dindMemoryRequest,
+        String runtime) {}

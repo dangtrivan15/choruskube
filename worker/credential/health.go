@@ -1,6 +1,9 @@
 package credential
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // Kind is a credential a Worker may hold. These strings must equal the API server's
 // CredentialKind wire values: a mismatch makes it refuse every registration with 400.
@@ -8,13 +11,30 @@ type Kind string
 
 const (
 	KindGitHub   Kind = "github"
-	KindClaude   Kind = "claude"
 	KindRegistry Kind = "registry"
 )
 
-// allKinds is iterated in declaration order everywhere a full report is built, so a reader never
-// has to guess which entry is missing from an incomplete list.
-var allKinds = []Kind{KindGitHub, KindClaude, KindRegistry}
+// ModelKind is the Kind of a model vendor's credential: the vendor id, or the legacy kind an
+// older API server still requires where the vendor has one.
+func ModelKind(vendor string) Kind {
+	if legacy := legacyModelKind(vendor); legacy != "" {
+		return Kind(legacy)
+	}
+	return Kind(vendor)
+}
+
+// reportKinds is the order every full report is built in: GitHub, then the model vendors sorted,
+// then the registry, so a reader never has to guess which entry is missing from an incomplete
+// list.
+func reportKinds(vendors []string) []Kind {
+	sorted := slices.Sorted(slices.Values(vendors))
+	kinds := make([]Kind, 0, len(sorted)+2)
+	kinds = append(kinds, KindGitHub)
+	for _, v := range sorted {
+		kinds = append(kinds, ModelKind(v))
+	}
+	return append(kinds, KindRegistry)
+}
 
 // Status is the outcome of checking one credential, with the API server's CredentialHealthStatus
 // wire values. The first four are the statuses an API server's own credential checks store;
@@ -44,11 +64,11 @@ type HealthResult struct {
 }
 
 // NotHeldReport is every kind reported NotHeld, checked at now — what a Provider holding no
-// credential of its own always reports, and the credential package's own answer when a check
-// finds nothing configured for a given kind.
-func NotHeldReport(now time.Time) []HealthResult {
-	out := make([]HealthResult, len(allKinds))
-	for i, k := range allKinds {
+// credential of its own always reports. vendors are the model vendors the Worker serves.
+func NotHeldReport(now time.Time, vendors []string) []HealthResult {
+	kinds := reportKinds(vendors)
+	out := make([]HealthResult, len(kinds))
+	for i, k := range kinds {
 		out[i] = HealthResult{Kind: k, Status: StatusNotHeld, CheckedAt: now}
 	}
 	return out

@@ -57,6 +57,7 @@ class InternalRunServiceResolveReposTest extends SharedContextTest {
                         null,
                         null,
                         null,
+                        null,
                         null))
                 .getId();
 

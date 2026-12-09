@@ -373,6 +373,33 @@ func TestDockerExecutor_Execute_InjectsOnlyCallerEnv(t *testing.T) {
 	}
 }
 
+func TestDockerExecutor_Execute_InjectsSecretEnv(t *testing.T) {
+	skipUnlessBindMountWorks(t)
+
+	exec := newTestExecutor(t)
+	params := executor.ExecutionParams{
+		RunID:           uuid.New(),
+		Bounds:          testBounds,
+		NodeExecutionID: uuid.New(),
+		NodeID:          uuid.New(),
+		Image:           "alpine:latest",
+		Command:         []string{"sleep", "30"},
+		JobSecret:       "sec",
+		ConfigJSON:      map[string]any{"executor_type": "script"},
+		Credentials:     executor.NodeCredentials{SecretEnv: map[string]string{"SOME_SECRET_KEY": "secret-value"}},
+	}
+	_, err := exec.Execute(context.Background(), params)
+	require.NoError(t, err)
+	defer exec.Cleanup(context.Background(), params.NodeExecutionID)
+
+	c, err := exec.findContainer(context.Background(), params.NodeExecutionID)
+	require.NoError(t, err)
+	require.NotNil(t, c)
+	inspect, err := exec.client.ContainerInspect(context.Background(), c.ID)
+	require.NoError(t, err)
+	assert.Contains(t, inspect.Config.Env, "SOME_SECRET_KEY=secret-value")
+}
+
 func TestDockerExecutor_Cleanup_IdempotentWhenContainerMissing(t *testing.T) {
 	skipUnlessBindMountWorks(t)
 

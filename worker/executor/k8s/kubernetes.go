@@ -128,7 +128,7 @@ func (k *KubernetesExecutor) WithNamespace(ns string) *KubernetesExecutor {
 }
 
 // Execute launches params as a new Kubernetes Job in k.config.Namespace: a ConfigMap for
-// config.json, a Secret for JOB_SECRET (and the Claude OAuth token when present), an optional
+// config.json, a Secret for JOB_SECRET (and each Credentials.SecretEnv pair), an optional
 // registry pull Secret, then the Job, owner-ref'ing the ConfigMap/Secret(s) to it for GC.
 func (k *KubernetesExecutor) Execute(ctx context.Context, params coreexec.ExecutionParams) (coreexec.ExecutionResult, error) {
 	// Refused before anything is created: an unbounded Job would never reach its own
@@ -195,11 +195,10 @@ func (k *KubernetesExecutor) Execute(ctx context.Context, params coreexec.Execut
 		}
 	}()
 
-	// The caller resolves the credential; prepare omits the token for nodes that don't invoke
-	// `claude`, and an empty value simply stays out of the Secret. This package reads no node type.
+	// The caller names the pairs; this package reads no node type and knows no env names.
 	secretData := map[string][]byte{"JOB_SECRET": []byte(params.JobSecret)}
-	if params.Credentials.ClaudeOAuthToken != "" {
-		secretData["CLAUDE_CODE_OAUTH_TOKEN"] = []byte(params.Credentials.ClaudeOAuthToken)
+	for k, v := range params.Credentials.SecretEnv {
+		secretData[k] = []byte(v)
 	}
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: ns, Labels: labels},
@@ -265,7 +264,7 @@ func (k *KubernetesExecutor) Execute(ctx context.Context, params coreexec.Execut
 	}()
 
 	// Owner references so the ConfigMap and Secret(s) are GC'd with the Job. Mandatory: an
-	// ownerless Secret holding a Claude token or job secret would otherwise outlive the Job that
+	// ownerless Secret holding a credential or job secret would otherwise outlive the Job that
 	// is supposed to bound its lifetime, so a failed Update here fails the launch instead.
 	ownerRef := metav1.OwnerReference{
 		APIVersion: "batch/v1",
@@ -306,7 +305,7 @@ func (k *KubernetesExecutor) buildJob(
 		{SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: secretName}}},
 	}
 
-	// readOnlyRootFilesystem is intentionally false: the agent's tools (git, gh, claude, gradle)
+	// readOnlyRootFilesystem is intentionally false: the agent's tools (git, gh, the agent CLI, gradle)
 	// write under $HOME on the image-baked rootfs, which RORFS would mount EROFS. sysbox-runc,
 	// runAsNonRoot/runAsUser=1000, dropped capabilities, and restartPolicy=Never compensate.
 	agentContainer := corev1.Container{

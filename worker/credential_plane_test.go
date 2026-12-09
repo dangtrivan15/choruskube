@@ -35,13 +35,13 @@ func stubCredentialPlane(source string) CredentialPlane {
 	return CredentialPlane{
 		Source: source,
 		New: func(PlaneDeps) credprov.Provider {
-			return &fakeHealthProvider{results: credprov.NotHeldReport(time.Now())}
+			return &fakeHealthProvider{results: credprov.NotHeldReport(time.Now(), ModelVendorNames())}
 		},
 	}
 }
 
 func TestLocalCredentialPlane_DeclaresLocal(t *testing.T) {
-	plane := LocalCredentialPlane(t.TempDir(), "", "")
+	plane := LocalCredentialPlane(t.TempDir(), "", nil)
 
 	assert.Equal(t, "local", plane.Source)
 }
@@ -54,7 +54,7 @@ func TestLocalCredentialPlane_ReadsTheMountedFolder_NeverCallsATokenEndpoint(t *
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "github-pat"), []byte("ghp_local\n"), 0o600))
 	scope := &stubScopeClient{}
 
-	provider := LocalCredentialPlane(dir, "", "").New(PlaneDeps{API: scope, Credential: func() string { return "" }})
+	provider := LocalCredentialPlane(dir, "", nil).New(PlaneDeps{API: scope, Credential: func() string { return "" }})
 	tok, err := provider.GitHubToken(context.Background(), uuid.New())
 
 	require.NoError(t, err)
@@ -74,7 +74,7 @@ func TestLocalCredentialPlane_CallsScopeOnceForAnAppCredential(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "github-app", "private-key.pem"), []byte("not-a-real-key"), 0o600))
 	scope := &stubScopeClient{repos: []string{"acme/widgets"}, perms: map[string]string{"contents": "write"}}
 
-	provider := LocalCredentialPlane(dir, "", "").New(PlaneDeps{API: scope, Credential: func() string { return "" }})
+	provider := LocalCredentialPlane(dir, "", nil).New(PlaneDeps{API: scope, Credential: func() string { return "" }})
 	// The mint itself fails against a fake PEM and no real GitHub endpoint; this test only cares
 	// that the scope lookup -- the one call this Worker makes to its own API server -- happened.
 	_, _ = provider.GitHubToken(context.Background(), uuid.New())
@@ -83,31 +83,31 @@ func TestLocalCredentialPlane_CallsScopeOnceForAnAppCredential(t *testing.T) {
 }
 
 func TestLocalPlaneDefaults_FillsBlanks(t *testing.T) {
-	dir, gh, anthropicURL := localPlaneDefaults("", "", "")
+	dir, gh, upstreams := localPlaneDefaults("", "", nil)
 
 	assert.Equal(t, "/etc/choruskube/credentials", dir)
 	assert.Equal(t, "https://api.github.com", gh)
-	assert.Equal(t, "https://api.anthropic.com", anthropicURL)
+	assert.Equal(t, map[string]string{"anthropic": "https://api.anthropic.com"}, upstreams)
 }
 
 func TestLocalPlaneDefaults_KeepsExplicitValues(t *testing.T) {
-	dir, gh, anthropicURL := localPlaneDefaults("/creds", "http://ghe.example.test/api/v3", "http://claude.example.test")
+	dir, gh, upstreams := localPlaneDefaults("/creds", "http://ghe.example.test/api/v3", map[string]string{"anthropic": "http://claude.example.test"})
 
 	assert.Equal(t, "/creds", dir)
 	assert.Equal(t, "http://ghe.example.test/api/v3", gh)
-	assert.Equal(t, "http://claude.example.test", anthropicURL)
+	assert.Equal(t, map[string]string{"anthropic": "http://claude.example.test"}, upstreams)
 }
 
 // A blank credentials folder still names the default folder in the error, so an operator reads
 // where to put a credential rather than an empty string.
 func TestLocalCredentialPlane_NoClaudeTokenErrorNamesTheDefaultFolder(t *testing.T) {
 	clearLocalCredentialEnv(t)
-	provider := LocalCredentialPlane("", "", "").New(PlaneDeps{API: &stubScopeClient{}, Credential: func() string { return "" }})
+	provider := LocalCredentialPlane("", "", nil).New(PlaneDeps{API: &stubScopeClient{}, Credential: func() string { return "" }})
 
-	_, err := provider.AgentCredentials(context.Background(), uuid.New(), credprov.Agent{}, true)
+	_, err := provider.AgentCredentials(context.Background(), uuid.New(), credprov.Agent{}, "anthropic")
 
 	require.Error(t, err)
-	assert.ErrorIs(t, err, credprov.ErrNoClaudeToken)
+	assert.ErrorIs(t, err, credprov.ErrNoModelCredential)
 	assert.Contains(t, err.Error(), "/etc/choruskube/credentials")
 }
 

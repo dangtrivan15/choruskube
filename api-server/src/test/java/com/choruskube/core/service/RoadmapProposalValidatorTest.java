@@ -687,6 +687,7 @@ class RoadmapProposalValidatorTest extends SharedContextTest {
                 null,
                 null,
                 null,
+                null,
                 null));
         Epic groupEpic = makeEpic(group.getId(), "Group Epic");
         Story groupStory = makeStory(groupEpic.getId(), "Group Story");

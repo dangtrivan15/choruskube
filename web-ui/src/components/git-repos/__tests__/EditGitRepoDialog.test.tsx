@@ -15,6 +15,15 @@ vi.mock("@/hooks/useGitRepos", () => ({
   })),
 }));
 
+vi.mock("@/hooks/useAgentRuntimes", () => ({
+  useAgentRuntimes: () => ({
+    data: {
+      defaultRuntime: "claude-code",
+      runtimes: [{ name: "claude-code", modelVendor: "anthropic", capabilities: [] }],
+    },
+  }),
+}));
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockMutate.mockReset();
@@ -32,6 +41,7 @@ function makeGitRepo(overrides: Partial<GitRepoResponse> = {}): GitRepoResponse 
     dindImage: null,
     agentMemoryRequest: null,
     dindMemoryRequest: null,
+    runtime: null,
     createdAt: "2026-01-01T00:00:00Z",
     updatedAt: "2026-01-01T00:00:00Z",
     ...overrides,
@@ -121,5 +131,27 @@ describe("EditGitRepoDialog", () => {
       }),
       expect.anything()
     );
+  });
+
+  it("seeds the runtime from the repo and omits it once reset to the default", async () => {
+    renderWithProviders(
+      <EditGitRepoDialog
+        gitRepo={makeGitRepo({ runtime: "claude-code" })}
+        open={true}
+        onOpenChange={vi.fn()}
+      />
+    );
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("runtime-select")).toHaveTextContent("claude-code");
+    });
+    await user.click(screen.getByRole("button", { name: /Save/i }));
+    expect(mockMutate.mock.calls[0][0].body.runtime).toBe("claude-code");
+
+    await user.click(screen.getByTestId("runtime-select"));
+    await user.click(screen.getByTestId("runtime-option-default"));
+    await user.click(screen.getByRole("button", { name: /Save/i }));
+    expect(mockMutate.mock.calls[1][0].body.runtime).toBeUndefined();
   });
 });

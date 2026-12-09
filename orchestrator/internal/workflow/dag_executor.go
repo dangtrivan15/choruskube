@@ -82,7 +82,7 @@ type nodeTracker struct {
 	forceReady bool
 	// sessionID and sessionArtifactPath carry a session parked by a previous
 	// iteration into ExecuteAINodeFromSnapshotParams, so the next pod resumes
-	// the same Claude session instead of starting over. Empty for every
+	// the same agent session instead of starting over. Empty for every
 	// tracker except the one created by the rate-limited re-queue path.
 	sessionID           string
 	sessionArtifactPath string
@@ -851,7 +851,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					timeoutDuration = time.Duration(snapshotNode.TimeoutSeconds) * time.Second
 				}
 				// Scale heartbeat: min(15min, timeoutDuration) to avoid heartbeat exceeding overall timeout.
-				// Agent ticks every 60s but only POSTs when the Claude stream advances, so a
+				// Agent ticks every 60s but only POSTs when the agent's output stream advances, so a
 				// single long-running tool call (e.g., a multi-minute test) can legitimately
 				// go several minutes without a heartbeat. 15min gives that headroom while
 				// still detecting true hangs well before the activity StartToCloseTimeout fires.
@@ -892,6 +892,8 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 							NeedDecision:    HasConditionalEdges(snap, node.TemplateNodeID),
 							NeedsPR:         needsPR == "true",
 							RepoSessions:    repoSessions == "true",
+							Runtime:         snapInputString(snap, "runtime"),
+							ModelVendor:     snapInputString(snap, "model_vendor"),
 							OutputSpec:      snapshotNode.OutputSpec,
 							SupervisorLabel: supervisorLabel,
 							Iteration:       tracker.iteration,
@@ -2079,4 +2081,10 @@ func openBlockerFields(snap *state.GraphRuntimeSnapshot) []activity.OpenBlockerP
 		})
 	}
 	return blockers
+}
+
+// snapInputString reads a run input as a string; "" when absent or not a string.
+func snapInputString(snap *state.GraphRuntimeSnapshot, key string) string {
+	v, _ := snap.Inputs[key].(string)
+	return v
 }

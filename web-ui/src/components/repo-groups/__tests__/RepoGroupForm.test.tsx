@@ -4,6 +4,15 @@ import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import RepoGroupForm from "@/components/repo-groups/RepoGroupForm";
 
+vi.mock("@/hooks/useAgentRuntimes", () => ({
+  useAgentRuntimes: () => ({
+    data: {
+      defaultRuntime: "claude-code",
+      runtimes: [{ name: "claude-code", modelVendor: "anthropic", capabilities: [] }],
+    },
+  }),
+}));
+
 const availableRepos = [
   { id: "r1", name: "r1" },
   { id: "r2", name: "r2" },
@@ -199,6 +208,27 @@ describe("RepoGroupForm", () => {
 
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({ agentMemoryRequest: "1536Mi", dindMemoryRequest: null }),
+    );
+  });
+
+  it("submits the picked runtime, and null when none is picked", async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const onSubmit = vi.fn();
+
+    renderWithProviders(
+      <RepoGroupForm availableRepos={availableRepos} onSubmit={onSubmit} />,
+    );
+
+    await user.type(screen.getByLabelText(/name/i), "g");
+    await user.click(screen.getByLabelText(/r1/i));
+    await user.click(screen.getByRole("button", { name: /save/i }));
+    expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ runtime: null }));
+
+    await user.click(screen.getByTestId("runtime-select"));
+    await user.click(screen.getByTestId("runtime-option-claude-code"));
+    await user.click(screen.getByRole("button", { name: /save/i }));
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ runtime: "claude-code" }),
     );
   });
 });

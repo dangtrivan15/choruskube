@@ -19,7 +19,8 @@ public record RepoGroupResponse(
         Instant createdAt,
         Instant updatedAt,
         boolean testAffectedOnly,
-        List<DependencyView> dependencies) {
+        List<DependencyView> dependencies,
+        String runtime) {
 
     public record MemberView(UUID gitRepoId, String name, int position) {}
 

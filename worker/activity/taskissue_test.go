@@ -83,7 +83,7 @@ func (p *localTaskIssueProvider) GitHubToken(context.Context, uuid.UUID) (creden
 	return credential.Token{Value: localTaskIssueToken}, nil
 }
 
-func (p *localTaskIssueProvider) AgentCredentials(context.Context, uuid.UUID, credential.Agent, bool) (credential.Agent, error) {
+func (p *localTaskIssueProvider) AgentCredentials(context.Context, uuid.UUID, credential.Agent, string) (credential.Agent, error) {
 	return credential.Agent{}, nil
 }
 

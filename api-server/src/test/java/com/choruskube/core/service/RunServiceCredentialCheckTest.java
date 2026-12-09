@@ -160,8 +160,15 @@ class RunServiceCredentialCheckTest {
                 null, // taskSettlement
                 org.mockito.Mockito.mock(GateRecheckService.class),
                 org.mockito.Mockito.mock(GateFinalizeService.class),
-                null // storySpecService
-                );
+                null, // storySpecService
+                new com.choruskube.core.runtime.AgentRuntimeCatalog(
+                        new com.choruskube.core.runtime.AgentRuntimeProperties(
+                                "claude-code",
+                                java.util.Map.of(
+                                        "claude-code",
+                                        new com.choruskube.core.runtime.AgentRuntimeProperties.Entry(
+                                                "anthropic", java.util.List.of("repo_sessions"))))),
+                new com.choruskube.core.runtime.RuntimeCapabilityPreflight(snapshotBuilder));
     }
 
     @AfterEach

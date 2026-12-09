@@ -37,7 +37,7 @@ func (p *issueProvider) GitHubToken(_ context.Context, runID uuid.UUID) (credent
 	return credential.Token{Value: issueToken}, nil
 }
 
-func (p *issueProvider) AgentCredentials(context.Context, uuid.UUID, credential.Agent, bool) (credential.Agent, error) {
+func (p *issueProvider) AgentCredentials(context.Context, uuid.UUID, credential.Agent, string) (credential.Agent, error) {
 	return credential.Agent{}, nil
 }
 

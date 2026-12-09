@@ -1,5 +1,6 @@
 package com.choruskube.core.model.enums;
 
+import jakarta.annotation.Nullable;
 import java.util.Arrays;
 
 /**
@@ -34,5 +35,10 @@ public enum ExecutorType {
                         .mapToInt(ExecutorType::maxTimeoutSeconds)
                         .min()
                         .orElseThrow());
+    }
+
+    /** Whether a node of this type (case-insensitive name) starts an agent: {@code ai} or {@code both}. */
+    public static boolean launchesAgent(@Nullable String executorType) {
+        return ai.name().equalsIgnoreCase(executorType) || both.name().equalsIgnoreCase(executorType);
     }
 }

@@ -54,7 +54,57 @@ class GitRepoServiceTest extends SharedContextTest {
                 true,
                 "registry.example/foo-dind:latest",
                 null,
+                null,
                 null);
+    }
+
+    private GitRepoRequest withRuntime(String url, String runtime) {
+        return new GitRepoRequest(url, "main", null, null, "[]", false, null, null, null, runtime);
+    }
+
+    @Test
+    void createGitRepo_runtime_persistsAndIsReturned() {
+        var created = service.create(withRuntime("https://github.com/test/rt-set", "claude-code"));
+
+        assertThat(created.runtime()).isEqualTo("claude-code");
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(repo.findById(created.id()).orElseThrow().getRuntime()).isEqualTo("claude-code");
+    }
+
+    @Test
+    void createGitRepo_blankRuntime_storesNull() {
+        var created = service.create(withRuntime("https://github.com/test/rt-blank", "  "));
+
+        assertThat(created.runtime()).isNull();
+    }
+
+    @Test
+    void createGitRepo_unknownRuntime_400() {
+        assertThatThrownBy(() -> service.create(withRuntime("https://github.com/test/rt-bad", "nope")))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("Unknown agent runtime 'nope'");
+        assertThat(repo.findAll()).noneMatch(r -> r.getUrl().equals("https://github.com/test/rt-bad"));
+    }
+
+    @Test
+    void updateGitRepo_auditDetailCarriesTheRuntimeChange() {
+        var created = service.create(withRuntime("https://github.com/test/rt-audit", null));
+
+        service.update(created.id(), withRuntime("https://github.com/test/rt-audit", "claude-code"));
+
+        var detail = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(auditSink).record(eq(AuditSink.REPO_UPDATED), eq("git_repo"), eq(created.id()), detail.capture());
+        assertThat(detail.getValue()).contains("\"runtime\":\"claude-code\"");
+    }
+
+    @Test
+    void updateGitRepo_omittedRuntime_clearsIt() {
+        var created = service.create(withRuntime("https://github.com/test/rt-clear", "claude-code"));
+
+        var updated = service.update(created.id(), withRuntime("https://github.com/test/rt-clear", null));
+
+        assertThat(updated.runtime()).isNull();
     }
 
     @Test
@@ -76,7 +126,7 @@ class GitRepoServiceTest extends SharedContextTest {
     @Test
     void createPersistsMemoryRequestsAndReturnsThem() {
         var created = service.create(new GitRepoRequest(
-                "https://github.com/test/sized-repo", "main", null, null, "[]", true, null, "1792Mi", "512Mi"));
+                "https://github.com/test/sized-repo", "main", null, null, "[]", true, null, "1792Mi", "512Mi", null));
 
         assertThat(created.agentMemoryRequest()).isEqualTo("1792Mi");
         assertThat(created.dindMemoryRequest()).isEqualTo("512Mi");
@@ -90,7 +140,7 @@ class GitRepoServiceTest extends SharedContextTest {
     @Test
     void createRejectsAMalformedMemoryRequest() {
         assertThatThrownBy(() -> service.create(new GitRepoRequest(
-                        "https://github.com/test/bad-size", "main", null, null, "[]", false, null, "4GB", null)))
+                        "https://github.com/test/bad-size", "main", null, null, "[]", false, null, "4GB", null, null)))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("agentMemoryRequest");
         assertThat(repo.findAll()).noneMatch(r -> r.getUrl().equals("https://github.com/test/bad-size"));
@@ -99,12 +149,12 @@ class GitRepoServiceTest extends SharedContextTest {
     @Test
     void updateClearsMemoryRequestsWhenBlank() {
         var created = service.create(new GitRepoRequest(
-                "https://github.com/test/clear-size", "main", null, null, "[]", true, null, "2Gi", "1Gi"));
+                "https://github.com/test/clear-size", "main", null, null, "[]", true, null, "2Gi", "1Gi", null));
 
         var updated = service.update(
                 created.id(),
                 new GitRepoRequest(
-                        "https://github.com/test/clear-size", "main", null, null, "[]", true, null, "", null));
+                        "https://github.com/test/clear-size", "main", null, null, "[]", true, null, "", null, null));
 
         assertThat(updated.agentMemoryRequest()).isNull();
         assertThat(updated.dindMemoryRequest()).isNull();
@@ -126,7 +176,7 @@ class GitRepoServiceTest extends SharedContextTest {
         repo.save(repoA);
 
         assertThatThrownBy(() -> service.create(
-                        new GitRepoRequest(sharedUrl, "main", null, null, "[]", false, null, null, null)))
+                        new GitRepoRequest(sharedUrl, "main", null, null, "[]", false, null, null, null, null)))
                 .isInstanceOf(ConflictException.class)
                 .hasMessageContaining(sharedUrl);
     }
@@ -143,6 +193,7 @@ class GitRepoServiceTest extends SharedContextTest {
                 false,
                 null,
                 null,
+                null,
                 null);
         var updated = service.update(created.id(), updateReq);
         assertThat(updated.defaultBranch()).isEqualTo("develop");
@@ -154,7 +205,16 @@ class GitRepoServiceTest extends SharedContextTest {
     void updateWithEnableDockerChangeDoesNotTriggerReprovisioning() {
         var created = service.create(sampleRequest()); // enableDocker=true
         var updateReq = new GitRepoRequest(
-                "https://github.com/test/repo", "main", "npm test", "agent:latest", "[]", false, null, null, null);
+                "https://github.com/test/repo",
+                "main",
+                "npm test",
+                "agent:latest",
+                "[]",
+                false,
+                null,
+                null,
+                null,
+                null);
         var updated = service.update(created.id(), updateReq);
         assertThat(updated.enableDocker()).isFalse();
         // Docker toggle no longer triggers reprovisioning — Docker resources always exist
@@ -173,8 +233,8 @@ class GitRepoServiceTest extends SharedContextTest {
     void listReturnsPaginatedResults() {
         long baseline = repo.count();
         service.create(sampleRequest());
-        service.create(
-                new GitRepoRequest("https://github.com/test/other", null, null, null, null, null, null, null, null));
+        service.create(new GitRepoRequest(
+                "https://github.com/test/other", null, null, null, null, null, null, null, null, null));
         var page = service.list(Pageable.ofSize(10));
         assertThat(page.getTotalElements()).isEqualTo(baseline + 2);
     }
@@ -212,7 +272,7 @@ class GitRepoServiceTest extends SharedContextTest {
     void delete_listExcludesTombstonedRows() {
         var kept = service.create(sampleRequest());
         var doomed = service.create(new GitRepoRequest(
-                "https://github.com/test/doomed", "main", null, null, null, false, null, null, null));
+                "https://github.com/test/doomed", "main", null, null, null, false, null, null, null, null));
 
         service.delete(doomed.id());
 
@@ -292,12 +352,12 @@ class GitRepoServiceTest extends SharedContextTest {
     @Test
     void reconcileTombstonedBatch_cleansUpAndReturnsCount() {
         drainTombstonesFromOtherTests();
-        var r1 = service.create(
-                new GitRepoRequest("https://github.com/test/a", "main", null, null, null, false, null, null, null));
-        var r2 = service.create(
-                new GitRepoRequest("https://github.com/test/b", "main", null, null, null, false, null, null, null));
-        var r3 = service.create(
-                new GitRepoRequest("https://github.com/test/c", "main", null, null, null, false, null, null, null));
+        var r1 = service.create(new GitRepoRequest(
+                "https://github.com/test/a", "main", null, null, null, false, null, null, null, null));
+        var r2 = service.create(new GitRepoRequest(
+                "https://github.com/test/b", "main", null, null, null, false, null, null, null, null));
+        var r3 = service.create(new GitRepoRequest(
+                "https://github.com/test/c", "main", null, null, null, false, null, null, null, null));
         service.delete(r1.id());
         service.delete(r2.id());
         service.delete(r3.id());
@@ -315,7 +375,7 @@ class GitRepoServiceTest extends SharedContextTest {
         drainTombstonesFromOtherTests();
         for (int i = 0; i < 5; i++) {
             var c = service.create(new GitRepoRequest(
-                    "https://github.com/test/batch-" + i, "main", null, null, null, false, null, null, null));
+                    "https://github.com/test/batch-" + i, "main", null, null, null, false, null, null, null, null));
             service.delete(c.id());
         }
 

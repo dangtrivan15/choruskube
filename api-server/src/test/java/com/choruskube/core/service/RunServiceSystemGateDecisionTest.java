@@ -132,7 +132,9 @@ class RunServiceSystemGateDecisionTest {
                 null,
                 gateRecheck,
                 null,
-                null // storySpecService
+                null, // storySpecService
+                null, // runtimeCatalog
+                null // runtimeCapabilityPreflight
                 );
         lenient().when(workflowClients.clientFor(any())).thenReturn(workflowClient);
         lenient().when(workflowClient.newUntypedWorkflowStub("wf-1")).thenReturn(workflowStub);

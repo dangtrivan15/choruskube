@@ -18,15 +18,19 @@ import com.choruskube.core.repository.RepoGroupDependencyRepository;
 import com.choruskube.core.repository.SoftwareProjectRepository;
 import com.choruskube.core.repository.TemplateEdgeRepository;
 import com.choruskube.core.repository.TemplateNodeRepository;
+import com.choruskube.core.runtime.RuntimeCapability;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import jakarta.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -348,6 +352,52 @@ public class GraphSnapshotBuilder {
         return new ResolvedRepos(List.of(), null);
     }
 
+    /**
+     * The software project {@link #resolveGitRepos} would pick for these inputs, or null when none applies.
+     * A legacy {@code git_repo_id} input resolves to that repo, which is the project whose image the run uses.
+     */
+    @Nullable
+    @Transactional(readOnly = true)
+    public SoftwareProject projectFor(UUID graphTemplateId, Map<String, Object> inputs) {
+        ResolvedRepos resolved = resolveGitRepos(graphTemplateId, inputs);
+        if (resolved.project() != null) return resolved.project();
+        return resolved.repos().isEmpty() ? null : resolved.repos().get(0);
+    }
+
+    /** An agent-launching node's label and the runtime capabilities it cannot run without. */
+    public record NodeRuntimeRequirement(String label, Set<RuntimeCapability> required) {}
+
+    /** One entry per node that launches an agent, by the same effective executor type the snapshot carries. */
+    @Transactional(readOnly = true)
+    public List<NodeRuntimeRequirement> agentNodeRequirements(UUID graphTemplateId) {
+        List<NodeRuntimeRequirement> result = new ArrayList<>();
+        for (TemplateNode tn : templateNodeRepo.findByGraphTemplateId(graphTemplateId)) {
+            NodeDefinition nd = nodeDefRepo
+                    .findById(tn.getNodeDefinitionId())
+                    .orElseThrow(() -> new RuntimeException("NodeDefinition not found: " + tn.getNodeDefinitionId()));
+            if (!ExecutorType.launchesAgent(effectiveExecutorType(nd, tn.getConfigOverrides()))) {
+                continue;
+            }
+            Set<RuntimeCapability> required = EnumSet.noneOf(RuntimeCapability.class);
+            if (wantsRepoSessions(tn.getConfigOverrides())) {
+                required.add(RuntimeCapability.REPO_SESSIONS);
+            }
+            result.add(new NodeRuntimeRequirement(tn.getLabel(), required));
+        }
+        return result;
+    }
+
+    // Seeders write the string "true"; a JSON boolean is accepted too.
+    private boolean wantsRepoSessions(String configOverridesJson) {
+        if (configOverridesJson == null || configOverridesJson.isBlank()) return false;
+        try {
+            JsonNode flag = objectMapper.readTree(configOverridesJson).path("repo_sessions");
+            return flag.isBoolean() ? flag.asBoolean() : "true".equalsIgnoreCase(flag.asText(""));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private Map<UUID, List<UUID>> dependenciesByRepo(UUID groupId) {
         Map<UUID, List<UUID>> byRepo = new HashMap<>();
         for (RepoGroupDependency edge : repoGroupDependencyRepo.findByRepoGroupId(groupId)) {
@@ -384,7 +434,7 @@ public class GraphSnapshotBuilder {
     /**
      * The executor type a node actually runs with, after its template's config overrides — the
      * same value {@link #buildSnapshot} writes into the node's {@code executor_type} field — so a
-     * caller deciding whether a node runs Claude never drifts from what the orchestrator was told.
+     * caller deciding whether a node runs an agent never drifts from what the orchestrator was told.
      */
     private String effectiveExecutorType(NodeDefinition nd, String configOverridesJson) {
         if (configOverridesJson != null && !configOverridesJson.isBlank()) {
@@ -401,23 +451,18 @@ public class GraphSnapshotBuilder {
         return nd.getExecutorType().name();
     }
 
-    /** The one "runs Claude" rule the API server holds: neither a script nor a human node. */
-    static boolean runsClaude(String executorType) {
-        return !"script".equalsIgnoreCase(executorType) && !"human".equalsIgnoreCase(executorType);
-    }
-
     /**
-     * Whether any node of this template runs Claude, by the rule {@link #runsClaude} applies to
-     * each node's {@code effectiveExecutorType} — lets a credential check scope itself to AI runs
-     * without building the full snapshot.
+     * Whether any node of this template launches an agent, by the rule {@link ExecutorType#launchesAgent}
+     * applies to each node's {@code effectiveExecutorType} — lets a credential check scope itself to
+     * agent runs without building the full snapshot.
      */
     @Transactional(readOnly = true)
-    public boolean anyNodeRunsClaude(UUID graphTemplateId) {
+    public boolean anyNodeLaunchesAgent(UUID graphTemplateId) {
         for (TemplateNode tn : templateNodeRepo.findByGraphTemplateId(graphTemplateId)) {
             NodeDefinition nd = nodeDefRepo
                     .findById(tn.getNodeDefinitionId())
                     .orElseThrow(() -> new RuntimeException("NodeDefinition not found: " + tn.getNodeDefinitionId()));
-            if (runsClaude(effectiveExecutorType(nd, tn.getConfigOverrides()))) {
+            if (ExecutorType.launchesAgent(effectiveExecutorType(nd, tn.getConfigOverrides()))) {
                 return true;
             }
         }

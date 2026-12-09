@@ -16,4 +16,5 @@ public record GitRepoResponse(
         JsonNode secrets,
         boolean enableDocker,
         Instant createdAt,
-        Instant updatedAt) {}
+        Instant updatedAt,
+        String runtime) {}

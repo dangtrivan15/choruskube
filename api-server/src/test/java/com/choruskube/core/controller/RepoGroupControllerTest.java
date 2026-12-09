@@ -22,6 +22,7 @@ import com.choruskube.core.exception.ForbiddenException;
 import com.choruskube.core.model.GitRepo;
 import com.choruskube.core.model.RepoGroup;
 import com.choruskube.core.repository.GitRepoRepository;
+import com.choruskube.core.repository.RepoGroupRepository;
 import com.choruskube.core.service.AuthorizationService;
 import com.choruskube.core.service.EpicService;
 import com.choruskube.core.service.OrgIdentitySync;
@@ -57,6 +58,9 @@ class RepoGroupControllerTest extends SharedContextTest {
     private RepoGroupService repoGroupService;
 
     @Autowired
+    private RepoGroupRepository groupRepo;
+
+    @Autowired
     private EpicService epicService;
 
     @Autowired
@@ -81,6 +85,61 @@ class RepoGroupControllerTest extends SharedContextTest {
         doNothing().when(authService).checkOrgAccess(any(String.class), any(UUID.class));
     }
 
+    private RepoGroupRequest groupWithRuntime(String name, UUID memberId, String runtime) {
+        return new RepoGroupRequest(name, null, null, List.of(memberId), null, null, null, null, runtime);
+    }
+
+    @Test
+    void createGroup_runtime_persistsAndIsReturned() throws Exception {
+        GitRepo r1 = saveRepo("rt-r1");
+        String name = "g-rt-" + UUID.randomUUID().toString().substring(0, 8);
+
+        mockMvc.perform(post("/api/v1/repo-groups")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(groupWithRuntime(name, r1.getId(), "claude-code"))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.runtime").value("claude-code"));
+    }
+
+    @Test
+    void createGroup_blankRuntime_storesNull() throws Exception {
+        GitRepo r1 = saveRepo("rt-blank-r1");
+        String name = "g-rt-blank-" + UUID.randomUUID().toString().substring(0, 8);
+
+        mockMvc.perform(post("/api/v1/repo-groups")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(groupWithRuntime(name, r1.getId(), " "))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.runtime").doesNotExist());
+    }
+
+    @Test
+    void createGroup_unknownRuntime_400() throws Exception {
+        GitRepo r1 = saveRepo("rt-bad-r1");
+        String name = "g-rt-bad-" + UUID.randomUUID().toString().substring(0, 8);
+
+        mockMvc.perform(post("/api/v1/repo-groups")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(groupWithRuntime(name, r1.getId(), "nope"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("Unknown agent runtime 'nope'"));
+        assertThat(groupRepo.findAll()).noneMatch(g -> g.getName().equals(name));
+    }
+
+    @Test
+    void updateGroup_omittedRuntime_clearsIt() throws Exception {
+        GitRepo r1 = saveRepo("rt-upd-r1");
+        String name = "g-rt-upd-" + UUID.randomUUID().toString().substring(0, 8);
+        RepoGroup group = repoGroupService.create(groupWithRuntime(name, r1.getId(), "claude-code"));
+        entityManager.flush();
+
+        mockMvc.perform(put("/api/v1/repo-groups/{id}", group.getId())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(groupWithRuntime(name, r1.getId(), null))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.runtime").doesNotExist());
+    }
+
     @Test
     void create_201_with_members() throws Exception {
         GitRepo r1 = saveRepo("r1");
@@ -92,6 +151,7 @@ class RepoGroupControllerTest extends SharedContextTest {
                 "registry/agent:v1",
                 "two-repo project",
                 List.of(r1.getId(), r2.getId()),
+                null,
                 null,
                 null,
                 null,
@@ -110,7 +170,7 @@ class RepoGroupControllerTest extends SharedContextTest {
         GitRepo r1 = saveRepo("mem-r1");
         String groupName = "g-mem-" + UUID.randomUUID().toString().substring(0, 8);
         RepoGroupRequest body =
-                new RepoGroupRequest(groupName, null, null, List.of(r1.getId()), true, null, "1536Mi", "256Mi");
+                new RepoGroupRequest(groupName, null, null, List.of(r1.getId()), true, null, "1536Mi", "256Mi", null);
 
         mockMvc.perform(post("/api/v1/repo-groups")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -119,8 +179,8 @@ class RepoGroupControllerTest extends SharedContextTest {
                 .andExpect(jsonPath("$.agentMemoryRequest").value("1536Mi"))
                 .andExpect(jsonPath("$.dindMemoryRequest").value("256Mi"));
 
-        RepoGroupRequest bad =
-                new RepoGroupRequest(groupName + "-bad", null, null, List.of(r1.getId()), true, null, "4GB", null);
+        RepoGroupRequest bad = new RepoGroupRequest(
+                groupName + "-bad", null, null, List.of(r1.getId()), true, null, "4GB", null, null);
         mockMvc.perform(post("/api/v1/repo-groups")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(bad)))
@@ -138,6 +198,7 @@ class RepoGroupControllerTest extends SharedContextTest {
                 List.of(r1.getId()),
                 null,
                 "registry.example/grp-dind:latest",
+                null,
                 null,
                 null);
 
@@ -164,7 +225,7 @@ class RepoGroupControllerTest extends SharedContextTest {
         GitRepo r1 = saveRepo("docker-r1");
         String groupName = "g-docker-" + UUID.randomUUID().toString().substring(0, 8);
         RepoGroupRequest body = new RepoGroupRequest(
-                groupName, "registry/agent:v1", "with docker", List.of(r1.getId()), true, null, null, null);
+                groupName, "registry/agent:v1", "with docker", List.of(r1.getId()), true, null, null, null, null);
 
         String created = mockMvc.perform(post("/api/v1/repo-groups")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -187,7 +248,7 @@ class RepoGroupControllerTest extends SharedContextTest {
         GitRepo r1 = saveRepo("r1");
         String groupName = "g-" + UUID.randomUUID().toString().substring(0, 8);
         repoGroupService.create(
-                new RepoGroupRequest(groupName, null, null, List.of(r1.getId()), null, null, null, null));
+                new RepoGroupRequest(groupName, null, null, List.of(r1.getId()), null, null, null, null, null));
         // Force the membership row to be flushed before MockMvc opens its own transaction.
         entityManager.flush();
 
@@ -216,6 +277,7 @@ class RepoGroupControllerTest extends SharedContextTest {
                 null,
                 null,
                 null,
+                null,
                 null));
         entityManager.flush();
         UUID foreignGroupId = foreignGroup.getId();
@@ -239,6 +301,7 @@ class RepoGroupControllerTest extends SharedContextTest {
                 null,
                 null,
                 List.of(r1.getId(), r2.getId()),
+                null,
                 null,
                 null,
                 null,
@@ -280,6 +343,7 @@ class RepoGroupControllerTest extends SharedContextTest {
                 null,
                 null,
                 null,
+                null,
                 null));
         entityManager.flush();
 
@@ -302,6 +366,7 @@ class RepoGroupControllerTest extends SharedContextTest {
                 null,
                 null,
                 List.of(r1.getId()),
+                null,
                 null,
                 null,
                 null,
@@ -340,12 +405,13 @@ class RepoGroupControllerTest extends SharedContextTest {
                 null,
                 null,
                 null,
+                null,
                 null));
         entityManager.flush();
 
         String newName = "g-upd-renamed-" + UUID.randomUUID().toString().substring(0, 8);
         RepoGroupRequest body = new RepoGroupRequest(
-                newName, "img:2", "new desc", List.of(r2.getId(), r3.getId()), null, null, null, null);
+                newName, "img:2", "new desc", List.of(r2.getId(), r3.getId()), null, null, null, null, null);
 
         mockMvc.perform(put("/api/v1/repo-groups/{id}", group.getId())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -362,7 +428,7 @@ class RepoGroupControllerTest extends SharedContextTest {
         GitRepo r1 = saveRepo("dup-r1");
         String takenName = "g-taken-" + UUID.randomUUID().toString().substring(0, 8);
         repoGroupService.create(
-                new RepoGroupRequest(takenName, null, null, List.of(r1.getId()), null, null, null, null));
+                new RepoGroupRequest(takenName, null, null, List.of(r1.getId()), null, null, null, null, null));
         RepoGroup group = repoGroupService.create(new RepoGroupRequest(
                 "g-other-" + UUID.randomUUID().toString().substring(0, 8),
                 null,
@@ -371,11 +437,12 @@ class RepoGroupControllerTest extends SharedContextTest {
                 null,
                 null,
                 null,
+                null,
                 null));
         entityManager.flush();
 
         RepoGroupRequest body =
-                new RepoGroupRequest(takenName, null, null, List.of(r1.getId()), null, null, null, null);
+                new RepoGroupRequest(takenName, null, null, List.of(r1.getId()), null, null, null, null, null);
         mockMvc.perform(put("/api/v1/repo-groups/{id}", group.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(body)))
@@ -398,6 +465,7 @@ class RepoGroupControllerTest extends SharedContextTest {
                 null,
                 null,
                 null,
+                null,
                 null));
         entityManager.flush();
         UUID foreignGroupId = foreignGroup.getId();
@@ -406,8 +474,8 @@ class RepoGroupControllerTest extends SharedContextTest {
                 .when(authService)
                 .checkOrgAccess(eq("repo_group"), eq(foreignGroupId));
 
-        RepoGroupRequest body =
-                new RepoGroupRequest("anything", null, null, List.of(foreignRepo.getId()), null, null, null, null);
+        RepoGroupRequest body = new RepoGroupRequest(
+                "anything", null, null, List.of(foreignRepo.getId()), null, null, null, null, null);
         mockMvc.perform(put("/api/v1/repo-groups/{id}", foreignGroupId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(body)))
@@ -422,6 +490,7 @@ class RepoGroupControllerTest extends SharedContextTest {
                 null,
                 null,
                 List.of(r1.getId()),
+                null,
                 null,
                 null,
                 null,
@@ -441,6 +510,7 @@ class RepoGroupControllerTest extends SharedContextTest {
                 null,
                 null,
                 java.util.Arrays.stream(repos).map(GitRepo::getId).toList(),
+                null,
                 null,
                 null,
                 null,

@@ -257,7 +257,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				slog.Error("failed to clear pod_name for rate-limited", "execution_id", execID, "error", err)
 			}
 			h.status.WriteExecutionLog(ctx, runID, execID, "info",
-				fmt.Sprintf("Claude quota exhausted. Resuming automatically at %s (in ~%s). No action needed.",
+				fmt.Sprintf("Model quota exhausted. Resuming automatically at %s (in ~%s). No action needed.",
 					body.ResumeAt.UTC().Format("15:04 UTC"), formatParkWait(wait)))
 		}
 

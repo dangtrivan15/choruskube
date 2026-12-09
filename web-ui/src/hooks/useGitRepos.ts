@@ -25,6 +25,7 @@ export function useCreateGitRepo() {
       defaultBranch?: string;
       testCommand?: string;
       agentImage?: string;
+      runtime?: string;
       secrets?: string;
       enableDocker?: boolean;
       dindImage?: string;
@@ -55,6 +56,7 @@ export function useUpdateGitRepo() {
         defaultBranch?: string;
         testCommand?: string;
         agentImage?: string;
+        runtime?: string;
         secrets?: string;
         enableDocker?: boolean;
         dindImage?: string;

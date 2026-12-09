@@ -200,4 +200,43 @@ class WorkerRegisterRequestJsonTest {
 
         assertThat(request.credentialHealth()).hasSize(3);
     }
+
+    private static String healthOf(String second, String third) {
+        return ",\"credentialHealth\":["
+                + "{\"kind\":\"github\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"" + CHECKED_AT
+                + "\"},"
+                + "{\"kind\":\"" + second + "\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\""
+                + CHECKED_AT + "\"},"
+                + "{\"kind\":\"" + third + "\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\""
+                + CHECKED_AT + "\"}]";
+    }
+
+    @Test
+    void oldWorkerKinds_accepted() throws Exception {
+        WorkerRegisterRequest request = mapper.readValue(
+                bodyWith(",\"credentialSource\":\"local\"", healthOf("claude", "registry")),
+                WorkerRegisterRequest.class);
+
+        assertThat(request.credentialHealth())
+                .extracting(WorkerCredentialHealth::kind)
+                .contains(com.choruskube.core.model.CredentialKind.ANTHROPIC);
+    }
+
+    @Test
+    void newWorkerKinds_accepted() throws Exception {
+        WorkerRegisterRequest request = mapper.readValue(
+                bodyWith(",\"credentialSource\":\"local\"", healthOf("anthropic", "registry")),
+                WorkerRegisterRequest.class);
+
+        assertThat(request.credentialHealth()).hasSize(3);
+    }
+
+    @Test
+    void claudeAndAnthropicTogether_refused() {
+        assertThatThrownBy(() -> mapper.readValue(
+                        bodyWith(",\"credentialSource\":\"local\"", healthOf("claude", "anthropic")),
+                        WorkerRegisterRequest.class))
+                .isInstanceOf(ValueInstantiationException.class)
+                .hasCauseInstanceOf(IllegalArgumentException.class);
+    }
 }

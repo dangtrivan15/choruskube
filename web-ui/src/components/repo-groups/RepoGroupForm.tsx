@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import RuntimeSelect from "@/components/projects/RuntimeSelect";
 import type { RepoGroupRequest } from "@/lib/types";
 
 interface RepoGroupFormProps {
@@ -32,7 +33,7 @@ interface RepoGroupFormProps {
  * off and re-on appends it at the end so re-clicks "move" the position.
  *
  * Empty optional fields ({@code agentImage}, {@code description}, the memory
- * requests) are sent as {@code null}, matching the {@code RepoGroupRequest}
+ * requests, {@code runtime}) are sent as {@code null}, matching the {@code RepoGroupRequest}
  * optional+nullable shape.
  */
 export default function RepoGroupForm({
@@ -47,6 +48,7 @@ export default function RepoGroupForm({
 }: RepoGroupFormProps) {
   const [name, setName] = useState(initial?.name ?? "");
   const [agentImage, setAgentImage] = useState(initial?.agentImage ?? "");
+  const [runtime, setRuntime] = useState(initial?.runtime ?? "");
   const [enableDocker, setEnableDocker] = useState(initial?.enableDocker ?? false);
   const [dindImage, setDindImage] = useState(initial?.dindImage ?? "");
   const [agentMemoryRequest, setAgentMemoryRequest] = useState(initial?.agentMemoryRequest ?? "");
@@ -68,6 +70,7 @@ export default function RepoGroupForm({
     onSubmit({
       name: trimmedName,
       agentImage: agentImage.trim() ? agentImage.trim() : null,
+      runtime: runtime || null,
       enableDocker,
       dindImage: enableDocker ? dindImage.trim() || undefined : undefined,
       agentMemoryRequest: agentMemoryRequest.trim() || null,
@@ -102,6 +105,13 @@ export default function RepoGroupForm({
             onChange={(e) => setAgentImage(e.target.value)}
             placeholder="agent:latest"
           />
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <label htmlFor="repo-group-runtime" className="text-sm font-medium">
+            Agent runtime
+          </label>
+          <RuntimeSelect id="repo-group-runtime" value={runtime} onChange={setRuntime} />
         </div>
 
         <div className="flex flex-col gap-1">

@@ -79,6 +79,7 @@ class GitHubTokenScopeResolverTest extends SharedContextTest {
                         null,
                         null,
                         null,
+                        null,
                         null))
                 .getId();
 
@@ -121,6 +122,7 @@ class GitHubTokenScopeResolverTest extends SharedContextTest {
                         null,
                         null,
                         List.of(a.getId(), b.getId()),
+                        null,
                         null,
                         null,
                         null,

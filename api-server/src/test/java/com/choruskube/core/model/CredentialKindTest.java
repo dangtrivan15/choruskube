@@ -10,12 +10,28 @@ class CredentialKindTest {
     @Test
     void wire_roundTripsTheConfiguredStrings() {
         assertThat(CredentialKind.GITHUB.wire()).isEqualTo("github");
-        assertThat(CredentialKind.CLAUDE.wire()).isEqualTo("claude");
+        assertThat(CredentialKind.ANTHROPIC.wire()).isEqualTo("anthropic");
         assertThat(CredentialKind.REGISTRY.wire()).isEqualTo("registry");
 
         assertThat(CredentialKind.fromWire("github")).isEqualTo(CredentialKind.GITHUB);
-        assertThat(CredentialKind.fromWire("claude")).isEqualTo(CredentialKind.CLAUDE);
+        assertThat(CredentialKind.fromWire("anthropic")).isEqualTo(CredentialKind.ANTHROPIC);
         assertThat(CredentialKind.fromWire("registry")).isEqualTo(CredentialKind.REGISTRY);
+    }
+
+    @Test
+    void fromWire_claude_isTheAnthropicAliasOldWorkersSend() {
+        assertThat(CredentialKind.fromWire("claude")).isEqualTo(CredentialKind.ANTHROPIC);
+    }
+
+    @Test
+    void fromWire_telepathy_throws() {
+        assertThatThrownBy(() -> CredentialKind.fromWire("telepathy")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void json_writesAnthropicAsItsWireValue() throws Exception {
+        assertThat(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(CredentialKind.ANTHROPIC))
+                .isEqualTo("\"anthropic\"");
     }
 
     @Test

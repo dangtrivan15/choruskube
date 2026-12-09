@@ -1,5 +1,6 @@
 package com.choruskube.core.executor;
 
+import com.choruskube.core.runtime.RunRuntime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -15,4 +16,5 @@ public record ExecutionParams(
         String agentMemoryRequest,
         String dindMemoryRequest,
         List<CredentialSpec> nodeCredentials,
-        IdentitySpec identity) {}
+        IdentitySpec identity,
+        RunRuntime runtime) {}

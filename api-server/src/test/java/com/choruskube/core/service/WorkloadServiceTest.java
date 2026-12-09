@@ -54,6 +54,18 @@ class WorkloadServiceTest {
 
     private WorkloadService service;
 
+    private static final com.choruskube.core.runtime.AgentRuntimeCatalog CATALOG =
+            new com.choruskube.core.runtime.AgentRuntimeCatalog(new com.choruskube.core.runtime.AgentRuntimeProperties(
+                    "claude-code",
+                    Map.of(
+                            "claude-code",
+                            new com.choruskube.core.runtime.AgentRuntimeProperties.Entry(
+                                    "anthropic", java.util.List.of()),
+                            "mock",
+                            new com.choruskube.core.runtime.AgentRuntimeProperties.Entry("none", java.util.List.of()),
+                            "rt2",
+                            new com.choruskube.core.runtime.AgentRuntimeProperties.Entry("v2", java.util.List.of()))));
+
     private static final String DEFAULT_AGENT_IMAGE = "default-agent:latest";
     private static final String DEFAULT_SERVICE_ACCOUNT = "choruskube-agent";
 
@@ -79,6 +91,7 @@ class WorkloadServiceTest {
                 runRepo,
                 snapshotBuilder,
                 objectMapper,
+                CATALOG,
                 DEFAULT_AGENT_IMAGE,
                 DEFAULT_SERVICE_ACCOUNT,
                 namespaceResolverProvider,
@@ -168,7 +181,7 @@ class WorkloadServiceTest {
         when(execRepo.findById(nodeExecId)).thenReturn(Optional.of(nodeExec));
         when(runRepo.findById(runId)).thenReturn(Optional.of(workflowRun));
         when(snapshotBuilder.buildSnapshotForRun(workflowRun)).thenReturn(snapshotJson);
-        when(agentCredentialResolver.resolve(runId, true))
+        when(agentCredentialResolver.resolve(runId, "anthropic"))
                 .thenReturn(new WorkloadAgentCredentials("oauth-secret", null));
 
         var request = new PrepareWorkloadRequest(templateNodeId, Map.of());
@@ -233,6 +246,7 @@ class WorkloadServiceTest {
                 runRepo,
                 snapshotBuilder,
                 objectMapper,
+                CATALOG,
                 DEFAULT_AGENT_IMAGE,
                 DEFAULT_SERVICE_ACCOUNT,
                 noNamespaceBeanRegisteredProvider(),
@@ -297,6 +311,7 @@ class WorkloadServiceTest {
                 runRepo,
                 snapshotBuilder,
                 objectMapper,
+                CATALOG,
                 DEFAULT_AGENT_IMAGE,
                 DEFAULT_SERVICE_ACCOUNT,
                 noNamespaceBeanRegisteredProvider(),
@@ -346,7 +361,7 @@ class WorkloadServiceTest {
         when(execRepo.findById(nodeExecId)).thenReturn(Optional.of(nodeExec));
         when(runRepo.findById(runId)).thenReturn(Optional.of(workflowRun));
         when(snapshotBuilder.buildSnapshotForRun(workflowRun)).thenReturn(snapshotJson);
-        when(agentCredentialResolver.resolve(runId, true))
+        when(agentCredentialResolver.resolve(runId, "anthropic"))
                 .thenReturn(new WorkloadAgentCredentials(
                         "oauth-secret",
                         new PrepareWorkloadResponse.RegistryCredentialsDto(
@@ -358,7 +373,7 @@ class WorkloadServiceTest {
         assertEquals(
                 new PrepareWorkloadResponse.RegistryCredentialsDto("registry.example.test", "svc-account", "s3cr3t"),
                 response.registryCredentials());
-        verify(agentCredentialResolver).resolve(runId, true);
+        verify(agentCredentialResolver).resolve(runId, "anthropic");
     }
 
     /**
@@ -402,7 +417,8 @@ class WorkloadServiceTest {
         when(execRepo.findById(nodeExecId)).thenReturn(Optional.of(nodeExec));
         when(runRepo.findById(runId)).thenReturn(Optional.of(workflowRun));
         when(snapshotBuilder.buildSnapshotForRun(workflowRun)).thenReturn(snapshotJson);
-        when(agentCredentialResolver.resolve(runId, true)).thenThrow(new IllegalStateException("resolution failed"));
+        when(agentCredentialResolver.resolve(runId, "anthropic"))
+                .thenThrow(new IllegalStateException("resolution failed"));
 
         assertThrows(
                 IllegalStateException.class,
@@ -446,7 +462,7 @@ class WorkloadServiceTest {
         when(execRepo.findById(nodeExecId)).thenReturn(Optional.of(nodeExec));
         when(runRepo.findById(runId)).thenReturn(Optional.of(workflowRun));
         when(snapshotBuilder.buildSnapshotForRun(workflowRun)).thenReturn(snapshotJson);
-        when(agentCredentialResolver.resolve(runId, true))
+        when(agentCredentialResolver.resolve(runId, "anthropic"))
                 .thenReturn(new WorkloadAgentCredentials("oauth-secret", null));
         when(namespaceResolver.resolve(runId)).thenReturn("choruskube-org-acme");
 
@@ -494,7 +510,7 @@ class WorkloadServiceTest {
         when(execRepo.findById(nodeExecId)).thenReturn(Optional.of(nodeExec));
         when(runRepo.findById(runId)).thenReturn(Optional.of(workflowRun));
         when(snapshotBuilder.buildSnapshotForRun(workflowRun)).thenReturn(snapshotJson);
-        when(agentCredentialResolver.resolve(runId, true))
+        when(agentCredentialResolver.resolve(runId, "anthropic"))
                 .thenReturn(new WorkloadAgentCredentials("oauth-secret", null));
         // A run with no resolvable tenant (the Docker/e2e case) — prepare must degrade to a
         // namespace-less launch, not propagate the failure and refuse to prepare the workload.
@@ -541,13 +557,13 @@ class WorkloadServiceTest {
         when(execRepo.findById(nodeExecId)).thenReturn(Optional.of(nodeExec));
         when(runRepo.findById(runId)).thenReturn(Optional.of(workflowRun));
         when(snapshotBuilder.buildSnapshotForRun(workflowRun)).thenReturn(snapshotJson);
-        when(agentCredentialResolver.resolve(runId, false)).thenReturn(WorkloadAgentCredentials.NONE);
+        when(agentCredentialResolver.resolve(runId, null)).thenReturn(WorkloadAgentCredentials.NONE);
 
         var request = new PrepareWorkloadRequest(templateNodeId, Map.of("executor_type", "script"));
         var response = service.prepareWorkload(runId, nodeExecId, request);
 
         assertNull(response.claudeOAuthToken());
-        verify(agentCredentialResolver).resolve(runId, false);
+        verify(agentCredentialResolver).resolve(runId, null);
     }
 
     @Test
@@ -586,13 +602,14 @@ class WorkloadServiceTest {
         when(execRepo.findById(nodeExecId)).thenReturn(Optional.of(nodeExec));
         when(runRepo.findById(runId)).thenReturn(Optional.of(workflowRun));
         when(snapshotBuilder.buildSnapshotForRun(workflowRun)).thenReturn(snapshotJson);
-        when(agentCredentialResolver.resolve(runId, true)).thenReturn(new WorkloadAgentCredentials("token", null));
+        when(agentCredentialResolver.resolve(runId, "anthropic"))
+                .thenReturn(new WorkloadAgentCredentials("token", null));
 
         // No "executor_type" key in the request's configJson at all — defaults to "ai".
         var request = new PrepareWorkloadRequest(templateNodeId, Map.of());
         service.prepareWorkload(runId, nodeExecId, request);
 
-        verify(agentCredentialResolver).resolve(runId, true);
+        verify(agentCredentialResolver).resolve(runId, "anthropic");
     }
 
     @Test
@@ -644,7 +661,8 @@ class WorkloadServiceTest {
         when(execRepo.findById(nodeExecId)).thenReturn(Optional.of(nodeExec));
         when(runRepo.findById(runId)).thenReturn(Optional.of(workflowRun));
         when(snapshotBuilder.buildSnapshotForRun(workflowRun)).thenReturn(snapshotJson);
-        when(agentCredentialResolver.resolve(runId, true)).thenReturn(new WorkloadAgentCredentials("token", null));
+        when(agentCredentialResolver.resolve(runId, "anthropic"))
+                .thenReturn(new WorkloadAgentCredentials("token", null));
 
         var request = new PrepareWorkloadRequest(templateNodeId, Map.of());
         var response = service.prepareWorkload(runId, nodeExecId, request);
@@ -751,7 +769,8 @@ class WorkloadServiceTest {
         when(execRepo.findById(nodeExecId)).thenReturn(Optional.of(nodeExec));
         when(runRepo.findById(runId)).thenReturn(Optional.of(workflowRun));
         when(snapshotBuilder.buildSnapshotForRun(workflowRun)).thenReturn(snapshotJson);
-        when(agentCredentialResolver.resolve(runId, true)).thenReturn(new WorkloadAgentCredentials("token", null));
+        when(agentCredentialResolver.resolve(runId, "anthropic"))
+                .thenReturn(new WorkloadAgentCredentials("token", null));
 
         var request = new PrepareWorkloadRequest(templateNodeId, Map.of());
         var response = service.prepareWorkload(runId, nodeExecId, request);
@@ -799,7 +818,8 @@ class WorkloadServiceTest {
         when(execRepo.findById(nodeExecId)).thenReturn(Optional.of(nodeExec));
         when(runRepo.findById(runId)).thenReturn(Optional.of(workflowRun));
         when(snapshotBuilder.buildSnapshotForRun(workflowRun)).thenReturn(snapshotJson);
-        when(agentCredentialResolver.resolve(runId, true)).thenReturn(new WorkloadAgentCredentials("token", null));
+        when(agentCredentialResolver.resolve(runId, "anthropic"))
+                .thenReturn(new WorkloadAgentCredentials("token", null));
 
         var request = new PrepareWorkloadRequest(templateNodeId, Map.of());
         var response = service.prepareWorkload(runId, nodeExecId, request);
@@ -902,7 +922,7 @@ class WorkloadServiceTest {
         when(execRepo.findById(nodeExecId)).thenReturn(Optional.of(nodeExec));
         when(runRepo.findById(runId)).thenReturn(Optional.of(workflowRun));
         when(snapshotBuilder.buildSnapshotForRun(workflowRun)).thenReturn(snapshotJson);
-        when(agentCredentialResolver.resolve(runId, true))
+        when(agentCredentialResolver.resolve(runId, "anthropic"))
                 .thenReturn(new WorkloadAgentCredentials("oauth-secret", null));
 
         var response = service.prepareWorkload(runId, nodeExecId, new PrepareWorkloadRequest(templateNodeId, Map.of()));
@@ -968,5 +988,91 @@ class WorkloadServiceTest {
 
         verify(execRepo, never()).save(any());
         verifyNoInteractions(eventPublisher);
+    }
+
+    private com.choruskube.core.dto.PrepareWorkloadResponse prepareWith(
+            String executorType, String inputsJson, WorkloadAgentCredentials creds, String expectedVendor) {
+        UUID runId = UUID.randomUUID();
+        UUID nodeExecId = UUID.randomUUID();
+        UUID templateNodeId = UUID.randomUUID();
+
+        var nodeExec = new NodeExecution();
+        nodeExec.setId(nodeExecId);
+        nodeExec.setWorkflowRunId(runId);
+        nodeExec.setTemplateNodeId(templateNodeId);
+
+        var workflowRun = new WorkflowRun();
+        workflowRun.setId(runId);
+        workflowRun.setGraphTemplateId(UUID.randomUUID());
+        workflowRun.setInputs("{}");
+
+        String snapshotJson = """
+                {
+                  "nodes": [{
+                    "template_node_id": "%s",
+                    "label": "Test Node",
+                    "executor_type": "%s",
+                    "image": "test-image:latest",
+                    "secrets": [],
+                    "is_entrypoint": true
+                  }],
+                  "edges": [],
+                  "inputs": %s
+                }
+                """.formatted(templateNodeId, executorType, inputsJson);
+
+        when(execRepo.findById(nodeExecId)).thenReturn(Optional.of(nodeExec));
+        when(runRepo.findById(runId)).thenReturn(Optional.of(workflowRun));
+        when(snapshotBuilder.buildSnapshotForRun(workflowRun)).thenReturn(snapshotJson);
+        when(agentCredentialResolver.resolve(runId, expectedVendor)).thenReturn(creds);
+
+        var response = service.prepareWorkload(
+                runId, nodeExecId, new PrepareWorkloadRequest(templateNodeId, Map.of("executor_type", executorType)));
+        verify(agentCredentialResolver).resolve(runId, expectedVendor);
+        return response;
+    }
+
+    @Test
+    void prepareWorkload_agentNode_asksResolverForRunVendor() {
+        var response = prepareWith(
+                "ai",
+                "{\"runtime\":\"claude-code\",\"model_vendor\":\"anthropic\"}",
+                new WorkloadAgentCredentials("tok", null),
+                "anthropic");
+
+        assertEquals(Map.of("anthropic", "tok"), response.modelCredentials());
+        assertEquals("tok", response.claudeOAuthToken());
+    }
+
+    @Test
+    void prepareWorkload_scriptNode_asksForNoVendor() {
+        var response = prepareWith("script", "{}", WorkloadAgentCredentials.NONE, null);
+
+        assertNull(response.modelCredentials());
+        assertNull(response.claudeOAuthToken());
+    }
+
+    @Test
+    void prepareWorkload_noneVendor_asksForNoVendor() {
+        var response = prepareWith(
+                "ai", "{\"runtime\":\"mock\",\"model_vendor\":\"none\"}", WorkloadAgentCredentials.NONE, null);
+
+        assertNull(response.modelCredentials());
+    }
+
+    @Test
+    void prepareWorkload_runWithoutRuntimeInputs_usesDefaultVendor() {
+        var response = prepareWith("ai", "{}", new WorkloadAgentCredentials("tok", null), "anthropic");
+
+        assertEquals(Map.of("anthropic", "tok"), response.modelCredentials());
+    }
+
+    @Test
+    void prepareWorkload_otherVendor_sendsNoLegacyField() {
+        var response = prepareWith(
+                "ai", "{\"runtime\":\"rt2\",\"model_vendor\":\"v2\"}", new WorkloadAgentCredentials("c", null), "v2");
+
+        assertEquals(Map.of("v2", "c"), response.modelCredentials());
+        assertNull(response.claudeOAuthToken());
     }
 }
