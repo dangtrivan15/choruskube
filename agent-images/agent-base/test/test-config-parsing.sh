@@ -898,6 +898,9 @@ build_branch_harness() {
     printf 'QUEUE=%q\nCALL_LOG=%q\n' "$1" "$2"
     echo 'MAX_RETRIES=3; ATTEMPT=1; RESUME_SESSION_ID=""; RESUME_PROMPT="resume"; FULL_PROMPT="the full prompt"'
     echo 'QUOTA_RESET_AT=""; RESULT="completed"; RESULT_STATUS=completed; ERROR_MESSAGE=""'
+    echo 'RUNTIME_CAPS="effort quota_park repo_sessions resume skills"; ATTEMPT_PROMPT=""'
+    awk '/^runtime_has\(\) \{/{f=1} f{print} f && /^}/{f=0}' "$ENTRYPOINT"
+    awk '/^run_followup\(\) \{/{f=1} f{print} f && /^}/{f=0}' "$ENTRYPOINT"
     cat <<'STUB'
 run_agent() {
   local n line

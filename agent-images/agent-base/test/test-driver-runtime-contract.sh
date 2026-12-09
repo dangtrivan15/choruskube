@@ -125,7 +125,7 @@ reset_fake
 harness '{}' ai "$REQ_BODY"'
 write_agent_request "do it" "" "/x/sp.md"
 cat "$AGENT_REQUEST_FILE"'
-KEYS='["effort","extra_dirs","max_turns","progress_file","prompt","repo_sessions","repos","result_file","resume_session","system_prompt_file","tier","workdir"]'
+KEYS='["effort","extra_dirs","iteration","max_turns","progress_file","prompt","repo_sessions","repos","result_file","resume_session","system_prompt_file","tier","workdir"]'
 if [ "$RC" = 0 ] && jq -e --argjson k "$KEYS" 'keys == $k' <<< "$OUT" >/dev/null 2>&1; then ok "request: exactly the documented keys"; else fail "request: key set ($RC: $OUT $ERR)"; fi
 jq -e --arg rf "$RTDIR/result.json" '.prompt == "do it" and .resume_session == null and .system_prompt_file == "/x/sp.md"
   and .tier == "deep" and .effort == "high" and .workdir == "/workspace/repo/alpha" and .repo_sessions == true
@@ -339,6 +339,74 @@ grep -qx 'export-session --session sess-1 --out-dir /out/dir' "$FAKE_RT_LOG" \
   && grep -qx 'import-session --session sess-1 --in /in/file' "$FAKE_RT_LOG" \
   && ok "export and import pass the adapter's flags" || fail "export/import flags ($(cat "$FAKE_RT_LOG"))"
 
+# --- describe: capabilities ---
+reset_fake
+harness '{"runtime":"fake"}' ai 'echo "caps=$RUNTIME_CAPS"; runtime_has quota_park && echo has-quota; runtime_has nope || echo no-nope'
+[ "$RC" = 0 ] && [ "$OUT" = "$(printf 'caps=effort quota_park repo_sessions resume skills\nhas-quota\nno-nope')" ] \
+  && ok "describe: capabilities load into RUNTIME_CAPS and runtime_has" || fail "describe: capabilities ($RC: $OUT $ERR)"
+reset_fake
+printf 1 > "$FAKE_RT_DIR/describe.1.rc"
+harness '{"runtime":"fake"}' ai 'echo reached'
+if [ "$RC" = 1 ] && [ "$OUT" != reached ] \
+  && jq -e '.status == "failed" and .error_message == "agent runtime fake could not describe itself"' "$CAPTURE" >/dev/null 2>&1; then
+  ok "describe: a failing describe fails the node"
+else
+  fail "describe: failing describe ($RC: $OUT)"
+fi
+for bad in '{"name":"fake"}' 'not json' '{"capabilities":"effort"}'; do
+  reset_fake
+  printf '%s' "$bad" > "$FAKE_RT_DIR/describe.json"
+  harness '{"runtime":"fake"}' ai 'echo reached'
+  if [ "$RC" = 1 ] && [ "$OUT" != reached ] \
+    && jq -e '.error_message == "agent runtime fake could not describe itself"' "$CAPTURE" >/dev/null 2>&1; then
+    ok "describe: '$bad' fails the node the same way"
+  else
+    fail "describe: '$bad' ($RC: $OUT)"
+  fi
+done
+reset_fake
+harness '{"runtime":"fake"}' script 'echo "[$RUNTIME_CAPS]"'
+[ "$RC" = 0 ] && [ "$OUT" = "[]" ] && [ ! -f "$FAKE_RT_DIR/describe.count" ] \
+  && ok "describe: a script node never calls describe" || fail "describe: script node ($RC: $OUT)"
+reset_fake
+harness '{"runtime":"fake"}' ai 'echo x'
+[ "$(cat "$FAKE_RT_DIR/describe.count")" = 1 ] && ok "describe: called once for an agent node" || fail "describe: count"
+
+reset_fake
+printf '{"name":"fake","capabilities":["resume","quota_park"]}' > "$FAKE_RT_DIR/describe.json"
+harness '{"runtime":"fake","effort":"high"}' ai 'EFFORT=high; echo "e=[$EFFORT]"'
+EFF_LOG="agent runtime fake has no effort capability; the node's effort is not passed"
+[ "$RC" = 0 ] && [ "$(grep -cxF "$EFF_LOG" <<< "$OUT")" = 1 ] \
+  && ok "capabilities: no effort logs once" || fail "capabilities: no effort log ($RC: $OUT)"
+reset_fake
+printf '{"name":"fake","capabilities":["resume","quota_park"]}' > "$FAKE_RT_DIR/describe.json"
+harness '{"runtime":"fake","effort":"high"}' ai 'MAX_TURNS=5; AGENT_PROGRESS_FILE=/p
+write_agent_request "x" "" ""
+jq -c "[.effort, .iteration]" "$AGENT_REQUEST_FILE"'
+[ "$RC" = 0 ] && [ "$(tail -n 1 <<< "$OUT")" = "[null,1]" ] \
+  && ok "capabilities: no effort sends a null effort" || fail "capabilities: null effort ($RC: $OUT)"
+reset_fake
+harness '{"runtime":"fake","effort":"high"}' ai 'EFFORT=high; MAX_TURNS=5; AGENT_PROGRESS_FILE=/p
+write_agent_request "x" "" ""
+jq -c .effort "$AGENT_REQUEST_FILE"'
+[ "$RC" = 0 ] && [ "$OUT" = '"high"' ] && ok "capabilities: effort passes through" || fail "capabilities: effort ($RC: $OUT)"
+reset_fake
+printf '{"name":"fake","capabilities":[]}' > "$FAKE_RT_DIR/describe.json"
+harness '{"runtime":"fake"}' ai 'echo ok'
+[ "$RC" = 0 ] && [ "$(grep -c 'has no ' <<< "$OUT")" = 3 ] \
+  && grep -qxF "agent runtime fake has no resume capability; follow-up turns run fresh with the original prompt" <<< "$OUT" \
+  && grep -qxF "agent runtime fake has no quota_park capability; a quota stop fails the node" <<< "$OUT" \
+  && ok "capabilities: each missing capability logs once" || fail "capabilities: logs ($RC: $OUT)"
+
+# --- iteration ---
+for case_ in '{"iteration":3}|3' '{}|1' '{"iteration":null}|1'; do
+  reset_fake
+  harness "${case_%|*}" ai 'MAX_TURNS=5; AGENT_PROGRESS_FILE=/p
+write_agent_request "x" "" ""
+jq -c .iteration "$AGENT_REQUEST_FILE"'
+  [ "$RC" = 0 ] && [ "$OUT" = "${case_#*|}" ] && ok "iteration: ${case_%|*} reaches the request as ${case_#*|}" || fail "iteration: ${case_%|*} ($RC: $OUT)"
+done
+
 # --- The whole driver, through the golden suite's sandbox ---
 # shellcheck source=/dev/null
 source "$SANDBOX_LIB"
@@ -372,6 +440,66 @@ if jq -e '.status == "completed"' "$SB/calls/callback/1.json" >/dev/null 2>&1 &&
   ok "driver: a script node reaches its command with no runtime installed"
 else
   fail "driver: a script node reaches its command ($(head -c 300 "$SB/calls/callback/1.json" 2>/dev/null))"
+fi
+
+# --- Whole driver: a runtime without resume or quota_park ---
+# Runs the driver against the fake runtime; its results are files in $SB/rt-state, written
+# by the caller between fake_driver_setup and fake_driver_go.
+fake_driver_setup() { # <name> <describe-json> <config filter>
+  local name="$1" scn="$TESTDIR/scn-$1"
+  SB="$TESTDIR/sb-$1"
+  mkdir -p "$scn" "$SB"
+  cp -R "$GOLD/single-fresh-success/." "$scn/" && rm -rf "$scn/expected"
+  jq "$3" "$GOLD/single-fresh-success/config.json" > "$scn/config.json"
+  sandbox_init "$SB" && sandbox_install "$SB" || return 1
+  mkdir -p "$SB/rt-state"
+  cp "$FAKE" "$SB/fake-rt"
+  printf '#!/bin/bash\nexport FAKE_RT_DIR=%q FAKE_RT_LOG=%q\nexec bash %q "$@"\n' \
+    "$SB/rt-state" "$SB/rt.log" "$SB/fake-rt" > "$SB/fakebin/agent-runtime-fake"
+  chmod +x "$SB/fakebin/agent-runtime-fake"
+  printf '%s' "$2" > "$SB/rt-state/describe.json"
+  : > "$SB/rt.log"
+}
+fake_driver_go() { sandbox_run "$SB" "$TESTDIR/scn-$1" || true; }
+BARE='{"name":"fake","capabilities":[]}'
+FILTER='.runtime = "fake" | .needs_pr = false | del(.effort)'
+
+# No resume: the follow-up turn runs fresh with the original prompt prepended.
+fake_driver_setup noresume "$BARE" "$FILTER"
+printf '{"outcome":"completed","session_id":"s-1","final_text":"","turns":1}' > "$SB/rt-state/run.1.result.json"
+printf '{"outcome":"completed","session_id":"s-2","final_text":"done","turns":1}' > "$SB/rt-state/run.2.result.json"
+fake_driver_go noresume
+R1="$SB/rt-state/run.1.request.json"
+R2="$SB/rt-state/run.2.request.json"
+if [ -f "$R2" ] && jq -e '.resume_session == null' "$R2" >/dev/null 2>&1 \
+  && jq -e --slurpfile a "$R1" '.prompt | startswith($a[0].prompt + "\n\n") and contains("interrupted before producing a final result")' "$R2" >/dev/null 2>&1; then
+  ok "driver: without resume a follow-up has no session and the original prompt prepended"
+else
+  fail "driver: without resume ($(cat "$R2" 2>/dev/null | head -c 300))"
+fi
+
+# With resume the same turn continues the session.
+fake_driver_setup withresume '{"name":"fake","capabilities":["resume"]}' "$FILTER"
+cp "$SB/../sb-noresume/rt-state/run.1.result.json" "$SB/rt-state/run.1.result.json"
+cp "$SB/../sb-noresume/rt-state/run.2.result.json" "$SB/rt-state/run.2.result.json"
+fake_driver_go withresume
+if jq -e '.resume_session == "s-1" and (.prompt | startswith("Your previous session was interrupted"))' "$SB/rt-state/run.2.request.json" >/dev/null 2>&1; then
+  ok "driver: with resume a follow-up continues the session with only the follow-up prompt"
+else
+  fail "driver: with resume ($(cat "$SB/rt-state/run.2.request.json" 2>/dev/null | head -c 300))"
+fi
+
+# No quota_park: a quota stop fails the node; nothing is exported or parked.
+fake_driver_setup noquota '{"name":"fake","capabilities":["resume"]}' "$FILTER"
+printf '{"outcome":"quota_exhausted","session_id":"s-q","final_text":"","turns":1,"resume_at":1767225600}' > "$SB/rt-state/run.1.result.json"
+for n in 2 3 4; do cp "$SB/rt-state/run.1.result.json" "$SB/rt-state/run.$n.result.json"; done
+fake_driver_go noquota
+CB="$SB/calls/callback/1.json"
+if jq -e '.status == "failed" and (.error_message | test("^quota exhausted \\(after [0-9]+ attempts\\)")) and (.resume_at == null)' "$CB" >/dev/null 2>&1 \
+  && ! grep -q '^export-session' "$SB/rt.log" && ! grep -qs 'session/' "$SB/calls/artifact.log"; then
+  ok "driver: without quota_park a quota stop fails the node and parks nothing"
+else
+  fail "driver: without quota_park ($(head -c 300 "$CB" 2>/dev/null))"
 fi
 
 echo ""

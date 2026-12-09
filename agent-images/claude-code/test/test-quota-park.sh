@@ -946,6 +946,9 @@ build_artifact_loop_harness() {
     echo 'RESULT="the first attempt finished"'
     echo 'RESULT_STATUS="completed"'
     echo 'ERROR_MESSAGE=""'
+    echo 'RUNTIME_CAPS="effort quota_park repo_sessions resume skills"; ATTEMPT_PROMPT=""'
+    awk '/^runtime_has\(\) \{/{f=1} f{print} f && /^}/{f=0}' "$ENTRYPOINT"
+    awk '/^run_followup\(\) \{/{f=1} f{print} f && /^}/{f=0}' "$ENTRYPOINT"
     echo 'run_agent() { echo "call $2" >> "$CALL_LOG"; AGENT_OUTCOME=quota_exhausted; AGENT_SESSION_ID=sess-loop; AGENT_RESULT="$QUOTA_MESSAGE"; AGENT_PARTIAL_TEXT=""; AGENT_ERROR="Claude quota exhausted"; AGENT_RESUME_AT="$QUOTA_AT"; }'
     awk '/^  # Helper: \(re-\)decide/{f=1} /^  # Prepend Run ID/{f=0} f' "$ENTRYPOINT"
     awk '/^  # --- Artifact enforcement:/{f=1} /^  # Decision verification:/{f=0} f' "$ENTRYPOINT"
