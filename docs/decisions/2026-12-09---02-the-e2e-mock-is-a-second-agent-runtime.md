@@ -19,14 +19,18 @@ The driver also assumed every runtime had every capability. A second runtime is 
 makes `mock` (vendor `none`, so no model credential) the installation default; the Story Design and Task Delivery copy
 nodes are `ai` nodes. The mock runs `mock-agent.sh` underneath, which keeps the scenarios.
 
-**The scenario comes from the prompt.** The first prompt line is `mock-runtime: <scenario> [args]`. The adapter never
+**The scenario comes from the prompt.** The directive is the first prompt line matching `^mock-runtime: `, written
+`mock-runtime: <scenario> [args]`; the driver prepends `Run ID: …`, so it is never the first line. The adapter never
 reads `config.json`: the request is the whole contract, and an adapter that reached past it would hide a field the
 real adapters cannot rely on. A prompt carries per-node data through a path real runtimes also use, so no new field was
 needed for the scenario.
 
-**The request gained `iteration`.** It is `config.json .iteration`, a number, default 1. Scenarios that behave
-differently on a retry or a resume (the quota park completes on its second iteration) need it, and the one
-other place a runtime could get it is `config.json`, which it must not read.
+**The request gained `iteration`.** It is `config.json .iteration`, a number, default 1. The scenarios that depend on
+the node's iteration need it: `analyze` decides `planned` on iteration 2 and later, `gate_approve --escalate-after`
+escalates once it is reached, and `flaky --succeed-after` succeeds on it. The one other place a runtime could get it is
+`config.json`, which it must not read. The quota park does not use it to complete: the resumed execution's request
+carries `resume_session`, and the mock completes on that. A `quota_park` request at iteration 2 or later with no
+`resume_session` is a broken round trip, and the mock answers `error` instead of parking again.
 
 **The driver calls `describe` once for every non-script node,** right after the PATH check and before any artifact
 fetch. A failing `describe`, or one without a `capabilities` array, fails the node with "agent runtime `<name>` could
@@ -38,12 +42,14 @@ not describe itself". Three capabilities are optional and the driver degrades wi
 | `resume` | Runs every follow-up turn fresh with the original prompt prepended, even with no session id. |
 | `quota_park` | Treats a quota stop as an error: the node fails. |
 
-**A quota stop on a `quota_park` runtime skips the empty-result retry loop and parks.** The loop used to treat a quota
-stop as an interrupted session and send a follow-up prompt. That follow-up hits the exhausted quota again, or worse,
-completes a node that should have parked and resumed later. A runtime that declares it can park must park.
+**A runtime that reports a quota stop should put text in `final_text`.** The driver's empty-result retry loop is keyed
+on an empty `final_text`, so a quota stop with none is treated as an interrupted session and gets a follow-up turn,
+which hits the exhausted quota again or completes a node that should have parked. Claude's quota result carries its
+quota message and the mock's carries "mock quota exhausted; parking", so neither retries. Keying the loop on the
+outcome would change Claude's retry behaviour and is left for a later decision.
 
 **The catalog and `describe` must agree.** `agent-images/agent-base/test/test-runtime-catalog.sh` runs every shipped
-adapter's `describe` and compares name, capabilities and tiers with its catalog entry in both directions. A runtime
+adapter's `describe` and compares name and capabilities with its catalog entry in both directions (the catalog has no tiers). A runtime
 present in both the production and the e2e catalog fails: the e2e one is a test addition, never an override.
 
 **The real-Claude spec uses a `claude-code` project.** `e2e-claude-via-worker` runs on a seeded GitRepo whose runtime
@@ -54,7 +60,8 @@ adapter while the default is `mock`.
 `MOCK_RESUME_SECONDS`, then it completes on resume, validating the session id it is handed. The `e2e-quota-park`
 template and `quota-park.spec.ts` drive it, so the driver's park, export, import and resume path has e2e coverage
 without a real quota. The mock declares `quota_park`, `repo_sessions` and `resume` and not `effort`, so one runtime
-exercises both the capability paths and a skip path.
+exercises both the capability paths and a skip path. It declares `repo_sessions` only so the run-start preflight admits
+the e2e copies that enable repo sessions; it implements no per-repo sessions.
 
 ## Rejected alternatives
 

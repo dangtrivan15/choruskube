@@ -40,7 +40,7 @@ nodes:
     displayName: Mock runtime adapter (e2e image only)
     description: >-
       The executable agent-runtime-mock: a second runtime behind the same
-      contract, picking its scenario from the first prompt line and parking
+      contract, picking its scenario from the first prompt line matching "mock-runtime: " and parking
       natively on a quota stop. Installed only in the claude-code:e2e image.
     codeRefs:
       - agent-images/claude-code/agent-runtime-mock

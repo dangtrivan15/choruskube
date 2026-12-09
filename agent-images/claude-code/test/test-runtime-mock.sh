@@ -118,8 +118,14 @@ run_rt env MOCK_RESUME_SECONDS=7
 ra=$(r .resume_at)
 case "$ra" in '' | *[!0-9]*) ra=bad ;; esac
 [ "$(r .outcome)" = quota_exhausted ] && [ "$ra" != bad ] && [ "$ra" -ge $((before + 7)) ] && [ "$ra" -le $(( $(date +%s) + 7 )) ] \
-  && [ "$(r .session_id)" = mock-session-exec-1 ] && [ "$(r .error)" = "mock quota exhausted" ] \
+  && [ "$(r .session_id)" = mock-session-exec-1 ] && [ "$(r .error)" = "mock quota exhausted" ] && [ -n "$(r .final_text)" ] \
   && ok "run quota_park writes quota_exhausted with an integer resume_at" || fail "quota_park ($(cat "$RESULT" 2>/dev/null))"
+
+# quota_park on a later iteration with no session to resume is a broken round trip
+write_req "mock-runtime: quota_park" 2
+run_rt env MOCK_RESUME_SECONDS=7
+[ "$(r .outcome)" = error ] && [ "$(r .error)" = "quota_park resumed without its session" ] \
+  && ok "quota_park at iteration 2 without resume_session errors" || fail "quota_park iteration 2 ($(cat "$RESULT" 2>/dev/null))"
 
 # export/import
 OUTD="$(cd "$TESTDIR" && pwd -P)/exp"

@@ -89,7 +89,12 @@ mock_rt_run() {
 
   if [ "$scenario" = quota_park ]; then
     mock_rt_progress done "$scenario"
-    mock_rt_write_result quota_exhausted "$sess" "" "mock quota exhausted" "$(( $(date +%s) + ${MOCK_RESUME_SECONDS:-5} ))"
+    if [ "$iteration" -ge 2 ]; then
+      mock_rt_write_result error "" "" "quota_park resumed without its session" ""
+      return $?
+    fi
+    # Non-empty final_text: the driver's retry loop keys on an empty one, so it would follow up and complete the node.
+    mock_rt_write_result quota_exhausted "$sess" "mock quota exhausted; parking" "mock quota exhausted" "$(( $(date +%s) + ${MOCK_RESUME_SECONDS:-5} ))"
     return $?
   fi
 

@@ -523,17 +523,31 @@ else
   fail "driver: without quota_park ($(head -c 300 "$CB" 2>/dev/null))"
 fi
 
-# With quota_park a quota stop parks at once: the follow-up turn would spend the budget on an
-# exhausted quota, or complete a node that should have parked.
+# A quota_park runtime that reports the stop with text in final_text ends the retry loop: the
+# node parks after one run call.
 fake_driver_setup quotapark '{"name":"fake","capabilities":["resume","quota_park"]}' "$FILTER"
-printf '{"outcome":"quota_exhausted","session_id":"s-q","final_text":"","turns":1,"resume_at":4102444800}' > "$SB/rt-state/run.1.result.json"
+printf '{"outcome":"quota_exhausted","session_id":"s-q","final_text":"quota exhausted; parking","turns":1,"resume_at":4102444800}' > "$SB/rt-state/run.1.result.json"
 printf '{"outcome":"completed","session_id":"s-q","final_text":"done","turns":1}' > "$SB/rt-state/run.2.result.json"
 fake_driver_go quotapark
 CB="$SB/calls/callback/1.json"
 if [ "$(cat "$SB/rt-state/run.count" 2>/dev/null)" = 1 ] && jq -e '.status == "rate_limited"' "$CB" >/dev/null 2>&1; then
-  ok "driver: with quota_park a quota stop parks without a follow-up turn"
+  ok "driver: a quota_park runtime's quota stop with final_text parks after one run call"
 else
-  fail "driver: with quota_park ($(cat "$SB/rt-state/run.count" 2>/dev/null) runs; $(head -c 300 "$CB" 2>/dev/null))"
+  fail "driver: quota_park with final_text ($(cat "$SB/rt-state/run.count" 2>/dev/null) runs; $(head -c 300 "$CB" 2>/dev/null))"
+fi
+
+# A resumed execution on a runtime without resume: the follow-up carries the node's task
+# prompt, not the resume prompt.
+fake_driver_setup noresumeresumed '{"name":"fake","capabilities":["quota_park"]}' '.runtime = "fake" | .needs_pr = false | del(.effort)'
+jq '.runtime = "fake" | .needs_pr = false | del(.effort)' "$GOLD/quota-resume/config.json" > "$TESTDIR/scn-noresumeresumed/config.json"
+cp -R "$GOLD/quota-resume/objects" "$TESTDIR/scn-noresumeresumed/" 2>/dev/null || true
+printf '{"outcome":"completed","session_id":"s-1","final_text":"","turns":1}' > "$SB/rt-state/run.1.result.json"
+printf '{"outcome":"completed","session_id":"s-2","final_text":"done","turns":1}' > "$SB/rt-state/run.2.result.json"
+fake_driver_go noresumeresumed
+if jq -e '.prompt | contains("Upgrade the HTTP client.") and contains("interrupted before producing a final result") and (contains("was paused") | not)' "$SB/rt-state/run.2.request.json" >/dev/null 2>&1; then
+  ok "driver: a resumed execution without resume follows up with the node's task prompt"
+else
+  fail "driver: resumed no-resume follow-up ($(head -c 400 "$SB/rt-state/run.2.request.json" 2>/dev/null))"
 fi
 
 echo ""

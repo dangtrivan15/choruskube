@@ -138,5 +138,9 @@ has "$WF" '          targets: agent-base,claude-code' && ok "workflow: bakes age
 has "$WF" '            agent-base.tags=${{ env.PUBLIC_REGISTRY }}/agent-base:latest' && has "$WF" '            agent-base.tags=${{ env.PUBLIC_REGISTRY }}/agent-base:${{ github.sha }}' \
   && ok "workflow: publishes agent-base latest and sha tags" || fail "workflow agent-base tags"
 
+# The mock runtime is a test addition: only the e2e image may carry it.
+if ! grep -q 'agent-runtime-mock' "$ROOT/agent-images/claude-code/Dockerfile"; then ok "production claude-code Dockerfile does not install agent-runtime-mock"; else fail "production Dockerfile installs agent-runtime-mock"; fi
+if grep -q 'agent-runtime-mock' "$ROOT/agent-images/claude-code-e2e/Dockerfile"; then ok "e2e Dockerfile installs agent-runtime-mock"; else fail "e2e Dockerfile lacks agent-runtime-mock"; fi
+
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

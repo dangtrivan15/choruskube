@@ -88,9 +88,10 @@
 #   story_spec_review  Story Spec Review: approves draft_story_spec/story_spec.md
 #                    unchanged, writing it back with story_spec_review.md
 #   analyze          Task Delivery's Analyze: decides on the marker
-#                    [e2e-analyze:planned|needs_spec|story_conflict] in config.json's
-#                    prompt or Task title (default planned; always planned on iteration
-#                    2+), writing plan.md plus the file that decision requires. With the
+#                    [e2e-analyze:planned|needs_spec|story_conflict] in the prompt
+#                    (MOCK_PROMPT under the mock runtime, else config.json's) or the Task
+#                    title (TASK_TITLE, else config.json's) (default planned; always
+#                    planned on iteration 2+), writing plan.md plus the file that decision requires. With the
 #                    story_conflict marker, iteration 2+ is a resume from Await Story
 #                    Revision and requires await_story_revision/human_guidance.md
 #   task_spec_review  Task Spec Review: approves plan/plan.md and plan/task_spec.md
@@ -105,7 +106,8 @@
 #                             requiredInputArtifacts by name must match it.
 #   --decision <value>        Custom decision value for gate scenarios
 #   --escalate-after <n>      'gate_approve' only: once the current iteration (read from
-#                             /workspace/config.json, same key the real agent reads) is >=
+#                             /workspace/config.json, same key the real agent reads, or MOCK_ITERATION
+#                             when the mock runtime runs this script) is >=
 #                             <n>, submit --escalate-decision's value instead of the normal
 #                             decision. Lets the mock deterministically reach a human
 #                             escalation without relying on any server-side cap override.
@@ -1001,8 +1003,8 @@ JSON
     echo "Mock agent: story_spec_draft scenario"
     mkdir -p /workspace/out
     CURRENT_SPEC="${WORKSPACE_IN}/run_input/story_spec.md"
-    # A script node's config.json carries no prompt, so the revision context never reaches this
-    # scenario; the current spec, which only a revision run stages, is what marks a revision.
+    # A script node's config.json carries no prompt, so a script node's revision context never reaches
+    # this scenario (the mock runtime passes it as MOCK_PROMPT); the current spec, which only a revision run stages, is what marks a revision.
     if [ -s "$CURRENT_SPEC" ]; then
       # A first approval leaves no entry, so its first revision is v2.
       PRIOR_ENTRIES=$(grep -c '^### v[0-9]' "$CURRENT_SPEC" || true)
@@ -1094,8 +1096,8 @@ None."
     echo "Mock agent: analyze scenario — iteration=$ITERATION"
     require_input run_input/story_spec.md
     SPEC="${WORKSPACE_IN}/run_input/story_spec.md"
-    # A script node's config.json carries no prompt template, so the Task title is where a
-    # marker reaches this scenario.
+    # A script node's config.json carries no prompt template, so there the Task title is where a
+    # marker reaches this scenario; the mock runtime passes MOCK_PROMPT and TASK_TITLE.
     # Set-ness, not emptiness, picks the source: agent-runtime-mock exports both and must never reach config.json.
     STEERING_PROMPT="${MOCK_PROMPT-}"
     STEERING_TITLE="${TASK_TITLE-}"
