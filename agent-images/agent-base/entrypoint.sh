@@ -144,7 +144,7 @@ runtime_has() {
 }
 
 if [ "$EXECUTOR_TYPE" != "script" ]; then
-  if ! runtime_has effort; then
+  if ! runtime_has effort && [ -n "${EFFORT:-}" ]; then
     EFFORT=""
     echo "agent runtime $RUNTIME has no effort capability; the node's effort is not passed"
   fi
@@ -887,7 +887,7 @@ ${PROMPT}"
   echo "Attempt $ATTEMPT: outcome=$AGENT_OUTCOME turns=$AGENT_TURNS result_length=${#AGENT_RESULT}"
 
   # Retry loop: resume session if no result
-  while [ -z "$AGENT_RESULT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && [ -n "$AGENT_SESSION_ID" ]; do
+  while [ -z "$AGENT_RESULT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && { [ -n "$AGENT_SESSION_ID" ] || ! runtime_has resume; }; do
     ATTEMPT=$((ATTEMPT + 1))
     echo "=== AI attempt $ATTEMPT/$MAX_RETRIES (resuming session $AGENT_SESSION_ID) ==="
 
@@ -932,7 +932,7 @@ ${PROMPT}"
       fi
     done <<< "$REQUIRED_FILES"
 
-    while [ -z "$QUOTA_RESET_AT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && [ -n "$MISSING_FILES" ] && [ -n "$AGENT_SESSION_ID" ]; do
+    while [ -z "$QUOTA_RESET_AT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && [ -n "$MISSING_FILES" ] && { [ -n "$AGENT_SESSION_ID" ] || ! runtime_has resume; }; do
       ATTEMPT=$((ATTEMPT + 1))
       echo "=== Artifact retry $ATTEMPT/$MAX_RETRIES — missing:$MISSING_FILES ==="
       ARTIFACT_RETRY_PROMPT="You completed your task but did not produce required output files:$MISSING_FILES. Write these files to /workspace/out/ before finishing."
@@ -959,7 +959,7 @@ ${PROMPT}"
     DECISION=$(check-decision 2>/dev/null || echo "")
     if [ "$DECISION" = "(none)" ]; then DECISION=""; fi
 
-    while [ -z "$QUOTA_RESET_AT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && [ -z "$DECISION" ] && [ -n "$AGENT_SESSION_ID" ]; do
+    while [ -z "$QUOTA_RESET_AT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && [ -z "$DECISION" ] && { [ -n "$AGENT_SESSION_ID" ] || ! runtime_has resume; }; do
       ATTEMPT=$((ATTEMPT + 1))
       echo "=== Decision retry $ATTEMPT/$MAX_RETRIES (resuming session $AGENT_SESSION_ID) ==="
 
@@ -996,7 +996,7 @@ ${PROMPT}"
     PR_CHECK_STATUS=$?
     set -e
 
-    while [ -z "$QUOTA_RESET_AT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && [ "$PR_CHECK_STATUS" -ne 0 ] && [ -n "$AGENT_SESSION_ID" ]; do
+    while [ -z "$QUOTA_RESET_AT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && [ "$PR_CHECK_STATUS" -ne 0 ] && { [ -n "$AGENT_SESSION_ID" ] || ! runtime_has resume; }; do
       ATTEMPT=$((ATTEMPT + 1))
       echo "=== PR retry $ATTEMPT/$MAX_RETRIES (resuming session $AGENT_SESSION_ID) ==="
 
@@ -1046,7 +1046,7 @@ ${PROMPT}"
     if [ "$DECISION" = "(none)" ]; then DECISION=""; fi
 
     if [ "$DECISION" = "escalate" ]; then
-      while [ -z "$QUOTA_RESET_AT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && [ ! -f "$WORKSPACE_OUT/escalation.md" ] && [ -n "$AGENT_SESSION_ID" ]; do
+      while [ -z "$QUOTA_RESET_AT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && [ ! -f "$WORKSPACE_OUT/escalation.md" ] && { [ -n "$AGENT_SESSION_ID" ] || ! runtime_has resume; }; do
         ATTEMPT=$((ATTEMPT + 1))
         echo "=== Escalation retry $ATTEMPT/$MAX_RETRIES — escalation.md missing ==="
         ESCALATION_RETRY_PROMPT="You submitted the decision 'escalate' but did not write /workspace/out/escalation.md. Do one of two things before finishing. If you still need the Supervisor, write escalation.md now, using the front matter and section structure from your system prompt. If you resolved the blocker yourself after escalating, that escalation is stale — retract it by running: report-result --withdraw"

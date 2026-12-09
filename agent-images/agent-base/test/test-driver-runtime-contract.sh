@@ -69,6 +69,7 @@ harness() {
     printf 'EXECUTOR_TYPE=%q\n' "$2"
     echo 'NODE_EXECUTION_ID=exec-1'
     echo 'RUN_ID=run-1'
+    echo 'EFFORT=$(jq -r ".effort // empty" "$CONFIG_FILE")'
     printf 'send-callback() { printf %%s "$1" > %q; }\n' "$CAPTURE"
     extract_block
     printf '%s\n' "$3"
@@ -374,7 +375,7 @@ harness '{"runtime":"fake"}' ai 'echo x'
 
 reset_fake
 printf '{"name":"fake","capabilities":["resume","quota_park"]}' > "$FAKE_RT_DIR/describe.json"
-harness '{"runtime":"fake","effort":"high"}' ai 'EFFORT=high; echo "e=[$EFFORT]"'
+harness '{"runtime":"fake","effort":"high"}' ai 'echo "e=[$EFFORT]"'
 EFF_LOG="agent runtime fake has no effort capability; the node's effort is not passed"
 [ "$RC" = 0 ] && [ "$(grep -cxF "$EFF_LOG" <<< "$OUT")" = 1 ] \
   && ok "capabilities: no effort logs once" || fail "capabilities: no effort log ($RC: $OUT)"
@@ -393,10 +394,10 @@ jq -c .effort "$AGENT_REQUEST_FILE"'
 reset_fake
 printf '{"name":"fake","capabilities":[]}' > "$FAKE_RT_DIR/describe.json"
 harness '{"runtime":"fake"}' ai 'echo ok'
-[ "$RC" = 0 ] && [ "$(grep -c 'has no ' <<< "$OUT")" = 3 ] \
+[ "$RC" = 0 ] && [ "$(grep -c 'has no ' <<< "$OUT")" = 2 ] && ! grep -q 'no effort' <<< "$OUT" \
   && grep -qxF "agent runtime fake has no resume capability; follow-up turns run fresh with the original prompt" <<< "$OUT" \
   && grep -qxF "agent runtime fake has no quota_park capability; a quota stop fails the node" <<< "$OUT" \
-  && ok "capabilities: each missing capability logs once" || fail "capabilities: logs ($RC: $OUT)"
+  && ok "capabilities: each missing capability logs once; effort only when the node set one" || fail "capabilities: logs ($RC: $OUT)"
 
 # --- iteration ---
 for case_ in '{"iteration":3}|3' '{}|1' '{"iteration":null}|1'; do
@@ -488,6 +489,26 @@ if jq -e '.resume_session == "s-1" and (.prompt | startswith("Your previous sess
 else
   fail "driver: with resume ($(cat "$SB/rt-state/run.2.request.json" 2>/dev/null | head -c 300))"
 fi
+
+# No resume and no session id: the follow-up still runs, fresh. With resume and no session: none.
+OSFILTER='.runtime = "fake" | .needs_pr = false | del(.effort) | .output_spec = {"files":[{"name":"report.md","required":true}]}'
+fake_driver_setup nosession "$BARE" "$OSFILTER"
+printf '{"outcome":"completed","session_id":null,"final_text":"first","turns":1}' > "$SB/rt-state/run.1.result.json"
+printf '{"outcome":"completed","session_id":null,"final_text":"second","turns":1}' > "$SB/rt-state/run.2.result.json"
+fake_driver_go nosession
+R1="$SB/rt-state/run.1.request.json"
+R2="$SB/rt-state/run.2.request.json"
+if [ -f "$R2" ] && jq -e '.resume_session == null' "$R2" >/dev/null 2>&1 \
+  && jq -e --slurpfile a "$R1" '.prompt | startswith($a[0].prompt + "\n\n") and contains("report.md")' "$R2" >/dev/null 2>&1; then
+  ok "driver: without resume a follow-up runs fresh even when the runtime reported no session"
+else
+  fail "driver: no-resume follow-up without a session ($(head -c 300 "$R2" 2>/dev/null))"
+fi
+fake_driver_setup resumenosession '{"name":"fake","capabilities":["resume"]}' "$OSFILTER"
+printf '{"outcome":"completed","session_id":null,"final_text":"first","turns":1}' > "$SB/rt-state/run.1.result.json"
+fake_driver_go resumenosession
+[ "$(cat "$SB/rt-state/run.count" 2>/dev/null)" = 1 ] \
+  && ok "driver: with resume and no session reported there is no follow-up" || fail "driver: resume with no session ($(cat "$SB/rt-state/run.count" 2>/dev/null))"
 
 # No quota_park: a quota stop fails the node; nothing is exported or parked.
 fake_driver_setup noquota '{"name":"fake","capabilities":["resume"]}' "$FILTER"
