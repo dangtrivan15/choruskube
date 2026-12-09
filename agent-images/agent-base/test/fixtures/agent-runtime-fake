@@ -3,12 +3,21 @@
 # compact copy of the request to $FAKE_RT_LOG, then behaves as $FAKE_RT_DIR/<subcommand>.<n>.*
 # says: .stdout is printed, .rc is the exit status (0 when absent), .result.json is copied to
 # the request's result_file, and a .bg file leaves `sleep 30` holding the call's stderr.
+# `describe` is the exception: it is counted but not logged, and prints $FAKE_RT_DIR/describe.json
+# (all five capabilities when absent) unless describe.<n>.* says otherwise.
 set -euo pipefail
 sub="${1:-}"
 shift || true
 n=$(( $(cat "$FAKE_RT_DIR/$sub.count" 2>/dev/null || echo 0) + 1 ))
 echo "$n" > "$FAKE_RT_DIR/$sub.count"
-echo "$sub $*" >> "$FAKE_RT_LOG"
+if [ "$sub" = describe ] && [ ! -f "$FAKE_RT_DIR/describe.$n.stdout" ]; then
+  [ -f "$FAKE_RT_DIR/describe.$n.rc" ] && exit "$(cat "$FAKE_RT_DIR/describe.$n.rc")"
+  if [ -f "$FAKE_RT_DIR/describe.json" ]; then cat "$FAKE_RT_DIR/describe.json"; else
+    echo '{"name":"fake","capabilities":["effort","quota_park","repo_sessions","resume","skills"],"tiers":{}}'
+  fi
+  exit 0
+fi
+[ "$sub" = describe ] || echo "$sub $*" >> "$FAKE_RT_LOG"
 req=""
 prev=""
 for a in "$@"; do

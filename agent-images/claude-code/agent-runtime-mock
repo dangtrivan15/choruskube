@@ -1,0 +1,181 @@
+#!/bin/bash
+# agent-runtime-mock — the e2e mock behind the driver's runtime contract.
+# Sourced by tests: main runs only when the file is executed.
+set -euo pipefail
+
+MOCK_RT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+: "${MOCK_RT_STATE:=/tmp/agent-runtime-mock}"
+
+mock_rt_describe() {
+  printf '%s\n' '{"name":"mock","capabilities":["quota_park","repo_sessions","resume"],"tiers":{"deep":"mock-deep","fast":"mock-fast"}}'
+}
+
+mock_rt_usage() {
+  echo "usage: agent-runtime-mock describe|prepare|run|finish|export-session|import-session [args]" >&2
+}
+
+# One JSON line per call: the heartbeat counts lines, so a truncating write would stall it.
+mock_rt_progress() {
+  [ -n "$MOCK_PROGRESS_FILE" ] || return 0
+  jq -cn --arg phase "$1" --arg scenario "${2:-}" '{type:"mock", phase:$phase, scenario:$scenario}' >> "$MOCK_PROGRESS_FILE"
+}
+
+# $1 outcome, $2 session id ("" is null), $3 final text, $4 error ("" is null), $5 resume_at ("" is null)
+mock_rt_write_result() {
+  local tmp="$MOCK_RESULT_FILE.tmp.$$"
+  jq -n --arg outcome "$1" --arg sid "$2" --arg final "$3" --arg err "$4" --arg resume "$5" '{
+      outcome: $outcome,
+      session_id: (if $sid == "" then null else $sid end),
+      final_text: $final,
+      turns: 1,
+      error: (if $err == "" then null else $err end),
+      resume_at: (if $resume == "" then null else ($resume | tonumber) end),
+      cost_usd: 0}' > "$tmp" || { rm -f "$tmp"; return 1; }
+  mv "$tmp" "$MOCK_RESULT_FILE"
+}
+
+# The trailing x keeps $(...) from stripping the value's own trailing newlines.
+mock_rt_field() {
+  local v
+  v=$(jq -j "$2 | select(. != null)" "$1" && printf x) || return 1
+  printf '%s' "${v%x}"
+}
+
+mock_rt_run() {
+  local req="$1" prompt resume_sid iteration line scenario="" args_line="" sess rc err errfile
+  local -a args=()
+  if [ ! -f "$req" ] || ! jq -e 'type == "object"' "$req" >/dev/null 2>&1; then
+    echo "agent-runtime-mock: cannot read request file: $req" >&2
+    return 1
+  fi
+  MOCK_RESULT_FILE=$(mock_rt_field "$req" .result_file)
+  MOCK_PROGRESS_FILE=$(mock_rt_field "$req" .progress_file)
+  if [ -z "$MOCK_RESULT_FILE" ]; then
+    echo "agent-runtime-mock: request has no result_file" >&2
+    return 1
+  fi
+  prompt=$(mock_rt_field "$req" .prompt)
+  resume_sid=$(mock_rt_field "$req" .resume_session)
+  iteration=$(jq -r '.iteration // 1' "$req")
+  # A non-zero exit must never leave an earlier attempt's result for the driver to read.
+  rm -f "$MOCK_RESULT_FILE" || return 1
+  mkdir -p "$MOCK_RT_STATE" "$(dirname "$MOCK_RESULT_FILE")" || return 1
+  if [ -n "$MOCK_PROGRESS_FILE" ]; then
+    mkdir -p "$(dirname "$MOCK_PROGRESS_FILE")" && : > "$MOCK_PROGRESS_FILE" || return 1
+  fi
+  mock_rt_progress start
+
+  if [ -n "$resume_sid" ]; then
+    mock_rt_progress scenario resume
+    mock_rt_progress done resume
+    mock_rt_write_result completed "$resume_sid" "Resumed mock session $resume_sid" "" ""
+    return $?
+  fi
+
+  while IFS= read -r line; do
+    if [[ $line =~ ^mock-runtime:\ +([a-z_]+)(.*)$ ]]; then
+      scenario="${BASH_REMATCH[1]}"
+      args_line="${BASH_REMATCH[2]}"
+      break
+    fi
+  done <<< "$prompt"
+  if [ -z "$scenario" ]; then
+    mock_rt_progress done
+    mock_rt_write_result error "" "" "mock runtime: the prompt names no scenario (a line 'mock-runtime: <scenario> [args]')" ""
+    return $?
+  fi
+  mock_rt_progress scenario "$scenario"
+  sess="mock-session-${NODE_EXECUTION_ID:-}"
+
+  if [ "$scenario" = quota_park ]; then
+    mock_rt_progress done "$scenario"
+    if [ "$iteration" -ge 2 ]; then
+      mock_rt_write_result error "" "" "quota_park resumed without its session" ""
+      return $?
+    fi
+    # Non-empty final_text: the driver's retry loop keys on an empty one, so it would follow up and complete the node.
+    mock_rt_write_result quota_exhausted "$sess" "mock quota exhausted; parking" "mock quota exhausted" "$(( $(date +%s) + ${MOCK_RESUME_SECONDS:-5} ))"
+    return $?
+  fi
+
+  # Arguments are plain words: globbing off so a '*' stays literal.
+  set -f
+  # shellcheck disable=SC2206
+  args=($args_line)
+  set +f
+  errfile=$(mktemp) || return 1
+  # Both variables are always set: mock-agent.sh reads config.json only when one is unset.
+  # Its stdout joins stderr because the driver captures this adapter's stdout only.
+  rc=0
+  MOCK_ITERATION="$iteration" MOCK_PROMPT="$prompt" TASK_TITLE="${TASK_TITLE-}" \
+    bash "$MOCK_RT_DIR/mock-agent.sh" "$scenario" ${args[@]+"${args[@]}"} >&2 2>"$errfile" || rc=$?
+  cat "$errfile" >&2
+  mock_rt_progress done "$scenario"
+  if [ "$rc" -eq 0 ]; then
+    rm -f "$errfile"
+    mock_rt_write_result completed "$sess" "mock $scenario done" "" ""
+    return $?
+  fi
+  err=$(grep -v '^[[:space:]]*$' "$errfile" | tail -n 1 || true)
+  rm -f "$errfile"
+  [ -n "$err" ] || err="mock-agent.sh $scenario exited $rc"
+  mock_rt_write_result error "" "" "$err" ""
+}
+
+# A session id becomes a file name: one component, no leading dot, so it cannot leave the out dir.
+mock_rt_session_ok() {
+  case "$1" in '' | .* | *[!A-Za-z0-9._-]*) return 1 ;; esac
+}
+
+mock_rt_export_session() {
+  local sid="$1" out_dir="$2"
+  mock_rt_session_ok "$sid" || { echo "agent-runtime-mock: invalid session id" >&2; return 64; }
+  mkdir -p "$out_dir" && out_dir=$(cd "$out_dir" && pwd -P) || return 1
+  jq -cn --arg s "$sid" '{mock_session:$s}' > "$out_dir/$sid.jsonl" || return 1
+  printf '%s\n' "$out_dir/$sid.jsonl"
+}
+
+mock_rt_import_session() {
+  local sid="$1" file="$2"
+  mock_rt_session_ok "$sid" || { echo "agent-runtime-mock: invalid session id" >&2; return 64; }
+  if [ ! -f "$file" ] || [ "$(jq -r '.mock_session // empty' "$file" 2>/dev/null || true)" != "$sid" ]; then
+    echo "agent-runtime-mock: $file does not hold mock session $sid" >&2
+    return 1
+  fi
+  printf '%s\n' "Resume mock session $sid."
+}
+
+mock_rt_main() {
+  local sub="${1:-}"
+  case "$sub" in
+    describe) mock_rt_describe ;;
+    prepare | finish)
+      shift
+      [ "${1:-}" = "--request" ] && [ -n "${2:-}" ] || { mock_rt_usage; return 64; }
+      ;;
+    run)
+      shift
+      [ "${1:-}" = "--request" ] && [ -n "${2:-}" ] || { mock_rt_usage; return 64; }
+      mock_rt_run "$2"
+      ;;
+    export-session)
+      shift
+      [ "${1:-}" = "--session" ] && [ "${3:-}" = "--out-dir" ] && [ -n "${2:-}" ] && [ -n "${4:-}" ] || { mock_rt_usage; return 64; }
+      mock_rt_export_session "$2" "$4"
+      ;;
+    import-session)
+      shift
+      [ "${1:-}" = "--session" ] && [ -n "${2:-}" ] && [ "${3:-}" = "--in" ] && [ -n "${4:-}" ] || { mock_rt_usage; return 64; }
+      mock_rt_import_session "$2" "$4"
+      ;;
+    *)
+      mock_rt_usage
+      return 64
+      ;;
+  esac
+}
+
+# BASH_SOURCE == $0 is not enough: `bash -c 'source "$0"' file` makes them equal.
+if ! (return 0 2>/dev/null); then
+  mock_rt_main "$@"
+fi

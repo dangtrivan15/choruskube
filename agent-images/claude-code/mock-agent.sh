@@ -88,23 +88,14 @@
 #   story_spec_review  Story Spec Review: approves draft_story_spec/story_spec.md
 #                    unchanged, writing it back with story_spec_review.md
 #   analyze          Task Delivery's Analyze: decides on the marker
-#                    [e2e-analyze:planned|needs_spec|story_conflict] in config.json's
-#                    prompt or Task title (default planned; always planned on iteration
-#                    2+), writing plan.md plus the file that decision requires. With the
+#                    [e2e-analyze:planned|needs_spec|story_conflict] in the prompt
+#                    (MOCK_PROMPT under the mock runtime, else config.json's) or the Task
+#                    title (TASK_TITLE, else config.json's) (default planned; always
+#                    planned on iteration 2+), writing plan.md plus the file that decision requires. With the
 #                    story_conflict marker, iteration 2+ is a resume from Await Story
 #                    Revision and requires await_story_revision/human_guidance.md
 #   task_spec_review  Task Spec Review: approves plan/plan.md and plan/task_spec.md
 #                    unchanged, writing them back with task_spec_review.md
-#   rate_limited     Mock parity for the Claude quota park-and-resume contract
-#                    (entrypoint.sh's Step 6): reports status "rate_limited" with a
-#                    resume_at MOCK_RESUME_SECONDS out (env var, default 5 — no
-#                    --flag, since this is the only scenario that parks) and a
-#                    synthetic session_id, instead of waiting on a real quota
-#                    event, which cannot be summoned on demand. Reads
-#                    /workspace/config.json's session_id (the same key the real
-#                    entrypoint reads as RESUME_SESSION_ID) on each invocation: if
-#                    present, this is a resumed iteration and completes instead of
-#                    parking again.
 #
 # Options:
 #   --delay <seconds>         Sleep duration for 'slow' scenario (default: 30)
@@ -115,7 +106,8 @@
 #                             requiredInputArtifacts by name must match it.
 #   --decision <value>        Custom decision value for gate scenarios
 #   --escalate-after <n>      'gate_approve' only: once the current iteration (read from
-#                             /workspace/config.json, same key the real agent reads) is >=
+#                             /workspace/config.json, same key the real agent reads, or MOCK_ITERATION
+#                             when the mock runtime runs this script) is >=
 #                             <n>, submit --escalate-decision's value instead of the normal
 #                             decision. Lets the mock deterministically reach a human
 #                             escalation without relying on any server-side cap override.
@@ -264,7 +256,9 @@ write_artifact() {
 
 # Read iteration from config.json if available
 get_iteration() {
-  if [ -f /workspace/config.json ]; then
+  if [ -n "${MOCK_ITERATION:-}" ]; then
+    echo "$MOCK_ITERATION"
+  elif [ -f /workspace/config.json ]; then
     jq -r '.iteration // 1' /workspace/config.json
   else
     echo "1"
@@ -1009,8 +1003,8 @@ JSON
     echo "Mock agent: story_spec_draft scenario"
     mkdir -p /workspace/out
     CURRENT_SPEC="${WORKSPACE_IN}/run_input/story_spec.md"
-    # A script node's config.json carries no prompt, so the revision context never reaches this
-    # scenario; the current spec, which only a revision run stages, is what marks a revision.
+    # A script node's config.json carries no prompt, so a script node's revision context never reaches
+    # this scenario (the mock runtime passes it as MOCK_PROMPT); the current spec, which only a revision run stages, is what marks a revision.
     if [ -s "$CURRENT_SPEC" ]; then
       # A first approval leaves no entry, so its first revision is v2.
       PRIOR_ENTRIES=$(grep -c '^### v[0-9]' "$CURRENT_SPEC" || true)
@@ -1102,9 +1096,18 @@ None."
     echo "Mock agent: analyze scenario — iteration=$ITERATION"
     require_input run_input/story_spec.md
     SPEC="${WORKSPACE_IN}/run_input/story_spec.md"
-    # A script node's config.json carries no prompt template, so the Task title is where a
-    # marker reaches this scenario.
-    STEERING=$(jq -r '[.prompt // "", .task_context.task_title // ""] | join("\n")' /workspace/config.json 2>/dev/null || true)
+    # A script node's config.json carries no prompt template, so there the Task title is where a
+    # marker reaches this scenario; the mock runtime passes MOCK_PROMPT and TASK_TITLE.
+    # Set-ness, not emptiness, picks the source: agent-runtime-mock exports both and must never reach config.json.
+    STEERING_PROMPT="${MOCK_PROMPT-}"
+    STEERING_TITLE="${TASK_TITLE-}"
+    if [ -z "${MOCK_PROMPT+x}" ]; then
+      STEERING_PROMPT=$(jq -r '.prompt // ""' /workspace/config.json 2>/dev/null || true)
+    fi
+    if [ -z "${TASK_TITLE+x}" ]; then
+      STEERING_TITLE=$(jq -r '.task_context.task_title // ""' /workspace/config.json 2>/dev/null || true)
+    fi
+    STEERING="${STEERING_PROMPT}"$'\n'"${STEERING_TITLE}"
     MARKER_RE='\[e2e-analyze:([a-z_]+)\]'
     DECISION="planned"
     if [[ $STEERING =~ $MARKER_RE ]]; then
@@ -1188,74 +1191,16 @@ No flaws found: the plan and Task spec are approved unchanged."
     exit 0
     ;;
 
-  rate_limited)
-    # Parks like a real agent that hit the org's Claude quota: reports the park
-    # status with a reset time MOCK_RESUME_SECONDS out (default 5s so E2E does
-    # not wait), plus a synthetic session reference, matching the real agent's
-    # callback field-for-field (entrypoint.sh's Step 6: node_execution_id, run_id,
-    # status, result, artifact_refs, error_message, resume_at, session_id,
-    # session_artifact_path). On the resumed iteration config.json carries
-    # session_id — the same key the real entrypoint reads as RESUME_SESSION_ID,
-    # and the same one activities.go writes back into the next iteration's
-    # config.json once a park sets it — so we complete instead of parking again.
-    #
-    # session_id and session_artifact_path are coupled in the real emission and
-    # must stay that way here: entrypoint.sh:1191 derives session_id as
-    # "${SESSION_ARTIFACT_PATH:+$CLAUDE_SESSION_ID}", so session_id is non-empty
-    # ONLY when SESSION_ARTIFACT_PATH is non-empty, and entrypoint.sh:1158 clears
-    # SESSION_ARTIFACT_PATH="" on an upload failure precisely so both fields go
-    # null together (a sessionless park; the next iteration starts fresh, per
-    # activities.go's own comment on the pair). A non-null session_id next to a
-    # null session_artifact_path is a combination the real agent can never
-    # produce, so this scenario emits the successful-park shape: both fields
-    # non-null, session_artifact_path a synthetic path of the same
-    # runs/<run>/<exec>/session/<session-id>.jsonl shape entrypoint.sh builds
-    # from "${OUTPUT_PATH%out/}session/${CLAUDE_SESSION_ID}.jsonl".
-    #
-    # Completion here is a bare exit 0, the same idiom as the 'success' scenario,
-    # not a report-result call: report-result's contract is a single positional
-    # <decision> argument for a human-gate node's routing decision (see
-    # submit_decision above), a different node type from the script-executor one
-    # this scenario is designed for. entrypoint.sh's own script-executor path
-    # already submits the passed/failed decision and default "completed" status
-    # once this command returns, so nothing more is needed on the resume path.
-    echo "Mock agent: rate_limited scenario"
-    RESUMED=$(jq -r '.session_id // empty' /workspace/config.json)
-    if [ -n "$RESUMED" ]; then
-      echo "Mock agent: resumed session $RESUMED — completing instead of parking again"
-      write_artifact "result.txt" "Resumed after quota park (session $RESUMED)"
-      exit 0
-    fi
-    RESET_AT=$(date -u -d "@$(( $(date -u +%s) + ${MOCK_RESUME_SECONDS:-5} ))" '+%Y-%m-%dT%H:%M:%SZ')
-    SESSION="mock-session-${NODE_EXECUTION_ID}"
-    SESSION_PATH="runs/${RUN_ID}/${NODE_EXECUTION_ID}/session/${SESSION}.jsonl"
-    # Assigned to a variable first, then passed, rather than
-    # send-callback "$(jq -n ...)" inline — the same two-step shape
-    # entrypoint.sh's own Step 6 uses to build CALLBACK_BODY.
-    CALLBACK_BODY=$(jq -n \
-      --arg id "$NODE_EXECUTION_ID" --arg run_id "$RUN_ID" \
-      --arg resume_at "$RESET_AT" --arg session_id "$SESSION" \
-      --arg session_path "$SESSION_PATH" \
-      '{node_execution_id:$id, run_id:$run_id, status:"rate_limited",
-        result:"You'"'"'ve hit your session limit",
-        artifact_refs:{}, error_message:"Claude quota exhausted",
-        resume_at:$resume_at, session_id:$session_id,
-        session_artifact_path:$session_path}')
-    send-callback "$CALLBACK_BODY"
-    echo "Mock agent: rate_limited — parked session $SESSION until $RESET_AT"
-    exit 0
-    ;;
-
   "")
     echo "ERROR: No scenario specified" >&2
     echo "Usage: mock-agent.sh <scenario> [options]" >&2
-    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_status_update, roadmap_status_update_env_default, roadmap_status_update_missing_task_id, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, story_spec_draft, story_spec_review, analyze, task_spec_review, rate_limited" >&2
+    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_status_update, roadmap_status_update_env_default, roadmap_status_update_missing_task_id, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, story_spec_draft, story_spec_review, analyze, task_spec_review" >&2
     exit 1
     ;;
 
   *)
     echo "ERROR: Unknown scenario '$SCENARIO'" >&2
-    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_status_update, roadmap_status_update_env_default, roadmap_status_update_missing_task_id, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, story_spec_draft, story_spec_review, analyze, task_spec_review, rate_limited" >&2
+    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_status_update, roadmap_status_update_env_default, roadmap_status_update_missing_task_id, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, story_spec_draft, story_spec_review, analyze, task_spec_review" >&2
     exit 1
     ;;
 esac

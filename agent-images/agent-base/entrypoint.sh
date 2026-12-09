@@ -125,6 +125,33 @@ if [ "$EXECUTOR_TYPE" != "script" ] && ! command -v "$RUNTIME_BIN" >/dev/null 2>
   fail_node_before_run "agent runtime '$RUNTIME' is not installed in this image ($RUNTIME_BIN is not on PATH)"
 fi
 
+# What the runtime declares decides which driver paths run, so a runtime that cannot describe
+# itself fails here, before any artifact is fetched. A script node has no runtime to ask.
+RUNTIME_CAPS=""
+if [ "$EXECUTOR_TYPE" != "script" ]; then
+  RUNTIME_DESCRIBE_RC=0
+  RUNTIME_DESCRIBE_OUT=$("$RUNTIME_BIN" describe) || RUNTIME_DESCRIBE_RC=$?
+  if [ "$RUNTIME_DESCRIBE_RC" -ne 0 ] \
+    || ! RUNTIME_CAPS=$(printf '%s' "$RUNTIME_DESCRIBE_OUT" | jq -r '.capabilities | if type == "array" then map(select(type == "string")) | join(" ") else error("capabilities is not an array") end' 2>/dev/null); then
+    fail_node_before_run "agent runtime $RUNTIME could not describe itself"
+  fi
+fi
+
+# runtime_has <capability>: whether the runtime declared it.
+runtime_has() {
+  case " $RUNTIME_CAPS " in *" $1 "*) return 0 ;; esac
+  return 1
+}
+
+if [ "$EXECUTOR_TYPE" != "script" ]; then
+  if ! runtime_has effort && [ -n "${EFFORT:-}" ]; then
+    EFFORT=""
+    echo "agent runtime $RUNTIME has no effort capability; the node's effort is not passed"
+  fi
+  runtime_has resume || echo "agent runtime $RUNTIME has no resume capability; follow-up turns run fresh with the original prompt"
+  runtime_has quota_park || echo "agent runtime $RUNTIME has no quota_park capability; a quota stop fails the node"
+fi
+
 AGENT_RUNTIME_DIR=/tmp/agent-runtime
 AGENT_REQUEST_FILE="$AGENT_RUNTIME_DIR/request.json"
 AGENT_RESULT_FILE="$AGENT_RUNTIME_DIR/result.json"
@@ -138,10 +165,11 @@ agent_runtime_dir_init() {
 }
 
 # An empty argument becomes null. Reads the globals MODEL, EFFORT, MAX_TURNS, AGENT_WORKDIR,
-# AGENT_EXTRA_DIRS (an array), REPOS_JSON, REPO_SESSIONS and AGENT_PROGRESS_FILE.
+# AGENT_EXTRA_DIRS (an array), REPOS_JSON, REPO_SESSIONS, AGENT_PROGRESS_FILE and CONFIG_FILE.
 write_agent_request() {
-  local prompt="$1" resume="$2" sysfile="$3" repos="${REPOS_JSON:-}" rs=false
+  local prompt="$1" resume="$2" sysfile="$3" repos="${REPOS_JSON:-}" rs=false iteration
   [ -n "$repos" ] || repos=null
+  iteration=$(jq -c '.iteration | if type == "number" then . else 1 end' "$CONFIG_FILE") || iteration=1
   [ "${REPO_SESSIONS:-}" = true ] && rs=true
   agent_runtime_dir_init || return 1
   # `--` ends jq's own options, which jq 1.6 would otherwise still read after --args.
@@ -149,13 +177,13 @@ write_agent_request() {
     --arg prompt "$prompt" --arg resume "$resume" --arg sysfile "$sysfile" \
     --arg tier "${MODEL:-}" --arg effort "${EFFORT:-}" --argjson max_turns "${MAX_TURNS:-100}" \
     --arg workdir "${AGENT_WORKDIR:-/workspace}" --argjson repos "$repos" \
-    --argjson repo_sessions "$rs" --arg result_file "$AGENT_RESULT_FILE" \
+    --argjson repo_sessions "$rs" --argjson iteration "$iteration" --arg result_file "$AGENT_RESULT_FILE" \
     --arg progress_file "${AGENT_PROGRESS_FILE:-}" '
     def nn: if . == "" then null else . end;
     {prompt: $prompt, system_prompt_file: ($sysfile | nn), tier: ($tier | nn), effort: ($effort | nn),
      max_turns: $max_turns, workdir: $workdir, extra_dirs: $ARGS.positional, repos: $repos,
      resume_session: ($resume | nn), repo_sessions: $repo_sessions, result_file: $result_file,
-     progress_file: ($progress_file | nn)}' \
+     progress_file: ($progress_file | nn), iteration: $iteration}' \
     --args -- ${AGENT_EXTRA_DIRS[@]+"${AGENT_EXTRA_DIRS[@]}"} > "$AGENT_REQUEST_FILE"
 }
 
@@ -220,6 +248,19 @@ run_agent() {
       ;;
   esac
   return 0
+}
+
+# run_followup <prompt>: a follow-up turn on the session the last run reported. A runtime
+# that cannot resume gets a fresh run whose prompt carries the node's full task prompt, never
+# the resume prompt of a resumed execution.
+run_followup() {
+  if runtime_has resume; then
+    run_agent "$1" "$AGENT_SESSION_ID"
+  else
+    run_agent "$FULL_PROMPT
+
+$1"
+  fi
 }
 
 # Captures stdout only: the adapter may leave a background process holding its stderr.
@@ -775,6 +816,7 @@ else
   refresh_quota_reset_at() {
     [ -z "$QUOTA_RESET_AT" ] || return 0
     [ "$AGENT_OUTCOME" = "quota_exhausted" ] || return 0
+    runtime_has quota_park || return 0
     QUOTA_RESET_AT="$AGENT_RESUME_AT"
     RESULT="${AGENT_RESULT:-$AGENT_PARTIAL_TEXT}"
     RESULT_STATUS="failed"
@@ -844,13 +886,13 @@ ${PROMPT}"
   echo "Attempt $ATTEMPT: outcome=$AGENT_OUTCOME turns=$AGENT_TURNS result_length=${#AGENT_RESULT}"
 
   # Retry loop: resume session if no result
-  while [ -z "$AGENT_RESULT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && [ -n "$AGENT_SESSION_ID" ]; do
+  while [ -z "$AGENT_RESULT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && { [ -n "$AGENT_SESSION_ID" ] || ! runtime_has resume; }; do
     ATTEMPT=$((ATTEMPT + 1))
     echo "=== AI attempt $ATTEMPT/$MAX_RETRIES (resuming session $AGENT_SESSION_ID) ==="
 
     RETRY_PROMPT="Your previous session was interrupted before producing a final result. Either you were cut off mid-task and should continue where you left off, or you completed the work but forgot to write your result as a final message. Please complete the task and provide your result as your final response."
 
-    run_agent "$RETRY_PROMPT" "$AGENT_SESSION_ID"
+    run_followup "$RETRY_PROMPT"
     echo "Attempt $ATTEMPT: outcome=$AGENT_OUTCOME turns=$AGENT_TURNS result_length=${#AGENT_RESULT}"
   done
 
@@ -862,7 +904,7 @@ ${PROMPT}"
     if [ -z "$QUOTA_RESET_AT" ]; then
       RESULT="${AGENT_RESULT:-$AGENT_PARTIAL_TEXT}"
       RESULT_STATUS="failed"
-      ERROR_MESSAGE="$AGENT_ERROR (after $ATTEMPT attempts)"
+      ERROR_MESSAGE="${AGENT_ERROR:-quota exhausted} (after $ATTEMPT attempts)"
       echo "ERROR: $ERROR_MESSAGE"
     fi
   elif [ -n "$AGENT_RESULT" ]; then
@@ -889,11 +931,11 @@ ${PROMPT}"
       fi
     done <<< "$REQUIRED_FILES"
 
-    while [ -z "$QUOTA_RESET_AT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && [ -n "$MISSING_FILES" ] && [ -n "$AGENT_SESSION_ID" ]; do
+    while [ -z "$QUOTA_RESET_AT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && [ -n "$MISSING_FILES" ] && { [ -n "$AGENT_SESSION_ID" ] || ! runtime_has resume; }; do
       ATTEMPT=$((ATTEMPT + 1))
       echo "=== Artifact retry $ATTEMPT/$MAX_RETRIES — missing:$MISSING_FILES ==="
       ARTIFACT_RETRY_PROMPT="You completed your task but did not produce required output files:$MISSING_FILES. Write these files to /workspace/out/ before finishing."
-      run_agent "$ARTIFACT_RETRY_PROMPT" "$AGENT_SESSION_ID"
+      run_followup "$ARTIFACT_RETRY_PROMPT"
       refresh_quota_reset_at
       MISSING_FILES=""
       while IFS= read -r fname; do
@@ -916,13 +958,13 @@ ${PROMPT}"
     DECISION=$(check-decision 2>/dev/null || echo "")
     if [ "$DECISION" = "(none)" ]; then DECISION=""; fi
 
-    while [ -z "$QUOTA_RESET_AT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && [ -z "$DECISION" ] && [ -n "$AGENT_SESSION_ID" ]; do
+    while [ -z "$QUOTA_RESET_AT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && [ -z "$DECISION" ] && { [ -n "$AGENT_SESSION_ID" ] || ! runtime_has resume; }; do
       ATTEMPT=$((ATTEMPT + 1))
       echo "=== Decision retry $ATTEMPT/$MAX_RETRIES (resuming session $AGENT_SESSION_ID) ==="
 
       DECISION_RETRY_PROMPT="You completed your task but did not submit a decision. You MUST call report-result with your decision before finishing. Run: report-result <decision>"
 
-      run_agent "$DECISION_RETRY_PROMPT" "$AGENT_SESSION_ID"
+      run_followup "$DECISION_RETRY_PROMPT"
       refresh_quota_reset_at
 
       DECISION=$(check-decision 2>/dev/null || echo "")
@@ -953,13 +995,13 @@ ${PROMPT}"
     PR_CHECK_STATUS=$?
     set -e
 
-    while [ -z "$QUOTA_RESET_AT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && [ "$PR_CHECK_STATUS" -ne 0 ] && [ -n "$AGENT_SESSION_ID" ]; do
+    while [ -z "$QUOTA_RESET_AT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && [ "$PR_CHECK_STATUS" -ne 0 ] && { [ -n "$AGENT_SESSION_ID" ] || ! runtime_has resume; }; do
       ATTEMPT=$((ATTEMPT + 1))
       echo "=== PR retry $ATTEMPT/$MAX_RETRIES (resuming session $AGENT_SESSION_ID) ==="
 
       PR_RETRY_PROMPT="PR verification reported a problem before this node can finish: ${PR_CHECK_OUTPUT}. If this lists repo(s) with no pull request registered, run: register-pr --repo-id <id> --pr-url <url> [--pr-number <n>] [--title <t>] [--repo-name <name>] for each one. If it instead describes a different failure (e.g. an unreachable API server or git remote), resolve that before finishing."
 
-      run_agent "$PR_RETRY_PROMPT" "$AGENT_SESSION_ID"
+      run_followup "$PR_RETRY_PROMPT"
       refresh_quota_reset_at
 
       set +e
@@ -1003,11 +1045,11 @@ ${PROMPT}"
     if [ "$DECISION" = "(none)" ]; then DECISION=""; fi
 
     if [ "$DECISION" = "escalate" ]; then
-      while [ -z "$QUOTA_RESET_AT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && [ ! -f "$WORKSPACE_OUT/escalation.md" ] && [ -n "$AGENT_SESSION_ID" ]; do
+      while [ -z "$QUOTA_RESET_AT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && [ ! -f "$WORKSPACE_OUT/escalation.md" ] && { [ -n "$AGENT_SESSION_ID" ] || ! runtime_has resume; }; do
         ATTEMPT=$((ATTEMPT + 1))
         echo "=== Escalation retry $ATTEMPT/$MAX_RETRIES — escalation.md missing ==="
         ESCALATION_RETRY_PROMPT="You submitted the decision 'escalate' but did not write /workspace/out/escalation.md. Do one of two things before finishing. If you still need the Supervisor, write escalation.md now, using the front matter and section structure from your system prompt. If you resolved the blocker yourself after escalating, that escalation is stale — retract it by running: report-result --withdraw"
-        run_agent "$ESCALATION_RETRY_PROMPT" "$AGENT_SESSION_ID"
+        run_followup "$ESCALATION_RETRY_PROMPT"
         refresh_quota_reset_at
 
         # Withdrawal resolves this gate without a file, so re-read the decision rather than
