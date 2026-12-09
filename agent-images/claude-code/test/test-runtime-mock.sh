@@ -132,6 +132,17 @@ bash "$ADAPTER" import-session --session abc --in "$TESTDIR/foreign.jsonl" >/dev
 [ "$ok_imp" = 1 ] && [ "$RC" = 1 ] && ok "export then import round-trips; import of a foreign file fails" \
   || fail "export/import ($ok_imp $RC)"
 
+# session ids that are not one safe path component
+bad=0
+mkdir -p "$TESTDIR/esc/out"
+for sid in ../x ../../x a/b .hidden '' 'a b'; do
+  bash "$ADAPTER" export-session --session "$sid" --out-dir "$TESTDIR/esc/out" >/dev/null 2>&1 && bad=1 || [ $? = 64 ] || bad=1
+  bash "$ADAPTER" import-session --session "$sid" --in "$TESTDIR/foreign.jsonl" >/dev/null 2>&1 && bad=1 || [ $? = 64 ] || bad=1
+done
+[ -z "$(find "$TESTDIR/esc" -type f)" ] && [ ! -e "$TESTDIR/x.jsonl" ] && [ ! -e "$TESTDIR/esc/x.jsonl" ] \
+  && [ "$bad" = 0 ] && ok "export and import refuse a session id that is not one safe component (exit 64, nothing written)" \
+  || fail "unsafe session ids (bad=$bad)"
+
 # resume
 write_req "mock-runtime: failure" 1 '"sess-9"'
 run_rt env

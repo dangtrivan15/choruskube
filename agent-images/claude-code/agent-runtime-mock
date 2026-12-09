@@ -5,7 +5,6 @@ set -euo pipefail
 
 MOCK_RT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 : "${MOCK_RT_STATE:=/tmp/agent-runtime-mock}"
-: "${MOCK_AGENT_SCRIPT:=$MOCK_RT_DIR/mock-agent.sh}"
 
 mock_rt_describe() {
   printf '%s\n' '{"name":"mock","capabilities":["quota_park","repo_sessions","resume"],"tiers":{"deep":"mock-deep","fast":"mock-fast"}}'
@@ -104,7 +103,7 @@ mock_rt_run() {
   # Its stdout joins stderr because the driver captures this adapter's stdout only.
   rc=0
   MOCK_ITERATION="$iteration" MOCK_PROMPT="$prompt" TASK_TITLE="${TASK_TITLE-}" \
-    bash "$MOCK_AGENT_SCRIPT" "$scenario" ${args[@]+"${args[@]}"} >&2 2>"$errfile" || rc=$?
+    bash "$MOCK_RT_DIR/mock-agent.sh" "$scenario" ${args[@]+"${args[@]}"} >&2 2>"$errfile" || rc=$?
   cat "$errfile" >&2
   mock_rt_progress done "$scenario"
   if [ "$rc" -eq 0 ]; then
@@ -118,8 +117,14 @@ mock_rt_run() {
   mock_rt_write_result error "" "" "$err" ""
 }
 
+# A session id becomes a file name: one component, no leading dot, so it cannot leave the out dir.
+mock_rt_session_ok() {
+  case "$1" in '' | .* | *[!A-Za-z0-9._-]*) return 1 ;; esac
+}
+
 mock_rt_export_session() {
   local sid="$1" out_dir="$2"
+  mock_rt_session_ok "$sid" || { echo "agent-runtime-mock: invalid session id" >&2; return 64; }
   mkdir -p "$out_dir" && out_dir=$(cd "$out_dir" && pwd -P) || return 1
   jq -cn --arg s "$sid" '{mock_session:$s}' > "$out_dir/$sid.jsonl" || return 1
   printf '%s\n' "$out_dir/$sid.jsonl"
@@ -127,6 +132,7 @@ mock_rt_export_session() {
 
 mock_rt_import_session() {
   local sid="$1" file="$2"
+  mock_rt_session_ok "$sid" || { echo "agent-runtime-mock: invalid session id" >&2; return 64; }
   if [ ! -f "$file" ] || [ "$(jq -r '.mock_session // empty' "$file" 2>/dev/null || true)" != "$sid" ]; then
     echo "agent-runtime-mock: $file does not hold mock session $sid" >&2
     return 1
