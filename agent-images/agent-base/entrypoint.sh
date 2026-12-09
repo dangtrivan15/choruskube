@@ -113,11 +113,13 @@ fail_node_before_run() {
 }
 
 # --- Agent runtime: selection and contract calls ---
-# Both selection checks run before any artifact is fetched, so a node naming a runtime this
-# image lacks fails without side effects. An absent runtime is a compatibility default that
-# goes once every launch's config.json names its runtime.
-RUNTIME=$(jq -r '(.runtime // "") | if . == "" then "claude-code" else . end' "$CONFIG_FILE")
-if ! [[ "$RUNTIME" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+# The selection checks run before any artifact is fetched, so a node naming no runtime, or one
+# this image lacks, fails without side effects. A script node calls no runtime and may name none.
+RUNTIME=$(jq -r '.runtime // ""' "$CONFIG_FILE")
+if [ -z "$RUNTIME" ] && [ "$EXECUTOR_TYPE" != "script" ]; then
+  fail_node_before_run "config.json names no agent runtime"
+fi
+if [ -n "$RUNTIME" ] && ! [[ "$RUNTIME" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
   fail_node_before_run "unsupported agent runtime name '$RUNTIME'"
 fi
 RUNTIME_BIN="agent-runtime-$RUNTIME"

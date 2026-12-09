@@ -541,7 +541,7 @@ mkdir -p "$STAMP_DIR/progress"
 jq -n --arg d "$STAMP_DIR" '{prompt: null, system_prompt_file: null, tier: null, effort: null, max_turns: 1,
   workdir: "/workspace", extra_dirs: [], repos: null, resume_session: null, repo_sessions: false,
   result_file: ($d + "/result.json"), progress_file: ($d + "/progress/progress.jsonl")}' > "$STAMP_DIR/request.json"
-env -i PATH="$PATH" HOME="$STAMP_DIR" CLAUDE_CODE_OAUTH_TOKEN=tok CLAUDE_RT_STATE="$STAMP_DIR/st" \
+env -i PATH="$PATH" HOME="$STAMP_DIR" CHORUSKUBE_MODEL_BASE_URL=http://w/n JOB_SECRET=tok CLAUDE_RT_STATE="$STAMP_DIR/st" \
   bash "$ADAPTER" prepare --request "$STAMP_DIR/request.json" >/dev/null 2>&1 || true
 STAMP=$(cat "$STAMP_DIR/st/pod_started_at" 2>/dev/null || true)
 LATER=$(node -e 'console.log(new Date().toISOString())')

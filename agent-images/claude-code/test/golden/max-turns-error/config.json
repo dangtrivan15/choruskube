@@ -1,6 +1,7 @@
 {
   "run_id": "r",
   "node_execution_id": "e",
+  "runtime": "claude-code",
   "prompt": "Finish all five steps of the plan.",
   "callback_url": "http://api.invalid/internal/runs/r/node-executions/e/callback",
   "output_path": "acme/runs/r/e/out/",

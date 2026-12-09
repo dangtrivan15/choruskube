@@ -14,13 +14,12 @@ claude_rt_describe() {
   printf '%s\n' '{"name":"claude-code","capabilities":["effort","quota_park","repo_sessions","resume","skills"],"tiers":{"deep":"opus","fast":"sonnet"}}'
 }
 
-# The variables change together: a token with no route to the Worker's proxy stays as found.
+# Claude's names come only from the neutral env: a token or base URL already in the
+# environment must never reach claude, which would then bypass the Worker's proxy.
 claude_rt_map_env() {
-  if [ -n "${CHORUSKUBE_MODEL_BASE_URL:-}" ]; then
-    export ANTHROPIC_BASE_URL="$CHORUSKUBE_MODEL_BASE_URL"
-    export CLAUDE_CODE_OAUTH_TOKEN="${JOB_SECRET:-}"
-    export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-  fi
+  export ANTHROPIC_BASE_URL="${CHORUSKUBE_MODEL_BASE_URL:-}"
+  export CLAUDE_CODE_OAUTH_TOKEN="${JOB_SECRET:-}"
+  export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 }
 
 # Only deep and fast are translated; any other value reaches --model verbatim, empty means no --model.
@@ -285,11 +284,9 @@ claude_rt_auth_diagnostic() {
   echo "=== Pre-claude auth diagnostic ==="
   echo "HOME=${HOME:-}  whoami=$(whoami)  id=$(id -u):$(id -g)"
   if [ -n "${ANTHROPIC_BASE_URL:-}" ]; then
-    echo "Claude: via Worker"
-  elif [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-    echo "CLAUDE_CODE_OAUTH_TOKEN: present"
+    echo "model route: present"
   else
-    echo "CLAUDE_CODE_OAUTH_TOKEN: MISSING"
+    echo "model route: MISSING"
   fi
   echo "claude-version: $(claude --version 2>&1)"
   echo "=== End diagnostic ==="
@@ -298,7 +295,7 @@ claude_rt_auth_diagnostic() {
 # stdout is the driver's system-prompt section, read through $(...): the progress tail
 # must not hold that pipe open, or the driver never gets the section back.
 claude_rt_prepare() {
-  local req="$1" load_err
+  local req="$1" load_err v
   load_err=$(mktemp) || { echo "could not read the request"; return 1; }
   if ! claude_rt_load_request "$req" 2>"$load_err"; then
     cat "$load_err"
@@ -310,11 +307,14 @@ claude_rt_prepare() {
     echo "could not save the request in $CLAUDE_RT_STATE"
     return 1
   }
+  # Names the variable, never its value: JOB_SECRET must not reach a log.
+  for v in CHORUSKUBE_MODEL_BASE_URL JOB_SECRET; do
+    if [ -z "${!v:-}" ]; then
+      echo "$v is empty: the Worker sets it in every agent pod"
+      return 1
+    fi
+  done
   claude_rt_map_env
-  if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-    echo 'CLAUDE_CODE_OAUTH_TOKEN is empty: the Worker supplies it; for a local install generate one with `claude setup-token`'
-    return 1
-  fi
   # Floored to the second, in the runner's toISOString form: the cost summary counts only calls at or after it.
   date -u +%Y-%m-%dT%H:%M:%S.000Z > "$CLAUDE_RT_STATE/pod_started_at" || {
     echo "could not record the pod start time in $CLAUDE_RT_STATE"

@@ -1495,7 +1495,7 @@ write_secret_transcript "$(BUN_PROJ "$AD_WS/beta")/sid-beta.jsonl" beta
 printf '{"repos":{"alpha":{"sessionId":"sid-alpha","calls":[]},"beta":{"sessionId":"sid-beta","calls":[]}},"active":{"alpha":4242}}' \
   > "$TESTDIR/ad_bun/run/repo-sessions/state.json"
 # Multi mode runs claude in the request's workdir, which is also where the bundle is cut from.
-ad_bundle_run() { AD_ENV="CLAUDE_CODE_OAUTH_TOKEN=$FAKE_OAUTH" ad_run "$@"; AD_ENV=""; }
+ad_bundle_run() { AD_ENV="JOB_SECRET=$FAKE_OAUTH CHORUSKUBE_MODEL_BASE_URL=http://w/n" ad_run "$@"; AD_ENV=""; }
 ad_bundle_run export-session --session sess-root --out-dir "$AD_OUT"
 BUN_MEMBERS=$(tar -tzf "$AD_OUT/sess-root.tar.gz" 2>/dev/null | grep -v '/$' | sort | tr '\n' ' ' || true)
 mkdir -p "$TESTDIR/ad_bun/x"; tar -xzf "$AD_OUT/sess-root.tar.gz" -C "$TESTDIR/ad_bun/x" 2>/dev/null || true

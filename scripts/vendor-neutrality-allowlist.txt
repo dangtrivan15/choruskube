@@ -2,7 +2,6 @@
 # Reason prefixes: data: a vendor id or image name as a value (permanent); vendor: the
 # vendor-adapter registration point (permanent); shim: goes with the compatibility shims;
 # template: prompt text, which moves with model tiers.
-agent-images/agent-base/entrypoint\.sh	then "claude-code" else	shim: a config.json without a runtime reads as claude-code until every launch names its runtime
 agent-images/agent-base/system_prompt\.md	CLAUDE\.md	data: the file name of the repo instruction file agents read
 api-server/src/main/java/com/choruskube/core/config/(DeliveryPrompts|TaskDeliveryPrompts)\.java	CLAUDE\.md	data: the file name of the repo instruction file agents read
 api-server/src/main/java/com/choruskube/core/dto/PrepareWorkloadResponse\.java	claudeOAuthToken	shim: the legacy prepare field, sent only for vendor anthropic, read by Workers that predate modelCredentials
