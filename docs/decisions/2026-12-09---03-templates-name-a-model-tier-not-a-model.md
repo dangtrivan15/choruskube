@@ -20,8 +20,9 @@ thing on every runtime and choosing a model stays inside the adapter.
 `deep`, with the meaning they had.
 
 **`opus` and `sonnet` stay valid.** Templates are version-gated, so the earlier versions stay seeded with those strings,
-and runs frozen on them keep working: the Claude Code adapter passes any value that is not a tier to the CLI verbatim.
-They are not an alias table anywhere; they are just what the old versions say.
+and runs frozen on them keep working: the Claude Code adapter passes any value that is not a tier to the CLI verbatim, and
+`ask_repos` accepts `opus` and `sonnet` beside the tiers because those versions' prompts tell agents to pass them.
+No neutral code names them.
 
 **The content change is a version bump** for the four templates that carried a model: Feature Development, Story
 Design, Task Delivery and Roadmap Provisioner. Delivery Check names no model and is unchanged.

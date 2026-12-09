@@ -70,6 +70,8 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
     // lines, not At a glance's Adds, Needs you, My calls and Not doing.
     // v57: every AI node turns repo_sessions on, and the prompts reach repos through ask_repos
     // instead of per-repo Task subagents.
+    // v58: node models, per-iteration models and the ask_repos prompt sentence name a tier (deep,
+    // fast) instead of a vendor model name.
     static final int CURRENT_VERSION = 58;
 
     private static final String TEMPLATE_NAME = "Feature Development";

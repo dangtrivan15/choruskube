@@ -32,7 +32,7 @@ const fail = (text) => ({ content: [{ type: 'text', text }], isError: true });
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const TIERS = ['deep', 'fast'];
-// sonnet and opus are Claude's own model aliases, accepted for agents that still name one.
+// Runs on older seeded template versions have prompts naming these; dropping them breaks their ask_repos.
 const MODEL_ALIASES = ['sonnet', 'opus'];
 const REQUEST_FIELDS = ['repo', 'instruction', 'model'];
 

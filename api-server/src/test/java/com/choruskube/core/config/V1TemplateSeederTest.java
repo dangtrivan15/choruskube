@@ -831,10 +831,8 @@ class V1TemplateSeederTest extends SharedContextTest {
     }
 
     @Test
-    void currentVersionIsBumpedForRepoSessions() {
-        // v58: nodes name a model tier, not a model; v57: AI nodes reach repos through ask_repos; v54 made every human
-        // gate wait a
-        // week. This is the rolling version tripwire: rewrite it and bump the literal whenever CURRENT_VERSION
+    void currentVersionIsSeeded() {
+        // Rolling version tripwire: rewrite it and bump the literal whenever CURRENT_VERSION
         // changes, so a template edit that forgets the bump cannot ship silently.
         assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(58);
         assertThat(templateRepo.findByGraphIdAndVersion(GraphIds.FEATURE_DEVELOPMENT, 58))
