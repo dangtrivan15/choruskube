@@ -382,6 +382,21 @@ test_up_refuses_before_building() {
     || fail "case12: build-agent-images.sh was called before the refusal"
 }
 
+# --- Case 13: a stale .env credential line is pointed at ---------------------------------------
+test_stale_env_notice() {
+  local root out line
+  for line in 'ANTHROPIC_API_URL=http://x' 'CLAUDE_CODE_OAUTH_TOKEN=x'; do
+    root="$(make_root)"
+    mkdir -p "$root/.secrets/credentials"
+    printf 'x\n' > "$root/.secrets/credentials/github-pat"
+    printf '%s\n' "$line" > "$root/.env"
+    out="$(in_root "$root" bash scripts/setup.sh <<< "n" 2>&1)" || true
+    grep -qF "${line%%=*}" <<< "$out" && ok "case13: notice names ${line%%=*}" \
+      || fail "case13: no stale-line notice for ${line%%=*}: $out"
+  done
+}
+
+
 test_fresh_installs_differ
 test_rerun_keeps
 test_rotate
@@ -395,6 +410,7 @@ test_refusal
 test_wiring
 test_teardown_without_token
 test_up_refuses_before_building
+test_stale_env_notice
 
 echo
 echo "== $PASS passed, $FAIL failed =="

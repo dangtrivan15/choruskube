@@ -62,9 +62,9 @@ done
 # Only point at them: .env may hold the operator's other settings, and setup edits only
 # its own WORKER_REGISTRATION_TOKEN line in it.
 notice_stale_env() {
-  if [[ -f "$ENV_FILE" ]] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?(CLAUDE_CODE_OAUTH_TOKEN=|MODEL_CREDENTIAL_ANTHROPIC=|GITHUB_PAT=|GITHUB_APP_)' "$ENV_FILE"; then
+  if [[ -f "$ENV_FILE" ]] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?(CLAUDE_CODE_OAUTH_TOKEN=|ANTHROPIC_API_URL=|MODEL_CREDENTIAL_ANTHROPIC=|GITHUB_PAT=|GITHUB_APP_)' "$ENV_FILE"; then
     echo
-    echo "Note: $ENV_FILE still has CLAUDE_CODE_OAUTH_TOKEN / GITHUB_PAT / GITHUB_APP_* lines."
+    echo "Note: $ENV_FILE still has CLAUDE_CODE_OAUTH_TOKEN / ANTHROPIC_API_URL / GITHUB_PAT / GITHUB_APP_* lines."
     echo "      They are no longer read (credentials live in $CRED_DIR); you can delete them."
   fi
 }

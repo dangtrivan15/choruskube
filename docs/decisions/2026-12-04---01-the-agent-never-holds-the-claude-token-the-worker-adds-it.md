@@ -1,6 +1,6 @@
 # The agent never holds the Claude token: the Worker adds it
 
-**Status:** current; the pod environment it gives every AI node (Claude Code names for all runtimes) is superseded by [2026-12-09---01-a-project-picks-its-agent-runtime-and-the-worker-keys-credentials-by-vendor](2026-12-09---01-a-project-picks-its-agent-runtime-and-the-worker-keys-credentials-by-vendor.md)
+**Status:** current; the pod environment it gives every AI node (Claude Code names for all runtimes) is superseded: the Worker sets only the neutral `CHORUSKUBE_MODEL_BASE_URL` and the Claude adapter maps it to `ANTHROPIC_BASE_URL` and the stand-in, so the Worker no longer sets Claude env, in the 2026-12-09 compatibility removal, see [2026-12-09---01-a-project-picks-its-agent-runtime-and-the-worker-keys-credentials-by-vendor](2026-12-09---01-a-project-picks-its-agent-runtime-and-the-worker-keys-credentials-by-vendor.md)
 
 ## Context
 

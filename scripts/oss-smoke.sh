@@ -43,7 +43,7 @@ if [ "$MANAGE_STACK" = true ]; then
     # Only a file this script wrote may be removed on exit: an existing one is the operator's real token.
     if [ ! -e "$CLAUDE_TOKEN_FILE" ]; then
         mkdir -p "$(dirname "$CLAUDE_TOKEN_FILE")"
-        (umask 077; printf '%s\n' "${CLAUDE_CODE_OAUTH_TOKEN:-oss-smoke-dummy-token-not-real}" > "$CLAUDE_TOKEN_FILE")
+        (umask 077; printf '%s\n' "${MODEL_CREDENTIAL_ANTHROPIC:-oss-smoke-dummy-token-not-real}" > "$CLAUDE_TOKEN_FILE")
         chmod 600 "$CLAUDE_TOKEN_FILE"
         WROTE_TOKEN_FILE=true
     fi
