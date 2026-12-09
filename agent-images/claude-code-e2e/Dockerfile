@@ -9,7 +9,8 @@ FROM ${BASE_AGENT_IMAGE}
 # seeder's node commands resolve regardless of whether a repo was cloned.
 USER 0
 COPY mock-agent.sh /usr/local/bin/mock-agent.sh
-RUN chmod +x /usr/local/bin/mock-agent.sh
+COPY agent-runtime-mock /usr/local/bin/agent-runtime-mock
+RUN chmod +x /usr/local/bin/mock-agent.sh /usr/local/bin/agent-runtime-mock
 
 # Hermetic git, no extra stack service: the e2e stack has no egress to github.com,
 # and WireMock stubs only the GitHub REST API — not git-over-https clone/push. A
@@ -35,7 +36,7 @@ RUN set -eux; \
     git add README.md; \
     git commit -q -m "Initial commit (e2e git fixture seed)"; \
     mkdir -p /opt/e2e-git-fixtures/e2e-test; \
-    for r in mock-repo mock-frontend dind-repo; do \
+    for r in mock-repo mock-frontend dind-repo claude-repo; do \
         d="/opt/e2e-git-fixtures/e2e-test/$r.git"; \
         git init -q --bare -b main "$d"; \
         git config -f "$d/config" receive.denyCurrentBranch ignore; \
