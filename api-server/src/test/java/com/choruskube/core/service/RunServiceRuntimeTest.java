@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -42,6 +43,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
@@ -255,5 +257,20 @@ class RunServiceRuntimeTest {
         verify(snapshotBuilder).agentNodeRequirements(TEMPLATE_ID);
         verify(runRepo, never()).save(any());
         verify(credentialPreflightChecker, never()).checkPreflight(any());
+    }
+
+    @Test
+    void startRun_capabilitiesPresent_checksCapabilityThenSavesThenCredentialPreflight() {
+        stubStart();
+        when(snapshotBuilder.agentNodeRequirements(TEMPLATE_ID))
+                .thenReturn(List.of(new GraphSnapshotBuilder.NodeRuntimeRequirement(
+                        "Implement", Set.of(RuntimeCapability.REPO_SESSIONS))));
+
+        service.startRun(new CreateRunRequest(TEMPLATE_ID, Map.of(), "r", null));
+
+        InOrder order = inOrder(snapshotBuilder, runRepo, credentialPreflightChecker);
+        order.verify(snapshotBuilder).agentNodeRequirements(TEMPLATE_ID);
+        order.verify(runRepo).save(any());
+        order.verify(credentialPreflightChecker).checkPreflight(SAVED_RUN_ID);
     }
 }
