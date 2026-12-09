@@ -272,7 +272,7 @@ func TestTokenFleetProviderSendsCredentialHealthOnFirstCallAndRenewal(t *testing
 	now := time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
 	results := []credprov.HealthResult{
 		{Kind: credprov.KindGitHub, Status: credprov.StatusValid, CheckedAt: now},
-		{Kind: credprov.ModelKind("anthropic"), Status: credprov.StatusExpired, Detail: "token expired", CheckedAt: now},
+		{Kind: credprov.Kind("anthropic"), Status: credprov.StatusExpired, Detail: "token expired", CheckedAt: now},
 		{Kind: credprov.KindRegistry, Status: credprov.StatusNotHeld, CheckedAt: now},
 	}
 	p := NewTokenFleetProvider(srv.URL, "ckf_secret", nil, srv.Client())
@@ -297,7 +297,7 @@ func TestTokenFleetProviderSendsCredentialHealthOnFirstCallAndRenewal(t *testing
 			t.Fatalf("%s: checkedAt = %v, want an RFC3339 UTC timestamp", label, entry["checkedAt"])
 		}
 		claude, ok := health[1].(map[string]any)
-		if !ok || claude["kind"] != "claude" || claude["detail"] != "token expired" {
+		if !ok || claude["kind"] != "anthropic" || claude["detail"] != "token expired" {
 			t.Fatalf("%s: credentialHealth[1] = %v, want detail=token expired", label, health[1])
 		}
 	}

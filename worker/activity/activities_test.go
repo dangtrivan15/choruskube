@@ -63,6 +63,13 @@ func newTestActivities(t *testing.T, captured *map[string]interface{}) *Activiti
 // stubbedRun pins the activity context to a fresh run and returns its id, so a test can pass the
 // same id in the activity's parameters. Without it every activity call reaches the SDK's real
 // GetInfo, which panics outside a running activity.
+// testRuntime and testModelVendor are what a run's nodes carry: an agent node without them is
+// refused before prepare.
+const (
+	testRuntime     = "claude-code"
+	testModelVendor = "anthropic"
+)
+
 func stubbedRun(t *testing.T) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
@@ -155,7 +162,7 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor(t *testing.T) {
 	prepareResp := &workload.PrepareResponse{
 		Image:            "ghcr.io/test/agent:latest",
 		EnableDocker:     false,
-		ClaudeOAuthToken: "tok_test",
+		ModelCredentials: map[string]string{"anthropic": "tok_test"},
 		Namespace:        "org-ns",
 		ServiceAccount:   "choruskube-agent",
 	}
@@ -196,6 +203,8 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 		},
 	}
@@ -215,7 +224,7 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor(t *testing.T) {
 	assert.Equal(t, "ghcr.io/test/agent:latest", executedParams.Image)
 	assert.NotEmpty(t, executedParams.JobSecret)
 	assert.Equal(t, "http://worker:9090/api/v1/callback", executedParams.CallbackURL)
-	assert.Equal(t, map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": executedParams.JobSecret}, executedParams.Credentials.SecretEnv, "the pod holds the stand-in, never the real token")
+	assert.Empty(t, executedParams.Credentials.SecretEnv, "the pod holds no vendor-named secret")
 	assert.Equal(t, "choruskube-agent", executedParams.Identity.ServiceAccount)
 	assert.Nil(t, executedParams.Credentials.Registry)
 
@@ -282,6 +291,8 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor_CachesFullPendingCompletion(t *
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 		},
 	})
@@ -339,6 +350,8 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor_ForwardsBounds(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 		},
 	})
@@ -362,7 +375,7 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor_ForwardsRegistryCredentials(t *
 		prepareFn: func(ctx context.Context, p workload.PrepareParams) (*workload.PrepareResponse, error) {
 			return &workload.PrepareResponse{
 				Image:            "ghcr.io/test/agent:latest",
-				ClaudeOAuthToken: "tok_test",
+				ModelCredentials: map[string]string{"anthropic": "tok_test"},
 				Registry: &workload.RegistryCredentials{
 					Host:     "registry.example.com",
 					Username: "worker",
@@ -387,6 +400,8 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor_ForwardsRegistryCredentials(t *
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 		},
 	})
@@ -434,6 +449,8 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor_ForwardsDindImage(t *testing.T)
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 		},
 	})
@@ -493,7 +510,7 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor_ForwardsMemoryRequests(t *testi
 
 			_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 				Identity: Identity{NodeExecutionID: uuid.New(), RunID: stubbedRun(t), TemplateNodeID: uuid.New()},
-				Node:     Node{ExecutorType: "ai", PromptTemplate: "irrelevant"},
+				Node:     Node{ExecutorType: "ai", Runtime: testRuntime, ModelVendor: testModelVendor, PromptTemplate: "irrelevant"},
 			})
 			assert.ErrorIs(t, err, temporalactivity.ErrResultPending)
 
@@ -535,6 +552,8 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor_PrepareErrorPropagates(t *testi
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 		},
 	})
@@ -578,6 +597,8 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor_ExecuteErrorPropagates(t *testi
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 		},
 	})
@@ -622,6 +643,8 @@ func TestExecuteAINodeFromSnapshot_CallsExecutor_CompleteErrorPropagates(t *test
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 		},
 	})
@@ -683,6 +706,8 @@ func TestExecuteLocally_RestoresAgentLaunchedLog(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 		},
 	})
@@ -736,6 +761,8 @@ func TestExecuteAINode_RestoresPromptResolvedLog(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "hello world",
 		},
 	})
@@ -765,6 +792,8 @@ func TestExecuteAINodeFromSnapshot_CallbackAndAPIServerURLsInConfigJson(t *testi
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 		},
 	})
@@ -801,6 +830,8 @@ func TestExecuteAINodeFromSnapshot_FailsFastWhenCallbackURLEmpty(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 		},
 	})
@@ -824,6 +855,8 @@ func TestExecuteAINodeFromSnapshot_FailsFastWhenAPIServerURLEmpty(t *testing.T) 
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 		},
 	})
@@ -848,6 +881,8 @@ func TestExecuteAINodeFromSnapshot_RejectsParamsNamingAnotherRun(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 		},
 	})
@@ -878,6 +913,8 @@ func TestExecuteAINodeFromSnapshot_OutputPathKeyedByExecutionID(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 			Iteration:      2,
 		},
@@ -1016,6 +1053,8 @@ func TestExecuteAINodeFromSnapshot_NoSystemPromptInConfigJson(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "Do the thing",
 			Iteration:      1,
 		},
@@ -1055,6 +1094,8 @@ func TestExecuteAINodeFromSnapshot_TaskContextInConfigJson(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "Do the thing",
 		},
 		Inputs: Inputs{
@@ -1107,6 +1148,8 @@ func TestExecuteAINodeFromSnapshot_NoTaskContextWhenTaskIDEmpty(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "Do the thing",
 		},
 		Inputs: Inputs{
@@ -1138,6 +1181,8 @@ func TestExecuteAINodeFromSnapshot_TaskContextIncludesOpenBlockers(t *testing.T)
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "Do the thing",
 		},
 		Inputs: Inputs{
@@ -1190,6 +1235,8 @@ func TestExecuteAINodeFromSnapshot_NoOpenBlockersKeyWhenEmpty(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "Do the thing",
 		},
 		Inputs: Inputs{
@@ -1259,6 +1306,8 @@ func TestExecuteAINodeFromSnapshot_IterationZeroOmitted(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "Do something",
 			Iteration:      0,
 		},
@@ -1287,6 +1336,8 @@ func TestExecuteAINodeFromSnapshot_PredecessorArtifactAnnotation(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "Do the thing",
 			Iteration:      1,
 		},
@@ -1332,6 +1383,8 @@ func TestExecuteAINodeFromSnapshot_OnlyResultEntries_NoAnnotation(t *testing.T) 
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "Do the thing",
 			Iteration:      1,
 		},
@@ -1433,6 +1486,8 @@ func TestExecuteAINodeFromSnapshot_PredecessorArtifactAnnotation_MaterialisedFil
 				},
 				Node: Node{
 					ExecutorType:   "ai",
+					Runtime:        testRuntime,
+					ModelVendor:    testModelVendor,
 					PromptTemplate: "Do the thing",
 					Iteration:      1,
 				},
@@ -1483,6 +1538,8 @@ func TestExecuteAINodeFromSnapshot_RunInputAnnotation(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "Do the thing",
 			Iteration:      1,
 		},
@@ -1543,6 +1600,8 @@ func TestExecuteAINodeFromSnapshot_NoRunInputs_NoAnnotation(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "Do the thing",
 			Iteration:      1,
 		},
@@ -1578,6 +1637,8 @@ func TestExecuteAINodeFromSnapshot_OutputSpec_Present(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "Generate a report",
 			Iteration:      1,
 			OutputSpec:     outputSpec,
@@ -1609,6 +1670,8 @@ func TestExecuteAINodeFromSnapshot_OutputSpec_Empty(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "Do something",
 			Iteration:      1,
 			OutputSpec:     "", // empty — should not appear in config.json
@@ -1640,6 +1703,8 @@ func TestExecuteAINodeFromSnapshot_OutputSpec_EmptyObject(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "Do something",
 			Iteration:      1,
 			OutputSpec:     "{}", // empty object — should not appear in config.json
@@ -1684,6 +1749,8 @@ func TestConfigJSON_SupervisorEmittedOnlyWhenDeclared(t *testing.T) {
 				},
 				Node: Node{
 					ExecutorType:    "ai",
+					Runtime:         testRuntime,
+					ModelVendor:     testModelVendor,
 					PromptTemplate:  "Do the thing",
 					Iteration:       1,
 					SupervisorLabel: tt.supervisorLabel,
@@ -1728,6 +1795,8 @@ func TestExecuteAINodeFromSnapshot_ModelInConfigJson(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 			Model:          "claude-haiku-4-5-20251001",
 		},
@@ -1753,6 +1822,8 @@ func TestExecuteAINodeFromSnapshot_ModelOmittedWhenEmpty(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 			// Model intentionally not set
 		},
@@ -1779,6 +1850,8 @@ func TestExecuteAINodeFromSnapshot_EffortInConfigJson(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 			Effort:         "xhigh",
 		},
@@ -1804,6 +1877,8 @@ func TestExecuteAINodeFromSnapshot_EffortOmittedWhenEmpty(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 			// Effort intentionally not set
 		},
@@ -1832,6 +1907,8 @@ func TestExecuteAINodeFromSnapshot_ResolvedModelEffortReachConfigJSONUnchanged_B
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 			Model:          "opus-x",
 			Effort:         "xhigh",
@@ -1860,6 +1937,8 @@ func TestExecuteAINodeFromSnapshot_ResolvedModelEffortReachConfigJSONUnchanged_B
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 			Model:          "sonnet-y",
 			Effort:         "high",
@@ -1893,6 +1972,8 @@ func TestExecuteAINodeFromSnapshot_TurnBudgetInConfigJson(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 			MaxTurns:       "250",
 			MaxRetries:     "5",
@@ -1924,6 +2005,8 @@ func TestExecuteAINodeFromSnapshot_TurnBudgetOmittedWhenEmpty(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 			MaxTurns:       "150",
 			// MaxRetries intentionally not set
@@ -1947,6 +2030,8 @@ func TestExecuteAINodeFromSnapshot_TurnBudgetOmittedWhenEmpty(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 			// Neither MaxTurns nor MaxRetries set
 		},
@@ -1977,6 +2062,8 @@ func TestExecuteAINodeFromSnapshot_SessionInConfigJson(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 		},
 		Session: Session{
@@ -2010,6 +2097,8 @@ func TestExecuteAINodeFromSnapshot_SessionOmittedWhenEmpty(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 		},
 		// SessionID intentionally not set
@@ -2039,6 +2128,8 @@ func TestExecuteAINodeFromSnapshot_NeedsPRInConfigJson(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 			NeedsPR:        true,
 		},
@@ -2064,6 +2155,8 @@ func TestExecuteAINodeFromSnapshot_NeedsPROmittedWhenFalse(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 			// NeedsPR intentionally not set
 		},
@@ -2089,6 +2182,8 @@ func TestExecuteAINodeFromSnapshot_RepoSessionsInConfigJson(t *testing.T) {
 		},
 		Node: Node{
 			ExecutorType:   "ai",
+			Runtime:        testRuntime,
+			ModelVendor:    testModelVendor,
 			PromptTemplate: "irrelevant",
 			RepoSessions:   true,
 		},
@@ -2112,7 +2207,7 @@ func TestExecuteAINodeFromSnapshot_RepoSessionsOmittedWhenFalse(t *testing.T) {
 			RunID:           stubbedRun(t),
 			TemplateNodeID:  uuid.New(),
 		},
-		Node: Node{ExecutorType: "ai", PromptTemplate: "irrelevant"},
+		Node: Node{ExecutorType: "ai", Runtime: testRuntime, ModelVendor: testModelVendor, PromptTemplate: "irrelevant"},
 	})
 	requirePending(t, err)
 
@@ -2384,7 +2479,7 @@ func launchWithCredentials(t *testing.T, provider credential.Provider, executorT
 		prepareFn: func(context.Context, workload.PrepareParams) (*workload.PrepareResponse, error) {
 			return &workload.PrepareResponse{
 				Image:            "ghcr.io/test/agent:latest",
-				ClaudeOAuthToken: "tok_from_api",
+				ModelCredentials: map[string]string{"anthropic": "tok_from_api"},
 				Registry:         &workload.RegistryCredentials{Host: "api.registry", Username: "api-user", Password: "api-pass"},
 			}, nil
 		},
@@ -2399,7 +2494,7 @@ func launchWithCredentials(t *testing.T, provider credential.Provider, executorT
 	}
 	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{NodeExecutionID: uuid.New(), RunID: runID, TemplateNodeID: uuid.New()},
-		Node:     Node{ExecutorType: executorType, PromptTemplate: "irrelevant"},
+		Node:     Node{ExecutorType: executorType, Runtime: testRuntime, ModelVendor: testModelVendor, PromptTemplate: "irrelevant"},
 	})
 	return executed, runID, err
 }
@@ -2414,7 +2509,7 @@ func TestExecuteLocally_LaunchesWithWhatTheProviderReturns(t *testing.T) {
 
 	requirePending(t, err)
 	assert.Equal(t, runID, provider.gotRunID)
-	assert.Equal(t, map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": executed.JobSecret}, executed.Credentials.SecretEnv)
+	assert.Empty(t, executed.Credentials.SecretEnv)
 	assert.Equal(t, &executor.RegistryCredentials{Host: "local.registry", Username: "local-user", Password: "local-pass"}, executed.Credentials.Registry)
 }
 
@@ -2486,7 +2581,7 @@ func TestExecuteLocally_LocalWorkerWithoutClaudeTokenFailsTheNodeBeforeLaunch(t 
 	}
 	mockClient := &mockWorkloadClient{
 		prepareFn: func(context.Context, workload.PrepareParams) (*workload.PrepareResponse, error) {
-			return &workload.PrepareResponse{Image: "img", ClaudeOAuthToken: "tok_from_api"}, nil
+			return &workload.PrepareResponse{Image: "img", ModelCredentials: map[string]string{"anthropic": "tok_from_api"}}, nil
 		},
 		completeFn: func(context.Context, workload.CompleteParams) error {
 			completed = true
@@ -2501,7 +2596,7 @@ func TestExecuteLocally_LocalWorkerWithoutClaudeTokenFailsTheNodeBeforeLaunch(t 
 
 	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{NodeExecutionID: uuid.New(), RunID: runID, TemplateNodeID: uuid.New()},
-		Node:     Node{ExecutorType: "ai", PromptTemplate: "irrelevant"},
+		Node:     Node{ExecutorType: "ai", Runtime: testRuntime, ModelVendor: testModelVendor, PromptTemplate: "irrelevant"},
 	})
 
 	requireNonRetryable(t, err, "NoModelCredential")
@@ -2533,7 +2628,7 @@ func TestExecuteLocally_ProviderErrorFailsBeforeLaunch(t *testing.T) {
 
 	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{NodeExecutionID: uuid.New(), RunID: runID, TemplateNodeID: uuid.New()},
-		Node:     Node{ExecutorType: "ai", PromptTemplate: "irrelevant"},
+		Node:     Node{ExecutorType: "ai", Runtime: testRuntime, ModelVendor: testModelVendor, PromptTemplate: "irrelevant"},
 	})
 
 	assert.ErrorIs(t, err, boom)
@@ -2568,7 +2663,7 @@ func TestExecuteLocally_GitHubTokenURLPointsAtTheWorker(t *testing.T) {
 
 	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{NodeExecutionID: nodeExecID, RunID: runID, TemplateNodeID: uuid.New()},
-		Node:     Node{ExecutorType: "ai", PromptTemplate: "irrelevant"},
+		Node:     Node{ExecutorType: "ai", Runtime: testRuntime, ModelVendor: testModelVendor, PromptTemplate: "irrelevant"},
 	})
 	requirePending(t, err)
 
@@ -2599,6 +2694,10 @@ func launchForAnthropicCredentials(t *testing.T, executorType string, tokens *mo
 	nodeExecID := uuid.New()
 	var executed executor.ExecutionParams
 	prepared := false
+	var prepCreds map[string]string
+	if prepToken != "" {
+		prepCreds = map[string]string{anthropic.Vendor: prepToken}
+	}
 	mockExec := &mockExecutor{
 		executeFn: func(_ context.Context, params executor.ExecutionParams) (executor.ExecutionResult, error) {
 			executed = params
@@ -2608,7 +2707,7 @@ func launchForAnthropicCredentials(t *testing.T, executorType string, tokens *mo
 	mockClient := &mockWorkloadClient{
 		prepareFn: func(context.Context, workload.PrepareParams) (*workload.PrepareResponse, error) {
 			prepared = true
-			return &workload.PrepareResponse{Image: "img", ClaudeOAuthToken: prepToken}, nil
+			return &workload.PrepareResponse{Image: "img", ModelCredentials: prepCreds}, nil
 		},
 		completeFn: func(context.Context, workload.CompleteParams) error { return nil },
 	}
@@ -2621,7 +2720,7 @@ func launchForAnthropicCredentials(t *testing.T, executorType string, tokens *mo
 	}
 	_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
 		Identity: Identity{NodeExecutionID: nodeExecID, RunID: runID, TemplateNodeID: uuid.New()},
-		Node:     Node{ExecutorType: executorType, PromptTemplate: "irrelevant"},
+		Node:     Node{ExecutorType: executorType, Runtime: testRuntime, ModelVendor: testModelVendor, PromptTemplate: "irrelevant"},
 	})
 	if err != nil && tokens == nil {
 		assert.False(t, prepared, "a missing token store must fail before prepare")
@@ -2629,14 +2728,16 @@ func launchForAnthropicCredentials(t *testing.T, executorType string, tokens *mo
 	return executed, runID, nodeExecID, err
 }
 
-func TestExecute_AINode_podGetsStandInAndBaseURL_notTheRealToken(t *testing.T) {
+func TestExecute_AINode_podGetsOnlyTheNeutralModelEnv(t *testing.T) {
 	tokens := modelproxy.NewCredentialStore(time.Now)
 	params, run, exec, err := launchForAnthropicCredentials(t, "ai", tokens, "real-token-XYZ")
 	requirePending(t, err)
 
-	assert.Equal(t, map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": params.JobSecret}, params.Credentials.SecretEnv)
-	assert.Equal(t, "http://worker:9090/api/v1/model/anthropic/"+run.String()+"/"+exec.String(), params.Environment["ANTHROPIC_BASE_URL"])
-	assert.Equal(t, "1", params.Environment["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"])
+	assert.Empty(t, params.Credentials.SecretEnv)
+	assert.NotEmpty(t, params.JobSecret)
+	assert.Equal(t, "http://worker:9090/api/v1/model/anthropic/"+run.String()+"/"+exec.String(), params.Environment["CHORUSKUBE_MODEL_BASE_URL"])
+	assert.NotContains(t, params.Environment, "ANTHROPIC_BASE_URL")
+	assert.NotContains(t, params.Environment, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
 	assert.NotContains(t, fmt.Sprintf("%#v", params), "real-token-XYZ")
 	raw, mErr := json.Marshal(params)
 	require.NoError(t, mErr)
@@ -2764,9 +2865,9 @@ func TestExecuteLocally_ClaudeCodeRuntime(t *testing.T) {
 
 	url := "http://worker:9090/api/v1/model/anthropic/" + run.String() + "/" + exec.String()
 	assert.Equal(t, url, params.Environment["CHORUSKUBE_MODEL_BASE_URL"])
-	assert.Equal(t, url, params.Environment["ANTHROPIC_BASE_URL"])
-	assert.Equal(t, "1", params.Environment["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"])
-	assert.Equal(t, map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": params.JobSecret}, params.Credentials.SecretEnv)
+	assert.Equal(t, map[string]string{"CHORUSKUBE_MODEL_BASE_URL": url}, params.Environment)
+	assert.Empty(t, params.Credentials.SecretEnv)
+	assert.NotEmpty(t, params.JobSecret)
 	assert.Equal(t, "claude-code", params.ConfigJSON["runtime"])
 	got, ok := st.Get(run)
 	require.True(t, ok)
@@ -2788,39 +2889,55 @@ func TestExecuteLocally_NoneVendorGetsNoCredentialAndNoModelEnv(t *testing.T) {
 	assert.Equal(t, "mock", params.ConfigJSON["runtime"])
 }
 
-func TestExecuteLocally_EmptyRuntimeIsLegacyClaudeCode(t *testing.T) {
+func TestExecuteLocally_AgentNodeWithoutRuntime_FailsNonRetryable(t *testing.T) {
 	stores, _ := anthropicStores()
-	params, _, run, exec, err := launchRuntime(t,
-		Node{ExecutorType: "ai"},
-		&workload.PrepareResponse{Image: "img", ClaudeOAuthToken: "legacy"}, stores)
-	requirePending(t, err)
-
-	url := "http://worker:9090/api/v1/model/anthropic/" + run.String() + "/" + exec.String()
-	assert.Equal(t, url, params.Environment["CHORUSKUBE_MODEL_BASE_URL"])
-	assert.Equal(t, url, params.Environment["ANTHROPIC_BASE_URL"])
-	assert.Equal(t, map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": params.JobSecret}, params.Credentials.SecretEnv)
-	assert.Equal(t, "claude-code", params.ConfigJSON["runtime"])
+	for name, node := range map[string]Node{
+		"no runtime":      {ExecutorType: "ai", ModelVendor: "anthropic"},
+		"no model vendor": {ExecutorType: "both", Runtime: "claude-code"},
+		"neither":         {ExecutorType: "ai"},
+	} {
+		prepared := false
+		runID := stubbedRun(t)
+		mockClient := &mockWorkloadClient{
+			prepareFn: func(context.Context, workload.PrepareParams) (*workload.PrepareResponse, error) {
+				prepared = true
+				return &workload.PrepareResponse{Image: "img"}, nil
+			},
+		}
+		acts := NewWithExecutor(mockClient, &mockExecutor{}, callback.NewHashCache())
+		acts.CallbackURL = "http://worker:9090/api/v1/callback"
+		acts.APIServerURL = "http://api-server.invalid"
+		acts.SetCredentials(passThroughCredentials{})
+		acts.SetModelCredentials(stores)
+		node.PromptTemplate = "irrelevant"
+		_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
+			Identity: Identity{NodeExecutionID: uuid.New(), RunID: runID, TemplateNodeID: uuid.New()},
+			Node:     node,
+		})
+		requireNonRetryable(t, err, "NoAgentRuntime")
+		assert.Contains(t, err.Error(), "the run names no agent runtime (it predates runtime selection); start a new run", name)
+		assert.False(t, prepared, "%s: prepare must not be called", name)
+	}
 }
 
-func TestExecuteLocally_PrefersModelCredentialsOverLegacyField(t *testing.T) {
-	stores, st := anthropicStores()
-	_, _, run, _, err := launchRuntime(t, Node{ExecutorType: "ai"},
-		&workload.PrepareResponse{Image: "img", ClaudeOAuthToken: "legacy", ModelCredentials: map[string]string{"anthropic": "new"}}, stores)
+func TestExecuteLocally_ScriptNodeWithoutRuntime_Runs(t *testing.T) {
+	params, provider, _, _, err := launchRuntime(t, Node{ExecutorType: "script"}, &workload.PrepareResponse{Image: "img"}, nil)
 	requirePending(t, err)
-	got, _ := st.Get(run)
-	assert.Equal(t, "new", got)
+	assert.Equal(t, "img", params.Image)
+	assert.Equal(t, "", provider.gotVendor)
+}
 
-	stores, st = anthropicStores()
-	_, _, run, _, err = launchRuntime(t, Node{ExecutorType: "ai"},
-		&workload.PrepareResponse{Image: "img", ClaudeOAuthToken: "legacy"}, stores)
-	requirePending(t, err)
-	got, _ = st.Get(run)
-	assert.Equal(t, "legacy", got)
+func TestExecuteLocally_LegacyPrepareFieldAloneAttachesNothing(t *testing.T) {
+	stores, _ := anthropicStores()
+	prep := &workload.PrepareResponse{Image: "img"}
+	require.NoError(t, json.Unmarshal([]byte(`{"image":"img","claudeOAuthToken":"legacy"}`), prep))
+	_, _, _, _, err := launchRuntime(t, Node{ExecutorType: "ai", Runtime: testRuntime, ModelVendor: testModelVendor}, prep, stores)
+	requireNonRetryable(t, err, "NoModelCredential")
 }
 
 func TestExecuteLocally_NoCredentialIsNonRetryable(t *testing.T) {
 	stores, _ := anthropicStores()
-	_, _, _, _, err := launchRuntime(t, Node{ExecutorType: "ai"}, &workload.PrepareResponse{Image: "img"}, stores)
+	_, _, _, _, err := launchRuntime(t, Node{ExecutorType: "ai", Runtime: testRuntime, ModelVendor: testModelVendor}, &workload.PrepareResponse{Image: "img"}, stores)
 	requireNonRetryable(t, err, "NoModelCredential")
 }
 

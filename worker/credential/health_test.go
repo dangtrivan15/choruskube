@@ -22,14 +22,14 @@ func TestNotHeldReportCoversEveryKind(t *testing.T) {
 		seen[r.Kind] = true
 	}
 	assert.True(t, seen[KindGitHub])
-	assert.True(t, seen[ModelKind("anthropic")])
+	assert.True(t, seen[Kind("anthropic")])
 	assert.True(t, seen[KindRegistry])
 }
 
 func TestNotHeldReportOrdersKindsGitHubModelsRegistry(t *testing.T) {
 	got := NotHeldReport(time.Now(), []string{"anthropic"})
 
-	assert.Equal(t, []Kind{KindGitHub, ModelKind("anthropic"), KindRegistry}, []Kind{got[0].Kind, got[1].Kind, got[2].Kind})
+	assert.Equal(t, []Kind{KindGitHub, Kind("anthropic"), KindRegistry}, []Kind{got[0].Kind, got[1].Kind, got[2].Kind})
 }
 
 func TestTruncateDetailLeavesAShortStringAlone(t *testing.T) {
@@ -53,14 +53,9 @@ func TestTruncateDetailAtExactlyTheCapIsUnchanged(t *testing.T) {
 	assert.Equal(t, exact, truncateDetail(exact))
 }
 
-func TestModelKindKeepsTheLegacyWireNameForAnthropicOnly(t *testing.T) {
-	assert.Equal(t, Kind("claude"), ModelKind("anthropic"))
-	assert.Equal(t, Kind("v2"), ModelKind("v2"))
-}
-
-func TestNotHeldReportNamesAnthropicLegacyAndOtherVendorsByID(t *testing.T) {
+func TestNotHeldReportNamesEveryModelKindByVendorID(t *testing.T) {
 	got := NotHeldReport(time.Now(), []string{"v2", "anthropic"})
 
-	assert.Equal(t, []Kind{KindGitHub, "claude", "v2", KindRegistry},
+	assert.Equal(t, []Kind{KindGitHub, "anthropic", "v2", KindRegistry},
 		[]Kind{got[0].Kind, got[1].Kind, got[2].Kind, got[3].Kind})
 }

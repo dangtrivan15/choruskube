@@ -107,7 +107,7 @@ func TestMain_modelProxyDrainTimeoutParsedAndUnsetIsZero(t *testing.T) {
 }
 
 func TestMain_modelUpstreamsReachConfig(t *testing.T) {
-	cfg, err := baseConfigFromEnv(envMap(map[string]string{"ANTHROPIC_API_URL": "http://anthropic.test"}))
+	cfg, err := baseConfigFromEnv(envMap(map[string]string{"MODEL_API_URL_ANTHROPIC": "http://anthropic.test"}))
 	require.NoError(t, err)
 	assert.Equal(t, "http://anthropic.test", cfg.ModelUpstreams["anthropic"])
 }

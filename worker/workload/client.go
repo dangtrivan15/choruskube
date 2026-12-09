@@ -183,10 +183,8 @@ type PrepareResponse struct {
 	// MemoryCeilingExempt lets those requests exceed the deployment's default requests. Absent (an
 	// older API server) decodes as false, so a version skew caps rather than uncaps.
 	MemoryCeilingExempt bool `json:"memoryCeilingExempt"`
-	// ModelCredentials is the run's model credential per vendor. ClaudeOAuthToken is the older
-	// spelling of the anthropic entry, still sent by an API server that predates ModelCredentials.
+	// ModelCredentials is the run's model credential per vendor.
 	ModelCredentials map[string]string    `json:"modelCredentials"`
-	ClaudeOAuthToken string               `json:"claudeOAuthToken"`
 	Registry         *RegistryCredentials `json:"registryCredentials"`
 	Namespace        string               `json:"namespace"`
 	ServiceAccount   string               `json:"serviceAccount"`

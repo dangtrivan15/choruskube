@@ -37,7 +37,7 @@ func TestModelProxyDev_writesBaseURLAndSecret_neverPrintsThem(t *testing.T) {
 	outFile := filepath.Join(dir, "route.json")
 	var stderr bytes.Buffer
 	cmd := exec.Command(bin, "-out", outFile)
-	cmd.Env = append(os.Environ(), "MODEL_PROXY_DEV_TOKEN="+realToken, "ANTHROPIC_API_URL="+upstream.URL)
+	cmd.Env = append(os.Environ(), "MODEL_PROXY_DEV_TOKEN="+realToken, "MODEL_API_URL_ANTHROPIC="+upstream.URL)
 	cmd.Stderr = &stderr
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() { _ = cmd.Process.Kill() })

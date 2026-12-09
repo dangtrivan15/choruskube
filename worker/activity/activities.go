@@ -306,8 +306,10 @@ func (a *Activities) buildConfigJSON(params ExecuteAINodeFromSnapshotParams, res
 		"executor_type":     params.Node.ExecutorType,
 		"api_server_url":    a.APIServerURL,
 	}
-	runtime, _ := runtimeOf(params.Node)
-	configJSON["runtime"] = runtime
+	// Emitted only when the node names one: a script node of a run without a runtime launches no agent.
+	if params.Node.Runtime != "" {
+		configJSON["runtime"] = params.Node.Runtime
+	}
 	// Emitted only when non-empty: an absent key tells the entrypoint every input is best-effort.
 	if len(params.Inputs.RequiredInputArtifacts) > 0 {
 		configJSON["required_input_artifacts"] = params.Inputs.RequiredInputArtifacts
@@ -413,6 +415,9 @@ func workerGitHubTokenURL(callbackURL string, runID, nodeExecID uuid.UUID) strin
 	return fmt.Sprintf("%s/api/v1/github-token?run_id=%s&execution_id=%s", callbackBase(callbackURL), runID, nodeExecID)
 }
 
+// noModelVendor is the vendor value of a runtime that calls no model.
+const noModelVendor = "none"
+
 // workerModelBaseURL addresses vendor's model proxy on the same host the pod already calls back to.
 func workerModelBaseURL(callbackURL, vendor string, runID, nodeExecID uuid.UUID) string {
 	return modelproxy.BaseURL(callbackBase(callbackURL), vendor, runID, nodeExecID)
@@ -426,7 +431,14 @@ func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params
 	if a.credentials == nil {
 		return CallbackResult{}, errors.New("no credential provider set: call SetCredentials before registering the Activities")
 	}
-	runtime, vendor := runtimeOf(params.Node)
+	vendor := params.Node.ModelVendor
+	if launchesAgent(params.Node.ExecutorType) {
+		if params.Node.Runtime == "" || vendor == "" {
+			return CallbackResult{}, temporal.NewNonRetryableApplicationError(
+				"the run names no agent runtime (it predates runtime selection); start a new run",
+				"NoAgentRuntime", nil)
+		}
+	}
 	if !launchesAgent(params.Node.ExecutorType) || vendor == noModelVendor {
 		vendor = ""
 	}
@@ -458,9 +470,6 @@ func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params
 	attached := credential.Agent{}
 	if vendor != "" {
 		attached.ModelCredential = prep.ModelCredentials[vendor]
-		if attached.ModelCredential == "" && vendor == legacyModelVendor {
-			attached.ModelCredential = prep.ClaudeOAuthToken
-		}
 	}
 	if prep.Registry != nil {
 		attached.Registry = &credential.Registry{
@@ -481,20 +490,12 @@ func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params
 	}
 
 	// agent.ModelCredential never reaches the pod, whatever the provider returned: an agent's
-	// pod gets the execution's job secret as a stand-in, any other node none.
+	// pod gets only the execution's job secret, any other node none.
 	creds := executor.NodeCredentials{Registry: toExecRegistry(agent.Registry)}
 	var env map[string]string
 	if vendor != "" {
 		a.modelCredentials[vendor].Put(runID, agent.ModelCredential)
-		baseURL := workerModelBaseURL(a.CallbackURL, vendor, runID, params.Identity.NodeExecutionID)
-		env = map[string]string{"CHORUSKUBE_MODEL_BASE_URL": baseURL}
-		if runtime == legacyRuntime {
-			compatEnv, secretEnv := claudeCodeCompat(baseURL, secret)
-			for k, v := range compatEnv {
-				env[k] = v
-			}
-			creds.SecretEnv = secretEnv
-		}
+		env = map[string]string{"CHORUSKUBE_MODEL_BASE_URL": workerModelBaseURL(a.CallbackURL, vendor, runID, params.Identity.NodeExecutionID)}
 	}
 
 	execParams := executor.ExecutionParams{

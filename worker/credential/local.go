@@ -276,13 +276,9 @@ func (l *local) AgentCredentials(ctx context.Context, runID uuid.UUID, _ Agent, 
 	return Agent{ModelCredential: credential, Registry: registry}, nil
 }
 
-// modelCredentialNames is where vendor's credential is looked for, in read order: the vendor's
-// own file, its legacy file, its own env, its legacy env. Empty entries are skipped.
-func modelCredentialNames(vendor string) (files, envs []string) {
-	legacyFile, legacyEnv := legacyModelCredentialNames(vendor)
-	files = []string{"model-credential-" + vendor, legacyFile}
-	envs = []string{modelCredentialEnv(vendor), legacyEnv}
-	return files, envs
+// modelCredentialFile is the file in the credential directory holding vendor's credential.
+func modelCredentialFile(vendor string) string {
+	return "model-credential-" + vendor
 }
 
 func modelCredentialEnv(vendor string) string {
@@ -292,22 +288,11 @@ func modelCredentialEnv(vendor string) string {
 // readModelCredential returns "" when vendor has no credential anywhere. A file that exists but
 // cannot be read is an error, never a silent fallback.
 func (l *local) readModelCredential(vendor string) (string, error) {
-	files, envs := modelCredentialNames(vendor)
-	for _, f := range files {
-		if f == "" {
-			continue
-		}
-		if v, err := l.fileValue(f); err != nil || v != "" {
-			return v, err
-		}
+	if v, err := l.fileValue(modelCredentialFile(vendor)); err != nil || v != "" {
+		return v, err
 	}
-	for _, e := range envs {
-		if e == "" {
-			continue
-		}
-		if v := strings.TrimSpace(os.Getenv(e)); v != "" {
-			return v, nil
-		}
+	if v := strings.TrimSpace(os.Getenv(modelCredentialEnv(vendor))); v != "" {
+		return v, nil
 	}
 	return "", nil
 }
@@ -320,8 +305,8 @@ func (l *local) ModelCredential(_ context.Context, vendor string, _ uuid.UUID) (
 		return "", err
 	}
 	if credential == "" {
-		return "", fmt.Errorf("%w: put model-credential-%s in CREDENTIALS_DIR (%s) or set %s",
-			ErrNoModelCredential, vendor, l.dirLabel(), modelCredentialEnv(vendor))
+		return "", fmt.Errorf("%w: put %s in CREDENTIALS_DIR (%s) or set %s",
+			ErrNoModelCredential, modelCredentialFile(vendor), l.dirLabel(), modelCredentialEnv(vendor))
 	}
 	return credential, nil
 }
@@ -702,7 +687,7 @@ func (l *local) checkApp(ctx context.Context, app appCredential, now time.Time) 
 // legitimately holds none.
 func (l *local) checkModel(ctx context.Context, vendor string) HealthResult {
 	now := l.now()
-	kind := ModelKind(vendor)
+	kind := Kind(vendor)
 	credential, err := l.readModelCredential(vendor)
 	if err != nil {
 		return HealthResult{Kind: kind, Status: StatusExpired, Detail: truncateDetail(err.Error()), CheckedAt: now}

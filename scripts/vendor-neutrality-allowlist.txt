@@ -10,9 +10,4 @@ api-server/src/main/java/com/choruskube/core/model/CredentialKind\.java	ANTHROPI
 api-server/src/main/java/com/choruskube/core/model/CredentialKind\.java	"claude"|ANTHROPIC;|#ANTHROPIC	shim: fromWire reads the health kind a Worker built before the rename still reports
 api-server/src/main/java/com/choruskube/core/service/GateFinalizeService\.java	claude-code image	data: the claude-code image name in an operator-facing message
 api-server/src/main/java/com/choruskube/core/service/WorkloadService\.java	claudeOAuthToken|LEGACY_CLAUDE_TOKEN_VENDOR	shim: the legacy prepare field is filled for vendor anthropic only
-worker/activity/activities\.go	ClaudeOAuthToken|claudeCodeCompat	shim: the legacy prepare field and the claude-code compatibility env
-worker/activity/runtime_compat\.go	claude|anthropic|ANTHROPIC|CLAUDE	shim: the claude-code runtime compatibility env and defaults
-worker/credential/legacy_names\.go	claude|anthropic|Anthropic|CLAUDE	shim: legacy local credential file, env and health kind names for vendor anthropic
 worker/vendors\.go	anthropic	vendor: the anthropic adapter import and registration
-worker/vendors\.go	ANTHROPIC_API_URL	shim: the legacy upstream env for vendor anthropic
-worker/workload/client\.go	ClaudeOAuthToken|claudeOAuthToken|anthropic entry	shim: the legacy prepare field an older API server still sends

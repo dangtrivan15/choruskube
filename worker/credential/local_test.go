@@ -719,7 +719,7 @@ func TestLocalAgentCredentials(t *testing.T) {
 
 func TestLocalAgentCredentialsEnvFallback(t *testing.T) {
 	clearEnv(t)
-	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat-env")
+	t.Setenv("MODEL_CREDENTIAL_ANTHROPIC", "sk-ant-oat-env")
 	t.Setenv("REGISTRY_HOST", "registry.example.test")
 	t.Setenv("REGISTRY_USERNAME", "puller")
 	t.Setenv("REGISTRY_PASSWORD", "pull-secret")
@@ -1108,8 +1108,8 @@ func TestCheckHealthChecksEveryKindConcurrently(t *testing.T) {
 	for _, r := range results {
 		assert.Equal(t, StatusValid, r.Status, "%s: the startup check must wait one read timeout, not one per kind", r.Kind)
 	}
-	assert.Equal(t, []Kind{KindGitHub, "claude", KindRegistry},
-		[]Kind{results[0].Kind, results[1].Kind, results[2].Kind}, "the report keeps one fixed order, anthropic under its legacy kind")
+	assert.Equal(t, []Kind{KindGitHub, "anthropic", KindRegistry},
+		[]Kind{results[0].Kind, results[1].Kind, results[2].Kind}, "the report keeps one fixed order, the model kind named by its vendor id")
 }
 
 // -----------------------------------------------------------------------------------
@@ -1119,7 +1119,7 @@ func TestCheckHealthChecksEveryKindConcurrently(t *testing.T) {
 func modelResult(t *testing.T, results []HealthResult) HealthResult {
 	t.Helper()
 	for _, r := range results {
-		if r.Kind == ModelKind("anthropic") {
+		if r.Kind == Kind("anthropic") {
 			return r
 		}
 	}
@@ -1426,7 +1426,7 @@ func TestLocal_ModelCredential_ReadsTheFolderOnEveryCall(t *testing.T) {
 
 func TestLocal_ModelCredential_FallsBackToEnv(t *testing.T) {
 	clearEnv(t)
-	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "from-env")
+	t.Setenv("MODEL_CREDENTIAL_ANTHROPIC", "from-env")
 
 	got, err := newTokenLocal(t.TempDir()).ModelCredential(context.Background(), "anthropic", uuid.New())
 
@@ -1457,11 +1457,7 @@ func TestModelCredential_ReadOrder(t *testing.T) {
 		{"new file", func(t *testing.T, dir string) {
 			writeFile(t, filepath.Join(dir, "model-credential-anthropic"), "from-new-file\n")
 		}, "from-new-file"},
-		{"legacy file", func(t *testing.T, dir string) {
-			writeFile(t, filepath.Join(dir, "claude-oauth-token"), "from-legacy-file")
-		}, "from-legacy-file"},
 		{"new env", func(t *testing.T, dir string) { t.Setenv("MODEL_CREDENTIAL_ANTHROPIC", "from-new-env") }, "from-new-env"},
-		{"legacy env", func(t *testing.T, dir string) { t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "from-legacy-env") }, "from-legacy-env"},
 	}
 	for i := range rungs {
 		t.Run(rungs[i].name, func(t *testing.T) {
@@ -1479,17 +1475,17 @@ func TestModelCredential_ReadOrder(t *testing.T) {
 	}
 }
 
-func TestModelCredential_LegacyNamesApplyOnlyToAnthropic(t *testing.T) {
+func TestModelCredential_LegacyNamesAreIgnored(t *testing.T) {
 	clearEnv(t)
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "claude-oauth-token"), "legacy")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "legacy-env")
 
-	_, err := modelLocal(dir).ModelCredential(context.Background(), "v2", uuid.New())
+	_, err := modelLocal(dir).ModelCredential(context.Background(), "anthropic", uuid.New())
 
 	require.ErrorIs(t, err, ErrNoModelCredential)
-	assert.Contains(t, err.Error(), "model-credential-v2")
-	assert.Contains(t, err.Error(), "MODEL_CREDENTIAL_V2")
+	assert.Contains(t, err.Error(), "model-credential-anthropic")
+	assert.Contains(t, err.Error(), "MODEL_CREDENTIAL_ANTHROPIC")
 }
 
 func TestModelCredential_VendorNamesTheirOwnFileAndEnv(t *testing.T) {
@@ -1521,7 +1517,7 @@ func TestCheckHealth_OneResultPerVendor(t *testing.T) {
 	results := p.CheckHealth(context.Background())
 
 	require.Len(t, results, 3)
-	assert.Equal(t, []Kind{KindGitHub, "claude", KindRegistry}, []Kind{results[0].Kind, results[1].Kind, results[2].Kind})
+	assert.Equal(t, []Kind{KindGitHub, "anthropic", KindRegistry}, []Kind{results[0].Kind, results[1].Kind, results[2].Kind})
 }
 
 func TestCheckHealth_VendorsReportInSortedOrder(t *testing.T) {
@@ -1531,6 +1527,6 @@ func TestCheckHealth_VendorsReportInSortedOrder(t *testing.T) {
 	results := p.CheckHealth(context.Background())
 
 	require.Len(t, results, 4)
-	assert.Equal(t, []Kind{KindGitHub, "claude", "v2", KindRegistry},
+	assert.Equal(t, []Kind{KindGitHub, "anthropic", "v2", KindRegistry},
 		[]Kind{results[0].Kind, results[1].Kind, results[2].Kind, results[3].Kind})
 }

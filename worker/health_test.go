@@ -43,7 +43,7 @@ func TestHealthMonitorCheckNowFillsTheReport(t *testing.T) {
 	now := time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
 	provider := &fakeHealthProvider{results: []credprov.HealthResult{
 		{Kind: credprov.KindGitHub, Status: credprov.StatusValid, CheckedAt: now},
-		{Kind: credprov.ModelKind("anthropic"), Status: credprov.StatusNotHeld, CheckedAt: now},
+		{Kind: credprov.Kind("anthropic"), Status: credprov.StatusNotHeld, CheckedAt: now},
 		{Kind: credprov.KindRegistry, Status: credprov.StatusNotHeld, CheckedAt: now},
 	}}
 	m := newHealthMonitor(provider, time.Hour)
