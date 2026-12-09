@@ -571,8 +571,8 @@ func toExecRegistry(r *credential.Registry) *executor.RegistryCredentials {
 	return &executor.RegistryCredentials{Host: r.Host, Username: r.Username, Password: r.Password}
 }
 
-// launchesAgent is true for the executor types whose pod runs an agent runtime; the agent
-// entrypoint makes the same split.
+// launchesAgent is true for the executor types whose pod runs an agent runtime; a human node never
+// reaches a launch, and a script node runs none.
 func launchesAgent(executorType string) bool {
 	return strings.EqualFold(executorType, "ai") || strings.EqualFold(executorType, "both")
 }

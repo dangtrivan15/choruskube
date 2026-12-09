@@ -214,6 +214,7 @@ public class GitRepoService {
         snapshot.put("url", entity.getUrl());
         snapshot.put("defaultBranch", entity.getDefaultBranch());
         snapshot.put("agentImage", entity.getAgentImage());
+        snapshot.put("runtime", entity.getRuntime());
         snapshot.put("enableDocker", entity.isEnableDocker());
         return snapshot;
     }

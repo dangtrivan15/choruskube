@@ -15,7 +15,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class AgentRuntimeCatalog {
 
-    // Names and vendors reach image tags and run inputs, so they stay lowercase DNS-label-like.
+    // The agent driver validates this same pattern and fails the node on a mismatch; a vendor id
+    // also becomes a file name, an env-var suffix and a route segment, so keep the two in step.
     private static final Pattern NAME = Pattern.compile("[a-z0-9][a-z0-9-]*");
 
     private final Map<String, AgentRuntime> byName;

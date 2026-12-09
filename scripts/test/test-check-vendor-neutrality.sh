@@ -16,7 +16,7 @@ TAB=$'\t'
 fresh_repo() {
   REPO=$(mktemp -d)
   mkdir -p "$REPO/scripts" "$REPO/api-server/src/main/java/x" "$REPO/orchestrator/internal" \
-    "$REPO/worker/anthropic" "$REPO/worker/pkg" "$REPO/agent-images/agent-base/test"
+    "$REPO/worker/anthropic" "$REPO/worker/cmd/model-proxy-dev" "$REPO/worker/pkg" "$REPO/agent-images/agent-base/test"
   cp "$SCRIPT" "$REPO/scripts/check-vendor-neutrality.sh"
   : > "$REPO/scripts/vendor-neutrality-allowlist.txt"
   echo 'public class Neutral {}' > "$REPO/api-server/src/main/java/x/Neutral.java"
@@ -67,12 +67,13 @@ fresh_repo
 printf '%s\n' 'package x;' '// Claude' > "$REPO/orchestrator/internal/a_test.go"
 printf '%s\n' 'package anthropic' '// Anthropic' > "$REPO/worker/anthropic/a.go"
 printf '%s\n' '# Claude' > "$REPO/agent-images/agent-base/test/t.sh"
+printf '%s\n' 'package main' '// Anthropic' > "$REPO/worker/cmd/model-proxy-dev/main.go"
 printf '%s\n' '// Claude' > "$REPO/worker/pkg/b_test.go"
 run_check
 if [ "$STATUS" -eq 0 ]; then
-  ok "test files and worker/anthropic are out of scope"
+  ok "test files, worker/anthropic and the model-proxy dev harness are out of scope"
 else
-  fail "test files and worker/anthropic are out of scope (status $STATUS, out: $OUT)"
+  fail "test files, worker/anthropic and the model-proxy dev harness are out of scope (status $STATUS, out: $OUT)"
 fi
 rm -rf "$REPO"
 

@@ -20,3 +20,14 @@ func legacyModelCredentialNames(vendor string) (file, env string) {
 	}
 	return "", ""
 }
+
+// legacyModelKind returns the health kind an API server older than the vendor-keyed credentials
+// accepts for vendor, "" when it has none. That server refuses any other name with 400, so the
+// Worker keeps sending this one; only after it switches to the vendor id may the API server drop
+// its alias.
+func legacyModelKind(vendor string) string {
+	if vendor == legacyVendor {
+		return "claude"
+	}
+	return ""
+}

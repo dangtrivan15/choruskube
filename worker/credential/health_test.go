@@ -52,3 +52,15 @@ func TestTruncateDetailAtExactlyTheCapIsUnchanged(t *testing.T) {
 	exact := strings.Repeat("x", MaxHealthDetail)
 	assert.Equal(t, exact, truncateDetail(exact))
 }
+
+func TestModelKindKeepsTheLegacyWireNameForAnthropicOnly(t *testing.T) {
+	assert.Equal(t, Kind("claude"), ModelKind("anthropic"))
+	assert.Equal(t, Kind("v2"), ModelKind("v2"))
+}
+
+func TestNotHeldReportNamesAnthropicLegacyAndOtherVendorsByID(t *testing.T) {
+	got := NotHeldReport(time.Now(), []string{"v2", "anthropic"})
+
+	assert.Equal(t, []Kind{KindGitHub, "claude", "v2", KindRegistry},
+		[]Kind{got[0].Kind, got[1].Kind, got[2].Kind, got[3].Kind})
+}

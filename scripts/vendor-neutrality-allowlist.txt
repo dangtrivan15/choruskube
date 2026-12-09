@@ -3,8 +3,8 @@
 # vendor-adapter registration point (permanent); shim: goes with the compatibility shims;
 # template: prompt text and model aliases, which move with model tiers.
 agent-images/agent-base/entrypoint\.sh	then "claude-code" else	shim: a config.json without a runtime reads as claude-code until every launch names its runtime
-agent-images/agent-base/system_prompt\.md	CLAUDE\.md	template: prompt text naming the repo instruction file agents read
-api-server/src/main/java/com/choruskube/core/config/(DeliveryPrompts|TaskDeliveryPrompts)\.java	CLAUDE\.md	template: prompt text telling agents to read the repo instruction file
+agent-images/agent-base/system_prompt\.md	CLAUDE\.md	data: the file name of the repo instruction file agents read
+api-server/src/main/java/com/choruskube/core/config/(DeliveryPrompts|TaskDeliveryPrompts)\.java	CLAUDE\.md	data: the file name of the repo instruction file agents read
 api-server/src/main/java/com/choruskube/core/config/ModelIds\.java	Claude|CLAUDE|claude-code	template: model aliases resolve inside the claude-code runtime and move with model tiers
 api-server/src/main/java/com/choruskube/core/dto/PrepareWorkloadResponse\.java	claudeOAuthToken	shim: the legacy prepare field, sent only for vendor anthropic, read by Workers that predate modelCredentials
 api-server/src/main/java/com/choruskube/core/model/CredentialKind\.java	ANTHROPIC\("anthropic"\)	data: the anthropic credential kind and its wire id
@@ -13,8 +13,7 @@ api-server/src/main/java/com/choruskube/core/service/GateFinalizeService\.java	c
 api-server/src/main/java/com/choruskube/core/service/WorkloadService\.java	claudeOAuthToken|LEGACY_CLAUDE_TOKEN_VENDOR	shim: the legacy prepare field is filled for vendor anthropic only
 worker/activity/activities\.go	ClaudeOAuthToken|claudeCodeCompat	shim: the legacy prepare field and the claude-code compatibility env
 worker/activity/runtime_compat\.go	claude|anthropic|ANTHROPIC|CLAUDE	shim: the claude-code runtime compatibility env and defaults
-worker/cmd/model-proxy-dev/main\.go	nthropic	vendor: the dev command serves the anthropic adapter alone
-worker/credential/legacy_names\.go	claude|anthropic|Anthropic|CLAUDE	shim: legacy local credential file and env names for vendor anthropic
+worker/credential/legacy_names\.go	claude|anthropic|Anthropic|CLAUDE	shim: legacy local credential file, env and health kind names for vendor anthropic
 worker/vendors\.go	anthropic	vendor: the anthropic adapter import and registration
 worker/vendors\.go	ANTHROPIC_API_URL	shim: the legacy upstream env for vendor anthropic
 worker/workload/client\.go	ClaudeOAuthToken|claudeOAuthToken|anthropic entry	shim: the legacy prepare field an older API server still sends

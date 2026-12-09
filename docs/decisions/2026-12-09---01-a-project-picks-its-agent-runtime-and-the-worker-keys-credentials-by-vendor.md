@@ -47,7 +47,7 @@ credential, as [2026-12-04---01](2026-12-04---01-the-agent-never-holds-the-claud
 `config.json` carries `runtime` for every node.
 
 **A script keeps neutral code neutral.** `scripts/check-vendor-neutrality.sh` fails when the api-server main sources,
-the orchestrator and Worker Go sources (tests and `worker/anthropic` excluded) or the driver name a vendor or its CLI.
+the orchestrator and Worker Go sources (tests, `worker/anthropic` and the `worker/cmd/model-proxy-dev` harness excluded) or the driver name a vendor or its CLI.
 A hit passes only through a line in `scripts/vendor-neutrality-allowlist.txt`, and a line that matches nothing fails
 too. Each line's reason starts with one of four prefixes:
 
@@ -66,19 +66,25 @@ later is found.
 
 | Old | New | Who reads both |
 |---|---|---|
-| Health kind `claude` | `anthropic` | The api-server maps `claude` to `ANTHROPIC`; the Worker sends the new kind |
+| Health kind `claude` | `anthropic` | The api-server maps `claude` to `ANTHROPIC`; the Worker keeps sending `claude` for `anthropic` and the vendor id for any other vendor |
 | Prepare field `claudeOAuthToken` | `modelCredentials` (`{"<vendor>": "<credential>"}`) | The Worker reads `modelCredentials[vendor]`, then `claudeOAuthToken` for `anthropic`; the api-server sends both, the old field only for `anthropic` |
 | Worker env `ANTHROPIC_API_URL` | `MODEL_API_URL_ANTHROPIC` | The Worker, new name first |
 | File `claude-oauth-token`, env `CLAUDE_CODE_OAUTH_TOKEN` | File `model-credential-anthropic`, env `MODEL_CREDENTIAL_ANTHROPIC` | The Worker, in order: new file, old file, new env, old env |
 | A `config.json` or Temporal node without a runtime | Runtime `claude-code`, vendor `anthropic` | The driver and the orchestrator payload, for a peer that predates the field |
 
 Java and Go APIs a downstream overlay compiles against are renamed in place (`resolve`'s second argument, the credential
-kind); the overlay's compile fix lands with this change.
+kind); the paired downstream change lands the matching compile fix.
+
+The health kind is reader-first, unlike the other rows. An api-server that predates this change refuses any kind name
+but `claude` with 400, so a new Worker starting first would be refused on registration and renewal. The Worker therefore
+sends `claude` for `anthropic` until the shim is removed; the removal order is the Worker switching to the vendor id
+first, and only after that the api-server dropping the `claude` alias.
 
 ## What operators see
 
-- A Worker keeps working on the old names. `scripts/setup.sh` and `scripts/oss-smoke.sh` write
-  `model-credential-anthropic` and a Worker with only `claude-oauth-token` still reads it.
+- A Worker keeps working on the old names: one with only `claude-oauth-token` still reads it.
+- `scripts/setup.sh` and `scripts/oss-smoke.sh` write only `model-credential-anthropic`, and a Worker image older than
+  this change reads only `claude-oauth-token`, so re-running setup needs a current Worker image.
 - The e2e stack sets `MODEL_API_URL_ANTHROPIC` and mounts `e2e/credentials/model-credential-anthropic`.
 - A project's runtime appears as a select in the project forms, defaulting to the installation default.
 - A run whose template turns on repo sessions against a runtime without `repo_sessions` is refused at start with a
@@ -94,11 +100,13 @@ kind); the overlay's compile fix lands with this change.
   would let a resumed node meet a transcript written by a different runtime. One runtime per run keeps that out of
   scope.
 - **Send only the new names.** A Worker or API server on the previous release would not understand them, and the two are
-  deployed independently. Sending both and reading both is what lets either side move first.
+  deployed independently. Each name's reader moves first, so a rename ships as an old name that stays readable
+  before any peer is asked to send the new one.
 - **A Go-test-only neutrality check.** It would cover the Worker and orchestrator but not the Java sources or the bash
   driver, which is where vendor names crept in first. A script over `git ls-files` covers all three and fails in the
   same Gradle test run.
 - **Read the runtime live from the project.** The snapshot is rebuilt on every use, so an edit to the project would change
   the runtime of a run already launched.
-- **Allow vendor names by file instead of by line.** A whole-file exemption lets new vendor references into an
-  exempted file unnoticed; a line-level entry names exactly what is permitted and goes stale visibly.
+- **Allow vendor names by file alone.** A whole-file exemption lets new vendor references into an exempted file
+  unnoticed. Each entry is a path pattern plus a line pattern, so what is permitted is named and a stale entry fails;
+  a file that exists only to hold a shim may use a line pattern covering all its vendor words.

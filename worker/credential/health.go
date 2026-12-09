@@ -14,8 +14,14 @@ const (
 	KindRegistry Kind = "registry"
 )
 
-// ModelKind is the Kind of a model vendor's credential: the vendor id itself.
-func ModelKind(vendor string) Kind { return Kind(vendor) }
+// ModelKind is the Kind of a model vendor's credential: the vendor id, or the legacy kind an
+// older API server still requires where the vendor has one.
+func ModelKind(vendor string) Kind {
+	if legacy := legacyModelKind(vendor); legacy != "" {
+		return Kind(legacy)
+	}
+	return Kind(vendor)
+}
 
 // reportKinds is the order every full report is built in: GitHub, then the model vendors sorted,
 // then the registry, so a reader never has to guess which entry is missing from an incomplete

@@ -88,6 +88,17 @@ class GitRepoServiceTest extends SharedContextTest {
     }
 
     @Test
+    void updateGitRepo_auditDetailCarriesTheRuntimeChange() {
+        var created = service.create(withRuntime("https://github.com/test/rt-audit", null));
+
+        service.update(created.id(), withRuntime("https://github.com/test/rt-audit", "claude-code"));
+
+        var detail = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(auditSink).record(eq(AuditSink.REPO_UPDATED), eq("git_repo"), eq(created.id()), detail.capture());
+        assertThat(detail.getValue()).contains("\"runtime\":\"claude-code\"");
+    }
+
+    @Test
     void updateGitRepo_omittedRuntime_clearsIt() {
         var created = service.create(withRuntime("https://github.com/test/rt-clear", "claude-code"));
 

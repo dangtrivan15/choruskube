@@ -352,11 +352,16 @@ public class GraphSnapshotBuilder {
         return new ResolvedRepos(List.of(), null);
     }
 
-    /** The software project {@link #resolveGitRepos} would pick for these inputs, or null when none applies. */
+    /**
+     * The software project {@link #resolveGitRepos} would pick for these inputs, or null when none applies.
+     * A legacy {@code git_repo_id} input resolves to that repo, which is the project whose image the run uses.
+     */
     @Nullable
     @Transactional(readOnly = true)
     public SoftwareProject projectFor(UUID graphTemplateId, Map<String, Object> inputs) {
-        return resolveGitRepos(graphTemplateId, inputs).project();
+        ResolvedRepos resolved = resolveGitRepos(graphTemplateId, inputs);
+        if (resolved.project() != null) return resolved.project();
+        return resolved.repos().isEmpty() ? null : resolved.repos().get(0);
     }
 
     /** An agent-launching node's label and the runtime capabilities it cannot run without. */

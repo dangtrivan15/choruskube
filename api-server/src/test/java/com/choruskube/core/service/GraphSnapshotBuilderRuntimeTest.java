@@ -80,6 +80,22 @@ class GraphSnapshotBuilderRuntimeTest extends SharedContextTest {
     }
 
     @Test
+    void projectFor_legacyGitRepoId_isThatRepoSoItsRuntimeApplies() {
+        GitRepo repo = new GitRepo();
+        repo.setName("legacy-" + UUID.randomUUID());
+        repo.setUrl("https://github.com/test/legacy");
+        repo.setSecrets("[]");
+        repo.setRuntime("mock");
+        repo = gitRepoRepo.save(repo);
+
+        var project = snapshotBuilder.projectFor(
+                UUID.randomUUID(), java.util.Map.of("git_repo_id", repo.getId().toString()));
+
+        assertThat(project).isNotNull();
+        assertThat(project.getRuntime()).isEqualTo("mock");
+    }
+
+    @Test
     void agentNodeRequirements_stringTrue_requiresRepoSessions() {
         UUID id = templateWith(ExecutorType.ai, "{\"repo_sessions\":\"true\"}");
 

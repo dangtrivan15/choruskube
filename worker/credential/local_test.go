@@ -704,7 +704,7 @@ func TestLocalApp_422_NamesRequestedReposAndAccount_NextCallRefetchesInstallatio
 func TestLocalAgentCredentials(t *testing.T) {
 	clearEnv(t)
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "claude-oauth-token"), "sk-ant-oat-file\n")
+	writeFile(t, filepath.Join(dir, "model-credential-anthropic"), "sk-ant-oat-file\n")
 	writeFile(t, filepath.Join(dir, "registry", "host"), "registry.example.test\n")
 	writeFile(t, filepath.Join(dir, "registry", "username"), "puller\n")
 	writeFile(t, filepath.Join(dir, "registry", "password"), "pull-secret\n")
@@ -735,7 +735,7 @@ func TestLocalAgentCredentialsEnvFallback(t *testing.T) {
 func TestLocalAgentCredentialsTokenOnlyLeavesRegistryNil(t *testing.T) {
 	clearEnv(t)
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "claude-oauth-token"), "sk-ant-oat-file")
+	writeFile(t, filepath.Join(dir, "model-credential-anthropic"), "sk-ant-oat-file")
 
 	agent, err := NewLocal(dir, &fakeMinter{}, nil, newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), Agent{}, "anthropic")
 
@@ -760,7 +760,7 @@ func TestLocalAgentCredentialsNoModelCredentialForAClaudeNodeIsAnError(t *testin
 func TestLocalAgentCredentialsIgnoresWhatPrepareAttached(t *testing.T) {
 	clearEnv(t)
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "claude-oauth-token"), "sk-ant-own")
+	writeFile(t, filepath.Join(dir, "model-credential-anthropic"), "sk-ant-own")
 
 	attached := Agent{
 		ModelCredential: "sk-ant-attached",
@@ -789,7 +789,7 @@ func TestLocalAgentCredentialsRegistryOnlyStillNeedsAClaudeToken(t *testing.T) {
 func TestLocalAgentCredentialsScriptNodeGetsNoModelCredential(t *testing.T) {
 	clearEnv(t)
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "claude-oauth-token"), "sk-ant-own")
+	writeFile(t, filepath.Join(dir, "model-credential-anthropic"), "sk-ant-own")
 	writeFile(t, filepath.Join(dir, "registry", "host"), "registry.example.test")
 	writeFile(t, filepath.Join(dir, "registry", "username"), "puller")
 	writeFile(t, filepath.Join(dir, "registry", "password"), "pull-secret")
@@ -1093,7 +1093,7 @@ func TestCheckHealthChecksEveryKindConcurrently(t *testing.T) {
 	clearEnv(t)
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "github-pat"), "ghp_filetoken")
-	writeFile(t, filepath.Join(dir, "claude-oauth-token"), "sk-ant-token")
+	writeFile(t, filepath.Join(dir, "model-credential-anthropic"), "sk-ant-token")
 	writeFile(t, filepath.Join(dir, "registry", "host"), "registry.example.com")
 	writeFile(t, filepath.Join(dir, "registry", "username"), "robot")
 	writeFile(t, filepath.Join(dir, "registry", "password"), "secret")
@@ -1108,8 +1108,8 @@ func TestCheckHealthChecksEveryKindConcurrently(t *testing.T) {
 	for _, r := range results {
 		assert.Equal(t, StatusValid, r.Status, "%s: the startup check must wait one read timeout, not one per kind", r.Kind)
 	}
-	assert.Equal(t, []Kind{KindGitHub, ModelKind("anthropic"), KindRegistry},
-		[]Kind{results[0].Kind, results[1].Kind, results[2].Kind}, "the report keeps one fixed order")
+	assert.Equal(t, []Kind{KindGitHub, "claude", KindRegistry},
+		[]Kind{results[0].Kind, results[1].Kind, results[2].Kind}, "the report keeps one fixed order, anthropic under its legacy kind")
 }
 
 // -----------------------------------------------------------------------------------
@@ -1141,7 +1141,7 @@ func TestCheckHealthModel_FollowsTheCheckersOutcome(t *testing.T) {
 		t.Run(string(status), func(t *testing.T) {
 			clearEnv(t)
 			dir := t.TempDir()
-			writeFile(t, filepath.Join(dir, "claude-oauth-token"), "sk-ant-oat-file")
+			writeFile(t, filepath.Join(dir, "model-credential-anthropic"), "sk-ant-oat-file")
 			anthropicChecker := &fakeAnthropicChecker{status: status, detail: "detail"}
 			p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), anthropicCheckers(anthropicChecker), defaultRegistryChecker)
 
@@ -1375,7 +1375,7 @@ func TestCheckHealthAndGitHubTokenNeverLeakACredential(t *testing.T) {
 	clearEnv(t)
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "github-pat"), pat)
-	writeFile(t, filepath.Join(dir, "claude-oauth-token"), claude)
+	writeFile(t, filepath.Join(dir, "model-credential-anthropic"), claude)
 	writeFile(t, filepath.Join(dir, "registry", "host"), "registry.example.test")
 	writeFile(t, filepath.Join(dir, "registry", "username"), "puller")
 	writeFile(t, filepath.Join(dir, "registry", "password"), registryPassword)
@@ -1410,7 +1410,7 @@ func newTokenLocal(dir string) *local {
 func TestLocal_ModelCredential_ReadsTheFolderOnEveryCall(t *testing.T) {
 	clearEnv(t)
 	dir := t.TempDir()
-	file := filepath.Join(dir, "claude-oauth-token")
+	file := filepath.Join(dir, "model-credential-anthropic")
 	p := newTokenLocal(dir)
 
 	require.NoError(t, os.WriteFile(file, []byte("a\n"), 0o600))
@@ -1521,7 +1521,7 @@ func TestCheckHealth_OneResultPerVendor(t *testing.T) {
 	results := p.CheckHealth(context.Background())
 
 	require.Len(t, results, 3)
-	assert.Equal(t, []Kind{KindGitHub, "anthropic", KindRegistry}, []Kind{results[0].Kind, results[1].Kind, results[2].Kind})
+	assert.Equal(t, []Kind{KindGitHub, "claude", KindRegistry}, []Kind{results[0].Kind, results[1].Kind, results[2].Kind})
 }
 
 func TestCheckHealth_VendorsReportInSortedOrder(t *testing.T) {
@@ -1531,6 +1531,6 @@ func TestCheckHealth_VendorsReportInSortedOrder(t *testing.T) {
 	results := p.CheckHealth(context.Background())
 
 	require.Len(t, results, 4)
-	assert.Equal(t, []Kind{KindGitHub, "anthropic", "v2", KindRegistry},
+	assert.Equal(t, []Kind{KindGitHub, "claude", "v2", KindRegistry},
 		[]Kind{results[0].Kind, results[1].Kind, results[2].Kind, results[3].Kind})
 }

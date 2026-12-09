@@ -2,7 +2,7 @@
 # Fails when vendor-neutral code names a model vendor or its CLI.
 #
 # Scope: the api-server main sources, the orchestrator and Worker Go sources (tests and
-# worker/anthropic excluded) and the agent-base driver. A hit passes only through a line in
+# worker/anthropic and the worker/cmd/model-proxy-dev harness excluded) and the agent-base driver. A hit passes only through a line in
 # scripts/vendor-neutrality-allowlist.txt: <path ERE><TAB><line ERE><TAB><reason>. The reason
 # starts with data:, vendor:, shim: or template:. An entry that matches no hit fails too, so
 # a removed shim cannot leave a stale licence behind.
@@ -26,6 +26,7 @@ while IFS= read -r -d '' file; do
     api-server/src/main/java/*) ;;
     orchestrator/*.go) ;;
     worker/anthropic/*) continue ;;
+    worker/cmd/model-proxy-dev/*) continue ;;
     worker/*.go) ;;
     agent-images/agent-base/test/*) continue ;;
     agent-images/agent-base/*) ;;
