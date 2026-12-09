@@ -8,6 +8,7 @@ import com.choruskube.core.exception.BadRequestException;
 import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.GateClaimConflictException;
 import com.choruskube.core.exception.NotFoundException;
+import com.choruskube.core.exception.UnknownAgentRuntimeException;
 import com.choruskube.core.exception.ValidationException;
 import com.choruskube.core.model.*;
 import com.choruskube.core.model.enums.NodeExecutionStatus;
@@ -17,6 +18,9 @@ import com.choruskube.core.model.enums.WorkflowRunStatus;
 import com.choruskube.core.observability.AuditSink;
 import com.choruskube.core.observability.UsageSink;
 import com.choruskube.core.repository.*;
+import com.choruskube.core.runtime.AgentRuntime;
+import com.choruskube.core.runtime.AgentRuntimeCatalog;
+import com.choruskube.core.runtime.RuntimeCapabilityPreflight;
 import com.choruskube.core.scope.ScopeProvider;
 import com.choruskube.core.specification.LikePatterns;
 import com.choruskube.core.util.NodeExecutionUtil;
@@ -102,6 +106,8 @@ public class RunService {
     private final GateRecheckService gateRecheck;
     private final GateFinalizeService gateFinalize;
     private final StorySpecService storySpecService;
+    private final AgentRuntimeCatalog runtimeCatalog;
+    private final RuntimeCapabilityPreflight runtimeCapabilityPreflight;
 
     @Value("${temporal.task-queue}")
     private String taskQueue;
@@ -146,7 +152,9 @@ public class RunService {
             TaskSettlementService taskSettlement,
             GateRecheckService gateRecheck,
             @Lazy GateFinalizeService gateFinalize,
-            StorySpecService storySpecService) {
+            StorySpecService storySpecService,
+            AgentRuntimeCatalog runtimeCatalog,
+            RuntimeCapabilityPreflight runtimeCapabilityPreflight) {
         this.runRepo = runRepo;
         this.execRepo = execRepo;
         this.edgeRepo = edgeRepo;
@@ -187,6 +195,8 @@ public class RunService {
         this.gateRecheck = gateRecheck;
         this.gateFinalize = gateFinalize;
         this.storySpecService = storySpecService;
+        this.runtimeCatalog = runtimeCatalog;
+        this.runtimeCapabilityPreflight = runtimeCapabilityPreflight;
     }
 
     @Transactional
@@ -226,6 +236,14 @@ public class RunService {
         // leaves nothing to roll back. uploadService.copyStagingToRun below is handed exactly
         // this map and never re-reads request.inputAttachmentRefs() itself.
         Map<String, String> admittedInputRefs = uploadService.admitStagingRefs(request.inputAttachmentRefs());
+
+        // Always overwritten: a client-supplied runtime must never reach the snapshot. Refused here,
+        // before the run row exists, so a bad runtime leaves nothing to roll back.
+        SoftwareProject project = snapshotBuilder.projectFor(template.getId(), mergedInputs);
+        AgentRuntime runtime = resolveRuntime(project);
+        mergedInputs.put("runtime", runtime.name());
+        mergedInputs.put("model_vendor", runtime.modelVendor());
+        runtimeCapabilityPreflight.check(template.getId(), runtime);
 
         WorkflowRun run = new WorkflowRun();
         run.setGraphTemplateId(request.graphTemplateId());
@@ -1041,6 +1059,15 @@ public class RunService {
                         e.getLabel(),
                         e.getCompletedAt()))
                 .toList();
+    }
+
+    private AgentRuntime resolveRuntime(SoftwareProject project) {
+        String requested = project == null ? null : project.getRuntime();
+        try {
+            return runtimeCatalog.resolve(requested);
+        } catch (UnknownAgentRuntimeException e) {
+            throw new UnknownAgentRuntimeException(project.getName(), requested);
+        }
     }
 
     Map<String, Object> mergeInputs(GraphTemplate template, Map<String, Object> userInputs) {

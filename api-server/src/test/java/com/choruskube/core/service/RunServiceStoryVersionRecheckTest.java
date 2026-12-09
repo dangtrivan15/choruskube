@@ -148,7 +148,10 @@ class RunServiceStoryVersionRecheckTest {
                 null, // taskSettlement
                 gateRecheck,
                 gateFinalize,
-                storySpecService);
+                storySpecService,
+                null, // runtimeCatalog
+                null // runtimeCapabilityPreflight
+                );
 
         when(storagePrefixResolver.storagePrefixForRun(runId)).thenReturn("acme");
         // Containment itself is RunStorageScopeTest's and ArtifactRefContainmentIntegrationTest's

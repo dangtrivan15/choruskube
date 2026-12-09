@@ -18,15 +18,19 @@ import com.choruskube.core.repository.RepoGroupDependencyRepository;
 import com.choruskube.core.repository.SoftwareProjectRepository;
 import com.choruskube.core.repository.TemplateEdgeRepository;
 import com.choruskube.core.repository.TemplateNodeRepository;
+import com.choruskube.core.runtime.RuntimeCapability;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import jakarta.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -346,6 +350,47 @@ public class GraphSnapshotBuilder {
         GitRepo single = resolveGitRepo(inputs);
         if (single != null) return new ResolvedRepos(List.of(single), null);
         return new ResolvedRepos(List.of(), null);
+    }
+
+    /** The software project {@link #resolveGitRepos} would pick for these inputs, or null when none applies. */
+    @Nullable
+    @Transactional(readOnly = true)
+    public SoftwareProject projectFor(UUID graphTemplateId, Map<String, Object> inputs) {
+        return resolveGitRepos(graphTemplateId, inputs).project();
+    }
+
+    /** An agent-launching node's label and the runtime capabilities it cannot run without. */
+    public record NodeRuntimeRequirement(String label, Set<RuntimeCapability> required) {}
+
+    /** One entry per node that launches an agent, by the same effective executor type the snapshot carries. */
+    @Transactional(readOnly = true)
+    public List<NodeRuntimeRequirement> agentNodeRequirements(UUID graphTemplateId) {
+        List<NodeRuntimeRequirement> result = new ArrayList<>();
+        for (TemplateNode tn : templateNodeRepo.findByGraphTemplateId(graphTemplateId)) {
+            NodeDefinition nd = nodeDefRepo
+                    .findById(tn.getNodeDefinitionId())
+                    .orElseThrow(() -> new RuntimeException("NodeDefinition not found: " + tn.getNodeDefinitionId()));
+            if (!ExecutorType.launchesAgent(effectiveExecutorType(nd, tn.getConfigOverrides()))) {
+                continue;
+            }
+            Set<RuntimeCapability> required = EnumSet.noneOf(RuntimeCapability.class);
+            if (wantsRepoSessions(tn.getConfigOverrides())) {
+                required.add(RuntimeCapability.REPO_SESSIONS);
+            }
+            result.add(new NodeRuntimeRequirement(tn.getLabel(), required));
+        }
+        return result;
+    }
+
+    // Seeders write the string "true"; a JSON boolean is accepted too.
+    private boolean wantsRepoSessions(String configOverridesJson) {
+        if (configOverridesJson == null || configOverridesJson.isBlank()) return false;
+        try {
+            JsonNode flag = objectMapper.readTree(configOverridesJson).path("repo_sessions");
+            return flag.isBoolean() ? flag.asBoolean() : "true".equalsIgnoreCase(flag.asText(""));
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private Map<UUID, List<UUID>> dependenciesByRepo(UUID groupId) {

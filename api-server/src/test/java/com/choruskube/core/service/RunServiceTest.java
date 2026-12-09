@@ -158,7 +158,9 @@ class RunServiceTest {
                 null, // taskSettlement - unused (no terminal status transitions exercised)
                 org.mockito.Mockito.mock(GateRecheckService.class),
                 org.mockito.Mockito.mock(GateFinalizeService.class),
-                null // storySpecService
+                null, // storySpecService
+                null, // runtimeCatalog
+                null // runtimeCapabilityPreflight
                 );
     }
 
