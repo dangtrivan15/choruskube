@@ -73,8 +73,8 @@ root so its settings, hooks and rules apply. You coordinate them with the
 - **Make each instruction self-contained.** A session cannot see this
   conversation, so give it everything it needs, including any paths under
   /workspace/in it should read.
-- **Choose each request's `model`:** `sonnet` for mechanical work, `opus` for work
-  that needs judgment.
+- **Choose each request's `model`:** `fast` for quick lookups and mechanical work,
+  `deep` for harder questions and work that needs judgment.
 - **Questions come back as answers.** A session that needs input ends its answer
   with a question; reply with another `ask_repos` call to that repository.
 - **Never start `claude` yourself**, through Bash or any other way.
@@ -95,20 +95,23 @@ repo_sessions_root_settings() {
     fi
 }
 
+# deep and fast are the adapter's models for the two tiers, which the server maps ask_repos's
+# `model` through; both are required.
 # An empty model or effort is left out, so the server falls back to claude's own default.
 # timeout is ExecutorType.ai's cap on a node's timeout, in ms, so Temporal's deadline, not
 # this, ends a long call; test-repo-session-lib.sh holds the two equal.
 # The base URL goes in args: Claude Code strips the OAuth token from an MCP server's env, and the
 # server must not rely on inheriting the rest.
 repo_sessions_write_mcp_config() {
-    local dir="$1" turns="$2" model="$3" effort="$4"
+    local dir="$1" turns="$2" model="$3" effort="$4" deep="$5" fast="$6"
     jq -n --arg server "$REPO_SESSION_SERVER" --arg config "$REPO_SESSION_CONFIG" --arg dir "$dir" \
-        --arg turns "$turns" --arg model "$model" --arg effort "$effort" --arg base "${ANTHROPIC_BASE_URL:-}" \
+        --arg turns "$turns" --arg model "$model" --arg effort "$effort" --arg deep "$deep" --arg fast "$fast" --arg base "${ANTHROPIC_BASE_URL:-}" \
         '{mcpServers: {"repo-session": {
             command: "node",
             args: ([$server, "--config", $config, "--state-dir", $dir, "--max-turns", $turns]
                 + (if $model == "" then [] else ["--model", $model] end)
                 + (if $effort == "" then [] else ["--effort", $effort] end)
+                + ["--deep-model", $deep, "--fast-model", $fast]
                 + ["--system-prompt-file", ($dir + "/repo-session-system-prompt.md")]
                 + (if $base == "" then [] else ["--anthropic-base-url", $base] end)),
             timeout: 86400000

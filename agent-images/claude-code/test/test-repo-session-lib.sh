@@ -141,6 +141,8 @@ for needle in '{{REPO}}' '/workspace/out' 'report-result' '`artifact`' 'roadmap'
     'Never start `claude`'; do
   grep -qF -- "$needle" "$PROMPT_MD" && ok "prompt.md mentions $needle" || fail "prompt.md mentions $needle"
 done
+grep -qF '`fast`' <<< "$SECTION_MULTI" && grep -qF '`deep`' <<< "$SECTION_MULTI" \
+  && ok "root prompt names the deep and fast tiers" || fail "root prompt names the deep and fast tiers"
 # A node-level tool run from one repo's session acts for the whole node: run-all-tests runs
 # every repo's tests while their sessions edit, and writes the node's outputs.
 OUTPUTS_RULE=$(awk '/^- \*\*The node.s outputs/{f=1; print; next} f && /^- \*\*/{exit} f' "$PROMPT_MD")
@@ -163,7 +165,7 @@ grep -qx 'BASE PROMPT BODY' "$SP" \
 # --- Test 6: mcp.json ---
 # An agent pod exports it; these cases set it only where they mean to.
 unset ANTHROPIC_BASE_URL
-repo_sessions_write_mcp_config "$SD" 150 opus high
+repo_sessions_write_mcp_config "$SD" 150 opus high opus sonnet
 MCP="$SD/mcp.json"
 [ "$(jq -r '.mcpServers["repo-session"].command' "$MCP")" = "node" ] \
   && ok "mcp.json: repo-session runs on node" || fail "mcp.json: repo-session runs on node"
@@ -176,23 +178,23 @@ AI_CAP=$(sed -n 's/^ *ai(\([0-9_]*\)),.*/\1/p' "$EXECUTOR_TYPE_JAVA" 2>/dev/null
   || fail "mcp.json: timeout is ExecutorType.ai's cap in ms (cap '${AI_CAP}', got $(jq '.mcpServers["repo-session"].timeout' "$MCP"))"
 EXPECTED_ARGS=$(jq -cn --arg s "$SERVER" --arg d "$SD" \
   '[$s, "--config", "/workspace/config.json", "--state-dir", $d, "--max-turns", "150",
-    "--model", "opus", "--effort", "high", "--system-prompt-file", ($d + "/repo-session-system-prompt.md")]')
+    "--model", "opus", "--effort", "high", "--deep-model", "opus", "--fast-model", "sonnet", "--system-prompt-file", ($d + "/repo-session-system-prompt.md")]')
 [ "$(jq -c '.mcpServers["repo-session"].args' "$MCP")" = "$EXPECTED_ARGS" ] \
   && ok "mcp.json: server args with model and effort" \
   || fail "mcp.json: server args with model and effort ($(jq -c '.mcpServers["repo-session"].args' "$MCP"))"
 
-repo_sessions_write_mcp_config "$SD" 100 "" ""
+repo_sessions_write_mcp_config "$SD" 100 "" "" opus sonnet
 EXPECTED_ARGS=$(jq -cn --arg s "$SERVER" --arg d "$SD" \
   '[$s, "--config", "/workspace/config.json", "--state-dir", $d, "--max-turns", "100",
-    "--system-prompt-file", ($d + "/repo-session-system-prompt.md")]')
+    "--deep-model", "opus", "--fast-model", "sonnet", "--system-prompt-file", ($d + "/repo-session-system-prompt.md")]')
 [ "$(jq -c '.mcpServers["repo-session"].args' "$MCP")" = "$EXPECTED_ARGS" ] \
   && ok "mcp.json: no --model/--effort when unset" \
   || fail "mcp.json: no --model/--effort when unset ($(jq -c '.mcpServers["repo-session"].args' "$MCP"))"
 
-ANTHROPIC_BASE_URL=http://w/api/v1/model/anthropic/r/e repo_sessions_write_mcp_config "$SD" 100 "" ""
+ANTHROPIC_BASE_URL=http://w/api/v1/model/anthropic/r/e repo_sessions_write_mcp_config "$SD" 100 "" "" opus sonnet
 EXPECTED_ARGS=$(jq -cn --arg s "$SERVER" --arg d "$SD" \
   '[$s, "--config", "/workspace/config.json", "--state-dir", $d, "--max-turns", "100",
-    "--system-prompt-file", ($d + "/repo-session-system-prompt.md"),
+    "--deep-model", "opus", "--fast-model", "sonnet", "--system-prompt-file", ($d + "/repo-session-system-prompt.md"),
     "--anthropic-base-url", "http://w/api/v1/model/anthropic/r/e"]')
 [ "$(jq -c '.mcpServers["repo-session"].args' "$MCP")" = "$EXPECTED_ARGS" ] \
   && ok "mcp.json: ends with --anthropic-base-url when ANTHROPIC_BASE_URL is set" \
@@ -202,7 +204,7 @@ EXPECTED_ARGS=$(jq -cn --arg s "$SERVER" --arg d "$SD" \
 SERVER_CONFIG="$TESTDIR/server-config.json"
 jq -n --argjson r "$TWO" '{repos: $r}' > "$SERVER_CONFIG"
 REPO_SESSION_CONFIG="$SERVER_CONFIG"
-repo_sessions_write_mcp_config "$SD" 100 "" ""
+repo_sessions_write_mcp_config "$SD" 100 "" "" opus sonnet
 MCP_ARGS=()
 while IFS= read -r a; do MCP_ARGS+=("$a"); done < <(jq -r '.mcpServers["repo-session"].args[]' "$MCP")
 set +e

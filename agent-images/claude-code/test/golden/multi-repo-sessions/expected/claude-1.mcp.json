@@ -12,6 +12,10 @@
         "100",
         "--model",
         "sonnet",
+        "--deep-model",
+        "opus",
+        "--fast-model",
+        "sonnet",
         "--system-prompt-file",
         "<RS_DIR>/repo-session-system-prompt.md"
       ],
