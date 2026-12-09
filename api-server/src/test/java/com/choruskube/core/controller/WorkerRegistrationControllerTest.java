@@ -35,7 +35,7 @@ class WorkerRegistrationControllerTest extends SharedContextTest {
 
     private static final String NOT_HELD_HEALTH = "\"credentialHealth\":["
             + "{\"kind\":\"github\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"2026-11-04T00:00:00Z\"},"
-            + "{\"kind\":\"claude\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"2026-11-04T00:00:00Z\"},"
+            + "{\"kind\":\"anthropic\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"2026-11-04T00:00:00Z\"},"
             + "{\"kind\":\"registry\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"2026-11-04T00:00:00Z\"}]";
 
     private static final String BODY =
@@ -189,5 +189,17 @@ class WorkerRegistrationControllerTest extends SharedContextTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(malformedHealth))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void register_legacyClaudeKind_400() throws Exception {
+        String body = BODY.replace("\"kind\":\"anthropic\"", "\"kind\":\"claude\"");
+
+        mockMvc.perform(post("/worker/register")
+                        .header("Authorization", "Bearer " + TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("claude")));
     }
 }

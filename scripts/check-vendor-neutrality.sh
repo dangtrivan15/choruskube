@@ -4,14 +4,14 @@
 # Scope: the api-server main sources, the orchestrator and Worker Go sources (tests and
 # worker/anthropic and the worker/cmd/model-proxy-dev harness excluded) and the agent-base driver. A hit passes only through a line in
 # scripts/vendor-neutrality-allowlist.txt: <path ERE><TAB><line ERE><TAB><reason>. The reason
-# starts with data:, vendor:, shim: or template:. An entry that matches no hit fails too, so
-# a removed shim cannot leave a stale licence behind.
+# starts with data: or vendor:. An entry that matches no hit fails too, so
+# a removed use cannot leave a stale licence behind.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 ALLOWLIST=scripts/vendor-neutrality-allowlist.txt
-PATTERN='claude|anthropic'
+PATTERN='claude|anthropic|\<(opus|sonnet|haiku)\>'
 TAB=$'\t'
 
 list_file=$(mktemp)
@@ -64,9 +64,9 @@ if [ -f "$ALLOWLIST" ]; then
       continue
     fi
     case "$reason" in
-      data:*|vendor:*|shim:*|template:*) ;;
+      data:*|vendor:*) ;;
       *)
-        echo "check-vendor-neutrality: allowlist entry has a reason without a known prefix (data:, vendor:, shim:, template:): $entry" >&2
+        echo "check-vendor-neutrality: allowlist entry has a reason without a known prefix (data:, vendor:): $entry" >&2
         fail=1
         continue
         ;;
@@ -100,7 +100,7 @@ if [ -n "$unlisted" ]; then
   {
     echo "check-vendor-neutrality: vendor name in neutral code:"
     printf '%s' "$unlisted"
-    echo "Reword it neutrally, or add an allowlist line with a data:/vendor:/shim:/template: reason."
+    echo "Reword it neutrally, or add an allowlist line with a data:/vendor: reason."
   } >&2
   fail=1
 fi

@@ -38,10 +38,6 @@ public class WorkloadService {
 
     private static final Logger log = LoggerFactory.getLogger(WorkloadService.class);
 
-    // Workers that predate modelCredentials read only claudeOAuthToken; drop this once every
-    // Fleet's Worker reads modelCredentials.
-    private static final String LEGACY_CLAUDE_TOKEN_VENDOR = "anthropic";
-
     private final NodeExecutionRepository execRepo;
     private final RunEventPublisher eventPublisher;
     private final WorkflowRunRepository runRepo;
@@ -114,7 +110,6 @@ public class WorkloadService {
                 params.agentMemoryRequest(),
                 params.dindMemoryRequest(),
                 memoryCeilingExempt(runId),
-                LEGACY_CLAUDE_TOKEN_VENDOR.equals(modelVendor) ? modelCredential : null,
                 agent.registryCredentials(),
                 namespace,
                 params.identity() != null ? params.identity().name() : null,

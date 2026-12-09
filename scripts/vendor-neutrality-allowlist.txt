@@ -1,12 +1,8 @@
 # Vendor names allowed in neutral code. Format: <path ERE><TAB><line ERE><TAB><reason>.
 # Reason prefixes: data: a vendor id or image name as a value (permanent); vendor: the
-# vendor-adapter registration point (permanent); shim: goes with the compatibility shims;
-# template: prompt text, which moves with model tiers.
+# vendor-adapter registration point (permanent).
 agent-images/agent-base/system_prompt\.md	CLAUDE\.md	data: the file name of the repo instruction file agents read
 api-server/src/main/java/com/choruskube/core/config/(DeliveryPrompts|TaskDeliveryPrompts)\.java	CLAUDE\.md	data: the file name of the repo instruction file agents read
-api-server/src/main/java/com/choruskube/core/dto/PrepareWorkloadResponse\.java	claudeOAuthToken	shim: the legacy prepare field, sent only for vendor anthropic, read by Workers that predate modelCredentials
 api-server/src/main/java/com/choruskube/core/model/CredentialKind\.java	ANTHROPIC\("anthropic"\)	data: the anthropic credential kind and its wire id
-api-server/src/main/java/com/choruskube/core/model/CredentialKind\.java	"claude"|ANTHROPIC;|#ANTHROPIC	shim: fromWire reads the health kind a Worker built before the rename still reports
 api-server/src/main/java/com/choruskube/core/service/GateFinalizeService\.java	claude-code image	data: the claude-code image name in an operator-facing message
-api-server/src/main/java/com/choruskube/core/service/WorkloadService\.java	claudeOAuthToken|LEGACY_CLAUDE_TOKEN_VENDOR	shim: the legacy prepare field is filled for vendor anthropic only
 worker/vendors\.go	anthropic	vendor: the anthropic adapter import and registration

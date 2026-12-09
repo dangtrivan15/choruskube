@@ -53,7 +53,7 @@ fi
 rm -rf "$REPO"
 
 fresh_repo
-printf 'orchestrator/internal/gone\\.go%sClaude%sshim: nothing matches this any more\n' "$TAB" "$TAB" \
+printf 'orchestrator/internal/gone\\.go%sClaude%sdata: nothing matches this any more\n' "$TAB" "$TAB" \
   > "$REPO/scripts/vendor-neutrality-allowlist.txt"
 run_check
 if [ "$STATUS" -eq 1 ] && printf '%s' "$OUT" | grep -qF 'stale allowlist entry'; then
@@ -86,6 +86,32 @@ if [ "$STATUS" -eq 1 ] && printf '%s' "$OUT" | grep -qF 'reason'; then
   ok "a reason without a known prefix fails"
 else
   fail "a reason without a known prefix fails (status $STATUS, out: $OUT)"
+fi
+rm -rf "$REPO"
+
+for prefix in shim template; do
+  fresh_repo
+  printf '%s\n' 'package x;' '// talks to Claude' > "$REPO/orchestrator/internal/a.go"
+  printf 'orchestrator/internal/a\\.go%stalks to Claude%s%s: retired prefix\n' "$TAB" "$TAB" "$prefix" \
+    > "$REPO/scripts/vendor-neutrality-allowlist.txt"
+  run_check
+  if [ "$STATUS" -eq 1 ] && printf '%s' "$OUT" | grep -qF 'without a known prefix'; then
+    ok "a $prefix: reason is refused as an unknown prefix"
+  else
+    fail "a $prefix: reason is refused as an unknown prefix (status $STATUS, out: $OUT)"
+  fi
+  rm -rf "$REPO"
+done
+
+fresh_repo
+printf '%s\n' 'package x;' '// picks Opus for hard nodes' > "$REPO/orchestrator/internal/a.go"
+printf '%s\n' 'package x;' '// the opuses and a sonnetry' > "$REPO/orchestrator/internal/b.go"
+run_check
+if [ "$STATUS" -eq 1 ] && printf '%s' "$OUT" | grep -qF 'orchestrator/internal/a.go:2:' \
+  && ! printf '%s' "$OUT" | grep -qF 'b.go'; then
+  ok "a tier name is flagged as a whole word, case-insensitively"
+else
+  fail "a tier name is flagged as a whole word, case-insensitively (status $STATUS, out: $OUT)"
 fi
 rm -rf "$REPO"
 

@@ -1,6 +1,6 @@
 # Core talks to an agent runtime through an executable contract
 
-**Status:** current; its request table (no `iteration`) and its `describe` row ("Not called by the driver") are superseded by [2026-12-09---02-the-e2e-mock-is-a-second-agent-runtime](2026-12-09---02-the-e2e-mock-is-a-second-agent-runtime.md); its tier mapping is now what seeded templates name, see [2026-12-09---03-templates-name-a-model-tier-not-a-model](2026-12-09---03-templates-name-a-model-tier-not-a-model.md); its Compatibility section no longer holds for the Worker, the driver and the agent image, which speak only the vendor-keyed names: an agent node must name its runtime, and the Claude adapter refuses to start without the neutral env; the api-server side follows in a later change
+**Status:** current; its request table (no `iteration`) and its `describe` row ("Not called by the driver") are superseded by [2026-12-09---02-the-e2e-mock-is-a-second-agent-runtime](2026-12-09---02-the-e2e-mock-is-a-second-agent-runtime.md); its tier mapping is now what seeded templates name, see [2026-12-09---03-templates-name-a-model-tier-not-a-model](2026-12-09---03-templates-name-a-model-tier-not-a-model.md); its Compatibility section (a missing runtime reads as claude-code; the neutral env is optional) is superseded by [2026-12-10---01-the-worker-and-the-agent-speak-only-the-vendor-keyed-names](2026-12-10---01-the-worker-and-the-agent-speak-only-the-vendor-keyed-names.md)
 
 ## Context
 

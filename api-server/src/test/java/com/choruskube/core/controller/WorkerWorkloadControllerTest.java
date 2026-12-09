@@ -60,7 +60,6 @@ class WorkerWorkloadControllerTest {
                 "1792Mi",
                 "256Mi",
                 true,
-                "oauth-token",
                 null,
                 null,
                 "choruskube-agent",
@@ -79,6 +78,7 @@ class WorkerWorkloadControllerTest {
                 .andExpect(jsonPath("$.memoryCeilingExempt").value(true))
                 .andExpect(jsonPath("$.serviceAccount").value("choruskube-agent"))
                 .andExpect(jsonPath("$.modelCredentials.anthropic").value("oauth-token"))
+                .andExpect(jsonPath("$.claudeOAuthToken").doesNotExist())
                 .andExpect(jsonPath("$.githubTokenUrl").doesNotExist());
 
         verify(authorizer).requireMayActOn("ckw_abc", runId);
