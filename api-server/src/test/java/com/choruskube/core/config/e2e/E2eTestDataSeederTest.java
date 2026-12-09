@@ -179,7 +179,7 @@ class E2eTestDataSeederTest extends SharedContextTest {
     }
 
     private void assertRunsNoClaudeAndValidates(GraphTemplate copy) {
-        assertThat(snapshotBuilder.anyNodeRunsClaude(copy.getId()))
+        assertThat(snapshotBuilder.anyNodeLaunchesAgent(copy.getId()))
                 .as("the e2e stack has no Claude to run")
                 .isFalse();
         assertThat(graphValidationService

@@ -401,23 +401,18 @@ public class GraphSnapshotBuilder {
         return nd.getExecutorType().name();
     }
 
-    /** The one "runs Claude" rule the API server holds: neither a script nor a human node. */
-    static boolean runsClaude(String executorType) {
-        return !"script".equalsIgnoreCase(executorType) && !"human".equalsIgnoreCase(executorType);
-    }
-
     /**
-     * Whether any node of this template runs Claude, by the rule {@link #runsClaude} applies to
-     * each node's {@code effectiveExecutorType} — lets a credential check scope itself to AI runs
-     * without building the full snapshot.
+     * Whether any node of this template launches an agent, by the rule {@link ExecutorType#launchesAgent}
+     * applies to each node's {@code effectiveExecutorType} — lets a credential check scope itself to
+     * agent runs without building the full snapshot.
      */
     @Transactional(readOnly = true)
-    public boolean anyNodeRunsClaude(UUID graphTemplateId) {
+    public boolean anyNodeLaunchesAgent(UUID graphTemplateId) {
         for (TemplateNode tn : templateNodeRepo.findByGraphTemplateId(graphTemplateId)) {
             NodeDefinition nd = nodeDefRepo
                     .findById(tn.getNodeDefinitionId())
                     .orElseThrow(() -> new RuntimeException("NodeDefinition not found: " + tn.getNodeDefinitionId()));
-            if (runsClaude(effectiveExecutorType(nd, tn.getConfigOverrides()))) {
+            if (ExecutorType.launchesAgent(effectiveExecutorType(nd, tn.getConfigOverrides()))) {
                 return true;
             }
         }

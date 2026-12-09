@@ -422,36 +422,44 @@ public class GraphSnapshotBuilderTest extends SharedContextTest {
     }
 
     @Test
-    void anyNodeRunsClaude_trueForAnAiNode() {
+    void anyNodeLaunchesAgent_trueForAnAiNode() {
         UUID templateId = createTemplate();
         addNode(templateId, ExecutorType.ai, "{}");
 
-        assertThat(snapshotBuilder.anyNodeRunsClaude(templateId)).isTrue();
+        assertThat(snapshotBuilder.anyNodeLaunchesAgent(templateId)).isTrue();
     }
 
     @Test
-    void anyNodeRunsClaude_trueForABothNode() {
+    void anyNodeLaunchesAgent_trueForABothNode() {
         UUID templateId = createTemplate();
         addNode(templateId, ExecutorType.both, "{}");
 
-        assertThat(snapshotBuilder.anyNodeRunsClaude(templateId)).isTrue();
+        assertThat(snapshotBuilder.anyNodeLaunchesAgent(templateId)).isTrue();
     }
 
     @Test
-    void anyNodeRunsClaude_falseForScriptAndHumanOnly() {
+    void anyNodeLaunchesAgent_falseForScriptAndHumanOnly() {
         UUID templateId = createTemplate();
         addNode(templateId, ExecutorType.script, "{}");
         addNode(templateId, ExecutorType.human, "{}");
 
-        assertThat(snapshotBuilder.anyNodeRunsClaude(templateId)).isFalse();
+        assertThat(snapshotBuilder.anyNodeLaunchesAgent(templateId)).isFalse();
     }
 
     @Test
-    void anyNodeRunsClaude_followsAnOverrideToScript() throws Exception {
+    void anyNodeLaunchesAgent_falseForAHumanEntrypoint() {
+        UUID templateId = createTemplate();
+        addNode(templateId, ExecutorType.human, "{}");
+
+        assertThat(snapshotBuilder.anyNodeLaunchesAgent(templateId)).isFalse();
+    }
+
+    @Test
+    void anyNodeLaunchesAgent_followsAnOverrideToScript() throws Exception {
         UUID templateId = createTemplate();
         UUID templateNodeId = addNode(templateId, ExecutorType.ai, "{\"executor_type\":\"script\"}");
 
-        assertThat(snapshotBuilder.anyNodeRunsClaude(templateId)).isFalse();
+        assertThat(snapshotBuilder.anyNodeLaunchesAgent(templateId)).isFalse();
 
         WorkflowRun run = new WorkflowRun();
         run.setGraphTemplateId(templateId);
@@ -460,17 +468,17 @@ public class GraphSnapshotBuilderTest extends SharedContextTest {
         JsonNode snapshotJson = objectMapper.readTree(snapshotBuilder.buildSnapshotForRun(run));
         JsonNode node = findSnapshotNode(snapshotJson, templateNodeId);
 
-        // Same answer either way: anyNodeRunsClaude must never drift from the executor_type the
+        // Same answer either way: anyNodeLaunchesAgent must never drift from the executor_type the
         // snapshot hands the orchestrator for the same override.
         assertThat(node.get("executor_type").asText()).isEqualTo("script");
     }
 
     @Test
-    void anyNodeRunsClaude_followsAnOverrideToAi() {
+    void anyNodeLaunchesAgent_followsAnOverrideToAi() {
         UUID templateId = createTemplate();
         addNode(templateId, ExecutorType.script, "{\"executor_type\":\"ai\"}");
 
-        assertThat(snapshotBuilder.anyNodeRunsClaude(templateId)).isTrue();
+        assertThat(snapshotBuilder.anyNodeLaunchesAgent(templateId)).isTrue();
     }
 
     private UUID createTemplate() {

@@ -7,6 +7,7 @@ import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.executor.*;
 import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.WorkflowRun;
+import com.choruskube.core.model.enums.ExecutorType;
 import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.repository.NodeExecutionRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
@@ -87,7 +88,7 @@ public class WorkloadService {
 
         ExecutionParams params = resolveExecutionParams(nodeExecId, run, exec.getTemplateNodeId(), req);
 
-        WorkloadAgentCredentials agent = agentCredentialResolver.resolve(runId, runsClaude(params));
+        WorkloadAgentCredentials agent = agentCredentialResolver.resolve(runId, launchesAgent(params));
 
         // Launch namespace and the teardown namespace (resolved later through this same seam by the
         // /worker node-exec GET) must agree; one resolver for both is what guarantees it.
@@ -154,11 +155,11 @@ public class WorkloadService {
         log.info("Completed workload for execution {}: pod={}", nodeExecId, req.podName());
     }
 
-    // Delegates to GraphSnapshotBuilder's rule so launch preparation and a run-start pre-flight
-    // never disagree on which nodes run Claude.
-    private static boolean runsClaude(ExecutionParams params) {
+    // Shares ExecutorType's rule so launch preparation and a run-start pre-flight
+    // never disagree on which nodes launch an agent.
+    private static boolean launchesAgent(ExecutionParams params) {
         Object raw = params.configJson() != null ? params.configJson().getOrDefault("executor_type", "ai") : "ai";
-        return GraphSnapshotBuilder.runsClaude(String.valueOf(raw));
+        return ExecutorType.launchesAgent(String.valueOf(raw));
     }
 
     private ExecutionParams resolveExecutionParams(
