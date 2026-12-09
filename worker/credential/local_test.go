@@ -23,7 +23,7 @@ import (
 // own shell cannot decide the outcome.
 var envNames = []string{
 	"GITHUB_PAT", "GITHUB_APP_ID", "GITHUB_APP_INSTALLATION_ID", "GITHUB_APP_PRIVATE_KEY_PATH",
-	"CLAUDE_CODE_OAUTH_TOKEN", "REGISTRY_HOST", "REGISTRY_USERNAME", "REGISTRY_PASSWORD",
+	"CLAUDE_CODE_OAUTH_TOKEN", "MODEL_CREDENTIAL_ANTHROPIC", "MODEL_CREDENTIAL_V2", "REGISTRY_HOST", "REGISTRY_USERNAME", "REGISTRY_PASSWORD",
 }
 
 func clearEnv(t *testing.T) {
@@ -245,6 +245,11 @@ func (f *fakeAnthropicChecker) Check(_ context.Context, token string) (Status, s
 	return f.status, f.detail
 }
 
+// anthropicCheckers is the checker set a Worker holding only the anthropic vendor builds.
+func anthropicCheckers(c ModelChecker) map[string]ModelChecker {
+	return map[string]ModelChecker{"anthropic": c}
+}
+
 func defaultAnthropicChecker() *fakeAnthropicChecker {
 	return &fakeAnthropicChecker{status: StatusValid}
 }
@@ -261,7 +266,7 @@ func TestLocalPATFile(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "github-pat"), "ghp_filetoken\n")
 	scopes := scopesOf("acme/widgets")
 
-	p := NewLocal(dir, &fakeMinter{}, scopes, newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, &fakeMinter{}, scopes, newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 	tok, err := p.GitHubToken(context.Background(), uuid.New())
 
 	require.NoError(t, err)
@@ -279,7 +284,7 @@ func TestLocalAppMintsAndCaches(t *testing.T) {
 	clock := newClock()
 	minter := &fakeMinter{ttl: 60 * time.Minute}
 	scopes := scopesOf("acme/widgets")
-	p := NewLocal(dir, minter, scopes, clock.now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, scopes, clock.now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 	runID := uuid.New()
 
 	first, err := p.GitHubToken(context.Background(), runID)
@@ -309,7 +314,7 @@ func TestLocalAppTokenStillCachedBeforeTheMargin(t *testing.T) {
 	writeApp(t, dir, "1", "2", "pem")
 	clock := newClock()
 	minter := &fakeMinter{ttl: 60 * time.Minute}
-	p := NewLocal(dir, minter, scopesOf("acme/widgets"), clock.now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, scopesOf("acme/widgets"), clock.now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 	runID := uuid.New()
 
 	_, err := p.GitHubToken(context.Background(), runID)
@@ -326,7 +331,7 @@ func TestLocalAppTokenWithoutExpiryIsNotCached(t *testing.T) {
 	dir := t.TempDir()
 	writeApp(t, dir, "1", "2", "pem")
 	minter := &fakeMinter{} // zero ttl: the response carries no expires_at
-	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 	runID := uuid.New()
 
 	_, err := p.GitHubToken(context.Background(), runID)
@@ -342,7 +347,7 @@ func TestLocalAppRotatedCredentialsInvalidateTheCache(t *testing.T) {
 	dir := t.TempDir()
 	writeApp(t, dir, "1", "2", "pem-one")
 	minter := &fakeMinter{ttl: 60 * time.Minute}
-	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 	runID := uuid.New()
 
 	_, err := p.GitHubToken(context.Background(), runID)
@@ -363,7 +368,7 @@ func TestLocalAppMintFailureIsReturnedAndNotCached(t *testing.T) {
 	writeApp(t, dir, "1", "2", "SECRET-PEM-BODY")
 	boom := errors.New("GitHub API returned HTTP 502")
 	minter := &fakeMinter{ttl: time.Hour, err: boom}
-	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 	runID := uuid.New()
 
 	_, err := p.GitHubToken(context.Background(), runID)
@@ -386,7 +391,7 @@ func TestLocalAppConcurrentCallsMintOnce(t *testing.T) {
 	writeApp(t, dir, "1", "2", "pem")
 	minter := &fakeMinter{ttl: time.Hour}
 	runID := uuid.New()
-	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	var wg sync.WaitGroup
 	for i := 0; i < 20; i++ {
@@ -406,7 +411,7 @@ func TestLocalEnvFallback(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("GITHUB_PAT", "ghp_envtoken")
 
-	p := NewLocal(t.TempDir(), &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker) // dir exists, holds nothing
+	p := NewLocal(t.TempDir(), &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker) // dir exists, holds nothing
 	tok, err := p.GitHubToken(context.Background(), uuid.New())
 
 	require.NoError(t, err)
@@ -417,7 +422,7 @@ func TestLocalEnvFallbackWithNoDirectoryConfigured(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("GITHUB_PAT", "ghp_envtoken")
 
-	p := NewLocal("", &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal("", &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 	tok, err := p.GitHubToken(context.Background(), uuid.New())
 
 	require.NoError(t, err)
@@ -434,7 +439,7 @@ func TestLocalEnvFallbackMintsFromAnAppKeyFile(t *testing.T) {
 	t.Setenv("GITHUB_APP_PRIVATE_KEY_PATH", keyPath)
 	minter := &fakeMinter{ttl: time.Hour}
 
-	p := NewLocal(t.TempDir(), minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(t.TempDir(), minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 	_, err := p.GitHubToken(context.Background(), uuid.New())
 
 	require.NoError(t, err)
@@ -449,7 +454,7 @@ func TestLocalMountedFileBeatsEnv(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "github-pat"), "ghp_filetoken")
 
-	tok, err := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).GitHubToken(context.Background(), uuid.New())
+	tok, err := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).GitHubToken(context.Background(), uuid.New())
 
 	require.NoError(t, err)
 	assert.Equal(t, "ghp_filetoken", tok.Value, "the mounted folder is the deliberate setting; env is only a fallback")
@@ -460,7 +465,7 @@ func TestLocalRereadsRotatedFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "github-pat")
 	writeFile(t, path, "ghp_old")
-	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	first, err := p.GitHubToken(context.Background(), uuid.New())
 	require.NoError(t, err)
@@ -478,7 +483,7 @@ func TestLocalBlankFileFallsThroughToEnv(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "github-pat"), " \n")
 
-	tok, err := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).GitHubToken(context.Background(), uuid.New())
+	tok, err := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).GitHubToken(context.Background(), uuid.New())
 
 	require.NoError(t, err)
 	assert.Equal(t, "ghp_envtoken", tok.Value)
@@ -490,7 +495,7 @@ func TestLocalPartialAppNamesTheMissingFile(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "github-app", "app-id"), "1")
 	writeFile(t, filepath.Join(dir, "github-app", "installation-id"), "2")
 
-	_, err := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).GitHubToken(context.Background(), uuid.New())
+	_, err := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).GitHubToken(context.Background(), uuid.New())
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "private-key.pem")
@@ -499,7 +504,7 @@ func TestLocalPartialAppNamesTheMissingFile(t *testing.T) {
 func TestLocalNothingConfigured(t *testing.T) {
 	clearEnv(t)
 
-	_, err := NewLocal(t.TempDir(), &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).GitHubToken(context.Background(), uuid.New())
+	_, err := NewLocal(t.TempDir(), &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).GitHubToken(context.Background(), uuid.New())
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CREDENTIALS_DIR")
@@ -512,7 +517,7 @@ func TestLocalUnreadableFileNamesThePathNotTheContent(t *testing.T) {
 	// A directory where the file should be: ReadFile fails with something other than not-exist.
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "github-pat"), 0o755))
 
-	_, err := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).GitHubToken(context.Background(), uuid.New())
+	_, err := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).GitHubToken(context.Background(), uuid.New())
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "github-pat")
@@ -527,7 +532,7 @@ func TestLocalApp_ScopeFetchedOnEveryAppTokenRequest_NeverForAPat(t *testing.T) 
 	dir := t.TempDir()
 	writeApp(t, dir, "1", "2", "pem")
 	scopes := scopesOf("acme/widgets")
-	p := NewLocal(dir, &fakeMinter{ttl: time.Hour}, scopes, newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, &fakeMinter{ttl: time.Hour}, scopes, newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	_, err := p.GitHubToken(context.Background(), uuid.New())
 	require.NoError(t, err)
@@ -548,7 +553,7 @@ func TestLocalApp_TwoRunsWithDifferentScopes_MintTwiceAndEachCachesItsOwn(t *tes
 		perms: runPermissions,
 	}
 	// One provider for both runs: interleaved requests must not evict each other's token.
-	p := NewLocal(dir, minter, scopes, newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, scopes, newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	tokA1, err := p.GitHubToken(context.Background(), runA)
 	require.NoError(t, err)
@@ -572,7 +577,7 @@ func TestLocalApp_SameScopeAcrossRuns_MintsOnce(t *testing.T) {
 	dir := t.TempDir()
 	writeApp(t, dir, "1", "2", "pem")
 	minter := &fakeMinter{ttl: time.Hour}
-	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	_, err := p.GitHubToken(context.Background(), uuid.New())
 	require.NoError(t, err)
@@ -588,7 +593,7 @@ func TestLocalApp_ScopeCallError_ReturnsErrorAndMintsNothing(t *testing.T) {
 	writeApp(t, dir, "1", "2", "pem")
 	minter := &fakeMinter{ttl: time.Hour}
 	scopeErr := errors.New("scope route unreachable")
-	p := NewLocal(dir, minter, &fakeScopes{err: scopeErr}, newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, &fakeScopes{err: scopeErr}, newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	_, err := p.GitHubToken(context.Background(), uuid.New())
 
@@ -603,7 +608,7 @@ func TestLocalApp_NilScopes_IsAnError(t *testing.T) {
 	dir := t.TempDir()
 	writeApp(t, dir, "1", "2", "pem")
 	minter := &fakeMinter{ttl: time.Hour}
-	p := NewLocal(dir, minter, nil, newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, nil, newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	_, err := p.GitHubToken(context.Background(), uuid.New())
 
@@ -616,7 +621,7 @@ func TestLocalApp_EmptyScope_IsAnError_ZeroInstallationAndZeroMint(t *testing.T)
 	dir := t.TempDir()
 	writeApp(t, dir, "1", "2", "pem")
 	minter := &fakeMinter{ttl: time.Hour}
-	p := NewLocal(dir, minter, scopesOf(), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, scopesOf(), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	_, err := p.GitHubToken(context.Background(), uuid.New())
 
@@ -630,7 +635,7 @@ func TestLocalApp_AllForeignScope_IsErrNoReachableRepository_ZeroMints(t *testin
 	dir := t.TempDir()
 	writeApp(t, dir, "1", "2", "pem")
 	minter := &fakeMinter{ttl: time.Hour}
-	p := NewLocal(dir, minter, scopesOf("other/tools"), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, scopesOf("other/tools"), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	_, err := p.GitHubToken(context.Background(), uuid.New())
 
@@ -644,7 +649,7 @@ func TestLocalApp_TwoMintsWithinTTL_OneInstallationLookup(t *testing.T) {
 	dir := t.TempDir()
 	writeApp(t, dir, "1", "2", "pem")
 	minter := &fakeMinter{ttl: time.Hour}
-	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	_, err := p.GitHubToken(context.Background(), uuid.New())
 	require.NoError(t, err)
@@ -660,7 +665,7 @@ func TestLocalApp_InstallationLookupExpiresAfterItsTTL(t *testing.T) {
 	writeApp(t, dir, "1", "2", "pem")
 	clock := newClock()
 	minter := &fakeMinter{ttl: time.Hour}
-	p := NewLocal(dir, minter, scopesOf("acme/widgets"), clock.now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, scopesOf("acme/widgets"), clock.now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	_, err := p.GitHubToken(context.Background(), uuid.New())
 	require.NoError(t, err)
@@ -676,7 +681,7 @@ func TestLocalApp_422_NamesRequestedReposAndAccount_NextCallRefetchesInstallatio
 	dir := t.TempDir()
 	writeApp(t, dir, "1", "2", "pem")
 	minter := &fakeMinter{ttl: time.Hour, err: &github.APIError{Status: 422}}
-	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	_, err := p.GitHubToken(context.Background(), uuid.New())
 
@@ -704,10 +709,10 @@ func TestLocalAgentCredentials(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "registry", "username"), "puller\n")
 	writeFile(t, filepath.Join(dir, "registry", "password"), "pull-secret\n")
 
-	agent, err := NewLocal(dir, &fakeMinter{}, nil, newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), Agent{}, true)
+	agent, err := NewLocal(dir, &fakeMinter{}, nil, newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), Agent{}, "anthropic")
 
 	require.NoError(t, err)
-	assert.Equal(t, "sk-ant-oat-file", agent.ClaudeOAuthToken)
+	assert.Equal(t, "sk-ant-oat-file", agent.ModelCredential)
 	require.NotNil(t, agent.Registry)
 	assert.Equal(t, Registry{Host: "registry.example.test", Username: "puller", Password: "pull-secret"}, *agent.Registry)
 }
@@ -719,10 +724,10 @@ func TestLocalAgentCredentialsEnvFallback(t *testing.T) {
 	t.Setenv("REGISTRY_USERNAME", "puller")
 	t.Setenv("REGISTRY_PASSWORD", "pull-secret")
 
-	agent, err := NewLocal(t.TempDir(), &fakeMinter{}, nil, newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), Agent{}, true)
+	agent, err := NewLocal(t.TempDir(), &fakeMinter{}, nil, newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), Agent{}, "anthropic")
 
 	require.NoError(t, err)
-	assert.Equal(t, "sk-ant-oat-env", agent.ClaudeOAuthToken)
+	assert.Equal(t, "sk-ant-oat-env", agent.ModelCredential)
 	require.NotNil(t, agent.Registry)
 	assert.Equal(t, "registry.example.test", agent.Registry.Host)
 }
@@ -732,7 +737,7 @@ func TestLocalAgentCredentialsTokenOnlyLeavesRegistryNil(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "claude-oauth-token"), "sk-ant-oat-file")
 
-	agent, err := NewLocal(dir, &fakeMinter{}, nil, newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), Agent{}, true)
+	agent, err := NewLocal(dir, &fakeMinter{}, nil, newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), Agent{}, "anthropic")
 
 	require.NoError(t, err)
 	assert.Nil(t, agent.Registry)
@@ -741,14 +746,14 @@ func TestLocalAgentCredentialsTokenOnlyLeavesRegistryNil(t *testing.T) {
 // This is the done criterion: a local Worker with no Claude token of its own must fail a
 // Claude-running node, non-retryably, naming where the token belongs — never fall back to
 // whatever prepare attached.
-func TestLocalAgentCredentialsNoClaudeTokenForAClaudeNodeIsAnError(t *testing.T) {
+func TestLocalAgentCredentialsNoModelCredentialForAClaudeNodeIsAnError(t *testing.T) {
 	clearEnv(t)
 
-	_, err := NewLocal(t.TempDir(), &fakeMinter{}, nil, newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), Agent{}, true)
+	_, err := NewLocal(t.TempDir(), &fakeMinter{}, nil, newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), Agent{}, "anthropic")
 
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, ErrNoClaudeToken))
-	assert.True(t, strings.Contains(err.Error(), "CREDENTIALS_DIR") && strings.Contains(err.Error(), "CLAUDE_CODE_OAUTH_TOKEN"),
+	assert.True(t, errors.Is(err, ErrNoModelCredential))
+	assert.True(t, strings.Contains(err.Error(), "CREDENTIALS_DIR") && strings.Contains(err.Error(), "MODEL_CREDENTIAL_ANTHROPIC"),
 		"the error must name both places the token could come from: %v", err)
 }
 
@@ -758,13 +763,13 @@ func TestLocalAgentCredentialsIgnoresWhatPrepareAttached(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "claude-oauth-token"), "sk-ant-own")
 
 	attached := Agent{
-		ClaudeOAuthToken: "sk-ant-attached",
-		Registry:         &Registry{Host: "attached.example.test", Username: "a", Password: "b"},
+		ModelCredential: "sk-ant-attached",
+		Registry:        &Registry{Host: "attached.example.test", Username: "a", Password: "b"},
 	}
-	agent, err := NewLocal(dir, &fakeMinter{}, nil, newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), attached, true)
+	agent, err := NewLocal(dir, &fakeMinter{}, nil, newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), attached, "anthropic")
 
 	require.NoError(t, err)
-	assert.Equal(t, "sk-ant-own", agent.ClaudeOAuthToken)
+	assert.Equal(t, "sk-ant-own", agent.ModelCredential)
 	assert.Nil(t, agent.Registry)
 }
 
@@ -775,13 +780,13 @@ func TestLocalAgentCredentialsRegistryOnlyStillNeedsAClaudeToken(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "registry", "username"), "puller")
 	writeFile(t, filepath.Join(dir, "registry", "password"), "pull-secret")
 
-	_, err := NewLocal(dir, &fakeMinter{}, nil, newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), Agent{}, true)
+	_, err := NewLocal(dir, &fakeMinter{}, nil, newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), Agent{}, "anthropic")
 
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, ErrNoClaudeToken))
+	assert.True(t, errors.Is(err, ErrNoModelCredential))
 }
 
-func TestLocalAgentCredentialsScriptNodeGetsNoClaudeToken(t *testing.T) {
+func TestLocalAgentCredentialsScriptNodeGetsNoModelCredential(t *testing.T) {
 	clearEnv(t)
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "claude-oauth-token"), "sk-ant-own")
@@ -789,10 +794,10 @@ func TestLocalAgentCredentialsScriptNodeGetsNoClaudeToken(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "registry", "username"), "puller")
 	writeFile(t, filepath.Join(dir, "registry", "password"), "pull-secret")
 
-	agent, err := NewLocal(dir, &fakeMinter{}, nil, newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), Agent{}, false)
+	agent, err := NewLocal(dir, &fakeMinter{}, nil, newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), Agent{}, "")
 
 	require.NoError(t, err)
-	assert.Empty(t, agent.ClaudeOAuthToken)
+	assert.Empty(t, agent.ModelCredential)
 	require.NotNil(t, agent.Registry)
 	assert.Equal(t, "registry.example.test", agent.Registry.Host)
 }
@@ -800,10 +805,10 @@ func TestLocalAgentCredentialsScriptNodeGetsNoClaudeToken(t *testing.T) {
 func TestLocalAgentCredentialsScriptNodeNeedsNoToken(t *testing.T) {
 	clearEnv(t)
 
-	agent, err := NewLocal(t.TempDir(), &fakeMinter{}, nil, newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), Agent{}, false)
+	agent, err := NewLocal(t.TempDir(), &fakeMinter{}, nil, newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), Agent{}, "")
 
 	require.NoError(t, err)
-	assert.Empty(t, agent.ClaudeOAuthToken)
+	assert.Empty(t, agent.ModelCredential)
 	assert.Nil(t, agent.Registry)
 }
 
@@ -812,7 +817,7 @@ func TestLocalAgentCredentialsPartialRegistryIsAnError(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "registry", "host"), "registry.example.test")
 
-	_, err := NewLocal(dir, &fakeMinter{}, nil, newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), Agent{}, true)
+	_, err := NewLocal(dir, &fakeMinter{}, nil, newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).AgentCredentials(context.Background(), uuid.New(), Agent{}, "anthropic")
 
 	require.Error(t, err)
 	assert.True(t, strings.Contains(err.Error(), "registry/username") && strings.Contains(err.Error(), "registry/password"),
@@ -839,7 +844,7 @@ func TestCheckHealthApp_Valid(t *testing.T) {
 	dir := t.TempDir()
 	writeApp(t, dir, "1", "2", "pem")
 	minter := &fakeMinter{installationSet: true, installation: github.Installation{Account: "acme"}}
-	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	got := githubResult(t, p.CheckHealth(context.Background()))
 
@@ -853,7 +858,7 @@ func TestCheckHealthApp_SuspendedIsExpired(t *testing.T) {
 	dir := t.TempDir()
 	writeApp(t, dir, "1", "2", "pem")
 	minter := &fakeMinter{installationSet: true, installation: github.Installation{Account: "acme", Suspended: true}}
-	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	got := githubResult(t, p.CheckHealth(context.Background()))
 
@@ -869,7 +874,7 @@ func TestCheckHealthApp_401And404AreExpired(t *testing.T) {
 			dir := t.TempDir()
 			writeApp(t, dir, "1", "2", "pem")
 			minter := &fakeMinter{installationErr: &github.APIError{Status: status}}
-			p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+			p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 			got := githubResult(t, p.CheckHealth(context.Background()))
 
@@ -884,7 +889,7 @@ func TestCheckHealthApp_403IsInsufficientPermissions(t *testing.T) {
 	dir := t.TempDir()
 	writeApp(t, dir, "1", "2", "pem")
 	minter := &fakeMinter{installationErr: &github.APIError{Status: 403}}
-	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	got := githubResult(t, p.CheckHealth(context.Background()))
 
@@ -896,7 +901,7 @@ func TestCheckHealthApp_NetworkErrorOrTimeoutIsUnreachable(t *testing.T) {
 	dir := t.TempDir()
 	writeApp(t, dir, "1", "2", "pem")
 	minter := &fakeMinter{installationErr: errors.New("dial tcp: i/o timeout")}
-	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	got := githubResult(t, p.CheckHealth(context.Background()))
 
@@ -908,7 +913,7 @@ func TestCheckHealthApp_5xxIsUnreachable(t *testing.T) {
 	dir := t.TempDir()
 	writeApp(t, dir, "1", "2", "pem")
 	minter := &fakeMinter{installationErr: &github.APIError{Status: 500}}
-	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, minter, scopesOf("acme/widgets"), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	got := githubResult(t, p.CheckHealth(context.Background()))
 
@@ -924,7 +929,7 @@ func TestCheckHealthPAT_ValidWithNoScopesHeader(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "github-pat"), "ghp_filetoken")
 	gh := &fakeGitHubChecker{userStatus: http.StatusOK}
-	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, gh, defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, gh, anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	got := githubResult(t, p.CheckHealth(context.Background()))
 
@@ -936,7 +941,7 @@ func TestCheckHealthPAT_ValidWithRepoScope(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "github-pat"), "ghp_filetoken")
 	gh := &fakeGitHubChecker{userStatus: http.StatusOK, userScopes: "repo, read:org", userScopesPresent: true}
-	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, gh, defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, gh, anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	got := githubResult(t, p.CheckHealth(context.Background()))
 
@@ -948,7 +953,7 @@ func TestCheckHealthPAT_401IsExpired(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "github-pat"), "ghp_filetoken")
 	gh := &fakeGitHubChecker{userStatus: http.StatusUnauthorized}
-	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, gh, defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, gh, anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	got := githubResult(t, p.CheckHealth(context.Background()))
 
@@ -960,7 +965,7 @@ func TestCheckHealthPAT_403IsInsufficientPermissions(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "github-pat"), "ghp_filetoken")
 	gh := &fakeGitHubChecker{userStatus: http.StatusForbidden}
-	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, gh, defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, gh, anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	got := githubResult(t, p.CheckHealth(context.Background()))
 
@@ -972,7 +977,7 @@ func TestCheckHealthPAT_MissingRepoScopeIsInsufficientPermissions(t *testing.T) 
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "github-pat"), "ghp_filetoken")
 	gh := &fakeGitHubChecker{userStatus: http.StatusOK, userScopes: "read:org, gist", userScopesPresent: true}
-	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, gh, defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, gh, anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	got := githubResult(t, p.CheckHealth(context.Background()))
 
@@ -984,7 +989,7 @@ func TestCheckHealthPAT_5xxIsUnreachable(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "github-pat"), "ghp_filetoken")
 	gh := &fakeGitHubChecker{userStatus: http.StatusInternalServerError}
-	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, gh, defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, gh, anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	got := githubResult(t, p.CheckHealth(context.Background()))
 
@@ -996,7 +1001,7 @@ func TestCheckHealthPAT_NetworkErrorIsUnreachable(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "github-pat"), "ghp_filetoken")
 	gh := &fakeGitHubChecker{userErr: errors.New("network error")}
-	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, gh, defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, gh, anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	got := githubResult(t, p.CheckHealth(context.Background()))
 
@@ -1007,7 +1012,7 @@ func TestCheckHealthGitHub_NotHeldWhenNothingConfigured(t *testing.T) {
 	clearEnv(t)
 
 	got := githubResult(t, NewLocal(t.TempDir(), &fakeMinter{}, scopesOf(), newClock().now,
-		defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).CheckHealth(context.Background()))
+		defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).CheckHealth(context.Background()))
 
 	assert.Equal(t, StatusNotHeld, got.Status)
 }
@@ -1020,7 +1025,7 @@ func TestCheckHealthGitHub_PartialCredentialIsExpiredNamingWhatIsMissing(t *test
 		minter := &fakeMinter{}
 
 		got := githubResult(t, NewLocal(dir, minter, scopesOf(), newClock().now,
-			defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).CheckHealth(context.Background()))
+			defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).CheckHealth(context.Background()))
 
 		assert.Equal(t, StatusExpired, got.Status)
 		assert.Contains(t, got.Detail, "github-app/installation-id")
@@ -1032,7 +1037,7 @@ func TestCheckHealthGitHub_PartialCredentialIsExpiredNamingWhatIsMissing(t *test
 		t.Setenv("GITHUB_APP_ID", "1")
 
 		got := githubResult(t, NewLocal(t.TempDir(), &fakeMinter{}, scopesOf(), newClock().now,
-			defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).CheckHealth(context.Background()))
+			defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).CheckHealth(context.Background()))
 
 		assert.Equal(t, StatusExpired, got.Status)
 		assert.Contains(t, got.Detail, "GITHUB_APP_INSTALLATION_ID")
@@ -1093,7 +1098,7 @@ func TestCheckHealthChecksEveryKindConcurrently(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "registry", "username"), "robot")
 	writeFile(t, filepath.Join(dir, "registry", "password"), "secret")
 	b := newBarrierCheckers()
-	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, b, b, b.registry)
+	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, b, anthropicCheckers(b), b.registry)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -1103,7 +1108,7 @@ func TestCheckHealthChecksEveryKindConcurrently(t *testing.T) {
 	for _, r := range results {
 		assert.Equal(t, StatusValid, r.Status, "%s: the startup check must wait one read timeout, not one per kind", r.Kind)
 	}
-	assert.Equal(t, []Kind{KindGitHub, KindClaude, KindRegistry},
+	assert.Equal(t, []Kind{KindGitHub, ModelKind("anthropic"), KindRegistry},
 		[]Kind{results[0].Kind, results[1].Kind, results[2].Kind}, "the report keeps one fixed order")
 }
 
@@ -1111,10 +1116,10 @@ func TestCheckHealthChecksEveryKindConcurrently(t *testing.T) {
 // CheckHealth: Claude
 // -----------------------------------------------------------------------------------
 
-func claudeResult(t *testing.T, results []HealthResult) HealthResult {
+func modelResult(t *testing.T, results []HealthResult) HealthResult {
 	t.Helper()
 	for _, r := range results {
-		if r.Kind == KindClaude {
+		if r.Kind == ModelKind("anthropic") {
 			return r
 		}
 	}
@@ -1122,25 +1127,25 @@ func claudeResult(t *testing.T, results []HealthResult) HealthResult {
 	return HealthResult{}
 }
 
-func TestCheckHealthClaude_NotHeldWhenAbsent(t *testing.T) {
+func TestCheckHealthModel_NotHeldWhenAbsent(t *testing.T) {
 	clearEnv(t)
 
-	got := claudeResult(t, NewLocal(t.TempDir(), &fakeMinter{}, scopesOf(), newClock().now,
-		defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).CheckHealth(context.Background()))
+	got := modelResult(t, NewLocal(t.TempDir(), &fakeMinter{}, scopesOf(), newClock().now,
+		defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).CheckHealth(context.Background()))
 
 	assert.Equal(t, StatusNotHeld, got.Status)
 }
 
-func TestCheckHealthClaude_FollowsTheCheckersOutcome(t *testing.T) {
+func TestCheckHealthModel_FollowsTheCheckersOutcome(t *testing.T) {
 	for _, status := range []Status{StatusValid, StatusExpired, StatusInsufficientPermissions, StatusUnreachable} {
 		t.Run(string(status), func(t *testing.T) {
 			clearEnv(t)
 			dir := t.TempDir()
 			writeFile(t, filepath.Join(dir, "claude-oauth-token"), "sk-ant-oat-file")
 			anthropicChecker := &fakeAnthropicChecker{status: status, detail: "detail"}
-			p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), anthropicChecker, defaultRegistryChecker)
+			p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), anthropicCheckers(anthropicChecker), defaultRegistryChecker)
 
-			got := claudeResult(t, p.CheckHealth(context.Background()))
+			got := modelResult(t, p.CheckHealth(context.Background()))
 
 			assert.Equal(t, status, got.Status)
 			assert.Equal(t, 1, anthropicChecker.calls)
@@ -1168,7 +1173,7 @@ func TestCheckHealthRegistry_NotHeldWhenAbsent(t *testing.T) {
 	clearEnv(t)
 
 	got := registryResult(t, NewLocal(t.TempDir(), &fakeMinter{}, scopesOf(), newClock().now,
-		defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).CheckHealth(context.Background()))
+		defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).CheckHealth(context.Background()))
 
 	assert.Equal(t, StatusNotHeld, got.Status)
 }
@@ -1179,7 +1184,7 @@ func TestCheckHealthRegistry_IncompleteCredentialIsExpiredNamingWhatIsMissing(t 
 	writeFile(t, filepath.Join(dir, "registry", "host"), "registry.example.test")
 
 	got := registryResult(t, NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now,
-		defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).CheckHealth(context.Background()))
+		defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).CheckHealth(context.Background()))
 
 	assert.Equal(t, StatusExpired, got.Status)
 	assert.Contains(t, got.Detail, "registry/username")
@@ -1198,7 +1203,7 @@ func TestCheckHealthRegistry_FollowsTheCheckersOutcome(t *testing.T) {
 				gotHost, gotUser, gotPass = host, username, password
 				return status, "detail"
 			})
-			p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), defaultAnthropicChecker(), checker)
+			p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), checker)
 
 			got := registryResult(t, p.CheckHealth(context.Background()))
 
@@ -1220,7 +1225,7 @@ func TestCheckHealthPAT_RotatedCredentialIsPickedUpByTheNextCall(t *testing.T) {
 	path := filepath.Join(dir, "github-pat")
 	writeFile(t, path, "ghp_old")
 	gh := &fakeGitHubChecker{userStatus: http.StatusUnauthorized}
-	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, gh, defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, &fakeMinter{}, scopesOf(), newClock().now, gh, anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	first := githubResult(t, p.CheckHealth(context.Background()))
 	require.Equal(t, StatusExpired, first.Status)
@@ -1246,7 +1251,7 @@ func TestLocalPAT_FirstTokenFailsNamingTheUnreachableRepository(t *testing.T) {
 		"acme/missing": &github.APIError{Status: 404, OwnerRepo: "acme/missing"},
 	}}
 	scopes := scopesOf("acme/widgets", "acme/missing")
-	p := NewLocal(dir, &fakeMinter{}, scopes, newClock().now, gh, defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, &fakeMinter{}, scopes, newClock().now, gh, anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	_, err := p.GitHubToken(context.Background(), uuid.New())
 
@@ -1263,7 +1268,7 @@ func TestLocalPAT_FirstTokenFailureTellsARefusalFromAFailedCheck(t *testing.T) {
 		"acme/missing": &github.APIError{Status: 404, OwnerRepo: "acme/missing"},
 		"acme/slow":    context.DeadlineExceeded,
 	}}
-	p := NewLocal(dir, &fakeMinter{}, scopesOf("acme/slow", "acme/missing"), newClock().now, gh, defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, &fakeMinter{}, scopesOf("acme/slow", "acme/missing"), newClock().now, gh, anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	_, err := p.GitHubToken(context.Background(), uuid.New())
 
@@ -1277,7 +1282,7 @@ func TestLocalPAT_SecondCallForTheSameRunAfterSuccessMakesNoRepositoryRead(t *te
 	writeFile(t, filepath.Join(dir, "github-pat"), "ghp_filetoken")
 	gh := defaultGHChecker()
 	scopes := scopesOf("acme/widgets")
-	p := NewLocal(dir, &fakeMinter{}, scopes, newClock().now, gh, defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, &fakeMinter{}, scopes, newClock().now, gh, anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 	runID := uuid.New()
 
 	_, err := p.GitHubToken(context.Background(), runID)
@@ -1300,7 +1305,7 @@ func TestLocalPAT_AFailureIsNotCached(t *testing.T) {
 		"acme/widgets": errors.New("unreachable"),
 	}}
 	scopes := scopesOf("acme/widgets")
-	p := NewLocal(dir, &fakeMinter{}, scopes, newClock().now, gh, defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, &fakeMinter{}, scopes, newClock().now, gh, anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 	runID := uuid.New()
 
 	_, err := p.GitHubToken(context.Background(), runID)
@@ -1321,7 +1326,7 @@ func TestLocalPAT_DifferentRunsEachVerifyIndependently(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "github-pat"), "ghp_filetoken")
 	gh := defaultGHChecker()
 	scopes := scopesOf("acme/widgets")
-	p := NewLocal(dir, &fakeMinter{}, scopes, newClock().now, gh, defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, &fakeMinter{}, scopes, newClock().now, gh, anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 
 	_, err := p.GitHubToken(context.Background(), uuid.New())
 	require.NoError(t, err)
@@ -1337,7 +1342,7 @@ func TestLocalPAT_TheVerifiedRunSetEvictsItsOldestRunWhenFull(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "github-pat"), "ghp_filetoken")
 	gh := defaultGHChecker()
-	p := NewLocal(dir, &fakeMinter{}, scopesOf("acme/widgets"), newClock().now, gh, defaultAnthropicChecker(), defaultRegistryChecker)
+	p := NewLocal(dir, &fakeMinter{}, scopesOf("acme/widgets"), newClock().now, gh, anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
 	l := p.(*local)
 	oldest, newest := uuid.New(), uuid.New()
 	l.markRunVerified(oldest)
@@ -1381,7 +1386,7 @@ func TestCheckHealthAndGitHubTokenNeverLeakACredential(t *testing.T) {
 		return StatusExpired, "registry rejected the credential (401)"
 	})
 	scopes := scopesOf("acme/widgets")
-	p := NewLocal(dir, &fakeMinter{}, scopes, newClock().now, gh, anthropicChecker, registryChecker)
+	p := NewLocal(dir, &fakeMinter{}, scopes, newClock().now, gh, anthropicCheckers(anthropicChecker), registryChecker)
 
 	results := p.CheckHealth(context.Background())
 	for _, r := range results {
@@ -1399,41 +1404,133 @@ func TestCheckHealthAndGitHubTokenNeverLeakACredential(t *testing.T) {
 }
 
 func newTokenLocal(dir string) *local {
-	return NewLocal(dir, &fakeMinter{}, nil, newClock().now, defaultGHChecker(), defaultAnthropicChecker(), defaultRegistryChecker).(*local)
+	return NewLocal(dir, &fakeMinter{}, nil, newClock().now, defaultGHChecker(), anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker).(*local)
 }
 
-func TestLocal_ClaudeToken_ReadsTheFolderOnEveryCall(t *testing.T) {
+func TestLocal_ModelCredential_ReadsTheFolderOnEveryCall(t *testing.T) {
 	clearEnv(t)
 	dir := t.TempDir()
 	file := filepath.Join(dir, "claude-oauth-token")
 	p := newTokenLocal(dir)
 
 	require.NoError(t, os.WriteFile(file, []byte("a\n"), 0o600))
-	got, err := p.ClaudeToken(context.Background(), uuid.New())
+	got, err := p.ModelCredential(context.Background(), "anthropic", uuid.New())
 	require.NoError(t, err)
 	assert.Equal(t, "a", got)
 
 	require.NoError(t, os.WriteFile(file, []byte("b\n"), 0o600))
-	got, err = p.ClaudeToken(context.Background(), uuid.New())
+	got, err = p.ModelCredential(context.Background(), "anthropic", uuid.New())
 	require.NoError(t, err)
 	assert.Equal(t, "b", got)
 }
 
-func TestLocal_ClaudeToken_FallsBackToEnv(t *testing.T) {
+func TestLocal_ModelCredential_FallsBackToEnv(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "from-env")
 
-	got, err := newTokenLocal(t.TempDir()).ClaudeToken(context.Background(), uuid.New())
+	got, err := newTokenLocal(t.TempDir()).ModelCredential(context.Background(), "anthropic", uuid.New())
 
 	require.NoError(t, err)
 	assert.Equal(t, "from-env", got)
 }
 
-func TestLocal_ClaudeToken_None_WrapsErrNoClaudeToken(t *testing.T) {
+func TestLocal_ModelCredential_None_WrapsErrNoModelCredential(t *testing.T) {
 	clearEnv(t)
 
-	_, err := newTokenLocal(t.TempDir()).ClaudeToken(context.Background(), uuid.New())
+	_, err := newTokenLocal(t.TempDir()).ModelCredential(context.Background(), "anthropic", uuid.New())
 
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrNoClaudeToken)
+	assert.ErrorIs(t, err, ErrNoModelCredential)
+}
+
+func modelLocal(dir string) *local {
+	return NewLocal(dir, &fakeMinter{}, nil, newClock().now, defaultGHChecker(),
+		map[string]ModelChecker{"anthropic": defaultAnthropicChecker(), "v2": defaultAnthropicChecker()}, defaultRegistryChecker).(*local)
+}
+
+func TestModelCredential_ReadOrder(t *testing.T) {
+	rungs := []struct {
+		name  string
+		set   func(t *testing.T, dir string)
+		value string
+	}{
+		{"new file", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "model-credential-anthropic"), "from-new-file\n")
+		}, "from-new-file"},
+		{"legacy file", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "claude-oauth-token"), "from-legacy-file")
+		}, "from-legacy-file"},
+		{"new env", func(t *testing.T, dir string) { t.Setenv("MODEL_CREDENTIAL_ANTHROPIC", "from-new-env") }, "from-new-env"},
+		{"legacy env", func(t *testing.T, dir string) { t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "from-legacy-env") }, "from-legacy-env"},
+	}
+	for i := range rungs {
+		t.Run(rungs[i].name, func(t *testing.T) {
+			clearEnv(t)
+			dir := t.TempDir()
+			for _, below := range rungs[i:] {
+				below.set(t, dir)
+			}
+
+			got, err := modelLocal(dir).ModelCredential(context.Background(), "anthropic", uuid.New())
+
+			require.NoError(t, err)
+			assert.Equal(t, rungs[i].value, got)
+		})
+	}
+}
+
+func TestModelCredential_LegacyNamesApplyOnlyToAnthropic(t *testing.T) {
+	clearEnv(t)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "claude-oauth-token"), "legacy")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "legacy-env")
+
+	_, err := modelLocal(dir).ModelCredential(context.Background(), "v2", uuid.New())
+
+	require.ErrorIs(t, err, ErrNoModelCredential)
+	assert.Contains(t, err.Error(), "model-credential-v2")
+	assert.Contains(t, err.Error(), "MODEL_CREDENTIAL_V2")
+}
+
+func TestModelCredential_VendorNamesTheirOwnFileAndEnv(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("MODEL_CREDENTIAL_V2", "v2-env")
+
+	got, err := modelLocal(t.TempDir()).ModelCredential(context.Background(), "v2", uuid.New())
+
+	require.NoError(t, err)
+	assert.Equal(t, "v2-env", got)
+}
+
+func TestAgentCredentials_EmptyVendorAsksForNoCredential(t *testing.T) {
+	clearEnv(t)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "model-credential-anthropic"), "held")
+
+	agent, err := modelLocal(dir).AgentCredentials(context.Background(), uuid.New(), Agent{ModelCredential: "attached"}, "")
+
+	require.NoError(t, err)
+	assert.Empty(t, agent.ModelCredential)
+}
+
+func TestCheckHealth_OneResultPerVendor(t *testing.T) {
+	clearEnv(t)
+	p := NewLocal(t.TempDir(), &fakeMinter{}, nil, newClock().now, defaultGHChecker(),
+		anthropicCheckers(defaultAnthropicChecker()), defaultRegistryChecker)
+
+	results := p.CheckHealth(context.Background())
+
+	require.Len(t, results, 3)
+	assert.Equal(t, []Kind{KindGitHub, "anthropic", KindRegistry}, []Kind{results[0].Kind, results[1].Kind, results[2].Kind})
+}
+
+func TestCheckHealth_VendorsReportInSortedOrder(t *testing.T) {
+	clearEnv(t)
+	p := modelLocal(t.TempDir())
+
+	results := p.CheckHealth(context.Background())
+
+	require.Len(t, results, 4)
+	assert.Equal(t, []Kind{KindGitHub, "anthropic", "v2", KindRegistry},
+		[]Kind{results[0].Kind, results[1].Kind, results[2].Kind, results[3].Kind})
 }

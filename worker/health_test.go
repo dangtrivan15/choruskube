@@ -27,7 +27,7 @@ func (f *fakeHealthProvider) GitHubToken(context.Context, uuid.UUID) (credprov.T
 	return credprov.Token{}, nil
 }
 
-func (f *fakeHealthProvider) AgentCredentials(context.Context, uuid.UUID, credprov.Agent, bool) (credprov.Agent, error) {
+func (f *fakeHealthProvider) AgentCredentials(context.Context, uuid.UUID, credprov.Agent, string) (credprov.Agent, error) {
 	return credprov.Agent{}, nil
 }
 
@@ -43,7 +43,7 @@ func TestHealthMonitorCheckNowFillsTheReport(t *testing.T) {
 	now := time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
 	provider := &fakeHealthProvider{results: []credprov.HealthResult{
 		{Kind: credprov.KindGitHub, Status: credprov.StatusValid, CheckedAt: now},
-		{Kind: credprov.KindClaude, Status: credprov.StatusNotHeld, CheckedAt: now},
+		{Kind: credprov.ModelKind("anthropic"), Status: credprov.StatusNotHeld, CheckedAt: now},
 		{Kind: credprov.KindRegistry, Status: credprov.StatusNotHeld, CheckedAt: now},
 	}}
 	m := newHealthMonitor(provider, time.Hour)

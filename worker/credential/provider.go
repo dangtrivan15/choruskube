@@ -1,5 +1,5 @@
 // Package credential is where a Worker gets the credentials its runs need: a GitHub token for a
-// run, and the Claude token and registry login its agent pods launch with.
+// run, and the model credential and registry login its agent pods launch with.
 //
 // NewLocal reads the Worker's own mounted folder; an App token it mints is narrowed to the run's
 // GitHub token scope, fetched from the API server, while a PAT is passed through unchanged. A
@@ -31,20 +31,21 @@ type Registry struct {
 
 // Agent is what an agent pod is launched with that does not come from its run.
 type Agent struct {
-	ClaudeOAuthToken string
-	Registry         *Registry
+	ModelCredential string
+	Registry        *Registry
 }
 
-// ErrNoClaudeToken wraps the error AgentCredentials returns when a Claude-running node has no
-// Claude token to launch with, so the caller can fail the node non-retryably without parsing a
-// message.
-var ErrNoClaudeToken = errors.New("no Claude token for this AI node")
+// ErrNoModelCredential wraps the error AgentCredentials returns when a node needing a model
+// vendor has no credential for it to launch with, so the caller can fail the node non-retryably
+// without parsing a message.
+var ErrNoModelCredential = errors.New("no model credential for this agent node")
 
-// ClaudeTokenSource re-resolves a run's Claude token for a Worker that no longer holds the one it
-// launched with. It is not a Provider method: a closed Worker build compiles against this
-// package, and a new Provider method would break it. Callers type-assert the provider.
-type ClaudeTokenSource interface {
-	ClaudeToken(ctx context.Context, runID uuid.UUID) (string, error)
+// ModelCredentialSource re-resolves a run's credential for a model vendor, for a Worker that no
+// longer holds the one it launched with. It is not a Provider method: a downstream Worker build
+// compiles against this package, and a new Provider method would break it. Callers type-assert
+// the provider.
+type ModelCredentialSource interface {
+	ModelCredential(ctx context.Context, vendor string, runID uuid.UUID) (string, error)
 }
 
 // Provider supplies a Worker's credentials.
@@ -52,10 +53,11 @@ type Provider interface {
 	GitHubToken(ctx context.Context, runID uuid.UUID) (Token, error)
 
 	// AgentCredentials returns what the agent pod launches with. attached is what the control
-	// plane attached at prepare; a provider that holds its own credentials ignores it. With
-	// runsClaude set and no Claude token to launch with, it returns an error wrapping
-	// ErrNoClaudeToken that names where the token belongs.
-	AgentCredentials(ctx context.Context, runID uuid.UUID, attached Agent, runsClaude bool) (Agent, error)
+	// plane attached at prepare; a provider that holds its own credentials ignores it. Vendor ""
+	// means the node needs no model credential, and the result's ModelCredential is then "". For
+	// a vendor with none to launch with, it returns an error wrapping ErrNoModelCredential that
+	// names where the credential belongs.
+	AgentCredentials(ctx context.Context, runID uuid.UUID, attached Agent, vendor string) (Agent, error)
 
 	// CheckHealth checks every credential kind this Provider might hold, needing no run. It
 	// never returns an error: a failing check is itself one of the HealthResults, classified as

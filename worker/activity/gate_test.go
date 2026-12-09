@@ -40,7 +40,7 @@ func (f *fakeGateProvider) GitHubToken(_ context.Context, runID uuid.UUID) (cred
 	return credential.Token{Value: gateToken}, nil
 }
 
-func (f *fakeGateProvider) AgentCredentials(context.Context, uuid.UUID, credential.Agent, bool) (credential.Agent, error) {
+func (f *fakeGateProvider) AgentCredentials(context.Context, uuid.UUID, credential.Agent, string) (credential.Agent, error) {
 	return credential.Agent{}, nil
 }
 

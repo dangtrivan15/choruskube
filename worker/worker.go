@@ -11,7 +11,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/dangtrivan15/choruskube/worker/anthropic"
 	"github.com/dangtrivan15/choruskube/worker/executor"
 )
 
@@ -85,9 +84,9 @@ type Config struct {
 	CredentialPlane CredentialPlane
 	// GitHubAPIURL is the GitHub API root for the Worker's own GitHub calls.
 	GitHubAPIURL string
-	// AnthropicAPIURL is where the Worker's model proxy forwards Anthropic calls. Blank means
-	// anthropic.DefaultUpstream.
-	AnthropicAPIURL string
+	// ModelUpstreams is where the Worker's model proxy forwards each vendor's calls, keyed by
+	// vendor id. A missing or blank entry means that vendor's default upstream.
+	ModelUpstreams map[string]string
 	// ModelProxyDrainTimeout is how long shutdown lets an in-flight model call finish. Zero means
 	// defaultModelProxyDrainTimeout.
 	ModelProxyDrainTimeout time.Duration
@@ -136,9 +135,7 @@ func (c Config) withDefaults() Config {
 	if c.CallbackPort == 0 {
 		c.CallbackPort = defaultCallbackPort
 	}
-	if c.AnthropicAPIURL == "" {
-		c.AnthropicAPIURL = anthropic.DefaultUpstream
-	}
+	c.ModelUpstreams = withUpstreamDefaults(c.ModelUpstreams)
 	if c.ModelProxyDrainTimeout == 0 {
 		c.ModelProxyDrainTimeout = defaultModelProxyDrainTimeout
 	}

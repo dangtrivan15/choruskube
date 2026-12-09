@@ -14,7 +14,6 @@ import (
 	tworker "go.temporal.io/sdk/worker"
 
 	"github.com/dangtrivan15/choruskube/worker/activity"
-	"github.com/dangtrivan15/choruskube/worker/anthropic"
 	"github.com/dangtrivan15/choruskube/worker/callback"
 	credprov "github.com/dangtrivan15/choruskube/worker/credential"
 	"github.com/dangtrivan15/choruskube/worker/executor"
@@ -102,20 +101,51 @@ func refusesExecution(status int) bool {
 	return status >= 400 && status < 500
 }
 
-// claudeTokenSource is how the Anthropic proxy re-resolves a run's token: nil when the provider
-// cannot, since a method value taken from a nil interface panics.
-func claudeTokenSource(p credprov.Provider) modelproxy.CredentialSource {
-	src, ok := p.(credprov.ClaudeTokenSource)
+// modelCredentialSource is how a vendor's proxy re-resolves a run's credential: nil when the
+// provider cannot, since a method value taken from a nil interface panics.
+func modelCredentialSource(p credprov.Provider, vendor string) modelproxy.CredentialSource {
+	src, ok := p.(credprov.ModelCredentialSource)
 	if !ok {
 		return nil
 	}
-	return modelproxy.CredentialSourceFunc(src.ClaudeToken)
+	return modelproxy.CredentialSourceFunc(func(ctx context.Context, runID uuid.UUID) (string, error) {
+		return src.ModelCredential(ctx, vendor, runID)
+	})
+}
+
+// modelProxies is one credential store and one mounted proxy per registered vendor.
+type modelProxies struct {
+	stores map[string]*modelproxy.CredentialStore
+	routes map[string]http.Handler
+}
+
+// buildModelProxies builds every registered vendor's store and proxy, the routes keyed by
+// modelproxy.RoutePattern so the mux and the pods' base URLs agree.
+func buildModelProxies(
+	cfg Config, provider credprov.Provider, verifier modelproxy.SecretVerifier, runs modelproxy.LiveExecutions,
+) (modelProxies, error) {
+	out := modelProxies{
+		stores: map[string]*modelproxy.CredentialStore{},
+		routes: map[string]http.Handler{},
+	}
+	for vendor, v := range ModelVendors() {
+		store := modelproxy.NewCredentialStore(time.Now)
+		proxy, err := modelproxy.New(modelproxy.Config{
+			Auth: v.Auth, Verifier: verifier, Runs: runs,
+			Credentials: store, Source: modelCredentialSource(provider, vendor), Upstream: cfg.ModelUpstreams[vendor],
+		})
+		if err != nil {
+			return modelProxies{}, fmt.Errorf("model proxy %s: %w", vendor, err)
+		}
+		out.stores[vendor] = store
+		out.routes[modelproxy.RoutePattern(vendor)] = proxy
+	}
+	return out, nil
 }
 
 var _ callback.RunBinding = runBinding{}
 var _ modelproxy.LiveExecutions = runBinding{}
 var _ modelproxy.SecretVerifier = (*callback.SecretVerifier)(nil)
-var _ modelproxy.UpstreamAuth = anthropic.Auth{}
 
 // resolveAddress picks where to reach Temporal for one Fleet. An empty result means neither
 // registration nor configuration named one, which serve refuses before dialing.
@@ -628,17 +658,12 @@ func Run(ctx context.Context, cfg Config) error {
 	hbHandler := callback.NewHeartbeatHandler(hashCache, cfg.Executor, completer)
 	binding := runBinding{pending: acts.Pending, api: wc}
 	tokenHandler := callback.NewGitHubTokenHandler(hashCache, cfg.Executor, binding, provider)
-	anthropicCredentials := modelproxy.NewCredentialStore(time.Now)
-	acts.SetAnthropicCredentials(anthropicCredentials)
-	anthropicProxy, err := modelproxy.New(modelproxy.Config{
-		Auth: anthropic.Auth{}, Verifier: callback.NewSecretVerifier(hashCache, cfg.Executor), Runs: binding,
-		Credentials: anthropicCredentials, Source: claudeTokenSource(provider), Upstream: cfg.AnthropicAPIURL,
-	})
+	proxies, err := buildModelProxies(cfg, provider, callback.NewSecretVerifier(hashCache, cfg.Executor), binding)
 	if err != nil {
-		return fmt.Errorf("model proxy: %w", err)
+		return err
 	}
-	modelRoutes := map[string]http.Handler{modelproxy.RoutePattern(anthropic.Vendor): anthropicProxy}
-	cbServer := callback.NewServer(cfg.CallbackPort, cbHandler, hbHandler, tokenHandler, modelRoutes, cfg.ModelProxyDrainTimeout)
+	acts.SetModelCredentials(proxies.stores)
+	cbServer := callback.NewServer(cfg.CallbackPort, cbHandler, hbHandler, tokenHandler, proxies.routes, cfg.ModelProxyDrainTimeout)
 	if err := cbServer.Listen(); err != nil {
 		return fmt.Errorf("callback server: %w", err)
 	}

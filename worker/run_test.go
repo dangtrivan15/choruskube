@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dangtrivan15/choruskube/worker/callback"
 	credprov "github.com/dangtrivan15/choruskube/worker/credential"
 	"github.com/dangtrivan15/choruskube/worker/modelproxy"
 	"github.com/dangtrivan15/choruskube/worker/workload"
@@ -112,7 +113,7 @@ func clearLocalCredentialEnv(t *testing.T) {
 	t.Helper()
 	for _, n := range []string{
 		"GITHUB_PAT", "GITHUB_APP_ID", "GITHUB_APP_INSTALLATION_ID", "GITHUB_APP_PRIVATE_KEY_PATH",
-		"CLAUDE_CODE_OAUTH_TOKEN", "REGISTRY_HOST", "REGISTRY_USERNAME", "REGISTRY_PASSWORD",
+		"CLAUDE_CODE_OAUTH_TOKEN", "MODEL_CREDENTIAL_ANTHROPIC", "REGISTRY_HOST", "REGISTRY_USERNAME", "REGISTRY_PASSWORD",
 	} {
 		t.Setenv(n, "")
 	}
@@ -134,7 +135,7 @@ func TestRunFirstRegistrationCarriesAFullReport_Local(t *testing.T) {
 		CallbackURL:     "http://cb",
 		CallbackPort:    19192,
 		Provider:        NewTokenFleetProvider(srv.URL, "ckf_secret", nil, srv.Client()),
-		CredentialPlane: LocalCredentialPlane(t.TempDir(), "", ""),
+		CredentialPlane: LocalCredentialPlane(t.TempDir(), "", nil),
 		Executor:        nopExecutor{},
 	}
 
@@ -245,7 +246,7 @@ func TestRunHandsThePlaneALiveCredentialAndALateBoundAPI(t *testing.T) {
 			deps = d
 			credentialAtNew = d.Credential()
 			_, _, scopeErrAtNew = d.API.GitHubTokenScope(context.Background(), uuid.New())
-			return &fakeHealthProvider{results: credprov.NotHeldReport(time.Now())}
+			return &fakeHealthProvider{results: credprov.NotHeldReport(time.Now(), ModelVendorNames())}
 		},
 	}
 	cfg := Config{
@@ -284,9 +285,10 @@ func TestLateBoundAPIRefusesBeforeBind(t *testing.T) {
 }
 
 type fakeLateBoundTarget struct {
-	repos  []string
-	perms  map[string]string
-	gotRun uuid.UUID
+	repos     []string
+	perms     map[string]string
+	gotRun    uuid.UUID
+	gotVendor string
 }
 
 func (f *fakeLateBoundTarget) GitHubTokenScope(_ context.Context, runID uuid.UUID) ([]string, map[string]string, error) {
@@ -313,7 +315,7 @@ func TestLateBoundAPIDelegatesAfterBind(t *testing.T) {
 
 func TestLocalCredentialPlane_CheckHealthWorksWithNothingConfigured(t *testing.T) {
 	clearLocalCredentialEnv(t)
-	provider := LocalCredentialPlane(t.TempDir(), "", "").New(PlaneDeps{API: &stubScopeClient{}, Credential: func() string { return "" }})
+	provider := LocalCredentialPlane(t.TempDir(), "", nil).New(PlaneDeps{API: &stubScopeClient{}, Credential: func() string { return "" }})
 
 	results := provider.CheckHealth(context.Background())
 
@@ -381,28 +383,45 @@ func TestRunBinding_ExecutionLive_CouldNotAsk_IsNotNotLive(t *testing.T) {
 	}
 }
 
-// reResolvingProvider is a provider that can also re-resolve a run's Claude token.
+// reResolvingProvider is a provider that can also re-resolve a run's model credential.
 type reResolvingProvider struct {
 	fakeHealthProvider
-	gotRun uuid.UUID
+	gotRun    uuid.UUID
+	gotVendor string
 }
 
-func (p *reResolvingProvider) ClaudeToken(_ context.Context, runID uuid.UUID) (string, error) {
+func (p *reResolvingProvider) ModelCredential(_ context.Context, vendor string, runID uuid.UUID) (string, error) {
+	p.gotVendor = vendor
 	p.gotRun = runID
 	return "re-resolved-token", nil
 }
 
 // A provider that cannot re-resolve gives the proxy no source at all: taking the method value of a
 // nil interface panics where it is taken, at Worker startup inside Run.
-func TestClaudeTokenSource_onlyForAProviderThatCanReResolve(t *testing.T) {
-	assert.Nil(t, claudeTokenSource(&fakeHealthProvider{}))
+func TestModelCredentialSource_onlyForAProviderThatCanReResolve(t *testing.T) {
+	assert.Nil(t, modelCredentialSource(&fakeHealthProvider{}, "anthropic"))
 
 	p := &reResolvingProvider{}
-	src := claudeTokenSource(p)
+	src := modelCredentialSource(p, "anthropic")
 	require.NotNil(t, src)
 	run := uuid.New()
 	got, err := src.Credential(context.Background(), run)
 	require.NoError(t, err)
 	assert.Equal(t, "re-resolved-token", got)
 	assert.Equal(t, run, p.gotRun)
+	assert.Equal(t, "anthropic", p.gotVendor)
+}
+
+// One store and one route per registered vendor: a vendor with a route and no store would accept
+// calls it can never authenticate.
+func TestRun_OneProxyRoutePerVendor(t *testing.T) {
+	proxies, err := buildModelProxies(Config{}.withDefaults(), &reResolvingProvider{}, callback.NewSecretVerifier(callback.NewHashCache(), nil), runBinding{})
+
+	require.NoError(t, err)
+	require.Len(t, proxies.stores, len(ModelVendors()))
+	require.Len(t, proxies.routes, len(ModelVendors()))
+	for vendor := range ModelVendors() {
+		assert.NotNil(t, proxies.stores[vendor], vendor)
+		assert.NotNil(t, proxies.routes[modelproxy.RoutePattern(vendor)], vendor)
+	}
 }

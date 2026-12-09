@@ -319,7 +319,7 @@ func (blankTokenProvider) GitHubToken(context.Context, uuid.UUID) (credential.To
 	return credential.Token{Value: "  "}, nil
 }
 
-func (blankTokenProvider) AgentCredentials(context.Context, uuid.UUID, credential.Agent, bool) (credential.Agent, error) {
+func (blankTokenProvider) AgentCredentials(context.Context, uuid.UUID, credential.Agent, string) (credential.Agent, error) {
 	return credential.Agent{}, nil
 }
 

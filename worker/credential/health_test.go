@@ -11,7 +11,7 @@ import (
 func TestNotHeldReportCoversEveryKind(t *testing.T) {
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
 
-	got := NotHeldReport(now)
+	got := NotHeldReport(now, []string{"anthropic"})
 
 	assert.Len(t, got, 3)
 	seen := map[Kind]bool{}
@@ -22,14 +22,14 @@ func TestNotHeldReportCoversEveryKind(t *testing.T) {
 		seen[r.Kind] = true
 	}
 	assert.True(t, seen[KindGitHub])
-	assert.True(t, seen[KindClaude])
+	assert.True(t, seen[ModelKind("anthropic")])
 	assert.True(t, seen[KindRegistry])
 }
 
-func TestNotHeldReportOrdersKindsGitHubClaudeRegistry(t *testing.T) {
-	got := NotHeldReport(time.Now())
+func TestNotHeldReportOrdersKindsGitHubModelsRegistry(t *testing.T) {
+	got := NotHeldReport(time.Now(), []string{"anthropic"})
 
-	assert.Equal(t, []Kind{KindGitHub, KindClaude, KindRegistry}, []Kind{got[0].Kind, got[1].Kind, got[2].Kind})
+	assert.Equal(t, []Kind{KindGitHub, ModelKind("anthropic"), KindRegistry}, []Kind{got[0].Kind, got[1].Kind, got[2].Kind})
 }
 
 func TestTruncateDetailLeavesAShortStringAlone(t *testing.T) {

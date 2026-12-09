@@ -58,10 +58,11 @@ type Activities struct {
 	// executeLocally before launch and fails every gate GitHub step, which has no other token
 	// source.
 	credentials credential.Provider
-	// anthropicCredentials holds each AI run's real Claude token for the Worker's model proxy; the
-	// pod only ever holds a stand-in. nil fails executeLocally for an AI node before prepare.
-	anthropicCredentials *modelproxy.CredentialStore
-	gh                   *github.Client
+	// modelCredentials holds, per vendor, each AI run's real credential for the Worker's model
+	// proxy; the pod only ever holds a stand-in. A vendor with no store fails executeLocally for
+	// an AI node before prepare.
+	modelCredentials map[string]*modelproxy.CredentialStore
+	gh               *github.Client
 }
 
 // SetCredentials sets the provider that decides what an agent pod launches with and where a
@@ -69,10 +70,11 @@ type Activities struct {
 // worker; executeLocally refuses to run without one.
 func (a *Activities) SetCredentials(p credential.Provider) { a.credentials = p }
 
-// SetAnthropicCredentials sets the store the Worker's Anthropic proxy reads each run's real token
-// from. Call it before registering the Activities; an AI node refuses to launch without one.
-func (a *Activities) SetAnthropicCredentials(s *modelproxy.CredentialStore) {
-	a.anthropicCredentials = s
+// SetModelCredentials sets, per vendor, the store that vendor's model proxy reads each run's real
+// credential from. Call it before registering the Activities; an AI node refuses to launch
+// without its vendor's store.
+func (a *Activities) SetModelCredentials(stores map[string]*modelproxy.CredentialStore) {
+	a.modelCredentials = stores
 }
 
 // SetGitHub sets the client for GitHub calls made on the Worker. Call it before registering the
@@ -423,8 +425,8 @@ func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params
 	if a.credentials == nil {
 		return CallbackResult{}, errors.New("no credential provider set: call SetCredentials before registering the Activities")
 	}
-	if runsClaude(params.Node.ExecutorType) && a.anthropicCredentials == nil {
-		return CallbackResult{}, errors.New("no Anthropic credential store set: call SetAnthropicCredentials before registering the Activities")
+	if runsClaude(params.Node.ExecutorType) && a.modelCredentials[anthropic.Vendor] == nil {
+		return CallbackResult{}, errors.New("no model credential store set: call SetModelCredentials before registering the Activities")
 	}
 
 	prep, err := a.client.PrepareWorkload(ctx, workload.PrepareParams{
@@ -444,7 +446,7 @@ func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params
 		return CallbackResult{}, fmt.Errorf("generate job secret: %w", err)
 	}
 
-	attached := credential.Agent{ClaudeOAuthToken: prep.ClaudeOAuthToken}
+	attached := credential.Agent{ModelCredential: prep.ClaudeOAuthToken}
 	if prep.Registry != nil {
 		attached.Registry = &credential.Registry{
 			Host:     prep.Registry.Host,
@@ -455,20 +457,24 @@ func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params
 	// The provider is the single authority on what the pod launches with: one holding its own
 	// credentials ignores attached and uses only its own; one that holds nothing passes attached
 	// straight through.
-	agent, err := a.credentials.AgentCredentials(ctx, runID, attached, runsClaude(params.Node.ExecutorType))
+	vendor := ""
+	if runsClaude(params.Node.ExecutorType) {
+		vendor = anthropic.Vendor
+	}
+	agent, err := a.credentials.AgentCredentials(ctx, runID, attached, vendor)
 	if err != nil {
-		if errors.Is(err, credential.ErrNoClaudeToken) {
+		if errors.Is(err, credential.ErrNoModelCredential) {
 			return CallbackResult{}, temporal.NewNonRetryableApplicationError(err.Error(), "NoClaudeToken", err)
 		}
 		return CallbackResult{}, fmt.Errorf("agent credentials: %w", err)
 	}
 
-	// agent.ClaudeOAuthToken never reaches the pod, whatever the provider returned: an AI node's
+	// agent.ModelCredential never reaches the pod, whatever the provider returned: an AI node's
 	// pod gets the execution's job secret as a stand-in, a script node's none.
 	creds := executor.NodeCredentials{Registry: toExecRegistry(agent.Registry)}
 	var env map[string]string
 	if runsClaude(params.Node.ExecutorType) {
-		a.anthropicCredentials.Put(runID, agent.ClaudeOAuthToken)
+		a.modelCredentials[anthropic.Vendor].Put(runID, agent.ModelCredential)
 		creds.ClaudeOAuthToken = secret
 		env = map[string]string{
 			"ANTHROPIC_BASE_URL":                       workerModelBaseURL(a.CallbackURL, anthropic.Vendor, runID, params.Identity.NodeExecutionID),

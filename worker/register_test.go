@@ -14,7 +14,7 @@ import (
 // noHealthReport is the health source most registration tests attach: a provider's registration
 // behaviour, not the report's content, is what they test.
 func noHealthReport() []credprov.HealthResult {
-	return credprov.NotHeldReport(time.Now())
+	return credprov.NotHeldReport(time.Now(), []string{"anthropic"})
 }
 
 // registeringProvider builds a *TokenFleetProvider with a health source already attached, so a
@@ -272,7 +272,7 @@ func TestTokenFleetProviderSendsCredentialHealthOnFirstCallAndRenewal(t *testing
 	now := time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
 	results := []credprov.HealthResult{
 		{Kind: credprov.KindGitHub, Status: credprov.StatusValid, CheckedAt: now},
-		{Kind: credprov.KindClaude, Status: credprov.StatusExpired, Detail: "token expired", CheckedAt: now},
+		{Kind: credprov.ModelKind("anthropic"), Status: credprov.StatusExpired, Detail: "token expired", CheckedAt: now},
 		{Kind: credprov.KindRegistry, Status: credprov.StatusNotHeld, CheckedAt: now},
 	}
 	p := NewTokenFleetProvider(srv.URL, "ckf_secret", nil, srv.Client())

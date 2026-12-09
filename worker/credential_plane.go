@@ -3,7 +3,6 @@ package worker
 import (
 	"time"
 
-	"github.com/dangtrivan15/choruskube/worker/anthropic"
 	credprov "github.com/dangtrivan15/choruskube/worker/credential"
 	"github.com/dangtrivan15/choruskube/worker/github"
 	"github.com/dangtrivan15/choruskube/worker/registry"
@@ -37,29 +36,31 @@ type PlaneDeps struct {
 const defaultCredentialsDir = "/etc/choruskube/credentials"
 
 // localPlaneDefaults fills each blank argument, leaving an explicitly set one untouched.
-func localPlaneDefaults(credentialsDir, gitHubAPIURL, anthropicAPIURL string) (string, string, string) {
+func localPlaneDefaults(credentialsDir, gitHubAPIURL string, modelUpstreams map[string]string) (string, string, map[string]string) {
 	if credentialsDir == "" {
 		credentialsDir = defaultCredentialsDir
 	}
 	if gitHubAPIURL == "" {
 		gitHubAPIURL = defaultGitHubAPIURL
 	}
-	if anthropicAPIURL == "" {
-		anthropicAPIURL = anthropic.DefaultUpstream
-	}
-	return credentialsDir, gitHubAPIURL, anthropicAPIURL
+	return credentialsDir, gitHubAPIURL, withUpstreamDefaults(modelUpstreams)
 }
 
 // LocalCredentialPlane builds the plane that reads this Worker's own mounted credentials folder.
-// It is what the open-source binary always passes: this Worker holds its own GitHub, Claude and
-// registry credentials, falling back to the environment for anything the folder does not hold.
-func LocalCredentialPlane(credentialsDir, gitHubAPIURL, anthropicAPIURL string) CredentialPlane {
-	credentialsDir, gitHubAPIURL, anthropicAPIURL = localPlaneDefaults(credentialsDir, gitHubAPIURL, anthropicAPIURL)
+// It is what the open-source binary always passes: this Worker holds its own GitHub, model-vendor
+// and registry credentials, falling back to the environment for anything the folder does not
+// hold. modelUpstreams is keyed by vendor and health-checks each vendor against its upstream.
+func LocalCredentialPlane(credentialsDir, gitHubAPIURL string, modelUpstreams map[string]string) CredentialPlane {
+	credentialsDir, gitHubAPIURL, modelUpstreams = localPlaneDefaults(credentialsDir, gitHubAPIURL, modelUpstreams)
 	return CredentialPlane{
 		Source: "local",
 		New: func(deps PlaneDeps) credprov.Provider {
 			ghClient := github.New(gitHubAPIURL)
-			return credprov.NewLocal(credentialsDir, ghClient, deps.API, time.Now, ghClient, anthropic.New(anthropicAPIURL), registry.Check)
+			checkers := map[string]credprov.ModelChecker{}
+			for vendor, v := range ModelVendors() {
+				checkers[vendor] = v.NewChecker(modelUpstreams[vendor])
+			}
+			return credprov.NewLocal(credentialsDir, ghClient, deps.API, time.Now, ghClient, checkers, registry.Check)
 		},
 	}
 }

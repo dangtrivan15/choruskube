@@ -342,7 +342,7 @@ Claude Code then sends every model call to the Worker's callback port, where the
 A Worker that did not launch the execution, after a restart or as a second Worker of the Fleet,
 re-resolves the run's token: the `local` plane re-reads its folder or environment, and a Worker
 whose control plane attaches the token asks the control plane. An embedding binary's `credential.Provider`
-supplies this by also implementing `credential.ClaudeTokenSource`; one that doesn't answers 503
+supplies this by also implementing `credential.ModelCredentialSource`; one that doesn't answers 503
 for every run it did not launch. On an upstream 401 the proxy re-resolves the token once, and
 retries the call if the token changed.
 

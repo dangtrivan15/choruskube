@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/dangtrivan15/choruskube/worker"
 	"github.com/dangtrivan15/choruskube/worker/anthropic"
 	"github.com/dangtrivan15/choruskube/worker/callback"
 	"github.com/dangtrivan15/choruskube/worker/executor"
@@ -54,10 +55,7 @@ func run() error {
 	if token == "" {
 		return errors.New("MODEL_PROXY_DEV_TOKEN is not set")
 	}
-	upstream := os.Getenv("ANTHROPIC_API_URL")
-	if upstream == "" {
-		upstream = anthropic.DefaultUpstream
-	}
+	upstream := worker.ModelUpstreamsFromEnv(os.Getenv)[anthropic.Vendor]
 	// The proxy logs through slog; the live script greps stderr for its blocked-path warning.
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 
