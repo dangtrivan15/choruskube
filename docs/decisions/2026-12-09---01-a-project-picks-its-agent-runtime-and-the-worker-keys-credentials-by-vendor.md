@@ -1,6 +1,6 @@
 # A project picks its agent runtime, and the Worker keys model credentials by vendor
 
-**Status:** current
+**Status:** current; its Compatibility section no longer holds for the Worker, the driver and the agent image, which speak only the vendor-keyed names; the api-server side follows in a later change
 
 ## Context
 
