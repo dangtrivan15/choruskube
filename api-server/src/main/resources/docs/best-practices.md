@@ -88,8 +88,8 @@ per-deployment (ORCHESTRATOR_SECRET).
 An AI node's agent calls Claude with a Claude OAuth token (long-lived, ~1-year TTL, generated via
 `claude setup-token`) that never enters its pod. Whatever runs the work holds it and adds it to
 each model call the agent makes through it; the pod holds only a stand-in. On a self-hosted
-install that is the Worker: it reads the token from its credentials folder (`claude-oauth-token`)
-or, failing that, its own `CLAUDE_CODE_OAUTH_TOKEN` environment variable. A missing token fails the
+install that is the Worker: it reads the token from its credentials folder (`model-credential-anthropic`)
+or, failing that, its own `MODEL_CREDENTIAL_ANTHROPIC` environment variable (the older `claude-oauth-token` and `CLAUDE_CODE_OAUTH_TOKEN` names are still read). A missing token fails the
 AI node before its agent launches; an expired one fails the agent with an authentication error.
 Rotate it by replacing the token where it is held — a file replaced in the Worker's folder takes
 effect on the next run.

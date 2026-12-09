@@ -314,11 +314,11 @@ services:
       WORKLOAD_RETENTION: 30s
       # test-only: the Worker's own GitHub calls (gate compare/merge, run-branch cleanup, roadmap issue filing, and closing a done Task's issue) reach WireMock, not api.github.com.
       GITHUB_API_URL: http://wiremock:8080
-      # test-only: the Worker's Claude-token health check reaches WireMock, not api.anthropic.com.
-      ANTHROPIC_API_URL: http://wiremock:8080
+      # test-only: the Worker's model-credential health check reaches WireMock, not the vendor API.
+      MODEL_API_URL_ANTHROPIC: http://wiremock:8080
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      # test-only: a dummy PAT and Claude token; every call they authorize reaches WireMock.
+      # test-only: a dummy PAT and model credential; every call they authorize reaches WireMock.
       - ./e2e/credentials:/etc/choruskube/credentials:ro
       - type: bind
         source: *agent-staging-dir

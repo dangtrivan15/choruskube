@@ -92,7 +92,7 @@ type Config struct {
 	ModelProxyDrainTimeout time.Duration
 }
 
-// defaultModelProxyDrainTimeout is Claude Code's default API timeout: a call it has not given up
+// defaultModelProxyDrainTimeout is the agent CLI's default API timeout: a call it has not given up
 // on is one shutdown should not cut off.
 const defaultModelProxyDrainTimeout = 10 * time.Minute
 

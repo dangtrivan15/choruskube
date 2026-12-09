@@ -77,7 +77,7 @@ public class InternalArtifactController {
 
         // InternalAuthFilter has already loaded this NodeExecution to validate JOB_SECRET.
         // Reusing it would mean passing it through a request attribute, i.e. editing that
-        // filter — which CLAUDE.md gates behind explicit approval. Presign calls are
+        // filter — which the repo's contributor rules gate behind explicit approval. Presign calls are
         // infrequent, so the second lookup stays.
         NodeExecution agentExec = execRepo.findById(nodeExecId).orElse(null);
         if (agentExec == null) {

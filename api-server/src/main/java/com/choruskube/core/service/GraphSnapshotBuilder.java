@@ -429,7 +429,7 @@ public class GraphSnapshotBuilder {
     /**
      * The executor type a node actually runs with, after its template's config overrides — the
      * same value {@link #buildSnapshot} writes into the node's {@code executor_type} field — so a
-     * caller deciding whether a node runs Claude never drifts from what the orchestrator was told.
+     * caller deciding whether a node runs an agent never drifts from what the orchestrator was told.
      */
     private String effectiveExecutorType(NodeDefinition nd, String configOverridesJson) {
         if (configOverridesJson != null && !configOverridesJson.isBlank()) {

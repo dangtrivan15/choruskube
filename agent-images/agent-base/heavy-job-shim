@@ -1,6 +1,6 @@
 #!/bin/bash
 # PATH shim: every memory-heavy tool name is a symlink to this script. It runs the
-# real tool under one pod-wide flock so concurrent claude processes never overlap.
+# real tool under one pod-wide flock so concurrent agent processes never overlap.
 # The command text stays untouched, so a repo's deny rules still match what the model wrote.
 # Test seam: CHORUSKUBE_HEAVY_JOB_LOCK (lock path).
 set -euo pipefail

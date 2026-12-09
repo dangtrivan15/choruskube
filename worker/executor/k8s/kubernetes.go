@@ -305,7 +305,7 @@ func (k *KubernetesExecutor) buildJob(
 		{SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: secretName}}},
 	}
 
-	// readOnlyRootFilesystem is intentionally false: the agent's tools (git, gh, claude, gradle)
+	// readOnlyRootFilesystem is intentionally false: the agent's tools (git, gh, the agent CLI, gradle)
 	// write under $HOME on the image-baked rootfs, which RORFS would mount EROFS. sysbox-runc,
 	// runAsNonRoot/runAsUser=1000, dropped capabilities, and restartPolicy=Never compensate.
 	agentContainer := corev1.Container{

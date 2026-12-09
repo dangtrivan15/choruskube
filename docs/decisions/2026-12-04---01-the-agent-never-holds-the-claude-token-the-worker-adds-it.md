@@ -1,6 +1,6 @@
 # The agent never holds the Claude token: the Worker adds it
 
-**Status:** current
+**Status:** current; the pod environment it gives every AI node (Claude Code names for all runtimes) is superseded by [2026-12-09---01-a-project-picks-its-agent-runtime-and-the-worker-keys-credentials-by-vendor](2026-12-09---01-a-project-picks-its-agent-runtime-and-the-worker-keys-credentials-by-vendor.md)
 
 ## Context
 

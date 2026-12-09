@@ -1,6 +1,6 @@
 # Launch preparation attaches agent credentials through one resolver seam, defaulting to none
 
-**Status:** current; its single-tenant interim resolver attaching this server's configured token is superseded by [2026-11-10---01-self-hosted-server-holds-no-credential](2026-11-10---01-self-hosted-server-holds-no-credential.md)
+**Status:** current; its `resolve(runId, runsClaude)` signature is superseded by [2026-12-09---01-a-project-picks-its-agent-runtime-and-the-worker-keys-credentials-by-vendor](2026-12-09---01-a-project-picks-its-agent-runtime-and-the-worker-keys-credentials-by-vendor.md), and its single-tenant interim resolver attaching this server's configured token is superseded by [2026-11-10---01-self-hosted-server-holds-no-credential](2026-11-10---01-self-hosted-server-holds-no-credential.md)
 
 ## Context
 

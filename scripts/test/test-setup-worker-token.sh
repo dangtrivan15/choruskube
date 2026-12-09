@@ -264,8 +264,8 @@ test_keeping_credentials_still_generates() {
   local root out rc cred_before cred_after
   root="$(make_root)"
   mkdir -p "$root/.secrets/credentials"
-  echo dummy-claude-token > "$root/.secrets/credentials/claude-oauth-token"
-  cred_before="$(cat "$root/.secrets/credentials/claude-oauth-token")"
+  echo dummy-claude-token > "$root/.secrets/credentials/model-credential-anthropic"
+  cred_before="$(cat "$root/.secrets/credentials/model-credential-anthropic")"
 
   set +e
   out="$(in_root "$root" bash -c 'printf "n\n" | bash scripts/setup.sh' 2>&1)"; rc=$?
@@ -273,7 +273,7 @@ test_keeping_credentials_still_generates() {
   [[ "$rc" -eq 0 ]] && ok "case6: interactive setup.sh fed n exits 0" \
     || { fail "case6: interactive setup.sh fed n exited $rc: $out"; return; }
 
-  cred_after="$(cat "$root/.secrets/credentials/claude-oauth-token" 2>/dev/null || echo MISSING)"
+  cred_after="$(cat "$root/.secrets/credentials/model-credential-anthropic" 2>/dev/null || echo MISSING)"
   [[ "$cred_before" == "$cred_after" ]] && ok "case6: existing credential files are unchanged" \
     || fail "case6: credential file changed (was '$cred_before', now '$cred_after')"
 

@@ -9,7 +9,7 @@
 #      container FROM a published image (registry.choruskube.com/*).
 #
 # The Worker refuses to launch an AI node without a Claude token in its own
-# credentials folder (.secrets/credentials/claude-oauth-token, mounted read-only).
+# credentials folder (.secrets/credentials/model-credential-anthropic, mounted read-only).
 # SOME token must therefore be there for the agent container to spawn at all. This
 # smoke uses a THROWAWAY dummy: the published agent image is pulled & started (the
 # guard), then the real agent fails auth harmlessly — no real Claude call, no PR.
@@ -38,7 +38,7 @@ MANAGE_STACK="${MANAGE_STACK:-false}"
 
 if [ "$MANAGE_STACK" = true ]; then
     echo "=== Bringing up the OSS stack (dummy Claude token so AI nodes spawn) ==="
-    CLAUDE_TOKEN_FILE="$REPO_ROOT/.secrets/credentials/claude-oauth-token"
+    CLAUDE_TOKEN_FILE="$REPO_ROOT/.secrets/credentials/model-credential-anthropic"
     WROTE_TOKEN_FILE=false
     # Only a file this script wrote may be removed on exit: an existing one is the operator's real token.
     if [ ! -e "$CLAUDE_TOKEN_FILE" ]; then

@@ -219,7 +219,7 @@ callback port inside the Fleet's own network.
 | `CREDENTIAL_SOURCE` | — | Removed: this Worker always holds its own credentials. The Worker refuses to start while it is set. |
 | `CREDENTIALS_DIR` | no | Folder the local credential plane reads. Default `/etc/choruskube/credentials`. |
 | `GITHUB_API_URL` | no | GitHub API root for the Worker's own GitHub calls (gate compares and merges, run-branch cleanup, roadmap issue filing and closing). Default `https://api.github.com`. |
-| `ANTHROPIC_API_URL` | no | Anthropic API root. The [model proxy](#the-model-proxy) forwards agents' Anthropic calls here, and the `local` source's credential health check reads a Claude token against it. Default `https://api.anthropic.com`. |
+| `MODEL_API_URL_<VENDOR>` | no | A model vendor's API root; `<VENDOR>` is the vendor id upper-cased with `-` as `_`, so `MODEL_API_URL_ANTHROPIC`. The [model proxy](#the-model-proxy) forwards that vendor's calls here, and the credential health check reads the vendor's credential against it. Default `https://api.anthropic.com` for `anthropic`. The legacy `ANTHROPIC_API_URL` is still read when `MODEL_API_URL_ANTHROPIC` is unset. |
 | `MODEL_PROXY_DRAIN_TIMEOUT` | no | Go duration; default `10m`, Claude Code's own default API timeout. How long shutdown lets in-flight requests, model calls included, finish. The default suits a new-first rollout; a stop-first Worker keeps it near `90s` — see [Restarts and rollouts](#restarts-and-rollouts). An unparseable value fails startup. |
 
 `TEMPORAL_TLS_DISABLED` is opt-in so a deployment against a TLS Temporal cannot lose TLS by
@@ -291,7 +291,7 @@ credential it holds. Every GitHub request the Worker makes identifies itself wit
 |------------------------------|----------------------|---------|
 | `github-pat` | `GITHUB_PAT` | A personal access token, used as is. Wins over a GitHub App from the same source (folder or environment). Cannot be narrowed; prefer a fine-grained PAT limited to the repositories runs use. |
 | `github-app/app-id`, `github-app/installation-id`, `github-app/private-key.pem` | `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY_PATH` (a path to the PEM) | A GitHub App; the Worker mints installation tokens and reuses one until 5 minutes before it expires. All three are required. |
-| `claude-oauth-token` | `CLAUDE_CODE_OAUTH_TOKEN` | The Claude token the Worker adds to agents' model calls; it never enters a pod. Required for AI nodes; a `local` Worker never uses one from the api-server, which on a self-hosted install holds none. |
+| `model-credential-<vendor>` (e.g. `model-credential-anthropic`) | `MODEL_CREDENTIAL_<VENDOR>` (e.g. `MODEL_CREDENTIAL_ANTHROPIC`) | The model credential the Worker adds to agents' model calls for that vendor; it never enters a pod. Required for AI nodes whose runtime uses the vendor; a `local` Worker never uses one from the api-server, which on a self-hosted install holds none. For `anthropic` the legacy file `claude-oauth-token` and env `CLAUDE_CODE_OAUTH_TOKEN` are still read, in the order new file, legacy file, new env, legacy env. |
 | `registry/host`, `registry/username`, `registry/password` | `REGISTRY_HOST`, `REGISTRY_USERNAME`, `REGISTRY_PASSWORD` | Registry login for the agent image. Optional — none means an anonymous pull; all three or none. |
 
 This Worker launches only with what it holds; an AI node with no Claude token fails before
@@ -303,7 +303,10 @@ is attached.
 
 An AI node's pod never holds the Claude token
 ([why](../docs/decisions/2026-12-04---01-the-agent-never-holds-the-claude-token-the-worker-adds-it.md)).
-It launches with three values instead, and a script node gets none of them:
+It launches with `CHORUSKUBE_MODEL_BASE_URL`, the proxy route below for the run's model vendor,
+whenever the runtime has a vendor. For the `claude-code` runtime it also gets three Claude Code
+values, so an agent image built before the neutral name keeps working. A script or human node
+gets none of them:
 
 - `CLAUDE_CODE_OAUTH_TOKEN` set to the execution's own `JOB_SECRET`, a stand-in;
 - `ANTHROPIC_BASE_URL` set to `<callback base>/api/v1/model/anthropic/<run_id>/<execution_id>`,
@@ -321,7 +324,7 @@ Claude Code then sends every model call to the Worker's callback port, where the
   asked, the proxy admits an execution this Worker launched and hasn't seen report back, without
   caching that, and answers 503 for any other. So during an api-server outage the launching Worker
   keeps admitting its own unreported executions, by design;
-- forwards only paths under `/v1/` to `ANTHROPIC_API_URL`, replacing `Authorization` with the
+- forwards only paths under `/v1/` to the vendor's API root (`MODEL_API_URL_ANTHROPIC`), replacing `Authorization` with the
   run's token and dropping `x-api-key`. The method, query, body and every other header pass
   through, and the response streams back unbuffered with Anthropic's status and body;
 - refuses any other path with 403, logged at warn level as `model proxy: blocked path`;
@@ -500,7 +503,7 @@ volumes:
     secret:
       secretName: choruskube-worker-credentials
       items:
-        - { key: claude-oauth-token, path: claude-oauth-token }
+        - { key: model-credential-anthropic, path: model-credential-anthropic }
         - { key: github-app-id, path: github-app/app-id }
         - { key: github-app-installation-id, path: github-app/installation-id }
         - { key: github-app-private-key, path: github-app/private-key.pem }
