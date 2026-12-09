@@ -152,6 +152,22 @@ class GraphSnapshotBuilderRuntimeTest extends SharedContextTest {
                 .startsWith("node-");
     }
 
+    @Test
+    void configOverridePromptTemplateReplacesTheNodePrompt() throws Exception {
+        UUID id = templateWith(ExecutorType.ai, "{\"prompt_template\":\"mock-runtime: success\"}");
+        WorkflowRun run = new WorkflowRun();
+        run.setGraphTemplateId(id);
+        run.setInputs("{}");
+        run = runRepo.save(run);
+
+        JsonNode node = objectMapper
+                .readTree(snapshotBuilder.buildSnapshotForRun(run))
+                .get("nodes")
+                .get(0);
+
+        assertThat(node.get("prompt_template").asText()).isEqualTo("mock-runtime: success");
+    }
+
     private UUID templateWith(ExecutorType type, String configOverrides) {
         GraphTemplate template = new GraphTemplate();
         template.setName("Runtime Req " + UUID.randomUUID());

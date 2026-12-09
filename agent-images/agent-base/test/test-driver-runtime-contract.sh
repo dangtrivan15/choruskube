@@ -523,6 +523,19 @@ else
   fail "driver: without quota_park ($(head -c 300 "$CB" 2>/dev/null))"
 fi
 
+# With quota_park a quota stop parks at once: the follow-up turn would spend the budget on an
+# exhausted quota, or complete a node that should have parked.
+fake_driver_setup quotapark '{"name":"fake","capabilities":["resume","quota_park"]}' "$FILTER"
+printf '{"outcome":"quota_exhausted","session_id":"s-q","final_text":"","turns":1,"resume_at":4102444800}' > "$SB/rt-state/run.1.result.json"
+printf '{"outcome":"completed","session_id":"s-q","final_text":"done","turns":1}' > "$SB/rt-state/run.2.result.json"
+fake_driver_go quotapark
+CB="$SB/calls/callback/1.json"
+if [ "$(cat "$SB/rt-state/run.count" 2>/dev/null)" = 1 ] && jq -e '.status == "rate_limited"' "$CB" >/dev/null 2>&1; then
+  ok "driver: with quota_park a quota stop parks without a follow-up turn"
+else
+  fail "driver: with quota_park ($(cat "$SB/rt-state/run.count" 2>/dev/null) runs; $(head -c 300 "$CB" 2>/dev/null))"
+fi
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -2,6 +2,8 @@ import { test, expect } from "../fixtures";
 import { uniqueName } from "../helpers/api-client";
 import { findWireMockRequests, headerOf } from "../helpers/wiremock";
 
+const CLAUDE_REPO_URL = "https://github.com/e2e-test/claude-repo";
+
 test.describe("Claude call through the Worker", () => {
   test("an AI node's Claude Code call reaches the stub with the real token, never the stand-in", async ({
     api,
@@ -10,7 +12,14 @@ test.describe("Claude call through the Worker", () => {
 
     const template = await api.getTemplateByName("e2e-claude-via-worker");
     const name = uniqueName("claude-via-worker");
-    const run = await api.startRun({ graphTemplateId: template.id, name });
+    // The e2e default runtime is the mock; this seeded project is the one that selects Claude Code.
+    const repo = (await api.listGitRepos()).content.find((r) => r.url === CLAUDE_REPO_URL);
+    expect(repo?.runtime).toBe("claude-code");
+    const run = await api.startRun({
+      graphTemplateId: template.id,
+      name,
+      inputs: { git_repo_id: repo!.id },
+    });
 
     const finished = await api.waitForRunStatus(run.id, ["completed", "failed"], 360_000);
     expect(finished.status).toBe("completed");

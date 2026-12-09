@@ -11,6 +11,7 @@ import com.choruskube.core.config.TaskDeliveryGraph;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.TemplateEdge;
 import com.choruskube.core.model.TemplateNode;
+import com.choruskube.core.model.enums.ExecutorType;
 import com.choruskube.core.repository.GitRepoRepository;
 import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.NodeDefinitionRepository;
@@ -39,7 +40,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 class E2eTestDataSeederTest extends SharedContextTest {
 
-    private static final String MOCK = "/usr/local/bin/mock-agent.sh";
+    private static final String MOCK = "mock-runtime:";
+
+    private static final Set<String> NO_PR_LABELS = Set.of(TaskDeliveryGraph.IMPLEMENT, TaskDeliveryGraph.CODE_REVIEW);
 
     @Autowired
     private GraphTemplateRepository templateRepo;
@@ -73,7 +76,7 @@ class E2eTestDataSeederTest extends SharedContextTest {
         E2eTestDataSeeder seeder = new E2eTestDataSeeder(
                 templateRepo, nodeDefRepo, templateNodeRepo, edgeRepo, gitRepoRepo, repoGroupService);
         ReflectionTestUtils.setField(seeder, "agentImage", "claude-code:e2e");
-        ReflectionTestUtils.setField(seeder, "mockScriptPath", MOCK);
+        ReflectionTestUtils.setField(seeder, "mockScriptPath", "/usr/local/bin/mock-agent.sh");
         seeder.run(null);
     }
 
@@ -100,7 +103,7 @@ class E2eTestDataSeederTest extends SharedContextTest {
                         StoryDesignGraph.DRAFT, MOCK + " story_spec_draft",
                         StoryDesignGraph.REVIEW,
                                 MOCK + " story_spec_review --expect-input draft_story_spec/story_spec.md"));
-        assertRunsNoClaudeAndValidates(copy);
+        assertRunsOnlyTheMockRuntimeAndValidates(copy);
     }
 
     @Test
@@ -123,7 +126,28 @@ class E2eTestDataSeederTest extends SharedContextTest {
                                 MOCK + " success --artifact summary.md --expect-input plan/plan.md",
                         TaskDeliveryGraph.CODE_REVIEW,
                                 MOCK + " gate_approve --artifact review.md --expect-input plan/plan.md"));
-        assertRunsNoClaudeAndValidates(copy);
+        assertRunsOnlyTheMockRuntimeAndValidates(copy);
+    }
+
+    @Test
+    void claudeViaWorkerRunsOnAProjectWhoseRuntimeIsClaudeCode() {
+        assertThat(gitRepoRepo.findByUrl("https://github.com/e2e-test/claude-repo"))
+                .get()
+                .extracting(r -> r.getRuntime())
+                .isEqualTo("claude-code");
+    }
+
+    @Test
+    void quotaParkTemplateIsOneAiNodeWithTheQuotaParkDirective() {
+        GraphTemplate t = copy("e2e-quota-park");
+        TemplateNode node = nodesByLabel(t).get("park_then_resume");
+
+        assertThat(node).isNotNull();
+        assertThat(node.isEntrypoint()).isTrue();
+        var def = nodeDefRepo.findById(node.getNodeDefinitionId()).orElseThrow();
+        assertThat(def.getExecutorType()).isEqualTo(ExecutorType.ai);
+        assertThat(def.getPromptTemplate()).isEqualTo("mock-runtime: quota_park");
+        assertThat(def.getTimeoutSeconds()).isEqualTo(300);
     }
 
     private GraphTemplate copy(String graphId) {
@@ -158,7 +182,7 @@ class E2eTestDataSeederTest extends SharedContextTest {
         }
     }
 
-    /** Each mocked label is production's config plus a script executor running its command. */
+    /** Each mocked label is production's config plus a mock-runtime directive prompt, on the production `ai` type. */
     private void assertConfigsMatch(GraphTemplate copy, GraphTemplate production, Map<String, String> mockCommands)
             throws Exception {
         Map<String, TemplateNode> copyNodes = nodesByLabel(copy);
@@ -166,22 +190,42 @@ class E2eTestDataSeederTest extends SharedContextTest {
         for (String label : productionNodes.keySet()) {
             ObjectNode copyConfig =
                     (ObjectNode) objectMapper.readTree(copyNodes.get(label).getConfigOverrides());
-            JsonNode productionConfig =
+            ObjectNode productionConfig = (ObjectNode)
                     objectMapper.readTree(productionNodes.get(label).getConfigOverrides());
             String command = mockCommands.get(label);
             if (command != null) {
-                assertThat(copyConfig.path("executor_type").asText()).as(label).isEqualTo("script");
-                assertThat(copyConfig.path("command").asText()).as(label).isEqualTo(command);
-                copyConfig.remove(List.of("executor_type", "command"));
+                assertThat(copyConfig.has("executor_type")).as(label).isFalse();
+                assertThat(copyConfig.has("command")).as(label).isFalse();
+                assertThat(copyConfig.path("prompt_template").asText())
+                        .as(label)
+                        .isEqualTo(command);
+                copyConfig.remove("prompt_template");
+                if (NO_PR_LABELS.contains(label)) {
+                    assertThat(copyConfig.path("needs_pr").asText()).as(label).isEqualTo("false");
+                    copyConfig.remove("needs_pr");
+                    productionConfig.remove("needs_pr");
+                }
             }
             assertThat(copyConfig).as(label).isEqualTo(productionConfig);
         }
     }
 
-    private void assertRunsNoClaudeAndValidates(GraphTemplate copy) {
-        assertThat(snapshotBuilder.anyNodeLaunchesAgent(copy.getId()))
-                .as("the e2e stack has no Claude to run")
-                .isFalse();
+    private void assertRunsOnlyTheMockRuntimeAndValidates(GraphTemplate copy) throws Exception {
+        for (TemplateNode node : templateNodeRepo.findByGraphTemplateId(copy.getId())) {
+            String type = nodeDefRepo
+                    .findById(node.getNodeDefinitionId())
+                    .orElseThrow()
+                    .getExecutorType()
+                    .name();
+            if (ExecutorType.launchesAgent(type)) {
+                assertThat(objectMapper
+                                .readTree(node.getConfigOverrides())
+                                .path("prompt_template")
+                                .asText())
+                        .as("agent node %s", node.getLabel())
+                        .startsWith("mock-runtime: ");
+            }
+        }
         assertThat(graphValidationService
                         .validate(
                                 templateNodeRepo.findByGraphTemplateId(copy.getId()),

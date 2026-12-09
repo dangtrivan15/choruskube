@@ -58,6 +58,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     private static final String GRAPH_ID_MULTI_REPO = "e2e-multi-repo-pipeline";
     private static final String GRAPH_ID_DIND = "e2e-dind-isolation";
     private static final String GRAPH_ID_CLAUDE_VIA_WORKER = "e2e-claude-via-worker";
+    private static final String GRAPH_ID_QUOTA_PARK = "e2e-quota-park";
     // failure_pipeline: a single entrypoint node that deterministically exits 1, so the
     // run + node both reach "failed" — exercises failure-status rendering (failure-handling.spec.ts).
     private static final String GRAPH_ID_FAILURE = "e2e-failure-pipeline";
@@ -120,10 +121,11 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     // run() early-returns when a template at the current VERSION already exists, so an edit
     // without a bump is a no-op against any environment whose database survived the
     // previous boot.
-    static final int VERSION = 12;
+    static final int VERSION = 13;
 
     private static final String E2E_REPO_URL = "https://github.com/e2e-test/mock-repo";
     private static final String E2E_SECONDARY_REPO_URL = "https://github.com/e2e-test/mock-frontend";
+    private static final String E2E_CLAUDE_REPO_URL = "https://github.com/e2e-test/claude-repo";
     private static final String E2E_DIND_REPO_URL = "https://github.com/e2e-test/dind-repo";
 
     private final GraphTemplateRepository templateRepo;
@@ -184,6 +186,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         NodeDefinition mockGate = createNodeDef("mock-gate", ExecutorType.human, null, 1800);
 
         seedClaudeViaWorker();
+        seedQuotaPark();
         seedLinearPipeline(mockSuccess);
         seedParallelFanout(mockSuccess, mockSlow);
         seedHumanGate(mockSuccess, mockGate);
@@ -386,8 +389,36 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 "e2e-claude-via-worker",
                 "E2E test: a real Claude Code call goes through the Worker's model proxy");
         t.setSystem(true);
+        t.setInputSchema(
+                "[{\"name\":\"git_repo_id\",\"label\":\"Git Repository\",\"type\":\"git_repo_id\",\"required\":true}]");
         templateRepo.save(t);
         createNode(t, ai, "ask_claude", true, "{\"max_turns\": 1}");
+        seedClaudeRepo();
+    }
+
+    // The e2e default runtime is the mock; this project is how the one real-Claude run opts in.
+    private void seedClaudeRepo() {
+        if (gitRepoRepo.findByUrl(E2E_CLAUDE_REPO_URL).isPresent()) return;
+        GitRepo repo = new GitRepo();
+        repo.setUrl(E2E_CLAUDE_REPO_URL);
+        repo.setName(RepoNameUtil.deriveOwnerRepoName(E2E_CLAUDE_REPO_URL));
+        repo.setDefaultBranch("main");
+        repo.setSecrets("[]");
+        repo.setRuntime("claude-code");
+        gitRepoRepo.save(repo);
+    }
+
+    // --- Quota park: one AI node on the mock runtime that parks on quota, then resumes ---
+
+    private void seedQuotaPark() {
+        NodeDefinition ai = createNodeDef("quota-park", ExecutorType.ai, "mock-runtime: quota_park", 300);
+        GraphTemplate t = createTemplate(
+                GRAPH_ID_QUOTA_PARK,
+                "e2e-quota-park",
+                "E2E test: the mock runtime reports quota exhausted, the node parks, then resumes");
+        t.setSystem(true);
+        templateRepo.save(t);
+        createNode(t, ai, "park_then_resume", true, "{}");
     }
 
     // --- Linear Pipeline: step_1 -> step_2 -> step_3 ---
@@ -882,9 +913,9 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                                 mockAgentNode("task_spec_review --expect-input plan/plan.md"
                                         + " --expect-input plan/task_spec.md"),
                         TaskDeliveryGraph.IMPLEMENT,
-                                mockAgentNode("success --artifact summary.md --expect-input plan/plan.md"),
+                                mockAgentNode("success --artifact summary.md --expect-input plan/plan.md", false),
                         TaskDeliveryGraph.CODE_REVIEW,
-                                mockAgentNode("gate_approve --artifact review.md --expect-input plan/plan.md")));
+                                mockAgentNode("gate_approve --artifact review.md --expect-input plan/plan.md", false)));
     }
 
     private GraphTemplate copyTemplate(String graphId, String inputSchema, String promptInputKey, String description) {
@@ -901,9 +932,14 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         return writer.template(t);
     }
 
-    /** The agent node runs as a script node, so the stack launches mock-agent.sh rather than Claude. */
-    private String mockAgentNode(String args) {
-        return "{\"executor_type\": \"script\", \"command\": \"" + mockScriptPath + " " + args + "\"}";
+    /** The directive prompt makes the mock runtime play the scenario; the production `ai` type stays. */
+    private String mockAgentNode(String scenarioAndArgs) {
+        return "{\"prompt_template\": \"mock-runtime: " + scenarioAndArgs + "\"}";
+    }
+
+    /** The mock opens no pull request, so a node that production checks for one opts out. */
+    private String mockAgentNode(String scenarioAndArgs, boolean needsPr) {
+        return "{\"prompt_template\": \"mock-runtime: " + scenarioAndArgs + "\", \"needs_pr\": \"" + needsPr + "\"}";
     }
 
     // --- Helpers ---

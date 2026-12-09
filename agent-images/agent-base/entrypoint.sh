@@ -886,8 +886,10 @@ ${PROMPT}"
   fi
   echo "Attempt $ATTEMPT: outcome=$AGENT_OUTCOME turns=$AGENT_TURNS result_length=${#AGENT_RESULT}"
 
-  # Retry loop: resume session if no result
-  while [ -z "$AGENT_RESULT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && { [ -n "$AGENT_SESSION_ID" ] || ! runtime_has resume; }; do
+  # Retry loop: resume session if no result. A quota stop on a parking runtime skips it: a
+  # follow-up would hit the exhausted quota, or complete a node that should park.
+  while [ -z "$AGENT_RESULT" ] && [ $ATTEMPT -lt $MAX_RETRIES ] && { [ -n "$AGENT_SESSION_ID" ] || ! runtime_has resume; } \
+      && ! { [ "$AGENT_OUTCOME" = "quota_exhausted" ] && runtime_has quota_park; }; do
     ATTEMPT=$((ATTEMPT + 1))
     echo "=== AI attempt $ATTEMPT/$MAX_RETRIES (resuming session $AGENT_SESSION_ID) ==="
 
