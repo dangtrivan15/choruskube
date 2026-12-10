@@ -2,8 +2,10 @@ package workload
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -55,7 +57,7 @@ func TestSessionClient_WireContract(t *testing.T) {
 		}
 		gotBody = nil
 		_ = json.NewDecoder(r.Body).Decode(&gotBody)
-		if strings.HasSuffix(r.URL.Path, "/claim") {
+		if strings.HasSuffix(r.URL.Path, "/claim") || strings.HasSuffix(r.URL.Path, "/agent-sessions") {
 			_, _ = w.Write([]byte(`{"id":"` + sid.String() + `"}`))
 			return
 		}
