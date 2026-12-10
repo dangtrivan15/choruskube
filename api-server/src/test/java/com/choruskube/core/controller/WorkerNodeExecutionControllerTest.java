@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.choruskube.core.config.WorkerAuthFilter;
+import com.choruskube.core.dto.JobSecretHashResponse;
 import com.choruskube.core.dto.NodeExecutionResponse;
 import com.choruskube.core.exception.ForbiddenException;
 import com.choruskube.core.exception.GlobalExceptionHandler;
@@ -86,16 +87,28 @@ class WorkerNodeExecutionControllerTest {
     void getNodeExecutionAuthorizesTheRunThenReturnsStatusIdAndResolvedNamespace() throws Exception {
         when(runService.getNodeExecution(runId, nodeExecId)).thenReturn(response("completed", "agent-xyz"));
         when(namespaceResolver.resolve(runId)).thenReturn("org-ns-42");
+        when(runService.getJobSecretHash(runId, nodeExecId)).thenReturn(new JobSecretHashResponse(null));
 
         mvc.perform(get(path("")).requestAttr(WorkerAuthFilter.FLEET_TOKEN_ATTRIBUTE, "ckw_abc"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(nodeExecId.toString()))
                 .andExpect(jsonPath("$.status").value("completed"))
-                .andExpect(jsonPath("$.namespace").value("org-ns-42"));
+                .andExpect(jsonPath("$.namespace").value("org-ns-42"))
+                .andExpect(jsonPath("$.jobSecretHash").doesNotExist());
 
         verify(authorizer).requireMayActOn("ckw_abc", runId);
         verify(runService).getNodeExecution(runId, nodeExecId);
         verify(namespaceResolver).resolve(runId);
+    }
+
+    @Test
+    void getNodeExecution_includesJobSecretHash() throws Exception {
+        when(runService.getNodeExecution(runId, nodeExecId)).thenReturn(response("running", "agent-xyz"));
+        when(runService.getJobSecretHash(runId, nodeExecId)).thenReturn(new JobSecretHashResponse("h-123"));
+
+        mvc.perform(get(path("")).requestAttr(WorkerAuthFilter.FLEET_TOKEN_ATTRIBUTE, "ckw_abc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.jobSecretHash").value("h-123"));
     }
 
     @Test

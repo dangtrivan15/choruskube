@@ -58,8 +58,9 @@ public class WorkerNodeExecutionController {
         }
         authorizer.requireMayActOn(credential, runId);
         NodeExecutionResponse exec = runService.getNodeExecution(runId, nodeExecId);
-        return ResponseEntity.ok(
-                new WorkerNodeExecutionResponse(exec.id(), exec.status(), namespaceResolver.resolve(runId)));
+        String jobSecretHash = runService.getJobSecretHash(runId, nodeExecId).hash();
+        return ResponseEntity.ok(new WorkerNodeExecutionResponse(
+                exec.id(), exec.status(), namespaceResolver.resolve(runId), jobSecretHash));
     }
 
     @PutMapping("/status")
