@@ -22,6 +22,7 @@ cleanup() {
   for f in "$TESTDIR"/*/leftover.pid; do
     [ -f "$f" ] && kill "$(cat "$f")" >/dev/null 2>&1 || true
   done
+  chmod -R u+w "$TESTDIR" 2>/dev/null || true
   rm -rf "$TESTDIR"
 }
 trap cleanup EXIT
@@ -37,10 +38,11 @@ TOKEN=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 SID=11111111-2222-3333-4444-555555555555
 RUN=99999999-8888-7777-6666-555555555555
 
-# --- The Worker stub: one queue of canned answers per route (hello, work, ack, release, end),
-# whose last entry repeats. An entry with "until": <route> is served until that route has been
-# called, then dropped; "downUntilSleeps": n closes the listener after answering and reopens it
-# once the sleep shim has recorded n more whole-second sleeps. Every request is logged as JSON. ---
+# --- The Worker stub: one queue of canned answers per route (hello, work, ack, release, end, and
+# callback, the node's own route), whose last entry repeats; __PORT__ in an answer becomes the
+# stub's port. An entry with "until": <route> is served until that route has been called, then
+# dropped; "downUntilSleeps": n closes the listener after answering and reopens it once the sleep
+# shim has recorded n more whole-second sleeps. Every request is logged as JSON. ---
 STUB_JS="$TESTDIR/stub.js"
 cat > "$STUB_JS" <<'STUBJS'
 const http = require('http');
@@ -71,7 +73,7 @@ function handle(req, res) {
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
   req.on('end', () => {
-    const route = req.url.replace(/^\/api\/v1\/session\//, '');
+    const route = req.url.replace(/^\/api\/v1\/(session\/)?/, '');
     fs.appendFileSync(process.env.LOG_FILE, JSON.stringify({
       method: req.method, route, headers: req.headers, body: Buffer.concat(chunks).toString(),
     }) + '\n');
@@ -79,7 +81,7 @@ function handle(req, res) {
     seen[route] = true;
     if (r.body !== undefined) {
       res.writeHead(r.status, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(r.body));
+      res.end(JSON.stringify(r.body).replace(/__PORT__/g, String(port)));
     } else {
       res.writeHead(r.status);
       res.end();
@@ -176,6 +178,17 @@ for action in $(jq -r '.test_actions // [] | .[]' "$cfg"); do
         [ "$(git -C "$repo" rev-parse HEAD)" = "$(git -C "$SB/origin.git" rev-parse main)" ] && echo "head=origin" || echo "head=other"
       } >> "$rec/observed"
       ;;
+    callback)
+      curl -s -o /dev/null -X POST -H "Authorization: Bearer $JOB_SECRET" -H 'Content-Type: application/json' \
+        --data-binary "{\"node_execution_id\":\"$id\",\"status\":\"completed\",\"result\":\"done\"}" \
+        "$(jq -r .callback_url "$cfg")"
+      ;;
+    lock)
+      mkdir -p "$repo/locked"
+      touch "$repo/locked/f"
+      chmod 555 "$repo/locked"
+      ;;
+    wipe_state) rm -rf "$SB/tmp/choruskube-node" ;;
     exit:*) exit "${action#exit:}" ;;
   esac
 done
@@ -234,11 +247,12 @@ start_stub() {
   PORT=$(cat "$sb/port")
 }
 
-# node_config <id> [extra jq object]: a node's config.json, as the Worker would write it.
+# node_config <id> [extra jq object]: a node's config.json, as the Worker would write it. Its
+# callback port is __PORT__, which the stub (for a pulled node) or run_loop (the first) fills in.
 node_config() {
   local extra="${2:-}"
   [ -n "$extra" ] || extra='{}'
-  jq -n --arg id "$1" --arg run "$RUN" --arg cb "http://127.0.0.1:${PORT:-1}/api/v1/callback" \
+  jq -n --arg id "$1" --arg run "$RUN" --arg cb "http://127.0.0.1:__PORT__/api/v1/callback" \
     --argjson extra "$extra" \
     '{run_id: $run, node_execution_id: $id, callback_url: $cb, runtime: "fake"} + $extra'
 }
@@ -258,6 +272,7 @@ run_loop() {
   shift
   local session=(CHORUSKUBE_SESSION_ID="$SID" CHORUSKUBE_SESSION_TOKEN="$TOKEN")
   [ "${NO_SESSION:-}" != 1 ] || session=(NO_SESSION=1)
+  sed "s/__PORT__/${PORT:-1}/g" "$sb/workspace/config.json" > "$sb/first-config" && cp "$sb/first-config" "$sb/workspace/config.json"
   set +e
   env PATH="$sb/fakebin:$PATH" SB="$sb" HOME="$sb/home" GIT_CONFIG_NOSYSTEM=1 SLEEP_LOG="$sb/sleeps" \
     "${session[@]}" "$@" bash "$sb/session-loop" > "$sb/loop.out" 2>&1 &
@@ -270,6 +285,31 @@ run_loop() {
   wait "$wd" 2>/dev/null || true
   set -e
   LOOP_PID=$pid
+}
+
+# with_repo <sandbox>: an origin with one commit and a .gitignore, a seed clone to push from, and
+# $SB/step3.sh, the driver's real Step 3 against the sandbox's /workspace/repo.
+with_repo() {
+  local sb="$1"
+  git init -q --bare "$sb/origin.git"
+  git -C "$sb/origin.git" symbolic-ref HEAD refs/heads/main
+  git init -q "$sb/seed"
+  echo v1 > "$sb/seed/README"
+  echo ignored.txt > "$sb/seed/.gitignore"
+  git -C "$sb/seed" add -A
+  git -C "$sb/seed" -c user.name=t -c user.email=t@example.invalid commit -q -m v1
+  git -C "$sb/seed" branch -M main
+  git -C "$sb/seed" remote add origin "$sb/origin.git"
+  git -C "$sb/seed" push -q origin main
+  {
+    echo 'set -euo pipefail'
+    echo 'CONFIG_FILE="$CHORUSKUBE_CONFIG"'
+    echo 'REPO_URL=$(jq -r ".repo_url // empty" "$CONFIG_FILE")'
+    echo 'WORKING_BRANCH=""'
+    echo 'rebase_onto_default() { :; }'
+    echo 'finish_repo_bases() { :; }'
+    awk '/^# --- Step 3:/{f=1} f{print} f && /^fi$/{exit}' "$ENTRYPOINT" | sed "s#/workspace/repo#$sb/workspace/repo#g"
+  } > "$sb/step3.sh"
 }
 
 routes() { jq -r '.route' "$1/requests.log" | uniq | tr '\n' ' ' | sed 's/ $//'; }
@@ -371,25 +411,7 @@ NO_SESSION=1 run_loop "$SB"
 
 # --- Test 6: cleanup between nodes ---
 SB=$(new_sandbox cleanup)
-git init -q --bare "$SB/origin.git"
-git -C "$SB/origin.git" symbolic-ref HEAD refs/heads/main
-git init -q "$SB/seed"
-echo v1 > "$SB/seed/README"
-echo ignored.txt > "$SB/seed/.gitignore"
-git -C "$SB/seed" add -A
-git -C "$SB/seed" -c user.name=t -c user.email=t@example.invalid commit -q -m v1
-git -C "$SB/seed" branch -M main
-git -C "$SB/seed" remote add origin "$SB/origin.git"
-git -C "$SB/seed" push -q origin main
-{
-  echo 'set -euo pipefail'
-  echo 'CONFIG_FILE="$CHORUSKUBE_CONFIG"'
-  echo 'REPO_URL=$(jq -r ".repo_url // empty" "$CONFIG_FILE")'
-  echo 'WORKING_BRANCH=""'
-  echo 'rebase_onto_default() { :; }'
-  echo 'finish_repo_bases() { :; }'
-  awk '/^# --- Step 3:/{f=1} f{print} f && /^fi$/{exit}' "$ENTRYPOINT" | sed "s#/workspace/repo#$SB/workspace/repo#g"
-} > "$SB/step3.sh"
+with_repo "$SB"
 REPO_CFG=$(jq -n --arg u "file://$SB/origin.git" '{repo_url: $u}')
 start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$(jq -c '. + {test_actions: ["observe", "step3", "observe_repo"]}' <<< "$REPO_CFG")")" \
   '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
@@ -460,12 +482,17 @@ run_loop "$SB"
 
 # --- Test 10: a failed node ends the pod ---
 SB=$(new_sandbox failed-node)
-start_stub "$SB" '{"hello":[{"status":204}],"end":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
+start_stub "$SB" '{"hello":[{"status":204}],"callback":[{"status":200}],"end":[{"status":409}],"release":[{"status":204}],"work":[{"status":410}]}'
 node_config exec-1 '{"test_actions":["exit:3"]}' > "$SB/workspace/config.json"
-run_loop "$SB"
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] \
-  && ok "a driver that exits non-zero ends the session instead of releasing it" \
+run_loop "$SB" JOB_SECRET=first-secret
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello callback end" ] \
+  && ok "a driver that exits non-zero ends the session, and exits even when a claim answers 409" \
   || fail "a failed node ends the pod (rc=$LOOP_RC, $(routes "$SB"))"
+jq -s -e --arg r "$RUN" 'map(select(.route == "callback")) | length == 1 and (.[0].headers.authorization == "Bearer first-secret")
+  and (.[0].body | fromjson | .node_execution_id == "exec-1" and .run_id == $r and .status == "failed" and (.error_message | test("exited 3")))' \
+  "$SB/requests.log" > /dev/null \
+  && ok "a first node that exits non-zero is reported failed with the pod's secret" \
+  || fail "first node failure report ($(jq -c 'select(.route == "callback") | .body' "$SB/requests.log"))"
 
 # --- Test 11: a claim made during clean-up is taken ---
 SB=$(new_sandbox claimed-while-cleaning)
@@ -496,6 +523,64 @@ run_loop "$SB"
   && grep -q -x '[0-9][0-9]*' "$SB/sleeps" 2>/dev/null \
   && ok "unusable work is never acknowledged, and the next poll backs off" \
   || fail "unusable work is never acknowledged (rc=$LOOP_RC, $(routes "$SB"))"
+
+# --- Test 15: a pulled node that dies before calling back is reported failed ---
+SB=$(new_sandbox pulled-dies)
+start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' '{"test_actions":["exit:1"]}')" \
+  '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], callback: [{status: 200}],
+    end: [{status: 204}], work: [$w2, {status: 410}]}')"
+node_config exec-1 > "$SB/workspace/config.json"
+run_loop "$SB"
+S2=$(rec "$SB" exec-2 JOB_SECRET)
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack callback end" ] \
+  && ok "a pulled node that exits 1 without calling back: reported, then the session ends" \
+  || fail "a pulled node that dies is reported (rc=$LOOP_RC, $(routes "$SB"))"
+jq -s -e --arg a "Bearer $S2" --arg r "$RUN" 'map(select(.route == "callback")) | length == 1 and (.[0].headers.authorization == $a)
+  and (.[0].body | fromjson | .node_execution_id == "exec-2" and .run_id == $r and .status == "failed" and .result == ""
+       and (.error_message | test("exited 1")) and .artifact_refs == {})' "$SB/requests.log" > /dev/null \
+  && ok "the failed callback names the pulled node, is signed with its secret, and has the driver's shape" \
+  || fail "failed callback body ($(jq -c 'select(.route == "callback") | .body' "$SB/requests.log"))"
+grep -q -F "$S2" "$SB/loop.out" && fail "the failed callback does not log the node's secret" \
+  || ok "the failed callback does not log the node's secret"
+
+# --- Test 16: a node that called back and then exits non-zero gets a 409 the loop ignores ---
+SB=$(new_sandbox called-back-then-dies)
+start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' '{"test_actions":["callback","exit:1"]}')" \
+  '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], callback: [{status: 200}, {status: 409}],
+    end: [{status: 204}], work: [$w2, {status: 410}]}')"
+node_config exec-1 > "$SB/workspace/config.json"
+run_loop "$SB"
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack callback end" ] && [ "$(count_route "$SB" callback)" = 2 ] \
+  && grep -q 'reported node exec-2 failed (HTTP 409)' "$SB/loop.out" \
+  && ok "a node that already called back: the second callback gets 409 and the loop carries on to end" \
+  || fail "callback then exit 1 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+
+# --- Test 17: clean-up that cannot remove an untracked file ends the pod, never releases it ---
+if [ "$(id -u)" = 0 ]; then
+  ok "clean-up failure ends the pod (skipped: root removes any file)"
+else
+  SB=$(new_sandbox clean-fails)
+  with_repo "$SB"
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 409}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 "$(jq -n --arg u "file://$SB/origin.git" '{repo_url: $u, test_actions: ["step3", "lock"]}')" > "$SB/workspace/config.json"
+  run_loop "$SB"
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && [ ! -e "$SB/records/exec-2" ] \
+    && grep -q 'could not remove the untracked files' "$SB/loop.out" \
+    && ok "clean-up failure ends the pod and exits, even when a claim answers 409" \
+    || fail "clean-up failure ends the pod (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+fi
+
+# --- Test 18: a node that wipes the loop's state dir does not stop the next one ---
+SB=$(new_sandbox state-wiped)
+start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
+  '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
+node_config exec-1 '{"test_actions":["wipe_state"]}' > "$SB/workspace/config.json"
+run_loop "$SB"
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] \
+  && [ "$(jq -r .node_execution_id "$SB/records/exec-2/config.json" 2>/dev/null)" = exec-2 ] \
+  && ok "a node that deletes the state dir: the next node still runs on its own config" \
+  || fail "state dir wiped (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 
 # --- Test 14: the tools a node runs read the config the loop wrote ---
 # Each names the mounted config only as CHORUSKUBE_CONFIG's fallback; a bare read would hand a

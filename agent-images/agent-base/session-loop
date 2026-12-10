@@ -29,15 +29,19 @@ fi
 
 RUN=$(jq -r '.run_id // empty' "$FIRST_CONFIG" 2>/dev/null || true)
 RUNTIME=$(jq -r '.runtime // empty' "$FIRST_CONFIG" 2>/dev/null || true)
-WORKER_URL=$(jq -r '.callback_url // empty' "$FIRST_CONFIG" 2>/dev/null || true)
+FIRST_CALLBACK_URL=$(jq -r '.callback_url // empty' "$FIRST_CONFIG" 2>/dev/null || true)
+WORKER_URL="$FIRST_CALLBACK_URL"
 while [ "${WORKER_URL%/}" != "$WORKER_URL" ]; do WORKER_URL="${WORKER_URL%/}"; done
 WORKER_URL="${WORKER_URL%/api/v1/callback}"
+
+# A node may wipe /tmp, so every write into the state dir recreates it first.
+state_dir() { mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"; }
 
 # The token, session and run are spliced into curl's config, so each must be one plain word.
 TOKEN_RE='^[A-Za-z0-9._~+/=-]+$'
 ID_RE='^[0-9A-Fa-f-]+$'
 if ! [[ "$LOOP_TOKEN" =~ $TOKEN_RE && "$LOOP_SESSION" =~ $ID_RE && "$RUN" =~ $ID_RE ]] || [ -z "$WORKER_URL" ] \
-  || ! { mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR" && cp "$FIRST_CONFIG" "$NODE_CONFIG"; }; then
+  || ! { state_dir && cp "$FIRST_CONFIG" "$NODE_CONFIG"; }; then
   log "no usable session; running the node without one"
   exec "$DRIVER"
 fi
@@ -62,6 +66,7 @@ call() {
   [ "$2" != work ] || max=45
   local args=(-s -o "$RESPONSE_FILE" -w '%{http_code}' -X "$1" --connect-timeout 5 --max-time "$max")
   [ -z "${3:-}" ] || args+=(-H 'Content-Type: application/json' --data-binary "$3")
+  state_dir 2>/dev/null || true
   rm -f "$RESPONSE_FILE"
   status=$(printf 'header = "Authorization: Bearer %s"\nheader = "X-Choruskube-Session: %s"\nheader = "X-Choruskube-Run: %s"\n' \
     "$LOOP_TOKEN" "$LOOP_SESSION" "$RUN" | curl -K - "${args[@]}" "$WORKER_URL/api/v1/session/$2") || status=000
@@ -90,8 +95,39 @@ refused() {
   exit 0
 }
 
-# end_session: ends the pod and exits, unless a claim bound it first (409), when it returns so the
-# caller pulls that node; the Worker's /work answer then says whether there is one.
+# end_and_exit: ends a pod the run's next node must not get, and exits even when a claim bound it
+# first; that claim's Worker then gives up on the handover and launches a fresh pod.
+end_and_exit() {
+  local status
+  status=$(call_retrying POST end)
+  log "session ended (HTTP $status)"
+  exit 0
+}
+
+# report_failure <rc>: a node whose driver exited non-zero may never have called back, and its run
+# would wait out the heartbeat timeout. A node that did report gets 409 (already finished).
+report_failure() {
+  local body status tries=1
+  if ! [[ "$NODE_SECRET" =~ $TOKEN_RE ]] || [ -z "$NODE_ID" ] || [ -z "$NODE_CALLBACK_URL" ]; then
+    log "cannot report node ${NODE_ID:-?} failed: its secret or callback URL is unknown"
+    return 0
+  fi
+  body=$(jq -n --arg id "$NODE_ID" --arg run "$RUN" --arg error "the node's driver exited $1 before reporting a result" \
+    '{node_execution_id: $id, run_id: $run, status: "failed", result: "", artifact_refs: {}, error_message: $error,
+      resume_at: null, session_id: null, session_artifact_path: null}')
+  while :; do
+    status=$(printf 'header = "Authorization: Bearer %s"\n' "$NODE_SECRET" \
+      | curl -K - -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+        --connect-timeout 5 --max-time 15 --data-binary "$body" "$NODE_CALLBACK_URL") || status=000
+    [ "$status" = 000 ] && [ "$tries" -lt 3 ] || break
+    sleep "$tries"
+    tries=$((tries + 1))
+  done
+  log "reported node $NODE_ID failed (HTTP $status)"
+}
+
+# end_session: ends an idle pod and exits, unless a claim bound it first (409), when it returns so
+# the caller pulls that node; the Worker's /work answer then says whether there is one.
 end_session() {
   local status
   status=$(call_retrying POST end)
@@ -162,11 +198,11 @@ leftovers_remain() {
   [ "$$" = 1 ] && kill -0 -1 2>/dev/null
 }
 
-# cleanup: leaves the pod as a fresh one would start but for the clone, which the next node's
+# cleanup: leaves the pod as a fresh one would start but for the clones, which the next node's
 # driver resets, and $HOME's tool caches. Fails when the next node could still see this one's
-# containers, agent memory, inputs or outputs.
+# containers, agent memory, inputs, outputs or untracked files.
 cleanup() {
-  local rc=0 ids dir
+  local rc=0 ids dir clone
   kill_leftovers
   if [ -n "${DOCKER_HOST:-}" ]; then
     if ids=$(docker ps -aq 2>/dev/null); then
@@ -194,18 +230,38 @@ cleanup() {
     fi
   done
   rm -rf "${DRIVER_TMP_STATE[@]}" /tmp/*.err 2>/dev/null || true
+  # The local half of the next node's reset: an untracked file it cannot delete fails that node.
+  while IFS= read -r clone; do
+    [ -d "$clone/.git" ] || continue
+    if ! git -C "$clone" clean -fdq > /dev/null 2>&1 \
+      || git -C "$clone" status --porcelain --untracked-files=all 2>/dev/null | grep -q '^??'; then
+      log "could not remove the untracked files in $clone"
+      rc=1
+    fi
+  done <<< "$NODE_CLONES"
   return "$rc"
 }
 
-# after_node: cleans the pod, then offers it to the run's next node; a node that failed, or left
-# what clean-up could not remove, ends the pod instead.
+# node_clones: the clones the node's config names, where its driver cloned them. Read when the node
+# starts: the node itself may remove its config.
+node_clones() {
+  jq -r 'if (.repos | type) == "array" and (.repos | length) > 0 then .repos[].local_path // empty
+         elif (.repo_url // "") != "" then "/workspace/repo" else empty end' "$NODE_CONFIG" 2>/dev/null || true
+}
+
+# after_node: cleans the pod, then offers it to the run's next node. A node that failed, or left what
+# clean-up could not remove, ends the pod instead: the next node must never get it.
 after_node() {
-  local clean=true status
-  cleanup || clean=false
-  if [ "$NODE_RC" -ne 0 ] || [ "$clean" != true ]; then
-    log "node exited $NODE_RC; ending the session"
-    end_session
-    return 0
+  local status
+  if [ "$NODE_RC" -ne 0 ]; then
+    log "node $NODE_ID exited $NODE_RC; ending the session"
+    report_failure "$NODE_RC"
+    end_and_exit
+  fi
+  NODE_SECRET=""
+  if ! cleanup; then
+    log "clean-up failed; ending the session"
+    end_and_exit
   fi
   status=$(call_retrying POST release)
   case "$status" in
@@ -221,7 +277,7 @@ after_node() {
 # take_work: runs the node the last /work answer handed over. Fails when the work was not run.
 take_work() {
   local exec_id secret hash status
-  cp "$RESPONSE_FILE" "$WORK_FILE"
+  state_dir && cp "$RESPONSE_FILE" "$WORK_FILE" || return 1
   exec_id=$(jq -r '.nodeExecutionId // empty' "$WORK_FILE" 2>/dev/null || true)
   # Left unacknowledged, the claim is given up by the Worker and the session ends.
   if [ -z "$exec_id" ] || ! jq -e '.config | type == "object"' "$WORK_FILE" > /dev/null 2>&1 \
@@ -240,6 +296,11 @@ take_work() {
     410) log "the session is over"; exit 0 ;;
     *) log "could not acknowledge node $exec_id (HTTP $status)"; return 1 ;;
   esac
+  NODE_ID="$exec_id"
+  NODE_SECRET="$secret"
+  NODE_CLONES=$(node_clones)
+  NODE_CALLBACK_URL=$(jq -r '.config.callback_url // empty' "$WORK_FILE" 2>/dev/null || true)
+  [ -n "$NODE_CALLBACK_URL" ] || NODE_CALLBACK_URL="$FIRST_CALLBACK_URL"
   log "running node $exec_id"
   run_node "$secret" "$WORK_FILE"
   secret=""
@@ -247,11 +308,17 @@ take_work() {
   after_node
 }
 
+# The first node runs with the secret the Worker minted into the pod's environment.
+NODE_ID=$(jq -r '.node_execution_id // empty' "$FIRST_CONFIG" 2>/dev/null || true)
+NODE_SECRET="${JOB_SECRET:-}"
+NODE_CALLBACK_URL="$FIRST_CALLBACK_URL"
+NODE_CLONES=$(node_clones)
+
 if ! runtime_resets; then
   log "runtime ${RUNTIME} cannot reset its agent between nodes; this pod serves one node"
   run_node "" ""
-  end_session
-  exit 0
+  [ "$NODE_RC" -eq 0 ] || report_failure "$NODE_RC"
+  end_and_exit
 fi
 
 status=$(call_retrying POST hello)
