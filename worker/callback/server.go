@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dangtrivan15/choruskube/worker/agentapi"
+	"github.com/dangtrivan15/choruskube/worker/sessionapi"
 )
 
 // shutdownTimeout bounds how long Shutdown waits for in-flight callbacks to finish before
@@ -26,9 +27,9 @@ type Server struct {
 
 // NewServer builds a Server listening on port, routing /api/v1/callback, /api/v1/heartbeat and
 // /api/v1/github-token to handler, heartbeat and githubToken respectively, and each modelRoutes
-// pattern to its handler. agentAPI serves agentapi.RoutePattern. A nil githubToken or agentAPI, or
-// a nil or empty modelRoutes, leaves those routes unserved. drain is how long Shutdown lets an in-flight model-proxy call finish.
-func NewServer(port int, handler *Handler, heartbeat *HeartbeatHandler, githubToken, agentAPI http.Handler, modelRoutes map[string]http.Handler, drain time.Duration) *Server {
+// pattern to its handler. agentAPI serves agentapi.RoutePattern and sessionAPI sessionapi.RoutePattern.
+// A nil githubToken, agentAPI or sessionAPI, or a nil or empty modelRoutes, leaves those routes unserved. drain is how long Shutdown lets an in-flight model-proxy call finish.
+func NewServer(port int, handler *Handler, heartbeat *HeartbeatHandler, githubToken, agentAPI, sessionAPI http.Handler, modelRoutes map[string]http.Handler, drain time.Duration) *Server {
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/callback", handler)
 	mux.Handle("/api/v1/heartbeat", heartbeat)
@@ -37,6 +38,9 @@ func NewServer(port int, handler *Handler, heartbeat *HeartbeatHandler, githubTo
 	}
 	if agentAPI != nil {
 		mux.Handle(agentapi.RoutePattern, agentAPI)
+	}
+	if sessionAPI != nil {
+		mux.Handle(sessionapi.RoutePattern, sessionAPI)
 	}
 	for pattern, h := range modelRoutes {
 		mux.Handle(pattern, h)

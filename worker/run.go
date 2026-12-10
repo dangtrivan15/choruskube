@@ -20,6 +20,7 @@ import (
 	"github.com/dangtrivan15/choruskube/worker/executor"
 	"github.com/dangtrivan15/choruskube/worker/github"
 	"github.com/dangtrivan15/choruskube/worker/modelproxy"
+	"github.com/dangtrivan15/choruskube/worker/sessionapi"
 	"github.com/dangtrivan15/choruskube/worker/workload"
 )
 
@@ -694,7 +695,11 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("agent api proxy: %w", err)
 	}
-	cbServer := callback.NewServer(cfg.CallbackPort, cbHandler, hbHandler, tokenHandler, agentAPI, proxies.routes, cfg.ModelProxyDrainTimeout)
+	sessionAPI, err := sessionapi.New(sessionapi.Config{Registry: wc})
+	if err != nil {
+		return fmt.Errorf("session api: %w", err)
+	}
+	cbServer := callback.NewServer(cfg.CallbackPort, cbHandler, hbHandler, tokenHandler, agentAPI, sessionAPI, proxies.routes, cfg.ModelProxyDrainTimeout)
 	if err := cbServer.Listen(); err != nil {
 		return fmt.Errorf("callback server: %w", err)
 	}

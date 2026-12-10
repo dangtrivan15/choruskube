@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -25,7 +26,7 @@ func modelRoute(h http.Handler) map[string]http.Handler {
 
 func newTestServer(t *testing.T, modelRoutes map[string]http.Handler, drain, base time.Duration) (*Server, string) {
 	t.Helper()
-	s := NewServer(0, NewHandler(NewHashCache(), nil, &mockCompleter{}, nil), NewHeartbeatHandler(NewHashCache(), nil, &mockHeartbeater{}), nil, nil, modelRoutes, drain)
+	s := NewServer(0, NewHandler(NewHashCache(), nil, &mockCompleter{}, nil), NewHeartbeatHandler(NewHashCache(), nil, &mockHeartbeater{}), nil, nil, nil, modelRoutes, drain)
 	s.baseBound = base
 	require.NoError(t, s.Listen())
 	go func() { _ = s.Serve() }()
@@ -153,7 +154,7 @@ func TestNewServer_RoutesInternalToAgentAPI(t *testing.T) {
 		gotPath = r.URL.Path
 		w.WriteHeader(http.StatusTeapot)
 	})
-	s := NewServer(0, NewHandler(NewHashCache(), nil, &mockCompleter{}, nil), NewHeartbeatHandler(NewHashCache(), nil, &mockHeartbeater{}), nil, agentAPI, nil, 0)
+	s := NewServer(0, NewHandler(NewHashCache(), nil, &mockCompleter{}, nil), NewHeartbeatHandler(NewHashCache(), nil, &mockHeartbeater{}), nil, agentAPI, nil, nil, 0)
 	require.NoError(t, s.Listen())
 	go func() { _ = s.Serve() }()
 	t.Cleanup(func() { _ = s.Shutdown(context.Background()) })
@@ -163,4 +164,14 @@ func TestNewServer_RoutesInternalToAgentAPI(t *testing.T) {
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusTeapot, resp.StatusCode)
 	require.Equal(t, "/internal/runs/x/node-executions/y/z", gotPath)
+}
+
+func TestNewServer_MountsSessionAPI(t *testing.T) {
+	session := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	s := NewServer(0, NewHandler(NewHashCache(), nil, &mockCompleter{}, nil), NewHeartbeatHandler(NewHashCache(), nil, &mockHeartbeater{}), nil, nil, session, nil, 0)
+	rec := httptest.NewRecorder()
+	s.httpServer.Handler.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/session/work", nil))
+	if rec.Code != http.StatusTeapot {
+		t.Fatalf("session route not mounted: %d", rec.Code)
+	}
 }
