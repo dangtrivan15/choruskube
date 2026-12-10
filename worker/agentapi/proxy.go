@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"path"
 	"strings"
 
 	"github.com/google/uuid"
@@ -103,6 +104,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // parsePath accepts only /internal/runs/{uuid}/node-executions/{uuid}/{at least one segment}.
 func parsePath(p string) (runID, execID uuid.UUID, ok bool) {
+	// Anything Clean would change (dot segments, "//") or a ';' could name another node's route
+	// upstream while this node's secret is the one verified.
+	if path.Clean(p) != p || strings.Contains(p, ";") {
+		return uuid.Nil, uuid.Nil, false
+	}
 	seg := strings.Split(p, "/")
 	if len(seg) < 7 || seg[0] != "" || seg[1] != "internal" || seg[2] != "runs" || seg[4] != "node-executions" || seg[6] == "" {
 		return uuid.Nil, uuid.Nil, false

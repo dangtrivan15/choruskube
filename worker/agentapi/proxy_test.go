@@ -141,13 +141,17 @@ func TestProxy_VerifierErrorIsRetryable(t *testing.T) {
 
 func TestProxy_RefusesOtherPaths(t *testing.T) {
 	p, rec := setup(t, okVerifier(), fixed("c"))
-	r, e := uuid.NewString(), uuid.NewString()
+	r, e, e2 := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	for _, path := range []string{
 		"/internal/runs/" + r + "/branch-cleanup-plan",
 		"/internal/foo",
 		"/internal/runs/not-a-uuid/node-executions/" + e + "/x",
 		"/internal/runs/" + r + "/node-executions/not-a-uuid",
 		"/internal/runs/" + r + "/node-executions/" + e,
+		"/internal/runs/" + r + "/node-executions/" + e + "/../" + e2 + "/x",
+		"/internal/runs/" + r + "/node-executions/" + e + "/..;/" + e2 + "/x",
+		"/internal/runs/" + r + "/node-executions/" + e + "/./x",
+		"/internal/runs/" + r + "/node-executions/" + e + "//x",
 	} {
 		w := do(p, http.MethodGet, path, nil, "s3cret")
 		assert.Equal(t, http.StatusNotFound, w.Code, path)
