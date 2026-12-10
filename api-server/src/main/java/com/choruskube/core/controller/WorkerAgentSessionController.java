@@ -3,9 +3,12 @@ package com.choruskube.core.controller;
 import com.choruskube.core.config.WorkerAuthFilter;
 import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.model.AgentSession;
+import com.choruskube.core.model.NodeExecution;
+import com.choruskube.core.repository.NodeExecutionRepository;
 import com.choruskube.core.service.AgentSessionService;
 import com.choruskube.core.service.SingleFleetWorkerAuthorizer;
 import com.choruskube.core.service.WorkerAuthorizer;
+import com.choruskube.core.util.NodeExecutionUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -30,7 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
  * Pod tokens arrive already hashed: the api-server only ever compares hashes.
  */
 @RestController
-@RequestMapping("/worker/runs/{runId}/agent-sessions")
+@RequestMapping("/worker/runs/{runId}")
 public class WorkerAgentSessionController {
 
     public record CreateRequest(String launchSpec, String tokenHash, UUID firstNodeExecutionId, Instant deadlineAt) {}
@@ -59,54 +62,58 @@ public class WorkerAgentSessionController {
 
     private final WorkerAuthorizer authorizer;
     private final AgentSessionService sessions;
+    private final NodeExecutionRepository execs;
     private final ObjectMapper json;
 
     public WorkerAgentSessionController(
             ObjectProvider<WorkerAuthorizer> authorizerProvider,
             @Value("${worker.registration.token:}") String registrationToken,
             AgentSessionService sessions,
+            NodeExecutionRepository execs,
             ObjectMapper json) {
         this.authorizer = authorizerProvider.getIfAvailable(() -> new SingleFleetWorkerAuthorizer(registrationToken));
         this.sessions = sessions;
+        this.execs = execs;
         this.json = json;
     }
 
-    @PostMapping
+    @PostMapping("/agent-sessions")
     public ResponseEntity<IdResponse> create(
             HttpServletRequest http, @PathVariable UUID runId, @RequestBody CreateRequest request) {
         if (!authorize(http, runId)) {
             return unauthorized();
         }
+        requireExecInRun(runId, request.firstNodeExecutionId());
         UUID id = sessions.create(
                 runId, request.launchSpec(), request.tokenHash(), request.firstNodeExecutionId(), request.deadlineAt());
         return ResponseEntity.ok(new IdResponse(id));
     }
 
-    @PostMapping("/claim")
+    @PostMapping("/agent-sessions/claim")
     public ResponseEntity<IdResponse> claim(
             HttpServletRequest http, @PathVariable UUID runId, @RequestBody ClaimRequest request) {
         if (!authorize(http, runId)) {
             return unauthorized();
         }
+        requireExecInRun(runId, request.nodeExecutionId());
         String work = request.work() == null ? "{}" : request.work().toString();
         return sessions.claim(runId, request.launchSpec(), request.nodeExecutionId(), work, Instant.now())
                 .map(id -> ResponseEntity.ok(new IdResponse(id)))
                 .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
-    @GetMapping("/by-execution/{nodeExecId}")
+    @GetMapping("/node-executions/{nodeExecId}/agent-session")
     public ResponseEntity<IdResponse> byExecution(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID nodeExecId) {
         if (!authorize(http, runId)) {
             return unauthorized();
         }
-        return sessions.findByExecution(nodeExecId)
-                .filter(s -> runId.equals(s.getWorkflowRunId()))
+        return sessions.findByExecution(runId, nodeExecId)
                 .map(s -> ResponseEntity.ok(new IdResponse(s.getId())))
                 .orElseThrow(() -> new NotFoundException("Agent session not found for execution: " + nodeExecId));
     }
 
-    @GetMapping("/{id}")
+    @GetMapping("/agent-sessions/{id}")
     public ResponseEntity<SessionResponse> get(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id) {
         if (!authorize(http, runId)) {
@@ -124,37 +131,37 @@ public class WorkerAgentSessionController {
                 s.getDeadlineAt()));
     }
 
-    @PostMapping("/{id}/hello")
+    @PostMapping("/agent-sessions/{id}/hello")
     public ResponseEntity<Void> hello(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody TokenRequest r) {
         return transition(http, runId, id, () -> sessions.hello(id, r.tokenHash()));
     }
 
-    @PostMapping("/{id}/ack")
+    @PostMapping("/agent-sessions/{id}/ack")
     public ResponseEntity<Void> ack(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody TokenRequest r) {
         return transition(http, runId, id, () -> sessions.acknowledge(id, r.tokenHash(), r.nodeExecutionId()));
     }
 
-    @PostMapping("/{id}/release")
+    @PostMapping("/agent-sessions/{id}/release")
     public ResponseEntity<Void> release(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody TokenRequest r) {
         return transition(http, runId, id, () -> sessions.release(id, r.tokenHash()));
     }
 
-    @PostMapping("/{id}/end")
+    @PostMapping("/agent-sessions/{id}/end")
     public ResponseEntity<Void> end(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody TokenRequest r) {
         return transition(http, runId, id, () -> sessions.end(id, r.tokenHash()));
     }
 
-    @PostMapping("/{id}/abandon")
+    @PostMapping("/agent-sessions/{id}/abandon")
     public ResponseEntity<Void> abandon(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody AbandonRequest r) {
         return transition(http, runId, id, () -> sessions.abandon(id, r.nodeExecutionId()));
     }
 
-    @PostMapping("/{id}/finished")
+    @PostMapping("/agent-sessions/{id}/finished")
     public ResponseEntity<Void> finished(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody FinishedRequest r) {
         return transition(http, runId, id, () -> {
@@ -163,7 +170,7 @@ public class WorkerAgentSessionController {
         });
     }
 
-    @PutMapping("/{id}/deadline")
+    @PutMapping("/agent-sessions/{id}/deadline")
     public ResponseEntity<Void> deadline(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody DeadlineRequest r) {
         return transition(http, runId, id, () -> {
@@ -172,7 +179,7 @@ public class WorkerAgentSessionController {
         });
     }
 
-    @PostMapping("/{id}/touch")
+    @PostMapping("/agent-sessions/{id}/touch")
     public ResponseEntity<Void> touch(HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id) {
         return transition(http, runId, id, () -> {
             sessions.touch(id);
@@ -190,6 +197,12 @@ public class WorkerAgentSessionController {
         return change.getAsBoolean()
                 ? ResponseEntity.noContent().build()
                 : ResponseEntity.status(HttpStatus.CONFLICT).build();
+    }
+
+    /** A missing and a foreign execution answer alike, so a session is never bound across runs. */
+    private void requireExecInRun(UUID runId, UUID execId) {
+        NodeExecution exec = execs.findById(execId).orElseThrow(() -> NodeExecutionUtil.notFound(execId));
+        NodeExecutionUtil.requireInRun(exec, runId);
     }
 
     /** A foreign run's session answers exactly like a missing one. */

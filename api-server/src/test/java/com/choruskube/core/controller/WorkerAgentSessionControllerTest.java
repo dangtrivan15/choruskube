@@ -48,11 +48,38 @@ class WorkerAgentSessionControllerTest extends SharedContextTest {
 
     private UUID templateId;
     private UUID runId;
+    private UUID definitionId;
 
     @BeforeEach
     void seedRun() {
+        definitionId = UUID.randomUUID();
+        jdbc.update(
+                "insert into node_definition (id, name, executor_type) values (?, ?, 'script')",
+                definitionId,
+                "d-" + definitionId);
         templateId = UUID.randomUUID();
         runId = seedRunFor(templateId);
+    }
+
+    /** A real execution in {@code run}: the routes refuse to bind a session to anything else. */
+    private UUID seedExec(UUID run, UUID template) {
+        UUID nodeId = UUID.randomUUID();
+        UUID exec = UUID.randomUUID();
+        jdbc.update(
+                "insert into template_node (id, graph_template_id, node_definition_id, label) values (?, ?, ?, 'n')",
+                nodeId,
+                template,
+                definitionId);
+        jdbc.update(
+                "insert into node_execution (id, workflow_run_id, template_node_id, graph_version) values (?, ?, ?, 1)",
+                exec,
+                run,
+                nodeId);
+        return exec;
+    }
+
+    private UUID exec() {
+        return seedExec(runId, templateId);
     }
 
     private UUID seedRunFor(UUID template) {
@@ -70,6 +97,7 @@ class WorkerAgentSessionControllerTest extends SharedContextTest {
     void cleanUp() {
         jdbc.update("delete from workflow_run where graph_template_id = ?", templateId);
         jdbc.update("delete from graph_template where id = ?", templateId);
+        jdbc.update("delete from node_definition where id = ?", definitionId);
     }
 
     private ResultActions send(UUID run, String suffix, String body) throws Exception {
@@ -95,14 +123,14 @@ class WorkerAgentSessionControllerTest extends SharedContextTest {
 
     @Test
     void create_claim_get_roundTrip() throws Exception {
-        UUID first = UUID.randomUUID();
+        UUID first = exec();
         UUID id = create(first);
         send(runId, "/" + id + "/hello", "{\"tokenHash\":\"" + HASH + "\"}").andExpect(status().isNoContent());
         send(runId, "/" + id + "/finished", "{\"nodeExecutionId\":\"" + first + "\",\"ok\":true}")
                 .andExpect(status().isNoContent());
         send(runId, "/" + id + "/release", "{\"tokenHash\":\"" + HASH + "\"}").andExpect(status().isNoContent());
 
-        UUID second = UUID.randomUUID();
+        UUID second = exec();
         String claimed = send(
                         runId,
                         "/claim",
@@ -125,36 +153,30 @@ class WorkerAgentSessionControllerTest extends SharedContextTest {
                 .andExpect(jsonPath("$.tokenHash").value(HASH))
                 .andExpect(jsonPath("$.runFinished").value(false));
 
-        mockMvc.perform(get("/worker/runs/{r}/agent-sessions/by-execution/{e}", runId, second)
+        mockMvc.perform(get("/worker/runs/{r}/node-executions/{e}/agent-session", runId, second)
                         .header("Authorization", AUTH))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(id.toString()));
-        mockMvc.perform(get("/worker/runs/{r}/agent-sessions/by-execution/{e}", runId, UUID.randomUUID())
+        mockMvc.perform(get("/worker/runs/{r}/node-executions/{e}/agent-session", runId, exec())
                         .header("Authorization", AUTH))
                 .andExpect(status().isNotFound());
     }
 
     @Test
     void claim_204_whenNothingClaimable() throws Exception {
-        send(
-                        runId,
-                        "/claim",
-                        "{\"launchSpec\":\"spec-a\",\"nodeExecutionId\":\"" + UUID.randomUUID() + "\",\"work\":{}}")
+        send(runId, "/claim", "{\"launchSpec\":\"spec-a\",\"nodeExecutionId\":\"" + exec() + "\",\"work\":{}}")
                 .andExpect(status().isNoContent());
     }
 
     @Test
     void end_409_afterClaim() throws Exception {
-        UUID first = UUID.randomUUID();
+        UUID first = exec();
         UUID id = create(first);
         send(runId, "/" + id + "/hello", "{\"tokenHash\":\"" + HASH + "\"}").andExpect(status().isNoContent());
         send(runId, "/" + id + "/finished", "{\"nodeExecutionId\":\"" + first + "\",\"ok\":true}")
                 .andExpect(status().isNoContent());
         send(runId, "/" + id + "/release", "{\"tokenHash\":\"" + HASH + "\"}").andExpect(status().isNoContent());
-        send(
-                        runId,
-                        "/claim",
-                        "{\"launchSpec\":\"spec-a\",\"nodeExecutionId\":\"" + UUID.randomUUID() + "\",\"work\":{}}")
+        send(runId, "/claim", "{\"launchSpec\":\"spec-a\",\"nodeExecutionId\":\"" + exec() + "\",\"work\":{}}")
                 .andExpect(status().isOk());
 
         send(runId, "/" + id + "/end", "{\"tokenHash\":\"" + HASH + "\"}").andExpect(status().isConflict());
@@ -162,7 +184,7 @@ class WorkerAgentSessionControllerTest extends SharedContextTest {
 
     @Test
     void routes_refuseUnknownWorkerCredential() throws Exception {
-        UUID id = create(UUID.randomUUID());
+        UUID id = create(exec());
         mockMvc.perform(get("/worker/runs/{r}/agent-sessions/{id}", runId, id).header("Authorization", "Bearer nope"))
                 .andExpect(status().isForbidden());
         mockMvc.perform(post("/worker/runs/{r}/agent-sessions/{id}/touch", runId, id)
@@ -173,7 +195,7 @@ class WorkerAgentSessionControllerTest extends SharedContextTest {
 
     @Test
     void session_ofAnotherRun_is404() throws Exception {
-        UUID id = create(UUID.randomUUID());
+        UUID id = create(exec());
         UUID otherTemplate = UUID.randomUUID();
         UUID otherRun = seedRunFor(otherTemplate);
         try {
@@ -193,5 +215,103 @@ class WorkerAgentSessionControllerTest extends SharedContextTest {
             jdbc.update("delete from workflow_run where id = ?", otherRun);
             jdbc.update("delete from graph_template where id = ?", otherTemplate);
         }
+    }
+
+    @Test
+    void create_execOfAnotherRun_isRefused() throws Exception {
+        UUID otherTemplate = UUID.randomUUID();
+        UUID otherRun = seedRunFor(otherTemplate);
+        try {
+            UUID foreign = seedExec(otherRun, otherTemplate);
+            send(runId, "", createBody(foreign)).andExpect(status().isNotFound());
+            send(runId, "", createBody(UUID.randomUUID())).andExpect(status().isNotFound());
+            assertThat(jdbc.queryForObject(
+                            "select count(*) from agent_session where bound_node_execution_id = ?",
+                            Integer.class,
+                            foreign))
+                    .isZero();
+        } finally {
+            dropRun(otherRun, otherTemplate);
+        }
+    }
+
+    @Test
+    void claim_execOfAnotherRun_isRefused() throws Exception {
+        UUID first = exec();
+        UUID id = create(first);
+        send(runId, "/" + id + "/hello", "{\"tokenHash\":\"" + HASH + "\"}").andExpect(status().isNoContent());
+        send(runId, "/" + id + "/finished", "{\"nodeExecutionId\":\"" + first + "\",\"ok\":true}")
+                .andExpect(status().isNoContent());
+        UUID otherTemplate = UUID.randomUUID();
+        UUID otherRun = seedRunFor(otherTemplate);
+        try {
+            UUID foreign = seedExec(otherRun, otherTemplate);
+            send(runId, "/claim", "{\"launchSpec\":\"spec-a\",\"nodeExecutionId\":\"" + foreign + "\",\"work\":{}}")
+                    .andExpect(status().isNotFound());
+            assertThat(jdbc.queryForObject("select state from agent_session where id = ?", String.class, id))
+                    .isEqualTo("cleaning");
+        } finally {
+            dropRun(otherRun, otherTemplate);
+        }
+    }
+
+    @Test
+    void byExecution_ofAnotherRun_is404() throws Exception {
+        UUID first = exec();
+        create(first);
+        UUID otherTemplate = UUID.randomUUID();
+        UUID otherRun = seedRunFor(otherTemplate);
+        try {
+            mockMvc.perform(get("/worker/runs/{r}/node-executions/{e}/agent-session", otherRun, first)
+                            .header("Authorization", AUTH))
+                    .andExpect(status().isNotFound());
+        } finally {
+            dropRun(otherRun, otherTemplate);
+        }
+    }
+
+    @Test
+    void abandon_204_whenUnacknowledged_409_afterAck() throws Exception {
+        UUID first = exec();
+        UUID id = create(first);
+        send(runId, "/" + id + "/hello", "{\"tokenHash\":\"" + HASH + "\"}").andExpect(status().isNoContent());
+        send(runId, "/" + id + "/finished", "{\"nodeExecutionId\":\"" + first + "\",\"ok\":true}")
+                .andExpect(status().isNoContent());
+        send(runId, "/" + id + "/release", "{\"tokenHash\":\"" + HASH + "\"}").andExpect(status().isNoContent());
+        UUID second = exec();
+        String claim = "{\"launchSpec\":\"spec-a\",\"nodeExecutionId\":\"" + second + "\",\"work\":{}}";
+        send(runId, "/claim", claim).andExpect(status().isOk());
+        send(runId, "/" + id + "/abandon", "{\"nodeExecutionId\":\"" + second + "\"}")
+                .andExpect(status().isNoContent());
+
+        UUID id2 = create(exec());
+        UUID third = exec();
+        send(runId, "/" + id2 + "/hello", "{\"tokenHash\":\"" + HASH + "\"}").andExpect(status().isNoContent());
+        send(
+                        runId,
+                        "/" + id2 + "/finished",
+                        "{\"nodeExecutionId\":\""
+                                + jdbc.queryForObject(
+                                        "select bound_node_execution_id from agent_session where id = ?",
+                                        UUID.class,
+                                        id2)
+                                + "\",\"ok\":true}")
+                .andExpect(status().isNoContent());
+        send(runId, "/claim", "{\"launchSpec\":\"spec-a\",\"nodeExecutionId\":\"" + third + "\",\"work\":{}}")
+                .andExpect(status().isOk());
+        send(runId, "/" + id2 + "/ack", "{\"tokenHash\":\"" + HASH + "\",\"nodeExecutionId\":\"" + third + "\"}")
+                .andExpect(status().isNoContent());
+        send(runId, "/" + id2 + "/abandon", "{\"nodeExecutionId\":\"" + third + "\"}")
+                .andExpect(status().isConflict());
+    }
+
+    private String createBody(UUID firstExec) {
+        return "{\"launchSpec\":\"spec-a\",\"tokenHash\":\"" + HASH + "\",\"firstNodeExecutionId\":\"" + firstExec
+                + "\",\"deadlineAt\":\"" + Instant.now().plusSeconds(600) + "\"}";
+    }
+
+    private void dropRun(UUID run, UUID template) {
+        jdbc.update("delete from workflow_run where id = ?", run);
+        jdbc.update("delete from graph_template where id = ?", template);
     }
 }

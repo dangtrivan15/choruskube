@@ -17,7 +17,7 @@ import org.springframework.data.repository.query.Param;
 public interface AgentSessionRepository extends JpaRepository<AgentSession, UUID> {
 
     /** Newest first: a failed handover leaves an ended row and its relaunch bound to the same node. */
-    Optional<AgentSession> findFirstByBoundNodeExecutionIdOrderByCreatedAtDesc(UUID execId);
+    Optional<AgentSession> findFirstByWorkflowRunIdAndBoundNodeExecutionIdOrderByCreatedAtDesc(UUID runId, UUID execId);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(value = """

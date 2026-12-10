@@ -117,7 +117,7 @@ class AgentSessionServiceTest extends SharedContextTest {
         assertThat(s.isWorkAcknowledged()).isFalse();
         assertThat(s.getBoundNodeExecutionId()).isEqualTo(next);
         assertThat(s.getWork()).contains("\"k\"");
-        assertThat(service.findByExecution(next)).isPresent();
+        assertThat(service.findByExecution(runId, next)).isPresent();
     }
 
     @Test
@@ -210,7 +210,8 @@ class AgentSessionServiceTest extends SharedContextTest {
         jdbc.update("update agent_session set created_at = now() - interval '1 minute' where id = ?", older);
         UUID newer = service.create(runId, SPEC, "hash-2", exec, Instant.now().plusSeconds(600));
 
-        assertThat(service.findByExecution(exec)).map(s -> s.getId()).contains(newer);
+        assertThat(service.findByExecution(runId, exec)).map(s -> s.getId()).contains(newer);
+        assertThat(service.findByExecution(UUID.randomUUID(), exec)).isEmpty();
     }
 
     @Test

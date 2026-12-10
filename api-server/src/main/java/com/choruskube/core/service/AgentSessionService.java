@@ -97,8 +97,8 @@ public class AgentSessionService {
     }
 
     @Transactional(readOnly = true)
-    public Optional<AgentSession> findByExecution(UUID execId) {
-        return repo.findFirstByBoundNodeExecutionIdOrderByCreatedAtDesc(execId);
+    public Optional<AgentSession> findByExecution(UUID runId, UUID execId) {
+        return repo.findFirstByWorkflowRunIdAndBoundNodeExecutionIdOrderByCreatedAtDesc(runId, execId);
     }
 
     @Transactional(readOnly = true)
