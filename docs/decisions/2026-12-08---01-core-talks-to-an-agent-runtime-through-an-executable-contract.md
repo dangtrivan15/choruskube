@@ -35,6 +35,7 @@ driver fetches any artifact, so a node naming a runtime its image lacks fails wi
 | `finish --request F` | Once, inline at the end of the node, before the failure safety net, iff `prepare` succeeded. | Logs only. | Ignored. |
 | `export-session --session ID --out-dir D` | On a quota park that has a session id. | The absolute path of the one file it wrote into `D`. | 0 = ok. Non-zero: the driver parks without a session. |
 | `import-session --session ID --in FILE` | On a resumed execution, after the driver fetched the parked object to `FILE`. | The user-turn prompt that resumes the session. | 0 = ok. Non-zero: the driver starts a fresh run. |
+| `reset` | Between two nodes served by one pod, on a runtime whose `describe` lists `reset`, and only then does the driver reuse the pod. | Empty. | 0 = ok, also when there is nothing to clear. Non-zero: the pod is not reused. |
 
 A malformed call (a missing flag, an unknown subcommand) exits 64.
 

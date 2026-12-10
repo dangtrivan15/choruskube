@@ -11,7 +11,7 @@ source "$RT_DIR/quota-lib.sh"
 : "${CLAUDE_RT_STATE:=/tmp/agent-runtime-claude-code}"
 
 claude_rt_describe() {
-  printf '%s\n' '{"name":"claude-code","capabilities":["effort","quota_park","repo_sessions","resume","skills"],"tiers":{"deep":"opus","fast":"sonnet"}}'
+  printf '%s\n' '{"name":"claude-code","capabilities":["effort","quota_park","repo_sessions","reset","resume","skills"],"tiers":{"deep":"opus","fast":"sonnet"}}'
 }
 
 # Names the variable, never its value: JOB_SECRET must not reach a log. With no base URL,
@@ -468,8 +468,26 @@ claude_rt_import_session() {
   printf '%s\n' "Your previous session was paused because the Claude usage quota was exhausted. Quota has now reset. Continue exactly where you left off and finish the task."
 }
 
+# Wipes what the agent remembered: transcripts, the repo-session state and this adapter's
+# state. Settings, skills and credentials under ~/.claude are configuration and stay.
+claude_rt_reset() {
+  local pid
+  # The repo-session dir sits beside the saved request's progress file: read it before the state goes.
+  if claude_rt_load_saved_request 2>/dev/null && [ -n "$RS_DIR" ] && [ "$(basename "$RS_DIR")" = repo-sessions ]; then
+    if [ -f "$RS_DIR/tail.pid" ]; then
+      pid=$(cat "$RS_DIR/tail.pid" 2>/dev/null || true)
+      case "$pid" in '' | *[!0-9]*) ;; *) kill "$pid" 2>/dev/null || true ;; esac
+    fi
+    rm -rf "$RS_DIR" || return 1
+  fi
+  if [ -d "$HOME/.claude/projects" ]; then
+    find "$HOME/.claude/projects" -mindepth 1 -maxdepth 1 -exec rm -rf {} + || return 1
+  fi
+  rm -rf "$CLAUDE_RT_STATE"
+}
+
 claude_rt_usage() {
-  echo "usage: agent-runtime-claude-code describe|prepare|run|finish|export-session|import-session [args]" >&2
+  echo "usage: agent-runtime-claude-code describe|prepare|run|finish|export-session|import-session|reset [args]" >&2
 }
 
 claude_rt_main() {
@@ -495,6 +513,10 @@ claude_rt_main() {
       shift
       [ "${1:-}" = "--session" ] && [ -n "${2:-}" ] && [ "${3:-}" = "--in" ] && [ -n "${4:-}" ] || { claude_rt_usage; return 64; }
       claude_rt_import_session "$2" "$4" || return $?
+      ;;
+    reset)
+      [ "$#" -eq 1 ] || { claude_rt_usage; return 64; }
+      claude_rt_reset || return $?
       ;;
     *)
       claude_rt_usage

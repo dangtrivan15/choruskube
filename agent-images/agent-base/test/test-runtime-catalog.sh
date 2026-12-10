@@ -77,7 +77,7 @@ case "$SELF" in
 esac
 
 # Same runtime in two catalog files must fail, whatever the capabilities say.
-printf 'executor.runtimes.mock.capabilities=quota_park,repo_sessions,resume\r\n' >"$SCRATCH/a.properties"
+printf 'executor.runtimes.mock.capabilities=quota_park,repo_sessions,reset,resume\r\n' >"$SCRATCH/a.properties"
 cp "$SCRATCH/a.properties" "$SCRATCH/b.properties"
 SELF=$(CATALOG_FILES="$SCRATCH/a.properties $SCRATCH/b.properties" check_adapters "$ROOT/agent-images/claude-code/agent-runtime-mock" 2>&1 || true)
 case "$SELF" in

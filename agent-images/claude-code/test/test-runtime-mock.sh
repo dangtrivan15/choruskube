@@ -53,7 +53,7 @@ run_rt() {
 r() { jq -r "$1" "$RESULT"; }
 
 # describe
-[ "$(bash "$ADAPTER" describe | jq -cS .)" = '{"capabilities":["quota_park","repo_sessions","resume"],"name":"mock","tiers":{"deep":"mock-deep","fast":"mock-fast"}}' ] \
+[ "$(bash "$ADAPTER" describe | jq -cS .)" = '{"capabilities":["quota_park","repo_sessions","reset","resume"],"name":"mock","tiers":{"deep":"mock-deep","fast":"mock-fast"}}' ] \
   && ok "describe prints the exact JSON" || fail "describe prints the exact JSON"
 
 # usage
