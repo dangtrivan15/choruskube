@@ -86,6 +86,9 @@ type ExecutionParams struct {
 type SessionLaunch struct {
 	ID    uuid.UUID
 	Token string
+	// Deadline is when the pod may be reclaimed if nothing extends it: the first node's deadline
+	// plus the idle wait that follows.
+	Deadline time.Time
 }
 
 // SessionExecutor is an optional capability of an Executor that can run warm-pod sessions. The
@@ -93,6 +96,12 @@ type SessionLaunch struct {
 type SessionExecutor interface {
 	ExtendDeadline(ctx context.Context, sessionID uuid.UUID, deadline time.Time) error
 	CleanupSession(ctx context.Context, sessionID uuid.UUID) error
+}
+
+// SessionLogs is an optional capability of a SessionExecutor: the logs of a session's pod, with
+// GetLogs' semantics.
+type SessionLogs interface {
+	SessionLogs(ctx context.Context, sessionID uuid.UUID, tailLines int) (string, error)
 }
 
 // LogGrace is added to a node activity's own timeout to get a workload's deadline: the

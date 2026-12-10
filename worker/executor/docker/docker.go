@@ -51,6 +51,12 @@ const (
 	// labelDind marks the DinD sidecar container itself, distinguishing it from the agent
 	// container within a group -- both carry every other label above identically.
 	labelDind = "choruskube/dind"
+
+	sessionIDEnv    = "CHORUSKUBE_SESSION_ID"
+	sessionTokenEnv = "CHORUSKUBE_SESSION_TOKEN"
+	// deadlineFile in a session's staging dir holds its current deadline in unix seconds. The label
+	// cannot change after creation, so the janitor reads this in preference to it.
+	deadlineFile = "deadline"
 	// labelDeadline and labelRetention are the janitor's only input besides labelExecID: sweep
 	// reads them back off whichever of a group's objects still exist, so every object this
 	// executor creates for an execution must carry the same values.
@@ -159,7 +165,42 @@ func (d *DockerExecutor) Close() {
 	<-d.janitorDone
 }
 
-var _ executor.Executor = (*DockerExecutor)(nil)
+var (
+	_ executor.Executor        = (*DockerExecutor)(nil)
+	_ executor.SessionExecutor = (*DockerExecutor)(nil)
+	_ executor.SessionLogs     = (*DockerExecutor)(nil)
+)
+
+func writeDeadlineFile(dir string, deadline time.Time) error {
+	path := filepath.Join(dir, deadlineFile)
+	if err := os.WriteFile(path, []byte(strconv.FormatInt(deadline.Unix(), 10)), 0o600); err != nil {
+		return fmt.Errorf("write session deadline: %w", err)
+	}
+	return nil
+}
+
+// ExtendDeadline rewrites the deadline file the janitor reads for a session's workload.
+func (d *DockerExecutor) ExtendDeadline(ctx context.Context, sessionID uuid.UUID, deadline time.Time) error {
+	c, err := d.findContainer(ctx, sessionID)
+	if err != nil {
+		return fmt.Errorf("find container: %w", err)
+	}
+	if c == nil || c.Labels[labelTmpDir] == "" {
+		return fmt.Errorf("no container found for session %s", sessionID)
+	}
+	return writeDeadlineFile(c.Labels[labelTmpDir], deadline)
+}
+
+// CleanupSession removes a session's container, its DinD sidecar and volumes, and its staging
+// directory.
+func (d *DockerExecutor) CleanupSession(ctx context.Context, sessionID uuid.UUID) error {
+	return d.Cleanup(ctx, sessionID)
+}
+
+// SessionLogs is GetLogs for a session's container.
+func (d *DockerExecutor) SessionLogs(ctx context.Context, sessionID uuid.UUID, tailLines int) (string, error) {
+	return d.GetLogs(ctx, sessionID, tailLines)
+}
 
 // Execute launches params as a new Docker container: it stages config.json to a per-execution
 // directory reachable by the Docker daemon, optionally starts a DinD sidecar and a registry
@@ -171,7 +212,13 @@ func (d *DockerExecutor) Execute(ctx context.Context, params executor.ExecutionP
 		return executor.ExecutionResult{}, fmt.Errorf("execute: activity timeout must be positive, got %s", params.Bounds.ActivityTimeout)
 	}
 
-	execIDShort := params.NodeExecutionID.String()[:8]
+	// A session's workload is addressed by the session id everywhere an execution's would be (name,
+	// exec-id label, volumes), so Cleanup, GetLogs and the janitor serve it unchanged.
+	key := params.NodeExecutionID
+	if params.Session != nil {
+		key = params.Session.ID
+	}
+	execIDShort := key.String()[:8]
 	containerName := containerNamePrefix + execIDShort
 
 	tmpDir, err := d.createStagingDir(execIDShort)
@@ -215,6 +262,9 @@ func (d *DockerExecutor) Execute(ctx context.Context, params executor.ExecutionP
 	for k, v := range params.Environment {
 		env = append(env, k+"="+v)
 	}
+	if params.Session != nil {
+		env = append(env, sessionIDEnv+"="+params.Session.ID.String(), sessionTokenEnv+"="+params.Session.Token)
+	}
 
 	mounts := []mount.Mount{
 		{Type: mount.TypeBind, Source: configPath, Target: "/workspace/config.json", ReadOnly: true},
@@ -223,11 +273,17 @@ func (d *DockerExecutor) Execute(ctx context.Context, params executor.ExecutionP
 	// Computed once, up front, so every object this launch creates -- the agent container, the
 	// DinD sidecar and its two volumes -- carries the same bounds for the janitor to read back.
 	deadlineAt := time.Now().Add(params.Bounds.Deadline())
+	if params.Session != nil && !params.Session.Deadline.IsZero() {
+		deadlineAt = params.Session.Deadline
+		if err := writeDeadlineFile(tmpDir, deadlineAt); err != nil {
+			return executor.ExecutionResult{}, err
+		}
+	}
 	retention := params.Bounds.Retention(d.retention)
 	labels := map[string]string{
 		labelAppKey:    labelApp,
 		labelRunID:     params.RunID.String(),
-		labelExecID:    params.NodeExecutionID.String(),
+		labelExecID:    key.String(),
 		labelTmpDir:    tmpDir,
 		labelDeadline:  strconv.FormatInt(deadlineAt.Unix(), 10),
 		labelRetention: strconv.FormatInt(int64(retention/time.Second), 10),
@@ -715,6 +771,19 @@ func (g *janitorGroup) noteLabels(labels map[string]string) {
 	}
 }
 
+// applyDeadlineFile lets a session's deadline file, when present and readable, override the
+// label's deadline.
+func (g *janitorGroup) applyDeadlineFile() {
+	raw, err := os.ReadFile(filepath.Join(g.tmpDir, deadlineFile))
+	if err != nil {
+		return
+	}
+	if sec, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64); err == nil {
+		g.deadline = time.Unix(sec, 0)
+		g.hasDeadline = true
+	}
+}
+
 // reclaimAction is what sweep does to one execution's group.
 type reclaimAction int
 
@@ -824,6 +893,7 @@ func (d *DockerExecutor) sweep(ctx context.Context, now time.Time) {
 		if !isUnderDir(g.tmpDir, base) {
 			continue
 		}
+		g.applyDeadlineFile()
 		d.sweepGroup(ctx, execID, g, now)
 	}
 }

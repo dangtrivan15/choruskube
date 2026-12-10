@@ -39,6 +39,7 @@ type sessionClient interface {
 	SetSessionPod(ctx context.Context, runID, id uuid.UUID, podName string) error
 	MoveSessionDeadline(ctx context.Context, runID, id uuid.UUID, deadline time.Time) error
 	EndSessionForExecution(ctx context.Context, runID, nodeExecID uuid.UUID) (bool, error)
+	SessionByExecution(ctx context.Context, runID, nodeExecID uuid.UUID) (uuid.UUID, bool, error)
 }
 
 var _ sessionClient = (*workload.Client)(nil)
@@ -176,16 +177,17 @@ func (a *Activities) launchSession(ctx context.Context, runID uuid.UUID, spec st
 	}
 	token := hex.EncodeToString(tokenBytes)
 
+	deadline := sessionDeadline(execParams.Bounds)
 	id, err := a.sessions.CreateSession(ctx, runID, workload.CreateSessionParams{
 		LaunchSpec:           spec,
 		TokenHash:            executor.HashSecret(token),
 		FirstNodeExecutionID: exec,
-		DeadlineAt:           sessionDeadline(execParams.Bounds),
+		DeadlineAt:           deadline,
 	})
 	if err != nil {
 		return launchedWorkload{}, fmt.Errorf("create session: %w", err)
 	}
-	execParams.Session = &executor.SessionLaunch{ID: id, Token: token}
+	execParams.Session = &executor.SessionLaunch{ID: id, Token: token, Deadline: deadline}
 
 	result, err := a.executor.Execute(ctx, execParams)
 	if err != nil {
@@ -210,4 +212,41 @@ func (a *Activities) deletePod(ctx context.Context, id uuid.UUID) {
 	if err := se.CleanupSession(ctx, id); err != nil {
 		slog.Warn("delete abandoned session pod", "session_id", id, "error", err)
 	}
+}
+
+// sessionOf finds the warm pod a node execution ran on. It reports none for a run the caller did
+// not name, an executor that cannot run sessions, or an execution on no session.
+func (a *Activities) sessionOf(ctx context.Context, runID, exec uuid.UUID) (uuid.UUID, bool, error) {
+	if a.sessions == nil || runID == uuid.Nil {
+		return uuid.Nil, false, nil
+	}
+	if _, ok := a.executor.(executor.SessionExecutor); !ok {
+		return uuid.Nil, false, nil
+	}
+	id, found, err := a.sessions.SessionByExecution(ctx, runID, exec)
+	if err != nil {
+		return uuid.Nil, false, fmt.Errorf("find session of execution: %w", err)
+	}
+	return id, found, nil
+}
+
+// deleteSessionPod ends the session bound to exec and deletes its pod, but only if the session
+// is then ended and still bound to exec: the end may have lost to a claim that rebound the pod to
+// a later node. It re-reads the state rather than trusting the end's own result, so a retry after a
+// failed delete still deletes the pod.
+func (a *Activities) deleteSessionPod(ctx context.Context, runID, exec, id uuid.UUID) error {
+	if _, err := a.sessions.EndSessionForExecution(ctx, runID, exec); err != nil {
+		return fmt.Errorf("end session: %w", err)
+	}
+	state, err := a.sessions.GetSession(ctx, runID, id)
+	if err != nil {
+		return fmt.Errorf("read session: %w", err)
+	}
+	if state.State != "ended" || state.BoundNodeExecutionID == nil || *state.BoundNodeExecutionID != exec {
+		return nil
+	}
+	if err := a.executor.(executor.SessionExecutor).CleanupSession(ctx, id); err != nil {
+		return fmt.Errorf("delete session pod: %w", err)
+	}
+	return nil
 }

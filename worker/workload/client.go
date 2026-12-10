@@ -106,6 +106,9 @@ type NodeExecution struct {
 	ID        uuid.UUID `json:"id"`
 	Status    string    `json:"status"`
 	Namespace string    `json:"namespace"`
+	// JobSecretHash is the hash of the secret the execution's pod authenticates with, as the API
+	// server recorded it at launch or handover; empty when none is recorded.
+	JobSecretHash string `json:"jobSecretHash"`
 }
 
 // UpdateStatusRequest is the PUT body for the node-execution status endpoint.
@@ -134,6 +137,19 @@ func (c *Client) GetNodeExecution(ctx context.Context, runID, nodeExecID uuid.UU
 		return nil, fmt.Errorf("unmarshal node execution: %w", err)
 	}
 	return &result, nil
+}
+
+// JobSecretHash reads the secret hash the API server holds for a node execution; it is an error
+// for there to be none.
+func (c *Client) JobSecretHash(ctx context.Context, runID, nodeExecID uuid.UUID) (string, error) {
+	ne, err := c.GetNodeExecution(ctx, runID, nodeExecID)
+	if err != nil {
+		return "", err
+	}
+	if ne.JobSecretHash == "" {
+		return "", fmt.Errorf("no job secret hash recorded for execution %s", nodeExecID)
+	}
+	return ne.JobSecretHash, nil
 }
 
 // UpdateNodeExecution updates the status and associated fields of a node execution.

@@ -14,6 +14,7 @@ import (
 	temporalactivity "go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dangtrivan15/choruskube/worker/callback"
 	"github.com/dangtrivan15/choruskube/worker/executor"
 	"github.com/dangtrivan15/choruskube/worker/workload"
 )
@@ -35,6 +36,8 @@ type fakeSessions struct {
 	pod       string
 	deadlines []time.Time
 	ended     []uuid.UUID
+
+	bySession uuid.UUID // zero = the execution is on no session
 }
 
 func (f *fakeSessions) CreateSession(_ context.Context, _ uuid.UUID, p workload.CreateSessionParams) (uuid.UUID, error) {
@@ -91,16 +94,28 @@ func (f *fakeSessions) EndSessionForExecution(_ context.Context, _, execID uuid.
 	return true, nil
 }
 
+func (f *fakeSessions) SessionByExecution(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.bySession, f.bySession != uuid.Nil, nil
+}
+
 // sessionExecutor is a mockExecutor that also implements executor.SessionExecutor.
 type sessionExecutor struct {
 	*mockExecutor
 	extended []time.Time
 	cleaned  []uuid.UUID
+	logsOf   []uuid.UUID
 }
 
 func (s *sessionExecutor) ExtendDeadline(_ context.Context, _ uuid.UUID, d time.Time) error {
 	s.extended = append(s.extended, d)
 	return nil
+}
+
+func (s *sessionExecutor) SessionLogs(_ context.Context, id uuid.UUID, tail int) (string, error) {
+	s.logsOf = append(s.logsOf, id)
+	return "pod logs", nil
 }
 
 func (s *sessionExecutor) CleanupSession(_ context.Context, id uuid.UUID) error {
@@ -323,4 +338,73 @@ func TestLaunchSpec_StableAndSensitive(t *testing.T) {
 		assert.NotEqual(t, want, launchSpec(&p, "rt"), name)
 	}
 	assert.NotEqual(t, want, launchSpec(base, "other"), "runtime")
+}
+
+func deleteRig(t *testing.T, state string, boundTo *uuid.UUID) (*Activities, *fakeSessions, *sessionExecutor, uuid.UUID) {
+	t.Helper()
+	exec := &sessionExecutor{mockExecutor: &mockExecutor{}}
+	sessions := &fakeSessions{bySession: uuid.New()}
+	sessions.getFn = func(int) *workload.SessionState {
+		return &workload.SessionState{State: state, BoundNodeExecutionID: boundTo}
+	}
+	acts := NewWithExecutor(&mockWorkloadClient{}, exec, callback.NewHashCache())
+	acts.sessions = sessions
+	return acts, sessions, exec, sessions.bySession
+}
+
+func TestDeleteAgentJob_SessionNodeDeletesSessionPod(t *testing.T) {
+	execID, runID := uuid.New(), uuid.New()
+	acts, sessions, exec, sid := deleteRig(t, "ended", &execID)
+	perExec := false
+	exec.mockExecutor.cleanupFn = func(context.Context, uuid.UUID) error { perExec = true; return nil }
+
+	require.NoError(t, acts.DeleteAgentJob(context.Background(), DeleteAgentJobParams{RunID: runID, NodeExecutionID: execID}))
+
+	assert.Equal(t, []uuid.UUID{execID}, sessions.ended)
+	assert.Equal(t, []uuid.UUID{sid}, exec.cleaned)
+	assert.False(t, perExec, "a session node is not cleaned up by execution")
+}
+
+func TestDeleteAgentJob_SessionReboundByAClaimKeepsThePod(t *testing.T) {
+	execID, other := uuid.New(), uuid.New()
+	acts, _, exec, _ := deleteRig(t, "busy", &other)
+
+	require.NoError(t, acts.DeleteAgentJob(context.Background(), DeleteAgentJobParams{RunID: uuid.New(), NodeExecutionID: execID}))
+
+	assert.Empty(t, exec.cleaned)
+}
+
+func TestDeleteAgentJob_RetryAfterEndStillDeletesThePod(t *testing.T) {
+	// The end already happened on a previous attempt, so it reports nothing to end; the pod must
+	// still go because the session reads ended and bound to this execution.
+	execID := uuid.New()
+	acts, _, exec, sid := deleteRig(t, "ended", &execID)
+
+	require.NoError(t, acts.DeleteAgentJob(context.Background(), DeleteAgentJobParams{RunID: uuid.New(), NodeExecutionID: execID}))
+
+	assert.Equal(t, []uuid.UUID{sid}, exec.cleaned)
+}
+
+func TestDeleteAgentJob_NodeOnNoSessionCleansUpByExecution(t *testing.T) {
+	execID := uuid.New()
+	acts, sessions, exec, _ := deleteRig(t, "ended", &execID)
+	sessions.bySession = uuid.Nil
+	var got uuid.UUID
+	exec.mockExecutor.cleanupFn = func(_ context.Context, id uuid.UUID) error { got = id; return nil }
+
+	require.NoError(t, acts.DeleteAgentJob(context.Background(), DeleteAgentJobParams{RunID: uuid.New(), NodeExecutionID: execID}))
+
+	assert.Equal(t, execID, got)
+	assert.Empty(t, exec.cleaned)
+}
+
+func TestFetchPodLogs_SessionNodeReadsTheSessionPod(t *testing.T) {
+	execID := uuid.New()
+	acts, _, exec, sid := deleteRig(t, "busy", &execID)
+
+	logs, err := acts.FetchPodLogs(context.Background(), FetchPodLogsParams{RunID: uuid.New(), NodeExecutionID: execID})
+
+	require.NoError(t, err)
+	assert.Equal(t, "pod logs", logs)
+	assert.Equal(t, []uuid.UUID{sid}, exec.logsOf)
 }

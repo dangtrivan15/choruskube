@@ -416,6 +416,26 @@ func (b *statusBridge) WriteExecutionLog(ctx context.Context, runID, nodeExecID 
 	wc.WriteExecutionLog(ctx, runID, nodeExecID, level, message)
 }
 
+// FinishedSession implements callback.SessionFinisher. Best effort: the pod's own release and the
+// session deadline recover a missed write.
+func (b *statusBridge) FinishedSession(ctx context.Context, runID, nodeExecID uuid.UUID, ok bool) {
+	wc, err := b.resolveClient(nodeExecID)
+	if err != nil {
+		return
+	}
+	id, found, err := wc.SessionByExecution(ctx, runID, nodeExecID)
+	if err != nil {
+		log.Printf("find session of execution %s: %v", nodeExecID, err)
+		return
+	}
+	if !found {
+		return
+	}
+	if _, err := wc.FinishedSession(ctx, runID, id, nodeExecID, ok); err != nil {
+		log.Printf("record finished session %s: %v", id, err)
+	}
+}
+
 func (b *statusBridge) resolveClient(execID uuid.UUID) (*workload.Client, error) {
 	p, ok := b.pending.Get(execID)
 	if !ok {
@@ -654,11 +674,14 @@ func Run(ctx context.Context, cfg Config) error {
 
 	completer := newActivityCompleter(acts.Pending, sup)
 	sc := &statusBridge{pending: acts.Pending, workloadClients: sup}
-	cbHandler := callback.NewHandler(hashCache, cfg.Executor, completer, sc)
-	hbHandler := callback.NewHeartbeatHandler(hashCache, cfg.Executor, completer)
+	// A node a warm pod serves has no Secret of its own for the executor to read back: the pod
+	// minted its secret, so only the API server holds the hash.
+	resolver := callback.WithAPIFallback(cfg.Executor, wc)
+	cbHandler := callback.NewHandler(hashCache, resolver, completer, sc)
+	hbHandler := callback.NewHeartbeatHandler(hashCache, resolver, completer)
 	binding := runBinding{pending: acts.Pending, api: wc}
-	tokenHandler := callback.NewGitHubTokenHandler(hashCache, cfg.Executor, binding, provider)
-	proxies, err := buildModelProxies(cfg, provider, callback.NewSecretVerifier(hashCache, cfg.Executor), binding)
+	tokenHandler := callback.NewGitHubTokenHandler(hashCache, resolver, binding, provider)
+	proxies, err := buildModelProxies(cfg, provider, callback.NewSecretVerifier(hashCache, resolver), binding)
 	if err != nil {
 		return err
 	}
@@ -666,7 +689,7 @@ func Run(ctx context.Context, cfg Config) error {
 	agentAPI, err := agentapi.New(agentapi.Config{
 		Upstream:   cfg.APIServerURL,
 		Credential: credentials.get,
-		Verifier:   callback.NewSecretVerifier(hashCache, cfg.Executor),
+		Verifier:   callback.NewSecretVerifier(hashCache, resolver),
 	})
 	if err != nil {
 		return fmt.Errorf("agent api proxy: %w", err)

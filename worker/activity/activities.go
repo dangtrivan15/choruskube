@@ -592,16 +592,25 @@ func launchesAgent(executorType string) bool {
 // --- Activity: DeleteAgentJob ---
 
 type DeleteAgentJobParams struct {
+	RunID           uuid.UUID
 	NodeExecutionID uuid.UUID
 }
 
 func (a *Activities) DeleteAgentJob(ctx context.Context, params DeleteAgentJobParams) error {
+	id, found, err := a.sessionOf(ctx, params.RunID, params.NodeExecutionID)
+	if err != nil {
+		return err
+	}
+	if found {
+		return a.deleteSessionPod(ctx, params.RunID, params.NodeExecutionID, id)
+	}
 	return a.executor.Cleanup(ctx, params.NodeExecutionID)
 }
 
 // --- Activity: FetchPodLogs ---
 
 type FetchPodLogsParams struct {
+	RunID           uuid.UUID
 	NodeExecutionID uuid.UUID
 	TailLines       int
 }
@@ -610,6 +619,13 @@ func (a *Activities) FetchPodLogs(ctx context.Context, params FetchPodLogsParams
 	tailLines := params.TailLines
 	if tailLines <= 0 {
 		tailLines = 50
+	}
+	if id, found, err := a.sessionOf(ctx, params.RunID, params.NodeExecutionID); err != nil {
+		return "", err
+	} else if found {
+		if sl, ok := a.executor.(executor.SessionLogs); ok {
+			return sl.SessionLogs(ctx, id, tailLines)
+		}
 	}
 	return a.executor.GetLogs(ctx, params.NodeExecutionID, tailLines)
 }

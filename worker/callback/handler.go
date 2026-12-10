@@ -69,6 +69,50 @@ type SecretHashResolver interface {
 // the resolver — so a signature drift there fails here at compile time, not at the Run() call site.
 var _ SecretHashResolver = executor.Executor(nil)
 
+// APIHashLookup reads a job-secret hash from the API server, which holds one for every execution
+// including those a pod minted its own secret for (so the executor has no per-execution Secret).
+type APIHashLookup interface {
+	JobSecretHash(ctx context.Context, runID, executionID uuid.UUID) (string, error)
+}
+
+// WithAPIFallback returns a resolver that asks primary first and the API server when primary has
+// none. primary may be nil.
+func WithAPIFallback(primary SecretHashResolver, api APIHashLookup) SecretHashResolver {
+	return apiFallbackResolver{primary: primary, api: api}
+}
+
+type apiFallbackResolver struct {
+	primary SecretHashResolver
+	api     APIHashLookup
+}
+
+func (r apiFallbackResolver) ResolveJobSecretHash(ctx context.Context, runID, executionID uuid.UUID) (string, error) {
+	if r.primary != nil {
+		if hash, err := r.primary.ResolveJobSecretHash(ctx, runID, executionID); err == nil {
+			return hash, nil
+		}
+	}
+	return r.api.JobSecretHash(ctx, runID, executionID)
+}
+
+// SessionFinisher is an optional capability of a StatusClient: it records, on the warm pod an
+// execution ran on, that the execution finished and whether it succeeded. It does nothing for an
+// execution that is on no pod. Like the other StatusClient calls it needs the execution's pending
+// entry, so the handler calls it before completing the activity.
+type SessionFinisher interface {
+	FinishedSession(ctx context.Context, runID, nodeExecID uuid.UUID, ok bool)
+}
+
+// finishSession reports the end of execID's node to its warm pod, if it has one.
+func (h *Handler) finishSession(ctx context.Context, runID, execID uuid.UUID, status, result string) {
+	sf, ok := h.status.(SessionFinisher)
+	if !ok {
+		return
+	}
+	succeeded := (status == "completed" || status == "rate_limited") && strings.TrimSpace(result) != ""
+	sf.FinishedSession(ctx, runID, execID, succeeded)
+}
+
 // maxParkDuration is the longest quota park the Worker will schedule, matching the agent's own
 // limit. A resume_at beyond this degrades to the node's existing failure path rather than an
 // unbounded wait.
@@ -217,6 +261,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// --- Behavior 2: empty-result rejection ---
 	if body.Status == "completed" && strings.TrimSpace(body.Result) == "" {
+		h.finishSession(ctx, runID, execID, body.Status, body.Result)
 		if err := h.completer.Fail(ctx, runID, execID,
 			fmt.Errorf("node reported completed but result is empty")); err != nil {
 			slog.Error("failed to fail activity for empty result", "execution_id", execID, "error", err)
@@ -261,6 +306,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					body.ResumeAt.UTC().Format("15:04 UTC"), formatParkWait(wait)))
 		}
 
+		h.finishSession(ctx, runID, execID, body.Status, body.Result)
 		if err := h.completer.Complete(ctx, CompletionRequest{
 			NodeExecutionID:     execID,
 			RunID:               runID,
@@ -287,6 +333,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("Callback received: status=%s result=%s", body.Status, body.Result))
 	}
 
+	h.finishSession(ctx, runID, execID, body.Status, body.Result)
 	err = h.completer.Complete(ctx, CompletionRequest{
 		NodeExecutionID: execID,
 		RunID:           runID,
