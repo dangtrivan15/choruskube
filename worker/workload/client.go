@@ -271,8 +271,8 @@ func sessionPath(runID, sessionID uuid.UUID) string {
 	return fmt.Sprintf("%s/%s", sessionsPath(runID), sessionID)
 }
 
-// SessionState is the registry's view of one warm pod. Hello, work and its acknowledgement are
-// written by the pod; the Worker only reads them.
+// SessionState is the registry's view of one warm pod. The pod writes hello and the work's
+// acknowledgement; the claiming Worker writes the work. The Worker only reads the state back.
 type SessionState struct {
 	State                string          `json:"state"`
 	PodName              string          `json:"podName"`

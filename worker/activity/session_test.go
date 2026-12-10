@@ -3,6 +3,7 @@ package activity
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -55,7 +56,11 @@ func (f *fakeSessions) GetSession(context.Context, uuid.UUID, uuid.UUID) (*workl
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.gets++
-	return f.getFn(f.gets), nil
+	st := f.getFn(f.gets)
+	if st == nil {
+		return nil, errors.New("transient")
+	}
+	return st, nil
 }
 
 func (f *fakeSessions) AbandonSession(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (bool, error) {
@@ -265,16 +270,33 @@ func TestExecute_NoClaimLaunchesSession(t *testing.T) {
 	assert.Equal(t, "fresh-hash", rig.completed[0].JobSecretHash)
 }
 
-func TestExecute_ScriptNodeNeverUsesSessions(t *testing.T) {
+func TestExecute_ScriptNodeUsesSessionsToo(t *testing.T) {
 	rig := newSessionRig(t)
 	rig.params.Node.ExecutorType = "script"
-	rig.params.Node.Runtime, rig.params.Node.ModelVendor = "", ""
+	rig.params.Node.ModelVendor = ""
 
 	rig.run(t)
 
-	assert.Nil(t, rig.sessions.created)
+	require.NotNil(t, rig.sessions.created)
 	require.Len(t, rig.executed, 1)
-	assert.Nil(t, rig.executed[0].Session)
+	assert.NotNil(t, rig.executed[0].Session)
+}
+
+func TestExecute_TransientReadErrorDuringHandoverIsRetried(t *testing.T) {
+	rig := newSessionRig(t)
+	exec := rig.params.Identity.NodeExecutionID
+	rig.sessions.claimID = uuid.New()
+	rig.sessions.getFn = func(call int) *workload.SessionState {
+		if call == 1 {
+			return nil // served as an error by the fake
+		}
+		return &workload.SessionState{PodName: "agent-warm", BoundNodeExecutionID: &exec, WorkAcknowledged: true, WorkSecretHash: "h"}
+	}
+
+	rig.run(t)
+
+	assert.Empty(t, rig.executed)
+	require.Len(t, rig.completed, 1)
 }
 
 func TestLaunchSpec_StableAndSensitive(t *testing.T) {

@@ -83,11 +83,11 @@ func (a *Activities) runOnSession(ctx context.Context, runID uuid.UUID, prep *wo
 	exec := execParams.NodeExecutionID
 	spec := launchSpec(prep, runtime)
 
-	// A copy: the claimed work is serialized while the launch path still owns env.
 	workEnv := make(map[string]string, len(env))
 	for k, v := range env {
 		workEnv[k] = v
 	}
+	delete(workEnv, "JOB_SECRET") // the node secret must never enter the registry
 	id, claimed, err := a.sessions.ClaimSession(ctx, runID, spec, exec, workload.SessionWork{Config: configJSON, Env: workEnv})
 	if err != nil {
 		return launchedWorkload{}, fmt.Errorf("claim session: %w", err)
@@ -111,9 +111,9 @@ func (a *Activities) awaitHandover(ctx context.Context, runID, id, exec uuid.UUI
 	for {
 		state, err := a.sessions.GetSession(ctx, runID, id)
 		if err != nil {
-			return nil, fmt.Errorf("read session: %w", err)
-		}
-		if handedOver(state, exec) {
+			// A blip must not fail the node: keep polling until the wait ends, then abandon.
+			slog.Warn("read session during handover", "session_id", id, "error", err)
+		} else if handedOver(state, exec) {
 			return state, nil
 		}
 		if !time.Now().Before(deadline) {
@@ -189,7 +189,7 @@ func (a *Activities) launchSession(ctx context.Context, runID uuid.UUID, spec st
 
 	result, err := a.executor.Execute(ctx, execParams)
 	if err != nil {
-		// Best effort: a registered session with no pod would otherwise be claimable until its deadline.
+		// Best effort: otherwise a busy row stays bound to this execution until its deadline.
 		if _, endErr := a.sessions.EndSessionForExecution(ctx, runID, exec); endErr != nil {
 			slog.Warn("end session after failed launch", "node_execution_id", exec, "error", endErr)
 		}

@@ -536,7 +536,7 @@ func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params
 	}
 
 	var launched launchedWorkload
-	if a.sessions != nil && launchesAgent(params.Node.ExecutorType) {
+	if a.sessions != nil {
 		launched, err = a.runOnSession(ctx, runID, prep, params.Node.Runtime, env, configJSON, execParams)
 		if err != nil {
 			return CallbackResult{}, err
