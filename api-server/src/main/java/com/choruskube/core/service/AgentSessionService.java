@@ -51,8 +51,8 @@ public class AgentSessionService {
     }
 
     @Transactional
-    public boolean acknowledge(UUID id, String tokenHash, UUID execId) {
-        return repo.acknowledge(id, tokenHash, execId, clock.instant()) == 1;
+    public boolean acknowledge(UUID id, String tokenHash, UUID execId, String jobSecretHash) {
+        return repo.acknowledge(id, tokenHash, execId, jobSecretHash, clock.instant()) == 1;
     }
 
     @Transactional
@@ -76,9 +76,15 @@ public class AgentSessionService {
         return repo.end(id, tokenHash, clock.instant()) == 1;
     }
 
+    /** Ends the newest session bound to the execution; false when already ended or none. */
     @Transactional
-    public void endForExecution(UUID execId) {
-        repo.endForExecution(execId, clock.instant());
+    public boolean endForExecution(UUID runId, UUID execId) {
+        return repo.endForExecution(runId, execId, clock.instant()) == 1;
+    }
+
+    @Transactional
+    public void setPodName(UUID id, String podName) {
+        repo.setPodName(id, podName);
     }
 
     @Transactional

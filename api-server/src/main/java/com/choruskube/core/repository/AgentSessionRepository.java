@@ -10,9 +10,10 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 /**
- * Every write is one atomic UPDATE guarded by the expected state: Worker replicas, the pod's own
- * idle exit and a node's claim race on the same row, and the loser must see 0 rows. Call only
- * through {@link com.choruskube.core.service.AgentSessionService}, which supplies the transaction.
+ * Each state transition is one atomic UPDATE guarded by the expected state: Worker replicas, the
+ * pod's own exit and a node's claim race on the same row, and the loser must see 0 rows. The
+ * insert, touch, deadline and pod-name writes are unguarded. Call only through
+ * {@link com.choruskube.core.service.AgentSessionService}, which supplies the transaction.
  */
 public interface AgentSessionRepository extends JpaRepository<AgentSession, UUID> {
 
@@ -49,7 +50,7 @@ public interface AgentSessionRepository extends JpaRepository<AgentSession, UUID
              where id = (select id from agent_session
                           where workflow_run_id = :runId and launch_spec = :launchSpec and hello = true
                             and state in ('cleaning', 'idle') and last_seen_at >= :freshAfter
-                          order by last_seen_at desc
+                          order by (state = 'idle') desc, last_seen_at desc
                           limit 1 for update skip locked)
                and state in ('cleaning', 'idle')
             returning id
@@ -63,7 +64,8 @@ public interface AgentSessionRepository extends JpaRepository<AgentSession, UUID
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(
-            value = "update agent_session set work_acknowledged = true, last_seen_at = :now"
+            value = "update agent_session set work_acknowledged = true, work_secret_hash = :secretHash,"
+                    + " last_seen_at = :now"
                     + " where id = :id and token_hash = :tokenHash and state = 'busy'"
                     + " and bound_node_execution_id = :execId",
             nativeQuery = true)
@@ -71,6 +73,7 @@ public interface AgentSessionRepository extends JpaRepository<AgentSession, UUID
             @Param("id") UUID id,
             @Param("tokenHash") String tokenHash,
             @Param("execId") UUID execId,
+            @Param("secretHash") String secretHash,
             @Param("now") Instant now);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
@@ -92,16 +95,23 @@ public interface AgentSessionRepository extends JpaRepository<AgentSession, UUID
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(
             value = "update agent_session set state = 'ended', ended_at = :now"
-                    + " where id = :id and token_hash = :tokenHash and state = 'idle'",
+                    + " where id = :id and token_hash = :tokenHash and state <> 'ended'"
+                    + " and not (state = 'busy' and work_acknowledged = false)",
             nativeQuery = true)
     int end(@Param("id") UUID id, @Param("tokenHash") String tokenHash, @Param("now") Instant now);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(
             value = "update agent_session set state = 'ended', ended_at = :now"
-                    + " where bound_node_execution_id = :execId and state <> 'ended'",
+                    + " where state <> 'ended' and id = (select id from agent_session"
+                    + " where workflow_run_id = :runId and bound_node_execution_id = :execId"
+                    + " order by created_at desc limit 1)",
             nativeQuery = true)
-    int endForExecution(@Param("execId") UUID execId, @Param("now") Instant now);
+    int endForExecution(@Param("runId") UUID runId, @Param("execId") UUID execId, @Param("now") Instant now);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = "update agent_session set pod_name = :podName where id = :id", nativeQuery = true)
+    int setPodName(@Param("id") UUID id, @Param("podName") String podName);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(value = "update agent_session set last_seen_at = :now where id = :id", nativeQuery = true)

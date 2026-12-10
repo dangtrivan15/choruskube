@@ -1,6 +1,7 @@
 package com.choruskube.core.controller;
 
 import com.choruskube.core.config.WorkerAuthFilter;
+import com.choruskube.core.exception.BadRequestException;
 import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.model.AgentSession;
 import com.choruskube.core.model.NodeExecution;
@@ -42,6 +43,12 @@ public class WorkerAgentSessionController {
 
     public record TokenRequest(String tokenHash, UUID nodeExecutionId) {}
 
+    public record AckRequest(String tokenHash, UUID nodeExecutionId, String jobSecretHash) {}
+
+    public record PodRequest(String podName) {}
+
+    public record EndedResponse(boolean ended) {}
+
     public record FinishedRequest(UUID nodeExecutionId, boolean ok) {}
 
     public record AbandonRequest(UUID nodeExecutionId) {}
@@ -52,10 +59,12 @@ public class WorkerAgentSessionController {
 
     public record SessionResponse(
             String state,
+            String podName,
             boolean hello,
             UUID boundNodeExecutionId,
             JsonNode work,
             boolean workAcknowledged,
+            String workSecretHash,
             String tokenHash,
             boolean runFinished,
             Instant deadlineAt) {}
@@ -95,6 +104,9 @@ public class WorkerAgentSessionController {
         if (!authorize(http, runId)) {
             return unauthorized();
         }
+        if (request.work() != null && request.work().path("env").has("JOB_SECRET")) {
+            throw new BadRequestException("work must not carry a node secret");
+        }
         requireExecInRun(runId, request.nodeExecutionId());
         String work = request.work() == null ? "{}" : request.work().toString();
         return sessions.claim(runId, request.launchSpec(), request.nodeExecutionId(), work, Instant.now())
@@ -122,10 +134,12 @@ public class WorkerAgentSessionController {
         AgentSession s = owned(runId, id);
         return ResponseEntity.ok(new SessionResponse(
                 s.getState(),
+                s.getPodName(),
                 s.isHello(),
                 s.getBoundNodeExecutionId(),
                 parse(s.getWork()),
                 s.isWorkAcknowledged(),
+                s.getWorkSecretHash(),
                 s.getTokenHash(),
                 sessions.runFinished(runId),
                 s.getDeadlineAt()));
@@ -139,8 +153,13 @@ public class WorkerAgentSessionController {
 
     @PostMapping("/agent-sessions/{id}/ack")
     public ResponseEntity<Void> ack(
-            HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody TokenRequest r) {
-        return transition(http, runId, id, () -> sessions.acknowledge(id, r.tokenHash(), r.nodeExecutionId()));
+            HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody AckRequest r) {
+        return transition(http, runId, id, () -> {
+            if (r.jobSecretHash() == null || r.jobSecretHash().isBlank()) {
+                throw new BadRequestException("jobSecretHash is required");
+            }
+            return sessions.acknowledge(id, r.tokenHash(), r.nodeExecutionId(), r.jobSecretHash());
+        });
     }
 
     @PostMapping("/agent-sessions/{id}/release")
@@ -179,6 +198,28 @@ public class WorkerAgentSessionController {
         });
     }
 
+    @PutMapping("/agent-sessions/{id}/pod")
+    public ResponseEntity<Void> pod(
+            HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody PodRequest r) {
+        return transition(http, runId, id, () -> {
+            if (r.podName() == null || r.podName().isBlank()) {
+                throw new BadRequestException("podName is required");
+            }
+            sessions.setPodName(id, r.podName());
+            return true;
+        });
+    }
+
+    /** Run-scoped by the interceptor: a foreign run's execution is a 404 before this runs. */
+    @PostMapping("/node-executions/{nodeExecId}/agent-session/end")
+    public ResponseEntity<EndedResponse> endForExecution(
+            HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID nodeExecId) {
+        if (!authorize(http, runId)) {
+            return unauthorized();
+        }
+        return ResponseEntity.ok(new EndedResponse(sessions.endForExecution(runId, nodeExecId)));
+    }
+
     @PostMapping("/agent-sessions/{id}/touch")
     public ResponseEntity<Void> touch(HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id) {
         return transition(http, runId, id, () -> {
@@ -187,7 +228,7 @@ public class WorkerAgentSessionController {
         });
     }
 
-    /** 204 when the compare-and-set won, 409 when it lost. */
+    /** 204 when the change applied, 409 when a guarded transition lost; unguarded writes always 204. */
     private ResponseEntity<Void> transition(
             HttpServletRequest http, UUID runId, UUID id, java.util.function.BooleanSupplier change) {
         if (!authorize(http, runId)) {

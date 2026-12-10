@@ -42,6 +42,9 @@ public class AgentSession {
     @Column(name = "work_acknowledged", nullable = false)
     private boolean workAcknowledged;
 
+    @Column(name = "work_secret_hash")
+    private String workSecretHash;
+
     @Column(name = "token_hash", nullable = false)
     private String tokenHash;
 
@@ -94,6 +97,10 @@ public class AgentSession {
 
     public boolean isWorkAcknowledged() {
         return workAcknowledged;
+    }
+
+    public String getWorkSecretHash() {
+        return workSecretHash;
     }
 
     public String getTokenHash() {

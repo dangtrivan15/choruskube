@@ -1,23 +1,27 @@
 package com.choruskube.core.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.choruskube.core.SharedContextTest;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** Rows are committed (no test transaction) because the race needs real concurrent connections. */
 class AgentSessionServiceTest extends SharedContextTest {
@@ -31,11 +35,16 @@ class AgentSessionServiceTest extends SharedContextTest {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private PlatformTransactionManager txManager;
+
+    private TransactionTemplate tx;
     private UUID templateId;
     private UUID runId;
 
     @BeforeEach
     void seedRun() {
+        tx = new TransactionTemplate(txManager);
         templateId = UUID.randomUUID();
         runId = UUID.randomUUID();
         jdbc.update(
@@ -126,32 +135,129 @@ class AgentSessionServiceTest extends SharedContextTest {
         try {
             for (int i = 0; i < 50; i++) {
                 UUID id = idleSession();
-                CountDownLatch go = new CountDownLatch(1);
+                CyclicBarrier ready = new CyclicBarrier(2);
                 Callable<Boolean> end = () -> {
-                    go.await();
+                    ready.await();
                     return service.end(id, TOKEN);
                 };
                 Callable<Boolean> claim = () -> {
-                    go.await();
+                    ready.await();
                     return service.claim(runId, SPEC, UUID.randomUUID(), "{}", Instant.now())
                             .isPresent();
                 };
-                List<Future<Boolean>> results = new ArrayList<>();
-                results.add(pool.submit(end));
-                results.add(pool.submit(claim));
-                go.countDown();
+                List<Future<Boolean>> results = List.of(pool.submit(end), pool.submit(claim));
                 int wins = 0;
                 for (Future<Boolean> f : results) {
                     if (f.get()) wins++;
                 }
                 assertThat(wins).as("iteration %d", i).isEqualTo(1);
                 // Park the row so the next iteration's claim cannot pick this one up again.
-                service.endForExecution(service.find(id).orElseThrow().getBoundNodeExecutionId());
                 jdbc.update("update agent_session set state = 'ended' where id = ?", id);
             }
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void claim_whileEndHoldsRowUncommitted_skipsIt_thenRowIsEnded() throws Exception {
+        UUID id = idleSession();
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            tx.executeWithoutResult(status -> {
+                assertThat(service.end(id, TOKEN)).isTrue();
+                try {
+                    assertThat(pool.submit(() -> service.claim(runId, SPEC, UUID.randomUUID(), "{}", Instant.now()))
+                                    .get(10, TimeUnit.SECONDS))
+                            .isEmpty();
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(state(id)).isEqualTo("ended");
+    }
+
+    @Test
+    void end_whileClaimHoldsRowUncommitted_blocks_thenLosesAndRowIsBusy() throws Exception {
+        UUID id = idleSession();
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<Boolean> end = tx.execute(status -> {
+                assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}", Instant.now()))
+                        .contains(id);
+                Future<Boolean> f = pool.submit(() -> service.end(id, TOKEN));
+                assertThatThrownBy(() -> f.get(500, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+                return f;
+            });
+            assertThat(end.get(10, TimeUnit.SECONDS)).isFalse();
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(state(id)).isEqualTo("busy");
+    }
+
+    @Test
+    void claim_prefersIdleOverCleaning() {
+        UUID cleaning = service.create(
+                runId, SPEC, "hash-c", UUID.randomUUID(), Instant.now().plusSeconds(600));
+        service.hello(cleaning, "hash-c");
+        service.finished(cleaning, service.find(cleaning).orElseThrow().getBoundNodeExecutionId(), true);
+        UUID idle = idleSession();
+        // The cleaning row is the more recently seen one, so only the state ordering can pick idle.
+        jdbc.update(
+                "update agent_session set last_seen_at = ? where id = ?",
+                java.sql.Timestamp.from(Instant.now().minusSeconds(20)),
+                idle);
+
+        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}", Instant.now()))
+                .contains(idle);
+    }
+
+    @Test
+    void end_fromCleaningAfterLostRelease_succeeds() {
+        UUID id = service.create(
+                runId, SPEC, TOKEN, UUID.randomUUID(), Instant.now().plusSeconds(600));
+        service.finished(id, service.find(id).orElseThrow().getBoundNodeExecutionId(), true);
+
+        assertThat(service.end(id, "other")).isFalse();
+        assertThat(service.end(id, TOKEN)).isTrue();
+        assertThat(state(id)).isEqualTo("ended");
+        assertThat(service.end(id, TOKEN)).isFalse();
+    }
+
+    @Test
+    void end_withWorkWaiting_isRefused() {
+        UUID id = idleSession();
+        UUID next = UUID.randomUUID();
+        service.claim(runId, SPEC, next, "{}", Instant.now());
+
+        assertThat(service.end(id, TOKEN)).isFalse();
+        assertThat(state(id)).isEqualTo("busy");
+        service.acknowledge(id, TOKEN, next, "sh");
+        assertThat(service.end(id, TOKEN)).isTrue();
+    }
+
+    @Test
+    void endForExecution_endsNewestSessionOfThatRunOnly() {
+        UUID exec = UUID.randomUUID();
+        UUID id = service.create(runId, SPEC, TOKEN, exec, Instant.now().plusSeconds(600));
+
+        assertThat(service.endForExecution(UUID.randomUUID(), exec)).isFalse();
+        assertThat(state(id)).isEqualTo("busy");
+        assertThat(service.endForExecution(runId, exec)).isTrue();
+        assertThat(state(id)).isEqualTo("ended");
+        assertThat(service.endForExecution(runId, exec)).isFalse();
+        assertThat(service.endForExecution(runId, UUID.randomUUID())).isFalse();
+    }
+
+    @Test
+    void setPodName_isStored() {
+        UUID id = idleSession();
+        service.setPodName(id, "pod-1");
+        assertThat(service.find(id).orElseThrow().getPodName()).isEqualTo("pod-1");
     }
 
     @Test
@@ -187,10 +293,11 @@ class AgentSessionServiceTest extends SharedContextTest {
         UUID next = UUID.randomUUID();
         service.claim(runId, SPEC, next, "{}", Instant.now());
 
-        assertThat(service.acknowledge(id, "other", next)).isFalse();
+        assertThat(service.acknowledge(id, "other", next, "sh")).isFalse();
         assertThat(service.find(id).orElseThrow().isWorkAcknowledged()).isFalse();
-        assertThat(service.acknowledge(id, TOKEN, next)).isTrue();
+        assertThat(service.acknowledge(id, TOKEN, next, "sh")).isTrue();
         assertThat(service.find(id).orElseThrow().isWorkAcknowledged()).isTrue();
+        assertThat(service.find(id).orElseThrow().getWorkSecretHash()).isEqualTo("sh");
     }
 
     @Test
@@ -200,6 +307,13 @@ class AgentSessionServiceTest extends SharedContextTest {
         assertThat(service.hello(id, "nope")).isFalse();
         assertThat(service.runFinished(runId)).isFalse();
         jdbc.update("update workflow_run set status = 'completed' where id = ?", runId);
+        assertThat(service.runFinished(runId)).isTrue();
+    }
+
+    @Test
+    void runFinished_softDeletedRun_isFinished() {
+        assertThat(service.runFinished(runId)).isFalse();
+        jdbc.update("update workflow_run set deleted_at = now() where id = ?", runId);
         assertThat(service.runFinished(runId)).isTrue();
     }
 
@@ -232,7 +346,7 @@ class AgentSessionServiceTest extends SharedContextTest {
         UUID id = idleSession();
         UUID next = UUID.randomUUID();
         service.claim(runId, SPEC, next, "{}", Instant.now());
-        service.acknowledge(id, TOKEN, next);
+        service.acknowledge(id, TOKEN, next, "sh");
 
         assertThat(service.abandon(id, next)).isFalse();
         assertThat(state(id)).isEqualTo("busy");

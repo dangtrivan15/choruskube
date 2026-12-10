@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -299,10 +300,110 @@ class WorkerAgentSessionControllerTest extends SharedContextTest {
                 .andExpect(status().isNoContent());
         send(runId, "/claim", "{\"launchSpec\":\"spec-a\",\"nodeExecutionId\":\"" + third + "\",\"work\":{}}")
                 .andExpect(status().isOk());
-        send(runId, "/" + id2 + "/ack", "{\"tokenHash\":\"" + HASH + "\",\"nodeExecutionId\":\"" + third + "\"}")
+        send(
+                        runId,
+                        "/" + id2 + "/ack",
+                        "{\"tokenHash\":\"" + HASH + "\",\"nodeExecutionId\":\"" + third
+                                + "\",\"jobSecretHash\":\"sh\"}")
                 .andExpect(status().isNoContent());
         send(runId, "/" + id2 + "/abandon", "{\"nodeExecutionId\":\"" + third + "\"}")
                 .andExpect(status().isConflict());
+    }
+
+    private UUID claimedSession(UUID second) throws Exception {
+        UUID first = exec();
+        UUID id = create(first);
+        send(runId, "/" + id + "/hello", "{\"tokenHash\":\"" + HASH + "\"}").andExpect(status().isNoContent());
+        send(runId, "/" + id + "/finished", "{\"nodeExecutionId\":\"" + first + "\",\"ok\":true}")
+                .andExpect(status().isNoContent());
+        send(runId, "/claim", "{\"launchSpec\":\"spec-a\",\"nodeExecutionId\":\"" + second + "\",\"work\":{}}")
+                .andExpect(status().isOk());
+        return id;
+    }
+
+    @Test
+    void ack_storesJobSecretHash_andGetReturnsIt() throws Exception {
+        UUID second = exec();
+        UUID id = claimedSession(second);
+        send(
+                        runId,
+                        "/" + id + "/ack",
+                        "{\"tokenHash\":\"" + HASH + "\",\"nodeExecutionId\":\"" + second
+                                + "\",\"jobSecretHash\":\"js-hash\"}")
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/worker/runs/{r}/agent-sessions/{id}", runId, id).header("Authorization", AUTH))
+                .andExpect(jsonPath("$.workAcknowledged").value(true))
+                .andExpect(jsonPath("$.workSecretHash").value("js-hash"));
+    }
+
+    @Test
+    void ack_withoutJobSecretHash_is400() throws Exception {
+        UUID second = exec();
+        UUID id = claimedSession(second);
+        String base = "{\"tokenHash\":\"" + HASH + "\",\"nodeExecutionId\":\"" + second + "\"";
+        send(runId, "/" + id + "/ack", base + "}").andExpect(status().isBadRequest());
+        send(runId, "/" + id + "/ack", base + ",\"jobSecretHash\":\" \"}").andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("select work_acknowledged from agent_session where id = ?", Boolean.class, id))
+                .isFalse();
+    }
+
+    @Test
+    void claim_workCarryingJobSecret_isRefused() throws Exception {
+        UUID first = exec();
+        UUID id = create(first);
+        send(runId, "/" + id + "/hello", "{\"tokenHash\":\"" + HASH + "\"}").andExpect(status().isNoContent());
+        send(runId, "/" + id + "/finished", "{\"nodeExecutionId\":\"" + first + "\",\"ok\":true}")
+                .andExpect(status().isNoContent());
+        send(
+                        runId,
+                        "/claim",
+                        "{\"launchSpec\":\"spec-a\",\"nodeExecutionId\":\"" + exec()
+                                + "\",\"work\":{\"env\":{\"JOB_SECRET\":\"x\"}}}")
+                .andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("select state from agent_session where id = ?", String.class, id))
+                .isEqualTo("cleaning");
+    }
+
+    @Test
+    void pod_isStored_andReturned() throws Exception {
+        UUID id = create(exec());
+        mockMvc.perform(put("/worker/runs/{r}/agent-sessions/{id}/pod", runId, id)
+                        .header("Authorization", AUTH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"podName\":\"pod-1\"}"))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/worker/runs/{r}/agent-sessions/{id}", runId, id).header("Authorization", AUTH))
+                .andExpect(jsonPath("$.podName").value("pod-1"));
+        mockMvc.perform(put("/worker/runs/{r}/agent-sessions/{id}/pod", runId, id)
+                        .header("Authorization", AUTH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"podName\":\"\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void endForExecution_endsOnce_andRefusesAnotherRunsExec() throws Exception {
+        UUID first = exec();
+        UUID id = create(first);
+        String path = "/worker/runs/{r}/node-executions/{e}/agent-session/end";
+        mockMvc.perform(post(path, runId, first).header("Authorization", AUTH))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ended").value(true));
+        mockMvc.perform(post(path, runId, first).header("Authorization", AUTH))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ended").value(false));
+        assertThat(jdbc.queryForObject("select state from agent_session where id = ?", String.class, id))
+                .isEqualTo("ended");
+
+        UUID otherTemplate = UUID.randomUUID();
+        UUID otherRun = seedRunFor(otherTemplate);
+        try {
+            mockMvc.perform(post(path, otherRun, first).header("Authorization", AUTH))
+                    .andExpect(status().isNotFound());
+        } finally {
+            dropRun(otherRun, otherTemplate);
+        }
     }
 
     private String createBody(UUID firstExec) {

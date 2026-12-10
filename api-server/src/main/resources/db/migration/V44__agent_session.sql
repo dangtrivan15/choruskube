@@ -10,6 +10,7 @@ CREATE TABLE public.agent_session (
     bound_node_execution_id uuid,
     work jsonb,
     work_acknowledged boolean DEFAULT false NOT NULL,
+    work_secret_hash text,
     token_hash text NOT NULL,
     last_seen_at timestamp with time zone NOT NULL,
     idle_since timestamp with time zone,
