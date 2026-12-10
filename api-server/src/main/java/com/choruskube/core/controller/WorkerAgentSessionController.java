@@ -1,0 +1,225 @@
+package com.choruskube.core.controller;
+
+import com.choruskube.core.config.WorkerAuthFilter;
+import com.choruskube.core.exception.NotFoundException;
+import com.choruskube.core.model.AgentSession;
+import com.choruskube.core.service.AgentSessionService;
+import com.choruskube.core.service.SingleFleetWorkerAuthorizer;
+import com.choruskube.core.service.WorkerAuthorizer;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.HttpServletRequest;
+import java.time.Instant;
+import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * A Worker's view of the warm-pod registry. Every route names its run and a session id is accepted
+ * only for the run in its path, so a Worker authorized for one run cannot drive another's session.
+ * Pod tokens arrive already hashed: the api-server only ever compares hashes.
+ */
+@RestController
+@RequestMapping("/worker/runs/{runId}/agent-sessions")
+public class WorkerAgentSessionController {
+
+    public record CreateRequest(String launchSpec, String tokenHash, UUID firstNodeExecutionId, Instant deadlineAt) {}
+
+    public record ClaimRequest(String launchSpec, UUID nodeExecutionId, JsonNode work) {}
+
+    public record TokenRequest(String tokenHash, UUID nodeExecutionId) {}
+
+    public record FinishedRequest(UUID nodeExecutionId, boolean ok) {}
+
+    public record AbandonRequest(UUID nodeExecutionId) {}
+
+    public record DeadlineRequest(Instant deadlineAt) {}
+
+    public record IdResponse(UUID id) {}
+
+    public record SessionResponse(
+            String state,
+            boolean hello,
+            UUID boundNodeExecutionId,
+            JsonNode work,
+            boolean workAcknowledged,
+            String tokenHash,
+            boolean runFinished,
+            Instant deadlineAt) {}
+
+    private final WorkerAuthorizer authorizer;
+    private final AgentSessionService sessions;
+    private final ObjectMapper json;
+
+    public WorkerAgentSessionController(
+            ObjectProvider<WorkerAuthorizer> authorizerProvider,
+            @Value("${worker.registration.token:}") String registrationToken,
+            AgentSessionService sessions,
+            ObjectMapper json) {
+        this.authorizer = authorizerProvider.getIfAvailable(() -> new SingleFleetWorkerAuthorizer(registrationToken));
+        this.sessions = sessions;
+        this.json = json;
+    }
+
+    @PostMapping
+    public ResponseEntity<IdResponse> create(
+            HttpServletRequest http, @PathVariable UUID runId, @RequestBody CreateRequest request) {
+        if (!authorize(http, runId)) {
+            return unauthorized();
+        }
+        UUID id = sessions.create(
+                runId, request.launchSpec(), request.tokenHash(), request.firstNodeExecutionId(), request.deadlineAt());
+        return ResponseEntity.ok(new IdResponse(id));
+    }
+
+    @PostMapping("/claim")
+    public ResponseEntity<IdResponse> claim(
+            HttpServletRequest http, @PathVariable UUID runId, @RequestBody ClaimRequest request) {
+        if (!authorize(http, runId)) {
+            return unauthorized();
+        }
+        String work = request.work() == null ? "{}" : request.work().toString();
+        return sessions.claim(runId, request.launchSpec(), request.nodeExecutionId(), work, Instant.now())
+                .map(id -> ResponseEntity.ok(new IdResponse(id)))
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    @GetMapping("/by-execution/{nodeExecId}")
+    public ResponseEntity<IdResponse> byExecution(
+            HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID nodeExecId) {
+        if (!authorize(http, runId)) {
+            return unauthorized();
+        }
+        return sessions.findByExecution(nodeExecId)
+                .filter(s -> runId.equals(s.getWorkflowRunId()))
+                .map(s -> ResponseEntity.ok(new IdResponse(s.getId())))
+                .orElseThrow(() -> new NotFoundException("Agent session not found for execution: " + nodeExecId));
+    }
+
+    @GetMapping("/{id}")
+    public ResponseEntity<SessionResponse> get(
+            HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id) {
+        if (!authorize(http, runId)) {
+            return unauthorized();
+        }
+        AgentSession s = owned(runId, id);
+        return ResponseEntity.ok(new SessionResponse(
+                s.getState(),
+                s.isHello(),
+                s.getBoundNodeExecutionId(),
+                parse(s.getWork()),
+                s.isWorkAcknowledged(),
+                s.getTokenHash(),
+                sessions.runFinished(runId),
+                s.getDeadlineAt()));
+    }
+
+    @PostMapping("/{id}/hello")
+    public ResponseEntity<Void> hello(
+            HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody TokenRequest r) {
+        return transition(http, runId, id, () -> sessions.hello(id, r.tokenHash()));
+    }
+
+    @PostMapping("/{id}/ack")
+    public ResponseEntity<Void> ack(
+            HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody TokenRequest r) {
+        return transition(http, runId, id, () -> sessions.acknowledge(id, r.tokenHash(), r.nodeExecutionId()));
+    }
+
+    @PostMapping("/{id}/release")
+    public ResponseEntity<Void> release(
+            HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody TokenRequest r) {
+        return transition(http, runId, id, () -> sessions.release(id, r.tokenHash()));
+    }
+
+    @PostMapping("/{id}/end")
+    public ResponseEntity<Void> end(
+            HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody TokenRequest r) {
+        return transition(http, runId, id, () -> sessions.end(id, r.tokenHash()));
+    }
+
+    @PostMapping("/{id}/abandon")
+    public ResponseEntity<Void> abandon(
+            HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody AbandonRequest r) {
+        return transition(http, runId, id, () -> sessions.abandon(id, r.nodeExecutionId()));
+    }
+
+    @PostMapping("/{id}/finished")
+    public ResponseEntity<Void> finished(
+            HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody FinishedRequest r) {
+        return transition(http, runId, id, () -> {
+            sessions.finished(id, r.nodeExecutionId(), r.ok());
+            return true;
+        });
+    }
+
+    @PutMapping("/{id}/deadline")
+    public ResponseEntity<Void> deadline(
+            HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody DeadlineRequest r) {
+        return transition(http, runId, id, () -> {
+            sessions.moveDeadline(id, r.deadlineAt());
+            return true;
+        });
+    }
+
+    @PostMapping("/{id}/touch")
+    public ResponseEntity<Void> touch(HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id) {
+        return transition(http, runId, id, () -> {
+            sessions.touch(id);
+            return true;
+        });
+    }
+
+    /** 204 when the compare-and-set won, 409 when it lost. */
+    private ResponseEntity<Void> transition(
+            HttpServletRequest http, UUID runId, UUID id, java.util.function.BooleanSupplier change) {
+        if (!authorize(http, runId)) {
+            return unauthorized();
+        }
+        owned(runId, id);
+        return change.getAsBoolean()
+                ? ResponseEntity.noContent().build()
+                : ResponseEntity.status(HttpStatus.CONFLICT).build();
+    }
+
+    /** A foreign run's session answers exactly like a missing one. */
+    private AgentSession owned(UUID runId, UUID id) {
+        return sessions.find(id)
+                .filter(s -> runId.equals(s.getWorkflowRunId()))
+                .orElseThrow(() -> new NotFoundException("Agent session not found: " + id));
+    }
+
+    private JsonNode parse(String work) {
+        if (work == null) {
+            return null;
+        }
+        try {
+            return json.readTree(work);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Stored session work is not JSON", e);
+        }
+    }
+
+    private boolean authorize(HttpServletRequest http, UUID runId) {
+        String credential = (String) http.getAttribute(WorkerAuthFilter.FLEET_TOKEN_ATTRIBUTE);
+        if (credential == null || credential.isBlank()) {
+            return false;
+        }
+        authorizer.requireMayActOn(credential, runId);
+        return true;
+    }
+
+    private static <T> ResponseEntity<T> unauthorized() {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+    }
+}

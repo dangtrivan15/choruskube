@@ -9,6 +9,7 @@ import java.util.UUID;
  * deployment that runs no per-org namespaces.
  *
  * <p>The field names here are a cross-module contract with the Go worker's {@code
- * workload.NodeExecution} — keep {@code id}/{@code status}/{@code namespace} identical on both sides.
+ * workload.NodeExecution} — keep {@code id}/{@code status}/{@code namespace}/{@code jobSecretHash}
+ * identical on both sides. {@code jobSecretHash} is null until the execution has one.
  */
-public record WorkerNodeExecutionResponse(UUID id, String status, String namespace) {}
+public record WorkerNodeExecutionResponse(UUID id, String status, String namespace, String jobSecretHash) {}
