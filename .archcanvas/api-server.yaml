@@ -9,7 +9,7 @@ nodes:
   - id: request-guards
     type: compute/function
     displayName: Request guards
-    description: Who may call what, before any handler. InternalAuthFilter gives the orchestrator secret full /internal access and accepts an agent's job secret only at its own run's execution path. WorkerAuthFilter and WorkerAuthorizer check the Fleet credential per run. RunScopeInterceptor checks run membership and refuses escaped paths. /api/** permits all in core.
+    description: Who may call what, before any handler. InternalAuthFilter gives the orchestrator secret full /internal access and accepts an agent's job secret only at its own run's execution path, and a Worker credential there only for a pending or running node of a run it may act on. WorkerAuthFilter and WorkerAuthorizer check the Fleet credential per run. RunScopeInterceptor checks run membership and refuses escaped paths. /api/** permits all in core.
     args:
       runtime: Java
     codeRefs:

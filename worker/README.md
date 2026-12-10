@@ -190,10 +190,10 @@ Worker's, its agents' and its container runtime's — goes to four roles:
 | Worker | API server | HTTPS | `/worker` routes: registration and its once-a-minute renewal, the node-execution read, workload prepare and complete, status, logs, GitHub token scope |
 | Worker | Temporal endpoint | gRPC over TLS on HTTP/2 | polling, results and heartbeats, as [Reaching Temporal through a proxy](#reaching-temporal-through-a-proxy) pins |
 | Worker | GitHub API, Anthropic API, and the registry its own registry login names | HTTPS | the Fleet's own credentials: gate compares and merges, issues, branch cleanup, credential health checks, and agents' model calls through the [model proxy](#the-model-proxy) |
-| Agent | API server | HTTPS | its own execution's `/internal` routes |
+| Agent | API server | HTTPS | only from a pod launched before the Worker became the door: its own execution's `/internal` routes, directly |
 | Agent | object-store host | HTTPS | presigned artifact reads and writes, with no credential |
 | Agent | GitHub API | HTTPS | clone and push, pull requests |
-| Agent | Worker callback port | HTTP inside the Fleet's network | completion, heartbeat, GitHub token, model calls; not egress |
+| Agent | Worker callback port | HTTP inside the Fleet's network | completion, heartbeat, GitHub token, model calls, and every `/internal/runs/{run}/node-executions/{exec}/**` api-server call, which the Worker verifies and forwards with its own credential; not egress |
 | Container runtime | image registry | HTTPS | the Worker, agent and DinD images, pulled with no login |
 | Container runtime | Docker Hub | HTTPS | the default DinD image, when no other is configured |
 | Agent and DinD workloads | the repo's own package and image sources | as the build needs | the customer's build, not listed here |

@@ -119,6 +119,12 @@ edges:
   - from:
       node: worker
     to:
+      node: api-server
+    protocol: HTTP
+    label: "Forwards an agent's /internal calls (presign requests, decisions, roadmap proposals, pull-request and repo-base records) with the Worker's own credential, for a live node of its run"
+  - from:
+      node: worker
+    to:
       node: agent-workload
     protocol: Docker API or Kubernetes API
     label: Launches one workload per node with its config, job secret and Claude token; bounds its lifetime and reclaims it
@@ -127,13 +133,7 @@ edges:
     to:
       node: worker
     protocol: HTTP
-    label: Result callback and heartbeats; asks for the run's GitHub token (job secret)
-  - from:
-      node: agent-workload
-    to:
-      node: api-server
-    protocol: HTTP
-    label: "Its own execution's /internal routes: presign requests, decisions, roadmap proposals, pull-request and repo-base records (job secret)"
+    label: Result callback and heartbeats; asks for the run's GitHub token; every call to its own execution's /internal routes (job secret), which the Worker verifies and forwards
   - from:
       node: agent-workload
     to:
