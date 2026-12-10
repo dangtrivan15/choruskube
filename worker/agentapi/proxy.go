@@ -67,7 +67,10 @@ func New(cfg Config) (*Proxy, error) {
 			pr.Out.Header.Set("Authorization", "Bearer "+p.credential())
 		},
 		FlushInterval: -1,
-		ErrorHandler:  p.proxyError,
+		// A 401/403 from upstream on a verified call means the Worker's credential is not
+		// admitted there, which is how version skew with the api-server shows up.
+		ModifyResponse: refusalLogger,
+		ErrorHandler:   p.proxyError,
 	}
 	return p, nil
 }
@@ -122,6 +125,16 @@ func parsePath(p string) (runID, execID uuid.UUID, ok bool) {
 		return uuid.Nil, uuid.Nil, false
 	}
 	return runID, execID, true
+}
+
+func refusalLogger(resp *http.Response) error {
+	if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
+		return nil
+	}
+	if runID, execID, ok := parsePath(resp.Request.URL.Path); ok {
+		slog.Warn("agent api proxy: upstream refused the Worker's credential", "status", resp.StatusCode, "run_id", runID, "execution_id", execID)
+	}
+	return nil
 }
 
 func (p *Proxy) proxyError(w http.ResponseWriter, r *http.Request, err error) {

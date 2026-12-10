@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,9 +21,13 @@ type fakeVerifier struct {
 	secret string
 	ok     bool
 	err    error
+	calls  *[]uuid.UUID // run then exec of each call, when set
 }
 
-func (f fakeVerifier) VerifySecret(_ context.Context, _, _ uuid.UUID, secret string) (bool, error) {
+func (f fakeVerifier) VerifySecret(_ context.Context, runID, execID uuid.UUID, secret string) (bool, error) {
+	if f.calls != nil {
+		*f.calls = append(*f.calls, runID, execID)
+	}
 	if f.err != nil {
 		return false, f.err
 	}
@@ -85,14 +90,37 @@ func execPath(rest string) (string, string) {
 }
 
 func TestProxy_ForwardsWithWorkerCredential(t *testing.T) {
-	p, rec := setup(t, okVerifier(), fixed("worker-cred"))
-	path, _ := execPath("valid-decisions")
+	var called []uuid.UUID
+	p, rec := setup(t, fakeVerifier{secret: "s3cret", ok: true, calls: &called}, fixed("worker-cred"))
+	path, ids := execPath("valid-decisions")
 	w := do(p, http.MethodGet, path, nil, "s3cret")
+	assert.Equal(t, []uuid.UUID{uuid.MustParse(ids[:36]), uuid.MustParse(ids[36:])}, called)
 	assert.Equal(t, http.StatusTeapot, w.Code)
 	assert.Equal(t, "pot", w.Body.String())
 	require.Equal(t, 1, rec.count())
 	assert.Equal(t, path, rec.reqs[0].uri)
 	assert.Equal(t, "Bearer worker-cred", rec.reqs[0].auth)
+}
+
+func TestProxy_LogsUpstreamRefusal(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	up := httptest.NewServer((&recorder{}).handler(http.StatusUnauthorized, "no"))
+	t.Cleanup(up.Close)
+	p, err := New(Config{Upstream: up.URL, Credential: fixed("worker-cred"), Verifier: okVerifier()})
+	require.NoError(t, err)
+	path, ids := execPath("valid-decisions")
+
+	w := do(p, http.MethodGet, path, nil, "s3cret")
+
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+	assert.Contains(t, logs.String(), "run_id="+ids[:36])
+	assert.Contains(t, logs.String(), "execution_id="+ids[36:])
+	assert.NotContains(t, logs.String(), "worker-cred")
+	assert.NotContains(t, logs.String(), "s3cret")
 }
 
 func TestProxy_ForwardsMethodQueryAndBody(t *testing.T) {
