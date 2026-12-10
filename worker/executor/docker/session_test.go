@@ -56,7 +56,7 @@ func TestDockerSessionDeadlineFile_JanitorHonoursIt(t *testing.T) {
 
 	result, err := exec.Execute(ctx, params)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = exec.CleanupSession(ctx, params.Session.ID) })
+	t.Cleanup(func() { _ = exec.CleanupSession(ctx, uuid.Nil, uuid.Nil, params.Session.ID) })
 	assert.Equal(t, containerNamePrefix+params.Session.ID.String()[:8], result.PodName)
 
 	c, err := exec.findContainer(ctx, params.Session.ID)
@@ -75,7 +75,7 @@ func TestDockerSessionDeadlineFile_JanitorHonoursIt(t *testing.T) {
 
 	// Past the label's deadline but inside the extended one: the file wins, the container stays.
 	extended := time.Now().Add(time.Hour)
-	require.NoError(t, exec.ExtendDeadline(ctx, params.Session.ID, extended))
+	require.NoError(t, exec.ExtendDeadline(ctx, uuid.Nil, uuid.Nil, params.Session.ID, extended))
 	raw, err = os.ReadFile(file)
 	require.NoError(t, err)
 	assert.Equal(t, strconv.FormatInt(extended.Unix(), 10), string(raw))
@@ -104,18 +104,31 @@ func TestDockerCleanupSession_RemovesContainerAndStaging(t *testing.T) {
 	require.NotNil(t, c)
 	staging := c.Labels[labelTmpDir]
 
-	require.NoError(t, exec.CleanupSession(ctx, params.Session.ID))
+	require.NoError(t, exec.CleanupSession(ctx, uuid.Nil, uuid.Nil, params.Session.ID))
 
 	c, err = exec.findContainer(ctx, params.Session.ID)
 	require.NoError(t, err)
 	assert.Nil(t, c)
 	_, err = os.Stat(staging)
 	assert.True(t, os.IsNotExist(err), "staging dir removed")
-	assert.NoError(t, exec.CleanupSession(ctx, params.Session.ID), "idempotent")
+	assert.NoError(t, exec.CleanupSession(ctx, uuid.Nil, uuid.Nil, params.Session.ID), "idempotent")
 }
 
 func TestDockerExtendDeadline_UnknownSessionIsAnError(t *testing.T) {
 	skipUnlessBindMountWorks(t)
 	exec := newTestExecutor(t)
-	assert.Error(t, exec.ExtendDeadline(context.Background(), uuid.New(), time.Now().Add(time.Minute)))
+	assert.Error(t, exec.ExtendDeadline(context.Background(), uuid.Nil, uuid.Nil, uuid.New(), time.Now().Add(time.Minute)))
+}
+
+func TestWriteDeadlineFile_ReplacesAtomicallyAndLeavesNoTemp(t *testing.T) {
+	dir := t.TempDir()
+	for _, sec := range []int64{100, 200} {
+		require.NoError(t, writeDeadlineFile(dir, time.Unix(sec, 0)))
+		raw, err := os.ReadFile(filepath.Join(dir, deadlineFile))
+		require.NoError(t, err)
+		assert.Equal(t, strconv.FormatInt(sec, 10), string(raw))
+	}
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "no temp file left behind")
 }

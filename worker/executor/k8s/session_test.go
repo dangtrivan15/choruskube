@@ -94,7 +94,7 @@ func TestK8sExtendDeadline_PatchesJob(t *testing.T) {
 	_, err = fakeClient.BatchV1().Jobs(testNamespace).UpdateStatus(ctx, job, metav1.UpdateOptions{})
 	require.NoError(t, err)
 
-	require.NoError(t, exec.ExtendDeadline(ctx, params.Session.ID, time.Now().Add(30*time.Minute)))
+	require.NoError(t, exec.ExtendDeadline(ctx, uuid.Nil, uuid.Nil, params.Session.ID, time.Now().Add(30*time.Minute)))
 
 	job, err = fakeClient.BatchV1().Jobs(testNamespace).Get(ctx, name, metav1.GetOptions{})
 	require.NoError(t, err)
@@ -104,7 +104,7 @@ func TestK8sExtendDeadline_PatchesJob(t *testing.T) {
 
 func TestK8sExtendDeadline_MissingJobIsAnError(t *testing.T) {
 	exec := NewKubernetesExecutor(fake.NewSimpleClientset(), Config{Namespace: testNamespace})
-	assert.Error(t, exec.ExtendDeadline(context.Background(), uuid.New(), time.Now().Add(time.Minute)))
+	assert.Error(t, exec.ExtendDeadline(context.Background(), uuid.Nil, uuid.Nil, uuid.New(), time.Now().Add(time.Minute)))
 }
 
 func TestK8sCleanupSession_DeletesAll(t *testing.T) {
@@ -115,10 +115,10 @@ func TestK8sCleanupSession_DeletesAll(t *testing.T) {
 	_, err := exec.Execute(context.Background(), params)
 	require.NoError(t, err)
 
-	require.NoError(t, exec.CleanupSession(context.Background(), params.Session.ID))
+	require.NoError(t, exec.CleanupSession(context.Background(), uuid.Nil, uuid.Nil, params.Session.ID))
 	assertNoLeftoverWorkloadObjects(t, fakeClient)
 
-	require.NoError(t, exec.CleanupSession(context.Background(), params.Session.ID), "idempotent")
+	require.NoError(t, exec.CleanupSession(context.Background(), uuid.Nil, uuid.Nil, params.Session.ID), "idempotent")
 }
 
 func TestK8sCleanupSession_LeavesAnotherSessionAlone(t *testing.T) {
@@ -128,7 +128,7 @@ func TestK8sCleanupSession_LeavesAnotherSessionAlone(t *testing.T) {
 	_, err := exec.Execute(context.Background(), keep)
 	require.NoError(t, err)
 
-	require.NoError(t, exec.CleanupSession(context.Background(), uuid.New()))
+	require.NoError(t, exec.CleanupSession(context.Background(), uuid.Nil, uuid.Nil, uuid.New()))
 
 	jobs, err := fakeClient.BatchV1().Jobs(testNamespace).List(context.Background(), metav1.ListOptions{})
 	require.NoError(t, err)

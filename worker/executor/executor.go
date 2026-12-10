@@ -91,17 +91,14 @@ type SessionLaunch struct {
 	Deadline time.Time
 }
 
-// SessionExecutor is an optional capability of an Executor that can run warm-pod sessions. The
-// Worker skips session steps for one that does not implement it.
+// SessionExecutor is an optional capability of an Executor that can run warm-pod sessions; the
+// Worker runs sessions only on one that implements it, so a wrapper must forward all three. An
+// implementation addresses the pod by sessionID and may ignore the run and execution ids, which
+// a multi-tenant wrapper uses to choose the namespace.
 type SessionExecutor interface {
-	ExtendDeadline(ctx context.Context, sessionID uuid.UUID, deadline time.Time) error
-	CleanupSession(ctx context.Context, sessionID uuid.UUID) error
-}
-
-// SessionLogs is an optional capability of a SessionExecutor: the logs of a session's pod, with
-// GetLogs' semantics.
-type SessionLogs interface {
-	SessionLogs(ctx context.Context, sessionID uuid.UUID, tailLines int) (string, error)
+	ExtendDeadline(ctx context.Context, runID, execID, sessionID uuid.UUID, deadline time.Time) error
+	CleanupSession(ctx context.Context, runID, execID, sessionID uuid.UUID) error
+	SessionLogs(ctx context.Context, runID, execID, sessionID uuid.UUID, tailLines int) (string, error)
 }
 
 // LogGrace is added to a node activity's own timeout to get a workload's deadline: the

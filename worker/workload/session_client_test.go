@@ -105,3 +105,24 @@ func keys(m map[string]any) []string {
 	}
 	return out
 }
+
+func TestJobSecretHash_OnlyForAnExecutionThatIsStillRunning(t *testing.T) {
+	status := "running"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": uuid.NewString(), "status": status, "jobSecretHash": "h"})
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, func() string { return "t" }, nil)
+
+	for _, st := range []string{"pending", "running"} {
+		status = st
+		hash, err := c.JobSecretHash(context.Background(), uuid.New(), uuid.New())
+		require.NoError(t, err, st)
+		assert.Equal(t, "h", hash)
+	}
+	for _, st := range []string{"completed", "failed", "invalidated", "paused", "awaiting_human"} {
+		status = st
+		_, err := c.JobSecretHash(context.Background(), uuid.New(), uuid.New())
+		assert.Error(t, err, st)
+	}
+}

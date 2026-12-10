@@ -96,7 +96,12 @@ func Register(r Registrar, a *Activities) {
 // the agent's completion POST without a round trip. Set CallbackURL on the
 // result before registering it with a Temporal worker.
 func NewWithExecutor(client workloadClient, exec executor.Executor, cache *callback.HashCache) *Activities {
-	sessions, _ := client.(sessionClient)
+	// Sessions need an executor that can extend, delete and read a session's pod: without one a
+	// pod could be claimed that nothing can ever clean up.
+	var sessions sessionClient
+	if _, ok := exec.(executor.SessionExecutor); ok {
+		sessions, _ = client.(sessionClient)
+	}
 	return &Activities{
 		sessions:  sessions,
 		client:    client,
@@ -623,9 +628,7 @@ func (a *Activities) FetchPodLogs(ctx context.Context, params FetchPodLogsParams
 	if id, found, err := a.sessionOf(ctx, params.RunID, params.NodeExecutionID); err != nil {
 		return "", err
 	} else if found {
-		if sl, ok := a.executor.(executor.SessionLogs); ok {
-			return sl.SessionLogs(ctx, id, tailLines)
-		}
+		return a.executor.(executor.SessionExecutor).SessionLogs(ctx, params.RunID, params.NodeExecutionID, id, tailLines)
 	}
 	return a.executor.GetLogs(ctx, params.NodeExecutionID, tailLines)
 }

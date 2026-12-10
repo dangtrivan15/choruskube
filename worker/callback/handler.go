@@ -109,7 +109,7 @@ func (h *Handler) finishSession(ctx context.Context, runID, execID uuid.UUID, st
 	if !ok {
 		return
 	}
-	succeeded := (status == "completed" || status == "rate_limited") && strings.TrimSpace(result) != ""
+	succeeded := status == "completed" && strings.TrimSpace(result) != ""
 	sf.FinishedSession(ctx, runID, execID, succeeded)
 }
 
@@ -265,6 +265,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err := h.completer.Fail(ctx, runID, execID,
 			fmt.Errorf("node reported completed but result is empty")); err != nil {
 			slog.Error("failed to fail activity for empty result", "execution_id", execID, "error", err)
+		} else {
+			h.cache.Remove(execID)
 		}
 		if h.status != nil {
 			errMsg := "completed with empty result"
@@ -316,6 +318,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			SessionArtifactPath: body.SessionArtifactPath,
 		}); err != nil {
 			slog.Error("failed to complete rate-limited activity", "execution_id", execID, "error", err)
+		} else {
+			h.cache.Remove(execID)
 		}
 
 		w.WriteHeader(http.StatusOK)
@@ -348,6 +352,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	h.cache.Remove(execID)
 
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]string{"status": "accepted"})

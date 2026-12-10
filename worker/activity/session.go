@@ -132,7 +132,7 @@ func (a *Activities) awaitHandover(ctx context.Context, runID, id, exec uuid.UUI
 		return nil, fmt.Errorf("abandon session: %w", err)
 	}
 	if abandoned {
-		a.deletePod(ctx, id)
+		a.deletePod(ctx, runID, exec, id)
 		return nil, nil
 	}
 	// The pod may have acknowledged between the last poll and the abandon: only then is the
@@ -159,10 +159,8 @@ func (a *Activities) finishHandover(ctx context.Context, runID, id, exec uuid.UU
 	if err := a.sessions.MoveSessionDeadline(ctx, runID, id, deadline); err != nil {
 		return launchedWorkload{}, fmt.Errorf("move session deadline: %w", err)
 	}
-	if se, ok := a.executor.(executor.SessionExecutor); ok {
-		if err := se.ExtendDeadline(ctx, id, deadline); err != nil {
-			return launchedWorkload{}, fmt.Errorf("extend session deadline: %w", err)
-		}
+	if err := a.executor.(executor.SessionExecutor).ExtendDeadline(ctx, runID, exec, id, deadline); err != nil {
+		return launchedWorkload{}, fmt.Errorf("extend session deadline: %w", err)
 	}
 	slog.Info("node handed to a warm pod", "node_execution_id", exec, "session_id", id)
 	return launchedWorkload{podName: state.PodName, jobSecretHash: state.WorkSecretHash}, nil
@@ -204,23 +202,16 @@ func (a *Activities) launchSession(ctx context.Context, runID uuid.UUID, spec st
 }
 
 // deletePod removes the pod of a session whose claim was abandoned, if the executor can.
-func (a *Activities) deletePod(ctx context.Context, id uuid.UUID) {
-	se, ok := a.executor.(executor.SessionExecutor)
-	if !ok {
-		return
-	}
-	if err := se.CleanupSession(ctx, id); err != nil {
+func (a *Activities) deletePod(ctx context.Context, runID, exec, id uuid.UUID) {
+	if err := a.executor.(executor.SessionExecutor).CleanupSession(ctx, runID, exec, id); err != nil {
 		slog.Warn("delete abandoned session pod", "session_id", id, "error", err)
 	}
 }
 
 // sessionOf finds the warm pod a node execution ran on. It reports none for a run the caller did
-// not name, an executor that cannot run sessions, or an execution on no session.
+// not name, a Worker that runs no sessions, or an execution on no session.
 func (a *Activities) sessionOf(ctx context.Context, runID, exec uuid.UUID) (uuid.UUID, bool, error) {
 	if a.sessions == nil || runID == uuid.Nil {
-		return uuid.Nil, false, nil
-	}
-	if _, ok := a.executor.(executor.SessionExecutor); !ok {
 		return uuid.Nil, false, nil
 	}
 	id, found, err := a.sessions.SessionByExecution(ctx, runID, exec)
@@ -245,7 +236,7 @@ func (a *Activities) deleteSessionPod(ctx context.Context, runID, exec, id uuid.
 	if state.State != "ended" || state.BoundNodeExecutionID == nil || *state.BoundNodeExecutionID != exec {
 		return nil
 	}
-	if err := a.executor.(executor.SessionExecutor).CleanupSession(ctx, id); err != nil {
+	if err := a.executor.(executor.SessionExecutor).CleanupSession(ctx, runID, exec, id); err != nil {
 		return fmt.Errorf("delete session pod: %w", err)
 	}
 	return nil

@@ -168,19 +168,30 @@ func (d *DockerExecutor) Close() {
 var (
 	_ executor.Executor        = (*DockerExecutor)(nil)
 	_ executor.SessionExecutor = (*DockerExecutor)(nil)
-	_ executor.SessionLogs     = (*DockerExecutor)(nil)
 )
 
 func writeDeadlineFile(dir string, deadline time.Time) error {
-	path := filepath.Join(dir, deadlineFile)
-	if err := os.WriteFile(path, []byte(strconv.FormatInt(deadline.Unix(), 10)), 0o600); err != nil {
+	// Rename, not an in-place write: the janitor reads this file concurrently and must never see
+	// it empty or half-written.
+	tmp, err := os.CreateTemp(dir, deadlineFile+".tmp-")
+	if err != nil {
+		return fmt.Errorf("write session deadline: %w", err)
+	}
+	_, werr := tmp.WriteString(strconv.FormatInt(deadline.Unix(), 10))
+	cerr := tmp.Close()
+	if err := errors.Join(werr, cerr); err != nil {
+		_ = os.Remove(tmp.Name())
+		return fmt.Errorf("write session deadline: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), filepath.Join(dir, deadlineFile)); err != nil {
+		_ = os.Remove(tmp.Name())
 		return fmt.Errorf("write session deadline: %w", err)
 	}
 	return nil
 }
 
 // ExtendDeadline rewrites the deadline file the janitor reads for a session's workload.
-func (d *DockerExecutor) ExtendDeadline(ctx context.Context, sessionID uuid.UUID, deadline time.Time) error {
+func (d *DockerExecutor) ExtendDeadline(ctx context.Context, _, _, sessionID uuid.UUID, deadline time.Time) error {
 	c, err := d.findContainer(ctx, sessionID)
 	if err != nil {
 		return fmt.Errorf("find container: %w", err)
@@ -193,12 +204,12 @@ func (d *DockerExecutor) ExtendDeadline(ctx context.Context, sessionID uuid.UUID
 
 // CleanupSession removes a session's container, its DinD sidecar and volumes, and its staging
 // directory.
-func (d *DockerExecutor) CleanupSession(ctx context.Context, sessionID uuid.UUID) error {
+func (d *DockerExecutor) CleanupSession(ctx context.Context, _, _, sessionID uuid.UUID) error {
 	return d.Cleanup(ctx, sessionID)
 }
 
 // SessionLogs is GetLogs for a session's container.
-func (d *DockerExecutor) SessionLogs(ctx context.Context, sessionID uuid.UUID, tailLines int) (string, error) {
+func (d *DockerExecutor) SessionLogs(ctx context.Context, _, _, sessionID uuid.UUID, tailLines int) (string, error) {
 	return d.GetLogs(ctx, sessionID, tailLines)
 }
 

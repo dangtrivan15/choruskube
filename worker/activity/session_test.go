@@ -38,6 +38,8 @@ type fakeSessions struct {
 	ended     []uuid.UUID
 
 	bySession uuid.UUID // zero = the execution is on no session
+	// endReturns is what EndSessionForExecution reports; false means it had nothing to end.
+	endReturns *bool
 }
 
 func (f *fakeSessions) CreateSession(_ context.Context, _ uuid.UUID, p workload.CreateSessionParams) (uuid.UUID, error) {
@@ -91,6 +93,9 @@ func (f *fakeSessions) EndSessionForExecution(_ context.Context, _, execID uuid.
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ended = append(f.ended, execID)
+	if f.endReturns != nil {
+		return *f.endReturns, nil
+	}
 	return true, nil
 }
 
@@ -108,17 +113,17 @@ type sessionExecutor struct {
 	logsOf   []uuid.UUID
 }
 
-func (s *sessionExecutor) ExtendDeadline(_ context.Context, _ uuid.UUID, d time.Time) error {
+func (s *sessionExecutor) ExtendDeadline(_ context.Context, _, _, _ uuid.UUID, d time.Time) error {
 	s.extended = append(s.extended, d)
 	return nil
 }
 
-func (s *sessionExecutor) SessionLogs(_ context.Context, id uuid.UUID, tail int) (string, error) {
+func (s *sessionExecutor) SessionLogs(_ context.Context, _, _, id uuid.UUID, tail int) (string, error) {
 	s.logsOf = append(s.logsOf, id)
 	return "pod logs", nil
 }
 
-func (s *sessionExecutor) CleanupSession(_ context.Context, id uuid.UUID) error {
+func (s *sessionExecutor) CleanupSession(_ context.Context, _, _, id uuid.UUID) error {
 	s.cleaned = append(s.cleaned, id)
 	return nil
 }
@@ -378,11 +383,23 @@ func TestDeleteAgentJob_RetryAfterEndStillDeletesThePod(t *testing.T) {
 	// The end already happened on a previous attempt, so it reports nothing to end; the pod must
 	// still go because the session reads ended and bound to this execution.
 	execID := uuid.New()
-	acts, _, exec, sid := deleteRig(t, "ended", &execID)
+	acts, sessions, exec, sid := deleteRig(t, "ended", &execID)
+	nothingToEnd := false
+	sessions.endReturns = &nothingToEnd
 
 	require.NoError(t, acts.DeleteAgentJob(context.Background(), DeleteAgentJobParams{RunID: uuid.New(), NodeExecutionID: execID}))
 
 	assert.Equal(t, []uuid.UUID{sid}, exec.cleaned)
+	assert.Equal(t, []uuid.UUID{execID}, sessions.ended)
+}
+
+func TestNewWithExecutor_SessionsNeedASessionCapableExecutor(t *testing.T) {
+	sessions := &fakeSessions{}
+	plain := NewWithExecutor(&sessionCapableClient{mockWorkloadClient: &mockWorkloadClient{}, fakeSessions: sessions}, &mockExecutor{}, callback.NewHashCache())
+	assert.Nil(t, plain.sessions, "a plain executor cannot clean up a warm pod")
+
+	capable := NewWithExecutor(&sessionCapableClient{mockWorkloadClient: &mockWorkloadClient{}, fakeSessions: sessions}, &sessionExecutor{mockExecutor: &mockExecutor{}}, callback.NewHashCache())
+	assert.NotNil(t, capable.sessions)
 }
 
 func TestDeleteAgentJob_NodeOnNoSessionCleansUpByExecution(t *testing.T) {
@@ -407,4 +424,10 @@ func TestFetchPodLogs_SessionNodeReadsTheSessionPod(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "pod logs", logs)
 	assert.Equal(t, []uuid.UUID{sid}, exec.logsOf)
+}
+
+// sessionCapableClient is a workload client that also reaches the warm-pod routes.
+type sessionCapableClient struct {
+	*mockWorkloadClient
+	*fakeSessions
 }

@@ -124,7 +124,6 @@ func NewKubernetesExecutor(client kubernetes.Interface, cfg Config) *KubernetesE
 var (
 	_ coreexec.Executor        = (*KubernetesExecutor)(nil)
 	_ coreexec.SessionExecutor = (*KubernetesExecutor)(nil)
-	_ coreexec.SessionLogs     = (*KubernetesExecutor)(nil)
 )
 
 // WithNamespace returns a copy of k that launches into and tears down within ns. The copy shares
@@ -204,7 +203,7 @@ func (k *KubernetesExecutor) Execute(ctx context.Context, params coreexec.Execut
 		}
 	}()
 
-	// The caller names the pairs; this package reads no node type and knows no env names.
+	// The caller names the pairs; this package reads no node type; it names no env var but its own session ones.
 	secretData := map[string][]byte{"JOB_SECRET": []byte(params.JobSecret)}
 	if params.Session != nil {
 		// Delivered through envFrom with the rest of the Secret, never as a literal in the spec.
@@ -341,7 +340,7 @@ func (k *KubernetesExecutor) buildJob(
 		},
 	}
 
-	// The caller supplies every extra env var; this package injects none of its own beyond the
+	// The caller supplies every extra env var; this package injects only the session ids and the
 	// Secret's JOB_SECRET/token and DOCKER_CONFIG (below).
 	for envName, envValue := range params.Environment {
 		agentContainer.Env = append(agentContainer.Env, corev1.EnvVar{Name: envName, Value: envValue})
@@ -437,7 +436,7 @@ func (k *KubernetesExecutor) Cleanup(ctx context.Context, executionID uuid.UUID)
 
 // CleanupSession removes the Job, ConfigMap and Secrets of a warm-pod session, addressed by name
 // like Cleanup. Idempotent.
-func (k *KubernetesExecutor) CleanupSession(ctx context.Context, sessionID uuid.UUID) error {
+func (k *KubernetesExecutor) CleanupSession(ctx context.Context, _, _, sessionID uuid.UUID) error {
 	return k.deleteByKey(ctx, sessionKeyPrefix+sessionID.String()[:8])
 }
 
@@ -463,7 +462,7 @@ func (k *KubernetesExecutor) deleteByKey(ctx context.Context, key string) error 
 
 // ExtendDeadline moves a session Job's activeDeadlineSeconds so the Job ends at deadline: the
 // field counts from the Job's start, so it is set to deadline minus that start.
-func (k *KubernetesExecutor) ExtendDeadline(ctx context.Context, sessionID uuid.UUID, deadline time.Time) error {
+func (k *KubernetesExecutor) ExtendDeadline(ctx context.Context, _, _, sessionID uuid.UUID, deadline time.Time) error {
 	namespace := k.config.Namespace
 	jobName := jobPrefix + sessionKeyPrefix + sessionID.String()[:8]
 	job, err := k.client.BatchV1().Jobs(namespace).Get(ctx, jobName, metav1.GetOptions{})
@@ -486,7 +485,7 @@ func (k *KubernetesExecutor) ExtendDeadline(ctx context.Context, sessionID uuid.
 }
 
 // SessionLogs is GetLogs for a warm-pod session's Job.
-func (k *KubernetesExecutor) SessionLogs(ctx context.Context, sessionID uuid.UUID, tailLines int) (string, error) {
+func (k *KubernetesExecutor) SessionLogs(ctx context.Context, _, _, sessionID uuid.UUID, tailLines int) (string, error) {
 	return k.logsByJob(ctx, jobPrefix+sessionKeyPrefix+sessionID.String()[:8], tailLines)
 }
 

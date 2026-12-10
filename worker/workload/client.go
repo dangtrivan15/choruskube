@@ -140,11 +140,15 @@ func (c *Client) GetNodeExecution(ctx context.Context, runID, nodeExecID uuid.UU
 }
 
 // JobSecretHash reads the secret hash the API server holds for a node execution; it is an error
-// for there to be none.
+// for there to be none, or for the execution to be past running: a finished node's secret must
+// stop authenticating once its pod's Secret is gone.
 func (c *Client) JobSecretHash(ctx context.Context, runID, nodeExecID uuid.UUID) (string, error) {
 	ne, err := c.GetNodeExecution(ctx, runID, nodeExecID)
 	if err != nil {
 		return "", err
+	}
+	if ne.Status != "pending" && ne.Status != "running" {
+		return "", fmt.Errorf("execution %s is %s, not pending or running", nodeExecID, ne.Status)
 	}
 	if ne.JobSecretHash == "" {
 		return "", fmt.Errorf("no job secret hash recorded for execution %s", nodeExecID)
