@@ -25,7 +25,7 @@ func modelRoute(h http.Handler) map[string]http.Handler {
 
 func newTestServer(t *testing.T, modelRoutes map[string]http.Handler, drain, base time.Duration) (*Server, string) {
 	t.Helper()
-	s := NewServer(0, NewHandler(NewHashCache(), nil, &mockCompleter{}, nil), NewHeartbeatHandler(NewHashCache(), nil, &mockHeartbeater{}), nil, modelRoutes, drain)
+	s := NewServer(0, NewHandler(NewHashCache(), nil, &mockCompleter{}, nil), NewHeartbeatHandler(NewHashCache(), nil, &mockHeartbeater{}), nil, nil, modelRoutes, drain)
 	s.baseBound = base
 	require.NoError(t, s.Listen())
 	go func() { _ = s.Serve() }()
@@ -145,4 +145,22 @@ func TestServer_shutdownWithoutDrainStillBoundedAt10s(t *testing.T) {
 
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Less(t, time.Since(begin), 2*time.Second)
+}
+
+func TestNewServer_RoutesInternalToAgentAPI(t *testing.T) {
+	var gotPath string
+	agentAPI := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.WriteHeader(http.StatusTeapot)
+	})
+	s := NewServer(0, NewHandler(NewHashCache(), nil, &mockCompleter{}, nil), NewHeartbeatHandler(NewHashCache(), nil, &mockHeartbeater{}), nil, agentAPI, nil, 0)
+	require.NoError(t, s.Listen())
+	go func() { _ = s.Serve() }()
+	t.Cleanup(func() { _ = s.Shutdown(context.Background()) })
+
+	resp, err := http.Get("http://" + s.ln.Addr().String() + "/internal/runs/x/node-executions/y/z")
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusTeapot, resp.StatusCode)
+	require.Equal(t, "/internal/runs/x/node-executions/y/z", gotPath)
 }

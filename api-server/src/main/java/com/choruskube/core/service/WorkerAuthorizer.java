@@ -18,8 +18,9 @@ import java.util.UUID;
 public interface WorkerAuthorizer {
 
     /**
-     * @param credential the bearer token the Worker presented, taken from the request attribute
-     *     {@code WorkerAuthFilter.FLEET_TOKEN_ATTRIBUTE}
+     * @param credential the bearer token the Worker presented: from the request attribute
+     *     {@code WorkerAuthFilter.FLEET_TOKEN_ATTRIBUTE} on {@code /worker/**}, or the raw bearer
+     *     {@code InternalAuthFilter} reads on an agent execution path
      * @throws com.choruskube.core.exception.ForbiddenException if the credential is unknown, or
      *     known but not entitled to {@code runId}
      */

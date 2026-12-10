@@ -2,14 +2,14 @@ apiVersion: v1
 id: api-server
 type: compute/service
 displayName: API server
-description: "Spring Boot service and the single source of truth for run and execution state. Serves the UI's REST and STOMP surface, the /internal routes the orchestrator and agents call, and the /worker routes the Worker calls. It holds no GitHub, Claude or registry credential, has no GitHub client, and never creates a workload. Single-tenant in core: /api/** is open and every request resolves to the seeded system organization."
+description: "Spring Boot service and the single source of truth for run and execution state. Serves the UI's REST and STOMP surface, the /internal routes the orchestrator calls and the Worker forwards on behalf of agents, and the /worker routes the Worker calls. It holds no GitHub, Claude or registry credential, has no GitHub client, and never creates a workload. Single-tenant in core: /api/** is open and every request resolves to the seeded system organization."
 codeRefs:
   - api-server
 nodes:
   - id: request-guards
     type: compute/function
     displayName: Request guards
-    description: Who may call what, before any handler. InternalAuthFilter gives the orchestrator secret full /internal access and accepts an agent's job secret only at its own run's execution path. WorkerAuthFilter and WorkerAuthorizer check the Fleet credential per run. RunScopeInterceptor checks run membership and refuses escaped paths. /api/** permits all in core.
+    description: Who may call what, before any handler. InternalAuthFilter gives the orchestrator secret full /internal access and accepts an agent's job secret only at its own run's execution path, and a Worker credential there only for a pending or running node of a run it may act on. WorkerAuthFilter and WorkerAuthorizer check the Fleet credential per run. RunScopeInterceptor checks run membership and refuses escaped paths. /api/** permits all in core.
     args:
       runtime: Java
     codeRefs:

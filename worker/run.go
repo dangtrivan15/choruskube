@@ -14,6 +14,7 @@ import (
 	tworker "go.temporal.io/sdk/worker"
 
 	"github.com/dangtrivan15/choruskube/worker/activity"
+	"github.com/dangtrivan15/choruskube/worker/agentapi"
 	"github.com/dangtrivan15/choruskube/worker/callback"
 	credprov "github.com/dangtrivan15/choruskube/worker/credential"
 	"github.com/dangtrivan15/choruskube/worker/executor"
@@ -632,11 +633,10 @@ func Run(ctx context.Context, cfg Config) error {
 	// Late-bound: the credential is minted at registration above and rotated by renewLoop, so
 	// an executor that calls the API server itself must read it live, never capture it here.
 	wireExecutorCredential(cfg.Executor, credentials.get)
-	// Both are required: ExecuteAINodeFromSnapshot rejects an empty value rather than
+	// Required: ExecuteAINodeFromSnapshot rejects an empty value rather than
 	// launching a pod that cannot report back. Passing nil for the HTTP client selects the
 	// package's 30s-timeout default; http.DefaultClient has no timeout and must not be used.
 	acts.CallbackURL = cfg.CallbackURL
-	acts.APIServerURL = cfg.APIServerURL
 	acts.SetCredentials(provider)
 	acts.SetGitHub(github.New(cfg.GitHubAPIURL))
 
@@ -663,7 +663,15 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	acts.SetModelCredentials(proxies.stores)
-	cbServer := callback.NewServer(cfg.CallbackPort, cbHandler, hbHandler, tokenHandler, proxies.routes, cfg.ModelProxyDrainTimeout)
+	agentAPI, err := agentapi.New(agentapi.Config{
+		Upstream:   cfg.APIServerURL,
+		Credential: credentials.get,
+		Verifier:   callback.NewSecretVerifier(hashCache, cfg.Executor),
+	})
+	if err != nil {
+		return fmt.Errorf("agent api proxy: %w", err)
+	}
+	cbServer := callback.NewServer(cfg.CallbackPort, cbHandler, hbHandler, tokenHandler, agentAPI, proxies.routes, cfg.ModelProxyDrainTimeout)
 	if err := cbServer.Listen(); err != nil {
 		return fmt.Errorf("callback server: %w", err)
 	}

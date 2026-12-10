@@ -77,7 +77,7 @@
 #                          --epic-id; --new-epic is optional (default false)
 #   single_repo_claude_md  Verify SYSTEM_PROMPT is exported (tests the export fix)
 #   dind_isolation   Verify DinD isolation: DOCKER_HOST set, no ChorusKube services visible
-#   dind_network_connectivity  Verify API server is reachable from DinD agent
+#   dind_network_connectivity  Verify the control plane (Worker) is reachable from DinD agent
 #   many_artifacts   Write --count small output files (default: 40), for E2E fixtures
 #                    exercising the artifact viewer's many-files layout (see
 #                    ArtifactViewerDialog.tsx)
@@ -972,14 +972,14 @@ JSON
       exit 1
     fi
 
-    HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "${API_URL}/actuator/health" \
+    HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "${API_URL}/healthz" \
         2>/dev/null || echo "000")
 
     if [ "$HTTP_CODE" = "200" ]; then
-      write_artifact "result.txt" "PASS: API server reachable from DinD agent (HTTP $HTTP_CODE)"
-      echo "PASS: API server reachable from DinD agent (HTTP $HTTP_CODE)"
+      write_artifact "result.txt" "PASS: control plane (Worker) reachable from DinD agent (HTTP $HTTP_CODE)"
+      echo "PASS: control plane (Worker) reachable from DinD agent (HTTP $HTTP_CODE)"
     else
-      echo "FAIL: API server unreachable from DinD agent (HTTP $HTTP_CODE)" >&2
+      echo "FAIL: control plane (Worker) unreachable from DinD agent (HTTP $HTTP_CODE)" >&2
       exit 1
     fi
     exit 0
