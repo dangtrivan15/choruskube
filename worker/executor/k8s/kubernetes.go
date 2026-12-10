@@ -203,7 +203,7 @@ func (k *KubernetesExecutor) Execute(ctx context.Context, params coreexec.Execut
 		}
 	}()
 
-	// The caller names the pairs; this package reads no node type; it names no env var but its own session ones.
+	// The caller names the credential pairs; this package reads no node type and names only JOB_SECRET and its session token.
 	secretData := map[string][]byte{"JOB_SECRET": []byte(params.JobSecret)}
 	if params.Session != nil {
 		// Delivered through envFrom with the rest of the Secret, never as a literal in the spec.

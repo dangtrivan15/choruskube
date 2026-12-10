@@ -195,13 +195,15 @@ func (a *Activities) launchSession(ctx context.Context, runID uuid.UUID, spec st
 		}
 		return launchedWorkload{}, fmt.Errorf("execute: %w", err)
 	}
+	// Before any network call: the pod can call back the moment it starts.
+	a.hashCache.Put(exec, result.JobSecretHash)
 	if err := a.sessions.SetSessionPod(ctx, runID, id, result.PodName); err != nil {
 		return launchedWorkload{}, fmt.Errorf("record session pod: %w", err)
 	}
 	return launchedWorkload{podName: result.PodName, jobSecretHash: result.JobSecretHash}, nil
 }
 
-// deletePod removes the pod of a session whose claim was abandoned, if the executor can.
+// deletePod removes the pod of a session whose claim was abandoned.
 func (a *Activities) deletePod(ctx context.Context, runID, exec, id uuid.UUID) {
 	if err := a.executor.(executor.SessionExecutor).CleanupSession(ctx, runID, exec, id); err != nil {
 		slog.Warn("delete abandoned session pod", "session_id", id, "error", err)

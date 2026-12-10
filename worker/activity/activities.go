@@ -102,6 +102,7 @@ func NewWithExecutor(client workloadClient, exec executor.Executor, cache *callb
 	if _, ok := exec.(executor.SessionExecutor); ok {
 		sessions, _ = client.(sessionClient)
 	}
+	slog.Info("warm-pod sessions", "enabled", sessions != nil)
 	return &Activities{
 		sessions:  sessions,
 		client:    client,
@@ -552,12 +553,13 @@ func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params
 			return CallbackResult{}, fmt.Errorf("execute: %w", err)
 		}
 		launched = launchedWorkload{podName: result.PodName, jobSecretHash: result.JobSecretHash}
+		a.hashCache.Put(params.Identity.NodeExecutionID, launched.jobSecretHash)
 	}
 
 	// Both caches are populated before complete is even called: the workload can call back the
 	// moment it starts, racing this activity's own report to the API server -- CompleteWorkload
-	// below is a network round trip a fast (e.g. script) workload can easily win.
-	a.hashCache.Put(params.Identity.NodeExecutionID, launched.jobSecretHash)
+	// below is a network round trip a fast (e.g. script) workload can easily win. The session
+	// path caches its hash itself, before its own network calls.
 	a.Pending.Put(params.Identity.NodeExecutionID, PendingCompletion{
 		Namespace:  info.Namespace,
 		TaskQueue:  info.TaskQueue,
