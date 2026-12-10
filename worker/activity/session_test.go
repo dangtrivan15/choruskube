@@ -1,0 +1,304 @@
+package activity
+
+import (
+	"context"
+	"encoding/json"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	temporalactivity "go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/workflow"
+
+	"github.com/dangtrivan15/choruskube/worker/executor"
+	"github.com/dangtrivan15/choruskube/worker/workload"
+)
+
+// fakeSessions is the workload API's session routes, recording each call.
+type fakeSessions struct {
+	mu sync.Mutex
+
+	claimID     uuid.UUID // zero = 204
+	claimedWork workload.SessionWork
+	claimedSpec string
+	getFn       func(call int) *workload.SessionState
+	gets        int
+	abandonOK   bool
+	abandoned   bool
+
+	created   *workload.CreateSessionParams
+	createdID uuid.UUID
+	pod       string
+	deadlines []time.Time
+	ended     []uuid.UUID
+}
+
+func (f *fakeSessions) CreateSession(_ context.Context, _ uuid.UUID, p workload.CreateSessionParams) (uuid.UUID, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.created = &p
+	f.createdID = uuid.New()
+	return f.createdID, nil
+}
+
+func (f *fakeSessions) ClaimSession(_ context.Context, _ uuid.UUID, spec string, _ uuid.UUID, w workload.SessionWork) (uuid.UUID, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.claimedSpec, f.claimedWork = spec, w
+	return f.claimID, f.claimID != uuid.Nil, nil
+}
+
+func (f *fakeSessions) GetSession(context.Context, uuid.UUID, uuid.UUID) (*workload.SessionState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gets++
+	return f.getFn(f.gets), nil
+}
+
+func (f *fakeSessions) AbandonSession(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.abandoned = true
+	return f.abandonOK, nil
+}
+
+func (f *fakeSessions) SetSessionPod(_ context.Context, _, _ uuid.UUID, pod string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pod = pod
+	return nil
+}
+
+func (f *fakeSessions) MoveSessionDeadline(_ context.Context, _, _ uuid.UUID, d time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deadlines = append(f.deadlines, d)
+	return nil
+}
+
+func (f *fakeSessions) EndSessionForExecution(_ context.Context, _, execID uuid.UUID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ended = append(f.ended, execID)
+	return true, nil
+}
+
+// sessionExecutor is a mockExecutor that also implements executor.SessionExecutor.
+type sessionExecutor struct {
+	*mockExecutor
+	extended []time.Time
+	cleaned  []uuid.UUID
+}
+
+func (s *sessionExecutor) ExtendDeadline(_ context.Context, _ uuid.UUID, d time.Time) error {
+	s.extended = append(s.extended, d)
+	return nil
+}
+
+func (s *sessionExecutor) CleanupSession(_ context.Context, id uuid.UUID) error {
+	s.cleaned = append(s.cleaned, id)
+	return nil
+}
+
+type sessionRig struct {
+	acts      *Activities
+	sessions  *fakeSessions
+	exec      *sessionExecutor
+	params    ExecuteAINodeFromSnapshotParams
+	executed  []executor.ExecutionParams
+	completed []workload.CompleteParams
+}
+
+func newSessionRig(t *testing.T) *sessionRig {
+	t.Helper()
+	runID := uuid.New()
+	original := activityInfo
+	activityInfo = func(context.Context) temporalactivity.Info {
+		return temporalactivity.Info{
+			WorkflowExecution:   workflow.Execution{ID: "choruskube-run-" + runID.String()},
+			StartToCloseTimeout: 10 * time.Minute,
+			HeartbeatTimeout:    time.Minute,
+		}
+	}
+	t.Cleanup(func() { activityInfo = original })
+
+	captured := map[string]interface{}{}
+	acts := newTestActivities(t, &captured)
+	rig := &sessionRig{acts: acts, sessions: &fakeSessions{}}
+	rig.exec = &sessionExecutor{mockExecutor: &mockExecutor{
+		executeFn: func(_ context.Context, p executor.ExecutionParams) (executor.ExecutionResult, error) {
+			rig.executed = append(rig.executed, p)
+			return executor.ExecutionResult{PodName: "agent-new", JobSecretHash: "fresh-hash"}, nil
+		},
+	}}
+	acts.executor = rig.exec
+	acts.sessions = rig.sessions
+	acts.client.(*mockWorkloadClient).completeFn = func(_ context.Context, p workload.CompleteParams) error {
+		rig.completed = append(rig.completed, p)
+		return nil
+	}
+	rig.params = ExecuteAINodeFromSnapshotParams{
+		Identity: Identity{NodeExecutionID: uuid.New(), RunID: runID, TemplateNodeID: uuid.New()},
+		Node:     Node{ExecutorType: "ai", Runtime: testRuntime, ModelVendor: testModelVendor, PromptTemplate: "p"},
+	}
+
+	origWait, origPoll := handoverWait, handoverPoll
+	handoverWait, handoverPoll = 200*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { handoverWait, handoverPoll = origWait, origPoll })
+	return rig
+}
+
+func (r *sessionRig) run(t *testing.T) {
+	t.Helper()
+	_, err := r.acts.ExecuteAINodeFromSnapshot(context.Background(), r.params)
+	requirePending(t, err)
+}
+
+func TestExecute_ClaimsAndHandsOver(t *testing.T) {
+	rig := newSessionRig(t)
+	exec := rig.params.Identity.NodeExecutionID
+	rig.sessions.claimID = uuid.New()
+	rig.sessions.getFn = func(call int) *workload.SessionState {
+		s := &workload.SessionState{State: "busy", PodName: "agent-warm", BoundNodeExecutionID: &exec}
+		if call >= 3 {
+			s.WorkAcknowledged, s.WorkSecretHash = true, "pod-minted-hash"
+		}
+		return s
+	}
+
+	rig.run(t)
+
+	assert.Empty(t, rig.executed, "a claimed pod launches nothing")
+	assert.Equal(t, 3, rig.sessions.gets)
+	require.Len(t, rig.completed, 1)
+	assert.Equal(t, "agent-warm", rig.completed[0].PodName)
+	assert.Equal(t, "pod-minted-hash", rig.completed[0].JobSecretHash)
+	assert.Len(t, rig.sessions.deadlines, 1)
+	assert.Equal(t, rig.sessions.deadlines, rig.exec.extended)
+	assert.WithinDuration(t, time.Now().Add(10*time.Minute+executor.LogGrace+IdleLimit), rig.sessions.deadlines[0], time.Minute)
+
+	raw, err := json.Marshal(rig.sessions.claimedWork)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "JOB_SECRET")
+	assert.Equal(t, exec.String(), rig.sessions.claimedWork.Config["node_execution_id"])
+	assert.Contains(t, rig.sessions.claimedWork.Env, "CHORUSKUBE_MODEL_BASE_URL")
+	assert.Len(t, rig.sessions.claimedSpec, 64)
+}
+
+func TestExecute_HandoverTimeoutLaunches(t *testing.T) {
+	rig := newSessionRig(t)
+	exec := rig.params.Identity.NodeExecutionID
+	warm := uuid.New()
+	rig.sessions.claimID = warm
+	rig.sessions.abandonOK = true
+	rig.sessions.getFn = func(int) *workload.SessionState {
+		return &workload.SessionState{State: "busy", BoundNodeExecutionID: &exec}
+	}
+
+	rig.run(t)
+
+	assert.True(t, rig.sessions.abandoned)
+	assert.Equal(t, []uuid.UUID{warm}, rig.exec.cleaned, "the unresponsive pod is deleted")
+	require.Len(t, rig.executed, 1)
+	require.NotNil(t, rig.executed[0].Session)
+	assert.Equal(t, "agent-new", rig.sessions.pod)
+}
+
+func TestExecute_AbandonConflictThatAcknowledgedContinuesAsClaim(t *testing.T) {
+	rig := newSessionRig(t)
+	exec := rig.params.Identity.NodeExecutionID
+	rig.sessions.claimID = uuid.New()
+	rig.sessions.abandonOK = false
+	rig.sessions.getFn = func(int) *workload.SessionState {
+		return &workload.SessionState{PodName: "agent-warm", BoundNodeExecutionID: &exec, WorkAcknowledged: false}
+	}
+	// The acknowledgement lands between the last poll and the abandon.
+	acked := &workload.SessionState{PodName: "agent-warm", BoundNodeExecutionID: &exec, WorkAcknowledged: true, WorkSecretHash: "h"}
+	base := rig.sessions.getFn
+	rig.sessions.getFn = func(call int) *workload.SessionState {
+		if rig.sessions.abandoned {
+			return acked
+		}
+		return base(call)
+	}
+
+	rig.run(t)
+
+	assert.Empty(t, rig.executed)
+	require.Len(t, rig.completed, 1)
+	assert.Equal(t, "h", rig.completed[0].JobSecretHash)
+	assert.Empty(t, rig.exec.cleaned)
+}
+
+func TestExecute_AbandonConflictNotOursLaunches(t *testing.T) {
+	rig := newSessionRig(t)
+	rig.sessions.claimID = uuid.New()
+	rig.sessions.abandonOK = false
+	rig.sessions.getFn = func(int) *workload.SessionState { return &workload.SessionState{State: "idle"} }
+
+	rig.run(t)
+
+	require.Len(t, rig.executed, 1)
+	assert.Empty(t, rig.exec.cleaned, "a pod that is no longer ours is not ours to delete")
+}
+
+func TestExecute_NoClaimLaunchesSession(t *testing.T) {
+	rig := newSessionRig(t)
+	exec := rig.params.Identity.NodeExecutionID
+
+	rig.run(t)
+
+	require.NotNil(t, rig.sessions.created)
+	assert.Equal(t, exec, rig.sessions.created.FirstNodeExecutionID)
+	require.Len(t, rig.executed, 1)
+	launch := rig.executed[0].Session
+	require.NotNil(t, launch)
+	assert.Equal(t, rig.sessions.createdID, launch.ID)
+	assert.Len(t, launch.Token, 64)
+	assert.Equal(t, executor.HashSecret(launch.Token), rig.sessions.created.TokenHash)
+	assert.NotEmpty(t, rig.executed[0].JobSecret, "the first node keeps its Worker-minted secret")
+	assert.Equal(t, "agent-new", rig.sessions.pod)
+	require.Len(t, rig.completed, 1)
+	assert.Equal(t, "fresh-hash", rig.completed[0].JobSecretHash)
+}
+
+func TestExecute_ScriptNodeNeverUsesSessions(t *testing.T) {
+	rig := newSessionRig(t)
+	rig.params.Node.ExecutorType = "script"
+	rig.params.Node.Runtime, rig.params.Node.ModelVendor = "", ""
+
+	rig.run(t)
+
+	assert.Nil(t, rig.sessions.created)
+	require.Len(t, rig.executed, 1)
+	assert.Nil(t, rig.executed[0].Session)
+}
+
+func TestLaunchSpec_StableAndSensitive(t *testing.T) {
+	base := &workload.PrepareResponse{
+		Image: "img", EnableDocker: true, DindImage: "dind", AgentMemoryRequest: "1Gi",
+		DindMemoryRequest: "2Gi", MemoryCeilingExempt: true, Namespace: "ns", ServiceAccount: "sa",
+	}
+	want := launchSpec(base, "rt")
+	assert.Equal(t, want, launchSpec(base, "rt"))
+
+	mutations := map[string]func(p *workload.PrepareResponse){
+		"image":        func(p *workload.PrepareResponse) { p.Image = "x" },
+		"enableDocker": func(p *workload.PrepareResponse) { p.EnableDocker = false },
+		"dindImage":    func(p *workload.PrepareResponse) { p.DindImage = "x" },
+		"agentMem":     func(p *workload.PrepareResponse) { p.AgentMemoryRequest = "x" },
+		"dindMem":      func(p *workload.PrepareResponse) { p.DindMemoryRequest = "x" },
+		"exempt":       func(p *workload.PrepareResponse) { p.MemoryCeilingExempt = false },
+		"namespace":    func(p *workload.PrepareResponse) { p.Namespace = "x" },
+		"serviceAcct":  func(p *workload.PrepareResponse) { p.ServiceAccount = "x" },
+	}
+	for name, mutate := range mutations {
+		p := *base
+		mutate(&p)
+		assert.NotEqual(t, want, launchSpec(&p, "rt"), name)
+	}
+	assert.NotEqual(t, want, launchSpec(base, "other"), "runtime")
+}

@@ -261,3 +261,210 @@ func (c *Client) GitHubTokenScope(ctx context.Context, runID uuid.UUID) ([]strin
 	}
 	return result.Repositories, result.Permissions, nil
 }
+
+// sessionsPath addresses a run's warm-pod registry.
+func sessionsPath(runID uuid.UUID) string {
+	return fmt.Sprintf("/worker/runs/%s/agent-sessions", runID)
+}
+
+func sessionPath(runID, sessionID uuid.UUID) string {
+	return fmt.Sprintf("%s/%s", sessionsPath(runID), sessionID)
+}
+
+// SessionState is the registry's view of one warm pod. Hello, work and its acknowledgement are
+// written by the pod; the Worker only reads them.
+type SessionState struct {
+	State                string          `json:"state"`
+	PodName              string          `json:"podName"`
+	Hello                bool            `json:"hello"`
+	BoundNodeExecutionID *uuid.UUID      `json:"boundNodeExecutionId"`
+	Work                 json.RawMessage `json:"work"`
+	WorkAcknowledged     bool            `json:"workAcknowledged"`
+	WorkSecretHash       string          `json:"workSecretHash"`
+	TokenHash            string          `json:"tokenHash"`
+	RunFinished          bool            `json:"runFinished"`
+	DeadlineAt           time.Time       `json:"deadlineAt"`
+}
+
+// CreateSessionParams registers a freshly launched pod, busy with its first node.
+type CreateSessionParams struct {
+	LaunchSpec           string    `json:"launchSpec"`
+	TokenHash            string    `json:"tokenHash"`
+	FirstNodeExecutionID uuid.UUID `json:"firstNodeExecutionId"`
+	DeadlineAt           time.Time `json:"deadlineAt"`
+}
+
+// SessionWork is what a claimed pod is handed: the node's config.json and its environment,
+// which never carries the node's secret (the pod mints it).
+type SessionWork struct {
+	Config map[string]interface{} `json:"config"`
+	Env    map[string]string      `json:"env"`
+}
+
+type sessionID struct {
+	ID uuid.UUID `json:"id"`
+}
+
+// transition posts or puts body to a session route that answers 204 when the change applied and
+// 409 when a guarded transition lost; the bool is false for 409.
+func (c *Client) transition(ctx context.Context, method, path string, body interface{}) (bool, error) {
+	_, err := c.doJSON(ctx, method, path, body)
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusConflict {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// CreateSession registers a pod the Worker just launched and returns its session id.
+func (c *Client) CreateSession(ctx context.Context, runID uuid.UUID, p CreateSessionParams) (uuid.UUID, error) {
+	resp, err := c.doJSON(ctx, http.MethodPost, sessionsPath(runID), p)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("create agent session: %w", err)
+	}
+	var out sessionID
+	if err := json.Unmarshal(resp, &out); err != nil {
+		return uuid.Nil, fmt.Errorf("unmarshal agent session: %w", err)
+	}
+	return out.ID, nil
+}
+
+// ClaimSession binds a node execution to an idle warm pod of the same launch spec and hands it the
+// work. The bool is false when no pod could be claimed.
+func (c *Client) ClaimSession(ctx context.Context, runID uuid.UUID, launchSpec string, nodeExecID uuid.UUID, work SessionWork) (uuid.UUID, bool, error) {
+	body := struct {
+		LaunchSpec      string      `json:"launchSpec"`
+		NodeExecutionID uuid.UUID   `json:"nodeExecutionId"`
+		Work            SessionWork `json:"work"`
+	}{launchSpec, nodeExecID, work}
+	resp, err := c.doJSON(ctx, http.MethodPost, sessionsPath(runID)+"/claim", body)
+	if err != nil {
+		return uuid.Nil, false, fmt.Errorf("claim agent session: %w", err)
+	}
+	if len(bytes.TrimSpace(resp)) == 0 {
+		return uuid.Nil, false, nil
+	}
+	var out sessionID
+	if err := json.Unmarshal(resp, &out); err != nil {
+		return uuid.Nil, false, fmt.Errorf("unmarshal agent session: %w", err)
+	}
+	return out.ID, true, nil
+}
+
+// GetSession reads one session.
+func (c *Client) GetSession(ctx context.Context, runID, id uuid.UUID) (*SessionState, error) {
+	resp, err := c.doJSON(ctx, http.MethodGet, sessionPath(runID, id), nil)
+	if err != nil {
+		return nil, fmt.Errorf("get agent session: %w", err)
+	}
+	var out SessionState
+	if err := json.Unmarshal(resp, &out); err != nil {
+		return nil, fmt.Errorf("unmarshal agent session: %w", err)
+	}
+	return &out, nil
+}
+
+// SessionByExecution finds the session a node execution is bound to; the bool is false when none.
+func (c *Client) SessionByExecution(ctx context.Context, runID, nodeExecID uuid.UUID) (uuid.UUID, bool, error) {
+	resp, err := c.doJSON(ctx, http.MethodGet, nodeExecPath(runID, nodeExecID)+"/agent-session", nil)
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+		return uuid.Nil, false, nil
+	}
+	if err != nil {
+		return uuid.Nil, false, fmt.Errorf("get agent session by execution: %w", err)
+	}
+	var out sessionID
+	if err := json.Unmarshal(resp, &out); err != nil {
+		return uuid.Nil, false, fmt.Errorf("unmarshal agent session: %w", err)
+	}
+	return out.ID, true, nil
+}
+
+// EndSessionForExecution ends the session a node execution is bound to; false when it had none.
+func (c *Client) EndSessionForExecution(ctx context.Context, runID, nodeExecID uuid.UUID) (bool, error) {
+	resp, err := c.doJSON(ctx, http.MethodPost, nodeExecPath(runID, nodeExecID)+"/agent-session/end", nil)
+	if err != nil {
+		return false, fmt.Errorf("end agent session by execution: %w", err)
+	}
+	var out struct {
+		Ended bool `json:"ended"`
+	}
+	if err := json.Unmarshal(resp, &out); err != nil {
+		return false, fmt.Errorf("unmarshal end response: %w", err)
+	}
+	return out.Ended, nil
+}
+
+type tokenBody struct {
+	TokenHash       string    `json:"tokenHash"`
+	NodeExecutionID uuid.UUID `json:"nodeExecutionId"`
+}
+
+// SessionHello records that the pod is up and listening.
+func (c *Client) SessionHello(ctx context.Context, runID, id uuid.UUID, tokenHash string) (bool, error) {
+	return c.transition(ctx, http.MethodPost, sessionPath(runID, id)+"/hello", tokenBody{TokenHash: tokenHash})
+}
+
+// AckSession records the pod's acknowledgement of its work and the hash of the secret it minted.
+func (c *Client) AckSession(ctx context.Context, runID, id uuid.UUID, tokenHash string, nodeExecID uuid.UUID, jobSecretHash string) (bool, error) {
+	body := struct {
+		TokenHash       string    `json:"tokenHash"`
+		NodeExecutionID uuid.UUID `json:"nodeExecutionId"`
+		JobSecretHash   string    `json:"jobSecretHash"`
+	}{tokenHash, nodeExecID, jobSecretHash}
+	return c.transition(ctx, http.MethodPost, sessionPath(runID, id)+"/ack", body)
+}
+
+// ReleaseSession returns the pod to idle.
+func (c *Client) ReleaseSession(ctx context.Context, runID, id uuid.UUID, tokenHash string) (bool, error) {
+	return c.transition(ctx, http.MethodPost, sessionPath(runID, id)+"/release", tokenBody{TokenHash: tokenHash})
+}
+
+// EndSession ends the session on the pod's own authority.
+func (c *Client) EndSession(ctx context.Context, runID, id uuid.UUID, tokenHash string) (bool, error) {
+	return c.transition(ctx, http.MethodPost, sessionPath(runID, id)+"/end", tokenBody{TokenHash: tokenHash})
+}
+
+// AbandonSession gives up a claim the pod never acknowledged; false (409) means the pod
+// acknowledged it or the session moved on, so the caller must re-read before deciding.
+func (c *Client) AbandonSession(ctx context.Context, runID, id, nodeExecID uuid.UUID) (bool, error) {
+	body := struct {
+		NodeExecutionID uuid.UUID `json:"nodeExecutionId"`
+	}{nodeExecID}
+	return c.transition(ctx, http.MethodPost, sessionPath(runID, id)+"/abandon", body)
+}
+
+// FinishedSession records that a node bound to the session finished, and whether it succeeded.
+func (c *Client) FinishedSession(ctx context.Context, runID, id, nodeExecID uuid.UUID, ok bool) (bool, error) {
+	body := struct {
+		NodeExecutionID uuid.UUID `json:"nodeExecutionId"`
+		OK              bool      `json:"ok"`
+	}{nodeExecID, ok}
+	return c.transition(ctx, http.MethodPost, sessionPath(runID, id)+"/finished", body)
+}
+
+// MoveSessionDeadline sets when the registry may consider the pod expired.
+func (c *Client) MoveSessionDeadline(ctx context.Context, runID, id uuid.UUID, deadline time.Time) error {
+	_, err := c.transition(ctx, http.MethodPut, sessionPath(runID, id)+"/deadline", struct {
+		DeadlineAt time.Time `json:"deadlineAt"`
+	}{deadline})
+	return err
+}
+
+// SetSessionPod records the name of the pod serving the session.
+func (c *Client) SetSessionPod(ctx context.Context, runID, id uuid.UUID, podName string) error {
+	_, err := c.transition(ctx, http.MethodPut, sessionPath(runID, id)+"/pod", struct {
+		PodName string `json:"podName"`
+	}{podName})
+	return err
+}
+
+// TouchSession marks the session as recently active.
+func (c *Client) TouchSession(ctx context.Context, runID, id uuid.UUID) error {
+	_, err := c.transition(ctx, http.MethodPost, sessionPath(runID, id)+"/touch", nil)
+	return err
+}

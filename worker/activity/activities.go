@@ -45,6 +45,9 @@ type Activities struct {
 	hashCache *callback.HashCache
 	Pending   *PendingCache
 	resolver  *templateResolver
+	// sessions is nil when the client cannot reach the warm-pod routes; every node then launches
+	// its own pod.
+	sessions sessionClient
 	// CallbackURL is the endpoint agent pods POST results to. Empty would launch an agent with no
 	// way to report back, hanging the activity until StartToClose, so ExecuteAINodeFromSnapshot
 	// rejects it up front.
@@ -93,7 +96,9 @@ func Register(r Registrar, a *Activities) {
 // the agent's completion POST without a round trip. Set CallbackURL on the
 // result before registering it with a Temporal worker.
 func NewWithExecutor(client workloadClient, exec executor.Executor, cache *callback.HashCache) *Activities {
+	sessions, _ := client.(sessionClient)
 	return &Activities{
+		sessions:  sessions,
 		client:    client,
 		executor:  exec,
 		hashCache: cache,
@@ -530,15 +535,24 @@ func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params
 		HeartbeatTimeout: info.HeartbeatTimeout,
 	}
 
-	result, err := a.executor.Execute(ctx, execParams)
-	if err != nil {
-		return CallbackResult{}, fmt.Errorf("execute: %w", err)
+	var launched launchedWorkload
+	if a.sessions != nil && launchesAgent(params.Node.ExecutorType) {
+		launched, err = a.runOnSession(ctx, runID, prep, params.Node.Runtime, env, configJSON, execParams)
+		if err != nil {
+			return CallbackResult{}, err
+		}
+	} else {
+		result, err := a.executor.Execute(ctx, execParams)
+		if err != nil {
+			return CallbackResult{}, fmt.Errorf("execute: %w", err)
+		}
+		launched = launchedWorkload{podName: result.PodName, jobSecretHash: result.JobSecretHash}
 	}
 
 	// Both caches are populated before complete is even called: the workload can call back the
 	// moment it starts, racing this activity's own report to the API server -- CompleteWorkload
 	// below is a network round trip a fast (e.g. script) workload can easily win.
-	a.hashCache.Put(params.Identity.NodeExecutionID, result.JobSecretHash)
+	a.hashCache.Put(params.Identity.NodeExecutionID, launched.jobSecretHash)
 	a.Pending.Put(params.Identity.NodeExecutionID, PendingCompletion{
 		Namespace:  info.Namespace,
 		TaskQueue:  info.TaskQueue,
@@ -549,15 +563,15 @@ func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params
 	if err := a.client.CompleteWorkload(ctx, workload.CompleteParams{
 		RunID:         runID,
 		NodeExecID:    params.Identity.NodeExecutionID,
-		PodName:       result.PodName,
-		JobSecretHash: result.JobSecretHash,
+		PodName:       launched.podName,
+		JobSecretHash: launched.jobSecretHash,
 	}); err != nil {
 		return CallbackResult{}, fmt.Errorf("complete workload: %w", err)
 	}
 
-	slog.Info("agent launched", "node_execution_id", params.Identity.NodeExecutionID, "pod_name", result.PodName)
+	slog.Info("agent launched", "node_execution_id", params.Identity.NodeExecutionID, "pod_name", launched.podName)
 	a.client.WriteExecutionLog(ctx, runID, params.Identity.NodeExecutionID, "info",
-		fmt.Sprintf("Agent launched: %s", result.PodName))
+		fmt.Sprintf("Agent launched: %s", launched.podName))
 
 	return CallbackResult{}, temporalactivity.ErrResultPending
 }
