@@ -1,6 +1,8 @@
 #!/bin/bash
 # Unit tests for quota-lib.sh, the adapter's park and resume, and the driver's quota handling.
 set -euo pipefail
+# Inside a warm pod this names the pod's own config, which every fixture here replaces.
+unset CHORUSKUBE_CONFIG
 
 PASS=0
 FAIL=0

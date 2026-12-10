@@ -3,7 +3,10 @@
 set -euo pipefail
 
 # --- Configuration ---
-CONFIG_FILE="/workspace/config.json"
+# The first node's config is a read-only mount; a warm pod's session loop hands each node a
+# writable copy through CHORUSKUBE_CONFIG.
+MOUNTED_CONFIG_FILE="/workspace/config.json"
+CONFIG_FILE="${CHORUSKUBE_CONFIG:-$MOUNTED_CONFIG_FILE}"
 WORKSPACE_IN="/workspace/in"
 WORKSPACE_OUT="/workspace/out"
 
@@ -59,6 +62,8 @@ if [ -f "$SYSTEM_PROMPT_FILE" ]; then
 else
   SYSTEM_PROMPT=""
 fi
+# The template tells the agent to read the mounted config, which a warm pod's later node is not run on.
+SYSTEM_PROMPT="${SYSTEM_PROMPT//"$MOUNTED_CONFIG_FILE"/$CONFIG_FILE}"
 RUN_LOG_PATH=$(jq -r '.run_log_path // empty' "$CONFIG_FILE")
 export API_SERVER_URL=$(jq -r '.api_server_url // empty' "$CONFIG_FILE")
 NEED_DECISION=$(jq -r '.need_decision // false' "$CONFIG_FILE")
@@ -446,7 +451,29 @@ finish_repo_bases() {
 }
 
 # --- Step 3: Clone repo(s) if configured ---
-REPOS_JSON=$(jq -r '.repos // empty' /workspace/config.json)
+# reset_clone <url> <path> <run branch>: in a warm pod, brings the clone an earlier node left at
+# <path> to where a fresh clone would start. `clean -fd`, never -x: git-ignored caches survive.
+# Fails when <path> holds no clone of <url>, or the reset did not complete.
+reset_clone() {
+  local url="$1" path="${2%/}" branch="$3" default_branch
+  [ -d "$path/.git" ] && [ "$(git -C "$path" remote get-url origin 2>/dev/null)" = "$url" ] || return 1
+  git -C "$path" fetch --quiet --prune --depth 1 origin || return 1
+  default_branch=$(git -C "$path" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || true)
+  default_branch="${default_branch#origin/}"
+  [ -n "$default_branch" ] || default_branch=main
+  git -C "$path" rebase --quit > /dev/null 2>&1 || true
+  # Upstream as a clone's checkout sets it: the run branch tracks its origin copy, or nothing yet.
+  if [ -n "$branch" ] && git -C "$path" rev-parse --verify --quiet "refs/remotes/origin/$branch" > /dev/null; then
+    git -C "$path" checkout --quiet --force -B "$branch" "origin/$branch" || return 1
+  elif [ -n "$branch" ]; then
+    git -C "$path" checkout --quiet --force --no-track -B "$branch" "origin/$default_branch" || return 1
+  else
+    git -C "$path" checkout --quiet --force -B "$default_branch" "origin/$default_branch" || return 1
+  fi
+  git -C "$path" reset --quiet --hard && git -C "$path" clean -fdq
+}
+
+REPOS_JSON=$(jq -r '.repos // empty' "$CONFIG_FILE")
 
 if [ -n "$REPOS_JSON" ] && [ "$REPOS_JSON" != "null" ]; then
   echo "Multi-repo mode: cloning repositories..."
@@ -461,10 +488,15 @@ if [ -n "$REPOS_JSON" ] && [ "$REPOS_JSON" != "null" ]; then
     repo_id=$(echo "$repo" | jq -r '.id // empty')
 
     (
-      echo "Cloning $repo_name: $repo_url -> $repo_path"
-      git clone --depth 1 --no-single-branch "$repo_url" "$repo_path"
-      if [ -n "$repo_branch" ]; then
-        git -C "$repo_path" checkout "$repo_branch" 2>/dev/null || git -C "$repo_path" checkout -b "$repo_branch"
+      if reset_clone "$repo_url" "$repo_path" "$repo_branch"; then
+        echo "Reset $repo_name to origin: $repo_path"
+      else
+        echo "Cloning $repo_name: $repo_url -> $repo_path"
+        [ ! -e "$repo_path" ] || rm -rf "$repo_path"
+        git clone --depth 1 --no-single-branch "$repo_url" "$repo_path"
+        if [ -n "$repo_branch" ]; then
+          git -C "$repo_path" checkout "$repo_branch" 2>/dev/null || git -C "$repo_path" checkout -b "$repo_branch"
+        fi
       fi
       rebase_onto_default "$repo_name" "$repo_path" "$repo_branch" "$repo_id"
       echo "Cloned $repo_name"
@@ -487,10 +519,15 @@ if [ -n "$REPOS_JSON" ] && [ "$REPOS_JSON" != "null" ]; then
 
 elif [ -n "$REPO_URL" ]; then
   # Single-repo mode (backwards compatible)
-  echo "Cloning $REPO_URL..."
-  git clone --depth 1 --no-single-branch "$REPO_URL" /workspace/repo/
-  if [ -n "$WORKING_BRANCH" ]; then
-    git -C /workspace/repo checkout "$WORKING_BRANCH" 2>/dev/null || git -C /workspace/repo checkout -b "$WORKING_BRANCH"
+  if reset_clone "$REPO_URL" /workspace/repo "$WORKING_BRANCH"; then
+    echo "Reset /workspace/repo to origin"
+  else
+    echo "Cloning $REPO_URL..."
+    [ ! -e /workspace/repo ] || rm -rf /workspace/repo
+    git clone --depth 1 --no-single-branch "$REPO_URL" /workspace/repo/
+    if [ -n "$WORKING_BRANCH" ]; then
+      git -C /workspace/repo checkout "$WORKING_BRANCH" 2>/dev/null || git -C /workspace/repo checkout -b "$WORKING_BRANCH"
+    fi
   fi
   rebase_onto_default "$(basename "$REPO_URL" .git)" /workspace/repo "$WORKING_BRANCH" ""
   finish_repo_bases

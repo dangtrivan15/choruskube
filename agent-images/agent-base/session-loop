@@ -1,0 +1,297 @@
+#!/bin/bash
+# agent-images/agent-base/session-loop
+# The agent pod's first process. A pod launched for a session runs its first node, then pulls the
+# run's later nodes from its Worker one after another; any other pod just runs the driver.
+set -euo pipefail
+
+DRIVER=/usr/local/bin/entrypoint.sh
+FIRST_CONFIG=/workspace/config.json
+STATE_DIR=/tmp/choruskube-node
+NODE_CONFIG="$STATE_DIR/config.json"
+WORK_FILE="$STATE_DIR/work.json"
+RESPONSE_FILE="$STATE_DIR/response.json"
+# What a node's driver leaves in /tmp; the next node's driver would read it as its own.
+DRIVER_TMP_STATE=(/tmp/agent-runtime /tmp/agent_last_event_count /tmp/agent-progress /tmp/choruskube-repo-bases)
+
+log() { echo "session-loop: $*"; }
+
+unset LOOP_TOKEN LOOP_SESSION
+LOOP_TOKEN="${CHORUSKUBE_SESSION_TOKEN:-}"
+LOOP_SESSION="${CHORUSKUBE_SESSION_ID:-}"
+IDLE_LIMIT="${CHORUSKUBE_SESSION_IDLE_SECONDS:-300}"
+# Only this process may hold the session's credentials: with them a node could end its own pod.
+unset CHORUSKUBE_SESSION_TOKEN CHORUSKUBE_SESSION_ID CHORUSKUBE_SESSION_IDLE_SECONDS
+[[ "$IDLE_LIMIT" =~ ^[0-9]+$ ]] || IDLE_LIMIT=300
+
+if [ -z "$LOOP_TOKEN" ] || [ -z "$LOOP_SESSION" ]; then
+  exec "$DRIVER"
+fi
+
+RUN=$(jq -r '.run_id // empty' "$FIRST_CONFIG" 2>/dev/null || true)
+RUNTIME=$(jq -r '.runtime // empty' "$FIRST_CONFIG" 2>/dev/null || true)
+WORKER_URL=$(jq -r '.callback_url // empty' "$FIRST_CONFIG" 2>/dev/null || true)
+while [ "${WORKER_URL%/}" != "$WORKER_URL" ]; do WORKER_URL="${WORKER_URL%/}"; done
+WORKER_URL="${WORKER_URL%/api/v1/callback}"
+
+# The token, session and run are spliced into curl's config, so each must be one plain word.
+TOKEN_RE='^[A-Za-z0-9._~+/=-]+$'
+ID_RE='^[0-9A-Fa-f-]+$'
+if ! [[ "$LOOP_TOKEN" =~ $TOKEN_RE && "$LOOP_SESSION" =~ $ID_RE && "$RUN" =~ $ID_RE ]] || [ -z "$WORKER_URL" ] \
+  || ! { mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR" && cp "$FIRST_CONFIG" "$NODE_CONFIG"; }; then
+  log "no usable session; running the node without one"
+  exec "$DRIVER"
+fi
+
+# runtime_resets: whether the pod's runtime can wipe what its agent remembered. A pod whose node
+# names no runtime runs no agent, so it has nothing to wipe.
+runtime_resets() {
+  local caps name_re='^[a-z0-9][a-z0-9-]*$'
+  [ -n "$RUNTIME" ] || return 0
+  [[ "$RUNTIME" =~ $name_re ]] || return 1
+  caps=$("agent-runtime-$RUNTIME" describe 2>/dev/null \
+    | jq -r '.capabilities | if type == "array" then map(select(type == "string")) | join(" ") else error("not an array") end' 2>/dev/null) \
+    || return 1
+  case " $caps " in *" reset "*) return 0 ;; esac
+  return 1
+}
+
+# call <method> <route> [json body]: prints the HTTP status, 000 when the Worker gave no answer.
+# The headers travel in curl's config on stdin, which keeps the token off every command line.
+call() {
+  local max=15 status
+  [ "$2" != work ] || max=45
+  local args=(-s -o "$RESPONSE_FILE" -w '%{http_code}' -X "$1" --connect-timeout 5 --max-time "$max")
+  [ -z "${3:-}" ] || args+=(-H 'Content-Type: application/json' --data-binary "$3")
+  rm -f "$RESPONSE_FILE"
+  status=$(printf 'header = "Authorization: Bearer %s"\nheader = "X-Choruskube-Session: %s"\nheader = "X-Choruskube-Run: %s"\n' \
+    "$LOOP_TOKEN" "$LOOP_SESSION" "$RUN" | curl -K - "${args[@]}" "$WORKER_URL/api/v1/session/$2") || status=000
+  echo "$status"
+}
+
+# call_retrying: call, retried with back-off while the Worker gives no answer or a server error, as
+# it does while restarting. Prints the last status.
+call_retrying() {
+  local status tries=1 delay=1
+  while :; do
+    status=$(call "$@")
+    case "$status" in 000 | 5??) ;; *) break ;; esac
+    [ "$tries" -lt 6 ] || break
+    sleep "$delay"
+    tries=$((tries + 1))
+    delay=$((delay * 2))
+    [ "$delay" -le 15 ] || delay=15
+  done
+  echo "$status"
+}
+
+# The token never changes, so a Worker that refuses it once refuses it for good.
+refused() {
+  log "the Worker refused this session's credentials; exiting"
+  exit 0
+}
+
+# end_session: ends the pod and exits, unless a claim bound it first (409), when it returns so the
+# caller pulls that node; the Worker's /work answer then says whether there is one.
+end_session() {
+  local status
+  status=$(call_retrying POST end)
+  case "$status" in
+    2??) log "session ended"; exit 0 ;;
+    409) log "the session could not end: a node claimed it, or it is already over" ;;
+    401) refused ;;
+    *) log "could not end the session (HTTP $status); exiting"; exit 0 ;;
+  esac
+}
+
+# run_node <job secret> <work file>: runs the driver on NODE_CONFIG as a child, in a process group
+# of its own so clean-up can find what it leaves running. A pulled node (a work file) gets the
+# work's env and its own secret; the first node keeps the pod's. Sets NODE_RC.
+run_node() {
+  NODE_RC=0
+  set -m
+  (
+    if [ -n "$2" ]; then
+      node_env "$1" "$2"
+    fi
+    export CHORUSKUBE_CONFIG="$NODE_CONFIG"
+    exec "$DRIVER" < /dev/null
+  ) &
+  DRIVER_PGID=$!
+  set +m
+  wait "$DRIVER_PGID" || NODE_RC=$?
+}
+
+# node_env <job secret> <work file>, in the node's subshell. The Worker's per-node variables are
+# CHORUSKUBE_-prefixed and the first node's name that node, so a pulled node gets only the work's.
+node_env() {
+  local name value
+  for name in $(compgen -e); do
+    case "$name" in CHORUSKUBE_*) unset "$name" ;; esac
+  done
+  while IFS= read -r name; do
+    if ! (unset "$name") 2>/dev/null; then
+      log "the work's env names read-only $name; skipped"
+      continue
+    fi
+    value=$(jq -j --arg k "$name" '.env[$k] | tostring' "$2"; printf x)
+    export "$name=${value%x}"
+  done < <(jq -r '.env | if type == "object" then keys[] else empty end | select(test("\\A[A-Za-z_][A-Za-z0-9_]*\\z"))' "$2")
+  export JOB_SECRET="$1"
+}
+
+# kill_leftovers: TERM, then KILL, whatever the node left running.
+kill_leftovers() {
+  local i
+  signal_leftovers TERM
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    leftovers_remain || return 0
+    sleep 0.2
+  done
+  signal_leftovers KILL
+}
+
+# As the container's first process, every other process in it is a node's; anywhere else, kill -1
+# would reach the host's, so only the driver's process group is signalled.
+signal_leftovers() {
+  [ -z "${DRIVER_PGID:-}" ] || kill "-$1" -- "-$DRIVER_PGID" 2>/dev/null || true
+  [ "$$" != 1 ] || kill "-$1" -1 2>/dev/null || true
+}
+
+leftovers_remain() {
+  if [ -n "${DRIVER_PGID:-}" ] && kill -0 -- "-$DRIVER_PGID" 2>/dev/null; then return 0; fi
+  [ "$$" = 1 ] && kill -0 -1 2>/dev/null
+}
+
+# cleanup: leaves the pod as a fresh one would start but for the clone, which the next node's
+# driver resets, and $HOME's tool caches. Fails when the next node could still see this one's
+# containers, agent memory, inputs or outputs.
+cleanup() {
+  local rc=0 ids dir
+  kill_leftovers
+  if [ -n "${DOCKER_HOST:-}" ]; then
+    if ids=$(docker ps -aq 2>/dev/null); then
+      # shellcheck disable=SC2086
+      [ -z "$ids" ] || docker rm -f $ids > /dev/null 2>&1 || { log "could not remove the node's containers"; rc=1; }
+    else
+      log "could not list the node's containers"
+      rc=1
+    fi
+    # --all reaches named volumes too; a daemon older than Docker 23 knows only anonymous ones.
+    docker volume prune --all --force > /dev/null 2>&1 || docker volume prune --force > /dev/null 2>&1 \
+      || log "could not prune the node's volumes"
+    docker network prune --force > /dev/null 2>&1 || true
+  fi
+  if [ -n "$RUNTIME" ] && ! "agent-runtime-$RUNTIME" reset; then
+    log "runtime $RUNTIME could not reset"
+    rc=1
+  fi
+  for dir in /workspace/in /workspace/out; do
+    rm -rf "$dir" 2>/dev/null || true
+    mkdir -p "$dir" 2>/dev/null || true
+    if [ ! -d "$dir" ] || [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then
+      log "could not empty $dir"
+      rc=1
+    fi
+  done
+  rm -rf "${DRIVER_TMP_STATE[@]}" /tmp/*.err 2>/dev/null || true
+  return "$rc"
+}
+
+# after_node: cleans the pod, then offers it to the run's next node; a node that failed, or left
+# what clean-up could not remove, ends the pod instead.
+after_node() {
+  local clean=true status
+  cleanup || clean=false
+  if [ "$NODE_RC" -ne 0 ] || [ "$clean" != true ]; then
+    log "node exited $NODE_RC; ending the session"
+    end_session
+    return 0
+  fi
+  status=$(call_retrying POST release)
+  case "$status" in
+    2??) ;;
+    # Either a claim bound the pod during clean-up or the node's end ended it; /work tells which.
+    409) ;;
+    401) refused ;;
+    410) log "the session is over"; exit 0 ;;
+    *) log "could not release the session (HTTP $status); polling anyway" ;;
+  esac
+}
+
+# take_work: runs the node the last /work answer handed over. Fails when the work was not run.
+take_work() {
+  local exec_id secret hash status
+  cp "$RESPONSE_FILE" "$WORK_FILE"
+  exec_id=$(jq -r '.nodeExecutionId // empty' "$WORK_FILE" 2>/dev/null || true)
+  # Left unacknowledged, the claim is given up by the Worker and the session ends.
+  if [ -z "$exec_id" ] || ! jq -e '.config | type == "object"' "$WORK_FILE" > /dev/null 2>&1 \
+    || ! jq '.config' "$WORK_FILE" > "$NODE_CONFIG.tmp" || ! mv "$NODE_CONFIG.tmp" "$NODE_CONFIG"; then
+    log "the work for ${exec_id:-an unnamed node} is unusable; not acknowledging it"
+    return 1
+  fi
+  # The node's secret lives only in this shell and the node's environment; the Worker gets its hash.
+  secret=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  hash=$(printf '%s' "$secret" | sha256sum | cut -d' ' -f1)
+  status=$(call_retrying POST ack "$(jq -n --arg id "$exec_id" --arg h "$hash" '{nodeExecutionId: $id, jobSecretHash: $h}')")
+  case "$status" in
+    2??) ;;
+    409) log "node $exec_id was taken back before it started"; return 1 ;;
+    401) refused ;;
+    410) log "the session is over"; exit 0 ;;
+    *) log "could not acknowledge node $exec_id (HTTP $status)"; return 1 ;;
+  esac
+  log "running node $exec_id"
+  run_node "$secret" "$WORK_FILE"
+  secret=""
+  rm -f "$WORK_FILE"
+  after_node
+}
+
+if ! runtime_resets; then
+  log "runtime ${RUNTIME} cannot reset its agent between nodes; this pod serves one node"
+  run_node "" ""
+  end_session
+  exit 0
+fi
+
+status=$(call_retrying POST hello)
+case "$status" in
+  2??) ;;
+  *)
+    log "the Worker did not accept this session (HTTP $status); running the node without one"
+    exec "$DRIVER"
+    ;;
+esac
+
+run_node "" ""
+after_node
+
+idle_since=$SECONDS
+delay=1
+while :; do
+  status=$(call GET work)
+  case "$status" in
+    200)
+      if take_work; then
+        delay=1
+        idle_since=$SECONDS
+        continue
+      fi
+      ;;
+    204) delay=1 ;;
+    410) log "the session is over"; exit 0 ;;
+    401) refused ;;
+    *) log "polling for work got HTTP $status" ;;
+  esac
+  if [ $((SECONDS - idle_since)) -ge "$IDLE_LIMIT" ]; then
+    log "idle for ${IDLE_LIMIT}s; ending the session"
+    end_session
+    idle_since=$SECONDS
+    continue
+  fi
+  if [ "$status" != 204 ]; then
+    sleep "$delay"
+    delay=$((delay * 2))
+    [ "$delay" -le 15 ] || delay=15
+  fi
+done

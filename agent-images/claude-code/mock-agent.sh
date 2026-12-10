@@ -139,6 +139,8 @@ set -euo pipefail
 
 # --- Defaults ---
 SCENARIO="${1:-}"
+# A warm pod's later node runs on the config the session loop wrote, not the first node's mount.
+MOCK_CONFIG="${CHORUSKUBE_CONFIG:-/workspace/config.json}"
 DELAY=30
 SUCCEED_AFTER=3
 ARTIFACT_TEXT=""
@@ -258,8 +260,8 @@ write_artifact() {
 get_iteration() {
   if [ -n "${MOCK_ITERATION:-}" ]; then
     echo "$MOCK_ITERATION"
-  elif [ -f /workspace/config.json ]; then
-    jq -r '.iteration // 1' /workspace/config.json
+  elif [ -f "$MOCK_CONFIG" ]; then
+    jq -r '.iteration // 1' "$MOCK_CONFIG"
   else
     echo "1"
   fi
@@ -406,7 +408,7 @@ case "$SCENARIO" in
 
   multi_repo_pr)
     echo "Mock agent: multi_repo_pr scenario — registering PRs for all repos"
-    REPOS_JSON=$(jq -r '.repos // empty' /workspace/config.json 2>/dev/null || true)
+    REPOS_JSON=$(jq -r '.repos // empty' "$MOCK_CONFIG" 2>/dev/null || true)
 
     if [ -n "$REPOS_JSON" ] && [ "$REPOS_JSON" != "null" ]; then
       # Use process substitution for set -e compatibility
@@ -437,7 +439,7 @@ case "$SCENARIO" in
     # Later passes keep the base the entrypoint recorded, which the stubs call current.
     echo "Mock agent: drift_recheck scenario"
     iteration=$(get_iteration)
-    REPOS_JSON=$(jq -r '.repos // empty' /workspace/config.json 2>/dev/null || true)
+    REPOS_JSON=$(jq -r '.repos // empty' "$MOCK_CONFIG" 2>/dev/null || true)
     if [ "$iteration" -le 1 ] && [ -n "$REPOS_JSON" ] && [ "$REPOS_JSON" != "null" ]; then
       mkdir -p "${REPO_BASE_DIR:-/tmp/choruskube-repo-bases}"
       while IFS= read -r repo; do
@@ -484,7 +486,7 @@ case "$SCENARIO" in
     # entrypoint.sh's PR-verification block has something real to gate on when a
     # node has needs_pr: true, without a live Claude call.
     echo "Mock agent: check_prs_gate scenario"
-    REPOS_JSON=$(jq -r '.repos // empty' /workspace/config.json 2>/dev/null || true)
+    REPOS_JSON=$(jq -r '.repos // empty' "$MOCK_CONFIG" 2>/dev/null || true)
 
     if [ -z "$REPOS_JSON" ] || [ "$REPOS_JSON" = "null" ]; then
       echo "No repos configured for this node — nothing for check-prs to gate on."
@@ -966,7 +968,7 @@ JSON
       exit 1
     fi
 
-    API_URL=$(jq -r '.api_server_url // empty' /workspace/config.json)
+    API_URL=$(jq -r '.api_server_url // empty' "$MOCK_CONFIG")
     if [ -z "$API_URL" ]; then
       echo "FAIL: api_server_url not in config.json" >&2
       exit 1
@@ -1102,10 +1104,10 @@ None."
     STEERING_PROMPT="${MOCK_PROMPT-}"
     STEERING_TITLE="${TASK_TITLE-}"
     if [ -z "${MOCK_PROMPT+x}" ]; then
-      STEERING_PROMPT=$(jq -r '.prompt // ""' /workspace/config.json 2>/dev/null || true)
+      STEERING_PROMPT=$(jq -r '.prompt // ""' "$MOCK_CONFIG" 2>/dev/null || true)
     fi
     if [ -z "${TASK_TITLE+x}" ]; then
-      STEERING_TITLE=$(jq -r '.task_context.task_title // ""' /workspace/config.json 2>/dev/null || true)
+      STEERING_TITLE=$(jq -r '.task_context.task_title // ""' "$MOCK_CONFIG" 2>/dev/null || true)
     fi
     STEERING="${STEERING_PROMPT}"$'\n'"${STEERING_TITLE}"
     MARKER_RE='\[e2e-analyze:([a-z_]+)\]'

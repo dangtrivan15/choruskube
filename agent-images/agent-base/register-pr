@@ -27,9 +27,10 @@ done
 : "${REPO_ID:?--repo-id is required}"
 : "${PR_URL:?--pr-url is required}"
 
-RUN_ID=$(jq -r '.run_id' /workspace/config.json)
-NODE_EXEC_ID=$(jq -r '.node_execution_id' /workspace/config.json)
-API_URL=$(jq -r '.api_server_url' /workspace/config.json)
+CONFIG_FILE="${CHORUSKUBE_CONFIG:-/workspace/config.json}"
+RUN_ID=$(jq -r '.run_id' "$CONFIG_FILE")
+NODE_EXEC_ID=$(jq -r '.node_execution_id' "$CONFIG_FILE")
+API_URL=$(jq -r '.api_server_url' "$CONFIG_FILE")
 
 BODY=$(jq -n \
     --arg gitRepoId "$REPO_ID" \

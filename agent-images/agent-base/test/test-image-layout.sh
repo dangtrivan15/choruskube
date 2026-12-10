@@ -17,7 +17,7 @@ fail() { FAIL=$((FAIL + 1)); echo "  FAIL: $1"; }
 has() { grep -x -F -e "$2" "$1" >/dev/null 2>&1; }
 hasre() { grep -E -e "$2" "$1" >/dev/null 2>&1; }
 
-TOOLS="report-result fetch-github-token check-decision list-decisions send-heartbeat send-callback record-base artifact create-proposal list-proposals register-pr check-prs update-proposal create-story create-task create-dependency create-milestone get-roadmap-graph propose-roadmap update-task-status run-all-tests harvest-junit.js heavy-job-shim system_prompt.md"
+TOOLS="report-result fetch-github-token check-decision list-decisions send-heartbeat send-callback record-base artifact create-proposal list-proposals register-pr check-prs update-proposal create-story create-task create-dependency create-milestone get-roadmap-graph propose-roadmap update-task-status run-all-tests harvest-junit.js heavy-job-shim system_prompt.md session-loop"
 
 if [ ! -f "$BASE_DF" ]; then
   fail "agent-base/Dockerfile exists ($BASE_DF)"
@@ -35,7 +35,7 @@ df_lines="$(grep -v '^[[:space:]]*#' "$BASE_DF" | grep -v '^[[:space:]]*$')"
 last_line() { printf '%s\n' "$df_lines" | grep -n -x -F -e "$1" | tail -1 | cut -d: -f1; }
 user_n="$(last_line 'USER 1000')"
 wd_n="$(last_line 'WORKDIR /workspace')"
-ep_n="$(last_line 'ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]')"
+ep_n="$(last_line 'ENTRYPOINT ["/usr/local/bin/session-loop"]')"
 [ -n "$user_n" ] && [ -n "$wd_n" ] && [ -n "$ep_n" ] && [ "$user_n" -lt "$ep_n" ] && [ "$wd_n" -lt "$ep_n" ] \
   && ok "USER 1000 and WORKDIR /workspace precede the ENTRYPOINT" || fail "USER/WORKDIR/ENTRYPOINT order ($user_n $wd_n $ep_n)"
 [ "$(printf '%s\n' "$df_lines" | grep '^USER ' | tail -1)" = 'USER 1000' ] \
@@ -46,8 +46,8 @@ ep_n="$(last_line 'ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]')"
 if grep '^WORKDIR ' "$CC_DF" >/dev/null 2>&1; then
   [ "$(grep '^WORKDIR ' "$CC_DF" | tail -1)" = 'WORKDIR /workspace' ] && ok "claude-code's last WORKDIR is /workspace" || fail "claude-code last WORKDIR"
 fi
-[ "$(printf '%s\n' "$df_lines" | tail -1)" = 'ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]' ] \
-  && ok "the ENTRYPOINT is agent-base's last instruction" || fail "ENTRYPOINT is last"
+[ "$(printf '%s\n' "$df_lines" | tail -1)" = 'ENTRYPOINT ["/usr/local/bin/session-loop"]' ] \
+  && ok "the session loop is the ENTRYPOINT, agent-base's last instruction" || fail "session-loop ENTRYPOINT is last"
 [ "$(grep -c -E '^(ENTRYPOINT|CMD) ' "$BASE_DF")" = 1 ] && ok "agent-base declares one ENTRYPOINT and no CMD" || fail "agent-base ENTRYPOINT/CMD count"
 has "$BASE_DF" 'COPY entrypoint.sh /usr/local/bin/entrypoint.sh' && ok "agent-base copies the driver" || fail "driver copy"
 hasre "$BASE_DF" '^[[:space:]]+/usr/local/bin/entrypoint.sh$' && ok "the driver is in the chmod +x list" || fail "driver chmod"
@@ -68,7 +68,7 @@ for t in $TOOLS; do
         && ok "$t is in the chmod +x list" || fail "$t is in the chmod +x list" ;;
   esac
 done
-[ "$n" = 24 ] && ok "24 tool files checked" || fail "tool count $n"
+[ "$n" = 25 ] && ok "25 tool files checked" || fail "tool count $n"
 
 [ -f "$BASE/.dockerignore" ] && has "$BASE/.dockerignore" Dockerfile && has "$BASE/.dockerignore" .dockerignore \
   && ok "agent-base/.dockerignore lists Dockerfile and .dockerignore" || fail "agent-base/.dockerignore"

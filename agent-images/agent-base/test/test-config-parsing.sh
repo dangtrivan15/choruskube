@@ -1,6 +1,8 @@
 #!/bin/bash
 # Unit tests for entrypoint.sh logic fragments (no live container needed)
 set -euo pipefail
+# Inside a warm pod this names the pod's own config, which every fixture here replaces.
+unset CHORUSKUBE_CONFIG
 
 PASS=0
 FAIL=0
@@ -978,6 +980,38 @@ run_branches "quota_exhausted|s1|limit text|||1787230680"
 grep -q '^ERROR:quota exhausted; resuming at ' <<< "$BR_OUT" && br_has 'RESULT:limit text' && br_has 'ATTEMPTS:1' \
   && ok "a quota outcome without an error text still names the quota" \
   || fail "a quota outcome without an error text still names the quota ($BR_OUT)"
+
+# --- Test: a warm pod's later node reads the config CHORUSKUBE_CONFIG names ---
+# The anchor is the JOB_SECRET check, reached only once the config was found and read.
+WARM_CONFIG="$TESTDIR/warm-node/config.json"
+mkdir -p "$(dirname "$WARM_CONFIG")"
+echo '{"run_id":"r","node_execution_id":"n","prompt":"p"}' > "$WARM_CONFIG"
+set +e
+WARM_OUT=$(env -u JOB_SECRET CHORUSKUBE_CONFIG="$WARM_CONFIG" bash "$ENTRYPOINT" 2>&1)
+set -e
+grep -q "JOB_SECRET environment variable not set" <<< "$WARM_OUT" && ! grep -q "not found" <<< "$WARM_OUT" \
+  && ok "CHORUSKUBE_CONFIG names the config the driver reads" \
+  || fail "CHORUSKUBE_CONFIG names the config the driver reads ($WARM_OUT)"
+
+# The agent is told where its node's config is, so the prompt must name the copy the driver read.
+prompt_for_config() {
+  # $1 = CONFIG_FILE; prints the composed SYSTEM_PROMPT.
+  {
+    grep '^MOUNTED_CONFIG_FILE=' "$ENTRYPOINT"
+    printf 'CONFIG_FILE=%q\n' "$1"
+    awk '/^# Build system prompt/{f=1} /^RUN_LOG_PATH=/{f=0} f' "$ENTRYPOINT" \
+      | sed "s#/usr/local/share/choruskube/system_prompt.md#$TESTDIR/warm-prompt.md#g"
+    echo 'printf "%s" "$SYSTEM_PROMPT"'
+  } > "$TESTDIR/warm-prompt.sh"
+  bash "$TESTDIR/warm-prompt.sh"
+}
+printf 'Read /workspace/config.json first.\nThen /workspace/config.json again.\n' > "$TESTDIR/warm-prompt.md"
+[ "$(prompt_for_config "$WARM_CONFIG")" = "$(printf 'Read %s first.\nThen %s again.' "$WARM_CONFIG" "$WARM_CONFIG")" ] \
+  && ok "the system prompt names the config the driver read" \
+  || fail "the system prompt names the config the driver read ($(prompt_for_config "$WARM_CONFIG"))"
+[ "$(prompt_for_config /workspace/config.json)" = "$(printf 'Read /workspace/config.json first.\nThen /workspace/config.json again.')" ] \
+  && ok "without CHORUSKUBE_CONFIG the system prompt is the template's" \
+  || fail "without CHORUSKUBE_CONFIG the system prompt is the template's"
 
 # --- Summary ---
 echo ""

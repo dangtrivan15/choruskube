@@ -118,9 +118,12 @@ repo_sessions_write_mcp_config() {
         }}}' > "$dir/mcp.json"
 }
 
+# The base names the mounted config; a warm pod's later node runs on the copy CHORUSKUBE_CONFIG names.
 repo_sessions_write_system_prompt() {
-    local out="$1/repo-session-system-prompt.md"
-    cat "$REPO_SESSION_BASE_PROMPT" > "$out" \
+    local out="$1/repo-session-system-prompt.md" mounted=/workspace/config.json base
+    base=$(cat "$REPO_SESSION_BASE_PROMPT" && printf x) || return 1
+    base="${base%x}"
+    printf '%s' "${base//"$mounted"/${CHORUSKUBE_CONFIG:-$mounted}}" > "$out" \
         && printf '\n' >> "$out" \
         && cat "$REPO_SESSION_PROMPT" >> "$out"
 }

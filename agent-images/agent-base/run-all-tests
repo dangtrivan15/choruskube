@@ -24,7 +24,7 @@ set -uo pipefail
 # otherwise. The entrypoint translates the exit code into the node decision
 # (passed/failed).
 
-CONFIG=/workspace/config.json
+CONFIG="${CHORUSKUBE_CONFIG:-/workspace/config.json}"
 REPORT=/workspace/out/test_report.md
 mkdir -p /workspace/out
 

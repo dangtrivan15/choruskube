@@ -1,6 +1,8 @@
 #!/bin/bash
 # Unit tests for mock-agent.sh logic fragments (no live container needed)
 set -euo pipefail
+# Inside a warm pod this names the pod's own config, which every fixture here replaces.
+unset CHORUSKUBE_CONFIG
 
 PASS=0
 FAIL=0

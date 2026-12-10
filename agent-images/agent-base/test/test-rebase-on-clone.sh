@@ -295,11 +295,12 @@ jq -n --arg ua "file://$TESTDIR/wired-a.git" --arg pa "$C9/repo/wired-a" \
   '{repos: [{id: "id-a", name: "wired-a", url: $ua, local_path: $pa, working_branch: "run"},
             {id: "id-b", name: "wired-b", url: $ub, local_path: $pb}]}' > "$C9/config.json"
 {
+  printf 'CONFIG_FILE=%q\n' "$C9/config.json"
   echo 'SYSTEM_PROMPT=""'
   echo 'REPO_URL=""'
   echo 'WORKING_BRANCH=""'
   echo 'REPO_SESSIONS=false'
-  awk '/^# --- Step 3:/{f=1} f{print} f && /^fi$/{exit}' "$ENTRYPOINT" | sed "s#/workspace/config.json#$C9/config.json#g"
+  awk '/^# --- Step 3:/{f=1} f{print} f && /^fi$/{exit}' "$ENTRYPOINT"
 } > "$C9/step3.sh"
 rc_run "$C9" < "$C9/step3.sh"
 [ "$RC_RC" -eq 0 ] && ok "multi-repo Step 3: exits 0" || fail "multi-repo Step 3: exits 0 ($RC_OUT)"
@@ -326,12 +327,12 @@ C10="$TESTDIR/case10"
 mkdir -p "$C10"
 echo '{}' > "$C10/config.json"
 {
+  printf 'CONFIG_FILE=%q\n' "$C10/config.json"
   echo 'SYSTEM_PROMPT=""'
   printf 'REPO_URL=%q\n' "file://$TESTDIR/wired-single.git"
   echo 'WORKING_BRANCH=run'
   echo 'REPO_SESSIONS=false'
-  awk '/^# --- Step 3:/{f=1} f{print} f && /^fi$/{exit}' "$ENTRYPOINT" \
-    | sed -e "s#/workspace/config.json#$C10/config.json#g" -e "s#/workspace/repo#$C10/repo#g"
+  awk '/^# --- Step 3:/{f=1} f{print} f && /^fi$/{exit}' "$ENTRYPOINT" | sed -e "s#/workspace/repo#$C10/repo#g"
 } > "$C10/step3.sh"
 rc_run "$C10" < "$C10/step3.sh"
 [ "$RC_RC" -eq 0 ] && ok "single-repo Step 3: exits 0" || fail "single-repo Step 3: exits 0 ($RC_OUT)"
@@ -340,6 +341,111 @@ grep -q "f.txt" "$C10/in/rebase_status.md" 2>/dev/null \
   || fail "single-repo Step 3: conflict surfaced to the agent ($RC_OUT)"
 [ -e "$C10/recorded" ] && ok "single-repo Step 3: record-base still called" \
   || fail "single-repo Step 3: record-base still called"
+
+# --- Tests 11-14: a warm pod's next node resets the clone the previous node left ---
+# step3_single <case dir> <url> <run branch>: runs Step 3 in single-repo mode against <case dir>/repo.
+step3_single() {
+  [ -f "$1/config.json" ] || { mkdir -p "$1" && echo '{}' > "$1/config.json"; }
+  {
+    printf 'CONFIG_FILE=%q\n' "$1/config.json"
+    echo 'SYSTEM_PROMPT=""'
+    printf 'REPO_URL=%q\n' "$2"
+    printf 'WORKING_BRANCH=%q\n' "$3"
+    echo 'REPO_SESSIONS=false'
+    awk '/^# --- Step 3:/{f=1} f{print} f && /^fi$/{exit}' "$ENTRYPOINT" | sed -e "s#/workspace/repo#$1/repo#g"
+  } > "$1/step3.sh"
+  rc_run "$1" < "$1/step3.sh"
+}
+
+# leave_leftovers <clone>: what a node can leave in a clone, plus a marker that dies with a re-clone.
+leave_leftovers() {
+  echo untracked > "$1/untracked.txt"
+  mkdir -p "$1/newdir" && echo x > "$1/newdir/f"
+  echo ignored > "$1/ignored.txt"
+  echo local > "$1/local.txt"
+  git -C "$1" add local.txt
+  git -C "$1" commit -q -m "never pushed"
+  echo dirty > "$1/f.txt"
+  touch "$1/.git/node1-marker"
+}
+
+# reset_state <clone>: one line naming what survived the reset.
+reset_state() {
+  local f out=""
+  for f in untracked.txt newdir ignored.txt local.txt .git/node1-marker; do
+    [ -e "$1/$f" ] && out="$out $f=kept" || out="$out $f=gone"
+  done
+  echo "${out# } f.txt=$(cat "$1/f.txt")"
+}
+
+rc_origin warm-single main
+rc_commit warm-single main .gitignore ignored.txt
+rc_commit warm-single run r.txt run-v1
+C11="$TESTDIR/case11"
+step3_single "$C11" "file://$TESTDIR/warm-single.git" run
+[ "$RC_RC" -eq 0 ] && grep -q '^Cloning ' <<< "$RC_OUT" && ok "warm single repo: the first node clones" \
+  || fail "warm single repo: the first node clones ($RC_OUT)"
+leave_leftovers "$C11/repo"
+rc_commit warm-single run r.txt run-v2
+step3_single "$C11" "file://$TESTDIR/warm-single.git" run
+[ "$RC_RC" -eq 0 ] && ! grep -q '^Cloning ' <<< "$RC_OUT" && ok "warm single repo: the next node resets instead of cloning" \
+  || fail "warm single repo: the next node resets instead of cloning ($RC_OUT)"
+[ "$(reset_state "$C11/repo")" = "untracked.txt=gone newdir=gone ignored.txt=kept local.txt=gone .git/node1-marker=kept f.txt=base" ] \
+  && ok "warm single repo: untracked files and local work are gone, ignored files survive" \
+  || fail "warm single repo: reset state ($(reset_state "$C11/repo"))"
+[ "$(git -C "$C11/repo" rev-parse --abbrev-ref HEAD)" = run ] && [ "$(cat "$C11/repo/r.txt")" = run-v2 ] \
+  && [ "$(git -C "$C11/repo" rev-parse --abbrev-ref 'run@{upstream}' 2>/dev/null)" = origin/run ] \
+  && ok "warm single repo: on the run branch at origin's tip, tracking it as a clone would" \
+  || fail "warm single repo: branch $(git -C "$C11/repo" rev-parse --abbrev-ref HEAD), r.txt $(cat "$C11/repo/r.txt")"
+[ -e "$C11/recorded" ] && ok "warm single repo: the base is still recorded" || fail "warm single repo: the base is still recorded"
+
+rc_origin warm-a main
+rc_commit warm-a main .gitignore ignored.txt
+rc_commit warm-a run r.txt run-v1
+rc_origin warm-b main
+rc_commit warm-b main .gitignore ignored.txt
+C12="$TESTDIR/case12"
+mkdir -p "$C12"
+jq -n --arg ua "file://$TESTDIR/warm-a.git" --arg pa "$C12/repo/warm-a" \
+  --arg ub "file://$TESTDIR/warm-b.git" --arg pb "$C12/repo/warm-b" \
+  '{repos: [{id: "id-a", name: "warm-a", url: $ua, local_path: $pa, working_branch: "run"},
+            {id: "id-b", name: "warm-b", url: $ub, local_path: $pb}]}' > "$C12/config.json"
+step3_single "$C12" "" ""
+[ "$RC_RC" -eq 0 ] && [ -d "$C12/repo/warm-a/.git" ] && [ -d "$C12/repo/warm-b/.git" ] \
+  && ok "warm multi-repo: the first node clones both" || fail "warm multi-repo: the first node clones both ($RC_OUT)"
+leave_leftovers "$C12/repo/warm-a"
+leave_leftovers "$C12/repo/warm-b"
+rc_commit warm-b main f.txt main-v2
+step3_single "$C12" "" ""
+[ "$RC_RC" -eq 0 ] && ! grep -q '^Cloning ' <<< "$RC_OUT" && ok "warm multi-repo: the next node resets every clone" \
+  || fail "warm multi-repo: the next node resets every clone ($RC_OUT)"
+[ "$(reset_state "$C12/repo/warm-a")" = "untracked.txt=gone newdir=gone ignored.txt=kept local.txt=gone .git/node1-marker=kept f.txt=base" ] \
+  && [ "$(git -C "$C12/repo/warm-a" rev-parse --abbrev-ref HEAD)" = run ] \
+  && ok "warm multi-repo: the branch repo is back on origin's run branch, ignored files kept" \
+  || fail "warm multi-repo: warm-a ($(reset_state "$C12/repo/warm-a"))"
+[ "$(reset_state "$C12/repo/warm-b")" = "untracked.txt=gone newdir=gone ignored.txt=kept local.txt=gone .git/node1-marker=kept f.txt=main-v2" ] \
+  && [ "$(git -C "$C12/repo/warm-b" rev-parse --abbrev-ref HEAD)" = main ] \
+  && ok "warm multi-repo: the branchless repo is on origin's new default tip, ignored files kept" \
+  || fail "warm multi-repo: warm-b ($(reset_state "$C12/repo/warm-b"))"
+
+# A run branch the previous node never pushed starts again from the default branch, untracked.
+rc_origin warm-fresh main
+C13="$TESTDIR/case13"
+step3_single "$C13" "file://$TESTDIR/warm-fresh.git" fresh
+leave_leftovers "$C13/repo"
+step3_single "$C13" "file://$TESTDIR/warm-fresh.git" fresh
+[ "$RC_RC" -eq 0 ] && [ "$(git -C "$C13/repo" rev-parse --abbrev-ref HEAD)" = fresh ] \
+  && [ "$(git -C "$C13/repo" rev-parse HEAD)" = "$(git -C "$TESTDIR/warm-fresh.git" rev-parse main)" ] \
+  && ! git -C "$C13/repo" rev-parse --abbrev-ref 'fresh@{upstream}' > /dev/null 2>&1 \
+  && ok "warm, unpushed run branch: back at the default tip with no upstream, as a clone leaves it" \
+  || fail "warm, unpushed run branch: $(git -C "$C13/repo" rev-parse --abbrev-ref HEAD) ($RC_OUT)"
+
+# A clone of another origin at the path is replaced, not reset.
+rc_origin warm-other main
+step3_single "$C13" "file://$TESTDIR/warm-other.git" ""
+[ "$RC_RC" -eq 0 ] && [ "$(git -C "$C13/repo" remote get-url origin)" = "file://$TESTDIR/warm-other.git" ] \
+  && [ ! -e "$C13/repo/.git/node1-marker" ] \
+  && ok "warm repo of another origin: cloned again" || fail "warm repo of another origin: cloned again ($RC_OUT)"
 
 # --- Summary ---
 echo ""

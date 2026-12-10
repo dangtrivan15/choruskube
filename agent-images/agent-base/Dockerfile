@@ -72,6 +72,7 @@ COPY run-all-tests /usr/local/bin/run-all-tests
 COPY harvest-junit.js /usr/local/bin/harvest-junit.js
 COPY system_prompt.md /usr/local/share/choruskube/system_prompt.md
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY session-loop /usr/local/bin/session-loop
 RUN chmod +x /usr/local/bin/report-result \
     /usr/local/bin/fetch-github-token \
     /usr/local/bin/check-decision \
@@ -93,6 +94,7 @@ RUN chmod +x /usr/local/bin/report-result \
     /usr/local/bin/propose-roadmap \
     /usr/local/bin/update-task-status \
     /usr/local/bin/run-all-tests \
+    /usr/local/bin/session-loop \
     /usr/local/bin/entrypoint.sh
 
 # Heavy-tool shims: PATH-first symlinks that serialize memory-heavy tools pod-wide.
@@ -112,4 +114,5 @@ RUN mkdir -p /workspace && chown agent:agent /workspace
 USER 1000
 WORKDIR /workspace
 
-ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+# Without the session loop a warm pod serves only its first node: it never says hello, so it is never claimed.
+ENTRYPOINT ["/usr/local/bin/session-loop"]
