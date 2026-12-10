@@ -2,34 +2,20 @@ apiVersion: v1
 id: agent-workload
 type: ai/agent
 displayName: Agent workload
-description: >-
-  One container (or Kubernetes Job) per node execution, launched by the Worker
-  from a published agent image. It runs an agent runtime (Claude Code today)
-  for an AI node, or a command for a script node, against a /workspace of
-  config.json, in/, out/ and the cloned repos. It authenticates with its own
-  execution's job secret and moves artifacts only through presigned URLs; it
-  never holds an object-store or database credential.
+description: One container (or Kubernetes Job) per node execution, launched by the Worker from a published agent image. It runs an agent runtime (Claude Code today) for an AI node, or a command for a script node, against a /workspace of config.json, in/, out/ and the cloned repos. It authenticates with its own execution's job secret and moves artifacts only through presigned URLs; it never holds an object-store or database credential.
 codeRefs:
   - agent-images
 nodes:
   - id: entrypoint
     type: compute/function
     displayName: Entrypoint
-    description: >-
-      The node's whole lifecycle: read config.json, pull inputs and the run
-      log, clone and rebase each repo, build the system prompt, run the agent
-      runtime or the script, verify, upload outputs, call back. Vendor-neutral:
-      it reaches the runtime only through a JSON request and result.
+    description: "The node's whole lifecycle: read config.json, pull inputs and the run log, clone and rebase each repo, build the system prompt, run the agent runtime or the script, verify, upload outputs, call back. Vendor-neutral: it reaches the runtime only through a JSON request and result."
     codeRefs:
       - agent-images/agent-base/entrypoint.sh
   - id: claude-runtime
     type: compute/function
     displayName: Claude Code runtime adapter
-    description: >-
-      The executable agent-runtime-claude-code behind the driver's runtime
-      contract: prepare, run, finish, and export and import of a parked
-      session. It builds the Claude Code invocation, parses its stream,
-      detects a quota stop and runs the repo sessions.
+    description: "The executable agent-runtime-claude-code behind the driver's runtime contract: prepare, run, finish, and export and import of a parked session. It builds the Claude Code invocation, parses its stream, detects a quota stop and runs the repo sessions."
     codeRefs:
       - agent-images/claude-code/agent-runtime-claude-code
       - agent-images/claude-code/quota-lib.sh
@@ -38,22 +24,16 @@ nodes:
   - id: mock-runtime
     type: compute/function
     displayName: Mock runtime adapter (e2e image only)
-    description: >-
-      The executable agent-runtime-mock: a second runtime behind the same
-      contract, picking its scenario from the first prompt line matching "mock-runtime: " and parking
-      natively on a quota stop. Installed only in the claude-code:e2e image.
+    description: 'The executable agent-runtime-mock: a second runtime behind the same contract, picking its scenario from the first prompt line matching "mock-runtime: " and parking natively on a quota stop. Installed only in the claude-code:e2e image.'
     codeRefs:
       - agent-images/claude-code/agent-runtime-mock
       - agent-images/claude-code/mock-agent.sh
   - id: claude-code
     type: ai/agent
-    args: { framework: Custom }
     displayName: Claude Code session
-    description: >-
-      The AI node's agent, with the image's system prompt template and its
-      generic baked skills. Repo-specific agent configuration comes from each
-      cloned repo. The image is claude-code, or choruskube-dev on top of it
-      with a fuller toolchain.
+    description: The AI node's agent, with the image's system prompt template and its generic baked skills. Repo-specific agent configuration comes from each cloned repo. The image is claude-code, or choruskube-dev on top of it with a fuller toolchain.
+    args:
+      framework: Custom
     codeRefs:
       - agent-images/agent-base/Dockerfile
       - agent-images/claude-code/Dockerfile
@@ -63,10 +43,7 @@ nodes:
   - id: artifact-cli
     type: compute/function
     displayName: Artifact transfer
-    description: >-
-      Moves files through presigned URLs the API server signs for this
-      execution, declaring each upload's exact size, and tells a missing
-      object from a failed transfer.
+    description: Moves files through presigned URLs the API server signs for this execution, declaring each upload's exact size, and tells a missing object from a failed transfer.
     codeRefs:
       - agent-images/agent-base/artifact
   - id: decision-cli
@@ -80,9 +57,7 @@ nodes:
   - id: roadmap-cli
     type: compute/function
     displayName: Roadmap tools
-    description: >-
-      Read the roadmap and propose changes to it. A run whose workflow declares
-      a roadmap gate may only propose; the direct create routes are refused.
+    description: Read the roadmap and propose changes to it. A run whose workflow declares a roadmap gate may only propose; the direct create routes are refused.
     codeRefs:
       - agent-images/agent-base/get-roadmap-graph
       - agent-images/agent-base/propose-roadmap
@@ -101,10 +76,7 @@ nodes:
   - id: worker-link
     type: compute/function
     displayName: Callback, heartbeat and token fetch
-    description: >-
-      Calls the Worker that launched this workload: the final result, a
-      heartbeat only while Claude's output stream advances, and the run's
-      GitHub token.
+    description: "Calls the Worker that launched this workload: the final result, a heartbeat only while Claude's output stream advances, and the run's GitHub token."
     codeRefs:
       - agent-images/agent-base/send-callback
       - agent-images/agent-base/send-heartbeat
@@ -119,9 +91,7 @@ nodes:
   - id: dind-sidecar
     type: compute/container
     displayName: Docker-in-Docker sidecar
-    description: >-
-      Optional Docker daemon beside the agent for builds and test stacks,
-      pre-warmed with baked images; a project may name its own image.
+    description: Optional Docker daemon beside the agent for builds and test stacks, pre-warmed with baked images; a project may name its own image.
     codeRefs:
       - agent-images/choruskube-dind
 edges:
