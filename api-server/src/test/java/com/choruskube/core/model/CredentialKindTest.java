@@ -19,8 +19,10 @@ class CredentialKindTest {
     }
 
     @Test
-    void fromWire_claude_isTheAnthropicAliasOldWorkersSend() {
-        assertThat(CredentialKind.fromWire("claude")).isEqualTo(CredentialKind.ANTHROPIC);
+    void fromWire_claude_isUnknown() {
+        assertThatThrownBy(() -> CredentialKind.fromWire("claude"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("claude");
     }
 
     @Test

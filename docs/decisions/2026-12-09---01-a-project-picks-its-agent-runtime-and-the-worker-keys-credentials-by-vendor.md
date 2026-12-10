@@ -1,6 +1,6 @@
 # A project picks its agent runtime, and the Worker keys model credentials by vendor
 
-**Status:** current; its Compatibility section no longer holds for the Worker, the driver and the agent image, which speak only the vendor-keyed names; the api-server side follows in a later change
+**Status:** current; its Compatibility section, the "What operators see" rows describing legacy names and its reason-prefix table (four prefixes; the allowlist now takes `data:` and `vendor:` only) are superseded by [2026-12-10---01-the-worker-and-the-agent-speak-only-the-vendor-keyed-names](2026-12-10---01-the-worker-and-the-agent-speak-only-the-vendor-keyed-names.md)
 
 ## Context
 

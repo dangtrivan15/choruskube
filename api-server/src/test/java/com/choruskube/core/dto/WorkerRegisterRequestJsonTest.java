@@ -25,7 +25,7 @@ class WorkerRegisterRequestJsonTest {
 
     private static final String VALID_HEALTH = ",\"credentialHealth\":["
             + "{\"kind\":\"github\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"" + CHECKED_AT + "\"},"
-            + "{\"kind\":\"claude\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"" + CHECKED_AT + "\"},"
+            + "{\"kind\":\"anthropic\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"" + CHECKED_AT + "\"},"
             + "{\"kind\":\"registry\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"" + CHECKED_AT + "\"}]";
 
     private String bodyWith(String credentialSourceField) {
@@ -116,7 +116,7 @@ class WorkerRegisterRequestJsonTest {
         String health = ",\"credentialHealth\":["
                 + "{\"kind\":\"github\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"" + CHECKED_AT
                 + "\"},"
-                + "{\"kind\":\"claude\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"" + CHECKED_AT
+                + "{\"kind\":\"anthropic\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"" + CHECKED_AT
                 + "\"}]";
 
         assertThatThrownBy(() -> mapper.readValue(
@@ -132,7 +132,7 @@ class WorkerRegisterRequestJsonTest {
                 + "\"},"
                 + "{\"kind\":\"github\",\"status\":\"VALID\",\"detail\":\"\",\"checkedAt\":\"" + CHECKED_AT
                 + "\"},"
-                + "{\"kind\":\"claude\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"" + CHECKED_AT
+                + "{\"kind\":\"anthropic\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"" + CHECKED_AT
                 + "\"}]";
 
         assertThatThrownBy(() -> mapper.readValue(
@@ -167,7 +167,8 @@ class WorkerRegisterRequestJsonTest {
     void credentialHealthMissingCheckedAt_fails() {
         String health = ",\"credentialHealth\":["
                 + "{\"kind\":\"github\",\"status\":\"NOT_HELD\",\"detail\":\"\"},"
-                + "{\"kind\":\"claude\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"" + CHECKED_AT + "\"},"
+                + "{\"kind\":\"anthropic\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"" + CHECKED_AT
+                + "\"},"
                 + "{\"kind\":\"registry\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"" + CHECKED_AT
                 + "\"}]";
 
@@ -183,7 +184,8 @@ class WorkerRegisterRequestJsonTest {
         String health = ",\"credentialHealth\":["
                 + "{\"kind\":\"github\",\"status\":\"UNREACHABLE\",\"detail\":\"" + tooLong + "\",\"checkedAt\":\""
                 + CHECKED_AT + "\"},"
-                + "{\"kind\":\"claude\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"" + CHECKED_AT + "\"},"
+                + "{\"kind\":\"anthropic\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"" + CHECKED_AT
+                + "\"},"
                 + "{\"kind\":\"registry\",\"status\":\"NOT_HELD\",\"detail\":\"\",\"checkedAt\":\"" + CHECKED_AT
                 + "\"}]";
 
@@ -212,17 +214,6 @@ class WorkerRegisterRequestJsonTest {
     }
 
     @Test
-    void oldWorkerKinds_accepted() throws Exception {
-        WorkerRegisterRequest request = mapper.readValue(
-                bodyWith(",\"credentialSource\":\"local\"", healthOf("claude", "registry")),
-                WorkerRegisterRequest.class);
-
-        assertThat(request.credentialHealth())
-                .extracting(WorkerCredentialHealth::kind)
-                .contains(com.choruskube.core.model.CredentialKind.ANTHROPIC);
-    }
-
-    @Test
     void newWorkerKinds_accepted() throws Exception {
         WorkerRegisterRequest request = mapper.readValue(
                 bodyWith(",\"credentialSource\":\"local\"", healthOf("anthropic", "registry")),
@@ -232,9 +223,9 @@ class WorkerRegisterRequestJsonTest {
     }
 
     @Test
-    void claudeAndAnthropicTogether_refused() {
+    void claudeKind_refused() {
         assertThatThrownBy(() -> mapper.readValue(
-                        bodyWith(",\"credentialSource\":\"local\"", healthOf("claude", "anthropic")),
+                        bodyWith(",\"credentialSource\":\"local\"", healthOf("claude", "registry")),
                         WorkerRegisterRequest.class))
                 .isInstanceOf(ValueInstantiationException.class)
                 .hasCauseInstanceOf(IllegalArgumentException.class);

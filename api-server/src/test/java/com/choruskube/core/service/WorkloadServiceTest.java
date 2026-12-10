@@ -189,7 +189,7 @@ class WorkloadServiceTest {
 
         assertEquals("test-image:latest", response.image());
         assertFalse(response.enableDocker());
-        assertEquals("oauth-secret", response.claudeOAuthToken());
+        assertEquals(Map.of("anthropic", "oauth-secret"), response.modelCredentials());
         assertNull(response.registryCredentials());
         assertNull(response.namespace());
         assertEquals(DEFAULT_SERVICE_ACCOUNT, response.serviceAccount());
@@ -321,7 +321,7 @@ class WorkloadServiceTest {
         var response = serviceWithoutCredentialBean.prepareWorkload(
                 runId, nodeExecId, new PrepareWorkloadRequest(templateNodeId, Map.of()));
 
-        assertNull(response.claudeOAuthToken());
+        assertNull(response.modelCredentials());
         assertNull(response.registryCredentials());
     }
 
@@ -369,7 +369,7 @@ class WorkloadServiceTest {
 
         var response = service.prepareWorkload(runId, nodeExecId, new PrepareWorkloadRequest(templateNodeId, Map.of()));
 
-        assertEquals("oauth-secret", response.claudeOAuthToken());
+        assertEquals(Map.of("anthropic", "oauth-secret"), response.modelCredentials());
         assertEquals(
                 new PrepareWorkloadResponse.RegistryCredentialsDto("registry.example.test", "svc-account", "s3cr3t"),
                 response.registryCredentials());
@@ -562,7 +562,7 @@ class WorkloadServiceTest {
         var request = new PrepareWorkloadRequest(templateNodeId, Map.of("executor_type", "script"));
         var response = service.prepareWorkload(runId, nodeExecId, request);
 
-        assertNull(response.claudeOAuthToken());
+        assertNull(response.modelCredentials());
         verify(agentCredentialResolver).resolve(runId, null);
     }
 
@@ -1041,7 +1041,6 @@ class WorkloadServiceTest {
                 "anthropic");
 
         assertEquals(Map.of("anthropic", "tok"), response.modelCredentials());
-        assertEquals("tok", response.claudeOAuthToken());
     }
 
     @Test
@@ -1049,7 +1048,6 @@ class WorkloadServiceTest {
         var response = prepareWith("script", "{}", WorkloadAgentCredentials.NONE, null);
 
         assertNull(response.modelCredentials());
-        assertNull(response.claudeOAuthToken());
     }
 
     @Test
@@ -1068,11 +1066,10 @@ class WorkloadServiceTest {
     }
 
     @Test
-    void prepareWorkload_otherVendor_sendsNoLegacyField() {
+    void prepareWorkload_otherVendor_keysByThatVendor() {
         var response = prepareWith(
                 "ai", "{\"runtime\":\"rt2\",\"model_vendor\":\"v2\"}", new WorkloadAgentCredentials("c", null), "v2");
 
         assertEquals(Map.of("v2", "c"), response.modelCredentials());
-        assertNull(response.claudeOAuthToken());
     }
 }

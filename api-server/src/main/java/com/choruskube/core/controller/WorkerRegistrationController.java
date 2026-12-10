@@ -7,10 +7,16 @@ import com.choruskube.core.service.SingleFleetWorkerRegistrar;
 import com.choruskube.core.service.WorkerRegistrar;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.util.Map;
+import java.util.Objects;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -31,6 +37,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/worker")
 public class WorkerRegistrationController {
+
+    private static final Logger log = LoggerFactory.getLogger(WorkerRegistrationController.class);
 
     private final WorkerRegistrar registrar;
 
@@ -57,5 +65,21 @@ public class WorkerRegistrationController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         return ResponseEntity.ok(registrar.register(token, request));
+    }
+
+    /**
+     * Spring's default 400 body for an unreadable request says only "Failed to read request", which leaves a Worker
+     * operator guessing. This returns the request's own validation message and nothing else.
+     */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Map<String, String>> unreadable(HttpMessageNotReadableException ex) {
+        Throwable cause = ex.getCause();
+        while (cause != null && !(cause instanceof IllegalArgumentException)) {
+            cause = cause.getCause();
+        }
+        String error = Objects.requireNonNullElse(cause != null ? cause.getMessage() : null, "Failed to read request");
+        String loggable = error.replaceAll("[\\r\\n]", " ");
+        log.warn("Worker registration refused: {}", loggable.length() > 200 ? loggable.substring(0, 200) : loggable);
+        return ResponseEntity.badRequest().body(Map.of("error", error));
     }
 }

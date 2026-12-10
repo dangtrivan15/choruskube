@@ -10,7 +10,6 @@ public record PrepareWorkloadResponse(
         String agentMemoryRequest,
         String dindMemoryRequest,
         boolean memoryCeilingExempt,
-        String claudeOAuthToken,
         RegistryCredentialsDto registryCredentials,
         String namespace,
         String serviceAccount,

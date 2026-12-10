@@ -152,7 +152,6 @@ class RetiredCredentialSettingsIntegrationTest extends SharedContextTest {
 
         PrepareWorkloadResponse response = objectMapper.readValue(json, PrepareWorkloadResponse.class);
         assertThat(response.image()).isEqualTo("test:latest");
-        assertThat(response.claudeOAuthToken()).isNull();
         assertThat(response.modelCredentials()).isNull();
         assertThat(response.registryCredentials()).isNull();
     }

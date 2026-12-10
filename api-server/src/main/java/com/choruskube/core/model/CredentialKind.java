@@ -24,16 +24,9 @@ public enum CredentialKind {
         return wire;
     }
 
-    /**
-     * Throws on anything other than a known wire value — there is no default. {@code "claude"} is
-     * read as {@link #ANTHROPIC}: a Worker built before the rename still reports it, and refusing
-     * it would refuse that Worker's registration.
-     */
+    /** Throws on anything other than a known wire value — there is no default and no alias. */
     @JsonCreator
     public static CredentialKind fromWire(String value) {
-        if ("claude".equals(value)) {
-            return ANTHROPIC;
-        }
         for (CredentialKind kind : values()) {
             if (kind.wire.equals(value)) {
                 return kind;
