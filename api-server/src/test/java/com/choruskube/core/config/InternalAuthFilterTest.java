@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.model.*;
 import com.choruskube.core.model.enums.ExecutorType;
+import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
 import com.choruskube.core.repository.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -347,5 +348,62 @@ public class InternalAuthFilterTest extends SharedContextTest {
                         .content("{\"issueNumber\":7}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error").value("Missing or invalid Authorization header"));
+    }
+
+    // ── a Worker forwarding its agent's call: the third tier ──────────────────────
+
+    private String liveRoute(java.util.UUID runId) {
+        return "/internal/runs/" + runId + "/node-executions/" + exec.getId() + "/valid-decisions";
+    }
+
+    private void setStatus(NodeExecutionStatus status) {
+        exec.setStatus(status);
+        execRepo.saveAndFlush(exec);
+    }
+
+    @Test
+    void workerCredential_onLiveExecutionAgentRoute_isAllowed() throws Exception {
+        setStatus(NodeExecutionStatus.running);
+        mockMvc.perform(get(liveRoute(run.getId())).header("Authorization", "Bearer test-fleet"))
+                .andExpect(status().is(org.hamcrest.Matchers.not(401)));
+    }
+
+    @Test
+    void workerCredential_onPendingExecution_isAllowed() throws Exception {
+        setStatus(NodeExecutionStatus.pending);
+        mockMvc.perform(get(liveRoute(run.getId())).header("Authorization", "Bearer test-fleet"))
+                .andExpect(status().is(org.hamcrest.Matchers.not(401)));
+    }
+
+    @Test
+    void workerCredential_onFinishedExecution_isUnauthorized() throws Exception {
+        setStatus(NodeExecutionStatus.completed);
+        mockMvc.perform(get(liveRoute(run.getId())).header("Authorization", "Bearer test-fleet"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("Invalid or insufficient Bearer token"));
+    }
+
+    @Test
+    void workerCredential_onExecutionOfAnotherRun_isUnauthorized() throws Exception {
+        setStatus(NodeExecutionStatus.running);
+        mockMvc.perform(get(liveRoute(foreignRun.getId())).header("Authorization", "Bearer test-fleet"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void wrongWorkerCredential_isUnauthorized() throws Exception {
+        setStatus(NodeExecutionStatus.running);
+        mockMvc.perform(get(liveRoute(run.getId())).header("Authorization", "Bearer not-the-fleet"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void workerCredential_onOrchestratorOnlyRoute_isUnauthorized() throws Exception {
+        mockMvc.perform(post("/internal/runs/" + run.getId() + "/node-executions")
+                        .header("Authorization", "Bearer test-fleet"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/internal/runs/" + run.getId() + "/branch-cleanup-plan")
+                        .header("Authorization", "Bearer test-fleet"))
+                .andExpect(status().isUnauthorized());
     }
 }

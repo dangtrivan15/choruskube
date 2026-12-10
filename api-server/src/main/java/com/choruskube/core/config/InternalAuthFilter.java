@@ -1,7 +1,11 @@
 package com.choruskube.core.config;
 
+import com.choruskube.core.exception.ForbiddenException;
 import com.choruskube.core.model.NodeExecution;
+import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.repository.NodeExecutionRepository;
+import com.choruskube.core.service.SingleFleetWorkerAuthorizer;
+import com.choruskube.core.service.WorkerAuthorizer;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -16,6 +20,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.server.PathContainer;
 import org.springframework.http.server.RequestPath;
@@ -25,7 +30,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 /**
  * Authentication filter for all {@code /internal/**} and {@code /api/**} endpoints.
  *
- * <p>Two-tier auth model:
+ * <p>Three-tier auth model:
  * <ul>
  *   <li><b>Orchestrator:</b> Bearer token whose SHA-256 hash matches the configured
  *       {@code internal.auth.orchestrator-secret-hash}. Full access to all internal endpoints.</li>
@@ -33,6 +38,9 @@ import org.springframework.web.filter.OncePerRequestFilter;
  *       the node execution named at the fixed position {@code /internal/runs/{runId}/node-executions/{nodeExecId}}
  *       of the <em>decoded</em> path. The execution's run must also equal the path's run — an agent's
  *       own secret is refused outside its own run.</li>
+ *   <li><b>Worker forwarding its agent's call:</b> the Worker's own credential, on the same
+ *       execution window, when the {@link WorkerAuthorizer} admits it for the path's run, the
+ *       execution belongs to that run, and it is still {@code pending} or {@code running}.</li>
  * </ul>
  *
  * <p>Every decision — which prefix a request falls under, and where the run/execution ids sit —
@@ -54,14 +62,19 @@ public class InternalAuthFilter extends OncePerRequestFilter {
     private final String orchestratorSecretHash;
     private final String authMode;
     private final NodeExecutionRepository execRepo;
+    private final WorkerAuthorizer workerAuthorizer;
 
     public InternalAuthFilter(
             @Value("${internal.auth.orchestrator-secret-hash:}") String orchestratorSecretHash,
             @Value("${internal.auth.mode:enforce}") String authMode,
-            NodeExecutionRepository execRepo) {
+            NodeExecutionRepository execRepo,
+            ObjectProvider<WorkerAuthorizer> workerAuthorizerProvider,
+            @Value("${worker.registration.token:}") String workerRegistrationToken) {
         this.orchestratorSecretHash = orchestratorSecretHash;
         this.authMode = authMode;
         this.execRepo = execRepo;
+        this.workerAuthorizer =
+                workerAuthorizerProvider.getIfAvailable(() -> new SingleFleetWorkerAuthorizer(workerRegistrationToken));
     }
 
     @Override
@@ -182,6 +195,9 @@ public class InternalAuthFilter extends OncePerRequestFilter {
                             && exec.getWorkflowRunId().equals(runId)) {
                         return null; // Agent authenticated for its own execution, in its own run
                     }
+                    if (isLiveExecutionOfRun(exec, runId) && workerMayActOn(token, runId)) {
+                        return null; // Worker forwarding its agent's call for a live node of its run
+                    }
                 }
             } catch (IllegalArgumentException e) {
                 // Non-UUID run or execution segment — fall through to unauthorized.
@@ -189,6 +205,22 @@ public class InternalAuthFilter extends OncePerRequestFilter {
         }
 
         return "Invalid or insufficient Bearer token";
+    }
+
+    // A refusal must read the same as an unknown credential, so a Worker cannot probe which runs exist.
+    private boolean workerMayActOn(String token, UUID runId) {
+        try {
+            workerAuthorizer.requireMayActOn(token, runId);
+            return true;
+        } catch (ForbiddenException e) {
+            return false;
+        }
+    }
+
+    // A finished node's routes stay closed to a Worker: only a live node has an agent to forward for.
+    private static boolean isLiveExecutionOfRun(NodeExecution exec, UUID runId) {
+        return exec.getWorkflowRunId().equals(runId)
+                && (exec.getStatus() == NodeExecutionStatus.pending || exec.getStatus() == NodeExecutionStatus.running);
     }
 
     /**
