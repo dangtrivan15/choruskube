@@ -340,8 +340,9 @@ Claude Code then sends every model call to the Worker's callback port, where the
 | 502 | Anthropic unreachable | yes |
 | anything else | Anthropic's own answer, passed through | as Anthropic's |
 
-A run whose nodes name no agent runtime or model vendor predates runtime selection; its agent
-nodes fail before prepare with `NoAgentRuntime` and the run must be started again.
+The api-server names an agent runtime and model vendor on every run, and backfills the runtime
+for runs created before runtime selection. A node that still names neither, sent by an api-server
+older than runtime selection, fails before prepare with the non-retryable `NoAgentRuntime`.
 
 A Worker that did not launch the execution, after a restart or as a second Worker of the Fleet,
 re-resolves the run's token: the `local` plane re-reads its folder or environment, and a Worker

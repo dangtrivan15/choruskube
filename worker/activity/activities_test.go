@@ -2915,7 +2915,7 @@ func TestExecuteLocally_AgentNodeWithoutRuntime_FailsNonRetryable(t *testing.T) 
 			Node:     node,
 		})
 		requireNonRetryable(t, err, "NoAgentRuntime")
-		assert.Contains(t, err.Error(), "the run names no agent runtime (it predates runtime selection); start a new run", name)
+		assert.Contains(t, err.Error(), "the run names no agent runtime or model vendor; the api-server must be a release that names one on every run", name)
 		assert.False(t, prepared, "%s: prepare must not be called", name)
 	}
 }

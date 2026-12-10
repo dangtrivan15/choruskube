@@ -1,6 +1,8 @@
 # The Worker and the agent speak only the vendor-keyed names, and the api-server follows
 
-**Status:** current
+**Status:** current; its paragraph on a run that predates runtime selection and its rejected alternative "Backfilling
+open runs" are superseded by
+[2026-12-10---02](2026-12-10---02-runs-from-before-runtime-selection-are-backfilled-with-the-runtime-they-ran.md)
 
 ## Context
 

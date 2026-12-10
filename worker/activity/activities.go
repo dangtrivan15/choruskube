@@ -435,7 +435,7 @@ func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params
 	if launchesAgent(params.Node.ExecutorType) {
 		if params.Node.Runtime == "" || vendor == "" {
 			return CallbackResult{}, temporal.NewNonRetryableApplicationError(
-				"the run names no agent runtime (it predates runtime selection); start a new run",
+				"the run names no agent runtime or model vendor; the api-server must be a release that names one on every run",
 				"NoAgentRuntime", nil)
 		}
 	}
