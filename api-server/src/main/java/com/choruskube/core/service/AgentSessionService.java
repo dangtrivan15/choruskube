@@ -60,6 +60,12 @@ public class AgentSessionService {
         repo.finished(id, execId, ok ? "cleaning" : "ended", clock.instant());
     }
 
+    /** Ends a claimed session whose pod never acknowledged the work; false if it did in time. */
+    @Transactional
+    public boolean abandon(UUID id, UUID execId) {
+        return repo.abandon(id, execId, clock.instant()) == 1;
+    }
+
     @Transactional
     public boolean release(UUID id, String tokenHash) {
         return repo.release(id, tokenHash, clock.instant()) == 1;
@@ -92,7 +98,7 @@ public class AgentSessionService {
 
     @Transactional(readOnly = true)
     public Optional<AgentSession> findByExecution(UUID execId) {
-        return repo.findByBoundNodeExecutionId(execId);
+        return repo.findFirstByBoundNodeExecutionIdOrderByCreatedAtDesc(execId);
     }
 
     @Transactional(readOnly = true)

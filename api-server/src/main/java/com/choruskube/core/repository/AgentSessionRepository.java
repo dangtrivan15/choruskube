@@ -16,7 +16,8 @@ import org.springframework.data.repository.query.Param;
  */
 public interface AgentSessionRepository extends JpaRepository<AgentSession, UUID> {
 
-    Optional<AgentSession> findByBoundNodeExecutionId(UUID execId);
+    /** Newest first: a failed handover leaves an ended row and its relaunch bound to the same node. */
+    Optional<AgentSession> findFirstByBoundNodeExecutionIdOrderByCreatedAtDesc(UUID execId);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(value = """
@@ -109,4 +110,12 @@ public interface AgentSessionRepository extends JpaRepository<AgentSession, UUID
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(value = "update agent_session set deadline_at = :deadline where id = :id", nativeQuery = true)
     int moveDeadline(@Param("id") UUID id, @Param("deadline") Instant deadline);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(
+            value = "update agent_session set state = 'ended', ended_at = :now"
+                    + " where id = :id and state = 'busy' and bound_node_execution_id = :execId"
+                    + " and work_acknowledged = false",
+            nativeQuery = true)
+    int abandon(@Param("id") UUID id, @Param("execId") UUID execId, @Param("now") Instant now);
 }

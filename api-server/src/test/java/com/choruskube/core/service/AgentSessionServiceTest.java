@@ -202,4 +202,38 @@ class AgentSessionServiceTest extends SharedContextTest {
         jdbc.update("update workflow_run set status = 'completed' where id = ?", runId);
         assertThat(service.runFinished(runId)).isTrue();
     }
+
+    @Test
+    void findByExecution_twoRowsBound_returnsNewest() {
+        UUID exec = UUID.randomUUID();
+        UUID older = service.create(runId, SPEC, TOKEN, exec, Instant.now().plusSeconds(600));
+        jdbc.update("update agent_session set created_at = now() - interval '1 minute' where id = ?", older);
+        UUID newer = service.create(runId, SPEC, "hash-2", exec, Instant.now().plusSeconds(600));
+
+        assertThat(service.findByExecution(exec)).map(s -> s.getId()).contains(newer);
+    }
+
+    @Test
+    void abandon_unacknowledgedHandover_endsSession() {
+        UUID id = idleSession();
+        UUID next = UUID.randomUUID();
+        service.claim(runId, SPEC, next, "{}", Instant.now());
+
+        assertThat(service.abandon(id, next)).isTrue();
+        assertThat(state(id)).isEqualTo("ended");
+        assertThat(service.find(id).orElseThrow().getEndedAt()).isNotNull();
+        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}", Instant.now()))
+                .isEmpty();
+    }
+
+    @Test
+    void abandon_afterAcknowledge_isRefused() {
+        UUID id = idleSession();
+        UUID next = UUID.randomUUID();
+        service.claim(runId, SPEC, next, "{}", Instant.now());
+        service.acknowledge(id, TOKEN, next);
+
+        assertThat(service.abandon(id, next)).isFalse();
+        assertThat(state(id)).isEqualTo("busy");
+    }
 }
