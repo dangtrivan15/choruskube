@@ -2,110 +2,93 @@ apiVersion: v1
 id: worker
 type: compute/worker
 displayName: Worker
-description: >-
-  Go process that polls one Fleet's Temporal task queue and runs the agent steps
-  it claims there. It owns the workload executor, so wherever it runs is where
-  the work runs. It holds the install's credentials and makes the run's GitHub
-  calls. The open-source binary always runs the local credential plane and serves
-  exactly one Fleet; nothing dials into it except its own agents' callbacks.
+description: Go process that polls one Fleet's Temporal task queue and runs the agent steps it claims there. It owns the workload executor, so wherever it runs is where the work runs. It holds the install's credentials and makes the run's GitHub calls. The open-source binary always runs the local credential plane and serves exactly one Fleet; nothing dials into it except its own agents' callbacks.
 codeRefs:
   - worker
 nodes:
   - id: fleet-provider
     type: compute/function
-    args: { runtime: Go }
     displayName: Fleet provider
-    description: >-
-      Which Fleet to serve: registers with the Fleet token and renews every
-      minute, or serves one statically configured Fleet. Registration reports
-      the credential source and the credential-health report.
+    description: "Which Fleet to serve: registers with the Fleet token and renews every minute, or serves one statically configured Fleet. Registration reports the credential source and the credential-health report."
+    args:
+      runtime: Go
     codeRefs:
       - worker/register.go
       - worker/provider.go
       - worker/run.go
   - id: fleet-supervisor
     type: compute/worker
-    args: { language: Go }
     displayName: Fleet supervisor
     description: Runs one Temporal activity worker per Fleet and wires the shared pieces into it.
+    args:
+      language: Go
     codeRefs:
       - worker/run.go
       - worker/worker.go
       - worker/cmd/worker/main.go
   - id: node-activities
     type: compute/function
-    args: { runtime: Go }
     displayName: Node activities
-    description: >-
-      Runs a node from its snapshot: prepare through the API server, launch
-      through the executor, then leave the activity open until the callback
-      arrives. Also workload delete and log fetch.
+    description: "Runs a node from its snapshot: prepare through the API server, launch through the executor, then leave the activity open until the callback arrives. Also workload delete and log fetch."
+    args:
+      runtime: Go
     codeRefs:
       - worker/activity/activities.go
       - worker/activity/pending.go
   - id: workload-client
     type: compute/function
-    args: { runtime: Go }
     displayName: Workload API client
-    description: >-
-      Calls the API server's /worker routes with the Worker's credential:
-      prepare, complete, node-execution reads, status, logs, GitHub token scope.
+    description: "Calls the API server's /worker routes with the Worker's credential: prepare, complete, node-execution reads, status, logs, GitHub token scope."
+    args:
+      runtime: Go
     codeRefs:
       - worker/workload/client.go
   - id: executor
     type: compute/function
-    args: { runtime: Go }
     displayName: Executor contract
-    description: >-
-      Tenant-agnostic: launches into the namespace, service account and
-      credentials it is given and resolves none itself; bounds each workload's
-      lifetime from a deadline and a retention.
+    description: "Tenant-agnostic: launches into the namespace, service account and credentials it is given and resolves none itself; bounds each workload's lifetime from a deadline and a retention."
+    args:
+      runtime: Go
     codeRefs:
       - worker/executor/executor.go
   - id: docker-executor
     type: compute/function
-    args: { runtime: Go }
     displayName: Docker executor
-    description: >-
-      Sibling containers on the host's Docker daemon, on the stack's network; a
-      janitor reclaims them by label.
+    description: Sibling containers on the host's Docker daemon, on the stack's network; a janitor reclaims them by label.
+    args:
+      runtime: Go
     codeRefs:
       - worker/executor/docker
   - id: k8s-executor
     type: compute/function
-    args: { runtime: Go }
     displayName: Kubernetes executor
-    description: >-
-      One Job per node in the one configured namespace, built from a PodTemplate
-      in the template namespace; non-root, all capabilities dropped, no
-      service-account token mounted.
+    description: One Job per node in the one configured namespace, built from a PodTemplate in the template namespace; non-root, all capabilities dropped, no service-account token mounted.
+    args:
+      runtime: Go
     codeRefs:
       - worker/executor/k8s
   - id: callback-server
     type: compute/service
-    args: { language: Go }
     displayName: Callback server
-    description: >-
-      The endpoints agents call: result, heartbeat relay, the run's GitHub
-      token. Checks the job secret against the hash cached at launch and takes
-      the run from its own launch cache, never from the caller.
+    description: "The endpoints agents call: result, heartbeat relay, the run's GitHub token. Checks the job secret against the hash cached at launch and takes the run from its own launch cache, never from the caller."
+    args:
+      language: Go
     codeRefs:
       - worker/callback
   - id: completer
     type: compute/function
-    args: { runtime: Go }
     displayName: Activity completer
     description: Completes or fails, by activity ID, the Temporal activity waiting on a launched node.
+    args:
+      runtime: Go
     codeRefs:
       - worker/completer.go
   - id: credential-plane
     type: compute/function
-    args: { runtime: Go }
     displayName: Local credential plane
-    description: >-
-      Reads the credentials folder, then the environment: the Claude token,
-      a GitHub PAT or App key, a registry login. Mints App tokens narrowed to
-      the run's repositories and a fixed permission list. One tenant only.
+    description: "Reads the credentials folder, then the environment: the Claude token, a GitHub PAT or App key, a registry login. Mints App tokens narrowed to the run's repositories and a fixed permission list. One tenant only."
+    args:
+      runtime: Go
     codeRefs:
       - worker/credential_plane.go
       - worker/credential/local.go
@@ -113,11 +96,10 @@ nodes:
       - worker/github/apptoken.go
   - id: credential-health
     type: compute/function
-    args: { runtime: Go }
     displayName: Credential health
-    description: >-
-      Checks each held credential at startup and every 5 minutes with the
-      lightest authenticated read; never fails a run.
+    description: Checks each held credential at startup and every 5 minutes with the lightest authenticated read; never fails a run.
+    args:
+      runtime: Go
     codeRefs:
       - worker/health.go
       - worker/credential/health.go
@@ -125,11 +107,10 @@ nodes:
       - worker/registry
   - id: github-steps
     type: compute/function
-    args: { runtime: Go }
     displayName: GitHub steps
-    description: >-
-      Gate compare and merge, run-branch cleanup, issue filing and closing,
-      each with the run's token.
+    description: Gate compare and merge, run-branch cleanup, issue filing and closing, each with the run's token.
+    args:
+      runtime: Go
     codeRefs:
       - worker/activity/gate.go
       - worker/activity/branchcleanup.go

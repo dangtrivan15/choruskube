@@ -2,19 +2,14 @@ apiVersion: v1
 id: web-ui
 type: client/web-app
 displayName: Web UI
-description: >-
-  React single-page app served by nginx: graph views, live run monitoring,
-  human-approval gates and the roadmap. Server state comes from the REST API;
-  live updates come over STOMP, never by polling. No login in core.
+description: "React single-page app served by nginx: graph views, live run monitoring, human-approval gates and the roadmap. Server state comes from the REST API; live updates come over STOMP, never by polling. No login in core."
 codeRefs:
   - web-ui
 nodes:
   - id: app-shell
     type: compute/function
     displayName: App shell and extension points
-    description: >-
-      Bootstrap, routes and layout for every page below, plus the extension
-      points an overlay composes over (navigation, routes, shortcuts).
+    description: Bootstrap, routes and layout for every page below, plus the extension points an overlay composes over (navigation, routes, shortcuts).
     codeRefs:
       - web-ui/src/main.tsx
       - web-ui/src/bootstrap.tsx
@@ -92,10 +87,7 @@ nodes:
   - id: nginx
     type: compute/service
     displayName: nginx
-    description: >-
-      Serves the built app. In the compose stack it also reverse-proxies /api,
-      /ws, /internal and the API docs to the API server, so the app is
-      same-origin.
+    description: Serves the built app. In the compose stack it also reverse-proxies /api, /ws, /internal and the API docs to the API server, so the app is same-origin.
     codeRefs:
       - web-ui/Dockerfile
       - web-ui/nginx-proxy.conf
