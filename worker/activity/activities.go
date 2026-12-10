@@ -49,9 +49,6 @@ type Activities struct {
 	// way to report back, hanging the activity until StartToClose, so ExecuteAINodeFromSnapshot
 	// rejects it up front.
 	CallbackURL string
-	// APIServerURL is embedded in agent config as api_server_url, the base every agent CLI script
-	// calls. Empty would make those calls relative, so ExecuteAINodeFromSnapshot rejects it up front.
-	APIServerURL string
 
 	// credentials is the single authority on what an agent pod launches with — nil fails
 	// executeLocally before launch and fails every gate GitHub step, which has no other token
@@ -93,7 +90,7 @@ func Register(r Registrar, a *Activities) {
 
 // NewWithExecutor returns Activities that run each workload locally through exec. cache is
 // populated with each execution's job-secret hash so the Worker's callback server can authenticate
-// the agent's completion POST without a round trip. Set CallbackURL and APIServerURL on the
+// the agent's completion POST without a round trip. Set CallbackURL on the
 // result before registering it with a Temporal worker.
 func NewWithExecutor(client workloadClient, exec executor.Executor, cache *callback.HashCache) *Activities {
 	return &Activities{
@@ -214,8 +211,8 @@ type CallbackResult struct {
 }
 
 func (a *Activities) ExecuteAINodeFromSnapshot(ctx context.Context, params ExecuteAINodeFromSnapshotParams) (CallbackResult, error) {
-	if a.CallbackURL == "" || a.APIServerURL == "" {
-		return CallbackResult{}, fmt.Errorf("activities: CallbackURL and APIServerURL must both be set before executing")
+	if a.CallbackURL == "" {
+		return CallbackResult{}, fmt.Errorf("activities: CallbackURL must be set before executing")
 	}
 	runID, err := runIDOf(ctx)
 	if err != nil {
@@ -304,7 +301,7 @@ func (a *Activities) buildConfigJSON(params ExecuteAINodeFromSnapshotParams, res
 		"output_path":       outputPath,
 		"input_artifacts":   params.Inputs.InputArtifacts,
 		"executor_type":     params.Node.ExecutorType,
-		"api_server_url":    a.APIServerURL,
+		"api_server_url":    callbackBase(a.CallbackURL),
 	}
 	// Emitted only when the node names one: a script node of a run without a runtime launches no agent.
 	if params.Node.Runtime != "" {
