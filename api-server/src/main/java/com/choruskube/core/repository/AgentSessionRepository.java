@@ -46,7 +46,7 @@ public interface AgentSessionRepository extends JpaRepository<AgentSession, UUID
     @Query(value = """
             update agent_session
                set state = 'busy', bound_node_execution_id = :execId, work = cast(:work as jsonb),
-                   work_acknowledged = false, idle_since = null
+                   work_acknowledged = false, work_secret_hash = null, idle_since = null
              where id = (select id from agent_session
                           where workflow_run_id = :runId and launch_spec = :launchSpec and hello = true
                             and state in ('cleaning', 'idle') and last_seen_at >= :freshAfter
@@ -67,7 +67,8 @@ public interface AgentSessionRepository extends JpaRepository<AgentSession, UUID
             value = "update agent_session set work_acknowledged = true, work_secret_hash = :secretHash,"
                     + " last_seen_at = :now"
                     + " where id = :id and token_hash = :tokenHash and state = 'busy'"
-                    + " and bound_node_execution_id = :execId",
+                    + " and bound_node_execution_id = :execId"
+                    + " and (work_acknowledged = false or work_secret_hash = :secretHash)",
             nativeQuery = true)
     int acknowledge(
             @Param("id") UUID id,
@@ -103,7 +104,8 @@ public interface AgentSessionRepository extends JpaRepository<AgentSession, UUID
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(
             value = "update agent_session set state = 'ended', ended_at = :now"
-                    + " where state <> 'ended' and id = (select id from agent_session"
+                    + " where state <> 'ended' and workflow_run_id = :runId and bound_node_execution_id = :execId"
+                    + " and id = (select id from agent_session"
                     + " where workflow_run_id = :runId and bound_node_execution_id = :execId"
                     + " order by created_at desc limit 1)",
             nativeQuery = true)

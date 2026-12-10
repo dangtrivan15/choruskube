@@ -200,6 +200,55 @@ class AgentSessionServiceTest extends SharedContextTest {
     }
 
     @Test
+    void endForExecution_whileClaimRebindsRowUncommitted_losesAndRowStaysBoundToTheClaim() throws Exception {
+        UUID id = idleSession();
+        UUID execA = service.find(id).orElseThrow().getBoundNodeExecutionId();
+        UUID execB = UUID.randomUUID();
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<Boolean> end = tx.execute(status -> {
+                assertThat(service.claim(runId, SPEC, execB, "{}", Instant.now()))
+                        .contains(id);
+                Future<Boolean> f = pool.submit(() -> service.endForExecution(runId, execA));
+                assertThatThrownBy(() -> f.get(500, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+                return f;
+            });
+            assertThat(end.get(10, TimeUnit.SECONDS)).isFalse();
+        } finally {
+            pool.shutdownNow();
+        }
+        var s = service.find(id).orElseThrow();
+        assertThat(s.getState()).isEqualTo("busy");
+        assertThat(s.getBoundNodeExecutionId()).isEqualTo(execB);
+    }
+
+    @Test
+    void claim_clearsTheEarlierNodesSecretHash() {
+        UUID id = idleSession();
+        UUID first = UUID.randomUUID();
+        service.claim(runId, SPEC, first, "{}", Instant.now());
+        assertThat(service.acknowledge(id, TOKEN, first, "hash-first")).isTrue();
+        service.finished(id, first, true);
+        service.release(id, TOKEN);
+
+        service.claim(runId, SPEC, UUID.randomUUID(), "{}", Instant.now());
+
+        assertThat(service.find(id).orElseThrow().getWorkSecretHash()).isNull();
+    }
+
+    @Test
+    void acknowledge_repeatWithSameHashSucceeds_differentHashIsRefused() {
+        UUID id = idleSession();
+        UUID next = UUID.randomUUID();
+        service.claim(runId, SPEC, next, "{}", Instant.now());
+
+        assertThat(service.acknowledge(id, TOKEN, next, "sh-1")).isTrue();
+        assertThat(service.acknowledge(id, TOKEN, next, "sh-1")).isTrue();
+        assertThat(service.acknowledge(id, TOKEN, next, "sh-2")).isFalse();
+        assertThat(service.find(id).orElseThrow().getWorkSecretHash()).isEqualTo("sh-1");
+    }
+
+    @Test
     void claim_prefersIdleOverCleaning() {
         UUID cleaning = service.create(
                 runId, SPEC, "hash-c", UUID.randomUUID(), Instant.now().plusSeconds(600));
