@@ -237,7 +237,7 @@ services:
       TEMPORAL_TLS_DISABLED: "true"
       # Agents report results here; it must resolve from the agent containers on DOCKER_NETWORK.
       CALLBACK_URL: http://worker:9090/api/v1/callback
-      # Agents join DOCKER_NETWORK to reach api-server, object-storage and the callback above.
+      # Agents join DOCKER_NETWORK to reach the Worker's callback port (which forwards their api-server calls) and object-storage.
       EXECUTOR_TYPE: docker
       DOCKER_HOST: unix:///var/run/docker.sock
       DOCKER_NETWORK: choruskube

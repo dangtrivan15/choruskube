@@ -70,7 +70,7 @@ nodes:
   - id: callback-server
     type: compute/service
     displayName: Callback server
-    description: "The endpoints agents call: result, heartbeat relay, the run's GitHub token, and the agent API proxy (worker/agentapi) that forwards an agent's /internal node-execution calls to the api-server with the Worker's own credential. Checks the job secret against the hash cached at launch and takes the run from its own launch cache, never from the caller."
+    description: "The endpoints agents call: result, heartbeat relay, the run's GitHub token, and the agent API proxy (worker/agentapi) that forwards an agent's /internal node-execution calls to the api-server with the Worker's own credential. Checks the job secret against the hash cached at launch. The callback routes take the run from that launch cache; the agent API proxy takes run and execution from the path and relies on the api-server's check that the execution belongs to the run."
     args:
       language: Go
     codeRefs:

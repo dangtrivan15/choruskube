@@ -302,7 +302,7 @@ services:
       TEMPORAL_TLS_DISABLED: "true"
       CALLBACK_URL: http://worker:9090/api/v1/callback
       # The Worker runs the Docker executor: DOCKER_HOST is the host socket for DooD; DOCKER_NETWORK
-      # is the stack network the spawned agent siblings join so they resolve api-server/object-storage;
+      # is the stack network the spawned agent siblings join so they resolve the Worker (which forwards their api-server calls) and object-storage;
       # DOCKER_STAGING_DIR is bind-mounted at an identical host/container path so the daemon reads the
       # config.json the Worker stages.
       EXECUTOR_TYPE: docker

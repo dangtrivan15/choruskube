@@ -365,14 +365,14 @@ public class InternalAuthFilterTest extends SharedContextTest {
     void workerCredential_onLiveExecutionAgentRoute_isAllowed() throws Exception {
         setStatus(NodeExecutionStatus.running);
         mockMvc.perform(get(liveRoute(run.getId())).header("Authorization", "Bearer test-fleet"))
-                .andExpect(status().is(org.hamcrest.Matchers.not(401)));
+                .andExpect(status().isOk());
     }
 
     @Test
     void workerCredential_onPendingExecution_isAllowed() throws Exception {
         setStatus(NodeExecutionStatus.pending);
         mockMvc.perform(get(liveRoute(run.getId())).header("Authorization", "Bearer test-fleet"))
-                .andExpect(status().is(org.hamcrest.Matchers.not(401)));
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -387,14 +387,16 @@ public class InternalAuthFilterTest extends SharedContextTest {
     void workerCredential_onExecutionOfAnotherRun_isUnauthorized() throws Exception {
         setStatus(NodeExecutionStatus.running);
         mockMvc.perform(get(liveRoute(foreignRun.getId())).header("Authorization", "Bearer test-fleet"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("Invalid or insufficient Bearer token"));
     }
 
     @Test
     void wrongWorkerCredential_isUnauthorized() throws Exception {
         setStatus(NodeExecutionStatus.running);
         mockMvc.perform(get(liveRoute(run.getId())).header("Authorization", "Bearer not-the-fleet"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("Invalid or insufficient Bearer token"));
     }
 
     @Test

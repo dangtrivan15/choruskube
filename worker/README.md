@@ -168,6 +168,10 @@ A proxy may refuse:
 - a `/worker` or `/internal` request that carries no bearer credential. A Worker started with no
   token then sees the proxy's own refusal in its logs instead of the api-server's.
 
+The Worker credential also arrives on the agent execution paths above, because the Worker forwards each agent's
+call with its own credential. Only a pod launched before the agent API proxy existed calls the bare execution
+path directly with its own job secret.
+
 The two path shapes a proxy must pass are exactly where the api-server accepts a credential other
 than the orchestrator's: the Fleet credential on every `/worker/**` call (see
 [Configuring which Fleet a Worker serves](#configuring-which-fleet-a-worker-serves)), and an
@@ -206,8 +210,8 @@ callback port inside the Fleet's own network.
 | Variable | Required | Purpose |
 |----------|----------|---------|
 | `TEMPORAL_ADDRESS` | static path, or when registration supplies no endpoint | Temporal frontend to dial. A registered Fleet may override it. |
-| `API_SERVER_URL` | yes | api-server base URL, for registration and the workload executor. The Worker also passes it along as every agent's own configured `api_server_url`, so it is the base URL every agent calls too. |
-| `CALLBACK_URL` | yes | Where a launched agent container reports its result. |
+| `API_SERVER_URL` | yes | api-server base URL, for registration and the workload executor. |
+| `CALLBACK_URL` | yes | Where a launched agent container reports its result. Its root (without `/api/v1/callback`) is also every agent's `api_server_url`: `/internal/` there is the agent API proxy, so agent pods must be able to reach it. |
 | `FLEET_TOKEN` | one of | Selects registration. Must match the server's `WORKER_REGISTRATION_TOKEN`. Read once at start; a new value takes a restart — see [When the server stops accepting the Fleet token](#when-the-server-stops-accepting-the-fleet-token). |
 | `TEMPORAL_NAMESPACE`, `TEMPORAL_TASK_QUEUE` | one of | Select the static single Fleet. |
 | `WORKER_INTERNAL_TOKEN` | static path | Authenticates this Worker on the api-server's `/worker/**` routes. Must equal the server's `WORKER_REGISTRATION_TOKEN`. Ignored when registering. |
@@ -439,6 +443,15 @@ model calls, so all of them share the drain:
 min(500 ms · 2ⁿ⁻¹, 32 s) before retry n, plus up to 25% jitter, so it gives up about 160–200 s
 after the first failure. A long drain therefore pays off only when another Worker answers new
 calls meanwhile: a new-first rollout. A stop-first restart must keep its gap inside that budget.
+
+**Agent API calls cross the Worker too.** Every agent call to the api-server is forwarded by the Worker, so a restart's
+gap refuses new agent calls as well. Only `artifact` retries; `list-decisions`, `check-decision`, `report-result`,
+`register-pr`, `check-prs`, the roadmap CLIs and `record-base` make one attempt.
+
+**Deploy order.** Roll the api-server first, then the Workers. A new Worker against an old api-server gets a 401 on
+every forwarded agent call, and during a multi-replica rollout a new pod's call can reach an old replica that answers
+404 for `/internal/`. Do not roll the api-server back past this release while Workers run it. A new api-server with an
+old Worker is fine.
 
 ### New-first: a long drain
 
