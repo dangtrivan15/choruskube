@@ -27,6 +27,14 @@ mkdir -p "$HM/.claude/projects/-a-b" "$HM/.claude/projects/-c" "$HM/.claude/skil
 echo '{"theme":"x"}' > "$HM/.claude/settings.json"
 echo skill > "$HM/.claude/skills/s1/SKILL.md"
 echo '{}' > "$HM/.claude/.credentials.json"
+echo rules > "$HM/.claude/CLAUDE.md"
+echo '{}' > "$HM/.claude/settings.local.json"
+for d in todos plans file-history shell-snapshots session-env; do
+  mkdir -p "$HM/.claude/$d/sub"
+  echo m > "$HM/.claude/$d/sub/x"
+  echo m > "$HM/.claude/$d/y"
+done
+echo h > "$HM/.claude/history.jsonl"
 echo t > "$HM/.claude/projects/-a-b/sid.jsonl"
 echo t > "$HM/.claude/projects/-c/other.jsonl"
 echo t > "$HM/.claude/projects/loose.jsonl"
@@ -44,6 +52,12 @@ RC=0; OUT=$(run_claude_reset 2>&1) || RC=$?
 [ -d "$HM/.claude/projects" ] && ok "claude projects dir stays" || fail "claude projects dir stays"
 [ ! -e "$ST" ] && ok "claude adapter state is gone" || fail "claude adapter state is gone"
 [ ! -e "$PROG/repo-sessions" ] && ok "claude repo-session state is gone" || fail "claude repo-session state is gone"
+for d in todos plans file-history shell-snapshots session-env; do
+  [ -d "$HM/.claude/$d" ] && [ -z "$(ls -A "$HM/.claude/$d")" ] && ok "claude $d emptied" || fail "claude $d emptied"
+done
+[ ! -e "$HM/.claude/history.jsonl" ] && ok "claude history is gone" || fail "claude history is gone"
+[ -f "$HM/.claude/CLAUDE.md" ] && [ -f "$HM/.claude/settings.local.json" ] \
+  && ok "claude CLAUDE.md and local settings stay" || fail "claude CLAUDE.md and local settings stay"
 [ -f "$HM/.claude/settings.json" ] && [ -f "$HM/.claude/skills/s1/SKILL.md" ] && [ -f "$HM/.claude/.credentials.json" ] \
   && ok "claude settings and skills stay" || fail "claude settings and skills stay"
 [ -z "$OUT" ] && ok "claude reset prints nothing" || fail "claude reset prints nothing"
@@ -53,6 +67,15 @@ RC=0; HOME="$TESTDIR/empty-home" CLAUDE_RT_STATE="$TESTDIR/none" bash "$CLAUDE" 
 [ "$RC" = 0 ] && ok "claude reset with nothing to clear exits 0" || fail "claude reset with nothing to clear ($RC)"
 RC=0; bash "$CLAUDE" reset extra >/dev/null 2>&1 || RC=$?
 [ "$RC" = 64 ] && ok "claude reset with arguments exits 64" || fail "claude reset with arguments ($RC)"
+
+# A null progress_file must not turn the repo-session dir into a path under the cwd.
+NC="$TESTDIR/cwd"
+mkdir -p "$NC/repo-sessions" "$TESTDIR/st2"
+echo keep > "$NC/repo-sessions/state.json"
+jq -n '{max_turns: 5, progress_file: null, repo_sessions: true, repos: null}' > "$TESTDIR/st2/node-request.json"
+RC=0; (cd "$NC" && HOME="$TESTDIR/h2" CLAUDE_RT_STATE="$TESTDIR/st2" bash "$CLAUDE" reset) >/dev/null 2>&1 || RC=$?
+[ "$RC" = 0 ] && ok "claude reset with a null progress_file exits 0" || fail "claude reset with a null progress_file ($RC)"
+[ -f "$NC/repo-sessions/state.json" ] && ok "a null progress_file removes nothing under the cwd" || fail "a null progress_file removes nothing under the cwd"
 
 # --- mock ---
 MS="$TESTDIR/mock-state"

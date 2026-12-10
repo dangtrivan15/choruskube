@@ -468,21 +468,26 @@ claude_rt_import_session() {
   printf '%s\n' "Your previous session was paused because the Claude usage quota was exhausted. Quota has now reset. Continue exactly where you left off and finish the task."
 }
 
-# Wipes what the agent remembered: transcripts, the repo-session state and this adapter's
-# state. Settings, skills and credentials under ~/.claude are configuration and stay.
+# Wipes what the agent remembered: everything Claude Code keys by session, the repo-session
+# state and this adapter's state. Settings, skills, CLAUDE.md and credentials stay.
 claude_rt_reset() {
-  local pid
+  local pid d
   # The repo-session dir sits beside the saved request's progress file: read it before the state goes.
-  if claude_rt_load_saved_request 2>/dev/null && [ -n "$RS_DIR" ] && [ "$(basename "$RS_DIR")" = repo-sessions ]; then
+  # A null progress file would leave a relative path, and rm -rf would then run against the cwd.
+  if claude_rt_load_saved_request 2>/dev/null && [ -n "$RT_PROGRESS_FILE" ] && case "$RS_DIR" in /*) true ;; *) false ;; esac \
+    && [ "$(basename "$RS_DIR")" = repo-sessions ]; then
     if [ -f "$RS_DIR/tail.pid" ]; then
       pid=$(cat "$RS_DIR/tail.pid" 2>/dev/null || true)
       case "$pid" in '' | *[!0-9]*) ;; *) kill "$pid" 2>/dev/null || true ;; esac
     fi
     rm -rf "$RS_DIR" || return 1
   fi
-  if [ -d "$HOME/.claude/projects" ]; then
-    find "$HOME/.claude/projects" -mindepth 1 -maxdepth 1 -exec rm -rf {} + || return 1
-  fi
+  for d in projects todos plans file-history shell-snapshots session-env; do
+    if [ -d "$HOME/.claude/$d" ]; then
+      find "$HOME/.claude/$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} + || return 1
+    fi
+  done
+  rm -f "$HOME/.claude/history.jsonl" || return 1
   rm -rf "$CLAUDE_RT_STATE"
 }
 
