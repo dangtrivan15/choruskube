@@ -1018,7 +1018,7 @@ run_loop "$SB"
   && ok "a \$HOME over the snapshot cap: the pod serves its first node with no hello and ends, saying why" \
   || fail "snapshot over cap (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 if [ "$(id -u)" = 0 ]; then
-  ok "an unreadable \$HOME entry ends the pod after its first node (skipped: root reads anything)"
+  skip "an unreadable \$HOME entry ends the pod after its first node (root reads anything)"
 else
   SB=$(new_sandbox snapshot-fails)
   echo secret > "$SB/home/unreadable"
