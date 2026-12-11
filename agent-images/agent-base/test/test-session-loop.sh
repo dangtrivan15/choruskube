@@ -267,6 +267,7 @@ for action in $(jq -r '.test_actions // [] | .[]' "$cfg"); do
       ;;
     wipe_state) rm -rf "$T_STATE" 2> /dev/null || true ;;
     wipe_snapshot) rm -rf "$T_SNAP" 2> /dev/null || true ;;
+    retarget_snapshot_link) rm -f "$T_SNAP/home/nl-link" && ln -s target "$T_SNAP/home/nl-link" ;;
     mkvol) mkdir -p "$repo/vol" ;;
     plant_jq) echo 'def broken' > "$HOME/.jq" ;;
     link_multi_root)
@@ -1346,6 +1347,18 @@ for CASE in unset empty; do
       || fail "root loop, HOME $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
   fi
 done
+
+# --- Test 42: the snapshot's digest tells a link target from the same target plus a newline ---
+# A same-uid loop's node can rewrite the snapshot; only the digest stops its edit being restored.
+SB=$(new_sandbox snapshot-link-newline)
+ln -s "target"$'\n' "$SB/home/nl-link"
+start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
+node_config exec-1 '{"test_actions":["retarget_snapshot_link"]}' > "$SB/workspace/config.json"
+LOOP_AS_AGENT=$AS_ROOT run_loop "$SB"
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q 'snapshot changed' "$SB/loop.out" \
+  && [ "$(readlink -n "$SB/home/nl-link"; printf x)" = "target"$'\n'"x" ] \
+  && ok "a snapshot link retargeted from 'target\\n' to 'target' is caught, and \$HOME keeps the original" \
+  || fail "link target with a trailing newline (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 
 # --- Test 14: the tools a node runs read the config the loop wrote ---
 # Each names the mounted config only as CHORUSKUBE_CONFIG's fallback; a bare read would hand a

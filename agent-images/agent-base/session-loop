@@ -342,7 +342,9 @@ snapshot_digest() {
     cd "$HOME_SNAPSHOT" || exit 1
     find . -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' p; do
       if [ -L "$p" ]; then
-        printf 'l\0%s\0%s\0' "$p" "$(readlink "$p")"
+        # -n and the x keep a target's trailing newlines, which BSD readlink and $(...) drop: "a\n"
+        # must not pass for "a".
+        printf 'l\0%s\0%s\0' "$p" "$(readlink -n "$p"; printf x)"
       elif [ -d "$p" ]; then
         printf 'd\0%s\0%s\0' "$p" "$(mode_of "$p")"
       elif [ -f "$p" ]; then
