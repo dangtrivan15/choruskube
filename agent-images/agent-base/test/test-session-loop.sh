@@ -678,6 +678,16 @@ run_loop "$SB"
 [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ -f "$SB/records/exec-1/pid" ] \
   && ok "no reset capability ends after first node" \
   || fail "no reset capability ends after first node (rc=$LOOP_RC, $(routes "$SB"))"
+# The pod's exit status is its node's, as a pod without a session's is; the failure is still reported.
+SB=$(new_sandbox no-reset-fails)
+start_stub "$SB" '{"hello":[{"status":204}],"callback":[{"status":200}],"end":[{"status":204}],"work":[{"status":410}]}'
+node_config exec-1 '{"runtime":"noreset","test_actions":["exit:4"]}' > "$SB/workspace/config.json"
+run_loop "$SB" JOB_SECRET=first-secret
+[ "$LOOP_RC" -eq 4 ] && [ "$(routes "$SB")" = "callback end" ] \
+  && jq -s -e 'map(select(.route == "callback")) | length == 1 and (.[0].body | fromjson | .node_execution_id == "exec-1" and .status == "failed" and (.error_message | test("exited 4")))' \
+    "$SB/requests.log" > /dev/null \
+  && ok "a pod that serves one node exits with its failed node's status, after reporting the failure" \
+  || fail "one-node pod, failed node (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 
 # --- Test 8: worker restart ---
 SB=$(new_sandbox restart)
@@ -710,8 +720,8 @@ SB=$(new_sandbox failed-node)
 start_stub "$SB" '{"hello":[{"status":204}],"callback":[{"status":200}],"end":[{"status":409}],"release":[{"status":204}],"work":[{"status":410}]}'
 node_config exec-1 '{"test_actions":["exit:3"]}' > "$SB/workspace/config.json"
 run_loop "$SB" JOB_SECRET=first-secret
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello callback end" ] \
-  && ok "a driver that exits non-zero ends the session, and exits even when a claim answers 409" \
+[ "$LOOP_RC" -eq 3 ] && [ "$(routes "$SB")" = "hello callback end" ] \
+  && ok "a driver that exits non-zero ends the session, and exits with its status even when a claim answers 409" \
   || fail "a failed node ends the pod (rc=$LOOP_RC, $(routes "$SB"))"
 jq -s -e --arg r "$RUN" 'map(select(.route == "callback")) | length == 1 and (.[0].headers.authorization == "Bearer first-secret")
   and (.[0].body | fromjson | .node_execution_id == "exec-1" and .run_id == $r and .status == "failed" and (.error_message | test("exited 3")))' \
@@ -768,8 +778,8 @@ start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' '{"test_actions":["ex
 node_config exec-1 > "$SB/workspace/config.json"
 run_loop "$SB"
 S2=$(rec "$SB" exec-2 JOB_SECRET)
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack callback end" ] \
-  && ok "a pulled node that exits 1 without calling back: reported, then the session ends" \
+[ "$LOOP_RC" -eq 1 ] && [ "$(routes "$SB")" = "hello release work ack callback end" ] \
+  && ok "a pulled node that exits 1 without calling back: reported, then the session ends and the loop exits 1" \
   || fail "a pulled node that dies is reported (rc=$LOOP_RC, $(routes "$SB"))"
 jq -s -e --arg a "Bearer $S2" --arg r "$RUN" 'map(select(.route == "callback")) | length == 1 and (.[0].headers.authorization == $a)
   and (.[0].body | fromjson | .node_execution_id == "exec-2" and .run_id == $r and .status == "failed" and .result == ""
@@ -786,7 +796,7 @@ start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' '{"test_actions":["ca
     end: [{status: 204}], work: [$w2, {status: 410}]}')"
 node_config exec-1 > "$SB/workspace/config.json"
 run_loop "$SB"
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack callback end" ] && [ "$(count_route "$SB" callback)" = 2 ] \
+[ "$LOOP_RC" -eq 1 ] && [ "$(routes "$SB")" = "hello release work ack callback end" ] && [ "$(count_route "$SB" callback)" = 2 ] \
   && grep -q 'reported node exec-2 failed (HTTP 409)' "$SB/loop.out" \
   && ok "a node that already called back: the second callback gets 409 and the loop carries on to end" \
   || fail "callback then exit 1 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"

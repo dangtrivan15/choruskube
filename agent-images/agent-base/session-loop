@@ -216,13 +216,13 @@ refused() {
   exit 0
 }
 
-# end_and_exit: ends a pod the run's next node must not get, and exits even when a claim bound it
-# first; that claim's Worker then gives up on the handover and launches a fresh pod.
+# end_and_exit [rc]: ends a pod the run's next node must not get, and exits with rc even when a claim
+# bound it first; that claim's Worker then gives up on the handover and launches a fresh pod.
 end_and_exit() {
   local status
   status=$(call_retrying POST end)
   log "session ended (HTTP $status)"
-  exit 0
+  exit "${1:-0}"
 }
 
 # end_session: ends an idle pod and exits, unless a claim bound it first (409), when it returns so
@@ -283,7 +283,7 @@ serve_one_node() {
   log "$1; this pod serves one node"
   run_node "" ""
   [ "$NODE_RC" -eq 0 ] || report_failure "the node's driver exited $NODE_RC before reporting a result"
-  end_and_exit
+  end_and_exit "$NODE_RC"
 }
 
 # kill_leftovers: TERM, then KILL, whatever the node left running.
@@ -587,7 +587,8 @@ after_node() {
   if [ "$NODE_RC" -ne 0 ]; then
     log "node $NODE_ID exited $NODE_RC; ending the session"
     report_failure "the node's driver exited $NODE_RC before reporting a result"
-    end_and_exit
+    # The pod then exits as the driver would have without a session: with the node's status.
+    end_and_exit "$NODE_RC"
   fi
   NODE_SECRET=""
   if ! cleanup; then
