@@ -3,7 +3,7 @@
 **Status:** current; its Fleets stopping in turn (the drain plus N × 90 s), its list of what the launch spec
 covers, and its consequence that a callback on a process that did not launch or hand over the node does not record
 the finish are superseded by
-[2026-12-12---01](2026-12-12---01-warm-pod-stop-finish-launch-spec-and-finished-secrets.md)
+[2026-12-11---02](2026-12-11---02-warm-pod-stop-finish-launch-spec-and-finished-secrets.md)
 
 ## Context
 
