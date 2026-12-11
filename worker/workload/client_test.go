@@ -287,3 +287,13 @@ func TestGitHubTokenScopeRejectsNonJSONWithoutQuotingTheBody(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "SENSITIVE-BODY-CONTENT")
 }
+
+func TestNodeExecution_Live(t *testing.T) {
+	for status, want := range map[string]bool{
+		"pending": true, "running": true,
+		"paused": false, "awaiting_human": false, "finalizing": false, "completed": false,
+		"failed": false, "skipped": false, "invalidated": false, "": false,
+	} {
+		assert.Equal(t, want, (&NodeExecution{Status: status}).Live(), "status %q", status)
+	}
+}

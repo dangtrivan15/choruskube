@@ -111,6 +111,12 @@ type NodeExecution struct {
 	JobSecretHash string `json:"jobSecretHash"`
 }
 
+// Live reports whether the execution's pod may still be working. It is an allowlist so a status
+// added later fails closed.
+func (ne *NodeExecution) Live() bool {
+	return ne.Status == "pending" || ne.Status == "running"
+}
+
 // UpdateStatusRequest is the PUT body for the node-execution status endpoint.
 type UpdateStatusRequest struct {
 	Status       string `json:"status"`
@@ -147,7 +153,7 @@ func (c *Client) JobSecretHash(ctx context.Context, runID, nodeExecID uuid.UUID)
 	if err != nil {
 		return "", err
 	}
-	if ne.Status != "pending" && ne.Status != "running" {
+	if !ne.Live() {
 		return "", fmt.Errorf("execution %s is %s, not pending or running", nodeExecID, ne.Status)
 	}
 	if ne.JobSecretHash != "" {

@@ -82,7 +82,7 @@ func (b runBinding) ExecutionLive(ctx context.Context, runID, execID uuid.UUID) 
 		}
 		return err
 	}
-	if !modelproxy.ExecutionLiveStatus(ne.Status) {
+	if !ne.Live() {
 		return fmt.Errorf("%w: status %s", modelproxy.ErrExecutionNotLive, ne.Status)
 	}
 	return nil
