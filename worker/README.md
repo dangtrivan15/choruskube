@@ -464,8 +464,9 @@ acknowledged, while the session is still busy with that node. A later node on th
 secret, so a finished node's secret stops working:
 
 - on a Worker process that finished the node, at once and without asking anyone: after its callback has completed the
-  activity, after a callback refused as already finalized, or after `DeleteAgentJob`. The refusal covers the execution
-  even when that process never cached its hash, and only a new launch or handover of the execution there lifts it;
+  activity, or failed it for an empty result, after a callback refused as already finalized, or after
+  `DeleteAgentJob`. The refusal covers the execution even when that process never cached its hash. It lasts 24 h,
+  unless a new launch or handover of the execution on that process lifts it sooner;
 - on any other process, within a minute of the api-server recording the finish, because a process checks a cached hash
   with the api-server again once it is a minute old. While the api-server cannot answer, a process keeps accepting a
   hash it has already verified, so an outage does not fail live nodes.

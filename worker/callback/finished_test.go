@@ -106,7 +106,8 @@ func TestFinishedNode_aLookupThatStartedBeforeTheFinishCannotCacheTheHashAfterIt
 	assert.Equal(t, http.StatusUnauthorized, serve(heartbeat, heartbeatReq(execID, runID, "s")))
 }
 
-// A relaunch of the same execution, such as a retried activity, carries a new secret that must work.
+// Only a launch or handover of the execution on this process lifts its revocation, and the secret it
+// carries is the one that works.
 func TestFinishedNode_aLaunchOfTheSameExecutionIsServedAgain(t *testing.T) {
 	execID, runID := uuid.New(), uuid.New()
 	cache := NewHashCache()
