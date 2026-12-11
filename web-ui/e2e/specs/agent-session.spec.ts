@@ -126,10 +126,12 @@ test.describe("Warm agent pods", () => {
     const branchPods = [left.hostname, right.hostname];
     expect(left.hostname, "branches running at once never share a pod").not.toBe(right.hostname);
     expect(branchPods, "one branch took the pod start left, so the other launched one").toContain(start.hostname);
-    expect(
-      run.nodeExecutions.filter((ne) => ne.label === "join").map((ne) => ne.status),
-      "both branches activate the join; it runs once",
-    ).toEqual(["completed"]);
+    for (const label of ["start", "left", "right", "join"]) {
+      expect(
+        run.nodeExecutions.filter((ne) => ne.label === label).map((ne) => ne.status),
+        `${label} runs exactly once`,
+      ).toEqual(["completed"]);
+    }
     expect(branchPods, "the join took a pod one of the branches left").toContain(join.hostname);
     expect((await agentContainersForRun(run.id)).map((c) => c.hostname).sort()).toEqual([...branchPods].sort());
   });
