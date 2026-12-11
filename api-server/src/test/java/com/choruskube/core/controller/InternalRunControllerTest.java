@@ -126,6 +126,30 @@ public class InternalRunControllerTest extends SharedContextTest {
                 .andExpect(jsonPath("$.iteration").value(1));
     }
 
+    /** The orchestrator reads any refusal as "fail the node whose edge fired"; 409 names why. */
+    @Test
+    void createNodeExecution_againForAStartedNode_returns409() throws Exception {
+        String body = objectMapper.writeValueAsString(
+                Map.of("templateNodeId", templateNode.getId().toString(), "graphVersion", 1, "iteration", 1));
+        String created = mockMvc.perform(post("/internal/runs/" + run.getId() + "/node-executions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        NodeExecution exec = execRepo.findById(
+                        UUID.fromString(objectMapper.readTree(created).get("id").asText()))
+                .orElseThrow();
+        exec.setStatus(NodeExecutionStatus.running);
+        execRepo.save(exec);
+
+        mockMvc.perform(post("/internal/runs/" + run.getId() + "/node-executions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isConflict());
+    }
+
     @Test
     void getRunStatus_isMethodNotAllowed() throws Exception {
         // The GET route was removed with the orchestrator reconciler, its only caller; PUT on
