@@ -70,6 +70,11 @@ for t in $TOOLS; do
 done
 [ "$n" = 26 ] && ok "26 tool files checked" || fail "tool count $n"
 
+has "$BASE_DF" 'COPY session-tree-lib.sh /usr/local/lib/choruskube/session-tree-lib.sh' \
+  && ok "agent-base copies the session loop's tree helpers off PATH" || fail "session-tree-lib.sh copy"
+has "$BASE/session-loop" '. /usr/local/lib/choruskube/session-tree-lib.sh' \
+  && ok "the session loop sources its tree helpers from where the image puts them" || fail "session-loop sources session-tree-lib.sh"
+
 [ -f "$BASE/.dockerignore" ] && has "$BASE/.dockerignore" Dockerfile && has "$BASE/.dockerignore" .dockerignore \
   && ok "agent-base/.dockerignore lists Dockerfile and .dockerignore" || fail "agent-base/.dockerignore"
 hasre "$BASE_DF" 'for t in go npm yarn pnpm npx pytest mvn tsc vitest jest cargo; do ln -s heavy-job-shim' \

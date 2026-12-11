@@ -74,6 +74,7 @@ COPY system_prompt.md /usr/local/share/choruskube/system_prompt.md
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY session-loop /usr/local/bin/session-loop
 COPY sanitize-clone /usr/local/bin/sanitize-clone
+COPY session-tree-lib.sh /usr/local/lib/choruskube/session-tree-lib.sh
 RUN chmod +x /usr/local/bin/report-result \
     /usr/local/bin/fetch-github-token \
     /usr/local/bin/check-decision \

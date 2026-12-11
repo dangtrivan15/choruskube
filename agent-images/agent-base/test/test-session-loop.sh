@@ -141,6 +141,7 @@ new_sandbox() {
   sed -e "s#/tmp/#$sb/tmp/#g" -e "s#^TMP_DIR=/tmp\$#TMP_DIR=$sb/tmp#" -e "s#/workspace#$sb/workspace#g" \
     -e "s#/run/choruskube#$sb/run/choruskube#g" \
     -e "s#/usr/local/bin/entrypoint.sh#$sb/bin/entrypoint.sh#g" -e "s#/proc/self/mountinfo#$sb/mountinfo#g" \
+    -e "s#/usr/local/lib/choruskube/session-tree-lib.sh#$HERE/../session-tree-lib.sh#g" \
     -e "s#^LOOP_PATH=.*#LOOP_PATH=$sb/fakebin:$PATH#" -e "s#^DOCKER_TIMEOUT=.*#DOCKER_TIMEOUT=2#" \
     "$LOOP_SRC" > "$sb/session-loop"
   # The loop empties /tmp and /workspace: a path the sed missed would reach this host's own.
