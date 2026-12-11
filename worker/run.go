@@ -422,8 +422,8 @@ func (b *statusBridge) WriteExecutionLog(ctx context.Context, runID, nodeExecID 
 	wc.WriteExecutionLog(ctx, runID, nodeExecID, level, message)
 }
 
-// FinishedSession implements callback.SessionFinisher. Best effort: the pod's own release and the
-// session deadline recover a missed write.
+// FinishedSession implements callback.SessionFinisher. Best effort: a missed write leaves the session
+// busy, so no claim reuses the pod, and the pod ends itself after its idle limit.
 func (b *statusBridge) FinishedSession(ctx context.Context, runID, nodeExecID uuid.UUID, ok bool) {
 	wc, err := b.resolveClient(nodeExecID)
 	if err != nil {

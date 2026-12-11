@@ -244,6 +244,9 @@ until a person clicks Retry, so a dirty pod would cost the run, not just one nod
 
 - A later node can read the session token from `/proc/1/environ`, since the loop runs as the same uid. With it, the
   node could end its own pod, or acknowledge the run's next work while the pod is cleaning up.
+- An image built before the loop runs its old driver as the pod's first process. Under a Worker that launches
+  sessions, that driver does not strip the session token from its env, so the agent inherits it. With it, the agent
+  could say hello for its pod, end it, or acknowledge the run's next work, until the image is rebuilt.
 - A node can tamper with the loop's state files.
 - On a host whose Yama `ptrace_scope` is 0, a node can trace the loop and change its memory, the snapshot's digest
   included.
