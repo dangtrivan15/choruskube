@@ -1,6 +1,6 @@
 # The executor that launches a workload bounds its lifetime
 
-**Status:** current
+**Status:** current; its deadline stamped onto a workload once at launch, and the Docker janitor's reading it only from the label, are superseded for a warm pod by [2026-12-11---01-an-agent-pod-outlives-its-node](2026-12-11---01-an-agent-pod-outlives-its-node.md): the deadline moves at every handover, patched onto the Kubernetes Job and written to a file the janitor prefers to the label
 
 ## Context
 

@@ -41,7 +41,7 @@ exactly one of them wins.
 | end for an execution | → `ended` | the Worker deleting a node's workload, or whose launch of it failed |
 
 The registry is the only record of a session, so any Worker replica serves any pod's session channel, and a Worker
-restart loses no session.
+restart loses no session state.
 
 ### Claim, else launch
 
@@ -130,7 +130,9 @@ Worker's callback port, with its session token. The Worker relays each step to t
     preference to the label, because a label cannot change after the container is created.
 
   The deadline therefore ends only a pod whose node has already overrun its own timeout, which Temporal and
-  `DeleteAgentJob` handle anyway, or a pod whose loop hung.
+  `DeleteAgentJob` handle anyway, or a pod whose loop hung. For a warm pod this supersedes the deadline stamped once
+  at launch, and read by the Docker janitor only from the label, in
+  [2026-11-09---02-launching-executor-bounds-workload-lifetime](2026-11-09---02-launching-executor-bounds-workload-lifetime.md).
 - **No sweeper.** Pods end themselves: when idle, when their run is finished, or at their deadline. A row whose pod died
   is never claimed, because the pod is no longer alive.
 - **Failure ends the pod.** The session ends instead of being released when:
@@ -181,7 +183,9 @@ changes, git state, agent memory or configuration changes.
 
 After each node the loop:
 
-- kills every process the node left, and removes every DinD container, volume and network;
+- kills every process the node left and removes every DinD container, failing clean-up when it cannot. It then
+  prunes DinD volumes and networks, best effort: a failure there does not fail clean-up, and a daemon older than
+  Docker 23 keeps named volumes;
 - calls the runtime's `reset`;
 - removes everything under `/workspace` but the clones and the mounts, and recreates an empty `in/` and `out/`;
 - removes the `/tmp` entries the loop's uid owns, apart from its own state. An entry owned by another uid came with the
@@ -190,7 +194,8 @@ After each node the loop:
   - The snapshot excludes the kept caches: `~/.gradle/{caches,wrapper}`, `~/.m2/repository`, `~/.npm`, `~/.cache`,
     `~/go/pkg/mod` and `~/.cargo/registry`.
   - Its digest is held only in the loop's memory and verified before every restore. A node runs as the same uid and
-    could rewrite the snapshot on disk, but not the loop's memory.
+    could rewrite the snapshot on disk. It cannot change the loop's memory as long as the host's Yama `ptrace_scope`
+    is 1 or more, which stops a process tracing its parent.
   - If the snapshot fails or would exceed 1 GiB, the pod serves one node and then ends.
   - The git identity and the `gh` login are therefore not kept between nodes: each node's driver sets them up again.
 - replaces each clone's `.git` with an empty one, so no git state a node wrote outlives the node and no git command
@@ -211,17 +216,23 @@ The next node's driver then resets each clone it finds:
 If any step fails, the driver removes the clone and clones afresh.
 
 The loop's own git and curl calls run sanitized, with no global or system git config and `curl -q`, on a fixed
-root-owned `PATH`. A node therefore cannot plant a binary or a config that the loop then runs.
+root-owned `PATH`. A node therefore cannot plant a git or curl config, or a binary on the loop's `PATH`, that the
+loop's git or curl then runs.
 
-**Fail closed throughout.** A pod that cannot be cleaned is never offered to the next node. AI activities are not
-retried, and a failed node parks the run until a person clicks Retry, so a dirty pod would cost the run, not just one
-node.
+**Clean-up fails closed, apart from the volume and network pruning.** When the node failed, or any other clean-up
+step fails, the pod is never offered to the next node. AI activities are not retried, and a failed node parks the run
+until a person clicks Retry, so a dirty pod would cost the run, not just one node.
 
 **Accepted risks.** This is not isolation between nodes. That would need a separate agent uid. Within one run:
 
 - A later node can read the session token from `/proc/1/environ`, since the loop runs as the same uid. With it, the
   node could end its own pod, or acknowledge the run's next work while the pod is cleaning up.
 - A node can tamper with the loop's state files.
+- On a host whose Yama `ptrace_scope` is 0, a node can trace the loop and change its memory, the snapshot's digest
+  included.
+- The loop's `docker` calls run before `$HOME` is restored, so they read a `~/.docker/config.json` the node wrote.
+- DinD volumes and networks a prune failed to remove, and named volumes on a daemon older than Docker 23, reach the
+  next node.
 - A node can poison a kept cache. Within one run, later nodes already execute what earlier nodes committed, the
   branch's build files and tests included, so this gives a node no reach it lacked.
 
@@ -234,13 +245,13 @@ node.
   The failure tail shows the pod's last lines, which belong to the failing node.
 - A session pod's resources are named for the session. On Kubernetes the Job is `agent-s-<first 8 hex of the session
   id>`. On Docker the container name carries those 8 hex and the `choruskube/exec-id` label the whole session id. The
-  `run-id` label is unchanged, so run-level clean-up still finds the pods.
+  `choruskube/run-id` label still names the run, for operators to read.
 - A callback handled by a Worker process that did not launch or hand over the node, such as another replica or one
   that restarted, does not record the finish on the session. The pod's release then loses, nothing can claim the pod,
   and it ends after the idle limit. The run's next node gets a new pod. This is safe, but that pod is not reused.
 - No reuse for:
-  - a node that writes files owned by another uid into a clone, for example through a DinD bind mount: its pod ends at
-    release;
+  - a node that leaves a directory owned by another uid in a clone, for example through a DinD bind mount: its pod
+    ends at release;
   - an image whose `$HOME` holds more than 1 GiB outside the caches;
   - a runtime without `reset`.
 
