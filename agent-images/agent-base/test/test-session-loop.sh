@@ -396,6 +396,9 @@ case "$*" in
     else
       printf 'c1\nc2\n'
     fi
+    # A DinD container can change, as root, a directory a bind mount reaches.
+    [ -z "${FAKE_DIND_CHOWN:-}" ] || chown $FAKE_DIND_CHOWN
+    [ -z "${FAKE_DIND_CHMOD:-}" ] || chmod $FAKE_DIND_CHMOD
     # A DinD container writes into a clone through a bind mount as root, which a node cannot.
     if [ -n "${FAKE_DIND_OUTPUT:-}" ]; then
       mkdir -p "$FAKE_DIND_OUTPUT/sub"
@@ -405,6 +408,16 @@ case "$*" in
     ;;
 esac
 DOCKER
+  # A fake owner, so a run without root reaches the branches another uid's files take: with
+  # FAKE_OWNED_BY=<path>:<uid>, that path's owner is uid.
+  cat > "$sb/fakebin/stat" <<'STAT'
+#!/bin/bash
+if [ -n "${FAKE_OWNED_BY:-}" ] && [ "$#" = 3 ] && [ "$2" = %u ] && [ "$3" = "${FAKE_OWNED_BY%:*}" ]; then
+  echo "${FAKE_OWNED_BY##*:}"
+  exit 0
+fi
+exec /usr/bin/stat "$@"
+STAT
   # The passwd entries, uid 1000's home moved into the sandbox.
   cat > "$sb/fakebin/getent" <<'GETENT'
 #!/bin/bash
@@ -1359,6 +1372,59 @@ LOOP_AS_AGENT=$AS_ROOT run_loop "$SB"
   && [ "$(readlink -n "$SB/home/nl-link"; printf x)" = "target"$'\n'"x" ] \
   && ok "a snapshot link retargeted from 'target\\n' to 'target' is caught, and \$HOME keeps the original" \
   || fail "link target with a trailing newline (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+
+# --- Test 43: a directory above a clone, up to /workspace, the next node could not get through ---
+# It must belong to root or the agent and be searchable by the agent, or the next node's reset or
+# fresh clone cannot reach the clone. A DinD container, as root, can change one through a bind mount.
+# ancestor_case <name> <extra run_loop args...>: a multi-repo clone under /workspace/repo; sets SB.
+# SBDIR and STUBPORT in an argument become the case's sandbox and stub port.
+ancestor_case() {
+  local name="$1" cfg a args=()
+  shift
+  SB=$(new_sandbox "ancestor-$name")
+  with_repo "$SB"
+  cfg=$(jq -n --arg u "file://$SB/origin.git" --arg p "$SB/workspace/repo/a" '{repos: [{id: "id-a", name: "a", url: $u, local_path: $p}]}')
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$(jq -c '. + {test_actions: ["step3"]}' <<< "$cfg")")" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 "$(jq -c '. + {test_actions: ["step3"]}' <<< "$cfg")" > "$SB/workspace/config.json"
+  for a in "$@"; do
+    a="${a//SBDIR/$SB}"
+    args+=("${a//STUBPORT/$PORT}")
+  done
+  run_loop "$SB" ${args[@]+"${args[@]}"}
+}
+ancestor_case faked-owner FAKE_OWNED_BY="SBDIR/workspace/repo:12345"
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] \
+  && grep -q -F "$SB/workspace/repo, above clone $SB/workspace/repo/a, belongs to uid 12345" "$SB/loop.out" \
+  && ok "a directory above a clone that another uid owns ends the pod at release (owner faked, without root too)" \
+  || fail "faked foreign ancestor (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+if [ "$AS_ROOT" != 1 ]; then
+  skip "an ancestor DinD gave root or another uid (only root can chown one; the faked owner above covers the check)"
+else
+  for CASE in foreign-repo-root foreign-workspace unsearchable root-searchable; do
+    case "$CASE" in
+      foreign-repo-root) ancestor_case "$CASE" DOCKER_HOST=tcp://127.0.0.1:STUBPORT FAKE_DIND_CHOWN="12345 SBDIR/workspace/repo" ;;
+      foreign-workspace) ancestor_case "$CASE" DOCKER_HOST=tcp://127.0.0.1:STUBPORT FAKE_DIND_CHOWN="12345 SBDIR/workspace" ;;
+      unsearchable) ancestor_case "$CASE" DOCKER_HOST=tcp://127.0.0.1:STUBPORT FAKE_DIND_CHOWN="0 SBDIR/workspace/repo" FAKE_DIND_CHMOD="700 SBDIR/workspace/repo" ;;
+      root-searchable) ancestor_case "$CASE" DOCKER_HOST=tcp://127.0.0.1:STUBPORT FAKE_DIND_CHOWN="0 SBDIR/workspace/repo" FAKE_DIND_CHMOD="755 SBDIR/workspace/repo" ;;
+    esac
+    case "$CASE" in
+      foreign-repo-root) WHY="$SB/workspace/repo, above clone $SB/workspace/repo/a, belongs to uid 12345" ;;
+      foreign-workspace) WHY="$SB/workspace, above clone $SB/workspace/repo/a, belongs to uid 12345" ;;
+      unsearchable) WHY="uid 1000 cannot search $SB/workspace/repo, above clone $SB/workspace/repo/a" ;;
+    esac
+    if [ "$CASE" = root-searchable ]; then
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] \
+        && ! grep -q '^step3 failed' "$SB/records/exec-2/observed" 2> /dev/null \
+        && ok "a root-owned directory above a clone that the agent can search keeps the pod reusable" \
+        || fail "root-owned searchable ancestor (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+    else
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q -F "$WHY" "$SB/loop.out" \
+        && ok "a clone below a directory DinD left $CASE ends the pod at release, naming that directory" \
+        || fail "ancestor $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+    fi
+  done
+fi
 
 # --- Test 14: the tools a node runs read the config the loop wrote ---
 # Each names the mounted config only as CHORUSKUBE_CONFIG's fallback; a bare read would hand a

@@ -394,18 +394,35 @@ open_node_dirs() {
   done <<< "$NODE_CLONES"
 }
 
-# clones_removable: fails when a directory under a clone, outside .git, belongs to another uid or
-# cannot be read: the next node's reset could not remove what is in it, so no node may get the pod.
+# clones_removable: fails when the next node's reset could not clear a clone, so no node may get the
+# pod: a directory under it, outside .git, belongs to another uid or cannot be read, or one above it
+# up to WORKSPACE belongs to neither root nor the node's uid, or the node's uid cannot search it.
 clones_removable() {
-  local clone url foreign rc=0
+  local clone url foreign dir owner rc=0
   while IFS=$'\t' read -r clone url; do
     clone="${clone%/}"
-    [ -n "$clone" ] && [ -d "$clone" ] && [ ! -L "$clone" ] || continue
-    if ! foreign=$(cd "$clone" && find . -path ./.git -prune -o -type d ! -user "$NODE_UID" -print 2> /dev/null) \
-      || [ -n "$foreign" ]; then
-      log "a directory under $clone belongs to another uid or cannot be read${foreign:+: ${foreign%%$'\n'*}}"
-      rc=1
+    [ -n "$clone" ] || continue
+    if [ -d "$clone" ] && [ ! -L "$clone" ]; then
+      if ! foreign=$(cd "$clone" && find . -path ./.git -prune -o -type d ! -user "$NODE_UID" -print 2> /dev/null) \
+        || [ -n "$foreign" ]; then
+        log "a directory under $clone belongs to another uid or cannot be read${foreign:+: ${foreign%%$'\n'*}}"
+        rc=1
+      fi
     fi
+    case "$clone" in "$WORKSPACE"/?*) ;; *) continue ;; esac
+    dir="$clone"
+    while [ "$dir" != "$WORKSPACE" ]; do
+      dir="${dir%/*}"
+      [ -e "$dir" ] || continue
+      owner=$(owner_of "$dir") || owner=""
+      if [ "$owner" != 0 ] && [ "$owner" != "$NODE_UID" ]; then
+        log "$dir, above clone $clone, belongs to uid ${owner:-?}"
+        rc=1
+      elif ! as_agent test -x "$dir"; then
+        log "uid $NODE_UID cannot search $dir, above clone $clone"
+        rc=1
+      fi
+    done
   done <<< "$NODE_CLONES"
   return "$rc"
 }
@@ -535,9 +552,9 @@ remove_dind_workloads() {
   return "$rc"
 }
 
-# cleanup: leaves the pod as a fresh one would start but for the clones' working trees, which the
-# next node's driver resets, and $HOME's caches. Fails when the next node could still see this
-# one's containers, agent memory, files outside the clones, $HOME changes or git state.
+# cleanup: leaves the pod as a fresh one would start but for the clones' working trees and $HOME's
+# caches. Fails when the next node could still see this one's containers, agent memory, files
+# outside the clones, $HOME changes or git state, or get a clone its reset could not clear.
 cleanup() {
   local rc=0 clone url keep=() clones=()
   kill_leftovers
