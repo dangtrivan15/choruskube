@@ -437,9 +437,32 @@ probe_leave_traces() {
   # Off every stream the driver reads, or the node would wait for the sleep; in a session of its
   # own where setsid exists, as a daemon an agent starts would be.
   local -a detach=()
+  local tries="${MOCK_PROBE_START_WAIT:-10}"
   ! command -v setsid > /dev/null || detach=(setsid)
   nohup ${detach[@]+"${detach[@]}"} bash -c 'exec -a "$0" sleep 3600' "session-probe-sleep-$m" \
     < /dev/null > /dev/null 2>&1 &
+  # Not done until the sleep runs: on a loaded machine its exec can come after the next probe looks.
+  tries=$((tries * 10))
+  until probe_sleep_running "$m"; do
+    tries=$((tries - 1))
+    if [ "$tries" -le 0 ]; then
+      echo "ERROR: session_probe's background sleep did not start" >&2
+      return 1
+    fi
+    sleep 0.1
+  done
+}
+
+# probe_sleep_running <marker>: whether the probe sleep for <marker> runs, its argv[0] set.
+probe_sleep_running() {
+  local f
+  if [ -d "/proc/$$" ]; then
+    for f in /proc/[0-9]*/cmdline; do
+      [ "$(tr '\0' '\n' < "$f" 2> /dev/null | head -n 1)" != "session-probe-sleep-$1" ] || return 0
+    done
+    return 1
+  fi
+  ps -A -o args= 2> /dev/null | awk -v n="session-probe-sleep-$1" '$1 == n { found = 1 } END { exit !found }'
 }
 
 # --- Scenario dispatch ---

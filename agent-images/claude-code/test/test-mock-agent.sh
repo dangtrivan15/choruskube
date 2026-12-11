@@ -567,6 +567,27 @@ run_sp "../escape"
 [ "$SP_RUN_RC" -ne 0 ] && ok "session_probe refuses a marker that is not a plain word" \
   || fail "session_probe refuses a marker that is not a plain word"
 
+# A loaded machine can take seconds to reach the sleep's exec. A fake setsid that stalls first makes
+# that deterministic: the probe must not return before its sleep runs, or the next probe misses it.
+SP_FAKEBIN="$TESTDIR/sp-fakebin"
+mkdir -p "$SP_FAKEBIN"
+printf '#!/bin/bash\n/bin/sleep 2\nexec "$@"\n' > "$SP_FAKEBIN/setsid"
+chmod +x "$SP_FAKEBIN/setsid"
+SP_SLOW="slow-$$"
+PATH="$SP_FAKEBIN:$PATH" run_sp "$SP_SLOW"
+[ "$SP_RUN_RC" -eq 0 ] && sp_sleep_pids | grep -q . \
+  && ok "session_probe returns only once its background sleep runs, however slowly it starts" \
+  || fail "session_probe returned before its sleep ran (rc=$SP_RUN_RC: $SP_RUN_OUT)"
+for p in $(sp_sleep_pids); do kill "$p" 2> /dev/null || true; done
+
+# A sleep that never starts fails the probe, naming why, instead of leaving no process trace silently.
+printf '#!/bin/bash\nexit 0\n' > "$SP_FAKEBIN/nohup"
+chmod +x "$SP_FAKEBIN/nohup"
+PATH="$SP_FAKEBIN:$PATH" MOCK_PROBE_START_WAIT=1 run_sp "dead-$$"
+[ "$SP_RUN_RC" -ne 0 ] && grep -q 'did not start' <<< "$SP_RUN_OUT" \
+  && ok "session_probe fails, saying so, when its background sleep never starts" \
+  || fail "session_probe with a sleep that never starts (rc=$SP_RUN_RC: $SP_RUN_OUT)"
+
 # --- Summary ---
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
