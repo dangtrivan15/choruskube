@@ -42,15 +42,21 @@ session token, its state and its snapshot.
   root process; the node gets them back after the switch.
 - A pulled node's work env never enters the root shell. It reaches the node only as `NAME=value` arguments to the
   `env` that runs after the switch, so no key can rename a variable of the loop, such as the command it switches
-  with. The node's `JOB_SECRET`, `PATH` and `CHORUSKUBE_CONFIG` are always the loop's own.
+  with. The node's `JOB_SECRET`, `PATH`, `CHORUSKUBE_CONFIG`, `HOME`, `USER` and `LOGNAME` are always the loop's
+  own. The work env must carry no secret: its values sit on the arguments of the root `env` and `setpriv`, and of
+  the node's `env`, until each execs the next.
 - The bounding set stays at the six. Changing it needs `CAP_SETPCAP`, which the pod lacks, and newer `setpriv`
   versions fail the whole switch when asked to. It does not matter: the switch to uid 1000 empties the node's
   permitted and effective sets, and `no_new_privs` stops any `exec` from granting a capability.
 - At start the loop switches once for real, running `true` as uid 1000. When that fails, or uid 1000 has no passwd
   entry, it runs no node: it reports the first node failed with the secret and callback URL it holds, and exits.
-- The loop's own commands come from `LOOP_PATH`'s directories, and its `docker info` runs every plugin in the docker
-  CLI's system plugin directories. Both sets must stay root's alone: a directory or plugin a node could write would
-  run as root. A root loop checks the plugin directories at start and refuses them the same way.
+- The loop's own commands come from `LOOP_PATH`'s directories, which must stay root's alone. No loop call runs a
+  docker CLI plugin, which a node could plant in a plugin directory or behind one: `docker info` runs them all, so
+  the loop reads DinD's swarm state from the daemon's `/info` with `curl` instead, from the same `DOCKER_HOST` and
+  TLS material its docker uses. Its other docker commands (`ps`, `rm`, `swarm leave`, `plugin ls` and `plugin rm`,
+  the prunes) run none, and a docker command added to the loop must not either. The `/info` read takes plain tcp,
+  tcp with `DOCKER_TLS_VERIFY`, or a unix socket; any other `DOCKER_HOST` fails clean-up, and the pod serves one
+  node.
 - The loop's own `HOME` is root's passwd home, so its `jq` never reads a `~/.jq` from a home a node can write.
 - A node therefore cannot read the loop's `/proc/1/environ`, signal the loop or trace it, whatever the host's Yama
   setting, as long as it does not become root on its host. DinD can give it that on the Docker executor, and on
@@ -89,11 +95,12 @@ Nothing of the loop's stays in `/tmp`.
 - A volume prune that fails now fails clean-up and ends the pod. The network prune stays best effort.
 
 **Accepted residual: DinD.** A node can start a privileged container through the DinD daemon and, with documented
-flags alone (`--privileged --pid=host`, then `nsenter`), enter the sidecar's namespaces and keep a root writer on the
-shared workspace after clean-up, so a later node in the same pod runs on planted content. It takes no exploit, only a
-deliberate act. It is accepted because on the Docker executor, and on Kubernetes without a sandboxed runtime, the same
-flags already give the node root on the host. On the hosted Platform Fleet, whose sysbox runtime keeps the node off
-the host, this residual is the whole gap the session loop leaves open between nodes of a run.
+flags alone (`--privileged --pid=host`, then `nsenter`), enter the sidecar's namespaces and, once out of the inner
+container's cgroup, keep a root writer on the shared workspace after clean-up, so a later node in the same pod runs
+on planted content. It takes no exploit, only a deliberate act. It is accepted because on the Docker executor, and on
+Kubernetes without a sandboxed runtime, the same flags already give the node root on the host. On the hosted
+Platform Fleet, whose sysbox runtime keeps the node off the host, this residual is the whole gap the session loop
+leaves open between nodes of a run.
 
 **A loop started as uid 1000 shares that uid with its nodes, as before.** An executor that starts the container as
 uid 1000 gets a loop that keeps its state in `/tmp`, and every risk

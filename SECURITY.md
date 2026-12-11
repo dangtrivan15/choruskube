@@ -103,8 +103,9 @@ What that does not protect:
   pod runs on reaches every process in it.
 - **DinD.** A node can start a privileged container through the DinD daemon and,
   with documented flags alone (`--privileged --pid=host`, then `nsenter`), enter
-  the sidecar's namespaces and keep a root writer on the shared workspace after
-  clean-up, so a later node in the same pod runs on planted content. It takes no
+  the sidecar's namespaces and, once out of the inner container's cgroup, keep a
+  root writer on the shared workspace after clean-up, so a later node in the
+  same pod runs on planted content. It takes no
   exploit. This is accepted: on the Docker executor, and on Kubernetes without a
   sandboxed runtime, the same flags already give root on the host. On the hosted
   Platform Fleet, whose sysbox runtime keeps the node off the host, it is the
