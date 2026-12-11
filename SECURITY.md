@@ -101,11 +101,14 @@ What that does not protect:
   session loop. Its nodes share the loop's uid, or run as root.
 - **Root on the host.** As above, anything that becomes root on the machine the
   pod runs on reaches every process in it.
-- **DinD.** A privileged container started through the DinD daemon can enter the
-  sidecar's namespaces and keep a root writer on the shared workspace after
-  clean-up, so a later node in the same pod can run on planted content. This is
-  accepted: it needs a deliberate container escape, and on the Docker executor
-  privileged DinD already grants root on the host.
+- **DinD.** A node can start a privileged container through the DinD daemon and,
+  with documented flags alone (`--privileged --pid=host`, then `nsenter`), enter
+  the sidecar's namespaces and keep a root writer on the shared workspace after
+  clean-up, so a later node in the same pod runs on planted content. It takes no
+  exploit. This is accepted: on the Docker executor, and on Kubernetes without a
+  sandboxed runtime, the same flags already give root on the host. On the hosted
+  Platform Fleet, whose sysbox runtime keeps the node off the host, it is the
+  whole gap left between nodes of a run.
 
 Please assume this posture when reporting. "The API has no authentication" and
 "an agent container can reach another service in the stack" are expected

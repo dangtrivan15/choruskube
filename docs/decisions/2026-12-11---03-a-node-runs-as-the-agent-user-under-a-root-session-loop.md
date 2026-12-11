@@ -40,14 +40,21 @@ session token, its state and its snapshot.
 - `env` and `setpriv` are named by absolute path, because the node's `PATH` is already in effect when they run. They
   run without the dynamic loader's variables (`LD_*`, `GLIBC_TUNABLES` and the like), which would load code into a
   root process; the node gets them back after the switch.
+- A pulled node's work env never enters the root shell. It reaches the node only as `NAME=value` arguments to the
+  `env` that runs after the switch, so no key can rename a variable of the loop, such as the command it switches
+  with. The node's `JOB_SECRET`, `PATH` and `CHORUSKUBE_CONFIG` are always the loop's own.
 - The bounding set stays at the six. Changing it needs `CAP_SETPCAP`, which the pod lacks, and newer `setpriv`
   versions fail the whole switch when asked to. It does not matter: the switch to uid 1000 empties the node's
   permitted and effective sets, and `no_new_privs` stops any `exec` from granting a capability.
 - At start the loop switches once for real, running `true` as uid 1000. When that fails, or uid 1000 has no passwd
   entry, it runs no node: it reports the first node failed with the secret and callback URL it holds, and exits.
+- The loop's own commands come from `LOOP_PATH`'s directories, and its `docker info` runs every plugin in the docker
+  CLI's system plugin directories. Both sets must stay root's alone: a directory or plugin a node could write would
+  run as root. A root loop checks the plugin directories at start and refuses them the same way.
+- The loop's own `HOME` is root's passwd home, so its `jq` never reads a `~/.jq` from a home a node can write.
 - A node therefore cannot read the loop's `/proc/1/environ`, signal the loop or trace it, whatever the host's Yama
-  setting, as long as it does not become root on its host. On the Docker executor, DinD's privileged sidecar can
-  give it that, as `SECURITY.md` says.
+  setting, as long as it does not become root on its host. DinD can give it that on the Docker executor, and on
+  Kubernetes without a sandboxed container runtime, as `SECURITY.md` says.
 
 **The loop's own files move out of the node's reach**, to `/run/choruskube`, which root owns:
 
@@ -77,15 +84,22 @@ Nothing of the loop's stays in `/tmp`.
 - Every node process is dead before clean-up starts. Before the file steps, DinD leaves any swarm, loses its plugins
   and every container, and must list no container after a 2 s settle. Otherwise clean-up fails and the pod ends, so
   no service, plugin or restarted container keeps writing behind those steps.
+- Each of the loop's docker calls is bounded at 60 s. Once one runs out of time the rest fail at once, and so does
+  clean-up, so a wedged daemon ends the pod within about a minute instead of at the pod's deadline.
+- A volume prune that fails now fails clean-up and ends the pod. The network prune stays best effort.
 
-**Accepted residual: DinD.** A privileged container started through the DinD daemon can enter the sidecar's
-namespaces and keep a root writer on the shared workspace after clean-up, so a later node in the same pod can run on
-planted content. It is accepted because it needs a deliberate container escape, and on the Docker executor
-privileged DinD already grants root on the host.
+**Accepted residual: DinD.** A node can start a privileged container through the DinD daemon and, with documented
+flags alone (`--privileged --pid=host`, then `nsenter`), enter the sidecar's namespaces and keep a root writer on the
+shared workspace after clean-up, so a later node in the same pod runs on planted content. It takes no exploit, only a
+deliberate act. It is accepted because on the Docker executor, and on Kubernetes without a sandboxed runtime, the same
+flags already give the node root on the host. On the hosted Platform Fleet, whose sysbox runtime keeps the node off
+the host, this residual is the whole gap the session loop leaves open between nodes of a run.
 
-**A loop started as uid 1000 behaves as before.** An executor that starts the container as uid 1000 gets a loop
-that shares that uid with its nodes and keeps its state in `/tmp`. Every risk
-[2026-12-11---01](2026-12-11---01-an-agent-pod-outlives-its-node.md) accepted still holds for that pod.
+**A loop started as uid 1000 shares that uid with its nodes, as before.** An executor that starts the container as
+uid 1000 gets a loop that keeps its state in `/tmp`, and every risk
+[2026-12-11---01](2026-12-11---01-an-agent-pod-outlives-its-node.md) accepted for the loop's uid still holds for that
+pod. Its clean-up changed in two ways, the same as a root loop's: DinD is emptied as above, and a failed volume prune
+ends the pod.
 
 **The rollout is staged, in this order, with no guard in code:**
 
@@ -111,7 +125,8 @@ loop:
 
 - A node reads its configuration from `/run/choruskube/config.json` on a pod whose loop runs as root, and from
   `/tmp/choruskube-node/config.json` on one whose loop runs as uid 1000. `CHORUSKUBE_CONFIG` names it in both cases.
-- A clone holding DinD output no longer costs the pod its reuse.
+- On a root loop, a clone holding DinD output no longer costs the pod its reuse, unless the output lies inside a mount
+  under the clone. Clean-up keeps a mount's contents, and such output then ends the pod.
 - A pod whose clone path a node redirected through a symlink ends at release.
 
 ## Supersedes
@@ -122,7 +137,11 @@ loop:
     loop's `docker` reads. They now hold only on a pod whose loop started as uid 1000;
   - its rule that clean-up removes the `/tmp` entries the loop's uid owns, now the entries uid 1000 owns;
   - its rule and consequence that a directory owned by another uid in a clone ends the pod at release. On a root
-    loop, the pod now ends only when clean-up cannot remove that directory.
+    loop, the pod now ends only when clean-up cannot remove that directory, or when it lies inside a mount under
+    the clone, whose contents clean-up keeps.
+- [2026-12-11---01](2026-12-11---01-an-agent-pod-outlives-its-node.md), for every loop: its best-effort volume prune,
+  and with it the accepted risk that DinD volumes a prune failed to remove reach the next node. A failed volume prune
+  now ends the pod.
 
 ## Rejected alternatives
 

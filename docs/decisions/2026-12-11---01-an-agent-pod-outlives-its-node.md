@@ -8,7 +8,8 @@ node can read the session token from `/proc/1/environ`, tamper with the loop's s
 `ptrace_scope` 0 and plant the Docker client config the loop reads, its `/tmp` rule keyed on the loop's uid, and its
 ending of a pod whose clone holds another uid's directory are superseded by
 [2026-12-11---03](2026-12-11---03-a-node-runs-as-the-agent-user-under-a-root-session-loop.md) for a pod whose loop
-starts as root
+starts as root; its best-effort volume prune, and the accepted risk that unpruned DinD volumes reach the next node,
+are superseded by the same entry for every pod: a failed volume prune ends the pod
 
 ## Context
 
