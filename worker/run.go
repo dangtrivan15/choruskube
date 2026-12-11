@@ -660,6 +660,7 @@ func Run(ctx context.Context, cfg Config) error {
 	acts.CallbackURL = cfg.CallbackURL
 	acts.SetCredentials(provider)
 	acts.SetGitHub(github.New(cfg.GitHubAPIURL))
+	acts.SetIdleLimit(cfg.SessionIdleLimit)
 
 	tokens := newTokenCache(fleets)
 

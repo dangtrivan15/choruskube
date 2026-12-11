@@ -106,6 +106,22 @@ func TestMain_modelProxyDrainTimeoutParsedAndUnsetIsZero(t *testing.T) {
 	assert.Zero(t, cfg.ModelProxyDrainTimeout)
 }
 
+func TestMain_sessionIdleLimitParsedAndUnsetIsTheDefault(t *testing.T) {
+	cfg, err := baseConfigFromEnv(envMap(map[string]string{"SESSION_IDLE_LIMIT": "20s"}))
+	require.NoError(t, err)
+	assert.Equal(t, 20*time.Second, cfg.SessionIdleLimit)
+
+	cfg, err = baseConfigFromEnv(envMap(nil))
+	require.NoError(t, err)
+	assert.Equal(t, 5*time.Minute, cfg.SessionIdleLimit)
+}
+
+func TestMain_badSessionIdleLimitIsFatal(t *testing.T) {
+	_, err := baseConfigFromEnv(envMap(map[string]string{"SESSION_IDLE_LIMIT": "soon"}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "SESSION_IDLE_LIMIT")
+}
+
 func TestMain_modelUpstreamsReachConfig(t *testing.T) {
 	cfg, err := baseConfigFromEnv(envMap(map[string]string{"MODEL_API_URL_ANTHROPIC": "http://anthropic.test"}))
 	require.NoError(t, err)

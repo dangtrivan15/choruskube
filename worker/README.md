@@ -225,6 +225,7 @@ callback port inside the Fleet's own network.
 | `GITHUB_API_URL` | no | GitHub API root for the Worker's own GitHub calls (gate compares and merges, run-branch cleanup, roadmap issue filing and closing). Default `https://api.github.com`. |
 | `MODEL_API_URL_<VENDOR>` | no | A model vendor's API root; `<VENDOR>` is the vendor id upper-cased with `-` as `_`, so `MODEL_API_URL_ANTHROPIC`. The [model proxy](#the-model-proxy) forwards that vendor's calls here, and the credential health check reads the vendor's credential against it. Default `https://api.anthropic.com` for `anthropic`. |
 | `ANTHROPIC_API_URL` | — | Removed: set `MODEL_API_URL_ANTHROPIC` instead. A Worker that still sets only the old name sends model calls, and its credential health check, to the vendor default. |
+| `SESSION_IDLE_LIMIT` | no | Go duration in whole seconds (e.g. `90s`); default `5m`. How long a [warm pod](#warm-agent-pods) waits for its run's next node before it ends itself. The Worker launches each pod with it, as `CHORUSKUBE_SESSION_IDLE_SECONDS`, and adds it to the pod's deadline. A pod reads it once, at launch, so a new value reaches only pods launched after a restart. An unparseable, non-positive or fractional-second value fails startup. |
 | `MODEL_PROXY_DRAIN_TIMEOUT` | no | Go duration; default `10m`, Claude Code's own default API timeout. How long shutdown lets in-flight requests, model calls included, finish. The default suits a new-first rollout; a stop-first Worker keeps it near `90s` — see [Restarts and rollouts](#restarts-and-rollouts). An unparseable value fails startup. |
 
 `TEMPORAL_TLS_DISABLED` is opt-in so a deployment against a TLS Temporal cannot lose TLS by
@@ -429,8 +430,8 @@ step without retry, and the issue stays open.
 
 A node runs on a warm pod of its run when one can be claimed. Otherwise the Worker launches a new pod, which serves
 this node first and can then serve the run's later nodes, one at a time. A pod belongs to one run and ends itself
-after 5 minutes with nothing to do. Why, what is cleaned between nodes, and what is not isolated are in
-[the warm-pod decision](../docs/decisions/2026-12-11---01-an-agent-pod-outlives-its-node.md).
+after `SESSION_IDLE_LIMIT` (default 5 minutes) with nothing to do. Why, what is cleaned between nodes, and what is
+not isolated are in [the warm-pod decision](../docs/decisions/2026-12-11---01-an-agent-pod-outlives-its-node.md).
 
 The Worker runs sessions only when its executor implements `executor.SessionExecutor`. Both executors here do. A
 wrapping executor that does not forward that interface keeps one pod per node. At startup the Worker logs
@@ -443,7 +444,7 @@ For each agent or script node, the node activity:
    namespace, service account, runtime), has said hello, is `cleaning` or `idle`, and was heard from within the last
    60 s. The claim writes the node's `config.json` and env into the registry, never its `JOB_SECRET`;
 3. waits up to 60 s for the pod to acknowledge the work. It then moves the pod's deadline to now + the node's timeout +
-   `LogGrace` + the 5-minute idle limit, and reports the pod and the node secret's hash in `workload/complete`;
+   `LogGrace` + the idle limit, and reports the pod and the node secret's hash in `workload/complete`;
 4. without an acknowledgement, abandons the claim, deletes that pod and launches a new one. With no pod to claim, it
    launches straight away.
 

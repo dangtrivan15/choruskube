@@ -47,7 +47,8 @@ type Activities struct {
 	resolver  *templateResolver
 	// sessions is nil when the client cannot reach the warm-pod routes; every node then launches
 	// its own pod.
-	sessions sessionClient
+	sessions  sessionClient
+	idleLimit time.Duration
 	// CallbackURL is the endpoint agent pods POST results to. Empty would launch an agent with no
 	// way to report back, hanging the activity until StartToClose, so ExecuteAINodeFromSnapshot
 	// rejects it up front.
@@ -105,6 +106,7 @@ func NewWithExecutor(client workloadClient, exec executor.Executor, cache *callb
 	slog.Info("warm-pod sessions", "enabled", sessions != nil)
 	return &Activities{
 		sessions:  sessions,
+		idleLimit: DefaultIdleLimit,
 		client:    client,
 		executor:  exec,
 		hashCache: cache,

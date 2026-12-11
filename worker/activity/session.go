@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,9 +17,33 @@ import (
 	"github.com/dangtrivan15/choruskube/worker/workload"
 )
 
-// IdleLimit is how long a warm pod may wait for its run's next node before it ends itself; the
-// pod and the deadline the Worker registers for it must agree on it.
-const IdleLimit = 5 * time.Minute
+// DefaultIdleLimit is how long a warm pod waits for its run's next node before it ends itself,
+// unless the Worker sets IdleLimitEnv.
+const DefaultIdleLimit = 5 * time.Minute
+
+// IdleLimitEnv is the Worker environment variable that sets the idle limit.
+const IdleLimitEnv = "SESSION_IDLE_LIMIT"
+
+// The session loop reads this name once at start; under any other a pod keeps its own 300 s default,
+// out of step with the deadline the Worker registers.
+const idleSecondsEnv = "CHORUSKUBE_SESSION_IDLE_SECONDS"
+
+// ParseIdleLimit parses raw (typically os.Getenv(IdleLimitEnv)) as a Go duration; "" is
+// DefaultIdleLimit. The pod counts whole seconds, so anything but a positive whole number of seconds
+// is an error, and the Worker fails at startup rather than run pods on a limit it did not mean.
+func ParseIdleLimit(raw string) (time.Duration, error) {
+	if raw == "" {
+		return DefaultIdleLimit, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("parse %s %q: %w", IdleLimitEnv, raw, err)
+	}
+	if d < time.Second || d%time.Second != 0 {
+		return 0, fmt.Errorf("%s must be a positive whole number of seconds, got %q", IdleLimitEnv, raw)
+	}
+	return d, nil
+}
 
 // HandoverWait is how long a claimed pod has to acknowledge its work before the Worker gives up
 // on it and launches a new pod.
@@ -66,10 +91,20 @@ func launchSpec(prep *workload.PrepareResponse, runtime string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// SetIdleLimit sets how long a warm pod waits for its run's next node before it ends itself. Call it
+// before registering the Activities. It keeps whole seconds and ignores less than one: the pod counts
+// whole seconds, and the deadline the Worker registers must agree with it.
+func (a *Activities) SetIdleLimit(d time.Duration) {
+	if d < time.Second {
+		return
+	}
+	a.idleLimit = d.Truncate(time.Second)
+}
+
 // sessionDeadline is when a pod serving a node launched now may be reclaimed: the node's own
 // deadline, plus the idle wait it may then spend.
-func sessionDeadline(b executor.Bounds) time.Time {
-	return time.Now().Add(b.Deadline() + IdleLimit)
+func (a *Activities) sessionDeadline(b executor.Bounds) time.Time {
+	return time.Now().Add(b.Deadline() + a.idleLimit)
 }
 
 // launchedWorkload is what a finished launch or handover reports to the API server.
@@ -153,7 +188,7 @@ func handedOver(s *workload.SessionState, exec uuid.UUID) bool {
 
 // finishHandover adopts the secret the pod minted and extends the pod's lifetime to cover the node.
 func (a *Activities) finishHandover(ctx context.Context, runID, id, exec uuid.UUID, bounds executor.Bounds, state *workload.SessionState) (launchedWorkload, error) {
-	deadline := sessionDeadline(bounds)
+	deadline := a.sessionDeadline(bounds)
 	// Before the caller reports completion: the pod can call back the moment it starts the node.
 	a.hashCache.Put(exec, state.WorkSecretHash)
 	if err := a.sessions.MoveSessionDeadline(ctx, runID, id, deadline); err != nil {
@@ -175,7 +210,7 @@ func (a *Activities) launchSession(ctx context.Context, runID uuid.UUID, spec st
 	}
 	token := hex.EncodeToString(tokenBytes)
 
-	deadline := sessionDeadline(execParams.Bounds)
+	deadline := a.sessionDeadline(execParams.Bounds)
 	id, err := a.sessions.CreateSession(ctx, runID, workload.CreateSessionParams{
 		LaunchSpec:           spec,
 		TokenHash:            executor.HashSecret(token),
@@ -186,6 +221,12 @@ func (a *Activities) launchSession(ctx context.Context, runID uuid.UUID, spec st
 		return launchedWorkload{}, fmt.Errorf("create session: %w", err)
 	}
 	execParams.Session = &executor.SessionLaunch{ID: id, Token: token, Deadline: deadline}
+	podEnv := make(map[string]string, len(execParams.Environment)+1)
+	for k, v := range execParams.Environment {
+		podEnv[k] = v
+	}
+	podEnv[idleSecondsEnv] = strconv.FormatInt(int64(a.idleLimit/time.Second), 10)
+	execParams.Environment = podEnv
 
 	result, err := a.executor.Execute(ctx, execParams)
 	if err != nil {

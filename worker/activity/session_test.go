@@ -203,7 +203,7 @@ func TestExecute_ClaimsAndHandsOver(t *testing.T) {
 	assert.Equal(t, "pod-minted-hash", rig.completed[0].JobSecretHash)
 	assert.Len(t, rig.sessions.deadlines, 1)
 	assert.Equal(t, rig.sessions.deadlines, rig.exec.extended)
-	assert.WithinDuration(t, time.Now().Add(10*time.Minute+executor.LogGrace+IdleLimit), rig.sessions.deadlines[0], time.Minute)
+	assert.WithinDuration(t, time.Now().Add(10*time.Minute+executor.LogGrace+DefaultIdleLimit), rig.sessions.deadlines[0], 5*time.Second)
 
 	raw, err := json.Marshal(rig.sessions.claimedWork)
 	require.NoError(t, err)
@@ -288,6 +288,73 @@ func TestExecute_NoClaimLaunchesSession(t *testing.T) {
 	assert.Equal(t, "agent-new", rig.sessions.pod)
 	require.Len(t, rig.completed, 1)
 	assert.Equal(t, "fresh-hash", rig.completed[0].JobSecretHash)
+}
+
+func TestExecute_IdleLimitReachesTheLaunchedPodAndItsDeadline(t *testing.T) {
+	rig := newSessionRig(t)
+	rig.acts.SetIdleLimit(20 * time.Second)
+
+	rig.run(t)
+
+	require.Len(t, rig.executed, 1)
+	launched := rig.executed[0]
+	assert.Equal(t, "20", launched.Environment["CHORUSKUBE_SESSION_IDLE_SECONDS"])
+	want := time.Now().Add(10*time.Minute + executor.LogGrace + 20*time.Second)
+	require.NotNil(t, launched.Session)
+	assert.WithinDuration(t, want, launched.Session.Deadline, 5*time.Second)
+	require.NotNil(t, rig.sessions.created)
+	assert.WithinDuration(t, want, rig.sessions.created.DeadlineAt, 5*time.Second)
+	assert.NotContains(t, rig.sessions.claimedWork.Env, "CHORUSKUBE_SESSION_IDLE_SECONDS",
+		"the pod reads its idle limit once, at launch")
+}
+
+func TestExecute_IdleLimitDefaultsToFiveMinutes(t *testing.T) {
+	rig := newSessionRig(t)
+
+	rig.run(t)
+
+	require.Len(t, rig.executed, 1)
+	assert.Equal(t, "300", rig.executed[0].Environment["CHORUSKUBE_SESSION_IDLE_SECONDS"])
+}
+
+func TestExecute_HandoverDeadlineUsesTheIdleLimit(t *testing.T) {
+	rig := newSessionRig(t)
+	rig.acts.SetIdleLimit(20 * time.Second)
+	exec := rig.params.Identity.NodeExecutionID
+	rig.sessions.claimID = uuid.New()
+	rig.sessions.getFn = func(int) *workload.SessionState {
+		return &workload.SessionState{PodName: "agent-warm", BoundNodeExecutionID: &exec, WorkAcknowledged: true, WorkSecretHash: "h"}
+	}
+
+	rig.run(t)
+
+	require.Len(t, rig.sessions.deadlines, 1)
+	assert.WithinDuration(t, time.Now().Add(10*time.Minute+executor.LogGrace+20*time.Second), rig.sessions.deadlines[0], 5*time.Second)
+	assert.Equal(t, rig.sessions.deadlines, rig.exec.extended)
+}
+
+func TestSetIdleLimit_KeepsWholeSecondsAndRefusesLessThanOne(t *testing.T) {
+	acts := NewWithExecutor(&mockWorkloadClient{}, &mockExecutor{}, callback.NewHashCache())
+	assert.Equal(t, DefaultIdleLimit, acts.idleLimit)
+
+	acts.SetIdleLimit(1500 * time.Millisecond)
+	assert.Equal(t, time.Second, acts.idleLimit, "the pod counts whole seconds, and the deadline must agree with it")
+
+	acts.SetIdleLimit(0)
+	assert.Equal(t, time.Second, acts.idleLimit, "a limit under a second would end every pod the moment it idles")
+}
+
+func TestParseIdleLimit(t *testing.T) {
+	for raw, want := range map[string]time.Duration{"": DefaultIdleLimit, "20s": 20 * time.Second, "10m": 10 * time.Minute} {
+		got, err := ParseIdleLimit(raw)
+		require.NoError(t, err, raw)
+		assert.Equal(t, want, got, raw)
+	}
+	for _, raw := range []string{"soon", "0s", "-1m", "1500ms", "20"} {
+		_, err := ParseIdleLimit(raw)
+		require.Error(t, err, raw)
+		assert.Contains(t, err.Error(), IdleLimitEnv, raw)
+	}
 }
 
 func TestExecute_ScriptNodeUsesSessionsToo(t *testing.T) {
