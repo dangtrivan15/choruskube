@@ -1,6 +1,9 @@
 # An agent pod outlives its node
 
-**Status:** current
+**Status:** current; its Fleets stopping in turn (the drain plus N × 90 s), its list of what the launch spec
+covers, and its consequence that a callback on a process that did not launch or hand over the node does not record
+the finish are superseded by
+[2026-12-12---01](2026-12-12---01-warm-pod-stop-finish-launch-spec-and-finished-secrets.md)
 
 ## Context
 
@@ -49,9 +52,7 @@ A node activity prepares as before, then:
 
 1. **Claim.** It asks the registry for a pod of its run that:
    - has the same launch spec: a hash of the image, Docker-in-Docker and its image, the memory requests, the memory
-     ceiling exemption, the namespace, the service account, the runtime and the registry login's host and user, none
-     of which can change after launch. The login's password stays out of the stored hash, so a pod launched before a
-     password rotation keeps the old one;
+     ceiling exemption, the namespace, the service account and the runtime, none of which can change after launch;
    - has said hello, meaning its session loop runs;
    - is `cleaning` or `idle`;
    - is alive: its node called back, or the pod reached its Worker, within the last 60 s.
@@ -85,8 +86,8 @@ extended, so the executor would kill them mid-node.
 **A stopping Worker waits out a handover.** AI activities are never retried, so a node whose handover a Worker stop
 cut would fail until a person retries it. After the callback server's drain, the Worker therefore lets an activity in
 flight finish for up to 90 s: the 60 s handover, plus 30 s for the launch or report after it. A deployment's stop
-grace period must cover the drain plus those 90 s. A Worker stops all its Fleets at once, so the 90 s do not grow with
-the number of Fleets it serves. That requirement supersedes the grace period of the drain limit plus 30 s,
+grace period must cover the drain plus those 90 s for one Fleet. A Worker stops its Fleets in turn, so one serving N Fleets can
+need the drain plus N × 90 s. That requirement supersedes the grace period of the drain limit plus 30 s,
 and the cut at the drain's end, in
 [2026-12-04---01-the-agent-never-holds-the-claude-token-the-worker-adds-it](2026-12-04---01-the-agent-never-holds-the-claude-token-the-worker-adds-it.md).
 
@@ -272,9 +273,8 @@ until a person clicks Retry, so a dirty pod would cost the run, not just one nod
   id>`. On Docker the container name carries those 8 hex and the `choruskube/exec-id` label the whole session id. The
   `choruskube/run-id` label still names the run, for operators to read.
 - A callback handled by a Worker process that did not launch or hand over the node, such as another replica or one
-  that restarted, still records the finish on the session, through that process's api-server client. Only when that
-  write fails does the pod's release lose: nothing can claim the pod, and it ends after the idle limit. This is safe,
-  but that pod is not reused.
+  that restarted, does not record the finish on the session. The pod's release then loses, nothing can claim the pod,
+  and it ends after the idle limit. The run's next node gets a new pod. This is safe, but that pod is not reused.
 - No reuse for:
   - a node that leaves a directory owned by another uid in a clone, for example through a DinD bind mount: its pod
     ends at release;
