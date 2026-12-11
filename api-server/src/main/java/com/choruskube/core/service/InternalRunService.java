@@ -2,7 +2,6 @@ package com.choruskube.core.service;
 
 import com.choruskube.core.dto.*;
 import com.choruskube.core.exception.BadRequestException;
-import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.ForbiddenException;
 import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.model.*;
@@ -133,9 +132,8 @@ public class InternalRunService {
     }
 
     /**
-     * Idempotent on (run, node, iteration) only while that execution is pending: a create retried after
-     * its response was lost gets the row it made, and records and publishes nothing again. Past pending
-     * it is refused with 409.
+     * Idempotent on (run, node, iteration): a retried or duplicated create gets the row that exists,
+     * as it is now, and records and publishes nothing again.
      */
     public NodeExecutionResponse createNodeExecution(UUID runId, InternalCreateNodeExecutionRequest req) {
         // Validate the run exists before exec creation; the quota check resolves the owning org from
@@ -146,7 +144,7 @@ public class InternalRunService {
         Optional<NodeExecution> existing =
                 execRepo.findByWorkflowRunIdAndTemplateNodeIdAndIteration(runId, req.templateNodeId(), iteration);
         if (existing.isPresent()) {
-            return pendingDuplicate(existing.get());
+            return toNodeExecResponse(existing.get());
         }
 
         quotaService.ifPresent(svc -> svc.checkNodeExecutionQuota(runId)); // throws QuotaExceededException (429)
@@ -159,7 +157,7 @@ public class InternalRunService {
                 .orElseThrow(() -> new IllegalStateException(
                         "Node execution vanished after insert: run " + runId + ", node " + req.templateNodeId()));
         if (!inserted) {
-            return pendingDuplicate(exec);
+            return toNodeExecResponse(exec);
         }
 
         usageSink.record(UsageSink.EXECUTION_STARTED, "node_execution", exec.getId(), null);
@@ -167,20 +165,6 @@ public class InternalRunService {
         eventPublisher.publishNodeStatusChanged(
                 runId, exec.getId(), exec.getStatus().name());
         return toNodeExecResponse(exec);
-    }
-
-    /**
-     * The orchestrator re-creates a target it has already started (an early join, or a Supervisor
-     * route) and relies on this refusal to fail the node whose edge fired. Returning the row instead
-     * would start the target a second time under the same activity id.
-     */
-    private NodeExecutionResponse pendingDuplicate(NodeExecution existing) {
-        if (existing.getStatus() != NodeExecutionStatus.pending) {
-            throw new ConflictException(
-                    "Node execution " + existing.getId() + " already exists for this node and iteration" + " and is "
-                            + existing.getStatus().name());
-        }
-        return toNodeExecResponse(existing);
     }
 
     public NodeExecutionResponse updateNodeExecutionStatus(

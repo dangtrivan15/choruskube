@@ -1,12 +1,10 @@
 package com.choruskube.core.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.dto.InternalCreateNodeExecutionRequest;
 import com.choruskube.core.dto.NodeExecutionResponse;
-import com.choruskube.core.exception.ConflictException;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -18,15 +16,13 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
- * Creating a node execution is idempotent on (run, node, iteration) while that execution is still
- * pending, and refused once it is past pending. Rows are committed (no test transaction) because the
- * race needs real concurrent connections.
+ * Creating a node execution is idempotent on (run, node, iteration): a retried or duplicated create
+ * gets the row that exists. Rows are committed (no test transaction) because the race needs real
+ * concurrent connections.
  */
 class InternalRunServiceCreateNodeExecutionTest extends SharedContextTest {
 
@@ -86,31 +82,15 @@ class InternalRunServiceCreateNodeExecutionTest extends SharedContextTest {
                 iteration);
     }
 
-    /** A create retried after its response was lost finds the row it made, still pending. */
     @Test
-    void duplicateCreate_ofAPendingRow_returnsIt() {
+    void duplicateCreate_returnsTheExistingRow() {
         NodeExecutionResponse first = create(1);
+        jdbc.update("update node_execution set status = 'running' where id = ?", first.id());
 
         NodeExecutionResponse again = create(1);
 
         assertThat(again.id()).isEqualTo(first.id());
-        assertThat(again.status()).isEqualTo("pending");
-        assertThat(rows(1)).isEqualTo(1);
-    }
-
-    /**
-     * The orchestrator re-creates a target it already started (an early join, or a Supervisor route) and
-     * relies on this refusal to fail the node whose edge fired, instead of starting the target twice.
-     */
-    @ParameterizedTest
-    @ValueSource(strings = {"running", "awaiting_human", "paused", "finalizing", "completed", "failed"})
-    void duplicateCreate_ofARowPastPending_isRefused(String status) {
-        NodeExecutionResponse first = create(1);
-        jdbc.update("update node_execution set status = ?::node_execution_status where id = ?", status, first.id());
-
-        assertThatThrownBy(() -> create(1))
-                .isInstanceOf(ConflictException.class)
-                .hasMessageContaining(status);
+        assertThat(again.status()).as("the row as it is now, not a fresh one").isEqualTo("running");
         assertThat(rows(1)).isEqualTo(1);
     }
 
