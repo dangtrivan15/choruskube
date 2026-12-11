@@ -1,7 +1,8 @@
 /**
  * docker.ts — Docker-CLI helpers for e2e specs that need to see what the Docker executor
- * actually launched: `specs/workload-lifetime.spec.ts` (container/volume/staging-dir reclaim)
- * and `specs/agent-run-scope.spec.ts` (an agent's real `JOB_SECRET` and `output_path`).
+ * actually launched: `specs/workload-lifetime.spec.ts` (container/volume/staging-dir reclaim),
+ * `specs/agent-run-scope.spec.ts` (an agent's real `JOB_SECRET` and `output_path`) and
+ * `specs/agent-session.spec.ts` (which pod served which node, and when a warm pod ended).
  *
  * The REST API has no route for raw container/volume inspection -- the Worker's Docker executor
  * is the only thing that ever talks to the daemon directly (see
@@ -194,4 +195,79 @@ export async function putFromWorkload(container: string, signedUrl: string, body
   childOf(promise).stdin?.end(signedUrl);
   const { stdout } = await promise;
   return Number(stdout.trim());
+}
+
+export interface AgentContainer {
+  name: string;
+  /** What `$HOSTNAME` reads inside the container. */
+  hostname: string;
+  /** Docker's state: `running`, `exited`, ... */
+  state: string;
+}
+
+/**
+ * The agent containers labelled for runId, running or stopped, without their DinD sidecars. A warm
+ * pod is one container that serves several of the run's nodes. A container removed between the
+ * listing and its inspection is left out.
+ */
+export async function agentContainersForRun(runId: string): Promise<AgentContainer[]> {
+  const { stdout } = await run("docker", [
+    "ps",
+    "-a",
+    "--filter",
+    `label=choruskube/run-id=${runId}`,
+    "--format",
+    '{{.Names}}\t{{.Label "choruskube/dind"}}',
+  ]);
+  const names = splitLines(stdout)
+    .map((line) => line.split("\t"))
+    .filter(([, dind]) => dind !== "true")
+    .map(([name]) => name);
+  const containers: AgentContainer[] = [];
+  for (const name of names) {
+    try {
+      const { stdout: out } = await run("docker", [
+        "inspect",
+        "--format",
+        "{{.Config.Hostname}}\t{{.State.Status}}",
+        name,
+      ]);
+      const [hostname, state] = out.trim().split("\t");
+      containers.push({ name, hostname, state });
+    } catch {
+      // Gone since the listing: the janitor reclaimed it.
+    }
+  }
+  return containers;
+}
+
+/**
+ * The idle limit, in seconds, a warm pod was launched with, or null when its environment names none
+ * and its session loop keeps its own default. The template hands back only that one variable: the
+ * same environment holds the pod's `JOB_SECRET` and session token.
+ */
+export async function sessionIdleSeconds(container: string): Promise<number | null> {
+  const { stdout } = await run("docker", [
+    "inspect",
+    "--format",
+    '{{range .Config.Env}}{{if eq (index (split . "=") 0) "CHORUSKUBE_SESSION_IDLE_SECONDS"}}{{.}}{{end}}{{end}}',
+    container,
+  ]);
+  const value = stdout.trim().split("=")[1];
+  return value ? Number(value) : null;
+}
+
+/** The lines a warm pod's session loop logged, oldest first: they say when and why its session ended. */
+export async function sessionLoopLines(container: string): Promise<string[]> {
+  try {
+    const { stdout, stderr } = await run("docker", ["logs", container], { maxBuffer: 64 * 1024 * 1024 });
+    return `${stdout}\n${stderr}`
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith("session-loop:"));
+  } catch (err) {
+    // A failed execFile carries the whole log in its message; only the first line is kept.
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(`sessionLoopLines(${container}): ${message.split("\n")[0]}`);
+  }
 }

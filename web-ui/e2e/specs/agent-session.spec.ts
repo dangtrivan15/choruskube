@@ -1,0 +1,196 @@
+import { test, expect } from "../fixtures";
+import {
+  uniqueName,
+  type RepoGroupSummary,
+  type TestApiClient,
+  type WorkflowRun,
+} from "../helpers/api-client";
+import {
+  agentContainersForRun,
+  sessionIdleSeconds,
+  sessionLoopLines,
+  type AgentContainer,
+} from "../helpers/docker";
+
+/**
+ * A warm agent pod outlives its node and serves its run's next one, cleaned up in between — see
+ * docs/decisions/2026-12-11---01-an-agent-pod-outlives-its-node.md.
+ *
+ * Every agent node of the e2e-session-* templates runs mock-agent.sh's session_probe. It writes to
+ * result.txt its pod's hostname and, for each place a node can leave a trace, the markers of the
+ * earlier nodes whose traces it still sees there; then it leaves its own, marked with its node's
+ * label. The api-server exposes no session state, so a pod is the container the Docker executor
+ * launched for it, and a session's end is what its loop logged.
+ */
+
+const TRACES = [
+  "out",
+  "tmp",
+  "process",
+  "untracked",
+  "tracked",
+  "ignored",
+  "config",
+  "cache",
+  "claude_home",
+  "claude_clone",
+] as const;
+type Traces = Record<(typeof TRACES)[number], string[]>;
+
+const NO_TRACES = Object.fromEntries(TRACES.map((t) => [t, []])) as unknown as Traces;
+
+const FINISHED = ["completed", "failed", "awaiting_retry", "cancelled"];
+
+interface Probe {
+  hostname: string;
+  seen: Traces;
+}
+
+async function probeOf(api: TestApiClient, run: WorkflowRun, label: string): Promise<Probe> {
+  const exec = run.nodeExecutions.find((ne) => ne.label === label);
+  if (!exec) {
+    throw new Error(`run ${run.id} has no ${label} node`);
+  }
+  const fields = new Map<string, string>();
+  for (const line of (await api.getArtifactText(run.id, exec.id, "result.txt")).split("\n")) {
+    const eq = line.indexOf("=");
+    if (eq > 0) fields.set(line.slice(0, eq), line.slice(eq + 1));
+  }
+  const markers = (key: string) => (fields.get(key) ?? "").split(" ").filter((m) => m.length > 0);
+  return {
+    hostname: fields.get("hostname") ?? "",
+    seen: Object.fromEntries(TRACES.map((t) => [t, markers(t)])) as unknown as Traces,
+  };
+}
+
+async function startSessionRun(
+  api: TestApiClient,
+  templateName: string,
+  project: RepoGroupSummary,
+  inputs: Record<string, string> = {},
+): Promise<WorkflowRun> {
+  const template = await api.getTemplateByName(templateName);
+  return api.startRun({
+    graphTemplateId: template.id,
+    name: uniqueName(templateName),
+    inputs: { software_project_id: project.id, ...inputs },
+  });
+}
+
+function running(containers: AgentContainer[]): AgentContainer[] {
+  return containers.filter((c) => c.state === "running");
+}
+
+// The two reuse tests read one run, started by whichever of them this worker runs first.
+let reuseRun: Promise<WorkflowRun> | undefined;
+
+function finishedReuseRun(api: TestApiClient, project: RepoGroupSummary): Promise<WorkflowRun> {
+  reuseRun ??= startSessionRun(api, "e2e-session-reuse", project).then((run) =>
+    api.waitForRunStatus(run.id, FINISHED, 240_000),
+  );
+  return reuseRun;
+}
+
+test.describe("Warm agent pods", () => {
+  test("second node reuses the first node's pod", async ({ api, cloneableProject }) => {
+    test.setTimeout(300_000);
+    const run = await finishedReuseRun(api, cloneableProject);
+    expect(run.status).toBe("completed");
+
+    const [first, second] = await Promise.all([probeOf(api, run, "first"), probeOf(api, run, "second")]);
+    expect(first.hostname).not.toBe("");
+    expect(second.hostname).toBe(first.hostname);
+  });
+
+  test("no leftovers", async ({ api, cloneableProject }) => {
+    test.setTimeout(300_000);
+    const run = await finishedReuseRun(api, cloneableProject);
+    expect(run.status).toBe("completed");
+
+    const [first, second] = await Promise.all([probeOf(api, run, "first"), probeOf(api, run, "second")]);
+    expect(second.hostname, "the second node ran where the first left its traces").toBe(first.hostname);
+    expect(first.seen, "a new pod holds no earlier node's traces").toEqual(NO_TRACES);
+    // Only the caches outlive a node: git-ignored files in a clone, and ~/.cache.
+    expect(second.seen).toEqual({ ...NO_TRACES, ignored: ["first"], cache: ["first"] });
+  });
+
+  test("parallel branches get two pods", async ({ api, cloneableProject }) => {
+    test.setTimeout(360_000);
+    const started = await startSessionRun(api, "e2e-session-parallel", cloneableProject, { hold_seconds: "0" });
+    const run = await api.waitForRunStatus(started.id, FINISHED, 300_000);
+    expect(run.status).toBe("completed");
+
+    const [start, left, right] = await Promise.all(
+      ["start", "left", "right"].map((label) => probeOf(api, run, label)),
+    );
+    const branchPods = [left.hostname, right.hostname];
+    expect(left.hostname, "branches running at once never share a pod").not.toBe(right.hostname);
+    expect(branchPods, "one branch took the pod start left, so the other launched one").toContain(start.hostname);
+    expect((await agentContainersForRun(run.id)).map((c) => c.hostname).sort()).toEqual([...branchPods].sort());
+  });
+
+  test("idle pod ends", async ({ api, cloneableProject }) => {
+    test.setTimeout(240_000);
+    const started = await startSessionRun(api, "e2e-session-idle", cloneableProject);
+    try {
+      await api.waitForNodeStatus(started.id, "hold", ["awaiting_human"], 180_000);
+      const probe = await probeOf(api, await api.getRun(started.id), "probe");
+      const pod = (await agentContainersForRun(started.id)).find((c) => c.hostname === probe.hostname);
+      if (!pod) {
+        throw new Error(`no container of run ${started.id} has the probe's hostname ${probe.hostname}`);
+      }
+
+      // The loop checks how long it has idled each time a poll for work returns, which takes up to 30s.
+      const idleSeconds = (await sessionIdleSeconds(pod.name)) ?? 300;
+      const budgetMs = (idleSeconds + 60) * 1000;
+      test.setTimeout(test.info().timeout + budgetMs);
+      await expect
+        .poll(
+          async () =>
+            (await agentContainersForRun(started.id)).find((c) => c.name === pod.name)?.state ?? "removed",
+          { timeout: budgetMs, intervals: [2_000] },
+        )
+        .not.toBe("running");
+
+      const lines = await sessionLoopLines(pod.name);
+      expect(lines).toContain(`session-loop: idle for ${idleSeconds}s; ending the session`);
+      // Printed only once the registry moved the session to ended.
+      expect(lines).toContain("session-loop: session ended");
+      const hold = (await api.getRun(started.id)).nodeExecutions.find((ne) => ne.label === "hold");
+      expect(hold?.status, "the pod ended for idling, not because its run finished").toBe("awaiting_human");
+    } finally {
+      await api.cancelRun(started.id).catch(() => undefined);
+    }
+  });
+
+  test("cancel ends every session pod", async ({ api, cloneableProject }) => {
+    test.setTimeout(300_000);
+    // Both branches hold their pods well past the cancel.
+    const started = await startSessionRun(api, "e2e-session-parallel", cloneableProject, { hold_seconds: "180" });
+    try {
+      await expect
+        .poll(
+          async () => {
+            const branches = (await api.getRun(started.id)).nodeExecutions.filter(
+              (ne) => (ne.label === "left" || ne.label === "right") && ne.status === "running",
+            );
+            return branches.length === 2 && running(await agentContainersForRun(started.id)).length === 2;
+          },
+          { timeout: 180_000, intervals: [2_000] },
+        )
+        .toBe(true);
+
+      await api.cancelRun(started.id);
+
+      await expect
+        .poll(async () => running(await agentContainersForRun(started.id)).map((c) => c.name), {
+          timeout: 90_000,
+          intervals: [2_000],
+        })
+        .toEqual([]);
+      expect((await api.getRun(started.id)).status).toBe("cancelled");
+    } finally {
+      await api.cancelRun(started.id).catch(() => undefined);
+    }
+  });
+});
