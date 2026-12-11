@@ -80,19 +80,6 @@ func TestCachedHash_aConfirmedHashIsTrustedForAnotherMinute(t *testing.T) {
 	assert.Equal(t, 1, live.calls)
 }
 
-// A retried activity relaunches the same execution with a new secret, possibly on another replica,
-// while this one still remembers the first attempt finishing. Only the finished secret is refused.
-func TestFinishedNode_aRelaunchElsewhereIsServedHere(t *testing.T) {
-	execID, runID := uuid.New(), uuid.New()
-	cache := NewHashCache()
-	cache.Put(execID, executor.HashSecret("first"))
-	cache.Finish(execID)
-	relaunched := &stubLookup{hash: executor.HashSecret("second")}
-
-	assert.True(t, verifySecret(context.Background(), cache, relaunched, runID, execID, "second"))
-	assert.False(t, verifySecret(context.Background(), cache, relaunched, runID, execID, "first"))
-}
-
 // A callback refused as already finalized proves its secret belongs to a finished node.
 func TestHandler_FinalizedCallbackRefusesItsSecretFromThenOn(t *testing.T) {
 	execID, runID := uuid.New(), uuid.New()

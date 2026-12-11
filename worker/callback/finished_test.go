@@ -119,7 +119,7 @@ func TestFinishedNode_aLaunchOfTheSameExecutionIsServedAgain(t *testing.T) {
 	assert.False(t, verifySecret(context.Background(), cache, nil, runID, execID, "first"))
 }
 
-func TestHashCache_forgetsFinishedSecretsAndUnverifiedHashesAfterADay(t *testing.T) {
+func TestHashCache_forgetsRevokedExecutionsAndUnverifiedHashesAfterADay(t *testing.T) {
 	cache, now := clockedCache(time.Now())
 	done, idle, recent := uuid.New(), uuid.New(), uuid.New()
 	cache.Put(done, "done-hash")
@@ -129,7 +129,7 @@ func TestHashCache_forgetsFinishedSecretsAndUnverifiedHashesAfterADay(t *testing
 	*now = now.Add(finishedTTL)
 	cache.Put(recent, "recent-hash")
 
-	assert.NotContains(t, cache.finished, "done-hash", "the finished set stays bounded")
+	assert.NotContains(t, cache.revoked, done, "the revoked set stays bounded")
 	assert.NotContains(t, cache.store, idle, "so does the store")
 	assert.Contains(t, cache.store, recent)
 }

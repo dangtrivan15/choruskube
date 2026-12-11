@@ -31,12 +31,14 @@ before a password-only rotation therefore keeps the old password until it ends.
 
 **A finished node's secret stops working on every Worker process.**
 
-- A process that finished the node refuses the secret at once, before any lookup. It marks the secret finished only
-  after its callback has completed or failed the activity, after a callback refused as already finalized, or in
+- A process that finished the node refuses the secret at once, before any lookup. It marks the execution finished
+  only after its callback has completed or failed the activity, after a callback refused as already finalized, or in
   `DeleteAgentJob`. A lookup that began before the mark cannot cache the hash after it.
-- The mark names the secret's hash, not the execution. A retried activity relaunches the same execution with a new
-  secret, possibly on another replica, and that secret is still served.
-- A marked secret is remembered for 24 h, which outlasts both places a hash can be recovered from: the api-server
+- The mark covers the execution even when that process never cached its hash, as with `DeleteAgentJob` on a replica
+  that never saw the node. Only a launch or a handover of the execution on that process lifts it. An execution never
+  gets a second secret elsewhere: a node activity is not retried, and a pause or a quota resume creates a new
+  execution.
+- A marked execution is remembered for 24 h, which outlasts both places a hash can be recovered from: the api-server
   answers only for a pending or running node, and the executor only until the workload's retention removes it.
 - Any process trusts a cached hash for a minute, then checks it with the api-server again. On a warm pod the executor
   holds no secret for the node, so the check reaches the api-server's pending-or-running gate. A process that never
@@ -68,8 +70,9 @@ running, as the model proxy already did, except while the api-server cannot answ
 - **Remembering finished secrets in the registry.** It would be one more write on every finish. The minute's re-check
   already bounds how long a process that did not see the finish accepts the secret, to about a minute after the
   api-server records it. The local mark only closes the window before that record.
-- **Refusing the execution instead of its secret.** A retried activity's relaunch on another replica would be refused
-  wherever the first attempt finished.
+- **Marking only the finished secret's hash.** A finish on a process that never cached the hash, such as
+  `DeleteAgentJob` on another replica, would mark nothing, and a lookup already in flight could cache the hash after
+  the finish.
 - **Dropping a cached hash outright after a minute.** During an api-server outage every live node's final callback
   would be refused, and that callback is not retried.
 - **Remembering finished secrets forever.** Memory would grow with every node a Worker ever served, while 24 h

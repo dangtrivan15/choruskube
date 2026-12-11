@@ -25,14 +25,14 @@ import (
 // HashCache holds the job-secret hash for each execution the Worker is currently serving,
 // keyed by execution ID. The activity populates it via Put when it calls Execute(); the callback
 // and heartbeat handlers read it via Get to verify a bearer token without a network call. It also
-// remembers the secrets of nodes that finished here, so a resolver cannot make one valid again.
+// remembers the executions that finished here, so a resolver cannot make their secrets valid again.
 type HashCache struct {
 	mu    sync.RWMutex
 	store map[uuid.UUID]cachedHash
-	// finished is keyed by hash, not execution: a retried activity relaunches the same execution
-	// with a new secret, possibly on another replica, and that secret must still work here.
-	finished map[string]time.Time
-	now      func() time.Time
+	// revoked holds the executions that finished here, whether or not their hash was cached. A
+	// resolver can still recover a finished node's hash for a while, so only Put clears an entry.
+	revoked map[uuid.UUID]time.Time
+	now     func() time.Time
 }
 
 type cachedHash struct {
@@ -45,22 +45,24 @@ type cachedHash struct {
 // later node may hold that secret.
 const hashTrust = time.Minute
 
-// finishedTTL bounds how long a finished secret, or a hash nobody has verified, is remembered. It
+// finishedTTL bounds how long a revoked execution, or a hash nobody has verified, is remembered. It
 // outlasts both resolvers' sources by hours: the api-server answers only for a pending or running
 // node, and the executor only until the workload's retention, an hour by default, removes it.
 const finishedTTL = 24 * time.Hour
 
 // NewHashCache returns an empty HashCache.
 func NewHashCache() *HashCache {
-	return &HashCache{store: map[uuid.UUID]cachedHash{}, finished: map[string]time.Time{}, now: time.Now}
+	return &HashCache{store: map[uuid.UUID]cachedHash{}, revoked: map[uuid.UUID]time.Time{}, now: time.Now}
 }
 
-// Put records the hash a launch or handover gave executionID, overwriting any existing entry.
+// Put records the hash a launch or handover gave executionID, overwriting any existing entry. It is
+// the only way back for a revoked execution: a launch or handover carries a new secret.
 func (c *HashCache) Put(executionID uuid.UUID, hash string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
 	c.sweepLocked(now)
+	delete(c.revoked, executionID)
 	c.store[executionID] = cachedHash{hash: hash, verifiedAt: now}
 }
 
@@ -73,23 +75,22 @@ func (c *HashCache) Get(executionID uuid.UUID) (string, bool) {
 	return e.hash, ok
 }
 
-// Finish drops executionID's hash and refuses that secret from now on, even when a resolver can
-// still recover it: a warm pod serves the run's later nodes, any of which may hold it.
+// Finish drops executionID's hash and refuses its secret from now on, even when nothing was cached
+// and a resolver can still recover the hash: a warm pod serves the run's later nodes, any of which
+// may hold it.
 func (c *HashCache) Finish(executionID uuid.UUID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
 	c.sweepLocked(now)
-	if e, ok := c.store[executionID]; ok {
-		c.finished[e.hash] = now
-		delete(c.store, executionID)
-	}
+	delete(c.store, executionID)
+	c.revoked[executionID] = now
 }
 
 func (c *HashCache) sweepLocked(now time.Time) {
-	for h, at := range c.finished {
+	for id, at := range c.revoked {
 		if now.Sub(at) >= finishedTTL {
-			delete(c.finished, h)
+			delete(c.revoked, id)
 		}
 	}
 	for id, e := range c.store {
@@ -109,11 +110,11 @@ const (
 )
 
 // lookup returns executionID's cached hash and how far to trust it; hashFinished means the
-// presented secret's hash belongs to a node that finished here.
-func (c *HashCache) lookup(executionID uuid.UUID, presented string) (string, hashState) {
+// execution finished here.
+func (c *HashCache) lookup(executionID uuid.UUID) (string, hashState) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	if _, done := c.finished[presented]; done {
+	if _, done := c.revoked[executionID]; done {
 		return "", hashFinished
 	}
 	e, ok := c.store[executionID]
@@ -128,12 +129,12 @@ func (c *HashCache) lookup(executionID uuid.UUID, presented string) (string, has
 }
 
 // fill caches a hash a resolver recovered and returns the hash to verify against: one a launch or
-// handover stored meanwhile wins over it. It returns false for a finished node's hash, so a resolve
+// handover stored meanwhile wins over it. It returns false for a revoked execution, so a resolve
 // that began before the finish cannot cache the hash after it.
 func (c *HashCache) fill(executionID uuid.UUID, resolved string) (string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, done := c.finished[resolved]; done {
+	if _, done := c.revoked[executionID]; done {
 		return "", false
 	}
 	now := c.now()
@@ -482,8 +483,7 @@ func verifySecret(ctx context.Context, cache *HashCache, resolver SecretHashReso
 // checkSecret is verifySecret that tells a wrong secret (false, nil) from a hash it could not
 // recover (an error), so a caller can answer the second with a retryable status.
 func checkSecret(ctx context.Context, cache *HashCache, resolver SecretHashResolver, runID, execID uuid.UUID, bearer string) (bool, error) {
-	presentedHash := executor.HashSecret(bearer)
-	expectedHash, state := cache.lookup(execID, presentedHash)
+	expectedHash, state := cache.lookup(execID)
 	switch {
 	case state == hashFinished:
 		return false, nil
@@ -513,6 +513,7 @@ func checkSecret(ctx context.Context, cache *HashCache, resolver SecretHashResol
 
 	// Constant-time: a length/byte-position leak here would let a caller who knows an
 	// execution ID brute-force its secret one byte at a time via response timing.
+	presentedHash := executor.HashSecret(bearer)
 	return subtle.ConstantTimeCompare([]byte(presentedHash), []byte(expectedHash)) == 1, nil
 }
 
