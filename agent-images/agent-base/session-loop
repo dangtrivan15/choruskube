@@ -94,7 +94,8 @@ exec_as_agent() {
 }
 as_agent() { (exec_as_agent "$@"); }
 
-HOME_DIR="${HOME%/}"
+# Unset, empty or /, HOME leaves HOME_DIR empty, which snapshot_home refuses: the pod serves one node.
+HOME_DIR="${HOME:+${HOME%/}}"
 NODE_UID=$(id -u)
 AS_ROOT=0
 AS_AGENT=()
@@ -313,8 +314,10 @@ leftovers_remain() {
 # ran. Fails, with SNAPSHOT_WHY set, when it cannot or the copy would exceed SNAPSHOT_CAP_KIB.
 snapshot_home() {
   COPY_KIB=0
+  SNAPSHOT_WHY="\$HOME is unset, empty or /"
+  [ -n "$HOME_DIR" ] || return 1
   SNAPSHOT_WHY="\$HOME could not be read"
-  [ -n "$HOME_DIR" ] && [ -d "$HOME_DIR" ] && [ ! -L "$HOME_DIR" ] || return 1
+  [ -d "$HOME_DIR" ] && [ ! -L "$HOME_DIR" ] || return 1
   read_mounts
   copy_tree "$HOME_DIR" "" "" "${HOME_KEEP[@]}" || return 1
   if [ "$COPY_KIB" -gt "$SNAPSHOT_CAP_KIB" ]; then

@@ -472,8 +472,8 @@ loop_paths() {
   fi
 }
 
-# run_loop <sandbox> [VAR=value...]: runs the loop with the session env unless NO_SESSION=1, and
-# as uid 1000 when LOOP_AS_AGENT=1; sets LOOP_RC and LOOP_PID.
+# run_loop <sandbox> [VAR=value...]: runs the loop with the session env unless NO_SESSION=1, as uid
+# 1000 when LOOP_AS_AGENT=1, and with HOME unset or empty when LOOP_HOME says so; sets LOOP_RC and LOOP_PID.
 run_loop() {
   local sb="$1" pid wd
   shift
@@ -481,11 +481,13 @@ run_loop() {
   [ "${NO_SESSION:-}" != 1 ] || session=(NO_SESSION=1)
   local as=()
   [ "${LOOP_AS_AGENT:-}" != 1 ] || as=(setpriv --reuid=1000 --regid=1000 --init-groups --)
+  local home=(HOME="$sb/home")
+  case "${LOOP_HOME:-}" in unset) home=(-u HOME) ;; empty) home=(HOME=) ;; esac
   sed "s/__PORT__/${PORT:-1}/g" "$sb/workspace/config.json" > "$sb/first-config" && cp "$sb/first-config" "$sb/workspace/config.json"
   [ "$AS_ROOT" != 1 ] || agent_owns_sandbox "$sb"
   loop_paths "$sb"
   set +e
-  ${as[@]+"${as[@]}"} env PATH="$sb/fakebin:$PATH" SB="$sb" HOME="$sb/home" GIT_CONFIG_NOSYSTEM=1 SLEEP_LOG="$sb/sleeps" \
+  ${as[@]+"${as[@]}"} env "${home[@]}" PATH="$sb/fakebin:$PATH" SB="$sb" GIT_CONFIG_NOSYSTEM=1 SLEEP_LOG="$sb/sleeps" \
     T_STATE="$T_STATE" T_SNAP="$T_SNAP" "${session[@]}" "$@" bash "$sb/session-loop" > "$sb/loop.out" 2>&1 &
   pid=$!
   ( /bin/sleep 60 && kill "$pid" ) > /dev/null 2>&1 &
@@ -1313,6 +1315,36 @@ for CASE in http_proxy ALL_PROXY unix http-500; do
         || fail "/info answering 500 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
       ;;
   esac
+done
+
+# --- Test 41: an unset or empty HOME is a start-up failure like an unreadable one ---
+# A same-uid loop restores $HOME between nodes, so without one its pod serves one node; a root loop
+# takes the agent's home from passwd and never reads the pod's.
+for CASE in unset empty; do
+  SB=$(new_sandbox "home-$CASE")
+  start_stub "$SB" '{"hello":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
+  node_config exec-1 > "$SB/workspace/config.json"
+  LOOP_AS_AGENT=$AS_ROOT LOOP_HOME=$CASE run_loop "$SB"
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ -f "$SB/records/exec-1/pid" ] \
+    && grep -q 'cannot snapshot \$HOME: \$HOME is unset, empty or /; this pod serves one node' "$SB/loop.out" \
+    && ok "a same-uid loop with HOME $CASE serves its first node and ends, saying why" \
+    || fail "same-uid loop, HOME $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+  SB=$(new_sandbox "home-$CASE-no-session")
+  node_config exec-1 '{"test_actions":["exit:6"]}' > "$SB/workspace/config.json"
+  NO_SESSION=1 LOOP_AS_AGENT=$AS_ROOT LOOP_HOME=$CASE run_loop "$SB"
+  [ "$LOOP_RC" -eq 6 ] && [ "$(rec "$SB" exec-1 pid)" = "$LOOP_PID" ] \
+    && ok "a loop with HOME $CASE and no session still execs the driver" \
+    || fail "no session, HOME $CASE (rc=$LOOP_RC: $(cat "$SB/loop.out"))"
+  if [ "$AS_ROOT" = 1 ]; then
+    SB=$(new_sandbox "home-$CASE-root")
+    start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
+      '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
+    node_config exec-1 > "$SB/workspace/config.json"
+    LOOP_HOME=$CASE run_loop "$SB"
+    [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] \
+      && ok "a root loop with HOME $CASE restores the agent's passwd home, and the pod is reused" \
+      || fail "root loop, HOME $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+  fi
 done
 
 # --- Test 14: the tools a node runs read the config the loop wrote ---
