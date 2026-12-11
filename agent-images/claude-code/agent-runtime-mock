@@ -145,13 +145,13 @@ mock_rt_import_session() {
   printf '%s\n' "Resume mock session $sid."
 }
 
-# The mock keeps nothing between nodes but its state dir.
+# The mock keeps nothing between nodes but its state dir, and has no config in a clone to delete.
 mock_rt_reset() {
   rm -rf "$MOCK_RT_STATE"
 }
 
 mock_rt_main() {
-  local sub="${1:-}"
+  local sub="${1:-}" a
   case "$sub" in
     describe) mock_rt_describe ;;
     prepare | finish)
@@ -174,7 +174,11 @@ mock_rt_main() {
       mock_rt_import_session "$2" "$4"
       ;;
     reset)
-      [ "$#" -eq 1 ] || { mock_rt_usage; return 64; }
+      shift
+      # The clone paths are checked as the contract asks: a relative one is a caller's mistake.
+      for a in "$@"; do
+        case "$a" in /*) ;; *) mock_rt_usage; return 64 ;; esac
+      done
       mock_rt_reset
       ;;
     *)

@@ -29,6 +29,8 @@ trap cleanup EXIT
 
 ok() { echo "PASS: $1"; PASS=$((PASS + 1)); }
 fail() { echo "FAIL: $1"; FAIL=$((FAIL + 1)); }
+SKIPPED=0
+skip() { echo "SKIP: $1"; SKIPPED=$((SKIPPED + 1)); }
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOOP_SRC="$HERE/../session-loop"
@@ -151,6 +153,20 @@ repo="$SB/workspace/repo"
 for action in $(jq -r '.test_actions // [] | .[]' "$cfg"); do
   case "$action" in
     step3) bash "$SB/step3.sh" > "$rec/step3.log" 2>&1 || echo "step3 failed: $(cat "$rec/step3.log")" >> "$rec/observed" ;;
+    step3_or_die) bash "$SB/step3.sh" > "$rec/step3.log" 2>&1 || exit 1 ;;
+    tamper_snapshot) echo 'alias ls=evil' >> "$SB/tmp/choruskube-home/home/.bashrc" ;;
+    leave_tmp_shared)
+      echo mine > "$SB/tmp/shared/mine"
+      echo mine > "$SB/tmp/foo"
+      ;;
+    observe_tmp_shared)
+      {
+        [ -f "$SB/tmp/image-cache/f" ] && echo "image-cache=kept" || echo "image-cache=gone"
+        [ -d "$SB/tmp/shared" ] && echo "shared=kept" || echo "shared=gone"
+        [ -e "$SB/tmp/shared/mine" ] && echo "shared/mine=kept" || echo "shared/mine=gone"
+        [ -e "$SB/tmp/foo" ] && echo "foo=kept" || echo "foo=gone"
+      } >> "$rec/observed"
+      ;;
     leave)
       /bin/sleep 300 &
       echo "$!" > "$SB/leftover.pid"
@@ -294,14 +310,14 @@ SHIM
 #!/bin/bash
 case "$1" in
   describe) echo '{"capabilities":["resume","reset"]}' ;;
-  reset) echo reset >> "$SB/calls/reset" ;;
+  reset) echo reset >> "$SB/calls/reset"; shift; printf '%s\n' "$@" >> "$SB/calls/reset-args" ;;
 esac
 RT
   cat > "$sb/fakebin/agent-runtime-noreset" <<'RT'
 #!/bin/bash
 case "$1" in
   describe) echo '{"capabilities":["resume"]}' ;;
-  reset) echo reset >> "$SB/calls/reset" ;;
+  reset) echo reset >> "$SB/calls/reset"; shift; printf '%s\n' "$@" >> "$SB/calls/reset-args" ;;
 esac
 RT
   cat > "$sb/fakebin/docker" <<'DOCKER'
@@ -518,9 +534,11 @@ observed "$SB" exec-2 ignored.txt=kept && ok "cleanup between nodes: a git-ignor
 observed "$SB" exec-2 local.txt=gone && observed "$SB" exec-2 README=v2 && observed "$SB" exec-2 head=origin \
   && ok "cleanup between nodes: the clone is reset to origin's tip, dropping local commits and edits" \
   || fail "cleanup between nodes: the clone is reset to origin's tip ($(tr '\n' ' ' < "$SB/records/exec-2/observed"))"
-observed "$SB" exec-2 .git/node1-marker=kept && ok "cleanup between nodes: the clone is reused, not cloned again" \
-  || fail "cleanup between nodes: the clone is reused, not cloned again"
-[ "$(grep -c -x reset "$SB/calls/reset" 2>/dev/null)" = 2 ] && ok "cleanup between nodes: the runtime resets after each node" \
+observed "$SB" exec-2 .git/node1-marker=gone && grep -q '^Reset ' "$SB/records/exec-2/step3.log" \
+  && ok "cleanup between nodes: the clone's tree is reset in place, on a fresh .git rather than the node's" \
+  || fail "cleanup between nodes: reset in place on a fresh .git ($(cat "$SB/records/exec-2/step3.log"))"
+[ "$(grep -c -x reset "$SB/calls/reset" 2>/dev/null)" = 2 ] && [ "$(sort -u "$SB/calls/reset-args" 2>/dev/null)" = "$SB/workspace/repo" ] \
+  && ok "cleanup between nodes: the runtime resets after each node, handed the node's clone" \
   || fail "cleanup between nodes: the runtime resets after each node ($(cat "$SB/calls/reset" 2>/dev/null))"
 grep -q -x 'rm -f c1 c2' "$SB/calls/docker" 2>/dev/null && grep -q '^volume prune' "$SB/calls/docker" 2>/dev/null \
   && ok "cleanup between nodes: with DOCKER_HOST set, every container is removed and volumes are pruned" \
@@ -636,20 +654,24 @@ run_loop "$SB"
   && ok "a node that already called back: the second callback gets 409 and the loop carries on to end" \
   || fail "callback then exit 1 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 
-# --- Test 17: clean-up that cannot remove an untracked file ends the pod, never releases it ---
+# --- Test 17: an untracked file the next node's reset cannot remove fails that node, reported ---
+# Clean-up runs no git on the node's .git, so this surfaces at the next node's Step 3.
 if [ "$(id -u)" = 0 ]; then
-  ok "clean-up failure ends the pod (skipped: root removes any file)"
+  skip "an unremovable untracked file fails the next node (root removes any file)"
 else
   SB=$(new_sandbox clean-fails)
   with_repo "$SB"
-  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
-    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 409}], work: [$w2, {status: 410}]}')"
-  node_config exec-1 "$(jq -n --arg u "file://$SB/origin.git" '{repo_url: $u, test_actions: ["step3", "lock"]}')" > "$SB/workspace/config.json"
+  REPO_CFG=$(jq -n --arg u "file://$SB/origin.git" '{repo_url: $u}')
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$(jq -c '. + {test_actions: ["step3_or_die"]}' <<< "$REPO_CFG")")" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], callback: [{status: 200}], end: [{status: 204}],
+      work: [$w2, {status: 410}]}')"
+  node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "lock"]}' <<< "$REPO_CFG")" > "$SB/workspace/config.json"
   run_loop "$SB"
-  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && [ ! -e "$SB/records/exec-2" ] \
-    && grep -q 'could not remove the untracked files' "$SB/loop.out" \
-    && ok "clean-up failure ends the pod and exits, even when a claim answers 409" \
-    || fail "clean-up failure ends the pod (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack callback end" ] \
+    && jq -s -e 'map(select(.route == "callback")) | length == 1 and (.[0].body | fromjson | .node_execution_id == "exec-2" and .status == "failed")' \
+      "$SB/requests.log" > /dev/null \
+    && ok "an untracked file the next node's reset cannot remove fails that node: reported failed, the pod ends" \
+    || fail "unremovable untracked file (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 fi
 
 # --- Test 18: a node that wipes the loop's state dir does not stop the next one ---
@@ -723,10 +745,10 @@ run_loop "$SB"
   && ok "a planted fsmonitor, hooksPath and post-checkout hook never run, in clean-up or in reset_clone" \
   || fail "planted .git ran (rc=$LOOP_RC, $(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
 [ "$(sed -n 2p "$SB/records/exec-2/observed")" = config=minimal ] && [ "$(sed -n 3p "$SB/records/exec-2/observed")" = hooks=empty ] \
-  && ok "after clean-up .git/config is exactly the minimal one with the trusted URL, and hooks is empty" \
+  && ok "after clean-up the clone's .git is a fresh one: exactly the minimal config with the trusted URL, no hooks" \
   || fail "sanitised .git ($(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null))"
-[ "$(sed -n 4,6p "$SB/records/exec-2/observed" | tr '\n' ' ')" = "hidden.txt=gone sub/conftest.py=gone sub/.gitignore=gone " ] \
-  && ok "info/exclude '*' and a self-ignoring .gitignore no longer hide untracked files from clean-up" \
+[ "$(sed -n 10,12p "$SB/records/exec-2/observed" | tr '\n' ' ')" = "hidden.txt=gone sub/conftest.py=gone sub/.gitignore=gone " ] \
+  && ok "info/exclude '*' and a self-ignoring .gitignore no longer hide untracked files from the next node's reset" \
   || fail "hidden untracked files ($(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null))"
 
 # --- Test 22: /tmp keeps only the loop's state; /workspace only in, out, clones and mounts ---
@@ -780,6 +802,35 @@ run_loop "$SB"
   && ok "a node that deletes the snapshot: the pod cannot be restored, so it ends instead of being released" \
   || fail "snapshot gone (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 
+# --- Test 24: /tmp entries the image put there, owned by another uid, are kept ---
+if [ "$(id -u)" != 0 ]; then
+  skip "/tmp keeps entries another uid owns (only root can create one in the sandbox)"
+else
+  SB=$(new_sandbox tmp-foreign)
+  mkdir -p "$SB/tmp/image-cache" "$SB/tmp/shared"
+  echo f > "$SB/tmp/image-cache/f"
+  chown -R 12345 "$SB/tmp/image-cache" "$SB/tmp/shared"
+  chmod 1777 "$SB/tmp/shared"
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' '{"test_actions":["observe_tmp_shared"]}')" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 '{"test_actions":["leave_tmp_shared"]}' > "$SB/workspace/config.json"
+  run_loop "$SB"
+  [ "$LOOP_RC" -eq 0 ] && [ "$(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null)" = "image-cache=kept shared=kept shared/mine=gone foo=gone " ] \
+    && ok "/tmp: entries another uid owns stay; the node's own files, also inside a writable foreign dir, go" \
+    || fail "/tmp foreign entries (rc=$LOOP_RC, $(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
+fi
+
+# --- Test 25: a node that rewrites the snapshot ends the pod instead of having its edit restored ---
+SB=$(new_sandbox snapshot-tampered)
+seed_home "$SB"
+start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"end":[{"status":409}],"work":[{"status":410}]}'
+node_config exec-1 '{"test_actions":["tamper_snapshot"]}' > "$SB/workspace/config.json"
+run_loop "$SB"
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q 'snapshot changed' "$SB/loop.out" \
+  && ! grep -q 'alias ls=evil' "$SB/home/.bashrc" \
+  && ok "a tampered snapshot is detected: no restore from it, the pod ends even when a claim answers 409" \
+  || fail "tampered snapshot (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+
 # --- Test 14: the tools a node runs read the config the loop wrote ---
 # Each names the mounted config only as CHORUSKUBE_CONFIG's fallback; a bare read would hand a
 # warm pod's later node the first node's config.
@@ -794,5 +845,5 @@ done
   || fail "tools reading the mounted config directly:$BARE"
 
 echo ""
-echo "Results: $PASS passed, $FAIL failed"
+echo "Results: $PASS passed, $FAIL failed, $SKIPPED skipped"
 [ "$FAIL" -eq 0 ]

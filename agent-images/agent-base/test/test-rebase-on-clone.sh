@@ -392,7 +392,7 @@ rc_commit warm-single run r.txt run-v2
 step3_single "$C11" "file://$TESTDIR/warm-single.git" run
 [ "$RC_RC" -eq 0 ] && ! grep -q '^Cloning ' <<< "$RC_OUT" && ok "warm single repo: the next node resets instead of cloning" \
   || fail "warm single repo: the next node resets instead of cloning ($RC_OUT)"
-[ "$(reset_state "$C11/repo")" = "untracked.txt=gone newdir=gone ignored.txt=kept local.txt=gone .git/node1-marker=kept f.txt=base" ] \
+[ "$(reset_state "$C11/repo")" = "untracked.txt=gone newdir=gone ignored.txt=kept local.txt=gone .git/node1-marker=gone f.txt=base" ] \
   && ok "warm single repo: untracked files and local work are gone, ignored files survive" \
   || fail "warm single repo: reset state ($(reset_state "$C11/repo"))"
 [ "$(git -C "$C11/repo" rev-parse --abbrev-ref HEAD)" = run ] && [ "$(cat "$C11/repo/r.txt")" = run-v2 ] \
@@ -421,11 +421,11 @@ rc_commit warm-b main f.txt main-v2
 step3_single "$C12" "" ""
 [ "$RC_RC" -eq 0 ] && ! grep -q '^Cloning ' <<< "$RC_OUT" && ok "warm multi-repo: the next node resets every clone" \
   || fail "warm multi-repo: the next node resets every clone ($RC_OUT)"
-[ "$(reset_state "$C12/repo/warm-a")" = "untracked.txt=gone newdir=gone ignored.txt=kept local.txt=gone .git/node1-marker=kept f.txt=base" ] \
+[ "$(reset_state "$C12/repo/warm-a")" = "untracked.txt=gone newdir=gone ignored.txt=kept local.txt=gone .git/node1-marker=gone f.txt=base" ] \
   && [ "$(git -C "$C12/repo/warm-a" rev-parse --abbrev-ref HEAD)" = run ] \
   && ok "warm multi-repo: the branch repo is back on origin's run branch, ignored files kept" \
   || fail "warm multi-repo: warm-a ($(reset_state "$C12/repo/warm-a"))"
-[ "$(reset_state "$C12/repo/warm-b")" = "untracked.txt=gone newdir=gone ignored.txt=kept local.txt=gone .git/node1-marker=kept f.txt=main-v2" ] \
+[ "$(reset_state "$C12/repo/warm-b")" = "untracked.txt=gone newdir=gone ignored.txt=kept local.txt=gone .git/node1-marker=gone f.txt=main-v2" ] \
   && [ "$(git -C "$C12/repo/warm-b" rev-parse --abbrev-ref HEAD)" = main ] \
   && ok "warm multi-repo: the branchless repo is on origin's new default tip, ignored files kept" \
   || fail "warm multi-repo: warm-b ($(reset_state "$C12/repo/warm-b"))"
@@ -481,11 +481,70 @@ step3_single "$C15" "file://$TESTDIR/warm-planted.git" ""
   && ok "planted .git: the config holds the trusted URL and no planted key; hooks and info/exclude are empty" \
   || fail "planted .git config: $(cat "$C15/repo/.git/config")"
 [ ! -e "$C15/repo/hidden.txt" ] && [ ! -e "$C15/repo/sub" ] && [ -f "$C15/repo/ignored.txt" ] \
-  && [ "$(cat "$C15/repo/f.txt")" = moved ] && [ -e "$C15/repo/.git/node1-marker" ] \
-  && ok "planted .git: files hidden by info/exclude or a planted .gitignore are cleaned; ignored files and the clone are kept" \
+  && [ "$(cat "$C15/repo/f.txt")" = moved ] && [ ! -e "$C15/repo/.git/node1-marker" ] \
+  && ok "planted .git: files hidden by info/exclude or a planted .gitignore are cleaned; ignored files kept, the old .git not" \
   || fail "planted .git: working tree ($(ls -A "$C15/repo" | tr '\n' ' '))"
 
+# --- Tests 16-18: a forged .git cannot make the next node's checkout differ from origin ---
+# forged_reset <case> <plant>: clones warm-forged, lets <plant> forge its .git, then resets it.
+rc_origin warm-forged main
+rc_commit warm-forged main shown.txt origin-content
+forged_reset() {
+  local c="$TESTDIR/$1"
+  step3_single "$c" "file://$TESTDIR/warm-forged.git" ""
+  "$2" "$c/repo"
+  step3_single "$c" "file://$TESTDIR/warm-forged.git" ""
+}
+
+# The index says the modified files are unchanged or not in the worktree, so a reset on this .git
+# would keep the edits.
+forge_index() {
+  echo node-edit > "$1/shown.txt"
+  echo node-edit > "$1/f.txt"
+  git -C "$1" update-index --assume-unchanged f.txt
+  git -C "$1" update-index --skip-worktree shown.txt
+}
+forged_reset case16 forge_index
+[ "$RC_RC" -eq 0 ] && [ "$(cat "$TESTDIR/case16/repo/shown.txt")" = origin-content ] && [ "$(cat "$TESTDIR/case16/repo/f.txt")" = base ] \
+  && ok "assume-unchanged and skip-worktree index entries do not keep a node's edits of tracked files" \
+  || fail "forged index: shown.txt '$(cat "$TESTDIR/case16/repo/shown.txt")', f.txt '$(cat "$TESTDIR/case16/repo/f.txt")' ($RC_OUT)"
+
+# A replace ref swaps origin's commit for one whose tree carries other content.
+forge_replace() {
+  local tree commit
+  echo replaced > "$1/shown.txt"
+  git -C "$1" add shown.txt
+  tree=$(git -C "$1" write-tree)
+  commit=$(git -C "$1" commit-tree "$tree" -m forged)
+  git -C "$1" replace "$(git -C "$1" rev-parse origin/main)" "$commit"
+  git -C "$1" checkout -q -- shown.txt 2>/dev/null || true
+}
+forged_reset case17 forge_replace
+[ "$RC_RC" -eq 0 ] && [ "$(cat "$TESTDIR/case17/repo/shown.txt")" = origin-content ] \
+  && ok "a refs/replace object is not shown" \
+  || fail "replace ref: shown.txt is '$(cat "$TESTDIR/case17/repo/shown.txt")' ($RC_OUT)"
+
+# A loose object holding other content under the id of origin's blob: git does not re-hash on read.
+forge_loose_object() {
+  local blob evil pack
+  blob=$(git -C "$1" rev-parse HEAD:shown.txt)
+  for pack in "$1"/.git/objects/pack/*.pack; do
+    [ -e "$pack" ] || continue
+    mv "$pack" "$pack.moved"
+    git -C "$1" unpack-objects -q < "$pack.moved"
+    rm -f "$pack.moved" "${pack%.pack}.idx"
+  done
+  evil=$(printf 'tampered\n' | git -C "$1" hash-object -w --stdin)
+  chmod u+w "$1/.git/objects/${blob:0:2}/${blob:2}"
+  cp "$1/.git/objects/${evil:0:2}/${evil:2}" "$1/.git/objects/${blob:0:2}/${blob:2}"
+  rm -f "$1/shown.txt"
+}
+forged_reset case18 forge_loose_object
+[ "$RC_RC" -eq 0 ] && [ "$(cat "$TESTDIR/case18/repo/shown.txt")" = origin-content ] \
+  && ok "a tampered loose object is not used" \
+  || fail "tampered loose object: shown.txt is '$(cat "$TESTDIR/case18/repo/shown.txt")' ($RC_OUT)"
+
 # --- Summary ---
-echo ""
+echo """"
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

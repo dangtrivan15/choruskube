@@ -65,8 +65,39 @@ RC=0; run_claude_reset >/dev/null 2>&1 || RC=$?
 [ "$RC" = 0 ] && ok "claude reset is idempotent" || fail "claude reset is idempotent ($RC)"
 RC=0; HOME="$TESTDIR/empty-home" CLAUDE_RT_STATE="$TESTDIR/none" bash "$CLAUDE" reset >/dev/null 2>&1 || RC=$?
 [ "$RC" = 0 ] && ok "claude reset with nothing to clear exits 0" || fail "claude reset with nothing to clear ($RC)"
-RC=0; bash "$CLAUDE" reset extra >/dev/null 2>&1 || RC=$?
-[ "$RC" = 64 ] && ok "claude reset with arguments exits 64" || fail "claude reset with arguments ($RC)"
+RC=0; bash "$CLAUDE" reset relative/path >/dev/null 2>&1 || RC=$?
+[ "$RC" = 64 ] && ok "claude reset with a relative clone path exits 64" || fail "claude reset with a relative clone path ($RC)"
+
+# Clone-local Claude config is a node's, wherever in a clone it sits; .git and link targets are not.
+CL="$TESTDIR/clone"
+OUTSIDE="$TESTDIR/outside-claude"
+mkdir -p "$CL/.claude" "$CL/sub/.claude/agents" "$CL/.git/.claude" "$CL/src" "$OUTSIDE" "$CL/linked"
+echo '{"hooks":{}}' > "$CL/.claude/settings.local.json"
+echo agent > "$CL/sub/.claude/agents/a.md"
+echo rules > "$CL/CLAUDE.md"
+echo local > "$CL/sub/CLAUDE.local.md"
+echo '{"mcpServers":{}}' > "$CL/.mcp.json"
+echo rules > "$CL/.git/CLAUDE.md"
+echo git > "$CL/.git/.claude/x"
+echo code > "$CL/src/main.go"
+echo '# not config' > "$CL/README.md"
+echo keep > "$OUTSIDE/settings.json"
+ln -s "$OUTSIDE" "$CL/linked/.claude"
+CL2="$TESTDIR/clone2"
+mkdir -p "$CL2"
+echo rules > "$CL2/CLAUDE.md"
+RC=0; HOME="$TESTDIR/h3" CLAUDE_RT_STATE="$TESTDIR/st3" bash "$CLAUDE" reset "$CL/" "$CL2" "$TESTDIR/no-such-clone" >/dev/null 2>&1 || RC=$?
+[ "$RC" = 0 ] && ok "claude reset with clone paths exits 0" || fail "claude reset with clone paths ($RC)"
+LEFT=""
+for f in .claude sub/.claude CLAUDE.md sub/CLAUDE.local.md .mcp.json linked/.claude; do
+  { [ -e "$CL/$f" ] || [ -L "$CL/$f" ]; } && LEFT="$LEFT $f"
+done
+[ -e "$CL2/CLAUDE.md" ] && LEFT="$LEFT clone2/CLAUDE.md"
+[ -z "$LEFT" ] && ok "every .claude dir, CLAUDE.md, CLAUDE.local.md and .mcp.json in each clone is gone" \
+  || fail "clone-local Claude config left:$LEFT"
+[ -f "$CL/src/main.go" ] && [ -f "$CL/README.md" ] && ok "the clone's other files stay" || fail "the clone's other files stay"
+[ -f "$CL/.git/CLAUDE.md" ] && [ -f "$CL/.git/.claude/x" ] && ok "nothing under .git is touched" || fail "nothing under .git is touched"
+[ -f "$OUTSIDE/settings.json" ] && ok "a symlinked .claude is removed, its target untouched" || fail "a symlinked .claude's target untouched"
 
 # A null progress_file must not turn the repo-session dir into a path under the cwd.
 NC="$TESTDIR/cwd"
@@ -86,8 +117,14 @@ RC=0; MOCK_RT_STATE="$MS" bash "$MOCK" reset >/dev/null 2>&1 || RC=$?
 [ ! -e "$MS" ] && ok "mock state is gone" || fail "mock state is gone"
 RC=0; MOCK_RT_STATE="$MS" bash "$MOCK" reset >/dev/null 2>&1 || RC=$?
 [ "$RC" = 0 ] && ok "mock reset is idempotent" || fail "mock reset is idempotent ($RC)"
-RC=0; bash "$MOCK" reset extra >/dev/null 2>&1 || RC=$?
-[ "$RC" = 64 ] && ok "mock reset with arguments exits 64" || fail "mock reset with arguments ($RC)"
+RC=0; bash "$MOCK" reset relative/path >/dev/null 2>&1 || RC=$?
+[ "$RC" = 64 ] && ok "mock reset with a relative clone path exits 64" || fail "mock reset with a relative clone path ($RC)"
+MC="$TESTDIR/mock-clone"
+mkdir -p "$MC/.claude"
+echo rules > "$MC/CLAUDE.md"
+RC=0; MOCK_RT_STATE="$MS" bash "$MOCK" reset "$MC" >/dev/null 2>&1 || RC=$?
+[ "$RC" = 0 ] && [ -f "$MC/CLAUDE.md" ] && [ -d "$MC/.claude" ] \
+  && ok "mock reset takes clone paths and deletes nothing in them" || fail "mock reset with clone paths ($RC)"
 
 echo "Passed: $PASS Failed: $FAIL"
 [ "$FAIL" -eq 0 ]

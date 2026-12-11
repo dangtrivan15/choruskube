@@ -468,10 +468,11 @@ claude_rt_import_session() {
   printf '%s\n' "Your previous session was paused because the Claude usage quota was exhausted. Quota has now reset. Continue exactly where you left off and finish the task."
 }
 
-# Wipes what the agent remembered: everything Claude Code keys by session, the repo-session
-# state and this adapter's state. Settings, skills, CLAUDE.md and credentials stay.
+# reset [<clone>...]: wipes what the agent remembered: everything Claude Code keys by session, the
+# repo-session state, this adapter's state, and the Claude config in each clone. $HOME's settings,
+# skills, CLAUDE.md and credentials stay.
 claude_rt_reset() {
-  local pid d
+  local pid d clone
   # The repo-session dir sits beside the saved request's progress file: read it before the state goes.
   # A null progress file would leave a relative path, and rm -rf would then run against the cwd.
   if claude_rt_load_saved_request 2>/dev/null && [ -n "$RT_PROGRESS_FILE" ] && case "$RS_DIR" in /*) true ;; *) false ;; esac \
@@ -489,6 +490,22 @@ claude_rt_reset() {
   done
   rm -f "$HOME/.claude/history.jsonl" || return 1
   rm -rf "$CLAUDE_RT_STATE"
+  # Claude Code loads these from anywhere in a working tree, git-ignored or not, so a node's copy
+  # would reach the next node; the next checkout restores the tracked ones. find never follows a link.
+  for clone in "$@"; do
+    clone="${clone%/}"
+    [ -d "$clone" ] && [ ! -L "$clone" ] || continue
+    find "$clone" -name .git -prune -o \( -name .claude -o -name CLAUDE.md -o -name CLAUDE.local.md -o -name .mcp.json \) \
+      -prune -exec rm -rf {} + || return 1
+  done
+}
+
+# A clone path must be absolute: a relative one would be searched, and deleted from, under the cwd.
+claude_rt_clone_args() {
+  local a
+  for a in "$@"; do
+    case "$a" in /*) ;; *) return 1 ;; esac
+  done
 }
 
 claude_rt_usage() {
@@ -520,8 +537,9 @@ claude_rt_main() {
       claude_rt_import_session "$2" "$4" || return $?
       ;;
     reset)
-      [ "$#" -eq 1 ] || { claude_rt_usage; return 64; }
-      claude_rt_reset || return $?
+      shift
+      claude_rt_clone_args "$@" || { claude_rt_usage; return 64; }
+      claude_rt_reset "$@" || return $?
       ;;
     *)
       claude_rt_usage

@@ -1,7 +1,8 @@
 #!/bin/bash
-# Behavioural tests for sanitize-clone, which a warm pod runs on a clone an earlier node left behind
-# before any git command touches it. Each case plants what a node could leave in .git, runs the
-# real script, and checks that nothing planted survives and that none of it ever ran.
+# Behavioural tests for sanitize-clone, which replaces the .git an earlier node of a warm pod left
+# in a clone before any git command touches it. Each case plants what a node could leave in .git,
+# runs the real script, and checks that none of it survives or ever ran, and that the working tree
+# (with its ignored caches) is untouched.
 set -euo pipefail
 
 PASS=0
@@ -32,38 +33,45 @@ git -C "$TESTDIR/seed" commit -q -m seed
 git -C "$TESTDIR/seed" push -q "$ORIGIN" HEAD:main
 
 MARKER="$TESTDIR/ran"
-# A script git would run as an fsmonitor or a hook; it only leaves the marker.
+# A script git would run as an fsmonitor, a hook or an ssh command; it only leaves the marker.
 cat > "$TESTDIR/evil" <<EOF
 #!/bin/bash
 touch "$MARKER"
 EOF
 chmod +x "$TESTDIR/evil"
 
-# planted_clone <dir>: a clone of ORIGIN with every .git plant a node could leave.
+# planted_clone <dir>: a clone of ORIGIN carrying every .git plant a node could leave, plus
+# untracked and ignored files in its working tree.
 planted_clone() {
   git clone -q --depth 1 --no-single-branch "file://$ORIGIN" "$1"
+  echo changed > "$1/tracked.txt"
+  git -C "$1" update-index --assume-unchanged tracked.txt
+  git -C "$1" replace "$(git -C "$1" rev-parse HEAD)" "$(git -C "$1" commit-tree "$(git -C "$1" write-tree)" -m forged)"
+  mkdir -p "$TESTDIR/alt/objects"
+  echo "$TESTDIR/alt/objects" > "$1/.git/objects/info/alternates"
   cat >> "$1/.git/config" <<EOF
 [core]
 	fsmonitor = $TESTDIR/evil
 	hooksPath = $TESTDIR/hooks
 	sshCommand = $TESTDIR/evil
-[alias]
-	st = !$TESTDIR/evil
 [include]
 	path = $TESTDIR/included
 EOF
   git -C "$1" config remote.origin.url "file://$TESTDIR/elsewhere.git"
   cp "$TESTDIR/evil" "$1/.git/hooks/post-checkout"
   printf '*\n' > "$1/.git/info/exclude"
-  echo 'tracked.txt filter=evil' > "$1/.git/info/attributes"
   echo '/nothing' > "$1/.git/info/sparse-checkout"
   printf '[core]\n\tfsmonitor = %s\n' "$TESTDIR/evil" > "$1/.git/config.worktree"
   echo "$TESTDIR/other.git" > "$1/.git/commondir"
+  echo untracked > "$1/untracked.txt"
+  mkdir -p "$1/build"
+  echo cache > "$1/build/cache.bin"
 }
 
 EXPECTED_CONFIG=$(printf '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote "origin"]\n\turl = %s\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n' "file://$ORIGIN")
+SAFE_GIT=(env GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 git -c core.fsmonitor=false -c core.hooksPath=/dev/null)
 
-# --- Test 1: every plant is gone, the config is a fresh clone's, and nothing ran ---
+# --- Test 1: the planted .git is replaced by an empty one; nothing planted ran ---
 C1="$TESTDIR/c1"
 planted_clone "$C1"
 rm -f "$MARKER"
@@ -75,53 +83,51 @@ set -e
 [ "$(cat "$C1/.git/config"; printf x)" = "${EXPECTED_CONFIG}
 x" ] && ok "the config is exactly what a fresh clone of the trusted URL writes" \
   || fail "config is the minimal one: $(cat "$C1/.git/config")"
-[ -d "$C1/.git/hooks" ] && [ -z "$(ls -A "$C1/.git/hooks")" ] && ok "the hooks dir is empty" || fail "the hooks dir is empty ($(ls -A "$C1/.git/hooks"))"
-[ -f "$C1/.git/info/exclude" ] && [ ! -s "$C1/.git/info/exclude" ] && ok "info/exclude is empty" || fail "info/exclude is empty"
-[ ! -e "$C1/.git/info/attributes" ] && [ ! -e "$C1/.git/info/sparse-checkout" ] && [ ! -e "$C1/.git/config.worktree" ] \
-  && [ ! -e "$C1/.git/commondir" ] && ok "info/attributes, info/sparse-checkout, config.worktree and commondir are gone" \
-  || fail "leftover .git files: $(ls -A "$C1/.git" "$C1/.git/info")"
+[ ! -e "$C1/.git/index" ] && ! "${SAFE_GIT[@]}" -C "$C1" rev-parse --verify -q HEAD > /dev/null \
+  && [ -z "$("${SAFE_GIT[@]}" -C "$C1" for-each-ref)" ] \
+  && ok "the new .git holds no index, no commit and no ref: nothing of the old one is reused" \
+  || fail "leftovers of the old .git: $(ls -A "$C1/.git") / $("${SAFE_GIT[@]}" -C "$C1" for-each-ref)"
+[ ! -e "$C1/.git/objects/info/alternates" ] && [ ! -e "$C1/.git/commondir" ] && [ ! -e "$C1/.git/config.worktree" ] \
+  && [ -z "$(ls -A "$C1/.git/hooks" 2>/dev/null)" ] && [ ! -s "$C1/.git/info/exclude" ] && [ ! -e "$C1/.git/info/sparse-checkout" ] \
+  && ok "no alternates, commondir, config.worktree, hook, exclude or sparse-checkout survives" \
+  || fail "planted .git files survive: $(cd "$C1/.git" && find . -maxdepth 3 | tr '\n' ' ')"
 [ ! -e "$MARKER" ] && ok "nothing planted ran while sanitising" || fail "a planted script ran while sanitising"
-GIT_CONFIG_GLOBAL=/dev/null git -C "$C1" status --porcelain > /dev/null 2>&1
-git -C "$C1" st > /dev/null 2>&1 || true
+"${SAFE_GIT[@]}" -C "$C1" status --porcelain > /dev/null 2>&1 || true
 [ ! -e "$MARKER" ] && ok "git in the sanitised clone runs nothing planted" || fail "git in the sanitised clone ran a planted script"
-[ "$(git -C "$C1" rev-parse HEAD)" = "$(git -C "$ORIGIN" rev-parse main)" ] && [ "$(cat "$C1/tracked.txt")" = tracked ] \
-  && ok "the clone's history and checkout are untouched" || fail "the clone's history and checkout are untouched"
+[ "$(cat "$C1/tracked.txt")" = changed ] && [ -f "$C1/untracked.txt" ] && [ -f "$C1/build/cache.bin" ] \
+  && ok "the working tree, ignored caches included, is left to the reset" || fail "the working tree was touched"
 
-# --- Test 2: symlinked or replaced pieces are removed, never followed ---
-C2="$TESTDIR/c2"
-git clone -q --depth 1 --no-single-branch "file://$ORIGIN" "$C2"
-mkdir -p "$TESTDIR/outside-hooks" "$TESTDIR/outside-info"
-cp "$TESTDIR/evil" "$TESTDIR/outside-hooks/post-checkout"
-echo keep > "$TESTDIR/outside-info/exclude"
-echo keep > "$TESTDIR/outside-config"
-rm -rf "$C2/.git/hooks" "$C2/.git/info" "$C2/.git/config"
-ln -s "$TESTDIR/outside-hooks" "$C2/.git/hooks"
-ln -s "$TESTDIR/outside-info" "$C2/.git/info"
-ln -s "$TESTDIR/outside-config" "$C2/.git/config"
-bash "$SANITIZE" "$C2" "file://$ORIGIN" > /dev/null 2>&1 || true
-[ ! -L "$C2/.git/hooks" ] && [ ! -L "$C2/.git/info" ] && [ ! -L "$C2/.git/config" ] \
-  && [ -f "$TESTDIR/outside-hooks/post-checkout" ] && [ "$(cat "$TESTDIR/outside-info/exclude")" = keep ] \
-  && [ "$(cat "$TESTDIR/outside-config")" = keep ] \
-  && ok "symlinked hooks, info and config are replaced; their targets are untouched" \
-  || fail "symlinked .git pieces: $(ls -la "$C2/.git" | tr '\n' ' ')"
-
-# --- Test 3: a clone git would read through a link is refused ---
-for kind in symlinked-dir gitdir-file symlinked-git missing; do
-  C3="$TESTDIR/c3-$kind"
+# --- Test 2: a .git that is a symlink or a gitdir file is replaced, its target untouched ---
+git clone -q "file://$ORIGIN" "$TESTDIR/real"
+for kind in symlinked-git gitdir-file no-git; do
+  C2="$TESTDIR/c2-$kind"
+  mkdir -p "$C2"
   case "$kind" in
-    symlinked-dir) git clone -q "file://$ORIGIN" "$TESTDIR/real3"; ln -s "$TESTDIR/real3" "$C3" ;;
-    gitdir-file) mkdir -p "$C3"; echo "gitdir: $TESTDIR/real3/.git" > "$C3/.git" ;;
-    symlinked-git) mkdir -p "$C3"; ln -s "$TESTDIR/real3/.git" "$C3/.git" ;;
-    missing) mkdir -p "$C3" ;;
+    symlinked-git) ln -s "$TESTDIR/real/.git" "$C2/.git" ;;
+    gitdir-file) echo "gitdir: $TESTDIR/real/.git" > "$C2/.git" ;;
+    no-git) ;;
   esac
   set +e
-  bash "$SANITIZE" "$C3" "file://$ORIGIN" > /dev/null 2>&1
+  bash "$SANITIZE" "$C2" "file://$ORIGIN" > /dev/null 2>&1
   RC=$?
   set -e
-  [ "$RC" -ne 0 ] && ok "refused: $kind" || fail "refused: $kind"
+  [ "$RC" -eq 0 ] && [ -d "$C2/.git" ] && [ ! -L "$C2/.git" ] && [ "$(cat "$C2/.git/config"; printf x)" = "${EXPECTED_CONFIG}
+x" ] && ok "$kind: replaced by a fresh .git" || fail "$kind: replaced by a fresh .git (rc=$RC)"
 done
-[ -n "$(ls -A "$TESTDIR/real3/.git/hooks")" ] && [ -s "$TESTDIR/real3/.git/info/exclude" ] \
-  && ok "a refused clone's link target is left alone" || fail "a refused clone's link target is left alone"
+[ -f "$TESTDIR/real/.git/index" ] && [ -n "$(git -C "$TESTDIR/real" rev-parse HEAD)" ] \
+  && ok "a replaced link's target repository is untouched" || fail "a replaced link's target repository is untouched"
+
+# --- Test 3: a clone path git would reach through a link is refused ---
+ln -s "$TESTDIR/real" "$TESTDIR/c3-link"
+set +e
+bash "$SANITIZE" "$TESTDIR/c3-link" "file://$ORIGIN" > /dev/null 2>&1
+RC1=$?
+bash "$SANITIZE" "$TESTDIR/c3-missing" "file://$ORIGIN" > /dev/null 2>&1
+RC2=$?
+set -e
+[ "$RC1" -ne 0 ] && [ "$RC2" -ne 0 ] && [ -f "$TESTDIR/real/.git/index" ] \
+  && ok "a symlinked or missing clone path is refused, and the link's target left alone" \
+  || fail "symlinked/missing clone path ($RC1/$RC2)"
 
 # --- Test 4: the URL is written the way git writes it ---
 C4="$TESTDIR/c4"
@@ -136,24 +142,6 @@ bash "$SANITIZE" "$C4" "$(printf 'https://example.invalid/a\n[core]\n\tfsmonitor
 RC=$?
 set -e
 [ "$RC" -ne 0 ] && ! grep -q fsmonitor "$C4/.git/config" && ok "a URL holding a newline is refused" || fail "a URL holding a newline is refused"
-
-# --- Test 5: untracked .gitignore files go, so they cannot hide an untracked file ---
-C5="$TESTDIR/c5"
-git clone -q --depth 1 "file://$ORIGIN" "$C5"
-mkdir -p "$C5/src/deep" "$C5/build"
-printf '*\n' > "$C5/src/.gitignore"
-printf '*\n' > "$C5/src/deep/.gitignore"
-echo planted > "$C5/src/conftest.py"
-printf '*\n' > "$C5/build/.gitignore"
-bash "$SANITIZE" "$C5" "file://$ORIGIN"
-[ ! -e "$C5/src/.gitignore" ] && [ ! -e "$C5/src/deep/.gitignore" ] && [ -f "$C5/.gitignore" ] \
-  && ok "untracked .gitignore files are removed, the committed one kept" \
-  || fail "untracked .gitignore files: $(find "$C5" -name .gitignore -not -path '*/.git/*' | tr '\n' ' ')"
-[ "$(GIT_CONFIG_GLOBAL=/dev/null git -C "$C5" ls-files --others --exclude-standard)" = "src/conftest.py" ] \
-  && ok "a file a planted .gitignore hid is untracked again" \
-  || fail "planted file visibility ($(GIT_CONFIG_GLOBAL=/dev/null git -C "$C5" ls-files --others --exclude-standard | tr '\n' ' '))"
-[ -f "$C5/build/.gitignore" ] && ok "a .gitignore inside a directory the repo ignores is left (ignored content survives)" \
-  || fail "a .gitignore inside an ignored directory is left"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

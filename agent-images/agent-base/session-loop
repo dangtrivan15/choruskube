@@ -57,6 +57,8 @@ fi
 NODE_PATH="$PATH"
 PATH="$LOOP_PATH"
 HOME_DIR="${HOME%/}"
+MY_UID=$(id -u)
+unset SNAPSHOT_DIGEST
 
 # runtime_resets: whether the pod's runtime can wipe what its agent remembered. A pod whose node
 # names no runtime runs no agent, so it has nothing to wipe.
@@ -267,7 +269,7 @@ remove_path() {
 
 # prune <root> <rel> <kept rel...>: removes everything under root/rel but the kept paths, the real
 # directories above them, and mounts. A kept path or an ancestor that is now a symlink or no
-# directory is removed as well.
+# directory is removed as well. With PRUNE_OWN_ONLY=1, only entries this uid owns go.
 prune() {
   local root="$1" rel="$2" dir e crel rc=0
   shift 2
@@ -279,6 +281,13 @@ prune() {
     mount_role "$e"
     [ "$MROLE" != mount ] || continue
     keep_role "$crel" "$@"
+    # A node, never root, can only create entries it owns: another uid's came with the image.
+    if [ "${PRUNE_OWN_ONLY:-}" = 1 ] && [ "$(owner_of "$e")" != "$MY_UID" ]; then
+      if [ "$ROLE" != keep ] && [ -d "$e" ] && [ ! -L "$e" ] && [ -w "$e" ]; then
+        prune "$root" "$crel" "$@" || rc=1
+      fi
+      continue
+    fi
     if [ -d "$e" ] && [ ! -L "$e" ]; then
       [ "$ROLE" != keep ] || continue
       if [ "$ROLE" = ancestor ] || [ "$MROLE" = ancestor ]; then
@@ -292,6 +301,7 @@ prune() {
 }
 
 mode_of() { stat -c %a "$1" 2> /dev/null || stat -f %Lp "$1"; }
+owner_of() { stat -c %u "$1" 2> /dev/null || stat -f %u "$1"; }
 
 # copy_tree <from> <to> <rel> <kept rel...>: copies everything under from/rel to to/rel but the
 # kept paths and $HOME's mounts, merging into the directories above them. With an empty <to> it
@@ -339,17 +349,37 @@ snapshot_home() {
   SNAPSHOT_WHY="\$HOME could not be copied"
   if ! { rm -rf "$HOME_SNAPSHOT" && mkdir -p "$HOME_SNAPSHOT/home" && chmod 700 "$HOME_SNAPSHOT" \
     && copy_tree "$HOME_DIR" "$HOME_SNAPSHOT/home" "" "${HOME_KEEP[@]}" \
-    && mode_of "$HOME_DIR" > "$HOME_SNAPSHOT/mode" && : > "$HOME_SNAPSHOT/complete"; }; then
+    && mode_of "$HOME_DIR" > "$HOME_SNAPSHOT/mode" && SNAPSHOT_DIGEST=$(snapshot_digest); }; then
     rm -rf "$HOME_SNAPSHOT" 2> /dev/null || true
     return 1
   fi
   log "home snapshot: ${COPY_KIB} KiB outside the caches"
 }
 
+# snapshot_digest: sha256 over every path, type, mode, link target and file content in the
+# snapshot, NUL-separated so no name can pass for another record. The node, same uid, can rewrite
+# the snapshot but not this shell's memory, where the digest is kept unexported.
+snapshot_digest() {
+  (
+    cd "$HOME_SNAPSHOT" || exit 1
+    find . -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' p; do
+      if [ -L "$p" ]; then
+        printf 'l\0%s\0%s\0' "$p" "$(readlink "$p")"
+      elif [ -d "$p" ]; then
+        printf 'd\0%s\0%s\0' "$p" "$(mode_of "$p")"
+      elif [ -f "$p" ]; then
+        printf 'f\0%s\0%s\0%s\0' "$p" "$(mode_of "$p")" "$(sha256sum < "$p" | cut -d' ' -f1)"
+      else
+        printf 'o\0%s\0' "$p"
+      fi
+    done
+  ) | sha256sum | cut -d' ' -f1
+}
+
 # restore_home: makes every entry of $HOME but its caches and mounts what the snapshot holds.
 restore_home() {
-  if [ ! -f "$HOME_SNAPSHOT/complete" ] || [ -L "$HOME_SNAPSHOT/home" ] || [ ! -d "$HOME_SNAPSHOT/home" ]; then
-    log "the \$HOME snapshot is gone"
+  if [ -z "${SNAPSHOT_DIGEST:-}" ] || [ -L "$HOME_SNAPSHOT" ] || [ "$(snapshot_digest)" != "$SNAPSHOT_DIGEST" ]; then
+    log "the \$HOME snapshot changed since the pod started, or is gone"
     return 1
   fi
   prune "$HOME_DIR" "" "${HOME_KEEP[@]}" || return 1
@@ -359,39 +389,25 @@ restore_home() {
   fi
 }
 
-# safe_git <clone> <git args>: git that reads no config but the sanitised clone's own and runs nothing.
-safe_git() {
-  local clone="$1"
-  shift
-  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$clone" "$@"
-}
-
-# clean_clones: the local half of the next node's reset, on each clone the node's config named. A
-# clone git cannot trust is removed, so the next node clones afresh.
-clean_clones() {
-  local clone url untracked rc=0
+# drop_node_gits: replaces each clone's .git with an empty one, so the pod is offered with no git
+# state a node wrote, and no git ever reads it. The next node's reset fetches afresh and does the
+# authoritative clean; a path that is no clone is removed, so that node clones it afresh.
+drop_node_gits() {
+  local clone url rc=0
   while IFS=$'\t' read -r clone url; do
     clone="${clone%/}"
     [ -n "$clone" ] || continue
     [ -e "$clone" ] || [ -L "$clone" ] || continue
-    if ! sanitize-clone "$clone" "$url"; then
-      remove_path "$clone" || rc=1
-      continue
-    fi
-    if ! safe_git "$clone" clean -fdq > /dev/null 2>&1 \
-      || ! untracked=$(safe_git "$clone" ls-files --others --exclude-standard 2> /dev/null) || [ -n "$untracked" ]; then
-      log "could not remove the untracked files in $clone"
-      rc=1
-    fi
+    sanitize-clone "$clone" "$url" || remove_path "$clone" || rc=1
   done <<< "$NODE_CLONES"
   return "$rc"
 }
 
-# cleanup: leaves the pod as a fresh one would start but for the clones, which the next node's
-# driver resets, and $HOME's caches. Fails when the next node could still see this one's
-# containers, agent memory, files outside the clones, $HOME changes or untracked files.
+# cleanup: leaves the pod as a fresh one would start but for the clones' working trees, which the
+# next node's driver resets, and $HOME's caches. Fails when the next node could still see this
+# one's containers, agent memory, files outside the clones, $HOME changes or git state.
 cleanup() {
-  local rc=0 ids clone url keep=()
+  local rc=0 ids clone url keep=() clones=()
   kill_leftovers
   if [ -n "${DOCKER_HOST:-}" ]; then
     if ids=$(docker ps -aq 2>/dev/null); then
@@ -406,20 +422,22 @@ cleanup() {
       || log "could not prune the node's volumes"
     docker network prune --force > /dev/null 2>&1 || true
   fi
-  if [ -n "$RUNTIME" ] && ! "agent-runtime-$RUNTIME" reset; then
+  while IFS=$'\t' read -r clone url; do
+    clone="${clone%/}"
+    [ -n "$clone" ] || continue
+    clones+=("$clone")
+    case "$clone" in "$WORKSPACE"/?*) keep+=("${clone#"$WORKSPACE"/}") ;; esac
+  done <<< "$NODE_CLONES"
+  if [ -n "$RUNTIME" ] && ! "agent-runtime-$RUNTIME" reset ${clones[@]+"${clones[@]}"}; then
     log "runtime $RUNTIME could not reset"
     rc=1
   fi
   read_mounts
-  while IFS=$'\t' read -r clone url; do
-    clone="${clone%/}"
-    case "$clone" in "$WORKSPACE"/?*) keep+=("${clone#"$WORKSPACE"/}") ;; esac
-  done <<< "$NODE_CLONES"
   prune "$WORKSPACE" "" ${keep[@]+"${keep[@]}"} || rc=1
   mkdir -p "$WORKSPACE/in" "$WORKSPACE/out" || rc=1
-  prune "${STATE_DIR%/*}" "" "${STATE_DIR##*/}" "${HOME_SNAPSHOT##*/}" || rc=1
+  PRUNE_OWN_ONLY=1 prune "${STATE_DIR%/*}" "" "${STATE_DIR##*/}" "${HOME_SNAPSHOT##*/}" || rc=1
   restore_home || rc=1
-  clean_clones || rc=1
+  drop_node_gits || rc=1
   # Clean-up's own commands ran after the first kill; whatever they left goes too.
   kill_leftovers
   return "$rc"
