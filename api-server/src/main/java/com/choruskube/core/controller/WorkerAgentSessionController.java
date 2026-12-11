@@ -16,6 +16,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -225,8 +226,7 @@ public class WorkerAgentSessionController {
     }
 
     /** 204 when the change applied, 409 when it did not: the Worker reads 409 as a guarded move that lost. */
-    private ResponseEntity<Void> transition(
-            HttpServletRequest http, UUID runId, UUID id, java.util.function.BooleanSupplier change) {
+    private ResponseEntity<Void> transition(HttpServletRequest http, UUID runId, UUID id, BooleanSupplier change) {
         if (!authorize(http, runId)) {
             return unauthorized();
         }
