@@ -131,20 +131,34 @@ public class InternalRunService {
         this.runStorageScope = runStorageScope;
     }
 
+    /**
+     * Idempotent on (run, node, iteration): a retried or duplicated create gets the row that exists,
+     * as it is now, and records and publishes nothing again.
+     */
     public NodeExecutionResponse createNodeExecution(UUID runId, InternalCreateNodeExecutionRequest req) {
         // Validate the run exists before exec creation; the quota check resolves the owning org from
         // the run id (the agent path has no TenantContext).
         runRepo.findById(runId).orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId));
 
+        int iteration = req.iteration() > 0 ? req.iteration() : 1;
+        Optional<NodeExecution> existing =
+                execRepo.findByWorkflowRunIdAndTemplateNodeIdAndIteration(runId, req.templateNodeId(), iteration);
+        if (existing.isPresent()) {
+            return toNodeExecResponse(existing.get());
+        }
+
         quotaService.ifPresent(svc -> svc.checkNodeExecutionQuota(runId)); // throws QuotaExceededException (429)
 
-        NodeExecution exec = new NodeExecution();
-        exec.setWorkflowRunId(runId);
-        exec.setTemplateNodeId(req.templateNodeId());
-        exec.setGraphVersion(req.graphVersion());
-        exec.setIteration(req.iteration() > 0 ? req.iteration() : 1);
-        exec.setLabel(req.label());
-        exec = execRepo.save(exec);
+        boolean inserted = execRepo.insertIfAbsent(
+                        UUID.randomUUID(), runId, req.templateNodeId(), req.graphVersion(), iteration, req.label())
+                == 1;
+        NodeExecution exec = execRepo.findByWorkflowRunIdAndTemplateNodeIdAndIteration(
+                        runId, req.templateNodeId(), iteration)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Node execution vanished after insert: run " + runId + ", node " + req.templateNodeId()));
+        if (!inserted) {
+            return toNodeExecResponse(exec);
+        }
 
         usageSink.record(UsageSink.EXECUTION_STARTED, "node_execution", exec.getId(), null);
 

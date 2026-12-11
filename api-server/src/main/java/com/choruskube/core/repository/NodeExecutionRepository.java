@@ -12,6 +12,7 @@ import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 public interface NodeExecutionRepository
         extends JpaRepository<NodeExecution, UUID>, JpaSpecificationExecutor<NodeExecution> {
@@ -43,6 +44,30 @@ public interface NodeExecutionRepository
             @Param("id") UUID id,
             @Param("expectedStatus") NodeExecutionStatus expectedStatus,
             @Param("newStatus") NodeExecutionStatus newStatus);
+
+    Optional<NodeExecution> findByWorkflowRunIdAndTemplateNodeIdAndIteration(
+            UUID workflowRunId, UUID templateNodeId, int iteration);
+
+    /**
+     * Inserts a pending execution unless (run, node, iteration) already has one. A concurrent insert
+     * of the same key waits for the first to commit, then inserts nothing, so neither caller fails.
+     *
+     * @return {@code 1} if this call inserted the row, {@code 0} if one existed
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Transactional
+    @Query(value = """
+            insert into node_execution (id, workflow_run_id, template_node_id, graph_version, iteration, label)
+            values (:id, :runId, :templateNodeId, :graphVersion, :iteration, :label)
+            on conflict (workflow_run_id, template_node_id, iteration) do nothing
+            """, nativeQuery = true)
+    int insertIfAbsent(
+            @Param("id") UUID id,
+            @Param("runId") UUID runId,
+            @Param("templateNodeId") UUID templateNodeId,
+            @Param("graphVersion") int graphVersion,
+            @Param("iteration") int iteration,
+            @Param("label") String label);
 
     List<NodeExecution> findByWorkflowRunIdIn(Collection<UUID> workflowRunIds);
 
