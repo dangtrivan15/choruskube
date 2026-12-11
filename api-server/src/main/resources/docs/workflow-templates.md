@@ -16,7 +16,8 @@ redeploy.
 
 An **AI Agent Node** spawns a Claude Code agent pod. The pod:
 
-- Reads its task from `/workspace/config.json` (the node's `prompt` and `system_prompt` fields)
+- Reads its task from the file `$CHORUSKUBE_CONFIG` names (the node's `prompt` and `system_prompt` fields). A pod
+  may serve several nodes of its run in turn, and `/workspace/config.json` holds only the pod's first node's
 - Has access to the run log at `/workspace/in/run_log.md` (all prior node outputs)
 - Writes output artifacts to `/workspace/out/`
 - Reports a routing decision via `report-result <decision>` (e.g., `test`, `approved`, `rejected`)

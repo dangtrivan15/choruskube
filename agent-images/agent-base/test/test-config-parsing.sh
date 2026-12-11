@@ -1013,6 +1013,47 @@ printf 'Read /workspace/config.json first.\nThen /workspace/config.json again.\n
   && ok "without CHORUSKUBE_CONFIG the system prompt is the template's" \
   || fail "without CHORUSKUBE_CONFIG the system prompt is the template's"
 
+# --- Test: a pulled node's own prompt names its config, not the pod's first node's mount ---
+# Seeded prompts tell the agent to read iteration, repos[] and working_branch from the mounted
+# path. The whole driver runs in the golden suite's sandbox, where that mount is
+# <sandbox>/workspace/config.json, against a runtime that records each request's prompt.
+run_warm_node_prompt() {
+  # $1 = tag, $2 = "pulled" to run the node from a copy named by CHORUSKUBE_CONFIG, else the mount.
+  # Prints the prompts the runtime was handed, one request per line.
+  local sb="$TESTDIR/warm-node-sb-$1" scn="$TESTDIR/warm-node-scn-$1" node
+  mkdir -p "$sb" "$scn"
+  sandbox_init "$sb" && sandbox_install "$sb" || return 0
+  node=$(jq -n --arg mount "$sb/workspace/config.json" '{run_id: "r", node_execution_id: "e", runtime: "claude-code",
+    prompt: ("Read iteration from " + $mount + ", then repos[] from " + $mount + "."), max_retries: 1,
+    output_path: "acme/runs/r/e/out/", callback_url: "http://api.invalid/internal/runs/r/node-executions/e/callback"}')
+  printf 'JOB_SECRET=fake-job-secret-0123456789\n' > "$scn/env"
+  if [ "$2" = pulled ]; then
+    jq -n '{run_id: "r", node_execution_id: "first", runtime: "claude-code", prompt: "the first node"}' > "$scn/config.json"
+    printf '%s' "$node" > "$scn/node.json"
+    printf 'CHORUSKUBE_CONFIG=%s\n' "$sb/scenario/node.json" >> "$scn/env"
+  else
+    printf '%s' "$node" > "$scn/config.json"
+  fi
+  printf '#!/bin/bash\n[ "$1" != run ] || jq -c .prompt "$3" >> %q\n' "$sb/calls/prompts" > "$sb/fakebin/agent-runtime-claude-code"
+  chmod +x "$sb/fakebin/agent-runtime-claude-code"
+  sandbox_run "$sb" "$scn" || true
+  cat "$sb/calls/prompts" 2>/dev/null || true
+}
+WARM_PROMPTS=$(run_warm_node_prompt pulled pulled)
+WARM_SB="$TESTDIR/warm-node-sb-pulled"
+[ -n "$WARM_PROMPTS" ] \
+  && ! grep -q -F "$WARM_SB/workspace/config.json" <<< "$WARM_PROMPTS" \
+  && [ "$(grep -c -F "Read iteration from $WARM_SB/scenario/node.json, then repos[] from $WARM_SB/scenario/node.json." <<< "$WARM_PROMPTS")" \
+    = "$(grep -c . <<< "$WARM_PROMPTS")" ] \
+  && ok "a pulled node's prompt names the config the driver read, not the first node's mount" \
+  || fail "a pulled node's prompt names the config the driver read, not the first node's mount ($WARM_PROMPTS)"
+MOUNT_PROMPTS=$(run_warm_node_prompt mounted mounted)
+MOUNT_SB="$TESTDIR/warm-node-sb-mounted"
+[ -n "$MOUNT_PROMPTS" ] \
+  && grep -q -F "Read iteration from $MOUNT_SB/workspace/config.json, then repos[] from $MOUNT_SB/workspace/config.json." <<< "$MOUNT_PROMPTS" \
+  && ok "a node run from the mount keeps its prompt's path (control)" \
+  || fail "a node run from the mount keeps its prompt's path (control: $MOUNT_PROMPTS)"
+
 # --- Summary ---
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

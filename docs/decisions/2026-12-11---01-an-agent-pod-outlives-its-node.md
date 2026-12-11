@@ -83,7 +83,8 @@ extended, so the executor would kill them mid-node.
 - runs the driver, `entrypoint.sh`, as a child process per node, in a process group of its own, so the driver's
   assumption of a fresh process (its env, traps and heartbeat loop) still holds. The driver reads the node's
   configuration from `CHORUSKUBE_CONFIG`, a writable copy, because `/workspace/config.json` stays the first node's
-  mount;
+  mount. Wherever the node's prompt or the system prompt names the mount, the driver names the copy instead, so
+  an agent told to read its iteration, repos or branch from the mount reads its own node's;
 - cleans up after each node, then releases the pod;
 - long-polls its Worker for the next node. On one, it writes that node's configuration, mints the node's secret,
   acknowledges the work and runs it;

@@ -233,7 +233,7 @@ Inside an agent container the workspace is laid out as:
 
 ```
 /workspace/
-├── config.json   # run context for this node (read-only)
+├── config.json   # run context of the pod's first node (read-only); each node's is at $CHORUSKUBE_CONFIG
 ├── in/           # input artifacts from predecessor nodes
 ├── out/          # outputs written here are uploaded to the object store
 └── repo/         # clone of the target git repo (if configured)

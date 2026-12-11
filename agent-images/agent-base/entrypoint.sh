@@ -19,6 +19,9 @@ fi
 export NODE_EXECUTION_ID=$(jq -r '.node_execution_id' "$CONFIG_FILE")
 export RUN_ID=$(jq -r '.run_id' "$CONFIG_FILE")
 PROMPT=$(jq -r '.prompt' "$CONFIG_FILE")
+# Seeded prompts send the agent to the mount for its node's iteration, repos and branch; on a warm
+# pod's later node the mount holds the first node's.
+PROMPT="${PROMPT//"$MOUNTED_CONFIG_FILE"/$CONFIG_FILE}"
 export CALLBACK_URL=$(jq -r '.callback_url' "$CONFIG_FILE")
 OUTPUT_PATH=$(jq -r '.output_path' "$CONFIG_FILE")
 REPO_URL=$(jq -r '.repo_url // empty' "$CONFIG_FILE")
