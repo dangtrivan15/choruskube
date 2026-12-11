@@ -408,8 +408,13 @@ case "$*" in
     ;;
 esac
 DOCKER
-  # A fake owner, so a run without root reaches the branches another uid's files take: with
-  # FAKE_OWNED_BY=<path>:<uid>, that path's owner is uid.
+  # Fake owners, so a run without root reaches the branches another uid's files take: with FAKE_UID
+  # the loop reads that as its own uid, and with FAKE_OWNED_BY=<path>:<uid> that path's owner is uid.
+  cat > "$sb/fakebin/id" <<'ID'
+#!/bin/bash
+if [ -n "${FAKE_UID:-}" ] && [ "$*" = -u ]; then echo "$FAKE_UID"; exit 0; fi
+exec /usr/bin/id "$@"
+ID
   cat > "$sb/fakebin/stat" <<'STAT'
 #!/bin/bash
 if [ -n "${FAKE_OWNED_BY:-}" ] && [ "$#" = 3 ] && [ "$2" = %u ] && [ "$3" = "${FAKE_OWNED_BY%:*}" ]; then
@@ -818,9 +823,11 @@ run_loop "$SB"
   || fail "callback then exit 1 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 
 # --- Test 17: what another uid owns under a clone: a root loop removes it, a same-uid loop ends the pod ---
-# The next node's reset, run as the agent, could not remove it.
+# The next node's reset, run as the agent, could not remove it. Removing it, and refusing a clone
+# reached through a symlink, are steps only a loop started as root takes, and no fake makes a loop
+# root: it would have to drop to uid 1000 through setpriv.
 if [ "$AS_ROOT" != 1 ]; then
-  skip "another uid's directory under a clone (only root can create one in the sandbox)"
+  skip "a root loop removes another uid's directory under a clone (only a loop started as root does)"
 else
   SB=$(new_sandbox clean-as-root)
   with_repo "$SB"
@@ -854,7 +861,7 @@ fi
 
 # --- Test 17b: a same-uid loop still ends the pod when another uid owns a directory under a clone ---
 if [ "$AS_ROOT" != 1 ]; then
-  skip "another uid's directory under a clone ends a same-uid loop's pod (only root can create one in the sandbox)"
+  skip "a real uid's directory under a clone ends a same-uid loop's pod (only root can chown one; Test 17c fakes the owner)"
 else
   # The clone is there before the node, as an earlier node left it, holding a directory of another uid.
   SB=$(new_sandbox clean-fails)
@@ -871,6 +878,20 @@ else
     && ok "a same-uid loop: a directory under a clone that another uid owns ends the pod at release" \
     || fail "foreign-owned dir under a clone, same-uid loop (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 fi
+
+# --- Test 17c: the same branch without root: the loop is told it runs as another uid ---
+# Every directory under the clone then reads as another uid's, so the check must end the pod.
+SB=$(new_sandbox clean-fails-fake-uid)
+mkdir -p "$SB/workspace/repo/build-out"
+REPO_CFG=$(jq -n '{repo_url: "file:///nowhere.git"}')
+start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$REPO_CFG")" \
+  '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
+node_config exec-1 "$REPO_CFG" > "$SB/workspace/config.json"
+LOOP_AS_AGENT=$AS_ROOT run_loop "$SB" FAKE_UID=4242
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && [ ! -e "$SB/records/exec-2" ] \
+  && grep -q -F "a directory under $SB/workspace/repo belongs to another uid" "$SB/loop.out" \
+  && ok "a same-uid loop: a directory under a clone that is not its uid's ends the pod at release, without root too" \
+  || fail "faked foreign dir under a clone (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 
 # --- Test 26: a directory the node made unreadable is opened up, and the pod is still reused ---
 SB=$(new_sandbox locked-dir)
@@ -1199,8 +1220,9 @@ else
 fi
 
 # --- Test 34: a mount under a clone keeps what it holds when a root loop removes foreign entries ---
+# Only a loop started as root removes another uid's entries, so only root reaches this.
 if [ "$AS_ROOT" != 1 ]; then
-  skip "a mount under a clone (needs root)"
+  skip "a mount under a clone keeps another uid's files (only a loop started as root removes them)"
 else
   SB=$(new_sandbox clone-mount)
   with_repo "$SB"
