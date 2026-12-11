@@ -71,8 +71,13 @@ type sessionClient interface {
 var _ sessionClient = (*workload.Client)(nil)
 
 // launchSpec identifies what a pod was launched with: a pod may serve a node only if every one of
-// these matches, because none can change after launch. Field order is the canonical form.
-func launchSpec(prep *workload.PrepareResponse, runtime string) string {
+// these matches, because none can change after launch. Field order is the canonical form. The
+// registry password stays out: the spec is stored, and a hash of a weak password can be brute-forced.
+func launchSpec(prep *workload.PrepareResponse, runtime string, registry *executor.RegistryCredentials) string {
+	var registryHost, registryUser string
+	if registry != nil {
+		registryHost, registryUser = registry.Host, registry.Username
+	}
 	canonical := struct {
 		Image               string `json:"image"`
 		EnableDocker        bool   `json:"enableDocker"`
@@ -83,9 +88,13 @@ func launchSpec(prep *workload.PrepareResponse, runtime string) string {
 		Namespace           string `json:"namespace"`
 		ServiceAccount      string `json:"serviceAccount"`
 		Runtime             string `json:"runtime"`
+		RegistryLogin       bool   `json:"registryLogin"`
+		RegistryHost        string `json:"registryHost"`
+		RegistryUser        string `json:"registryUser"`
 	}{
 		prep.Image, prep.EnableDocker, prep.DindImage, prep.AgentMemoryRequest, prep.DindMemoryRequest,
 		prep.MemoryCeilingExempt, prep.Namespace, prep.ServiceAccount, runtime,
+		registry != nil, registryHost, registryUser,
 	}
 	raw, _ := json.Marshal(canonical) // a struct of strings and bools cannot fail to marshal
 	sum := sha256.Sum256(raw)
@@ -118,7 +127,7 @@ type launchedWorkload struct {
 // launch a new pod that will serve this node and the run's later ones.
 func (a *Activities) runOnSession(ctx context.Context, runID uuid.UUID, prep *workload.PrepareResponse, runtime string, env map[string]string, configJSON map[string]interface{}, execParams executor.ExecutionParams) (launchedWorkload, error) {
 	exec := execParams.NodeExecutionID
-	spec := launchSpec(prep, runtime)
+	spec := launchSpec(prep, runtime, execParams.Credentials.Registry)
 
 	workEnv := make(map[string]string, len(env))
 	for k, v := range env {

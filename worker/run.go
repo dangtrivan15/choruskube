@@ -61,8 +61,9 @@ func (b *lateBoundAPI) GitHubTokenScope(ctx context.Context, runID uuid.UUID) ([
 	return api.GitHubTokenScope(ctx, runID)
 }
 
-// runBinding tells the pod token route which run an execution belongs to: from the pending cache
-// while this process remembers launching it, from the API server after a restart.
+// runBinding tells the pod token route and the model proxy which run an execution belongs to, from
+// the pending cache while this process remembers launching it, and whether it is still running,
+// from the API server.
 type runBinding struct {
 	pending *activity.PendingCache
 	api     *workload.Client
@@ -70,37 +71,21 @@ type runBinding struct {
 
 func (b runBinding) RunOf(execID uuid.UUID) (uuid.UUID, bool) { return b.pending.RunOf(execID) }
 
-func (b runBinding) ExecutionInRun(ctx context.Context, runID, execID uuid.UUID) error {
-	_, err := b.api.GetNodeExecution(ctx, runID, execID)
-	return err
-}
-
 // ExecutionLive fails unless the API server records the execution as pending or running. Only the
 // API's answer wraps modelproxy.ErrExecutionNotLive; an error getting one does not.
 func (b runBinding) ExecutionLive(ctx context.Context, runID, execID uuid.UUID) error {
 	ne, err := b.api.GetNodeExecution(ctx, runID, execID)
 	if err != nil {
 		var apiErr *workload.APIError
-		if errors.As(err, &apiErr) && refusesExecution(apiErr.StatusCode) {
+		if errors.As(err, &apiErr) && workload.RefusesExecution(apiErr.StatusCode) {
 			return fmt.Errorf("%w: %w", modelproxy.ErrExecutionNotLive, err)
 		}
 		return err
 	}
-	if !modelproxy.ExecutionLiveStatus(ne.Status) {
+	if !ne.Live() {
 		return fmt.Errorf("%w: status %s", modelproxy.ErrExecutionNotLive, ne.Status)
 	}
 	return nil
-}
-
-// refusesExecution reports whether an API status is a refusal of the execution itself. 401 (the
-// Worker's own credential), 408 and 429 are not: they say nothing about the execution, and are
-// answered as retryable.
-func refusesExecution(status int) bool {
-	switch status {
-	case http.StatusUnauthorized, http.StatusRequestTimeout, http.StatusTooManyRequests:
-		return false
-	}
-	return status >= 400 && status < 500
 }
 
 // modelCredentialSource is how a vendor's proxy re-resolves a run's credential: nil when the
@@ -386,6 +371,9 @@ var _ workloadClientResolver = (*fleetSupervisor)(nil)
 type statusBridge struct {
 	pending         pendingLookup
 	workloadClients workloadClientResolver
+	// api serves an execution with no pending entry here: one another replica launched, or a
+	// previous process before a restart. Every served Fleet shares this one client.
+	api *workload.Client
 }
 
 func (b *statusBridge) GetNodeExecution(ctx context.Context, runID, nodeExecID uuid.UUID) (callback.NodeExecutionStatus, error) {
@@ -445,6 +433,9 @@ func (b *statusBridge) FinishedSession(ctx context.Context, runID, nodeExecID uu
 func (b *statusBridge) resolveClient(execID uuid.UUID) (*workload.Client, error) {
 	p, ok := b.pending.Get(execID)
 	if !ok {
+		if b.api != nil {
+			return b.api, nil
+		}
 		return nil, fmt.Errorf("no pending entry for execution %s", execID)
 	}
 	wc := b.workloadClients.workloadClientFor(p.Namespace, p.TaskQueue)
@@ -545,12 +536,20 @@ func (s *fleetSupervisor) workloadClientFor(namespace, taskQueue string) *worklo
 	return s.wkClients[fleetKey(Fleet{Namespace: namespace, TaskQueue: taskQueue})]
 }
 
+// stopAll stops every Fleet's Worker at once: each stop may wait out a node's handover, and a
+// deployment's stop grace period is sized for one such wait, not one per Fleet.
 func (s *fleetSupervisor) stopAll() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var wg sync.WaitGroup
 	for _, stop := range s.served {
-		stop()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			stop()
+		}()
 	}
+	wg.Wait()
 	s.served = map[string]func(){}
 	s.clients = map[string]client.Client{}
 	s.wkClients = map[string]*workload.Client{}
@@ -680,7 +679,7 @@ func Run(ctx context.Context, cfg Config) error {
 	defer sup.stopAll()
 
 	completer := newActivityCompleter(acts.Pending, sup)
-	sc := &statusBridge{pending: acts.Pending, workloadClients: sup}
+	sc := &statusBridge{pending: acts.Pending, workloadClients: sup, api: wc}
 	// A node a warm pod serves has no Secret of its own for the executor to read back: the pod
 	// minted its secret, so only the API server holds the hash.
 	resolver := callback.WithAPIFallback(cfg.Executor, wc)

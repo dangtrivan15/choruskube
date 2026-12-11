@@ -2,7 +2,10 @@ package worker
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"go.temporal.io/sdk/client"
 )
@@ -39,19 +42,47 @@ func TestSupervisorClientForUnservedFleetReturnsNil(t *testing.T) {
 }
 
 func TestSupervisorStopAllClearsTheServedSet(t *testing.T) {
-	stopped := 0
+	var stopped atomic.Int32
 	sup := &fleetSupervisor{served: map[string]func(){
-		"a": func() { stopped++ },
-		"b": func() { stopped++ },
+		"a": func() { stopped.Add(1) },
+		"b": func() { stopped.Add(1) },
 	}}
 
 	sup.stopAll()
 
-	if stopped != 2 {
-		t.Fatalf("stopped %d workers, want 2", stopped)
+	if got := stopped.Load(); got != 2 {
+		t.Fatalf("stopped %d workers, want 2", got)
 	}
 	if got := sup.count(); got != 0 {
 		t.Fatalf("served count after stopAll = %d, want 0", got)
+	}
+}
+
+// Each Fleet's stop may wait out a node's handover, so a Worker serving several must not wait them
+// out one after another.
+func TestSupervisorStopAllStopsFleetsAtOnce(t *testing.T) {
+	var started sync.WaitGroup
+	started.Add(2)
+	overlapped := make(chan bool, 2)
+	stop := func() {
+		started.Done()
+		done := make(chan struct{})
+		go func() { started.Wait(); close(done) }()
+		select {
+		case <-done:
+			overlapped <- true
+		case <-time.After(2 * time.Second):
+			overlapped <- false
+		}
+	}
+	sup := &fleetSupervisor{served: map[string]func(){"a": stop, "b": stop}}
+
+	sup.stopAll()
+
+	for range 2 {
+		if !<-overlapped {
+			t.Fatal("one Fleet's stop finished before the other's began")
+		}
 	}
 }
 

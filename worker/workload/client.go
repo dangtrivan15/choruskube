@@ -111,6 +111,27 @@ type NodeExecution struct {
 	JobSecretHash string `json:"jobSecretHash"`
 }
 
+// ErrNotLive is wrapped by a JobSecretHash error that is the API server's answer: the execution is
+// not pending or running, or the API server refused it. Any other error means it could not be asked.
+var ErrNotLive = errors.New("execution is not pending or running")
+
+// RefusesExecution reports whether an API status is a refusal of the execution itself. 401 (the
+// Worker's own credential), 408 and 429 are not: they say nothing about the execution, and are
+// answered as retryable.
+func RefusesExecution(status int) bool {
+	switch status {
+	case http.StatusUnauthorized, http.StatusRequestTimeout, http.StatusTooManyRequests:
+		return false
+	}
+	return status >= 400 && status < 500
+}
+
+// Live reports whether the execution's pod may still be working. It is an allowlist so a status
+// added later fails closed.
+func (ne *NodeExecution) Live() bool {
+	return ne.Status == "pending" || ne.Status == "running"
+}
+
 // UpdateStatusRequest is the PUT body for the node-execution status endpoint.
 type UpdateStatusRequest struct {
 	Status       string `json:"status"`
@@ -145,10 +166,14 @@ func (c *Client) GetNodeExecution(ctx context.Context, runID, nodeExecID uuid.UU
 func (c *Client) JobSecretHash(ctx context.Context, runID, nodeExecID uuid.UUID) (string, error) {
 	ne, err := c.GetNodeExecution(ctx, runID, nodeExecID)
 	if err != nil {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && RefusesExecution(apiErr.StatusCode) {
+			return "", fmt.Errorf("%w: %w", ErrNotLive, err)
+		}
 		return "", err
 	}
-	if ne.Status != "pending" && ne.Status != "running" {
-		return "", fmt.Errorf("execution %s is %s, not pending or running", nodeExecID, ne.Status)
+	if !ne.Live() {
+		return "", fmt.Errorf("%w: execution %s is %s", ErrNotLive, nodeExecID, ne.Status)
 	}
 	if ne.JobSecretHash != "" {
 		return ne.JobSecretHash, nil

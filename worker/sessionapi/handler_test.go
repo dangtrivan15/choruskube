@@ -170,6 +170,30 @@ func TestWork_TimesOut204(t *testing.T) {
 	assert.Greater(t, g.reg.getCalls, 3)
 }
 
+func TestWork_StopAnswersOpenAndLaterPollsAtOnce(t *testing.T) {
+	g := newRig(t, func(c *Config) { c.PollTimeout = time.Minute })
+	open := make(chan int)
+	go func() { open <- g.do("GET", "/api/v1/session/work", token, "").Code }()
+	require.Eventually(t, func() bool {
+		g.reg.mu.Lock()
+		defer g.reg.mu.Unlock()
+		return g.reg.getCalls > 1
+	}, 5*time.Second, 5*time.Millisecond, "the poll is open")
+
+	g.h.Stop()
+	g.h.Stop()
+
+	select {
+	case code := <-open:
+		assert.Equal(t, 204, code)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the open poll was not answered")
+	}
+	start := time.Now()
+	assert.Equal(t, 204, g.do("GET", "/api/v1/session/work", token, "").Code)
+	assert.Less(t, time.Since(start), 5*time.Second)
+}
+
 func TestWork_RunFinished410(t *testing.T) {
 	g := newRig(t, nil)
 	g.reg.state.RunFinished = true

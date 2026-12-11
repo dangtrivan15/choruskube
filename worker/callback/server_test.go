@@ -175,3 +175,48 @@ func TestNewServer_MountsSessionAPI(t *testing.T) {
 		t.Fatalf("session route not mounted: %d", rec.Code)
 	}
 }
+
+// longPoll holds each request open until stopped, as the session channel's /work does.
+type longPoll struct {
+	polling chan struct{}
+	stop    chan struct{}
+}
+
+func (p *longPoll) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	close(p.polling)
+	select {
+	case <-p.stop:
+		w.WriteHeader(http.StatusNoContent)
+	case <-time.After(time.Minute):
+		w.WriteHeader(http.StatusTeapot)
+	}
+}
+
+func (p *longPoll) Stop() { close(p.stop) }
+
+// An idle warm pod always has a poll open; shutdown must answer it rather than wait it out, while
+// still draining every other request.
+func TestServer_ShutdownAnswersAnOpenSessionPoll(t *testing.T) {
+	poll := &longPoll{polling: make(chan struct{}), stop: make(chan struct{})}
+	s := NewServer(0, NewHandler(NewHashCache(), nil, &mockCompleter{}, nil), NewHeartbeatHandler(NewHashCache(), nil, &mockHeartbeater{}), nil, nil, poll, nil, 0)
+	s.baseBound = 5 * time.Second
+	require.NoError(t, s.Listen())
+	go func() { _ = s.Serve() }()
+
+	got := make(chan int, 1)
+	go func() {
+		resp, err := http.Get("http://" + s.ln.Addr().String() + "/api/v1/session/work")
+		if err != nil {
+			got <- 0
+			return
+		}
+		resp.Body.Close()
+		got <- resp.StatusCode
+	}()
+	<-poll.polling
+
+	start := time.Now()
+	require.NoError(t, s.Shutdown(context.Background()))
+	assert.Less(t, time.Since(start), 2*time.Second)
+	assert.Equal(t, http.StatusNoContent, <-got)
+}

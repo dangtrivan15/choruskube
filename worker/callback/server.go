@@ -29,6 +29,7 @@ type Server struct {
 // /api/v1/github-token to handler, heartbeat and githubToken respectively, and each modelRoutes
 // pattern to its handler. agentAPI serves agentapi.RoutePattern and sessionAPI sessionapi.RoutePattern.
 // A nil githubToken, agentAPI or sessionAPI, or a nil or empty modelRoutes, leaves those routes unserved. drain is how long Shutdown lets an in-flight model-proxy call finish.
+// A sessionAPI with a Stop method is stopped as Shutdown begins.
 func NewServer(port int, handler *Handler, heartbeat *HeartbeatHandler, githubToken, agentAPI, sessionAPI http.Handler, modelRoutes map[string]http.Handler, drain time.Duration) *Server {
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/callback", handler)
@@ -48,15 +49,15 @@ func NewServer(port int, handler *Handler, heartbeat *HeartbeatHandler, githubTo
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	return &Server{
-		// ReadTimeout and WriteTimeout stay zero: either would cut a streamed model response short.
-		httpServer: &http.Server{
-			Addr:    fmt.Sprintf(":%d", port),
-			Handler: mux,
-		},
-		drain:     drain,
-		baseBound: shutdownTimeout,
+	// ReadTimeout and WriteTimeout stay zero: either would cut a streamed model response short.
+	httpServer := &http.Server{
+		Addr:    fmt.Sprintf(":%d", port),
+		Handler: mux,
 	}
+	if st, ok := sessionAPI.(interface{ Stop() }); ok {
+		httpServer.RegisterOnShutdown(st.Stop)
+	}
+	return &Server{httpServer: httpServer, drain: drain, baseBound: shutdownTimeout}
 }
 
 // Listen binds the server socket. Call it before Serve so a port conflict surfaces as an error

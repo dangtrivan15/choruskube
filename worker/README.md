@@ -247,8 +247,10 @@ the Worker presents that instead.
 
 An agent pod fetches its GitHub token from the Worker that launched it
 (`GET /api/v1/github-token` on the callback port, authenticated with the pod's own job secret and
-refused unless the execution belongs to the run it names), so the Worker decides where the token
-comes from.
+refused unless the execution belongs to the run it names and the api-server records it as `pending` or
+`running`), so the Worker decides where the token comes from. One exemption is deliberate: while the api-server cannot
+answer, a node this Worker launched still gets its token, as it still gets its model calls, so an outage does not cut a
+live agent off from GitHub. Any other node gets a retryable 503 until the api-server answers.
 
 | Credential | Where it lives | In the agent's pod or container? |
 |------------|----------------|----------------------------------|
@@ -441,8 +443,8 @@ For each agent or script node, the node activity:
 
 1. prepares the node through the api-server, as before;
 2. claims a pod of the run that has the same launch spec (image, Docker-in-Docker and its image, memory requests,
-   namespace, service account, runtime), has said hello, is `cleaning` or `idle`, and was heard from within the last
-   60 s. The claim writes the node's `config.json` and env into the registry, never its `JOB_SECRET`;
+   memory ceiling exemption, namespace, service account, runtime, and the registry login's host and user), has said
+   hello, is `cleaning` or `idle`, and was heard from within the last 60 s. The claim writes the node's `config.json` and env into the registry, never its `JOB_SECRET`;
 3. waits up to 60 s for the pod to acknowledge the work. It then moves the pod's deadline to now + the node's timeout +
    `LogGrace` + the idle limit, and reports the pod and the node secret's hash in `workload/complete`;
 4. without an acknowledgement, abandons the claim, deletes that pod and launches a new one. With no pod to claim, it
@@ -458,7 +460,16 @@ the pod, which sends the Worker only its sha256. The callback, heartbeat, GitHub
 routes verify a node's secret against that hash like any other. A Worker process that has not cached it, such as
 another replica or one that restarted, reads it from the api-server, and accepts it only while the node is `pending`
 or `running`. Until `workload/complete` records a pulled node's hash, that Worker takes it from the session the node
-acknowledged, while the session is still busy with that node.
+acknowledged, while the session is still busy with that node. A later node on the same pod may hold an earlier node's
+secret, so a finished node's secret stops working:
+
+- on a Worker process that finished the node, at once and without asking anyone: after its callback has completed the
+  activity, or failed it for an empty result, after a callback refused as already finalized, or after
+  `DeleteAgentJob`. The refusal covers the execution even when that process never cached its hash. It lasts 24 h,
+  unless a new launch or handover of the execution on that process lifts it sooner;
+- on any other process, within a minute of the api-server recording the finish, because a process checks a cached hash
+  with the api-server again once it is a minute old. While the api-server cannot answer, a process keeps accepting a
+  hash it has already verified, so an outage does not fail live nodes.
 
 `DeleteAgentJob` on a node that ran on a warm pod ends the session and deletes the whole pod, unless a claim has
 already bound the pod to a later node. `FetchPodLogs` returns the pod's log tail. The session loop prints
@@ -512,6 +523,8 @@ error, and Claude Code retries it. One server carries callbacks, heartbeats, Git
 model calls, so all of them share the drain:
 
 - a stuck callback connection can hold the process's exit for up to the drain limit too;
+- a warm pod's open poll for work is answered at once, with no work, so an idle pod does not hold
+  the drain; the pod polls again and reaches the next Worker;
 - a new connection during the drain is refused. Claude Code retries a refused model call within
   the budget below, and a heartbeat is sent again on its next tick. A pod's final callback and a
   GitHub-token fetch are not retried;
@@ -522,9 +535,9 @@ model calls, so all of them share the drain:
   retries it.
 
 **The stop grace period must cover the drain plus those 90 s.** They run one after the other, and
-the 90 s are spent only while an activity is in flight. A Worker stops its Fleets in turn, so one serving N Fleets
-can need the drain plus N × 90 s; the arithmetic here covers one Fleet. A shorter grace period kills the Worker
-mid-drain, or cuts a node's handover and fails that node.
+the 90 s are spent only while an activity is in flight. A Worker stops all its Fleets at once, so the 90 s do not grow
+with the number of Fleets it serves. A shorter grace period kills the Worker mid-drain, or cuts a node's handover and
+fails that node.
 
 **Claude Code's retry budget.** Claude Code 2.1.280 retries a failed model call 10 times, waiting
 min(500 ms · 2ⁿ⁻¹, 32 s) before retry n, plus up to 25% jitter, so it gives up about 160–200 s
@@ -550,10 +563,10 @@ A warm pod outlives a Worker restart, because the session's state is in the api-
   15 s. It keeps polling `/work` through a restart for as long as its idle limit allows.
 - If the pod's acknowledgement cannot get through within those retries, the claiming Worker gives the claim up after
   60 s, ends that session, deletes its pod and launches a fresh one.
-- A callback handled by a Worker process that did not launch or hand over the node does not record the finish on the
-  session. This happens on another replica, or after a restart. The pod's release then gets 409, nothing can claim the
-  pod, and it ends itself after the idle limit. The run's next node gets a new pod. That pod is lost to reuse, but
-  nothing else is affected.
+- A callback handled by a Worker process that did not launch or hand over the node, on another replica or after a
+  restart, still records the finish on the session, through the api-server client every Fleet of that process shares.
+  Only a failed write leaves the session busy: the pod's release then gets 409, nothing can claim the pod, and it ends
+  itself after the idle limit.
 - On Docker the session's deadline lives in a file in its staging directory, so a restarted janitor reads it again.
 
 ### New-first: a long drain

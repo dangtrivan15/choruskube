@@ -338,7 +338,7 @@ func TestDockerExecutor_ResolveJobSecretHash_MissingContainerReturnsError(t *tes
 
 	exec := newTestExecutor(t)
 	_, err := exec.ResolveJobSecretHash(context.Background(), uuid.Nil, uuid.New())
-	assert.Error(t, err)
+	assert.ErrorIs(t, err, executor.ErrNoJobSecret)
 }
 
 // The executor injects only the env the caller supplies via Environment and adds none of its

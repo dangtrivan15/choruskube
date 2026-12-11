@@ -19,9 +19,3 @@ type LiveExecutions interface {
 	// ExecutionLive fails unless execID belongs to runID and the API server records it as pending or running.
 	ExecutionLive(ctx context.Context, runID, execID uuid.UUID) error
 }
-
-// ExecutionLiveStatus reports whether status means the execution's pod may still be working.
-// It is an allowlist so a status added later fails closed.
-func ExecutionLiveStatus(status string) bool {
-	return status == "pending" || status == "running"
-}

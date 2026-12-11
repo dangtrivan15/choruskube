@@ -6,11 +6,13 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
+import org.hibernate.annotations.Immutable;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 /** One warm agent pod. Read-only here: every state change goes through compare-and-set updates. */
 @Entity
+@Immutable
 @Table(name = "agent_session")
 public class AgentSession {
 

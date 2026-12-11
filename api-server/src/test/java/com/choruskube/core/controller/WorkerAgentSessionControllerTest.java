@@ -13,6 +13,7 @@ import com.choruskube.core.credential.GitHubTokenScopeResolver;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -404,6 +405,65 @@ class WorkerAgentSessionControllerTest extends SharedContextTest {
         } finally {
             dropRun(otherRun, otherTemplate);
         }
+    }
+
+    /** The Worker reads 409 as "the guarded move lost": a finish of a node the session no longer serves. */
+    @Test
+    void finished_409_whenTheSessionNoLongerServesTheNode() throws Exception {
+        UUID first = exec();
+        UUID id = create(first);
+        String finished = "{\"nodeExecutionId\":\"" + first + "\",\"ok\":true}";
+        send(runId, "/" + id + "/finished", "{\"nodeExecutionId\":\"" + exec() + "\",\"ok\":true}")
+                .andExpect(status().isConflict());
+        send(runId, "/" + id + "/finished", finished).andExpect(status().isNoContent());
+
+        send(runId, "/" + id + "/finished", finished).andExpect(status().isConflict());
+        assertThat(jdbc.queryForObject("select state from agent_session where id = ?", String.class, id))
+                .isEqualTo("cleaning");
+    }
+
+    /** A body missing a field the route needs is the caller's mistake: 400, and nothing changes. */
+    @Test
+    void requiredFieldMissing_is400_andChangesNothing() throws Exception {
+        UUID first = exec();
+        UUID id = create(first);
+        String deadline = "\"deadlineAt\":\"" + Instant.now().plusSeconds(600) + "\"";
+        String token = "\"tokenHash\":\"" + HASH + "\"";
+        String execField = "\"nodeExecutionId\":\"" + first + "\"";
+        String session = "/" + id;
+        List<String[]> cases = List.of(
+                new String[] {"", "{" + token + ",\"firstNodeExecutionId\":\"" + first + "\"," + deadline + "}"},
+                new String[] {
+                    "", "{\"launchSpec\":\"spec-a\",\"firstNodeExecutionId\":\"" + first + "\"," + deadline + "}"
+                },
+                new String[] {"", "{\"launchSpec\":\"spec-a\"," + token + "," + deadline + "}"},
+                new String[] {"", "{\"launchSpec\":\"spec-a\"," + token + ",\"firstNodeExecutionId\":\"" + first + "\"}"
+                },
+                new String[] {"/claim", "{\"launchSpec\":\"spec-a\",\"work\":{}}"},
+                new String[] {"/claim", "{" + execField + ",\"work\":{}}"},
+                new String[] {session + "/hello", "{}"},
+                new String[] {session + "/release", "{}"},
+                new String[] {session + "/end", "{}"},
+                new String[] {session + "/ack", "{" + token + ",\"jobSecretHash\":\"js\"}"},
+                new String[] {session + "/ack", "{" + execField + ",\"jobSecretHash\":\"js\"}"},
+                new String[] {session + "/abandon", "{}"},
+                new String[] {session + "/finished", "{\"ok\":true}"});
+        for (String[] c : cases) {
+            send(runId, c[0], c[1]).andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(put("/worker/runs/{r}/agent-sessions/{id}/deadline", runId, id)
+                        .header("Authorization", AUTH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
+
+        assertThat(jdbc.queryForObject(
+                        "select count(*) from agent_session where workflow_run_id = ?", Integer.class, runId))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("select state from agent_session where id = ?", String.class, id))
+                .isEqualTo("busy");
+        assertThat(jdbc.queryForObject("select hello from agent_session where id = ?", Boolean.class, id))
+                .isFalse();
     }
 
     private String createBody(UUID firstExec) {

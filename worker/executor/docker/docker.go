@@ -475,7 +475,7 @@ func (d *DockerExecutor) ResolveJobSecretHash(ctx context.Context, _, executionI
 		return "", fmt.Errorf("find container: %w", err)
 	}
 	if c == nil {
-		return "", fmt.Errorf("no container found for execution %s", executionID)
+		return "", fmt.Errorf("%w: no container for execution %s", executor.ErrNoJobSecret, executionID)
 	}
 
 	inspect, err := d.client.ContainerInspect(ctx, c.ID)
