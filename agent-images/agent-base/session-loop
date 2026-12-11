@@ -581,14 +581,13 @@ loop_docker() {
   return "$rc"
 }
 
-# swarm_state: prints DinD's swarm state, read from the daemon's /info with curl, never `docker info`:
-# that runs every docker CLI plugin, as root here. Only plain tcp, tcp with DOCKER_TLS_VERIFY and unix
-# sockets are read; any other DOCKER_HOST fails, and clean-up with it.
+# swarm_state: prints DinD's swarm state, read from the daemon's /info with curl, never `docker info`,
+# which runs every docker CLI plugin, as root here. Only tcp is read: a DinD container can replace a unix
+# socket the sidecar shares with a listener of its own. Never proxied, as the docker CLI's own calls aren't.
 swarm_state() {
-  local url body rc=0 certs args=(-q -s -f --connect-timeout 5 --max-time "$DOCKER_TIMEOUT")
+  local url body rc=0 certs="" args=(-q -s -f --noproxy '*' --connect-timeout 5 --max-time "$DOCKER_TIMEOUT")
   [ ! -e "$STATE_DIR/docker-timed-out" ] || return 124
   case "$DOCKER_HOST" in
-    unix://*) args+=(--unix-socket "${DOCKER_HOST#unix://}") url=http://localhost/info ;;
     tcp://*)
       url="${DOCKER_HOST#tcp://}"
       url="http://${url%/}/info"
@@ -599,14 +598,21 @@ swarm_state() {
         url="https://${url#http://}"
       fi
       ;;
-    *) return 1 ;;
+    *)
+      log "could not read DinD's swarm state: DOCKER_HOST is not tcp://, the only form the loop reads" >&2
+      return 1
+      ;;
   esac
   body=$(curl "${args[@]}" "$url") || rc=$?
-  if [ "$rc" = 28 ]; then
-    state_dir && : > "$STATE_DIR/docker-timed-out"
+  if [ "$rc" != 0 ]; then
+    [ "$rc" != 28 ] || { state_dir && : > "$STATE_DIR/docker-timed-out"; }
+    log "could not read DinD's swarm state from its /info${certs:+ with the certificates in $certs}: curl exit $rc" >&2
+    return "$rc"
   fi
-  [ "$rc" = 0 ] || return "$rc"
-  jq -r '.Swarm.LocalNodeState // empty' <<< "$body"
+  if ! jq -r '.Swarm.LocalNodeState // empty' <<< "$body" 2> /dev/null; then
+    log "could not read DinD's swarm state: its /info is not JSON" >&2
+    return 1
+  fi
 }
 
 # remove_dind_workloads: leaves DinD running nothing a node started, before any file step: a swarm
@@ -615,7 +621,9 @@ swarm_state() {
 remove_dind_workloads() {
   local ids state rc=0
   loop_docker swarm leave --force > /dev/null 2>&1 || true
-  if ! state=$(swarm_state) || [ "$state" != inactive ]; then
+  if ! state=$(swarm_state); then
+    rc=1
+  elif [ "$state" != inactive ]; then
     log "could not take DinD out of its swarm"
     rc=1
   fi

@@ -1266,6 +1266,40 @@ else
     || fail "work HOME/USER/LOGNAME (rc=$LOOP_RC: $(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
 fi
 
+# --- Test 40: the /info read: never proxied, tcp:// only, and its failures named ---
+# NO_PROXY keeps the session channel (127.0.0.1) direct; the daemon is reached as localhost.
+for CASE in http_proxy ALL_PROXY unix http-500; do
+  SB=$(new_sandbox "info-$CASE")
+  INFO='{"status":200,"body":{"Swarm":{"LocalNodeState":"inactive"}}}'
+  [ "$CASE" != http-500 ] || INFO='{"status":500,"body":{"Swarm":{"LocalNodeState":"inactive"}}}'
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" --argjson info "$INFO" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}],
+      info: [$info]}')"
+  node_config exec-1 > "$SB/workspace/config.json"
+  case "$CASE" in
+    http_proxy | ALL_PROXY)
+      run_loop "$SB" DOCKER_HOST="tcp://localhost:$PORT" NO_PROXY=127.0.0.1 "$CASE=http://127.0.0.1:9"
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] && [ -s "$SB/requests.log.info" ] \
+        && ok "the /info read ignores $CASE, as the docker CLI does for its daemon: the pod is reused" \
+        || fail "/info with $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+      ;;
+    unix)
+      run_loop "$SB" DOCKER_HOST="unix://$SB/docker.sock"
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q 'not tcp://' "$SB/loop.out" \
+        && ! grep -q 'out of its swarm' "$SB/loop.out" && [ ! -s "$SB/requests.log.info" ] \
+        && ok "a unix:// DOCKER_HOST fails clean-up, saying the loop reads /info only over tcp://" \
+        || fail "/info over unix:// (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+      ;;
+    http-500)
+      run_loop "$SB" DOCKER_HOST="tcp://127.0.0.1:$PORT"
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q "swarm state.*curl exit 22" "$SB/loop.out" \
+        && ! grep -q 'out of its swarm' "$SB/loop.out" \
+        && ok "a failed /info read ends the pod, logging the read and curl's exit code, not a swarm DinD could not leave" \
+        || fail "/info answering 500 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+      ;;
+  esac
+done
+
 # --- Test 14: the tools a node runs read the config the loop wrote ---
 # Each names the mounted config only as CHORUSKUBE_CONFIG's fallback; a bare read would hand a
 # warm pod's later node the first node's config.
