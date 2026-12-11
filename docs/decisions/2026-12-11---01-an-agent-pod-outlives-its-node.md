@@ -49,7 +49,9 @@ A node activity prepares as before, then:
 
 1. **Claim.** It asks the registry for a pod of its run that:
    - has the same launch spec: a hash of the image, Docker-in-Docker and its image, the memory requests, the memory
-     ceiling exemption, the namespace, the service account and the runtime, none of which can change after launch;
+     ceiling exemption, the namespace, the service account, the runtime and the registry login's host and user, none
+     of which can change after launch. The login's password stays out of the stored hash, so a pod launched before a
+     password rotation keeps the old one;
    - has said hello, meaning its session loop runs;
    - is `cleaning` or `idle`;
    - is alive: its node called back, or the pod reached its Worker, within the last 60 s.

@@ -441,8 +441,8 @@ For each agent or script node, the node activity:
 
 1. prepares the node through the api-server, as before;
 2. claims a pod of the run that has the same launch spec (image, Docker-in-Docker and its image, memory requests,
-   namespace, service account, runtime), has said hello, is `cleaning` or `idle`, and was heard from within the last
-   60 s. The claim writes the node's `config.json` and env into the registry, never its `JOB_SECRET`;
+   memory ceiling exemption, namespace, service account, runtime, and the registry login's host and user), has said
+   hello, is `cleaning` or `idle`, and was heard from within the last 60 s. The claim writes the node's `config.json` and env into the registry, never its `JOB_SECRET`;
 3. waits up to 60 s for the pod to acknowledge the work. It then moves the pod's deadline to now + the node's timeout +
    `LogGrace` + the idle limit, and reports the pod and the node secret's hash in `workload/complete`;
 4. without an acknowledgement, abandons the claim, deletes that pod and launches a new one. With no pod to claim, it

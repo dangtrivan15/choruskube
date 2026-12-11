@@ -16,6 +16,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dangtrivan15/choruskube/worker/callback"
+	"github.com/dangtrivan15/choruskube/worker/credential"
 	"github.com/dangtrivan15/choruskube/worker/executor"
 	"github.com/dangtrivan15/choruskube/worker/workload"
 )
@@ -451,8 +452,8 @@ func TestLaunchSpec_StableAndSensitive(t *testing.T) {
 		Image: "img", EnableDocker: true, DindImage: "dind", AgentMemoryRequest: "1Gi",
 		DindMemoryRequest: "2Gi", MemoryCeilingExempt: true, Namespace: "ns", ServiceAccount: "sa",
 	}
-	want := launchSpec(base, "rt")
-	assert.Equal(t, want, launchSpec(base, "rt"))
+	want := launchSpec(base, "rt", nil)
+	assert.Equal(t, want, launchSpec(base, "rt", nil))
 
 	mutations := map[string]func(p *workload.PrepareResponse){
 		"image":        func(p *workload.PrepareResponse) { p.Image = "x" },
@@ -467,9 +468,27 @@ func TestLaunchSpec_StableAndSensitive(t *testing.T) {
 	for name, mutate := range mutations {
 		p := *base
 		mutate(&p)
-		assert.NotEqual(t, want, launchSpec(&p, "rt"), name)
+		assert.NotEqual(t, want, launchSpec(&p, "rt", nil), name)
 	}
-	assert.NotEqual(t, want, launchSpec(base, "other"), "runtime")
+	assert.NotEqual(t, want, launchSpec(base, "other", nil), "runtime")
+}
+
+// A pod keeps the registry login it was launched with as its Docker client config, so a node whose
+// login names another registry or user must not reuse it. The password stays out: the spec is
+// stored in the registry, and a hash of a weak password can be brute-forced.
+func TestExecute_LaunchSpecFollowsTheRegistryLogin(t *testing.T) {
+	specWith := func(reg *credential.Registry) string {
+		rig := newSessionRig(t)
+		rig.acts.SetCredentials(&fakeCredentials{agent: credential.Agent{Registry: reg}})
+		rig.run(t)
+		return rig.sessions.claimedSpec
+	}
+	base := specWith(&credential.Registry{Host: "reg.example", Username: "u1", Password: "p1"})
+
+	assert.NotEqual(t, base, specWith(nil), "no login")
+	assert.NotEqual(t, base, specWith(&credential.Registry{Host: "other.example", Username: "u1", Password: "p1"}), "host")
+	assert.NotEqual(t, base, specWith(&credential.Registry{Host: "reg.example", Username: "u2", Password: "p1"}), "username")
+	assert.Equal(t, base, specWith(&credential.Registry{Host: "reg.example", Username: "u1", Password: "p2"}), "password")
 }
 
 func deleteRig(t *testing.T, state string, boundTo *uuid.UUID) (*Activities, *fakeSessions, *sessionExecutor, uuid.UUID) {
