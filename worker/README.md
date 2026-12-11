@@ -448,6 +448,9 @@ For each agent or script node, the node activity:
 4. without an acknowledgement, abandons the claim, deletes that pod and launches a new one. With no pod to claim, it
    launches straight away.
 
+The wait heartbeats, so a pause or cancel reaches it. A node paused or cancelled during its handover has had its
+session ended by `DeleteAgentJob`; the activity then fails at once, without retry, and launches nothing.
+
 A pod's first node gets its `config.json` and `JOB_SECRET` at launch, as before. Each later node's secret is minted by
 the pod, which sends the Worker only its sha256. The callback, heartbeat, GitHub-token, model-proxy and agent API
 routes verify a node's secret against that hash like any other. A Worker process that has not cached it, such as
@@ -467,7 +470,7 @@ runs.
 
 | Route | What it does | Answers |
 |---|---|---|
-| `POST /api/v1/session/hello` | The loop is up. Only a session that said hello can be claimed. | 204; 409 when the session is over |
+| `POST /api/v1/session/hello` | The loop is up. Only a session that said hello can be claimed. | 204; 409 when the session is over, and the loop then exits without running its first node, which was stopped |
 | `GET /api/v1/session/work` | Long-poll for the next node, held up to 30 s and answered as soon as a claim hands the pod work. | 200 `{nodeExecutionId, config, env}`; 204 nothing yet; 410 the session is over or the run finished |
 | `POST /api/v1/session/ack` | Body `{nodeExecutionId, jobSecretHash}`: the pod took the work, with the hash of the secret it minted for it. | 204; 409 when the claim was taken back |
 | `POST /api/v1/session/release` | Clean-up is done: `cleaning` → `idle`. | 204; 409 when a claim bound the pod during clean-up, or the session ended |

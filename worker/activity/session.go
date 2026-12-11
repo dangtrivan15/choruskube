@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.temporal.io/sdk/temporal"
 
 	"github.com/dangtrivan15/choruskube/worker/executor"
 	"github.com/dangtrivan15/choruskube/worker/workload"
@@ -141,16 +142,21 @@ func (a *Activities) runOnSession(ctx context.Context, runID uuid.UUID, prep *wo
 }
 
 // awaitHandover waits for the claimed pod to acknowledge this execution's work. It returns nil
-// state when the claim was given up and the caller must launch instead.
+// state when the claim was given up and the caller must launch instead, and an error when the node
+// was stopped meanwhile.
 func (a *Activities) awaitHandover(ctx context.Context, runID, id, exec uuid.UUID) (*workload.SessionState, error) {
 	deadline := time.Now().Add(handoverWait)
 	for {
+		// Temporal delivers a pause or cancel only on a heartbeat's answer.
+		recordHeartbeat(ctx)
 		state, err := a.sessions.GetSession(ctx, runID, id)
 		if err != nil {
 			// A blip must not fail the node: keep polling until the wait ends, then abandon.
 			slog.Warn("read session during handover", "session_id", id, "error", err)
 		} else if handedOver(state, exec) {
 			return state, nil
+		} else if stoppedDuringHandover(state, exec) {
+			return nil, errStoppedDuringHandover(exec)
 		}
 		if !time.Now().Before(deadline) {
 			break
@@ -179,11 +185,27 @@ func (a *Activities) awaitHandover(ctx context.Context, runID, id, exec uuid.UUI
 	if handedOver(state, exec) {
 		return state, nil
 	}
+	if stoppedDuringHandover(state, exec) {
+		return nil, errStoppedDuringHandover(exec)
+	}
 	return nil, nil
 }
 
 func handedOver(s *workload.SessionState, exec uuid.UUID) bool {
 	return s.WorkAcknowledged && s.BoundNodeExecutionID != nil && *s.BoundNodeExecutionID == exec
+}
+
+// stoppedDuringHandover is true only after DeleteAgentJob for exec, which ended the session and
+// deleted its pod: the pod's own end refuses a session bound and unacknowledged, and a claim
+// cannot rebind a busy one. Launching then would start a pod for a node that was paused or cancelled.
+func stoppedDuringHandover(s *workload.SessionState, exec uuid.UUID) bool {
+	return s.State == "ended" && !s.WorkAcknowledged && s.BoundNodeExecutionID != nil && *s.BoundNodeExecutionID == exec
+}
+
+func errStoppedDuringHandover(exec uuid.UUID) error {
+	return temporal.NewNonRetryableApplicationError(
+		fmt.Sprintf("node execution %s was stopped while it was being handed to a warm pod", exec),
+		"SessionEndedDuringHandover", nil)
 }
 
 // finishHandover adopts the secret the pod minted and extends the pod's lifetime to cover the node.

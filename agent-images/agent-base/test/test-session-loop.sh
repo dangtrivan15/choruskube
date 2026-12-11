@@ -627,6 +627,17 @@ run_loop "$SB"
   && ok "a refused hello execs the driver without the session" \
   || fail "a refused hello execs the driver (rc=$LOOP_RC, $(routes "$SB"))"
 
+# --- Test 27: a hello answered 409 exits without running the node ---
+# Only a session ended before the pod started refuses its hello: the node was stopped, and its pod
+# should already be gone.
+SB=$(new_sandbox hello-ended)
+start_stub "$SB" '{"hello":[{"status":409}]}'
+node_config exec-1 '{"test_actions":["exit:5"]}' > "$SB/workspace/config.json"
+run_loop "$SB" JOB_SECRET=first-secret
+[ "$LOOP_RC" -eq 0 ] && [ ! -e "$SB/records/exec-1" ] && [ "$(routes "$SB")" = hello ] \
+  && ok "a hello answered 409 exits 0 without running the node or calling back" \
+  || fail "a hello answered 409 exits without running the node (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+
 # --- Test 13: unusable work is never acknowledged ---
 SB=$(new_sandbox bad-work)
 start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":200,"body":{"nodeExecutionId":"exec-2","config":"not an object","env":{}}},{"status":410}]}'

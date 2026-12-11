@@ -552,6 +552,11 @@ snapshot_home || serve_one_node "cannot snapshot \$HOME: $SNAPSHOT_WHY"
 status=$(call_retrying POST hello)
 case "$status" in
   2??) ;;
+  # Only a session ended before this pod started refuses its hello: its node was paused or cancelled.
+  409)
+    log "the session ended before the pod started; not running node $NODE_ID"
+    exit 0
+    ;;
   *)
     log "the Worker did not accept this session (HTTP $status); running the node without one"
     PATH="$NODE_PATH" exec "$DRIVER"

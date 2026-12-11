@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	temporalactivity "go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dangtrivan15/choruskube/worker/callback"
@@ -129,12 +130,13 @@ func (s *sessionExecutor) CleanupSession(_ context.Context, _, _, id uuid.UUID) 
 }
 
 type sessionRig struct {
-	acts      *Activities
-	sessions  *fakeSessions
-	exec      *sessionExecutor
-	params    ExecuteAINodeFromSnapshotParams
-	executed  []executor.ExecutionParams
-	completed []workload.CompleteParams
+	acts       *Activities
+	sessions   *fakeSessions
+	exec       *sessionExecutor
+	params     ExecuteAINodeFromSnapshotParams
+	executed   []executor.ExecutionParams
+	completed  []workload.CompleteParams
+	heartbeats int
 }
 
 func newSessionRig(t *testing.T) *sessionRig {
@@ -173,7 +175,22 @@ func newSessionRig(t *testing.T) *sessionRig {
 	origWait, origPoll := handoverWait, handoverPoll
 	handoverWait, handoverPoll = 200*time.Millisecond, time.Millisecond
 	t.Cleanup(func() { handoverWait, handoverPoll = origWait, origPoll })
+	origBeat := recordHeartbeat
+	recordHeartbeat = func(context.Context, ...interface{}) { rig.heartbeats++ }
+	t.Cleanup(func() { recordHeartbeat = origBeat })
 	return rig
+}
+
+// requireStoppedDuringHandover asserts the activity gave the node up for good, launching nothing.
+func (r *sessionRig) requireStoppedDuringHandover(t *testing.T, err error) {
+	t.Helper()
+	var app *temporal.ApplicationError
+	require.ErrorAs(t, err, &app)
+	assert.True(t, app.NonRetryable(), "a stopped node must not be retried onto a new pod")
+	assert.Equal(t, "SessionEndedDuringHandover", app.Type())
+	assert.Empty(t, r.executed, "a stopped node gets no new pod")
+	assert.Empty(t, r.completed)
+	assert.Empty(t, r.exec.cleaned, "the stop already deleted the pod")
 }
 
 func (r *sessionRig) run(t *testing.T) {
@@ -258,16 +275,59 @@ func TestExecute_AbandonConflictThatAcknowledgedContinuesAsClaim(t *testing.T) {
 	assert.Empty(t, rig.exec.cleaned)
 }
 
-func TestExecute_AbandonConflictNotOursLaunches(t *testing.T) {
+// Only DeleteAgentJob for this execution ends a session bound to it that never acknowledged: the
+// pod's own end refuses such a row, and a claim cannot rebind a busy one.
+func TestExecute_StoppedDuringHandoverFailsAtOnceWithoutLaunching(t *testing.T) {
 	rig := newSessionRig(t)
+	exec := rig.params.Identity.NodeExecutionID
+	rig.sessions.claimID = uuid.New()
+	rig.sessions.getFn = func(call int) *workload.SessionState {
+		if call >= 3 {
+			return &workload.SessionState{State: "ended", BoundNodeExecutionID: &exec}
+		}
+		return &workload.SessionState{State: "busy", BoundNodeExecutionID: &exec}
+	}
+
+	_, err := rig.acts.ExecuteAINodeFromSnapshot(context.Background(), rig.params)
+
+	rig.requireStoppedDuringHandover(t, err)
+	assert.Equal(t, 3, rig.sessions.gets, "polling stops at the first read of the ended session")
+	assert.False(t, rig.sessions.abandoned)
+}
+
+func TestExecute_StoppedJustBeforeTheAbandonFailsWithoutLaunching(t *testing.T) {
+	rig := newSessionRig(t)
+	exec := rig.params.Identity.NodeExecutionID
 	rig.sessions.claimID = uuid.New()
 	rig.sessions.abandonOK = false
-	rig.sessions.getFn = func(int) *workload.SessionState { return &workload.SessionState{State: "idle"} }
+	rig.sessions.getFn = func(int) *workload.SessionState {
+		if rig.sessions.abandoned {
+			return &workload.SessionState{State: "ended", BoundNodeExecutionID: &exec}
+		}
+		return &workload.SessionState{State: "busy", BoundNodeExecutionID: &exec}
+	}
+
+	_, err := rig.acts.ExecuteAINodeFromSnapshot(context.Background(), rig.params)
+
+	rig.requireStoppedDuringHandover(t, err)
+	assert.True(t, rig.sessions.abandoned)
+}
+
+func TestExecute_HandoverWaitHeartbeatsSoACancelReachesIt(t *testing.T) {
+	rig := newSessionRig(t)
+	exec := rig.params.Identity.NodeExecutionID
+	rig.sessions.claimID = uuid.New()
+	rig.sessions.getFn = func(call int) *workload.SessionState {
+		s := &workload.SessionState{State: "busy", PodName: "agent-warm", BoundNodeExecutionID: &exec}
+		if call >= 3 {
+			s.WorkAcknowledged, s.WorkSecretHash = true, "h"
+		}
+		return s
+	}
 
 	rig.run(t)
 
-	require.Len(t, rig.executed, 1)
-	assert.Empty(t, rig.exec.cleaned, "a pod that is no longer ours is not ours to delete")
+	assert.GreaterOrEqual(t, rig.heartbeats, rig.sessions.gets, "every poll heartbeats")
 }
 
 func TestExecute_NoClaimLaunchesSession(t *testing.T) {

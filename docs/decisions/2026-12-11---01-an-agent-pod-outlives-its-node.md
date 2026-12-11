@@ -58,7 +58,10 @@ A node activity prepares as before, then:
    `JOB_SECRET`, and the api-server refuses work that does (400).
 2. **Hand over.** The activity waits up to 60 s for the pod's acknowledgement. It then moves the pod's deadline and
    reports the pod's name and the node secret's hash in `workload/complete`, as a launch does. Without an
-   acknowledgement it abandons the claim, deletes that pod and launches.
+   acknowledgement it abandons the claim, deletes that pod and launches. The wait heartbeats, so a pause or cancel
+   reaches it. A session found ended while still bound to the node and unacknowledged was ended by `DeleteAgentJob`
+   for this node, because the pod's own end refuses such a session and a claim cannot rebind a busy one. The node
+   was paused or cancelled, so the activity fails at once, without retry, and launches nothing.
 3. **Launch** when nothing could be claimed: a new pod whose first node is this one.
 4. **Return pending.** Completion is unchanged: the pod's callback completes the activity by ID through any replica.
 
@@ -90,6 +93,8 @@ extended, so the executor would kill them mid-node.
   acknowledges the work and runs it;
 - exits when its run is finished or its session is over (410), or when the Worker refuses its token (401), because the
   token never rotates;
+- exits without running its first node when its hello finds the session already ended (409): the node was paused or
+  cancelled before the pod started;
 - after 5 minutes idle, ends its session and exits. If a claim wins the race to that end, the pod takes the work
   instead.
 
