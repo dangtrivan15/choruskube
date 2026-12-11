@@ -9,6 +9,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/dangtrivan15/choruskube/worker/activity"
@@ -92,7 +93,7 @@ type Config struct {
 	// defaultModelProxyDrainTimeout.
 	ModelProxyDrainTimeout time.Duration
 	// SessionIdleLimit is how long a warm pod waits for its run's next node before it ends itself.
-	// Zero means activity.DefaultIdleLimit.
+	// Zero means activity.DefaultIdleLimit; anything but a whole number of seconds fails Validate.
 	SessionIdleLimit time.Duration
 }
 
@@ -125,6 +126,8 @@ func (c Config) Validate() error {
 		return errors.New("CredentialPlane is required")
 	case c.Executor == nil:
 		return errors.New("Executor is required")
+	case c.SessionIdleLimit < 0 || c.SessionIdleLimit%time.Second != 0:
+		return fmt.Errorf("SessionIdleLimit must be zero or a positive whole number of seconds, got %s", c.SessionIdleLimit)
 	}
 	return nil
 }

@@ -82,6 +82,29 @@ func TestConfigValidate(t *testing.T) {
 	}
 }
 
+// A pod counts its idle limit in whole seconds, and the deadline the Worker registers must agree with
+// it: a limit it cannot honour fails startup, as SESSION_IDLE_LIMIT already does.
+func TestConfigValidate_SessionIdleLimit(t *testing.T) {
+	valid := Config{
+		TemporalAddress: "t:7233", APIServerURL: "http://a", CallbackURL: "http://cb",
+		Provider: stubProvider{}, CredentialPlane: stubCredentialPlane("stub"), Executor: nopExecutor{},
+	}
+	for limit, ok := range map[time.Duration]bool{
+		0: true, time.Second: true, 90 * time.Second: true,
+		-time.Second: false, 500 * time.Millisecond: false, 1500 * time.Millisecond: false,
+	} {
+		cfg := valid
+		cfg.SessionIdleLimit = limit
+		err := cfg.Validate()
+		if ok && err != nil {
+			t.Errorf("SessionIdleLimit %s: want nil, got %v", limit, err)
+		}
+		if !ok && err == nil {
+			t.Errorf("SessionIdleLimit %s: want an error, got nil", limit)
+		}
+	}
+}
+
 func TestConfigWithDefaults_FillsCallbackPortWhenZero(t *testing.T) {
 	got := Config{}.withDefaults()
 	if got.CallbackPort != defaultCallbackPort {
