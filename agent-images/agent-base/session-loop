@@ -34,6 +34,59 @@ unset CHORUSKUBE_SESSION_TOKEN CHORUSKUBE_SESSION_ID CHORUSKUBE_SESSION_IDLE_SEC
 
 NODE_PATH="$PATH"
 PATH="$LOOP_PATH"
+RUN=$(jq -r '.run_id // empty' "$FIRST_CONFIG" 2>/dev/null || true)
+RUNTIME=$(jq -r '.runtime // empty' "$FIRST_CONFIG" 2>/dev/null || true)
+FIRST_CALLBACK_URL=$(jq -r '.callback_url // empty' "$FIRST_CONFIG" 2>/dev/null || true)
+# The first node runs with the secret the Worker minted into the pod's environment.
+NODE_ID=$(jq -r '.node_execution_id // empty' "$FIRST_CONFIG" 2>/dev/null || true)
+NODE_SECRET="${JOB_SECRET:-}"
+NODE_CALLBACK_URL="$FIRST_CALLBACK_URL"
+# The token, session and run are spliced into curl's config, so each must be one plain word.
+TOKEN_RE='^[A-Za-z0-9._~+/=-]+$'
+ID_RE='^[0-9A-Fa-f-]+$'
+
+# report_failure <why>: a node that failed may never have called back, and its run would wait out
+# the heartbeat timeout. A node that did report is refused (401 or 409).
+report_failure() {
+  local body status tries=1
+  if ! [[ "$NODE_SECRET" =~ $TOKEN_RE ]] || [ -z "$NODE_ID" ] || [ -z "$NODE_CALLBACK_URL" ]; then
+    log "cannot report node ${NODE_ID:-?} failed: its secret or callback URL is unknown"
+    return 0
+  fi
+  body=$(jq -n --arg id "$NODE_ID" --arg run "$RUN" --arg error "$1" \
+    '{node_execution_id: $id, run_id: $run, status: "failed", result: "", artifact_refs: {}, error_message: $error,
+      resume_at: null, session_id: null, session_artifact_path: null}')
+  while :; do
+    status=$(printf 'header = "Authorization: Bearer %s"\n' "$NODE_SECRET" \
+      | curl -q -K - -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+        --connect-timeout 5 --max-time 15 --data-binary "$body" "$NODE_CALLBACK_URL") || status=000
+    [ "$status" = 000 ] && [ "$tries" -lt 3 ] || break
+    sleep "$tries"
+    tries=$((tries + 1))
+  done
+  log "reported node $NODE_ID failed (HTTP $status)"
+}
+
+# exec_as_agent <command...>: execs the command, as the agent user when the loop is root. The root
+# env and setpriv never see a loader variable, which would run code as root; the agent gets it back.
+exec_as_agent() {
+  local name loader=()
+  if [ "$AS_ROOT" = 1 ]; then
+    for name in $(compgen -e); do
+      case "$name" in
+        LD_* | GLIBC_TUNABLES | GCONV_PATH | GETCONF_DIR | HOSTALIASES | LOCALDOMAIN | LOCPATH | MALLOC_* | NIS_PATH \
+          | NLSPATH | RESOLV_HOST_CONF | RES_OPTIONS | TZDIR)
+          loader+=("$name=${!name}")
+          unset "$name"
+          ;;
+      esac
+    done
+    [ "${#loader[@]}" -eq 0 ] || set -- "$ENV_BIN" "${loader[@]}" "$@"
+  fi
+  exec ${AS_AGENT[@]+"${AS_AGENT[@]}"} "$@"
+}
+as_agent() { (exec_as_agent "$@"); }
+
 HOME_DIR="${HOME%/}"
 NODE_UID=$(id -u)
 AS_ROOT=0
@@ -48,16 +101,18 @@ if [ "$NODE_UID" = 0 ]; then
   AS_ROOT=1
   agent_entry=$(getent passwd "$AGENT_UID") || agent_entry=""
   IFS=: read -r AGENT_USER _ _ AGENT_GID _ AGENT_HOME _ <<< "$agent_entry"
-  env_bin=$(command -v env) || env_bin=""
+  ENV_BIN=$(command -v env) || ENV_BIN=""
   setpriv_bin=$(command -v setpriv) || setpriv_bin=""
-  if [ -z "$AGENT_USER" ] || ! [[ "$AGENT_GID" =~ ^[0-9]+$ ]] || [ -z "$AGENT_HOME" ] || [ -z "$env_bin" ] || [ -z "$setpriv_bin" ]; then
-    log "cannot run a node as uid $AGENT_UID (no passwd entry, or no setpriv); refusing to run it as root"
+  # Absolute, because a node's PATH is in effect when a node starts: a planted env or setpriv
+  # would otherwise run as root. No bounding-set change: it needs CAP_SETPCAP, which the pod lacks.
+  AS_AGENT=("$ENV_BIN" HOME="$AGENT_HOME" USER="$AGENT_USER" LOGNAME="$AGENT_USER"
+    "$setpriv_bin" --reuid="$AGENT_UID" --regid="$AGENT_GID" --init-groups --inh-caps=-all --no-new-privs --)
+  if [ -z "$AGENT_USER" ] || ! [[ "$AGENT_GID" =~ ^[0-9]+$ ]] || [ -z "$AGENT_HOME" ] || [ -z "$ENV_BIN" ] \
+    || [ -z "$setpriv_bin" ] || ! as_agent true; then
+    log "cannot run a node as uid $AGENT_UID; refusing to run it as root"
+    report_failure "the agent pod cannot run a node as uid $AGENT_UID: no passwd entry, or setpriv failed"
     exit 1
   fi
-  # Absolute, because a node's PATH is in effect when a node starts: a planted env or setpriv
-  # would otherwise run as root.
-  AS_AGENT=("$env_bin" HOME="$AGENT_HOME" USER="$AGENT_USER" LOGNAME="$AGENT_USER"
-    "$setpriv_bin" --reuid="$AGENT_UID" --regid="$AGENT_GID" --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs --)
   HOME_DIR="${AGENT_HOME%/}"
   NODE_UID="$AGENT_UID"
   # A node may read its own config, never write it, and reaches nothing else here.
@@ -76,12 +131,10 @@ WORK_FILE="$STATE_DIR/work.json"
 RESPONSE_FILE="$STATE_DIR/response.json"
 
 if [ -z "$LOOP_TOKEN" ] || [ -z "$LOOP_SESSION" ]; then
-  PATH="$NODE_PATH" exec ${AS_AGENT[@]+"${AS_AGENT[@]}"} "$DRIVER"
+  PATH="$NODE_PATH"
+  exec_as_agent "$DRIVER"
 fi
 
-RUN=$(jq -r '.run_id // empty' "$FIRST_CONFIG" 2>/dev/null || true)
-RUNTIME=$(jq -r '.runtime // empty' "$FIRST_CONFIG" 2>/dev/null || true)
-FIRST_CALLBACK_URL=$(jq -r '.callback_url // empty' "$FIRST_CONFIG" 2>/dev/null || true)
 WORKER_URL="$FIRST_CALLBACK_URL"
 while [ "${WORKER_URL%/}" != "$WORKER_URL" ]; do WORKER_URL="${WORKER_URL%/}"; done
 WORKER_URL="${WORKER_URL%/api/v1/callback}"
@@ -93,13 +146,11 @@ state_dir() {
   [ "$AS_ROOT" != 1 ] || chmod 755 "$ROOT_STATE"
 }
 
-# The token, session and run are spliced into curl's config, so each must be one plain word.
-TOKEN_RE='^[A-Za-z0-9._~+/=-]+$'
-ID_RE='^[0-9A-Fa-f-]+$'
 if ! [[ "$LOOP_TOKEN" =~ $TOKEN_RE && "$LOOP_SESSION" =~ $ID_RE && "$RUN" =~ $ID_RE ]] || [ -z "$WORKER_URL" ] \
   || ! { state_dir && cp "$FIRST_CONFIG" "$NODE_CONFIG" && chmod 644 "$NODE_CONFIG"; }; then
   log "no usable session; running the node without one"
-  PATH="$NODE_PATH" exec ${AS_AGENT[@]+"${AS_AGENT[@]}"} "$DRIVER"
+  PATH="$NODE_PATH"
+  exec_as_agent "$DRIVER"
 fi
 
 unset SNAPSHOT_DIGEST
@@ -110,7 +161,7 @@ runtime_resets() {
   local caps name_re='^[a-z0-9][a-z0-9-]*$'
   [ -n "$RUNTIME" ] || return 0
   [[ "$RUNTIME" =~ $name_re ]] || return 1
-  caps=$(${AS_AGENT[@]+"${AS_AGENT[@]}"} "agent-runtime-$RUNTIME" describe 2>/dev/null \
+  caps=$(as_agent "agent-runtime-$RUNTIME" describe 2>/dev/null \
     | jq -r '.capabilities | if type == "array" then map(select(type == "string")) | join(" ") else error("not an array") end' 2>/dev/null) \
     || return 1
   case " $caps " in *" reset "*) return 0 ;; esac
@@ -163,28 +214,6 @@ end_and_exit() {
   exit 0
 }
 
-# report_failure <rc>: a node whose driver exited non-zero may never have called back, and its run
-# would wait out the heartbeat timeout. A node that did report is refused (401 or 409).
-report_failure() {
-  local body status tries=1
-  if ! [[ "$NODE_SECRET" =~ $TOKEN_RE ]] || [ -z "$NODE_ID" ] || [ -z "$NODE_CALLBACK_URL" ]; then
-    log "cannot report node ${NODE_ID:-?} failed: its secret or callback URL is unknown"
-    return 0
-  fi
-  body=$(jq -n --arg id "$NODE_ID" --arg run "$RUN" --arg error "the node's driver exited $1 before reporting a result" \
-    '{node_execution_id: $id, run_id: $run, status: "failed", result: "", artifact_refs: {}, error_message: $error,
-      resume_at: null, session_id: null, session_artifact_path: null}')
-  while :; do
-    status=$(printf 'header = "Authorization: Bearer %s"\n' "$NODE_SECRET" \
-      | curl -q -K - -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
-        --connect-timeout 5 --max-time 15 --data-binary "$body" "$NODE_CALLBACK_URL") || status=000
-    [ "$status" = 000 ] && [ "$tries" -lt 3 ] || break
-    sleep "$tries"
-    tries=$((tries + 1))
-  done
-  log "reported node $NODE_ID failed (HTTP $status)"
-}
-
 # end_session: ends an idle pod and exits, unless a claim bound it first (409), when it returns so
 # the caller pulls that node; the Worker's /work answer then says whether there is one.
 end_session() {
@@ -198,10 +227,9 @@ end_session() {
   esac
 }
 
-# run_node <job secret> <work file>: runs the driver on NODE_CONFIG as a child, in a process group
-# of its own so clean-up can find what it leaves running, as the agent user when the loop is root.
-# A pulled node (a work file) gets the work's env and its own secret; the first node keeps the
-# pod's. Sets NODE_RC.
+# run_node <job secret> <work file>: runs the driver on NODE_CONFIG, in a process group of its own so
+# clean-up finds what it leaves running. A pulled node (a work file) gets the work's env and its own
+# secret; the first node keeps the pod's. Sets NODE_RC.
 run_node() {
   NODE_RC=0
   set -m
@@ -211,7 +239,7 @@ run_node() {
     fi
     export PATH="$NODE_PATH"
     export CHORUSKUBE_CONFIG="$NODE_CONFIG"
-    exec ${AS_AGENT[@]+"${AS_AGENT[@]}"} "$DRIVER" < /dev/null
+    exec_as_agent "$DRIVER" < /dev/null
   ) &
   DRIVER_PGID=$!
   set +m
@@ -221,7 +249,7 @@ run_node() {
 # node_env <job secret> <work file>, in the node's subshell. The Worker's per-node variables are
 # CHORUSKUBE_-prefixed and the first node's name that node, so a pulled node gets only the work's.
 node_env() {
-  local name value
+  local name value i names=() values=()
   for name in $(compgen -e); do
     case "$name" in CHORUSKUBE_*) unset "$name" ;; esac
   done
@@ -231,8 +259,13 @@ node_env() {
       continue
     fi
     value=$(jq -j --arg k "$name" '.env[$k] | tostring' "$2"; printf x)
-    export "$name=${value%x}"
+    names+=("$name")
+    values+=("${value%x}")
   done < <(jq -r '.env | if type == "object" then keys[] else empty end | select(test("\\A[A-Za-z_][A-Za-z0-9_]*\\z"))' "$2")
+  # Exported only once every jq has run: a work's loader variable must not reach a root process.
+  for i in ${names[@]+"${!names[@]}"}; do
+    export "${names[$i]}=${values[$i]}"
+  done
   export JOB_SECRET="$1"
 }
 
@@ -240,7 +273,7 @@ node_env() {
 serve_one_node() {
   log "$1; this pod serves one node"
   run_node "" ""
-  [ "$NODE_RC" -eq 0 ] || report_failure "$NODE_RC"
+  [ "$NODE_RC" -eq 0 ] || report_failure "the node's driver exited $NODE_RC before reporting a result"
   end_and_exit
 }
 
@@ -447,7 +480,7 @@ drop_node_gits() {
     clone="${clone%/}"
     [ -n "$clone" ] || continue
     [ -e "$clone" ] || [ -L "$clone" ] || continue
-    ${AS_AGENT[@]+"${AS_AGENT[@]}"} sanitize-clone "$clone" "$url" || remove_path "$clone" || rc=1
+    as_agent sanitize-clone "$clone" "$url" || remove_path "$clone" || rc=1
   done <<< "$NODE_CLONES"
   return "$rc"
 }
@@ -500,14 +533,27 @@ clone_parents_real() {
 # DinD container's output through a bind mount: the next node's reset, run as the agent, could not.
 remove_foreign() {
   local clone url e rc=0
+  read_mounts
   while IFS=$'\t' read -r clone url; do
     clone="${clone%/}"
     [ -n "$clone" ] && [ -d "$clone" ] && [ ! -L "$clone" ] || continue
     while IFS= read -r -d '' e; do
+      # Mounts stay as they are, with what they hold, as prune leaves them; clones_removable judges them.
+      mount_role "$e"
+      [ "$MROLE" = none ] && ! in_mount_below "$clone" "$e" || continue
       remove_path "$e" || rc=1
     done < <(find "$clone" ! -user "$NODE_UID" -prune -print0 2> /dev/null)
   done <<< "$NODE_CLONES"
   return "$rc"
+}
+
+# in_mount_below <dir> <path>: whether path lies inside a mount below dir.
+in_mount_below() {
+  local m
+  for m in ${MOUNTS[@]+"${MOUNTS[@]}"}; do
+    case "$m" in "$1"/*) case "$2" in "$m"/*) return 0 ;; esac ;; esac
+  done
+  return 1
 }
 
 # loop_docker <args>: the loop's docker. A root loop's reads its client config only from a directory
@@ -520,21 +566,46 @@ loop_docker() {
   fi
 }
 
+# remove_dind_workloads: leaves DinD running nothing a node started, before any file step: a swarm
+# service or a plugin would start its containers again, and one left running writes into the
+# clones. A privileged container that reached the sidecar itself is out of its reach.
+remove_dind_workloads() {
+  local ids state rc=0
+  loop_docker swarm leave --force > /dev/null 2>&1 || true
+  if ! state=$(loop_docker info --format '{{.Swarm.LocalNodeState}}' 2>/dev/null) || [ "$state" != inactive ]; then
+    log "could not take DinD out of its swarm"
+    rc=1
+  fi
+  if ids=$(loop_docker plugin ls -q 2>/dev/null); then
+    # shellcheck disable=SC2086
+    [ -z "$ids" ] || loop_docker plugin rm -f $ids > /dev/null 2>&1 || { log "could not remove the node's docker plugins"; rc=1; }
+  else
+    log "could not list the node's docker plugins"
+    rc=1
+  fi
+  if ids=$(loop_docker ps -aq 2>/dev/null); then
+    # shellcheck disable=SC2086
+    [ -z "$ids" ] || loop_docker rm -f $ids > /dev/null 2>&1 || { log "could not remove the node's containers"; rc=1; }
+  else
+    log "could not list the node's containers"
+    return 1
+  fi
+  sleep 2
+  if ! ids=$(loop_docker ps -aq 2>/dev/null) || [ -n "$ids" ]; then
+    log "the node's containers came back after their removal, or could not be listed again"
+    rc=1
+  fi
+  return "$rc"
+}
+
 # cleanup: leaves the pod as a fresh one would start but for the clones' working trees, which the
 # next node's driver resets, and $HOME's caches. Fails when the next node could still see this
-# one's containers, agent memory, files outside the clones, $HOME changes or git state. The DinD
-# containers go before any file step, so none writes into what clean-up has already removed.
+# one's containers, agent memory, files outside the clones, $HOME changes or git state.
 cleanup() {
-  local rc=0 ids clone url keep=() clones=()
+  local rc=0 clone url keep=() clones=()
   kill_leftovers
   if [ -n "${DOCKER_HOST:-}" ]; then
-    if ids=$(loop_docker ps -aq 2>/dev/null); then
-      # shellcheck disable=SC2086
-      [ -z "$ids" ] || loop_docker rm -f $ids > /dev/null 2>&1 || { log "could not remove the node's containers"; rc=1; }
-    else
-      log "could not list the node's containers"
-      rc=1
-    fi
+    remove_dind_workloads || rc=1
     # --all reaches named volumes too; a daemon older than Docker 23 knows only anonymous ones.
     loop_docker volume prune --all --force > /dev/null 2>&1 || loop_docker volume prune --force > /dev/null 2>&1 \
       || log "could not prune the node's volumes"
@@ -551,7 +622,7 @@ cleanup() {
     clones+=("$clone")
     case "$clone" in "$WORKSPACE"/?*) keep+=("${clone#"$WORKSPACE"/}") ;; esac
   done <<< "$NODE_CLONES"
-  if [ -n "$RUNTIME" ] && ! ${AS_AGENT[@]+"${AS_AGENT[@]}"} "agent-runtime-$RUNTIME" reset ${clones[@]+"${clones[@]}"}; then
+  if [ -n "$RUNTIME" ] && ! as_agent "agent-runtime-$RUNTIME" reset ${clones[@]+"${clones[@]}"}; then
     log "runtime $RUNTIME could not reset"
     rc=1
   fi
@@ -582,7 +653,7 @@ after_node() {
   local status
   if [ "$NODE_RC" -ne 0 ]; then
     log "node $NODE_ID exited $NODE_RC; ending the session"
-    report_failure "$NODE_RC"
+    report_failure "the node's driver exited $NODE_RC before reporting a result"
     end_and_exit
   fi
   NODE_SECRET=""
@@ -635,10 +706,6 @@ take_work() {
   after_node
 }
 
-# The first node runs with the secret the Worker minted into the pod's environment.
-NODE_ID=$(jq -r '.node_execution_id // empty' "$FIRST_CONFIG" 2>/dev/null || true)
-NODE_SECRET="${JOB_SECRET:-}"
-NODE_CALLBACK_URL="$FIRST_CALLBACK_URL"
 NODE_CLONES=$(node_clones)
 
 runtime_resets || serve_one_node "runtime ${RUNTIME} cannot reset its agent between nodes"
@@ -655,7 +722,8 @@ case "$status" in
     ;;
   *)
     log "the Worker did not accept this session (HTTP $status); running the node without one"
-    PATH="$NODE_PATH" exec ${AS_AGENT[@]+"${AS_AGENT[@]}"} "$DRIVER"
+    PATH="$NODE_PATH"
+    exec_as_agent "$DRIVER"
     ;;
 esac
 

@@ -253,6 +253,7 @@ for action in $(jq -r '.test_actions // [] | .[]' "$cfg"); do
       ;;
     wipe_state) rm -rf "$T_STATE" 2> /dev/null || true ;;
     wipe_snapshot) rm -rf "$T_SNAP" 2> /dev/null || true ;;
+    mkvol) mkdir -p "$repo/vol" ;;
     link_multi_root)
       rm -rf "$SB/workspace/repo"
       ln -s "$SB/rootdir" "$SB/workspace/repo"
@@ -361,18 +362,31 @@ case "$1" in
   reset) echo reset >> "$SB/calls/reset"; shift; printf '%s\n' "$@" >> "$SB/calls/reset-args" ;;
 esac
 RT
+  # The DinD daemon: two containers and a plugin. A listing right after a removal is empty, unless
+  # FAKE_DOCKER_RESPAWN brings the containers back; FAKE_SWARM_STATE is the swarm state left after leaving.
   cat > "$sb/fakebin/docker" <<'DOCKER'
 #!/bin/bash
 echo "$*" >> "$SB/calls/docker"
 echo "${DOCKER_CONFIG-<unset>}" >> "$SB/calls/docker-config"
 echo "${DOCKER_HOST-<unset>} ${DOCKER_TLS_VERIFY-<unset>} ${DOCKER_CERT_PATH-<unset>}" >> "$SB/calls/docker-tls"
-[ "$*" != "ps -aq" ] || printf 'c1\nc2\n'
-# A DinD container writes into a clone through a bind mount as root, which a node cannot.
-if [ "$*" = "ps -aq" ] && [ -n "${FAKE_DIND_OUTPUT:-}" ]; then
-  mkdir -p "$FAKE_DIND_OUTPUT/sub"
-  echo out > "$FAKE_DIND_OUTPUT/sub/f"
-  chmod 700 "$FAKE_DIND_OUTPUT" "$FAKE_DIND_OUTPUT/sub"
-fi
+case "$*" in
+  "info --format {{.Swarm.LocalNodeState}}") echo "${FAKE_SWARM_STATE:-inactive}" ;;
+  "plugin ls -q") echo p1 ;;
+  "rm -f "*) touch "$SB/calls/removed" ;;
+  "ps -aq")
+    if [ -e "$SB/calls/removed" ] && [ -z "${FAKE_DOCKER_RESPAWN:-}" ]; then
+      rm -f "$SB/calls/removed"
+    else
+      printf 'c1\nc2\n'
+    fi
+    # A DinD container writes into a clone through a bind mount as root, which a node cannot.
+    if [ -n "${FAKE_DIND_OUTPUT:-}" ]; then
+      mkdir -p "$FAKE_DIND_OUTPUT/sub"
+      echo out > "$FAKE_DIND_OUTPUT/sub/f"
+      chmod 700 "$FAKE_DIND_OUTPUT" "$FAKE_DIND_OUTPUT/sub"
+    fi
+    ;;
+esac
 DOCKER
   # The agent's passwd entry, its home moved into the sandbox.
   cat > "$sb/fakebin/getent" <<'GETENT'
@@ -624,8 +638,9 @@ observed "$SB" exec-2 .git/node1-marker=gone && grep -q '^Reset ' "$SB/records/e
 [ "$(grep -c -x reset "$SB/calls/reset" 2>/dev/null)" = 2 ] && [ "$(sort -u "$SB/calls/reset-args" 2>/dev/null)" = "$SB/workspace/repo" ] \
   && ok "cleanup between nodes: the runtime resets after each node, handed the node's clone" \
   || fail "cleanup between nodes: the runtime resets after each node ($(cat "$SB/calls/reset" 2>/dev/null))"
-grep -q -x 'rm -f c1 c2' "$SB/calls/docker" 2>/dev/null && grep -q '^volume prune' "$SB/calls/docker" 2>/dev/null \
-  && ok "cleanup between nodes: with DOCKER_HOST set, every container is removed and volumes are pruned" \
+DOCKER_WANT="swarm leave --force;info --format {{.Swarm.LocalNodeState}};plugin ls -q;plugin rm -f p1;ps -aq;rm -f c1 c2;ps -aq;volume prune --all --force;network prune --force;"
+[ "$(head -n 9 "$SB/calls/docker" 2>/dev/null | tr '\n' ';')" = "$DOCKER_WANT" ] \
+  && ok "cleanup between nodes: with DOCKER_HOST set, DinD leaves its swarm, loses its plugins and containers, lists none after a settle, and prunes" \
   || fail "cleanup between nodes: docker calls ($(tr '\n' ';' < "$SB/calls/docker" 2>/dev/null))"
 if [ "$AS_ROOT" = 1 ]; then
   [ "$(sort -u "$SB/calls/runtime-as" 2>/dev/null | tr '\n' ';')" = "describe 1000 $SB/home;reset 1000 $SB/home;" ] \
@@ -1080,6 +1095,79 @@ else
   [ "$LOOP_RC" -eq 0 ] && [ "$(grep -c 'DOCKER_CERT_PATH' "$SB/loop.out")" = 1 ] \
     && ok "a root loop with DinD TLS but no DOCKER_CERT_PATH says once that its docker calls will find no certificates" \
     || fail "implicit cert path (rc=$LOOP_RC: $(cat "$SB/loop.out"))"
+fi
+
+# --- Test 31: DinD that would run the node's work again ends the pod ---
+for CASE in respawn swarm; do
+  SB=$(new_sandbox "dind-$CASE")
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 > "$SB/workspace/config.json"
+  if [ "$CASE" = respawn ]; then
+    run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:1 FAKE_DOCKER_RESPAWN=1
+    WHY='came back'
+  else
+    run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:1 FAKE_SWARM_STATE=active
+    WHY='out of its swarm'
+  fi
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q "$WHY" "$SB/loop.out" \
+    && ok "DinD $CASE: containers that come back after removal, or a swarm DinD cannot leave, end the pod" \
+    || fail "DinD $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+done
+
+# --- Test 32: a root loop that cannot drop to the agent user runs no node, and reports it failed ---
+if [ "$AS_ROOT" != 1 ]; then
+  skip "a root loop whose setpriv fails (needs root)"
+else
+  SB=$(new_sandbox drop-fails)
+  printf '#!/bin/bash\necho "setpriv: apply bounding set: Operation not permitted" >&2\nexit 127\n' > "$SB/fakebin/setpriv"
+  chmod +x "$SB/fakebin/setpriv"
+  start_stub "$SB" '{"hello":[{"status":204}],"callback":[{"status":200}]}'
+  node_config exec-1 > "$SB/workspace/config.json"
+  run_loop "$SB" JOB_SECRET=first-secret
+  [ "$LOOP_RC" -ne 0 ] && [ ! -e "$SB/records/exec-1" ] && [ "$(routes "$SB")" = callback ] \
+    && jq -s -e 'length == 1 and .[0].headers.authorization == "Bearer first-secret"
+      and (.[0].body | fromjson | .node_execution_id == "exec-1" and .status == "failed" and (.error_message | test("uid 1000")))' \
+      "$SB/requests.log" > /dev/null \
+    && ok "a root loop whose drop to uid 1000 fails runs no node as root, and reports the first node failed" \
+    || fail "drop fails (rc=$LOOP_RC, $(routes "$SB"), records: $(ls "$SB/records"); $(cat "$SB/loop.out"))"
+fi
+
+# --- Test 33: a work's loader variable reaches its node, never the root env or setpriv ---
+if [ "$AS_ROOT" != 1 ]; then
+  skip "loader variables skip the root execs (needs root)"
+else
+  SB=$(new_sandbox loader-vars)
+  # Only root can open it, and it is no library: a root process that loaded it would say so.
+  mkdir -p "$SB/rootdir"
+  echo x > "$SB/rootdir/root-only.so"
+  chmod 600 "$SB/rootdir/root-only.so"
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 "$(jq -n --arg p "$SB/rootdir/root-only.so" '{LD_PRELOAD: $p, ZZ_LATER: "z"}')")" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 > "$SB/workspace/config.json"
+  run_loop "$SB"
+  [ "$LOOP_RC" -eq 0 ] && grep -q -x "LD_PRELOAD=$SB/rootdir/root-only.so" "$SB/records/exec-2/env" \
+    && grep -q 'cannot open shared object' "$SB/loop.out" && ! grep -q -i -E 'too short|invalid ELF' "$SB/loop.out" \
+    && ok "a work's LD_PRELOAD reaches its node, and no root process of the loop loads it" \
+    || fail "loader variables (rc=$LOOP_RC: $(grep -s LD_PRELOAD "$SB/records/exec-2/env"); $(cat "$SB/loop.out"))"
+fi
+
+# --- Test 34: a mount under a clone keeps what it holds when a root loop removes foreign entries ---
+if [ "$AS_ROOT" != 1 ]; then
+  skip "a mount under a clone (needs root)"
+else
+  SB=$(new_sandbox clone-mount)
+  with_repo "$SB"
+  printf '38 35 98:0 / %s rw - ext4 /dev/y rw\n' "$SB/workspace/repo/vol" >> "$SB/mountinfo"
+  REPO_CFG=$(jq -n --arg u "file://$SB/origin.git" '{repo_url: $u}')
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$REPO_CFG")" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "mkvol"]}' <<< "$REPO_CFG")" > "$SB/workspace/config.json"
+  run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:1 FAKE_DIND_OUTPUT="$SB/workspace/repo/vol/out"
+  [ "$LOOP_RC" -eq 0 ] && [ -f "$SB/workspace/repo/vol/out/sub/f" ] && [ "$(routes "$SB")" = "hello end" ] \
+    && grep -q 'another uid' "$SB/loop.out" \
+    && ok "a mount under a clone keeps another uid's files, which then end the pod instead of being removed" \
+    || fail "mount under a clone (rc=$LOOP_RC, $(routes "$SB"), vol: $(ls -R "$SB/workspace/repo/vol" 2>&1 | tr '\n' ' '); $(cat "$SB/loop.out"))"
 fi
 
 # --- Test 14: the tools a node runs read the config the loop wrote ---
