@@ -526,9 +526,9 @@ model calls, so all of them share the drain:
   retries it.
 
 **The stop grace period must cover the drain plus those 90 s.** They run one after the other, and
-the 90 s are spent only while an activity is in flight. A Worker stops its Fleets in turn, so one serving N Fleets
-can need the drain plus N × 90 s; the arithmetic here covers one Fleet. A shorter grace period kills the Worker
-mid-drain, or cuts a node's handover and fails that node.
+the 90 s are spent only while an activity is in flight. A Worker stops all its Fleets at once, so the 90 s do not grow
+with the number of Fleets it serves. A shorter grace period kills the Worker mid-drain, or cuts a node's handover and
+fails that node.
 
 **Claude Code's retry budget.** Claude Code 2.1.280 retries a failed model call 10 times, waiting
 min(500 ms · 2ⁿ⁻¹, 32 s) before retry n, plus up to 25% jitter, so it gives up about 160–200 s

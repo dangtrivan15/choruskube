@@ -547,12 +547,20 @@ func (s *fleetSupervisor) workloadClientFor(namespace, taskQueue string) *worklo
 	return s.wkClients[fleetKey(Fleet{Namespace: namespace, TaskQueue: taskQueue})]
 }
 
+// stopAll stops every Fleet's Worker at once: each stop may wait out a node's handover, and a
+// deployment's stop grace period is sized for one such wait, not one per Fleet.
 func (s *fleetSupervisor) stopAll() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var wg sync.WaitGroup
 	for _, stop := range s.served {
-		stop()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			stop()
+		}()
 	}
+	wg.Wait()
 	s.served = map[string]func(){}
 	s.clients = map[string]client.Client{}
 	s.wkClients = map[string]*workload.Client{}
