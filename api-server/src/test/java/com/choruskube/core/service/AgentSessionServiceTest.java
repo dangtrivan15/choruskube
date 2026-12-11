@@ -305,8 +305,32 @@ class AgentSessionServiceTest extends SharedContextTest {
     @Test
     void setPodName_isStored() {
         UUID id = idleSession();
-        service.setPodName(id, "pod-1");
+        assertThat(service.setPodName(id, "pod-1")).isTrue();
         assertThat(service.find(id).orElseThrow().getPodName()).isEqualTo("pod-1");
+    }
+
+    @Test
+    void unguardedWrites_reportWhetherTheyApplied() {
+        UUID id = idleSession();
+        UUID missing = UUID.randomUUID();
+        Instant deadline = Instant.now().plusSeconds(60);
+
+        assertThat(service.touch(id)).isTrue();
+        assertThat(service.moveDeadline(id, deadline)).isTrue();
+        assertThat(service.touch(missing)).isFalse();
+        assertThat(service.moveDeadline(missing, deadline)).isFalse();
+        assertThat(service.setPodName(missing, "pod-1")).isFalse();
+    }
+
+    @Test
+    void finished_reportsWhetherTheSessionServedTheExecution() {
+        UUID id = service.create(
+                runId, SPEC, TOKEN, UUID.randomUUID(), Instant.now().plusSeconds(600));
+        UUID exec = service.find(id).orElseThrow().getBoundNodeExecutionId();
+
+        assertThat(service.finished(id, UUID.randomUUID(), true)).isFalse();
+        assertThat(service.finished(id, exec, true)).isTrue();
+        assertThat(service.finished(id, exec, true)).isFalse();
     }
 
     @Test

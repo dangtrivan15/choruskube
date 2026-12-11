@@ -407,6 +407,21 @@ class WorkerAgentSessionControllerTest extends SharedContextTest {
         }
     }
 
+    /** The Worker reads 409 as "the guarded move lost": a finish of a node the session no longer serves. */
+    @Test
+    void finished_409_whenTheSessionNoLongerServesTheNode() throws Exception {
+        UUID first = exec();
+        UUID id = create(first);
+        String finished = "{\"nodeExecutionId\":\"" + first + "\",\"ok\":true}";
+        send(runId, "/" + id + "/finished", "{\"nodeExecutionId\":\"" + exec() + "\",\"ok\":true}")
+                .andExpect(status().isConflict());
+        send(runId, "/" + id + "/finished", finished).andExpect(status().isNoContent());
+
+        send(runId, "/" + id + "/finished", finished).andExpect(status().isConflict());
+        assertThat(jdbc.queryForObject("select state from agent_session where id = ?", String.class, id))
+                .isEqualTo("cleaning");
+    }
+
     /** A body missing a field the route needs is the caller's mistake: 400, and nothing changes. */
     @Test
     void requiredFieldMissing_is400_andChangesNothing() throws Exception {

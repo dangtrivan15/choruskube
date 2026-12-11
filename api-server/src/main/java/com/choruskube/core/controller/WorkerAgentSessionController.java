@@ -193,28 +193,20 @@ public class WorkerAgentSessionController {
     @PostMapping("/agent-sessions/{id}/finished")
     public ResponseEntity<Void> finished(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody FinishedRequest r) {
-        return transition(http, runId, id, () -> {
-            sessions.finished(id, required(r.nodeExecutionId(), "nodeExecutionId"), r.ok());
-            return true;
-        });
+        return transition(
+                http, runId, id, () -> sessions.finished(id, required(r.nodeExecutionId(), "nodeExecutionId"), r.ok()));
     }
 
     @PutMapping("/agent-sessions/{id}/deadline")
     public ResponseEntity<Void> deadline(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody DeadlineRequest r) {
-        return transition(http, runId, id, () -> {
-            sessions.moveDeadline(id, required(r.deadlineAt(), "deadlineAt"));
-            return true;
-        });
+        return transition(http, runId, id, () -> sessions.moveDeadline(id, required(r.deadlineAt(), "deadlineAt")));
     }
 
     @PutMapping("/agent-sessions/{id}/pod")
     public ResponseEntity<Void> pod(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody PodRequest r) {
-        return transition(http, runId, id, () -> {
-            sessions.setPodName(id, required(r.podName(), "podName"));
-            return true;
-        });
+        return transition(http, runId, id, () -> sessions.setPodName(id, required(r.podName(), "podName")));
     }
 
     /** Run-scoped by the interceptor: a foreign run's execution is a 404 before this runs. */
@@ -229,13 +221,10 @@ public class WorkerAgentSessionController {
 
     @PostMapping("/agent-sessions/{id}/touch")
     public ResponseEntity<Void> touch(HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id) {
-        return transition(http, runId, id, () -> {
-            sessions.touch(id);
-            return true;
-        });
+        return transition(http, runId, id, () -> sessions.touch(id));
     }
 
-    /** 204 when the change applied, 409 when a guarded transition lost; unguarded writes always 204. */
+    /** 204 when the change applied, 409 when it did not: the Worker reads 409 as a guarded move that lost. */
     private ResponseEntity<Void> transition(
             HttpServletRequest http, UUID runId, UUID id, java.util.function.BooleanSupplier change) {
         if (!authorize(http, runId)) {

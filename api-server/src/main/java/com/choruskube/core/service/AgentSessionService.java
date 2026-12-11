@@ -55,9 +55,10 @@ public class AgentSessionService {
         return repo.acknowledge(id, tokenHash, execId, jobSecretHash, clock.instant()) == 1;
     }
 
+    /** False when the session is no longer busy with that execution. */
     @Transactional
-    public void finished(UUID id, UUID execId, boolean ok) {
-        repo.finished(id, execId, ok ? "cleaning" : "ended", clock.instant());
+    public boolean finished(UUID id, UUID execId, boolean ok) {
+        return repo.finished(id, execId, ok ? "cleaning" : "ended", clock.instant()) == 1;
     }
 
     /** Ends a claimed session whose pod never acknowledged the work; false if it did in time. */
@@ -82,19 +83,22 @@ public class AgentSessionService {
         return repo.endForExecution(runId, execId, clock.instant()) == 1;
     }
 
+    /** False when there is no such session. */
     @Transactional
-    public void setPodName(UUID id, String podName) {
-        repo.setPodName(id, podName);
+    public boolean setPodName(UUID id, String podName) {
+        return repo.setPodName(id, podName) == 1;
     }
 
+    /** False when there is no such session. */
     @Transactional
-    public void touch(UUID id) {
-        repo.touch(id, clock.instant());
+    public boolean touch(UUID id) {
+        return repo.touch(id, clock.instant()) == 1;
     }
 
+    /** False when there is no such session. */
     @Transactional
-    public void moveDeadline(UUID id, Instant deadline) {
-        repo.moveDeadline(id, deadline);
+    public boolean moveDeadline(UUID id, Instant deadline) {
+        return repo.moveDeadline(id, deadline) == 1;
     }
 
     @Transactional(readOnly = true)
