@@ -156,7 +156,11 @@ class E2eTestDataSeederTest extends SharedContextTest {
         assertSessionTemplate("e2e-session-reuse", Set.of(List.of("first", "second", "null")), Map.of());
         assertSessionTemplate(
                 "e2e-session-parallel",
-                Set.of(List.of("start", "left", "null"), List.of("start", "right", "null")),
+                Set.of(
+                        List.of("start", "left", "null"),
+                        List.of("start", "right", "null"),
+                        List.of("left", "join", "null"),
+                        List.of("right", "join", "null")),
                 Map.of(
                         "left", probe + " --hold {run.hold_seconds}",
                         "right", probe + " --hold {run.hold_seconds}"));
