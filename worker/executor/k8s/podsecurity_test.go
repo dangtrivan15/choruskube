@@ -13,6 +13,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/pod-security-admission/api"
 	"k8s.io/pod-security-admission/policy"
+	"sigs.k8s.io/yaml"
 
 	coreexec "github.com/dangtrivan15/choruskube/worker/executor"
 )
@@ -153,7 +154,7 @@ func TestKubernetesExecutor_Execute_AgentStartsAsRootWithOnlyTheLoopsCapabilitie
 			cfg := Config{Namespace: testNamespace, AgentServiceAccount: "choruskube-agent"}
 			params := newTestParams()
 			if docker {
-				setupDindTemplate(t, fakeClient, templateNamespace, templateName)
+				createTemplateWrapper(t, fakeClient, templateNamespace, templateName, baselineDindTemplateYAML)
 				cfg.AgentPodTemplateName = templateName
 				cfg.TemplateNamespace = templateNamespace
 				cfg.AgentResources = testAgentResources()
@@ -187,8 +188,12 @@ func TestKubernetesExecutor_Execute_AgentStartsAsRootWithOnlyTheLoopsCapabilitie
 				assert.Nil(t, pod.SecurityContext.FSGroup)
 				assert.Nil(t, pod.SecurityContext.RunAsNonRoot)
 			}
-			for _, c := range pod.InitContainers {
-				assert.Nil(t, c.SecurityContext, "the dind sidecar keeps exactly the template's security context")
+			if docker {
+				var tmpl corev1.PodTemplate
+				require.NoError(t, yaml.Unmarshal([]byte(baselineDindTemplateYAML), &tmpl))
+				require.Len(t, pod.InitContainers, 1)
+				assert.Equal(t, tmpl.Template.Spec.InitContainers[0].SecurityContext, pod.InitContainers[0].SecurityContext,
+					"the dind sidecar keeps exactly the template's security context")
 			}
 		})
 	}

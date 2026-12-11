@@ -7,6 +7,7 @@ import {
 } from "../helpers/api-client";
 import {
   agentContainersForRun,
+  agentWorkload,
   sessionIdleSeconds,
   sessionLoopLines,
   type AgentContainer,
@@ -108,7 +109,10 @@ test.describe("Warm agent pods", () => {
     expect(second.hostname).toBe(first.hostname);
   });
 
-  test("a node runs as the agent user and cannot read the session loop's environ", async ({ api, cloneableProject }) => {
+  test("a node runs as the agent user and cannot read the session loop's environ", async ({
+    api,
+    cloneableProject,
+  }) => {
     test.setTimeout(300_000);
     const run = await finishedReuseRun(api, cloneableProject);
     expect(run.status).toBe("completed");
@@ -183,6 +187,30 @@ test.describe("Warm agent pods", () => {
       expect(lines).toContain("session-loop: session ended");
       const hold = (await api.getRun(started.id)).nodeExecutions.find((ne) => ne.label === "hold");
       expect(hold?.status, "the pod ended for idling, not because its run finished").toBe("awaiting_human");
+    } finally {
+      await api.cancelRun(started.id).catch(() => undefined);
+    }
+  });
+
+  test("the e2e helpers reach a later node on a warm pod, as they reach a first one", async ({
+    api,
+    cloneableProject,
+  }) => {
+    test.setTimeout(300_000);
+    // One branch runs on the pod start left, the other on a pod launched for it.
+    const started = await startSessionRun(api, "e2e-session-parallel", cloneableProject, { hold_seconds: "120" });
+    try {
+      const branches = async () =>
+        (await api.getRun(started.id)).nodeExecutions.filter((ne) => ne.label === "left" || ne.label === "right");
+      await expect
+        .poll(async () => (await branches()).filter((ne) => ne.status === "running").length, {
+          timeout: 180_000,
+          intervals: [2_000],
+        })
+        .toBe(2);
+      const workloads = await Promise.all((await branches()).map((ne) => agentWorkload(started.id, ne.id)));
+      expect(new Set(workloads.map((w) => w.jobSecret)).size, "each branch has its own secret").toBe(2);
+      expect(new Set(workloads.map((w) => w.container)).size, "each branch has its own pod").toBe(2);
     } finally {
       await api.cancelRun(started.id).catch(() => undefined);
     }

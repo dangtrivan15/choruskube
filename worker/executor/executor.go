@@ -32,10 +32,9 @@ type Executor interface {
 	HealthCheck(ctx context.Context) error
 }
 
-// AgentCapabilities returns the only capabilities an agent container keeps. It starts as root so
-// its session loop can run every node as the image's agent user, which then cannot read the
-// session token or the loop's state; these let the loop switch user, signal a node's processes
-// and remove its files. Each is in Kubernetes Pod Security baseline's allowed set.
+// AgentCapabilities returns the only capabilities a root agent container keeps: its session loop
+// needs them to run each node as the agent user and to signal and clean up after it. Each is in
+// Pod Security baseline's allowed set, or baseline namespaces refuse the pod.
 func AgentCapabilities() []string {
 	return []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "KILL", "SETUID", "SETGID"}
 }
