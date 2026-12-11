@@ -123,6 +123,8 @@ Worker's callback port, with its session token. The Worker relays each step to t
 - **Idle 5 minutes.** A pod with nothing to do for 5 minutes ends itself. The limit is the low end of the 5–10 minutes
   considered. An idle pod keeps its full memory request, and a pod idles before every human gate and after every
   parallel join. Memory is the cluster's tight resource, and a pod stuck Pending surfaces as a heartbeat timeout.
+  It is one Worker setting, `SESSION_IDLE_LIMIT`, which the Worker adds to the deadline and launches each pod with,
+  so the two always agree.
 - **The deadline follows the work.** At launch and at every handover the Worker moves the pod's deadline to now + the
   node's timeout + `executor.LogGrace` + the idle limit.
   - On Kubernetes it patches the Job's `activeDeadlineSeconds`.
