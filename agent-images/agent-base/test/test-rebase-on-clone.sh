@@ -683,6 +683,21 @@ for WHEN in node-left after-checkout; do
     || fail "gitlink under a symlinked parent ($WHEN): deep is $(ls -ld "$C22C/repo/deep" 2>&1), target $(ls -R "$OUT22C" 2>&1 | tr '\n' ' ') ($RC_OUT)"
 done
 
+# --- Test 23: an untracked file the reset's clean left fails its guard, and the clone is made afresh ---
+# What a node leaves cannot get past clean -ffd on its own: clean removes it or fails. A file written
+# right after the clean stands in for a writer racing the reset.
+rc_origin warm-guard main
+rc_commit warm-guard main .gitignore ignored.txt
+C23="$TESTDIR/case23"
+step3_single "$C23" "file://$TESTDIR/warm-guard.git" ""
+echo ignored > "$C23/repo/ignored.txt"
+racing_git "$TESTDIR/racer23" clean 'echo late > "$1/late.txt"'
+PATH="$TESTDIR/racer23:$PATH" step3_single "$C23" "file://$TESTDIR/warm-guard.git" ""
+[ "$RC_RC" -eq 0 ] && [ -e "$TESTDIR/racer23/raced" ] && grep -q '^Cloning ' <<< "$RC_OUT" && [ ! -e "$C23/repo/late.txt" ] \
+  && [ ! -e "$C23/repo/ignored.txt" ] && [ "$(git -C "$C23/repo" rev-parse HEAD)" = "$(git -C "$TESTDIR/warm-guard.git" rev-parse main)" ] \
+  && ok "an untracked file left after the reset's clean fails its ls-files guard, and the clone is made afresh" \
+  || fail "ls-files guard: raced=$([ -e "$TESTDIR/racer23/raced" ] && echo yes || echo no), late.txt=$([ -e "$C23/repo/late.txt" ] && echo kept || echo gone) ($RC_OUT)"
+
 # --- Summary ---
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
