@@ -455,7 +455,8 @@ A pod's first node gets its `config.json` and `JOB_SECRET` at launch, as before.
 the pod, which sends the Worker only its sha256. The callback, heartbeat, GitHub-token, model-proxy and agent API
 routes verify a node's secret against that hash like any other. A Worker process that has not cached it, such as
 another replica or one that restarted, reads it from the api-server, and accepts it only while the node is `pending`
-or `running`.
+or `running`. Until `workload/complete` records a pulled node's hash, that Worker takes it from the session the node
+acknowledged, while the session is still busy with that node.
 
 `DeleteAgentJob` on a node that ran on a warm pod ends the session and deletes the whole pod, unless a claim has
 already bound the pod to a later node. `FetchPodLogs` returns the pod's log tail. The session loop prints
@@ -489,13 +490,13 @@ The Worker relays each step to the api-server with its own credential, on these 
 |---|---|
 | `POST agent-sessions` | the Worker launched a pod for a node, registered busy with that node |
 | `POST agent-sessions/claim` | a node looks for a pod to run on; 204 when none can be claimed, 400 for work whose env holds `JOB_SECRET` |
-| `GET agent-sessions/{id}` | the handover waits for the acknowledgement, and the session channel verifies a token or serves `/work` |
+| `GET agent-sessions/{id}` | the handover waits for the acknowledgement, the session channel verifies a token or serves `/work`, or a Worker reads a pulled node's hash that `workload/complete` has not recorded yet |
 | `POST agent-sessions/{id}/hello`, `…/ack`, `…/release`, `…/end` | the pod's own steps, with its token's hash |
 | `POST agent-sessions/{id}/abandon` | a handover timed out |
 | `POST agent-sessions/{id}/finished` | the pod's node called back; a node that failed, returned an empty result or parked on its quota ends the session |
 | `POST agent-sessions/{id}/touch` | the pod called its session channel |
 | `PUT agent-sessions/{id}/deadline`, `PUT agent-sessions/{id}/pod` | the deadline moved; the launched pod's name is known |
-| `GET node-executions/{nodeExecId}/agent-session` | `DeleteAgentJob`, `FetchPodLogs` or a callback looks up a node's pod |
+| `GET node-executions/{nodeExecId}/agent-session` | `DeleteAgentJob`, `FetchPodLogs` or a callback looks up a node's pod, or a Worker looks for a pulled node's hash |
 | `POST node-executions/{nodeExecId}/agent-session/end` | `DeleteAgentJob`, or a launch that failed |
 
 `GET node-executions/{nodeExecId}` also carries the node's `jobSecretHash`, read by a Worker process that has not

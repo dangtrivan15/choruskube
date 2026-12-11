@@ -126,3 +126,82 @@ func TestJobSecretHash_OnlyForAnExecutionThatIsStillRunning(t *testing.T) {
 		assert.Error(t, err, st)
 	}
 }
+
+// pulledNodeServer serves a node execution whose own hash is execHash, and the session bound to it.
+// session nil means the execution is on no session.
+type pulledNodeServer struct {
+	run, exec, sid uuid.UUID
+	status         string
+	execHash       string
+	session        map[string]any
+	sessionReads   int
+}
+
+func (p *pulledNodeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	execPath := "/worker/runs/" + p.run.String() + "/node-executions/" + p.exec.String()
+	switch r.URL.Path {
+	case execPath:
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": p.exec.String(), "status": p.status, "jobSecretHash": p.execHash})
+	case execPath + "/agent-session":
+		if p.session == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": p.sid.String()})
+	case "/worker/runs/" + p.run.String() + "/agent-sessions/" + p.sid.String():
+		p.sessionReads++
+		_ = json.NewEncoder(w).Encode(p.session)
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+// A pulled node's hash reaches its execution only with the claiming Worker's workload/complete; until
+// then another replica, or a restarted Worker, finds it on the session the node acknowledged.
+func TestJobSecretHash_FallsBackToTheAcknowledgedSessionOfAPulledNode(t *testing.T) {
+	run, exec := uuid.New(), uuid.New()
+	acked := func() map[string]any {
+		return map[string]any{"state": "busy", "boundNodeExecutionId": exec.String(), "workAcknowledged": true, "workSecretHash": "pod-minted"}
+	}
+	newServer := func(mutate func(p *pulledNodeServer)) *pulledNodeServer {
+		p := &pulledNodeServer{run: run, exec: exec, sid: uuid.New(), status: "running", session: acked()}
+		if mutate != nil {
+			mutate(p)
+		}
+		return p
+	}
+	hashFrom := func(p *pulledNodeServer) (string, error) {
+		srv := httptest.NewServer(p)
+		defer srv.Close()
+		return NewClient(srv.URL, func() string { return "t" }, nil).JobSecretHash(context.Background(), run, exec)
+	}
+
+	for _, st := range []string{"pending", "running"} {
+		hash, err := hashFrom(newServer(func(p *pulledNodeServer) { p.status = st }))
+		require.NoError(t, err, st)
+		assert.Equal(t, "pod-minted", hash, st)
+	}
+
+	recorded := newServer(func(p *pulledNodeServer) { p.execHash = "recorded" })
+	hash, err := hashFrom(recorded)
+	require.NoError(t, err)
+	assert.Equal(t, "recorded", hash, "the execution's own hash wins once it is recorded")
+	assert.Zero(t, recorded.sessionReads)
+
+	refused := map[string]func(p *pulledNodeServer){
+		"a finished execution":            func(p *pulledNodeServer) { p.status = "completed" },
+		"a failed execution":              func(p *pulledNodeServer) { p.status = "failed" },
+		"a paused execution":              func(p *pulledNodeServer) { p.status = "paused" },
+		"an unacknowledged session":       func(p *pulledNodeServer) { p.session["workAcknowledged"] = false },
+		"a session bound to another node": func(p *pulledNodeServer) { p.session["boundNodeExecutionId"] = uuid.NewString() },
+		"a session no longer busy":        func(p *pulledNodeServer) { p.session["state"] = "cleaning" },
+		"an ended session":                func(p *pulledNodeServer) { p.session["state"] = "ended" },
+		"a session without a hash":        func(p *pulledNodeServer) { p.session["workSecretHash"] = "" },
+		"an execution on no session":      func(p *pulledNodeServer) { p.session = nil },
+	}
+	for name, mutate := range refused {
+		p := newServer(mutate)
+		_, err := hashFrom(p)
+		assert.Error(t, err, name)
+	}
+}

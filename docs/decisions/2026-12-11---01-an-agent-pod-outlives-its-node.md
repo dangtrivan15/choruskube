@@ -120,7 +120,9 @@ Worker's callback port, with its session token. The Worker relays each step to t
   - The claiming Worker reports that hash in `workload/complete`, and the Worker's routes verify the node's secret
     against it as they verify any other.
   - A Worker process that did not see the handover, such as another replica or one that restarted, reads the hash from
-    the api-server, and only while the node is `pending` or `running`.
+    the api-server, and only while the node is `pending` or `running`. Until `workload/complete` records it on the
+    node, it reads the hash from the session the node acknowledged, while that session is still busy with the node,
+    so a claiming Worker that crashed in between does not leave the node unable to authenticate.
 
   Neither the registry nor the Worker ever holds a node secret in a readable form.
 

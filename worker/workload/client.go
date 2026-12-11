@@ -150,10 +150,36 @@ func (c *Client) JobSecretHash(ctx context.Context, runID, nodeExecID uuid.UUID)
 	if ne.Status != "pending" && ne.Status != "running" {
 		return "", fmt.Errorf("execution %s is %s, not pending or running", nodeExecID, ne.Status)
 	}
-	if ne.JobSecretHash == "" {
-		return "", fmt.Errorf("no job secret hash recorded for execution %s", nodeExecID)
+	if ne.JobSecretHash != "" {
+		return ne.JobSecretHash, nil
 	}
-	return ne.JobSecretHash, nil
+	// A pulled node's hash reaches its execution only with the claiming Worker's workload/complete.
+	// Until then it is on the session the node acknowledged, and a Worker that crashed in between
+	// would otherwise leave the node unable to authenticate anywhere.
+	hash, err := c.acknowledgedWorkHash(ctx, runID, nodeExecID)
+	if err != nil {
+		return "", fmt.Errorf("no job secret hash recorded for execution %s: %w", nodeExecID, err)
+	}
+	return hash, nil
+}
+
+// acknowledgedWorkHash is the hash a warm pod minted for nodeExecID, while the pod is busy with it.
+func (c *Client) acknowledgedWorkHash(ctx context.Context, runID, nodeExecID uuid.UUID) (string, error) {
+	id, found, err := c.SessionByExecution(ctx, runID, nodeExecID)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", errors.New("the execution is on no warm pod")
+	}
+	s, err := c.GetSession(ctx, runID, id)
+	if err != nil {
+		return "", err
+	}
+	if s.State != "busy" || !s.WorkAcknowledged || s.BoundNodeExecutionID == nil || *s.BoundNodeExecutionID != nodeExecID || s.WorkSecretHash == "" {
+		return "", errors.New("its warm pod holds no acknowledged secret for it")
+	}
+	return s.WorkSecretHash, nil
 }
 
 // UpdateNodeExecution updates the status and associated fields of a node execution.
