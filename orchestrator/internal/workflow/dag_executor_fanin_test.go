@@ -29,6 +29,8 @@ type nodeRows struct {
 	attempts map[uuid.UUID][]int
 	// ran lists, per node, the execution id each of its agent steps was dispatched with.
 	ran map[uuid.UUID][]uuid.UUID
+	// models is the model each execution's agent step was dispatched with.
+	models map[rowKey]string
 	// finished is every agent step's node, in the order the steps returned.
 	finished    []uuid.UUID
 	statuses    []activity.UpdateNodeExecStatusParams
@@ -78,6 +80,7 @@ func (r *nodeRows) execute(_ context.Context, p activity.ExecuteAINodeFromSnapsh
 	if !ok {
 		return activity.CallbackResult{}, fmt.Errorf("prepare: node execution not found: %s", p.Identity.NodeExecutionID)
 	}
+	r.models[key] = p.Node.Model
 	if r.failing[key] {
 		return activity.CallbackResult{}, temporal.NewNonRetryableApplicationError("agent exited 1", "AgentFailed", nil)
 	}
@@ -154,6 +157,12 @@ func (r *nodeRows) row(node uuid.UUID, iteration int) uuid.UUID {
 	return r.rows[rowKey{node, iteration}]
 }
 
+func (r *nodeRows) model(node uuid.UUID, iteration int) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.models[rowKey{node, iteration}]
+}
+
 func (r *nodeRows) finishOrder() []uuid.UUID {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -190,6 +199,7 @@ func (s *DAGExecutorTestSuite) fakeNodeRows(runID uuid.UUID, snapshot string, he
 		keyOf:     map[uuid.UUID]rowKey{},
 		attempts:  map[uuid.UUID][]int{},
 		ran:       map[uuid.UUID][]uuid.UUID{},
+		models:    map[rowKey]string{},
 		decisions: map[rowKey]string{},
 		failing:   map[rowKey]bool{},
 	}
@@ -431,7 +441,8 @@ func (s *DAGExecutorTestSuite) TestRefusedTargetCreateRecordsTheFailureInTheRunL
 // failedTarget is entry → {target, side, triage}; side → hand --approved--> target. target runs as
 // soon as entry completes, since hand is not activated yet, and fails. side holds a minute, so
 // hand is activated only after that; triage holds two, so a decision it reaches comes later still.
-// handHold, when set, keeps hand running that long.
+// handHold, when set, keeps hand running that long. target is also a self-looping review node
+// (--rejected--> target) whose model depends on its review pass.
 type failedTarget struct {
 	runID, entry, target, side, hand, triage, supervisor uuid.UUID
 	rows                                                 *nodeRows
@@ -443,7 +454,7 @@ func (s *DAGExecutorTestSuite) newFailedTarget(handHold time.Duration) failedTar
 	snapshot := `{
 		"nodes": [
 			{"templateNodeId": "` + f.entry.String() + `", "label": "entry", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true},
-			{"templateNodeId": "` + f.target.String() + `", "label": "target", "executorType": "ai", "timeoutSeconds": 1800},
+			{"templateNodeId": "` + f.target.String() + `", "label": "target", "executorType": "ai", "timeoutSeconds": 1800, "model": "static-model", "configOverrides": {"model_first_iteration": "first-pass-model", "model_subsequent_iteration": "later-pass-model", "terminal_decisions": ["no_decision"]}},
 			{"templateNodeId": "` + f.side.String() + `", "label": "side", "executorType": "ai", "timeoutSeconds": 1800},
 			{"templateNodeId": "` + f.hand.String() + `", "label": "hand", "executorType": "ai", "timeoutSeconds": 7200, "configOverrides": {"terminal_decisions": ["no_decision"]}},
 			{"templateNodeId": "` + f.triage.String() + `", "label": "triage", "executorType": "ai", "timeoutSeconds": 1800},
@@ -454,7 +465,8 @@ func (s *DAGExecutorTestSuite) newFailedTarget(handHold time.Duration) failedTar
 			{"sourceNodeId": "` + f.entry.String() + `", "targetNodeId": "` + f.side.String() + `"},
 			{"sourceNodeId": "` + f.entry.String() + `", "targetNodeId": "` + f.triage.String() + `"},
 			{"sourceNodeId": "` + f.side.String() + `", "targetNodeId": "` + f.hand.String() + `"},
-			{"sourceNodeId": "` + f.hand.String() + `", "targetNodeId": "` + f.target.String() + `", "condition": "approved"}
+			{"sourceNodeId": "` + f.hand.String() + `", "targetNodeId": "` + f.target.String() + `", "condition": "approved"},
+			{"sourceNodeId": "` + f.target.String() + `", "targetNodeId": "` + f.target.String() + `", "condition": "rejected"}
 		]
 	}`
 	held := map[uuid.UUID]time.Duration{f.side: time.Minute, f.triage: 2 * time.Minute}
@@ -485,12 +497,9 @@ func (s *DAGExecutorTestSuite) TestOrdinaryPredecessorLeavesAFailedTargetToItsOp
 	s.Equal("completed", f.rows.finalRunStatus())
 }
 
-// TestSupervisorRouteToAFailedTargetRunsItAgain: triage escalates after target failed, and the
-// Supervisor routes to target. The route runs it again as an operator retry would, at the next
-// iteration, and releases it from hand, which is still running.
-func (s *DAGExecutorTestSuite) TestSupervisorRouteToAFailedTargetRunsItAgain() {
+// routeToFailedTarget has triage escalate two minutes in and the Supervisor route to target.
+func (s *DAGExecutorTestSuite) routeToFailedTarget(f failedTarget) {
 	execSupervisor := uuid.New()
-	f := s.newFailedTarget(time.Hour)
 	f.rows.preset[f.supervisor] = execSupervisor
 	f.rows.decisions[rowKey{f.triage, 1}] = "escalate"
 	f.rows.decisions[rowKey{f.supervisor, 1}] = "route:target"
@@ -500,12 +509,22 @@ func (s *DAGExecutorTestSuite) TestSupervisorRouteToAFailedTargetRunsItAgain() {
 			Decision:        "route:target",
 		})
 	}, 0)
+}
+
+// TestSupervisorRouteToAFailedTargetRunsItAgain: triage escalates after target failed, and the
+// Supervisor routes to target. The route runs it again as an operator retry would: at the next
+// iteration but the same review pass, released from hand, which is still running.
+func (s *DAGExecutorTestSuite) TestSupervisorRouteToAFailedTargetRunsItAgain() {
+	f := s.newFailedTarget(time.Hour)
+	s.routeToFailedTarget(f)
 
 	s.runDAG(f.runID)
 
 	s.Empty(f.rows.failures(f.rows.row(f.supervisor, 1)), "the Supervisor is not failed for routing to a failed node")
 	s.Equal([]int{1, 2}, f.rows.createAttempts(f.target), "the route creates the next iteration")
 	s.Equal([]uuid.UUID{f.rows.row(f.target, 1), f.rows.row(f.target, 2)}, f.rows.ranWith(f.target))
+	s.Equal("first-pass-model", f.rows.model(f.target, 1))
+	s.Equal("first-pass-model", f.rows.model(f.target, 2), "a re-run of the first review pass is not a second pass")
 	order := f.rows.finishOrder()
 	s.Less(indexOf(order, f.target), indexOf(order, f.hand), "target re-runs while hand is still running")
 	s.NotContains(f.rows.runStatuses, "awaiting_retry")
@@ -544,4 +563,23 @@ func (s *DAGExecutorTestSuite) TestPreMarkerHistoryKeepsTheDuplicateActivation()
 		}
 	}
 	s.Equal("failed", d.rows.finalRunStatus())
+}
+
+// TestSupervisorRouteToAFailedLaterReviewPassKeepsIt: target's first pass completes "rejected",
+// so its self-loop runs a second review pass, which fails. The Supervisor's re-run of it is still
+// the second pass, not a first one.
+func (s *DAGExecutorTestSuite) TestSupervisorRouteToAFailedLaterReviewPassKeepsIt() {
+	f := s.newFailedTarget(time.Hour)
+	f.rows.failing[rowKey{f.target, 1}] = false
+	f.rows.failing[rowKey{f.target, 2}] = true
+	f.rows.decisions[rowKey{f.target, 1}] = "rejected"
+	s.routeToFailedTarget(f)
+
+	s.runDAG(f.runID)
+
+	s.Equal([]int{1, 2, 3}, f.rows.createAttempts(f.target), "the self-loop, then the route")
+	s.Equal("first-pass-model", f.rows.model(f.target, 1))
+	s.Equal("later-pass-model", f.rows.model(f.target, 2))
+	s.Equal("later-pass-model", f.rows.model(f.target, 3), "a re-run of the second review pass is still the second")
+	s.Equal("completed", f.rows.finalRunStatus())
 }
