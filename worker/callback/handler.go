@@ -22,21 +22,31 @@ import (
 
 // HashCache holds the job-secret hash for each execution the Worker is currently serving,
 // keyed by execution ID. The activity populates it via Put when it calls Execute(); the callback
-// and heartbeat handlers read it via Get to verify a bearer token without a network call.
+// and heartbeat handlers read it via Get to verify a bearer token without a network call. It also
+// remembers which executions finished here, so a resolver cannot cache a finished node's hash again.
 type HashCache struct {
-	mu    sync.RWMutex
-	store map[uuid.UUID]string
+	mu       sync.RWMutex
+	store    map[uuid.UUID]string
+	finished map[uuid.UUID]time.Time
+	now      func() time.Time
 }
+
+// finishedTTL bounds how long a finished execution is remembered. It outlasts both resolvers'
+// sources by hours: the api-server answers only for a pending or running node, and the executor only
+// until the workload's retention, an hour by default, removes it.
+const finishedTTL = 24 * time.Hour
 
 // NewHashCache returns an empty HashCache.
 func NewHashCache() *HashCache {
-	return &HashCache{store: make(map[uuid.UUID]string)}
+	return &HashCache{store: map[uuid.UUID]string{}, finished: map[uuid.UUID]time.Time{}, now: time.Now}
 }
 
-// Put records the job-secret hash for executionID, overwriting any existing entry.
+// Put records the hash a launch or handover gave executionID, overwriting any existing entry. It is
+// the only way back for a finished execution: a relaunch of it carries a new secret.
 func (c *HashCache) Put(executionID uuid.UUID, hash string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	delete(c.finished, executionID)
 	c.store[executionID] = hash
 }
 
@@ -48,11 +58,46 @@ func (c *HashCache) Get(executionID uuid.UUID) (string, bool) {
 	return h, ok
 }
 
-// Remove drops the cached entry for executionID.
-func (c *HashCache) Remove(executionID uuid.UUID) {
+// Finish drops executionID's hash and refuses its secret from now on, even when a resolver can
+// still recover the hash: a warm pod serves the run's later nodes, any of which may hold it.
+func (c *HashCache) Finish(executionID uuid.UUID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.store, executionID)
+	now := c.now()
+	for id, at := range c.finished {
+		if now.Sub(at) >= finishedTTL {
+			delete(c.finished, id)
+		}
+	}
+	c.finished[executionID] = now
+}
+
+// lookup is Get that also reports whether executionID finished here.
+func (c *HashCache) lookup(executionID uuid.UUID) (hash string, cached, finished bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if _, done := c.finished[executionID]; done {
+		return "", false, true
+	}
+	hash, cached = c.store[executionID]
+	return hash, cached, false
+}
+
+// fill caches a hash a resolver recovered and returns the hash to verify against: one a launch or
+// handover stored meanwhile wins over it. It returns false when executionID finished meanwhile, so
+// a resolve that began before the finish cannot cache the hash after it.
+func (c *HashCache) fill(executionID uuid.UUID, resolved string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, done := c.finished[executionID]; done {
+		return "", false
+	}
+	if h, ok := c.store[executionID]; ok {
+		return h, true
+	}
+	c.store[executionID] = resolved
+	return resolved, true
 }
 
 // SecretHashResolver recovers a job-secret hash the cache doesn't have — the case where the
@@ -266,7 +311,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fmt.Errorf("node reported completed but result is empty")); err != nil {
 			slog.Error("failed to fail activity for empty result", "execution_id", execID, "error", err)
 		} else {
-			h.cache.Remove(execID)
+			h.cache.Finish(execID)
 		}
 		if h.status != nil {
 			errMsg := "completed with empty result"
@@ -319,7 +364,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}); err != nil {
 			slog.Error("failed to complete rate-limited activity", "execution_id", execID, "error", err)
 		} else {
-			h.cache.Remove(execID)
+			h.cache.Finish(execID)
 		}
 
 		w.WriteHeader(http.StatusOK)
@@ -352,7 +397,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	h.cache.Remove(execID)
+	h.cache.Finish(execID)
 
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]string{"status": "accepted"})
@@ -371,19 +416,22 @@ func verifySecret(ctx context.Context, cache *HashCache, resolver SecretHashReso
 // checkSecret is verifySecret that tells a wrong secret (false, nil) from a hash it could not
 // recover (an error), so a caller can answer the second with a retryable status.
 func checkSecret(ctx context.Context, cache *HashCache, resolver SecretHashResolver, runID, execID uuid.UUID, bearer string) (bool, error) {
-	expectedHash, ok := cache.Get(execID)
-	if !ok && resolver != nil {
+	expectedHash, cached, finished := cache.lookup(execID)
+	if finished {
+		return false, nil
+	}
+	if !cached {
+		if resolver == nil {
+			return false, nil
+		}
 		resolved, err := resolver.ResolveJobSecretHash(ctx, runID, execID)
 		if err != nil {
 			slog.Warn("failed to resolve job secret hash", "execution_id", execID, "error", err)
 			return false, fmt.Errorf("resolve job secret hash: %w", err)
 		}
-		expectedHash = resolved
-		cache.Put(execID, resolved)
-		ok = true
-	}
-	if !ok {
-		return false, nil
+		if expectedHash, cached = cache.fill(execID, resolved); !cached {
+			return false, nil
+		}
 	}
 
 	// Constant-time: a length/byte-position leak here would let a caller who knows an

@@ -542,6 +542,35 @@ func TestDeleteAgentJob_NodeOnNoSessionCleansUpByExecution(t *testing.T) {
 	assert.Empty(t, exec.cleaned)
 }
 
+// A stopped node's secret stops authenticating on this Worker even while the registry can still
+// return its hash, on a warm pod and on a pod of its own alike.
+func TestDeleteAgentJob_TheNodesSecretStopsAuthenticating(t *testing.T) {
+	for name, onSession := range map[string]bool{"session node": true, "node on no session": false} {
+		t.Run(name, func(t *testing.T) {
+			execID, runID := uuid.New(), uuid.New()
+			acts, sessions, _, _ := deleteRig(t, "ended", &execID)
+			if !onSession {
+				sessions.bySession = uuid.Nil
+			}
+			hash := executor.HashSecret("node-secret")
+			acts.hashCache.Put(execID, hash)
+			verifier := callback.NewSecretVerifier(acts.hashCache, &stubResolver{hash: hash})
+
+			require.NoError(t, acts.DeleteAgentJob(context.Background(), DeleteAgentJobParams{RunID: runID, NodeExecutionID: execID}))
+
+			ok, err := verifier.VerifySecret(context.Background(), runID, execID, "node-secret")
+			require.NoError(t, err)
+			assert.False(t, ok)
+		})
+	}
+}
+
+type stubResolver struct{ hash string }
+
+func (r *stubResolver) ResolveJobSecretHash(context.Context, uuid.UUID, uuid.UUID) (string, error) {
+	return r.hash, nil
+}
+
 func TestFetchPodLogs_SessionNodeReadsTheSessionPod(t *testing.T) {
 	execID := uuid.New()
 	acts, _, exec, sid := deleteRig(t, "busy", &execID)

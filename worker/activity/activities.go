@@ -606,6 +606,8 @@ type DeleteAgentJobParams struct {
 }
 
 func (a *Activities) DeleteAgentJob(ctx context.Context, params DeleteAgentJobParams) error {
+	// First, so a delete that fails still leaves the stopped node's secret refused here.
+	a.hashCache.Finish(params.NodeExecutionID)
 	id, found, err := a.sessionOf(ctx, params.RunID, params.NodeExecutionID)
 	if err != nil {
 		return err
