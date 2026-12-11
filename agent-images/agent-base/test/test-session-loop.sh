@@ -82,6 +82,14 @@ function handle(req, res) {
   req.on('data', (c) => chunks.push(c));
   req.on('end', () => {
     const route = req.url.replace(/^\/api\/v1\/(session\/)?/, '');
+    // The DinD daemon's /info, which the loop reads its swarm state from: logged apart, inactive unless scripted.
+    if (route === '/info') {
+      fs.appendFileSync(process.env.LOG_FILE + '.info', req.method + ' ' + route + '\n');
+      const info = script.info ? pop('info') : { status: 200, body: { Swarm: { LocalNodeState: 'inactive' } } };
+      res.writeHead(info.status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(info.body || {}));
+      return;
+    }
     fs.appendFileSync(process.env.LOG_FILE, JSON.stringify({
       method: req.method, route, headers: req.headers, body: Buffer.concat(chunks).toString(),
     }) + '\n');
@@ -129,8 +137,8 @@ new_sandbox() {
   sed -e "s#/tmp/#$sb/tmp/#g" -e "s#^TMP_DIR=/tmp\$#TMP_DIR=$sb/tmp#" -e "s#/workspace#$sb/workspace#g" \
     -e "s#/run/choruskube#$sb/run/choruskube#g" \
     -e "s#/usr/local/bin/entrypoint.sh#$sb/bin/entrypoint.sh#g" -e "s#/proc/self/mountinfo#$sb/mountinfo#g" \
-    -e "s#^LOOP_PATH=.*#LOOP_PATH=$sb/fakebin:$PATH#" -e "s#^DOCKER_PLUGIN_DIRS=.*#DOCKER_PLUGIN_DIRS=($sb/plugins)#" \
-    -e "s#^DOCKER_TIMEOUT=.*#DOCKER_TIMEOUT=2#" "$LOOP_SRC" > "$sb/session-loop"
+    -e "s#^LOOP_PATH=.*#LOOP_PATH=$sb/fakebin:$PATH#" -e "s#^DOCKER_TIMEOUT=.*#DOCKER_TIMEOUT=2#" \
+    "$LOOP_SRC" > "$sb/session-loop"
   # The loop empties /tmp and /workspace: a path the sed missed would reach this host's own.
   if sed "s#$sb#SANDBOX#g" "$sb/session-loop" | grep -n -E '(^|[^A-Za-z0-9_.-])/(tmp|workspace|proc|run)([/"[:space:]]|$)' >&2; then
     echo "ABORT: session-loop names a host path the sandbox does not cover" >&2
@@ -364,8 +372,8 @@ case "$1" in
   reset) echo reset >> "$SB/calls/reset"; shift; printf '%s\n' "$@" >> "$SB/calls/reset-args" ;;
 esac
 RT
-  # The DinD daemon: two containers and a plugin. A listing right after a removal is empty, unless
-  # FAKE_DOCKER_RESPAWN brings the containers back; FAKE_SWARM_STATE is the swarm state left after leaving.
+  # The DinD daemon's CLI: two containers and a plugin. A listing right after a removal is empty, unless
+  # FAKE_DOCKER_RESPAWN brings the containers back. The daemon's /info is the Worker stub's.
   cat > "$sb/fakebin/docker" <<'DOCKER'
 #!/bin/bash
 echo "$*" >> "$SB/calls/docker"
@@ -374,7 +382,6 @@ echo "${DOCKER_HOST-<unset>} ${DOCKER_TLS_VERIFY-<unset>} ${DOCKER_CERT_PATH-<un
 [ -z "${FAKE_DOCKER_HANG:-}" ] || exec /bin/sleep 30
 case "$*" in
   "volume prune"*) [ -z "${FAKE_PRUNE_FAILS:-}" ] || exit 1 ;;
-  "info --format {{.Swarm.LocalNodeState}}") echo "${FAKE_SWARM_STATE:-inactive}" ;;
   "plugin ls -q") echo p1 ;;
   "rm -f "*) touch "$SB/calls/removed" ;;
   "ps -aq")
@@ -410,7 +417,7 @@ agent_owns_sandbox() {
   chown 1000:1000 "$sb"
   for e in "$sb"/* "$sb"/.[!.]*; do
     [ -e "$e" ] || continue
-    case "${e##*/}" in bin | fakebin | tmp | run | rootdir | plugins) continue ;; esac
+    case "${e##*/}" in bin | fakebin | tmp | run | rootdir) continue ;; esac
     find "$e" -user 0 -exec chown -h 1000:1000 {} +
   done
   mkdir -p "$sb/run"
@@ -615,7 +622,7 @@ REPO_CFG=$(jq -n --arg u "file://$SB/origin.git" '{repo_url: $u}')
 start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$(jq -c '. + {test_actions: ["observe", "step3", "observe_repo"]}' <<< "$REPO_CFG")")" \
   '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
 node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "leave", "advance_origin"]}' <<< "$REPO_CFG")" > "$SB/workspace/config.json"
-run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:1
+run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT
 [ "$LOOP_RC" -eq 0 ] && [ -f "$SB/records/exec-2/observed" ] && ! grep -q '^step3 failed' "$SB/records/exec-2/observed" \
   && ok "cleanup between nodes: both nodes ran, the second's Step 3 succeeded" \
   || fail "cleanup between nodes: both nodes ran ($(cat "$SB/records/exec-2/observed" 2>/dev/null; cat "$SB/loop.out"))"
@@ -642,9 +649,10 @@ observed "$SB" exec-2 .git/node1-marker=gone && grep -q '^Reset ' "$SB/records/e
 [ "$(grep -c -x reset "$SB/calls/reset" 2>/dev/null)" = 2 ] && [ "$(sort -u "$SB/calls/reset-args" 2>/dev/null)" = "$SB/workspace/repo" ] \
   && ok "cleanup between nodes: the runtime resets after each node, handed the node's clone" \
   || fail "cleanup between nodes: the runtime resets after each node ($(cat "$SB/calls/reset" 2>/dev/null))"
-DOCKER_WANT="swarm leave --force;info --format {{.Swarm.LocalNodeState}};plugin ls -q;plugin rm -f p1;ps -aq;rm -f c1 c2;ps -aq;volume prune --all --force;network prune --force;"
-[ "$(head -n 9 "$SB/calls/docker" 2>/dev/null | tr '\n' ';')" = "$DOCKER_WANT" ] \
-  && ok "cleanup between nodes: with DOCKER_HOST set, DinD leaves its swarm, loses its plugins and containers, lists none after a settle, and prunes" \
+DOCKER_WANT="swarm leave --force;plugin ls -q;plugin rm -f p1;ps -aq;rm -f c1 c2;ps -aq;volume prune --all --force;network prune --force;"
+[ "$(head -n 8 "$SB/calls/docker" 2>/dev/null | tr '\n' ';')" = "$DOCKER_WANT" ] && ! grep -q '^info' "$SB/calls/docker" \
+  && [ "$(sort -u "$SB/requests.log.info" 2>/dev/null)" = "GET /info" ] \
+  && ok "cleanup between nodes: DinD leaves its swarm (read from the daemon's /info, never \`docker info\`), loses its plugins and containers, lists none after a settle, and prunes" \
   || fail "cleanup between nodes: docker calls ($(tr '\n' ';' < "$SB/calls/docker" 2>/dev/null))"
 if [ "$AS_ROOT" = 1 ]; then
   [ "$(sort -u "$SB/calls/runtime-as" 2>/dev/null | tr '\n' ';')" = "describe 1000 $SB/home;reset 1000 $SB/home;" ] \
@@ -789,7 +797,7 @@ else
   start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$(jq -c '. + {test_actions: ["step3", "observe_repo"]}' <<< "$REPO_CFG")")" \
     '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
   node_config exec-1 "$(jq -c '. + {test_actions: ["step3"]}' <<< "$REPO_CFG")" > "$SB/workspace/config.json"
-  run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:1 FAKE_DIND_OUTPUT="$SB/workspace/repo/build-out"
+  run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT FAKE_DIND_OUTPUT="$SB/workspace/repo/build-out"
   [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] \
     && [ ! -e "$SB/workspace/repo/build-out" ] && ! grep -q '^step3 failed' "$SB/records/exec-2/observed" \
     && observed "$SB" exec-2 head=origin \
@@ -806,7 +814,7 @@ else
   start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$MULTI_CFG")" \
     '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
   node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "link_multi_root"]}' <<< "$MULTI_CFG")" > "$SB/workspace/config.json"
-  run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:1
+  run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT
   [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && [ "$(cat "$SB/rootdir/a/sub/f" 2>/dev/null)" = keep ] \
     && grep -q 'symlink' "$SB/loop.out" \
     && ok "a clone behind a symlink the node planted ends the pod, and the link's root-owned target is untouched" \
@@ -1104,14 +1112,17 @@ fi
 # --- Test 31: DinD that would run the node's work again ends the pod ---
 for CASE in respawn swarm; do
   SB=$(new_sandbox "dind-$CASE")
-  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
-    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
+  SWARM=inactive
+  [ "$CASE" != swarm ] || SWARM=active
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" --arg swarm "$SWARM" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}],
+      info: [{status: 200, body: {Swarm: {LocalNodeState: $swarm}}}]}')"
   node_config exec-1 > "$SB/workspace/config.json"
   if [ "$CASE" = respawn ]; then
-    run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:1 FAKE_DOCKER_RESPAWN=1
+    run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT FAKE_DOCKER_RESPAWN=1
     WHY='came back'
   else
-    run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:1 FAKE_SWARM_STATE=active
+    run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT
     WHY='out of its swarm'
   fi
   [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q "$WHY" "$SB/loop.out" \
@@ -1167,7 +1178,7 @@ else
   start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$REPO_CFG")" \
     '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
   node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "mkvol"]}' <<< "$REPO_CFG")" > "$SB/workspace/config.json"
-  run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:1 FAKE_DIND_OUTPUT="$SB/workspace/repo/vol/out"
+  run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT FAKE_DIND_OUTPUT="$SB/workspace/repo/vol/out"
   [ "$LOOP_RC" -eq 0 ] && [ -f "$SB/workspace/repo/vol/out/sub/f" ] && [ "$(routes "$SB")" = "hello end" ] \
     && grep -q 'another uid' "$SB/loop.out" \
     && ok "a mount under a clone keeps another uid's files, which then end the pod instead of being removed" \
@@ -1207,34 +1218,6 @@ else
   done
 fi
 
-# --- Test 36: a root loop refuses docker CLI plugins a node could write; its docker info runs them as root ---
-if [ "$AS_ROOT" != 1 ]; then
-  skip "docker CLI plugin directories (needs root)"
-else
-  for CASE in safe open-dir node-plugin; do
-    SB=$(new_sandbox "plugins-$CASE")
-    mkdir -p "$SB/plugins"
-    printf '#!/bin/sh\n' > "$SB/plugins/docker-thing"
-    chmod 755 "$SB/plugins" "$SB/plugins/docker-thing"
-    case "$CASE" in
-      open-dir) chmod 777 "$SB/plugins" ;;
-      node-plugin) chown 1000 "$SB/plugins/docker-thing" ;;
-    esac
-    start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"callback":[{"status":200}],"work":[{"status":410}]}'
-    node_config exec-1 > "$SB/workspace/config.json"
-    run_loop "$SB" JOB_SECRET=first-secret
-    if [ "$CASE" = safe ]; then
-      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work" ] \
-        && ok "root-owned docker CLI plugins that only root can write: the pod runs as usual" \
-        || fail "safe plugins (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
-    else
-      [ "$LOOP_RC" -ne 0 ] && [ ! -e "$SB/records/exec-1" ] && [ "$(routes "$SB")" = callback ] && grep -q 'plugin' "$SB/loop.out" \
-        && ok "docker CLI plugins a node could write ($CASE): no node runs, the first is reported failed" \
-        || fail "plugins $CASE (rc=$LOOP_RC, $(routes "$SB"), records: $(ls "$SB/records"); $(cat "$SB/loop.out"))"
-    fi
-  done
-fi
-
 # --- Test 37: a DinD daemon that does not answer, or a volume prune that fails, ends the pod ---
 for CASE in hang prune; do
   SB=$(new_sandbox "dind-$CASE")
@@ -1243,10 +1226,10 @@ for CASE in hang prune; do
   node_config exec-1 > "$SB/workspace/config.json"
   START=$SECONDS
   if [ "$CASE" = hang ]; then
-    run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:1 FAKE_DOCKER_HANG=1
+    run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT FAKE_DOCKER_HANG=1
     WHY='did not answer'
   else
-    run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:1 FAKE_PRUNE_FAILS=1
+    run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT FAKE_PRUNE_FAILS=1
     WHY='could not prune'
   fi
   [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q "$WHY" "$SB/loop.out" && [ $((SECONDS - START)) -lt 20 ] \
@@ -1266,6 +1249,21 @@ else
     "$SB/requests.log" > /dev/null 2>&1 \
     && ok "a node's planted ~/.jq does not reach the root loop's jq: its failure report is intact" \
     || fail "planted ~/.jq ($(jq -c 'select(.route == "callback") | .body' "$SB/requests.log" 2>&1); $(cat "$SB/loop.out"))"
+fi
+
+# --- Test 39: a work's HOME, USER or LOGNAME never replaces the agent user's passwd values ---
+if [ "$AS_ROOT" != 1 ]; then
+  skip "a work's HOME, USER and LOGNAME (needs root)"
+else
+  SB=$(new_sandbox work-home)
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{"HOME":"/tmp/h","USER":"u","LOGNAME":"l"}' '{"test_actions":["isolation"]}')" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 > "$SB/workspace/config.json"
+  run_loop "$SB"
+  AGENT_NAME=$(getent passwd 1000 | cut -d: -f1)
+  [ "$LOOP_RC" -eq 0 ] && observed "$SB" exec-2 "home=$SB/home user=$AGENT_NAME logname=$AGENT_NAME" \
+    && ok "a work's HOME, USER and LOGNAME never replace the agent user's passwd values" \
+    || fail "work HOME/USER/LOGNAME (rc=$LOOP_RC: $(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
 fi
 
 # --- Test 14: the tools a node runs read the config the loop wrote ---

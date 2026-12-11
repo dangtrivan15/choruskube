@@ -21,9 +21,6 @@ LOOP_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # Started as root, the loop runs every node as AGENT_UID and keeps its state under ROOT_STATE.
 AGENT_UID=1000
 ROOT_STATE=/run/choruskube
-# The docker CLI runs these directories' plugins, as root for the loop's `docker info`, so a root loop
-# refuses to start unless they are root's alone, as LOOP_PATH's directories must be.
-DOCKER_PLUGIN_DIRS=(/usr/{local/,}{lib,libexec}/docker/cli-plugins)
 # A healthy daemon answers each of the loop's docker calls within seconds, a volume prune included;
 # one silent this long is wedged, and clean-up then fails at once rather than at the pod's deadline.
 DOCKER_TIMEOUT=60
@@ -95,17 +92,6 @@ exec_as_agent() {
 }
 as_agent() { (exec_as_agent "$@"); }
 
-# plugins_root_only: fails when a docker CLI plugin directory that exists, or a plugin in it, is not
-# root's or another user can write it.
-plugins_root_only() {
-  local d found
-  for d in "${DOCKER_PLUGIN_DIRS[@]}"; do
-    [ -e "$d" ] || [ -L "$d" ] || continue
-    found=$(find -L "$d" -maxdepth 1 \( ! -user 0 -o -perm /022 \) -print -quit 2> /dev/null) || return 1
-    [ -z "$found" ] || return 1
-  done
-}
-
 HOME_DIR="${HOME%/}"
 NODE_UID=$(id -u)
 AS_ROOT=0
@@ -130,16 +116,10 @@ if [ "$NODE_UID" = 0 ]; then
   # would otherwise run as root. No bounding-set change: it needs CAP_SETPCAP, which the pod lacks.
   AS_AGENT=("$ENV_BIN" HOME="$AGENT_HOME" USER="$AGENT_USER" LOGNAME="$AGENT_USER"
     "$setpriv_bin" --reuid="$AGENT_UID" --regid="$AGENT_GID" --init-groups --inh-caps=-all --no-new-privs --)
-  refusal=""
   if [ -z "$AGENT_USER" ] || ! [[ "$AGENT_GID" =~ ^[0-9]+$ ]] || [ -z "$AGENT_HOME" ] || [ -z "$ENV_BIN" ] \
     || [ -z "$setpriv_bin" ] || ! as_agent true; then
-    refusal="cannot run a node as uid $AGENT_UID: no passwd entry, or setpriv failed"
-  elif ! plugins_root_only; then
-    refusal="has a docker CLI plugin directory that is not root's alone, whose plugins the loop would run as root"
-  fi
-  if [ -n "$refusal" ]; then
-    log "the pod $refusal; running no node"
-    report_failure "the agent pod $refusal"
+    log "cannot run a node as uid $AGENT_UID; refusing to run it as root"
+    report_failure "the agent pod cannot run a node as uid $AGENT_UID: no passwd entry, or setpriv failed"
     exit 1
   fi
   HOME_DIR="${AGENT_HOME%/}"
@@ -285,7 +265,7 @@ node_env() {
   done
   AGENT_ENV=()
   while IFS= read -r name; do
-    case "$name" in JOB_SECRET | PATH | CHORUSKUBE_CONFIG) continue ;; esac
+    case "$name" in JOB_SECRET | PATH | CHORUSKUBE_CONFIG | HOME | USER | LOGNAME) continue ;; esac
     if ! (unset "$name") 2>/dev/null; then
       log "the work's env names read-only $name; skipped"
       continue
@@ -601,13 +581,41 @@ loop_docker() {
   return "$rc"
 }
 
+# swarm_state: prints DinD's swarm state, read from the daemon's /info with curl, never `docker info`:
+# that runs every docker CLI plugin, as root here. Only plain tcp, tcp with DOCKER_TLS_VERIFY and unix
+# sockets are read; any other DOCKER_HOST fails, and clean-up with it.
+swarm_state() {
+  local url body rc=0 certs args=(-q -s -f --connect-timeout 5 --max-time "$DOCKER_TIMEOUT")
+  [ ! -e "$STATE_DIR/docker-timed-out" ] || return 124
+  case "$DOCKER_HOST" in
+    unix://*) args+=(--unix-socket "${DOCKER_HOST#unix://}") url=http://localhost/info ;;
+    tcp://*)
+      url="${DOCKER_HOST#tcp://}"
+      url="http://${url%/}/info"
+      if [ -n "${DOCKER_TLS_VERIFY:-}" ]; then
+        # The docker CLI's own default when DOCKER_CERT_PATH is unset: its client config dir.
+        certs="${DOCKER_CERT_PATH:-${LOOP_DOCKER_CONFIG:-${DOCKER_CONFIG:-$HOME/.docker}}}"
+        args+=(--cacert "$certs/ca.pem" --cert "$certs/cert.pem" --key "$certs/key.pem")
+        url="https://${url#http://}"
+      fi
+      ;;
+    *) return 1 ;;
+  esac
+  body=$(curl "${args[@]}" "$url") || rc=$?
+  if [ "$rc" = 28 ]; then
+    state_dir && : > "$STATE_DIR/docker-timed-out"
+  fi
+  [ "$rc" = 0 ] || return "$rc"
+  jq -r '.Swarm.LocalNodeState // empty' <<< "$body"
+}
+
 # remove_dind_workloads: leaves DinD running nothing a node started, before any file step: a swarm
 # service or a plugin would start its containers again, and one left running writes into the
 # clones. A privileged container that reached the sidecar itself is out of its reach.
 remove_dind_workloads() {
   local ids state rc=0
   loop_docker swarm leave --force > /dev/null 2>&1 || true
-  if ! state=$(loop_docker info --format '{{.Swarm.LocalNodeState}}' 2>/dev/null) || [ "$state" != inactive ]; then
+  if ! state=$(swarm_state) || [ "$state" != inactive ]; then
     log "could not take DinD out of its swarm"
     rc=1
   fi
