@@ -484,7 +484,7 @@ loop_docker() {
 # which runs every docker CLI plugin, as root here. Only tcp is read: a DinD container can replace a unix
 # socket the sidecar shares with a listener of its own. Never proxied, as the docker CLI's own calls aren't.
 swarm_state() {
-  local url body rc=0 certs="" args=(-q -s -f --noproxy '*' --connect-timeout 5 --max-time "$DOCKER_TIMEOUT")
+  local url body state rc=0 certs="" args=(-q -s -f --noproxy '*' --connect-timeout 5 --max-time "$DOCKER_TIMEOUT")
   [ ! -e "$STATE_DIR/docker-timed-out" ] || return 124
   case "$DOCKER_HOST" in
     tcp://*)
@@ -508,10 +508,15 @@ swarm_state() {
     log "could not read DinD's swarm state from its /info${certs:+ with the certificates in $certs}: curl exit $rc" >&2
     return "$rc"
   fi
-  if ! jq -r '.Swarm.LocalNodeState // empty' <<< "$body" 2> /dev/null; then
+  if ! state=$(jq -r 'try .Swarm.LocalNodeState catch null | strings' <<< "$body" 2> /dev/null); then
     log "could not read DinD's swarm state: its /info is not JSON" >&2
     return 1
   fi
+  if [ -z "$state" ]; then
+    log "could not read DinD's swarm state: its /info has no Swarm.LocalNodeState" >&2
+    return 1
+  fi
+  echo "$state"
 }
 
 # remove_dind_workloads: leaves DinD running nothing a node started, before any file step: a swarm

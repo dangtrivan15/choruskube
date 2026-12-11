@@ -1321,10 +1321,11 @@ fi
 
 # --- Test 40: the /info read: never proxied, tcp:// only, and its failures named ---
 # NO_PROXY keeps the session channel (127.0.0.1) direct; the daemon is reached as localhost.
-for CASE in http_proxy ALL_PROXY unix http-500; do
+for CASE in http_proxy ALL_PROXY unix http-500 no-swarm-field; do
   SB=$(new_sandbox "info-$CASE")
   INFO='{"status":200,"body":{"Swarm":{"LocalNodeState":"inactive"}}}'
   [ "$CASE" != http-500 ] || INFO='{"status":500,"body":{"Swarm":{"LocalNodeState":"inactive"}}}'
+  [ "$CASE" != no-swarm-field ] || INFO='{"status":200,"body":{"ID":"x"}}'
   start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" --argjson info "$INFO" \
     '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}],
       info: [$info]}')"
@@ -1349,6 +1350,13 @@ for CASE in http_proxy ALL_PROXY unix http-500; do
         && ! grep -q 'out of its swarm' "$SB/loop.out" \
         && ok "a failed /info read ends the pod, logging the read and curl's exit code, not a swarm DinD could not leave" \
         || fail "/info answering 500 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+      ;;
+    no-swarm-field)
+      run_loop "$SB" DOCKER_HOST="tcp://127.0.0.1:$PORT"
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q 'its /info has no Swarm.LocalNodeState' "$SB/loop.out" \
+        && ! grep -q 'out of its swarm' "$SB/loop.out" \
+        && ok "an /info with no swarm state ends the pod, naming the missing field, not a swarm DinD could not leave" \
+        || fail "/info with no Swarm field (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
       ;;
   esac
 done
