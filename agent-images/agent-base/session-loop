@@ -120,8 +120,7 @@ end_and_exit() {
 }
 
 # report_failure <rc>: a node whose driver exited non-zero may never have called back, and its run
-# would wait out the heartbeat timeout. A node that did report gets 401, because its Worker refuses
-# a finished node's secret.
+# would wait out the heartbeat timeout. A node that did report is refused (401 or 409).
 report_failure() {
   local body status tries=1
   if ! [[ "$NODE_SECRET" =~ $TOKEN_RE ]] || [ -z "$NODE_ID" ] || [ -z "$NODE_CALLBACK_URL" ]; then
