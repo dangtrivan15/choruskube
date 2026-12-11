@@ -1442,6 +1442,16 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 
 				for _, targetID := range targets {
 					existingTracker, exists := nodes[targetID]
+					// A pending target already has its row and runs once its last predecessor
+					// completes; creating it again collides on (run, node, iteration). Keep the
+					// GetVersion call behind the status check: evaluated on every activation, it
+					// pins an open run to the old path once replay passes any earlier activation.
+					if exists && existingTracker.status == "pending" &&
+						workflow.GetVersion(ctx, activateTargetOnceChange, workflow.DefaultVersion, 1) >= 1 {
+						// The Supervisor's route must still release it from predecessors it waits on.
+						existingTracker.forceReady = existingTracker.forceReady || routedBySupervisor
+						continue
+					}
 					iteration := 1
 					reviewPass := 1
 					if exists && existingTracker.status == "completed" {
@@ -1456,7 +1466,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 
 					targetNode, _ := GetNodeByID(snap, targetID)
 					var execID uuid.UUID
-					workflow.ExecuteActivity(dbCtx, activities.CreateNodeExecution,
+					createErr := workflow.ExecuteActivity(dbCtx, activities.CreateNodeExecution,
 						activity.CreateNodeExecParams{
 							WorkflowRunID:  params.RunID,
 							TemplateNodeID: targetID,
@@ -1465,6 +1475,28 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 							Label:          targetNode.Label,
 						},
 					).Get(ctx, &execID)
+					// Without its row the target would run under a nil execution id that every API
+					// call refuses. Failing the completing node instead leaves it retryable.
+					if createErr != nil &&
+						workflow.GetVersion(ctx, activateTargetOnceChange, workflow.DefaultVersion, 1) >= 1 {
+						tracker.status = "failed"
+						errMsg := fmt.Sprintf("failed to activate %s: %v", targetNode.Label, createErr)
+						workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
+							activity.UpdateNodeExecStatusParams{
+								RunID:           params.RunID,
+								NodeExecutionID: tracker.execID,
+								Status:          "failed",
+								ErrorMessage:    &errMsg,
+							},
+						).Get(ctx, nil)
+						workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
+							activity.WriteExecutionLogParams{
+								RunID: params.RunID, NodeExecutionID: tracker.execID, Level: "error",
+								Message: errMsg,
+							},
+						).Get(ctx, nil)
+						return
+					}
 
 					nodes[targetID] = &nodeTracker{
 						status:     "pending",
@@ -1809,6 +1841,11 @@ func (f *gateFinalizer) settle(approvalID string, completionCh workflow.Channel)
 
 // gateIssuesOnWorkerChange is the version marker of the roadmap-write-then-issue-filing branch.
 const gateIssuesOnWorkerChange = "gate-issues-on-worker"
+
+// activateTargetOnceChange is the version marker of target activation that leaves a pending
+// target alone and fails the completing node when a target's row cannot be created. Renaming it
+// makes every history recorded with it replay as non-deterministic.
+const activateTargetOnceChange = "activate-target-once"
 
 // asyncFinalizeMode is the finalize_mode a human gate is opened with; the API refuses to
 // finalize an approval on a gate it did not write this marker onto.
