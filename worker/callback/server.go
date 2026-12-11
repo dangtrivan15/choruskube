@@ -48,15 +48,16 @@ func NewServer(port int, handler *Handler, heartbeat *HeartbeatHandler, githubTo
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	return &Server{
-		// ReadTimeout and WriteTimeout stay zero: either would cut a streamed model response short.
-		httpServer: &http.Server{
-			Addr:    fmt.Sprintf(":%d", port),
-			Handler: mux,
-		},
-		drain:     drain,
-		baseBound: shutdownTimeout,
+	// ReadTimeout and WriteTimeout stay zero: either would cut a streamed model response short.
+	httpServer := &http.Server{
+		Addr:    fmt.Sprintf(":%d", port),
+		Handler: mux,
 	}
+	// Without it, shutdown waits out each idle pod's open poll before it can stop polling Temporal.
+	if st, ok := sessionAPI.(interface{ Stop() }); ok {
+		httpServer.RegisterOnShutdown(st.Stop)
+	}
+	return &Server{httpServer: httpServer, drain: drain, baseBound: shutdownTimeout}
 }
 
 // Listen binds the server socket. Call it before Serve so a port conflict surfaces as an error

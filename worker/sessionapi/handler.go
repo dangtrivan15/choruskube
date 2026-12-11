@@ -62,6 +62,9 @@ type Handler struct {
 
 	mu    sync.Mutex
 	cache map[key]cached
+
+	stopping chan struct{}
+	stopOnce sync.Once
 }
 
 type key struct{ run, session uuid.UUID }
@@ -76,7 +79,10 @@ func New(cfg Config) (*Handler, error) {
 	if cfg.Registry == nil {
 		return nil, errors.New("session api needs a Registry")
 	}
-	h := &Handler{reg: cfg.Registry, pollTimeout: cfg.PollTimeout, pollInterval: cfg.PollInterval, cacheTTL: cfg.CacheTTL, cache: map[key]cached{}}
+	h := &Handler{
+		reg: cfg.Registry, pollTimeout: cfg.PollTimeout, pollInterval: cfg.PollInterval, cacheTTL: cfg.CacheTTL,
+		cache: map[key]cached{}, stopping: make(chan struct{}),
+	}
 	if h.pollTimeout <= 0 {
 		h.pollTimeout = defaultPollTimeout
 	}
@@ -87,6 +93,12 @@ func New(cfg Config) (*Handler, error) {
 		h.cacheTTL = defaultCacheTTL
 	}
 	return h, nil
+}
+
+// Stop answers every open and later /work poll at once, as if it had timed out, so a stopping
+// Worker does not wait out the poll of each idle pod. Safe to call more than once.
+func (h *Handler) Stop() {
+	h.stopOnce.Do(func() { close(h.stopping) })
 }
 
 type caller struct {
@@ -248,17 +260,19 @@ func (h *Handler) work(w http.ResponseWriter, r *http.Request, c caller) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-timer.C:
-			if lastErr != nil {
-				slog.Warn("session api: could not read session", "run_id", c.run, "session_id", c.session, "error", lastErr)
-				writeJSON(w, http.StatusServiceUnavailable, "could not read the session")
-				return
-			}
-			w.Header().Set("Cache-Control", "no-store")
-			w.WriteHeader(http.StatusNoContent)
-			return
 		case <-time.After(h.pollInterval):
+			continue
+		case <-timer.C:
+		case <-h.stopping:
 		}
+		if lastErr != nil {
+			slog.Warn("session api: could not read session", "run_id", c.run, "session_id", c.session, "error", lastErr)
+			writeJSON(w, http.StatusServiceUnavailable, "could not read the session")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+		return
 	}
 }
 

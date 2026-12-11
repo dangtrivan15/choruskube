@@ -514,6 +514,8 @@ error, and Claude Code retries it. One server carries callbacks, heartbeats, Git
 model calls, so all of them share the drain:
 
 - a stuck callback connection can hold the process's exit for up to the drain limit too;
+- a warm pod's open poll for work is answered at once, with no work, so an idle pod does not hold
+  the drain; the pod polls again and reaches the next Worker;
 - a new connection during the drain is refused. Claude Code retries a refused model call within
   the budget below, and a heartbeat is sent again on its next tick. A pod's final callback and a
   GitHub-token fetch are not retried;
