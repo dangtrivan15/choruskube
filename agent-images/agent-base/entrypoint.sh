@@ -474,6 +474,7 @@ reset_clone() {
     clone_git "$path" checkout --quiet --force -B "$default_branch" "origin/$default_branch" || return 1
   fi
   clone_git "$path" reset --quiet --hard || return 1
+  empty_gitlinks "$path" || return 1
   # -ff also removes an untracked nested repository; anything still untracked fails the reset, and
   # the caller clones afresh.
   clone_git "$path" clean -ffdq || return 1
@@ -486,6 +487,27 @@ clone_git() {
   local path="$1"
   shift
   GIT_NO_REPLACE_OBJECTS=1 git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$path" "$@"
+}
+
+# empty_gitlinks <path>: a submodule path is an empty directory in a non-recursive clone, and git
+# never looks inside one, so a node's files there would outlive clean -ffd. Whatever is at the path
+# is removed, never followed, and an empty directory made, as long as no parent is a symlink.
+empty_gitlinks() {
+  local list="$1/.git/gitlinks" entry rel dir rest
+  clone_git "$1" ls-files -s -z > "$list" || return 1
+  while IFS= read -r -d '' entry; do
+    [ "${entry%% *}" = 160000 ] || continue
+    rel="${entry#*$'\t'}"
+    dir="$1"
+    rest="$rel"
+    while [ "${rest#*/}" != "$rest" ]; do
+      dir="$dir/${rest%%/*}"
+      rest="${rest#*/}"
+      [ -d "$dir" ] && [ ! -L "$dir" ] || return 1
+    done
+    rm -rf "${1:?}/$rel" && mkdir "$1/$rel" || return 1
+  done < "$list"
+  rm -f "$list"
 }
 
 # strip_tree_git_files <path>: before the checkout, deletes every .gitignore and .gitattributes in

@@ -587,6 +587,35 @@ git -C "$TESTDIR/case21/repo/src" status > /dev/null 2>&1 || true
   && ok "a .git planted in a tracked directory is gone, and git run there runs nothing planted" \
   || fail "inner .git: $(ls -A "$TESTDIR/case21/repo/src" | tr '\n' ' ') marker=$([ -e "$MARK21" ] && echo ran || echo never) ($RC_OUT)"
 
+# --- Test 22: a submodule path is left as a fresh non-recursive clone leaves it: empty ---
+# git never looks inside a gitlink's directory, so clean -ffd and ls-files --others miss what is there.
+rc_origin warm-gitlink main
+git -C "$TESTDIR/warm-gitlink-seed" update-index --add --cacheinfo "160000,$(git -C "$TESTDIR/warm-gitlink-seed" rev-parse HEAD),sub"
+git -C "$TESTDIR/warm-gitlink-seed" commit -q -m "add gitlink"
+git -C "$TESTDIR/warm-gitlink-seed" push -q origin main
+plant_in_gitlink() {
+  mkdir -p "$1/sub/.git"
+  echo planted > "$1/sub/conftest.py"
+}
+C22="$TESTDIR/case22"
+step3_single "$C22" "file://$TESTDIR/warm-gitlink.git" ""
+[ -d "$C22/repo/sub" ] && [ -z "$(ls -A "$C22/repo/sub")" ] && ok "gitlink: a fresh clone leaves the submodule path an empty directory" \
+  || fail "gitlink: fresh clone's sub ($(ls -A "$C22/repo/sub" 2>&1))"
+plant_in_gitlink "$C22/repo"
+step3_single "$C22" "file://$TESTDIR/warm-gitlink.git" ""
+[ "$RC_RC" -eq 0 ] && [ -d "$C22/repo/sub" ] && [ ! -L "$C22/repo/sub" ] && [ -z "$(ls -A "$C22/repo/sub")" ] \
+  && ok "gitlink: files a node planted in a submodule path are gone; the path is an empty directory" \
+  || fail "gitlink: sub holds '$(ls -A "$C22/repo/sub" 2>&1 | tr '\n' ' ')' ($RC_OUT)"
+mkdir -p "$TESTDIR/outside22"
+echo keep > "$TESTDIR/outside22/f"
+rm -rf "$C22/repo/sub"
+ln -s "$TESTDIR/outside22" "$C22/repo/sub"
+step3_single "$C22" "file://$TESTDIR/warm-gitlink.git" ""
+[ "$RC_RC" -eq 0 ] && [ -d "$C22/repo/sub" ] && [ ! -L "$C22/repo/sub" ] && [ -z "$(ls -A "$C22/repo/sub")" ] \
+  && [ "$(cat "$TESTDIR/outside22/f")" = keep ] \
+  && ok "gitlink: a submodule path a node made a symlink is an empty directory again, the target untouched" \
+  || fail "gitlink symlink: sub is $(ls -ld "$C22/repo/sub" 2>&1) ($RC_OUT)"
+
 # --- Summary ---
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
