@@ -453,11 +453,12 @@ finish_repo_bases() {
 # --- Step 3: Clone repo(s) if configured ---
 # reset_clone <url> <path> <run branch>: in a warm pod, brings the clone an earlier node left at
 # <path> to where a fresh clone would start, on a fresh .git: the old one's index, refs and objects
-# could show content origin does not hold. `clean -fd`, never -x: git-ignored caches survive.
+# could show content origin does not hold. `clean -ffd`, never -x: git-ignored caches survive.
 reset_clone() {
-  local url="$1" path="${2%/}" branch="$3" default_branch
+  local url="$1" path="${2%/}" branch="$3" default_branch untracked
   [ -e "$path" ] || [ -L "$path" ] || return 1
   sanitize-clone "$path" "$url" || return 1
+  strip_tree_git_files "$path" || return 1
   clone_git "$path" fetch --quiet --depth 1 origin || return 1
   # A fetch sets no origin/HEAD, which a clone takes from the remote to name the default branch.
   clone_git "$path" remote set-head origin --auto > /dev/null || return 1
@@ -473,8 +474,10 @@ reset_clone() {
     clone_git "$path" checkout --quiet --force -B "$default_branch" "origin/$default_branch" || return 1
   fi
   clone_git "$path" reset --quiet --hard || return 1
-  drop_untracked_gitignores "$path" || return 1
-  clone_git "$path" clean -fdq
+  # -ff also removes an untracked nested repository; anything still untracked fails the reset, and
+  # the caller clones afresh.
+  clone_git "$path" clean -ffdq || return 1
+  untracked=$(clone_git "$path" ls-files --others --exclude-standard) && [ -z "$untracked" ]
 }
 
 # clone_git <path> <git args>: git in a reused clone. Global config stays: the fetch needs the
@@ -485,22 +488,16 @@ clone_git() {
   GIT_NO_REPLACE_OBJECTS=1 git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$path" "$@"
 }
 
-# drop_untracked_gitignores <path>: an untracked .gitignore can hide untracked files from clean -fd.
-# Runs once the checkout says what is tracked; each pass may uncover one in a directory the last
-# pass's file ignored, while ignore rules the repo commits still keep theirs out of reach.
-drop_untracked_gitignores() {
-  local list="$1/.git/untracked-gitignores" pass f
-  for pass in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
-    clone_git "$1" ls-files -z --others --exclude-standard -x '!.gitignore' -- ':(glob)**/.gitignore' > "$list" || return 1
-    if [ ! -s "$list" ]; then
-      rm -f "$list"
-      return 0
-    fi
-    while IFS= read -r -d '' f; do
-      rm -f -- "$1/$f"
-    done < "$list"
-  done
-  return 1
+# strip_tree_git_files <path>: before the checkout, deletes every .gitignore and .gitattributes in
+# the working tree and every .git below its root: an earlier node's copies would hide untracked
+# files, rewrite what the checkout writes, or run a config. The checkout restores tracked ones.
+strip_tree_git_files() {
+  (
+    cd "$1" || exit 1
+    find . -path ./.git -prune -o \( -name .git -o -name .gitignore -o -name .gitattributes \) -prune -exec rm -rf {} + \
+      || exit 1
+    [ -z "$(find . -path ./.git -prune -o \( -name .git -o -name .gitignore -o -name .gitattributes \) -print)" ]
+  )
 }
 
 REPOS_JSON=$(jq -r '.repos // empty' "$CONFIG_FILE")

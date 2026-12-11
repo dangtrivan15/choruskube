@@ -189,7 +189,13 @@ for action in $(jq -r '.test_actions // [] | .[]' "$cfg"); do
       ;;
     observe)
       {
-        kill -0 "$(cat "$SB/leftover.pid")" 2>/dev/null && echo "leftover=alive" || echo "leftover=gone"
+        # A killed process stays a zombie until reaped, and kill -0 still answers for it.
+        lp=$(cat "$SB/leftover.pid")
+        if kill -0 "$lp" 2>/dev/null && [ "$(cut -d' ' -f3 "/proc/$lp/stat" 2>/dev/null)" != Z ]; then
+          echo "leftover=alive"
+        else
+          echo "leftover=gone"
+        fi
         [ -e "$SB/workspace/out/marker" ] && echo "out=kept" || echo "out=gone"
         [ -e "$SB/workspace/in/input" ] && echo "in=kept" || echo "in=gone"
         for f in agent-progress agent-runtime choruskube-repo-bases agent_last_event_count node.err; do
@@ -212,9 +218,17 @@ for action in $(jq -r '.test_actions // [] | .[]' "$cfg"); do
         "$(jq -r .callback_url "$cfg")"
       ;;
     lock)
-      mkdir -p "$repo/locked"
-      touch "$repo/locked/f"
-      chmod 555 "$repo/locked"
+      mkdir -p "$repo/locked/inner"
+      touch "$repo/locked/f" "$repo/locked/inner/g"
+      chmod 000 "$repo/locked/inner" "$repo/locked"
+      ;;
+    foreign_dir)
+      mkdir -p "$repo/build-out"
+      echo out > "$repo/build-out/f"
+      chown -R 12345 "$repo/build-out"
+      ;;
+    observe_locked)
+      [ -e "$repo/locked" ] && echo "locked=kept" >> "$rec/observed" || echo "locked=gone" >> "$rec/observed"
       ;;
     wipe_state) rm -rf "$SB/tmp/choruskube-node" ;;
     wipe_snapshot) rm -rf "$SB/tmp/choruskube-home" ;;
@@ -654,25 +668,37 @@ run_loop "$SB"
   && ok "a node that already called back: the second callback gets 409 and the loop carries on to end" \
   || fail "callback then exit 1 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 
-# --- Test 17: an untracked file the next node's reset cannot remove fails that node, reported ---
-# Clean-up runs no git on the node's .git, so this surfaces at the next node's Step 3.
-if [ "$(id -u)" = 0 ]; then
-  skip "an unremovable untracked file fails the next node (root removes any file)"
+# --- Test 17: a directory under a clone that another uid owns ends the pod at release ---
+# The next node's reset could not remove it, so no next node may get the pod.
+if [ "$(id -u)" != 0 ]; then
+  skip "another uid's directory under a clone ends the pod (only root can create one in the sandbox)"
 else
   SB=$(new_sandbox clean-fails)
   with_repo "$SB"
   REPO_CFG=$(jq -n --arg u "file://$SB/origin.git" '{repo_url: $u}')
-  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$(jq -c '. + {test_actions: ["step3_or_die"]}' <<< "$REPO_CFG")")" \
-    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], callback: [{status: 200}], end: [{status: 204}],
-      work: [$w2, {status: 410}]}')"
-  node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "lock"]}' <<< "$REPO_CFG")" > "$SB/workspace/config.json"
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$REPO_CFG")" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "foreign_dir"]}' <<< "$REPO_CFG")" > "$SB/workspace/config.json"
   run_loop "$SB"
-  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack callback end" ] \
-    && jq -s -e 'map(select(.route == "callback")) | length == 1 and (.[0].body | fromjson | .node_execution_id == "exec-2" and .status == "failed")' \
-      "$SB/requests.log" > /dev/null \
-    && ok "an untracked file the next node's reset cannot remove fails that node: reported failed, the pod ends" \
-    || fail "unremovable untracked file (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && [ ! -e "$SB/records/exec-2" ] \
+    && grep -q 'another uid' "$SB/loop.out" \
+    && ok "a directory under a clone that another uid owns ends the pod at release" \
+    || fail "foreign-owned dir under a clone (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+  chmod -R u+w "$SB" 2> /dev/null || true
 fi
+
+# --- Test 26: a directory the node made unreadable is opened up, and the pod is still reused ---
+SB=$(new_sandbox locked-dir)
+with_repo "$SB"
+REPO_CFG=$(jq -n --arg u "file://$SB/origin.git" '{repo_url: $u}')
+start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$(jq -c '. + {test_actions: ["step3", "observe_locked"]}' <<< "$REPO_CFG")")" \
+  '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
+node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "lock"]}' <<< "$REPO_CFG")" > "$SB/workspace/config.json"
+run_loop "$SB"
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] \
+  && observed "$SB" exec-2 locked=gone && ! grep -q '^step3 failed' "$SB/records/exec-2/observed" \
+  && ok "a mode-000 directory the node owns is opened, cleaned by the next reset, and the pod reused" \
+  || fail "mode-000 dir (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/records/exec-2/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
 
 # --- Test 18: a node that wipes the loop's state dir does not stop the next one ---
 SB=$(new_sandbox state-wiped)

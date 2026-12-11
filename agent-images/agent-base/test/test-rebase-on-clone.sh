@@ -544,7 +544,50 @@ forged_reset case18 forge_loose_object
   && ok "a tampered loose object is not used" \
   || fail "tampered loose object: shown.txt is '$(cat "$TESTDIR/case18/repo/shown.txt")' ($RC_OUT)"
 
+# --- Tests 19-21: what a node leaves in the working tree cannot shape the next node's checkout ---
+mkdir -p "$TESTDIR/warm-forged-seed/src"
+rc_commit warm-forged main src/a.txt tracked-in-src
+MARK21="$TESTDIR/ran21"
+printf '#!/bin/bash\ntouch "%s"\n' "$MARK21" > "$TESTDIR/evil21"
+chmod +x "$TESTDIR/evil21"
+
+# An untracked nested repository: clean -fd steps over a directory that holds a .git.
+plant_nested_repo() {
+  git init -q "$1/tool"
+  echo planted > "$1/tool/conftest.py"
+}
+forged_reset case19 plant_nested_repo
+[ "$RC_RC" -eq 0 ] && [ ! -e "$TESTDIR/case19/repo/tool" ] \
+  && ok "an untracked nested repository holding a file is gone after the reset" \
+  || fail "nested repo: $(ls -A "$TESTDIR/case19/repo/tool" 2>/dev/null | tr '\n' ' ') ($RC_OUT)"
+
+# An untracked .gitattributes would make the checkout write every tracked file through it.
+plant_gitattributes() {
+  printf '* text eol=crlf\n' > "$1/.gitattributes"
+}
+forged_reset case20 plant_gitattributes
+DIFFER=""
+while IFS= read -r f; do
+  cmp -s <(git -C "$TESTDIR/warm-forged.git" cat-file blob "main:$f") "$TESTDIR/case20/repo/$f" || DIFFER="$DIFFER $f"
+done < <(git -C "$TESTDIR/warm-forged.git" ls-tree -r --name-only main)
+[ "$RC_RC" -eq 0 ] && [ -z "$DIFFER" ] && [ ! -e "$TESTDIR/case20/repo/.gitattributes" ] \
+  && ok "an untracked .gitattributes: every file the reset writes is byte-identical to origin's blob" \
+  || fail "gitattributes: differ from origin:$DIFFER ($RC_OUT)"
+
+# A .git planted inside a tracked directory: git run there would read its config.
+plant_inner_git() {
+  git init -q "$1/src"
+  git -C "$1/src" config core.fsmonitor "$TESTDIR/evil21"
+}
+forged_reset case21 plant_inner_git
+rm -f "$MARK21"
+git -C "$TESTDIR/case21/repo/src" status > /dev/null 2>&1 || true
+[ "$RC_RC" -eq 0 ] && [ ! -e "$TESTDIR/case21/repo/src/.git" ] && [ ! -e "$MARK21" ] \
+  && [ "$(cat "$TESTDIR/case21/repo/src/a.txt")" = tracked-in-src ] \
+  && ok "a .git planted in a tracked directory is gone, and git run there runs nothing planted" \
+  || fail "inner .git: $(ls -A "$TESTDIR/case21/repo/src" | tr '\n' ' ') marker=$([ -e "$MARK21" ] && echo ran || echo never) ($RC_OUT)"
+
 # --- Summary ---
-echo """"
+echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -403,6 +403,33 @@ drop_node_gits() {
   return "$rc"
 }
 
+# open_node_dirs: makes each directory under the clones that this uid owns readable, writable and
+# searchable again, so the runtime reset, the loop and the next node's reset can remove its contents.
+open_node_dirs() {
+  local clone url
+  while IFS=$'\t' read -r clone url; do
+    clone="${clone%/}"
+    [ -n "$clone" ] && [ -d "$clone" ] && [ ! -L "$clone" ] || continue
+    find "$clone" -type d -user "$MY_UID" ! -perm -700 -exec chmod u+rwx {} \; 2> /dev/null || true
+  done <<< "$NODE_CLONES"
+}
+
+# clones_removable: fails when a directory under a clone, outside .git, belongs to another uid or
+# cannot be read: the next node's reset could not remove what is in it, so no node may get the pod.
+clones_removable() {
+  local clone url foreign rc=0
+  while IFS=$'\t' read -r clone url; do
+    clone="${clone%/}"
+    [ -n "$clone" ] && [ -d "$clone" ] && [ ! -L "$clone" ] || continue
+    if ! foreign=$(cd "$clone" && find . -path ./.git -prune -o -type d ! -user "$MY_UID" -print 2> /dev/null) \
+      || [ -n "$foreign" ]; then
+      log "a directory under $clone belongs to another uid or cannot be read${foreign:+: ${foreign%%$'\n'*}}"
+      rc=1
+    fi
+  done <<< "$NODE_CLONES"
+  return "$rc"
+}
+
 # cleanup: leaves the pod as a fresh one would start but for the clones' working trees, which the
 # next node's driver resets, and $HOME's caches. Fails when the next node could still see this
 # one's containers, agent memory, files outside the clones, $HOME changes or git state.
@@ -422,6 +449,7 @@ cleanup() {
       || log "could not prune the node's volumes"
     docker network prune --force > /dev/null 2>&1 || true
   fi
+  open_node_dirs
   while IFS=$'\t' read -r clone url; do
     clone="${clone%/}"
     [ -n "$clone" ] || continue
@@ -438,6 +466,7 @@ cleanup() {
   PRUNE_OWN_ONLY=1 prune "${STATE_DIR%/*}" "" "${STATE_DIR##*/}" "${HOME_SNAPSHOT##*/}" || rc=1
   restore_home || rc=1
   drop_node_gits || rc=1
+  clones_removable || rc=1
   # Clean-up's own commands ran after the first kill; whatever they left goes too.
   kill_leftovers
   return "$rc"
