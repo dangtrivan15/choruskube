@@ -178,12 +178,17 @@ func clientOptions(f Fleet, cfg Config, tokens *tokenCache, key string) client.O
 	return opts
 }
 
+// A node whose handover a stop cuts fails until a person retries it; the margin covers the launch or
+// report after the handover. The stop follows the callback server's drain, so a deployment's stop
+// grace period must cover both (worker/README.md).
+const workerStopTimeout = activity.HandoverWait + 30*time.Second
+
 // fleetWorkerOptions is shared by serve and worker/temporal_methods_test.go, so the options the
 // test pins are the ones production actually runs. Activities only. This process never holds
 // workflow code -- DAG semantics are replay-deterministic and stay on the side that deploys
 // them -- so polling for workflow tasks would claim work it cannot execute.
 func fleetWorkerOptions() tworker.Options {
-	return tworker.Options{DisableWorkflowWorker: true}
+	return tworker.Options{DisableWorkflowWorker: true, WorkerStopTimeout: workerStopTimeout}
 }
 
 // fleetKey identifies a Fleet across successive FleetProvider.Fleets calls, so a renewed

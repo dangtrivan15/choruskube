@@ -78,6 +78,13 @@ later one.
 that does not forward that interface keeps one pod per node. Its session pods would never have their deadline
 extended, so the executor would kill them mid-node.
 
+**A stopping Worker waits out a handover.** AI activities are never retried, so a node whose handover a Worker stop
+cut would fail until a person retries it. After the callback server's drain, the Worker therefore lets an activity in
+flight finish for up to 90 s: the 60 s handover, plus 30 s for the launch or report after it. A deployment's stop
+grace period must cover the drain plus those 90 s, which supersedes the grace period of the drain limit plus 30 s,
+and the cut at the drain's end, in
+[2026-12-04---01-the-agent-never-holds-the-claude-token-the-worker-adds-it](2026-12-04---01-the-agent-never-holds-the-claude-token-the-worker-adds-it.md).
+
 ### Inside the pod
 
 `agent-images/agent-base/session-loop` is the image's entrypoint. Given a session id and token, it:

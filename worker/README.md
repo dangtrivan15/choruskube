@@ -513,8 +513,15 @@ model calls, so all of them share the drain:
 - a new connection during the drain is refused. Claude Code retries a refused model call within
   the budget below, and a heartbeat is sent again on its next tick. A pod's final callback and a
   GitHub-token fetch are not retried;
-- the process keeps polling Temporal until the drain ends, so a synchronous activity still running
-  then is cut, and Temporal retries it after its timeout.
+- the process keeps polling Temporal until the drain ends. It then stops polling and lets an activity
+  still running finish for up to 90 s, long enough for a node's 60 s handover to a warm pod and the
+  launch or report after it. An activity still running after that is cut. Temporal retries it after
+  its timeout, except a node's activity, which is never retried: its node fails until a person
+  retries it.
+
+**The stop grace period must cover the drain plus those 90 s.** They run one after the other, and
+the 90 s are spent only while an activity is in flight. A shorter grace period kills the Worker
+mid-drain, or cuts a node's handover and fails that node.
 
 **Claude Code's retry budget.** Claude Code 2.1.280 retries a failed model call 10 times, waiting
 min(500 ms · 2ⁿ⁻¹, 32 s) before retry n, plus up to 25% jitter, so it gives up about 160–200 s
@@ -560,7 +567,7 @@ spec:
     rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
   template:
     spec:
-      terminationGracePeriodSeconds: 630   # MODEL_PROXY_DRAIN_TIMEOUT plus 30 s
+      terminationGracePeriodSeconds: 720   # MODEL_PROXY_DRAIN_TIMEOUT, the 90 s stop, plus 30 s
       containers:
         - name: worker
           readinessProbe:
@@ -570,7 +577,8 @@ spec:
 - The readiness probe keeps the old Worker running until the new one listens on its callback
   port. Without one, Kubernetes counts the new pod ready as soon as its container starts, before
   it has registered.
-- A grace period shorter than the drain limit plus 30 s lets Kubernetes kill the Worker mid-drain.
+- A grace period shorter than the drain limit, the 90 s stop and 30 s lets Kubernetes kill the Worker
+  mid-drain or mid-handover.
 
 ### Stop-first: a drain within the retry budget
 
@@ -580,10 +588,12 @@ it exits. With the `10m` default and a stop grace period raised to fit it, model
 and heartbeats would be refused for minutes, longer than Claude Code retries. Instead, either:
 
 - set `MODEL_PROXY_DRAIN_TIMEOUT=90s`, which leaves the new Worker over a minute to start within the
-  budget, with a stop grace period to match: `terminationGracePeriodSeconds: 120`, or
-  `stop_grace_period: 2m` in compose; or
+  budget, with a stop grace period that also covers the 90 s stop: `terminationGracePeriodSeconds: 210`,
+  or `stop_grace_period: 3m30s` in compose. Only a stop that finds an activity in flight, such as a
+  node's handover, spends any of those 90 s, and only then can the gap outlast the retry budget; or
 - leave Docker's default 10 s stop timeout, which cuts the drain at 10 s: in-flight model calls
-  are cut and retried, as before the drain existed.
+  are cut and retried, as before the drain existed, and a node's handover in flight is cut, which
+  fails that node until a person retries it.
 
 ## Executor configuration
 

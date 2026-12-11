@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dangtrivan15/choruskube/worker/activity"
 	"github.com/dangtrivan15/choruskube/worker/callback"
 	credprov "github.com/dangtrivan15/choruskube/worker/credential"
 	"github.com/dangtrivan15/choruskube/worker/modelproxy"
@@ -424,4 +425,13 @@ func TestRun_OneProxyRoutePerVendor(t *testing.T) {
 		assert.NotNil(t, proxies.stores[vendor], vendor)
 		assert.NotNil(t, proxies.routes[modelproxy.RoutePattern(vendor)], vendor)
 	}
+}
+
+// AI activities are never retried, so a stop that cancels one mid-handover fails its node until a
+// person retries it.
+func TestFleetWorkerOptions_StopWaitsOutAHandover(t *testing.T) {
+	opts := fleetWorkerOptions()
+	assert.True(t, opts.DisableWorkflowWorker)
+	assert.GreaterOrEqual(t, opts.WorkerStopTimeout, activity.HandoverWait+30*time.Second,
+		"a stop waits out the handover, plus the launch or report that follows it")
 }

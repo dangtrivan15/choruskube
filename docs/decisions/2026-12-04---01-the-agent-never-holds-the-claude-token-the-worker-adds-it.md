@@ -1,6 +1,6 @@
 # The agent never holds the Claude token: the Worker adds it
 
-**Status:** current; the pod environment it gives every AI node (Claude Code names for all runtimes) is superseded: the Worker sets only the neutral `CHORUSKUBE_MODEL_BASE_URL` and `JOB_SECRET`, and the Claude adapter maps them to `ANTHROPIC_BASE_URL` and the stand-in; the vendor-keyed names are recorded in [2026-12-10---01-the-worker-and-the-agent-speak-only-the-vendor-keyed-names](2026-12-10---01-the-worker-and-the-agent-speak-only-the-vendor-keyed-names.md)
+**Status:** current; the pod environment it gives every AI node (Claude Code names for all runtimes) is superseded: the Worker sets only the neutral `CHORUSKUBE_MODEL_BASE_URL` and `JOB_SECRET`, and the Claude adapter maps them to `ANTHROPIC_BASE_URL` and the stand-in; the vendor-keyed names are recorded in [2026-12-10---01-the-worker-and-the-agent-speak-only-the-vendor-keyed-names](2026-12-10---01-the-worker-and-the-agent-speak-only-the-vendor-keyed-names.md); its grace period of the drain limit plus 30 s, and its cut of an activity still running when the drain ends, are superseded by [2026-12-11---01-an-agent-pod-outlives-its-node](2026-12-11---01-an-agent-pod-outlives-its-node.md): after the drain the Worker lets an activity in flight finish for up to 90 s, and the grace period must cover that too
 
 ## Context
 
