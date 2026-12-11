@@ -92,6 +92,10 @@ public class WorkerAgentSessionController {
         if (!authorize(http, runId)) {
             return unauthorized();
         }
+        required(request.launchSpec(), "launchSpec");
+        required(request.tokenHash(), "tokenHash");
+        required(request.firstNodeExecutionId(), "firstNodeExecutionId");
+        required(request.deadlineAt(), "deadlineAt");
         requireExecInRun(runId, request.firstNodeExecutionId());
         UUID id = sessions.create(
                 runId, request.launchSpec(), request.tokenHash(), request.firstNodeExecutionId(), request.deadlineAt());
@@ -104,6 +108,8 @@ public class WorkerAgentSessionController {
         if (!authorize(http, runId)) {
             return unauthorized();
         }
+        required(request.launchSpec(), "launchSpec");
+        required(request.nodeExecutionId(), "nodeExecutionId");
         if (request.work() != null && request.work().path("env").has("JOB_SECRET")) {
             throw new BadRequestException("work must not carry a node secret");
         }
@@ -148,43 +154,47 @@ public class WorkerAgentSessionController {
     @PostMapping("/agent-sessions/{id}/hello")
     public ResponseEntity<Void> hello(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody TokenRequest r) {
-        return transition(http, runId, id, () -> sessions.hello(id, r.tokenHash()));
+        return transition(http, runId, id, () -> sessions.hello(id, required(r.tokenHash(), "tokenHash")));
     }
 
     @PostMapping("/agent-sessions/{id}/ack")
     public ResponseEntity<Void> ack(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody AckRequest r) {
-        return transition(http, runId, id, () -> {
-            if (r.jobSecretHash() == null || r.jobSecretHash().isBlank()) {
-                throw new BadRequestException("jobSecretHash is required");
-            }
-            return sessions.acknowledge(id, r.tokenHash(), r.nodeExecutionId(), r.jobSecretHash());
-        });
+        return transition(
+                http,
+                runId,
+                id,
+                () -> sessions.acknowledge(
+                        id,
+                        required(r.tokenHash(), "tokenHash"),
+                        required(r.nodeExecutionId(), "nodeExecutionId"),
+                        required(r.jobSecretHash(), "jobSecretHash")));
     }
 
     @PostMapping("/agent-sessions/{id}/release")
     public ResponseEntity<Void> release(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody TokenRequest r) {
-        return transition(http, runId, id, () -> sessions.release(id, r.tokenHash()));
+        return transition(http, runId, id, () -> sessions.release(id, required(r.tokenHash(), "tokenHash")));
     }
 
     @PostMapping("/agent-sessions/{id}/end")
     public ResponseEntity<Void> end(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody TokenRequest r) {
-        return transition(http, runId, id, () -> sessions.end(id, r.tokenHash()));
+        return transition(http, runId, id, () -> sessions.end(id, required(r.tokenHash(), "tokenHash")));
     }
 
     @PostMapping("/agent-sessions/{id}/abandon")
     public ResponseEntity<Void> abandon(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody AbandonRequest r) {
-        return transition(http, runId, id, () -> sessions.abandon(id, r.nodeExecutionId()));
+        return transition(
+                http, runId, id, () -> sessions.abandon(id, required(r.nodeExecutionId(), "nodeExecutionId")));
     }
 
     @PostMapping("/agent-sessions/{id}/finished")
     public ResponseEntity<Void> finished(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody FinishedRequest r) {
         return transition(http, runId, id, () -> {
-            sessions.finished(id, r.nodeExecutionId(), r.ok());
+            sessions.finished(id, required(r.nodeExecutionId(), "nodeExecutionId"), r.ok());
             return true;
         });
     }
@@ -193,7 +203,7 @@ public class WorkerAgentSessionController {
     public ResponseEntity<Void> deadline(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody DeadlineRequest r) {
         return transition(http, runId, id, () -> {
-            sessions.moveDeadline(id, r.deadlineAt());
+            sessions.moveDeadline(id, required(r.deadlineAt(), "deadlineAt"));
             return true;
         });
     }
@@ -202,10 +212,7 @@ public class WorkerAgentSessionController {
     public ResponseEntity<Void> pod(
             HttpServletRequest http, @PathVariable UUID runId, @PathVariable UUID id, @RequestBody PodRequest r) {
         return transition(http, runId, id, () -> {
-            if (r.podName() == null || r.podName().isBlank()) {
-                throw new BadRequestException("podName is required");
-            }
-            sessions.setPodName(id, r.podName());
+            sessions.setPodName(id, required(r.podName(), "podName"));
             return true;
         });
     }
@@ -238,6 +245,14 @@ public class WorkerAgentSessionController {
         return change.getAsBoolean()
                 ? ResponseEntity.noContent().build()
                 : ResponseEntity.status(HttpStatus.CONFLICT).build();
+    }
+
+    /** Answers 400 for a missing field, or a blank string one. */
+    private static <T> T required(T value, String field) {
+        if (value == null || (value instanceof String text && text.isBlank())) {
+            throw new BadRequestException(field + " is required");
+        }
+        return value;
     }
 
     /** A missing and a foreign execution answer alike, so a session is never bound across runs. */
