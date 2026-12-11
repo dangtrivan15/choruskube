@@ -17,7 +17,7 @@ fail() { FAIL=$((FAIL + 1)); echo "  FAIL: $1"; }
 has() { grep -x -F -e "$2" "$1" >/dev/null 2>&1; }
 hasre() { grep -E -e "$2" "$1" >/dev/null 2>&1; }
 
-TOOLS="report-result fetch-github-token check-decision list-decisions send-heartbeat send-callback record-base artifact create-proposal list-proposals register-pr check-prs update-proposal create-story create-task create-dependency create-milestone get-roadmap-graph propose-roadmap update-task-status run-all-tests harvest-junit.js heavy-job-shim system_prompt.md session-loop"
+TOOLS="report-result fetch-github-token check-decision list-decisions send-heartbeat send-callback record-base artifact create-proposal list-proposals register-pr check-prs update-proposal create-story create-task create-dependency create-milestone get-roadmap-graph propose-roadmap update-task-status run-all-tests harvest-junit.js heavy-job-shim system_prompt.md session-loop sanitize-clone"
 
 if [ ! -f "$BASE_DF" ]; then
   fail "agent-base/Dockerfile exists ($BASE_DF)"
@@ -68,7 +68,7 @@ for t in $TOOLS; do
         && ok "$t is in the chmod +x list" || fail "$t is in the chmod +x list" ;;
   esac
 done
-[ "$n" = 25 ] && ok "25 tool files checked" || fail "tool count $n"
+[ "$n" = 26 ] && ok "26 tool files checked" || fail "tool count $n"
 
 [ -f "$BASE/.dockerignore" ] && has "$BASE/.dockerignore" Dockerfile && has "$BASE/.dockerignore" .dockerignore \
   && ok "agent-base/.dockerignore lists Dockerfile and .dockerignore" || fail "agent-base/.dockerignore"

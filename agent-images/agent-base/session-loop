@@ -6,12 +6,20 @@ set -euo pipefail
 
 DRIVER=/usr/local/bin/entrypoint.sh
 FIRST_CONFIG=/workspace/config.json
+WORKSPACE=/workspace
 STATE_DIR=/tmp/choruskube-node
 NODE_CONFIG="$STATE_DIR/config.json"
 WORK_FILE="$STATE_DIR/work.json"
 RESPONSE_FILE="$STATE_DIR/response.json"
-# What a node's driver leaves in /tmp; the next node's driver would read it as its own.
-DRIVER_TMP_STATE=(/tmp/agent-runtime /tmp/agent_last_event_count /tmp/agent-progress /tmp/choruskube-repo-bases)
+# Beside STATE_DIR: clean-up keeps exactly these two entries of their directory.
+HOME_SNAPSHOT=/tmp/choruskube-home
+SNAPSHOT_CAP_KIB=1048576
+# $HOME's download caches, which a node's successors reuse; everything else in $HOME is restored.
+HOME_KEEP=(.gradle/caches .gradle/wrapper .m2/repository .npm .cache go/pkg/mod .cargo/registry)
+MOUNTINFO=/proc/self/mountinfo
+# The loop's own commands come only from root-owned directories: an image may put a $HOME directory,
+# where a node can plant a binary, ahead of them on PATH.
+LOOP_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 log() { echo "session-loop: $*"; }
 
@@ -46,6 +54,10 @@ if ! [[ "$LOOP_TOKEN" =~ $TOKEN_RE && "$LOOP_SESSION" =~ $ID_RE && "$RUN" =~ $ID
   exec "$DRIVER"
 fi
 
+NODE_PATH="$PATH"
+PATH="$LOOP_PATH"
+HOME_DIR="${HOME%/}"
+
 # runtime_resets: whether the pod's runtime can wipe what its agent remembered. A pod whose node
 # names no runtime runs no agent, so it has nothing to wipe.
 runtime_resets() {
@@ -60,7 +72,8 @@ runtime_resets() {
 }
 
 # call <method> <route> [json body]: prints the HTTP status, 000 when the Worker gave no answer.
-# The headers travel in curl's config on stdin, which keeps the token off every command line.
+# The headers travel in curl's config on stdin, which keeps the token off every command line; -q
+# keeps a node's ~/.curlrc out of it.
 call() {
   local max=15 status
   [ "$2" != work ] || max=45
@@ -69,7 +82,7 @@ call() {
   state_dir 2>/dev/null || true
   rm -f "$RESPONSE_FILE"
   status=$(printf 'header = "Authorization: Bearer %s"\nheader = "X-Choruskube-Session: %s"\nheader = "X-Choruskube-Run: %s"\n' \
-    "$LOOP_TOKEN" "$LOOP_SESSION" "$RUN" | curl -K - "${args[@]}" "$WORKER_URL/api/v1/session/$2") || status=000
+    "$LOOP_TOKEN" "$LOOP_SESSION" "$RUN" | curl -q -K - "${args[@]}" "$WORKER_URL/api/v1/session/$2") || status=000
   echo "$status"
 }
 
@@ -117,7 +130,7 @@ report_failure() {
       resume_at: null, session_id: null, session_artifact_path: null}')
   while :; do
     status=$(printf 'header = "Authorization: Bearer %s"\n' "$NODE_SECRET" \
-      | curl -K - -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+      | curl -q -K - -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
         --connect-timeout 5 --max-time 15 --data-binary "$body" "$NODE_CALLBACK_URL") || status=000
     [ "$status" = 000 ] && [ "$tries" -lt 3 ] || break
     sleep "$tries"
@@ -149,6 +162,7 @@ run_node() {
     if [ -n "$2" ]; then
       node_env "$1" "$2"
     fi
+    export PATH="$NODE_PATH"
     export CHORUSKUBE_CONFIG="$NODE_CONFIG"
     exec "$DRIVER" < /dev/null
   ) &
@@ -175,6 +189,14 @@ node_env() {
   export JOB_SECRET="$1"
 }
 
+# serve_one_node <why>: runs the first node and ends the pod, which is never offered to another.
+serve_one_node() {
+  log "$1; this pod serves one node"
+  run_node "" ""
+  [ "$NODE_RC" -eq 0 ] || report_failure "$NODE_RC"
+  end_and_exit
+}
+
 # kill_leftovers: TERM, then KILL, whatever the node left running.
 kill_leftovers() {
   local i
@@ -198,11 +220,178 @@ leftovers_remain() {
   [ "$$" = 1 ] && kill -0 -1 2>/dev/null
 }
 
+# read_mounts: MOUNTS becomes every mount point of the pod, so clean-up leaves them and what they hold.
+read_mounts() {
+  local _id _parent _dev _root point _rest
+  MOUNTS=()
+  [ -r "$MOUNTINFO" ] || return 0
+  while read -r _id _parent _dev _root point _rest; do
+    case "$point" in *\\*) point=$(printf '%b' "$point") ;; esac
+    MOUNTS+=("$point")
+  done < "$MOUNTINFO"
+}
+
+# mount_role <path>: MROLE becomes mount, ancestor (a mount lies below it) or none.
+mount_role() {
+  local m
+  MROLE=none
+  for m in ${MOUNTS[@]+"${MOUNTS[@]}"}; do
+    [ "$m" != "$1" ] || { MROLE=mount; return 0; }
+    case "$m" in "$1"/*) MROLE=ancestor ;; esac
+  done
+}
+
+# keep_role <rel> <kept rel...>: ROLE becomes keep, ancestor (a kept path lies below it) or other.
+keep_role() {
+  local rel="$1" k
+  shift
+  ROLE=other
+  for k in "$@"; do
+    [ "$k" != "$rel" ] || { ROLE=keep; return 0; }
+    case "$k" in "$rel"/*) ROLE=ancestor ;; esac
+  done
+}
+
+# remove_path <path>: rm -rf, which never follows a symlink; a directory a node made unwritable is
+# opened up and tried again. Only a real directory is chmod-ed: chmod follows a symlink it is given.
+remove_path() {
+  if ! rm -rf "$1" 2> /dev/null && [ -d "$1" ] && [ ! -L "$1" ]; then
+    chmod -R u+rwx "$1" 2> /dev/null || true
+    rm -rf "$1" 2> /dev/null || true
+  fi
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    log "could not remove $1"
+    return 1
+  fi
+}
+
+# prune <root> <rel> <kept rel...>: removes everything under root/rel but the kept paths, the real
+# directories above them, and mounts. A kept path or an ancestor that is now a symlink or no
+# directory is removed as well.
+prune() {
+  local root="$1" rel="$2" dir e crel rc=0
+  shift 2
+  dir="$root${rel:+/$rel}"
+  chmod u+rwx "$dir" 2> /dev/null || true
+  for e in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    crel="${rel:+$rel/}${e##*/}"
+    mount_role "$e"
+    [ "$MROLE" != mount ] || continue
+    keep_role "$crel" "$@"
+    if [ -d "$e" ] && [ ! -L "$e" ]; then
+      [ "$ROLE" != keep ] || continue
+      if [ "$ROLE" = ancestor ] || [ "$MROLE" = ancestor ]; then
+        prune "$root" "$crel" "$@" || rc=1
+        continue
+      fi
+    fi
+    remove_path "$e" || rc=1
+  done
+  return "$rc"
+}
+
+mode_of() { stat -c %a "$1" 2> /dev/null || stat -f %Lp "$1"; }
+
+# copy_tree <from> <to> <rel> <kept rel...>: copies everything under from/rel to to/rel but the
+# kept paths and $HOME's mounts, merging into the directories above them. With an empty <to> it
+# only adds the size in KiB to COPY_KIB.
+copy_tree() {
+  local from="$1" to="$2" rel="$3" e crel rc=0 kib
+  shift 3
+  for e in "$from${rel:+/$rel}"/* "$from${rel:+/$rel}"/.[!.]* "$from${rel:+/$rel}"/..?*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    crel="${rel:+$rel/}${e##*/}"
+    mount_role "$HOME_DIR/$crel"
+    [ "$MROLE" != mount ] || continue
+    keep_role "$crel" "$@"
+    [ "$ROLE" != keep ] || continue
+    if [ -d "$e" ] && [ ! -L "$e" ] && { [ "$ROLE" = ancestor ] || [ "$MROLE" = ancestor ]; }; then
+      if [ -z "$to" ]; then
+        copy_tree "$from" "" "$crel" "$@" || rc=1
+      else
+        { mkdir -p "$to/$crel" && copy_tree "$from" "$to" "$crel" "$@" && chmod "$(mode_of "$e")" "$to/$crel"; } || rc=1
+      fi
+      continue
+    fi
+    if [ -z "$to" ]; then
+      kib=$(du -sk "$e" | cut -f1) || rc=1
+      COPY_KIB=$((COPY_KIB + ${kib:-0}))
+    else
+      cp -a "$e" "$to/$crel" || rc=1
+    fi
+  done
+  return "$rc"
+}
+
+# snapshot_home: copies $HOME but its caches and mounts into HOME_SNAPSHOT, taken before any node
+# ran. Fails, with SNAPSHOT_WHY set, when it cannot or the copy would exceed SNAPSHOT_CAP_KIB.
+snapshot_home() {
+  COPY_KIB=0
+  SNAPSHOT_WHY="\$HOME could not be read"
+  [ -n "$HOME_DIR" ] && [ -d "$HOME_DIR" ] && [ ! -L "$HOME_DIR" ] || return 1
+  read_mounts
+  copy_tree "$HOME_DIR" "" "" "${HOME_KEEP[@]}" || return 1
+  if [ "$COPY_KIB" -gt "$SNAPSHOT_CAP_KIB" ]; then
+    SNAPSHOT_WHY="\$HOME holds ${COPY_KIB} KiB outside its caches, over the ${SNAPSHOT_CAP_KIB} KiB cap"
+    return 1
+  fi
+  SNAPSHOT_WHY="\$HOME could not be copied"
+  if ! { rm -rf "$HOME_SNAPSHOT" && mkdir -p "$HOME_SNAPSHOT/home" && chmod 700 "$HOME_SNAPSHOT" \
+    && copy_tree "$HOME_DIR" "$HOME_SNAPSHOT/home" "" "${HOME_KEEP[@]}" \
+    && mode_of "$HOME_DIR" > "$HOME_SNAPSHOT/mode" && : > "$HOME_SNAPSHOT/complete"; }; then
+    rm -rf "$HOME_SNAPSHOT" 2> /dev/null || true
+    return 1
+  fi
+  log "home snapshot: ${COPY_KIB} KiB outside the caches"
+}
+
+# restore_home: makes every entry of $HOME but its caches and mounts what the snapshot holds.
+restore_home() {
+  if [ ! -f "$HOME_SNAPSHOT/complete" ] || [ -L "$HOME_SNAPSHOT/home" ] || [ ! -d "$HOME_SNAPSHOT/home" ]; then
+    log "the \$HOME snapshot is gone"
+    return 1
+  fi
+  prune "$HOME_DIR" "" "${HOME_KEEP[@]}" || return 1
+  if ! copy_tree "$HOME_SNAPSHOT/home" "$HOME_DIR" "" "${HOME_KEEP[@]}" || ! chmod "$(cat "$HOME_SNAPSHOT/mode")" "$HOME_DIR"; then
+    log "could not restore \$HOME"
+    return 1
+  fi
+}
+
+# safe_git <clone> <git args>: git that reads no config but the sanitised clone's own and runs nothing.
+safe_git() {
+  local clone="$1"
+  shift
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$clone" "$@"
+}
+
+# clean_clones: the local half of the next node's reset, on each clone the node's config named. A
+# clone git cannot trust is removed, so the next node clones afresh.
+clean_clones() {
+  local clone url untracked rc=0
+  while IFS=$'\t' read -r clone url; do
+    clone="${clone%/}"
+    [ -n "$clone" ] || continue
+    [ -e "$clone" ] || [ -L "$clone" ] || continue
+    if ! sanitize-clone "$clone" "$url"; then
+      remove_path "$clone" || rc=1
+      continue
+    fi
+    if ! safe_git "$clone" clean -fdq > /dev/null 2>&1 \
+      || ! untracked=$(safe_git "$clone" ls-files --others --exclude-standard 2> /dev/null) || [ -n "$untracked" ]; then
+      log "could not remove the untracked files in $clone"
+      rc=1
+    fi
+  done <<< "$NODE_CLONES"
+  return "$rc"
+}
+
 # cleanup: leaves the pod as a fresh one would start but for the clones, which the next node's
-# driver resets, and $HOME's tool caches. Fails when the next node could still see this one's
-# containers, agent memory, inputs, outputs or untracked files.
+# driver resets, and $HOME's caches. Fails when the next node could still see this one's
+# containers, agent memory, files outside the clones, $HOME changes or untracked files.
 cleanup() {
-  local rc=0 ids dir clone
+  local rc=0 ids clone url keep=()
   kill_leftovers
   if [ -n "${DOCKER_HOST:-}" ]; then
     if ids=$(docker ps -aq 2>/dev/null); then
@@ -221,32 +410,27 @@ cleanup() {
     log "runtime $RUNTIME could not reset"
     rc=1
   fi
-  for dir in /workspace/in /workspace/out; do
-    rm -rf "$dir" 2>/dev/null || true
-    mkdir -p "$dir" 2>/dev/null || true
-    if [ ! -d "$dir" ] || [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then
-      log "could not empty $dir"
-      rc=1
-    fi
-  done
-  rm -rf "${DRIVER_TMP_STATE[@]}" /tmp/*.err 2>/dev/null || true
-  # The local half of the next node's reset: an untracked file it cannot delete fails that node.
-  while IFS= read -r clone; do
-    [ -d "$clone/.git" ] || continue
-    if ! git -C "$clone" clean -fdq > /dev/null 2>&1 \
-      || git -C "$clone" status --porcelain --untracked-files=all 2>/dev/null | grep -q '^??'; then
-      log "could not remove the untracked files in $clone"
-      rc=1
-    fi
+  read_mounts
+  while IFS=$'\t' read -r clone url; do
+    clone="${clone%/}"
+    case "$clone" in "$WORKSPACE"/?*) keep+=("${clone#"$WORKSPACE"/}") ;; esac
   done <<< "$NODE_CLONES"
+  prune "$WORKSPACE" "" ${keep[@]+"${keep[@]}"} || rc=1
+  mkdir -p "$WORKSPACE/in" "$WORKSPACE/out" || rc=1
+  prune "${STATE_DIR%/*}" "" "${STATE_DIR##*/}" "${HOME_SNAPSHOT##*/}" || rc=1
+  restore_home || rc=1
+  clean_clones || rc=1
+  # Clean-up's own commands ran after the first kill; whatever they left goes too.
+  kill_leftovers
   return "$rc"
 }
 
-# node_clones: the clones the node's config names, where its driver cloned them. Read when the node
-# starts: the node itself may remove its config.
+# node_clones: "<path>\t<url>" for each clone the node's config names, where its driver cloned it.
+# Read when the node starts: the node itself may remove its config.
 node_clones() {
-  jq -r 'if (.repos | type) == "array" and (.repos | length) > 0 then .repos[].local_path // empty
-         elif (.repo_url // "") != "" then "/workspace/repo" else empty end' "$NODE_CONFIG" 2>/dev/null || true
+  jq -r 'if (.repos | type) == "array" and (.repos | length) > 0
+         then .repos[] | select((.local_path // "") != "") | "\(.local_path)\t\(.url // "")"
+         elif (.repo_url // "") != "" then "/workspace/repo\t\(.repo_url)" else empty end' "$NODE_CONFIG" 2>/dev/null || true
 }
 
 # after_node: cleans the pod, then offers it to the run's next node. A node that failed, or left what
@@ -314,19 +498,16 @@ NODE_SECRET="${JOB_SECRET:-}"
 NODE_CALLBACK_URL="$FIRST_CALLBACK_URL"
 NODE_CLONES=$(node_clones)
 
-if ! runtime_resets; then
-  log "runtime ${RUNTIME} cannot reset its agent between nodes; this pod serves one node"
-  run_node "" ""
-  [ "$NODE_RC" -eq 0 ] || report_failure "$NODE_RC"
-  end_and_exit
-fi
+runtime_resets || serve_one_node "runtime ${RUNTIME} cannot reset its agent between nodes"
+# Taken before any node ran, so a later node's $HOME is restored to the image's, never to a node's.
+snapshot_home || serve_one_node "cannot snapshot \$HOME: $SNAPSHOT_WHY"
 
 status=$(call_retrying POST hello)
 case "$status" in
   2??) ;;
   *)
     log "the Worker did not accept this session (HTTP $status); running the node without one"
-    exec "$DRIVER"
+    PATH="$NODE_PATH" exec "$DRIVER"
     ;;
 esac
 

@@ -453,24 +453,36 @@ finish_repo_bases() {
 # --- Step 3: Clone repo(s) if configured ---
 # reset_clone <url> <path> <run branch>: in a warm pod, brings the clone an earlier node left at
 # <path> to where a fresh clone would start. `clean -fd`, never -x: git-ignored caches survive.
-# Fails when <path> holds no clone of <url>, or the reset did not complete.
+# Fails when <path> holds no clone, or the reset did not complete.
 reset_clone() {
   local url="$1" path="${2%/}" branch="$3" default_branch
-  [ -d "$path/.git" ] && [ "$(git -C "$path" remote get-url origin 2>/dev/null)" = "$url" ] || return 1
-  git -C "$path" fetch --quiet --prune --depth 1 origin || return 1
-  default_branch=$(git -C "$path" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || true)
+  [ -e "$path" ] || [ -L "$path" ] || return 1
+  # Before any git runs in it: the earlier node wrote its .git, so only <url> is trusted.
+  sanitize-clone "$path" "$url" || return 1
+  clone_git "$path" fetch --quiet --prune --depth 1 origin || return 1
+  # The earlier node could repoint origin/HEAD, which picks the default branch and the recorded base.
+  clone_git "$path" remote set-head origin --auto > /dev/null || return 1
+  default_branch=$(clone_git "$path" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || true)
   default_branch="${default_branch#origin/}"
   [ -n "$default_branch" ] || default_branch=main
-  git -C "$path" rebase --quit > /dev/null 2>&1 || true
+  clone_git "$path" rebase --quit > /dev/null 2>&1 || true
   # Upstream as a clone's checkout sets it: the run branch tracks its origin copy, or nothing yet.
-  if [ -n "$branch" ] && git -C "$path" rev-parse --verify --quiet "refs/remotes/origin/$branch" > /dev/null; then
-    git -C "$path" checkout --quiet --force -B "$branch" "origin/$branch" || return 1
+  if [ -n "$branch" ] && clone_git "$path" rev-parse --verify --quiet "refs/remotes/origin/$branch" > /dev/null; then
+    clone_git "$path" checkout --quiet --force -B "$branch" "origin/$branch" || return 1
   elif [ -n "$branch" ]; then
-    git -C "$path" checkout --quiet --force --no-track -B "$branch" "origin/$default_branch" || return 1
+    clone_git "$path" checkout --quiet --force --no-track -B "$branch" "origin/$default_branch" || return 1
   else
-    git -C "$path" checkout --quiet --force -B "$default_branch" "origin/$default_branch" || return 1
+    clone_git "$path" checkout --quiet --force -B "$default_branch" "origin/$default_branch" || return 1
   fi
-  git -C "$path" reset --quiet --hard && git -C "$path" clean -fdq
+  clone_git "$path" reset --quiet --hard && clone_git "$path" clean -fdq
+}
+
+# clone_git <path> <git args>: git in a clone an earlier node had; global config stays, since the
+# fetch needs the credential helper Step 2 wrote.
+clone_git() {
+  local path="$1"
+  shift
+  git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$path" "$@"
 }
 
 REPOS_JSON=$(jq -r '.repos // empty' "$CONFIG_FILE")

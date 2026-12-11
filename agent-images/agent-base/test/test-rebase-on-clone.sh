@@ -37,6 +37,8 @@ cat > "$FAKE_BIN/record-base" <<'STUB'
 touch "$CASE_DIR/recorded"
 STUB
 chmod +x "$FAKE_BIN/record-base"
+# Step 3's reset runs the real sanitize-clone, found on PATH as in the image.
+cp "$(dirname "$ENTRYPOINT")/sanitize-clone" "$FAKE_BIN/sanitize-clone"
 
 # --- Fixtures ---
 
@@ -440,12 +442,48 @@ step3_single "$C13" "file://$TESTDIR/warm-fresh.git" fresh
   && ok "warm, unpushed run branch: back at the default tip with no upstream, as a clone leaves it" \
   || fail "warm, unpushed run branch: $(git -C "$C13/repo" rev-parse --abbrev-ref HEAD) ($RC_OUT)"
 
-# A clone of another origin at the path is replaced, not reset.
+# The origin is the trusted URL, never the clone's: a clone of another origin is reset onto it.
 rc_origin warm-other main
+rc_commit warm-other main other.txt other
 step3_single "$C13" "file://$TESTDIR/warm-other.git" ""
 [ "$RC_RC" -eq 0 ] && [ "$(git -C "$C13/repo" remote get-url origin)" = "file://$TESTDIR/warm-other.git" ] \
-  && [ ! -e "$C13/repo/.git/node1-marker" ] \
-  && ok "warm repo of another origin: cloned again" || fail "warm repo of another origin: cloned again ($RC_OUT)"
+  && [ "$(git -C "$C13/repo" rev-parse HEAD)" = "$(git -C "$TESTDIR/warm-other.git" rev-parse main)" ] \
+  && [ "$(cat "$C13/repo/other.txt")" = other ] \
+  && ok "warm repo of another origin: reset onto the trusted origin's tip" || fail "warm repo of another origin ($RC_OUT)"
+
+# --- Test 15: reset_clone sanitises a planted .git itself, when no clean-up ran before it ---
+MARK15="$TESTDIR/ran15"
+printf '#!/bin/bash\ntouch "%s"\n' "$MARK15" > "$TESTDIR/evil15"
+chmod +x "$TESTDIR/evil15"
+rc_origin warm-planted main
+rc_commit warm-planted main .gitignore ignored.txt
+C15="$TESTDIR/case15"
+step3_single "$C15" "file://$TESTDIR/warm-planted.git" ""
+git -C "$C15/repo" config remote.origin.url "file://$TESTDIR/elsewhere.git"
+printf '[core]\n\tfsmonitor = %s\n\thooksPath = %s\n' "$TESTDIR/evil15" "$TESTDIR/hooks15" >> "$C15/repo/.git/config"
+mkdir -p "$TESTDIR/hooks15" "$C15/repo/sub"
+cp "$TESTDIR/evil15" "$TESTDIR/hooks15/post-checkout"
+cp "$TESTDIR/evil15" "$C15/repo/.git/hooks/post-checkout"
+printf '*\n' > "$C15/repo/.git/info/exclude"
+echo hidden > "$C15/repo/hidden.txt"
+printf '*\n' > "$C15/repo/sub/.gitignore"
+echo planted > "$C15/repo/sub/conftest.py"
+echo ignored > "$C15/repo/ignored.txt"
+touch "$C15/repo/.git/node1-marker"
+rc_commit warm-planted main f.txt moved
+step3_single "$C15" "file://$TESTDIR/warm-planted.git" ""
+[ "$RC_RC" -eq 0 ] && [ ! -e "$MARK15" ] && ! grep -q '^Cloning ' <<< "$RC_OUT" \
+  && ok "planted .git: reset_clone never runs the fsmonitor, hooksPath or post-checkout hook" \
+  || fail "planted .git: reset_clone ran a planted script or re-cloned ($RC_OUT)"
+[ "$(git -C "$C15/repo" config --get remote.origin.url)" = "file://$TESTDIR/warm-planted.git" ] \
+  && [ -z "$(git -C "$C15/repo" config --get core.fsmonitor)" ] && [ -z "$(git -C "$C15/repo" config --get core.hooksPath)" ] \
+  && [ -z "$(ls -A "$C15/repo/.git/hooks")" ] && [ ! -s "$C15/repo/.git/info/exclude" ] \
+  && ok "planted .git: the config holds the trusted URL and no planted key; hooks and info/exclude are empty" \
+  || fail "planted .git config: $(cat "$C15/repo/.git/config")"
+[ ! -e "$C15/repo/hidden.txt" ] && [ ! -e "$C15/repo/sub" ] && [ -f "$C15/repo/ignored.txt" ] \
+  && [ "$(cat "$C15/repo/f.txt")" = moved ] && [ -e "$C15/repo/.git/node1-marker" ] \
+  && ok "planted .git: files hidden by info/exclude or a planted .gitignore are cleaned; ignored files and the clone are kept" \
+  || fail "planted .git: working tree ($(ls -A "$C15/repo" | tr '\n' ' '))"
 
 # --- Summary ---
 echo ""

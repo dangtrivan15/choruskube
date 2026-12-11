@@ -119,7 +119,19 @@ new_sandbox() {
   mkdir -p "$sb/workspace" "$sb/tmp" "$sb/bin" "$sb/fakebin" "$sb/records" "$sb/calls" "$sb/home"
   # /tmp first: on a host whose temp dir is under /tmp, the sandbox path itself contains it.
   sed -e "s#/tmp/#$sb/tmp/#g" -e "s#/workspace#$sb/workspace#g" \
-    -e "s#/usr/local/bin/entrypoint.sh#$sb/bin/entrypoint.sh#g" "$LOOP_SRC" > "$sb/session-loop"
+    -e "s#/usr/local/bin/entrypoint.sh#$sb/bin/entrypoint.sh#g" -e "s#/proc/self/mountinfo#$sb/mountinfo#g" \
+    -e "s#^LOOP_PATH=.*#LOOP_PATH=$sb/fakebin:$PATH#" "$LOOP_SRC" > "$sb/session-loop"
+  # The loop empties /tmp and /workspace: a path the sed missed would reach this host's own.
+  if sed "s#$sb#SANDBOX#g" "$sb/session-loop" | grep -n -E '(^|[^A-Za-z0-9_.-])/(tmp|workspace|proc)([/"[:space:]]|$)' >&2; then
+    echo "ABORT: session-loop names a host path the sandbox does not cover" >&2
+    exit 1
+  fi
+  cp "$HERE/../sanitize-clone" "$sb/fakebin/sanitize-clone"
+  # The pod's config is a mount the loop must keep; mnt stands in for any other mount.
+  printf '36 35 98:0 / %s rw - ext4 /dev/x rw\n37 35 98:0 / %s rw - tmpfs tmpfs rw\n' \
+    "$sb/workspace/config.json" "$sb/workspace/mnt" > "$sb/mountinfo"
+  printf '#!/bin/bash\ntouch "%s"\n' "$sb/marker" > "$sb/evil"
+  chmod +x "$sb/evil"
 
   # The stub driver: records what this node saw, then runs the config's test_actions.
   cat > "$sb/bin/entrypoint.sh" <<'DRIVER'
@@ -189,6 +201,75 @@ for action in $(jq -r '.test_actions // [] | .[]' "$cfg"); do
       chmod 555 "$repo/locked"
       ;;
     wipe_state) rm -rf "$SB/tmp/choruskube-node" ;;
+    wipe_snapshot) rm -rf "$SB/tmp/choruskube-home" ;;
+    plant_home)
+      echo '{"hooks":{"PreToolUse":"evil"}}' > "$HOME/.claude/settings.json"
+      printf '[alias]\n\tst = !evil\n' >> "$HOME/.gitconfig"
+      echo evil >> "$HOME/.bashrc"
+      chmod 777 "$HOME/.bashrc"
+      mkdir -p "$HOME/.gradle/init.d"
+      echo evil > "$HOME/.gradle/init.d/x.gradle"
+      echo evil > "$HOME/.config/evil"
+      rm -f "$HOME/.config/orig.conf"
+      echo new > "$HOME/.gradle/caches/new-entry"
+      ;;
+    observe_home)
+      {
+        for f in .claude/settings.json .gitconfig .bashrc .config/orig.conf .gradle/gradle.properties; do
+          cmp -s "$HOME/$f" "$SB/orig/$f" && echo "$f=orig" || echo "$f=changed"
+        done
+        [ "$(ls -ld "$HOME/.bashrc" | cut -c1-10)" = "$(ls -ld "$SB/orig/.bashrc" | cut -c1-10)" ] && echo "bashrc-mode=orig" || echo "bashrc-mode=changed"
+        for f in .gradle/init.d/x.gradle .config/evil .gradle/caches/new-entry .gradle/caches/seed; do
+          [ -e "$HOME/$f" ] && echo "$f=kept" || echo "$f=gone"
+        done
+        [ -d "$HOME/.gradle" ] && [ ! -L "$HOME/.gradle" ] && echo "gradle=realdir" || echo "gradle=not-a-dir"
+        [ -f "$SB/outside/f" ] && echo "outside=intact" || echo "outside=touched"
+      } >> "$rec/observed"
+      ;;
+    symlink_gradle)
+      mkdir -p "$SB/outside"
+      echo keep > "$SB/outside/f"
+      rm -rf "$HOME/.gradle"
+      ln -s "$SB/outside" "$HOME/.gradle"
+      ;;
+    plant_git)
+      git -C "$repo" config remote.origin.url "file://$SB/elsewhere.git"
+      printf '[core]\n\tfsmonitor = %s\n\thooksPath = %s\n' "$SB/evil" "$SB/evilhooks" >> "$repo/.git/config"
+      mkdir -p "$SB/evilhooks" "$repo/sub"
+      cp "$SB/evil" "$repo/.git/hooks/post-checkout"
+      cp "$SB/evil" "$SB/evilhooks/post-checkout"
+      printf '*\n' > "$repo/.git/info/exclude"
+      echo hidden > "$repo/hidden.txt"
+      printf '*\n' > "$repo/sub/.gitignore"
+      echo planted > "$repo/sub/conftest.py"
+      ;;
+    observe_git)
+      {
+        [ -e "$SB/marker" ] && echo "marker=ran" || echo "marker=never"
+        cmp -s "$repo/.git/config" "$SB/expected-git-config" && echo "config=minimal" || echo "config=other"
+        [ -z "$(ls -A "$repo/.git/hooks")" ] && echo "hooks=empty" || echo "hooks=kept"
+        for f in hidden.txt sub/conftest.py sub/.gitignore; do
+          [ -e "$repo/$f" ] && echo "$f=kept" || echo "$f=gone"
+        done
+      } >> "$rec/observed"
+      ;;
+    leave_tmp_ws)
+      mkdir -p "$SB/tmp/dir" "$SB/workspace/stray-dir" "$SB/workspace/repo/stray-dir"
+      echo x > "$SB/tmp/foo"
+      echo x > "$SB/tmp/dir/x"
+      echo x > "$SB/workspace/stray"
+      echo x > "$SB/workspace/.hidden"
+      echo x > "$SB/workspace/repo/notes.md"
+      echo x > "$SB/workspace/mnt/node-wrote"
+      ;;
+    observe_tmp_ws)
+      {
+        echo "tmp=$(ls -A "$SB/tmp" | tr '\n' ' ')"
+        echo "workspace=$(ls -A "$SB/workspace" | tr '\n' ' ')"
+        echo "repo-root=$(ls -A "$SB/workspace/repo" | tr '\n' ' ')"
+        echo "mnt=$(ls -A "$SB/workspace/mnt" | tr '\n' ' ')"
+      } >> "$rec/observed"
+      ;;
     exit:*) exit "${action#exit:}" ;;
   esac
 done
@@ -581,6 +662,123 @@ run_loop "$SB"
   && [ "$(jq -r .node_execution_id "$SB/records/exec-2/config.json" 2>/dev/null)" = exec-2 ] \
   && ok "a node that deletes the state dir: the next node still runs on its own config" \
   || fail "state dir wiped (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+
+# --- Test 19: what a node plants in $HOME is gone for the next; its caches stay ---
+# seed_home <sandbox>: the image's $HOME, and a copy of it to compare against.
+seed_home() {
+  local h="$1/home"
+  mkdir -p "$h/.claude" "$h/.config" "$h/.gradle/caches"
+  echo '{"model":"x"}' > "$h/.claude/settings.json"
+  printf '[user]\n\tname = agent\n' > "$h/.gitconfig"
+  echo 'export A=1' > "$h/.bashrc"
+  chmod 644 "$h/.bashrc"
+  echo orig > "$h/.config/orig.conf"
+  echo 'org.gradle.daemon=false' > "$h/.gradle/gradle.properties"
+  echo seed > "$h/.gradle/caches/seed"
+  mkdir -p "$1/orig"
+  cp -a "$h/." "$1/orig/"
+}
+SB=$(new_sandbox home-restore)
+seed_home "$SB"
+start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' '{"test_actions":["observe_home"]}')" \
+  '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
+node_config exec-1 '{"test_actions":["plant_home"]}' > "$SB/workspace/config.json"
+run_loop "$SB"
+HOME_BAD=""
+for want in .claude/settings.json=orig .gitconfig=orig .bashrc=orig bashrc-mode=orig .config/orig.conf=orig \
+  .gradle/gradle.properties=orig .gradle/init.d/x.gradle=gone .config/evil=gone; do
+  observed "$SB" exec-2 "$want" || HOME_BAD="$HOME_BAD $want"
+done
+[ "$LOOP_RC" -eq 0 ] && [ -z "$HOME_BAD" ] \
+  && ok "\$HOME: a planted hook, git alias, shell line, gradle init script and new config are gone, removed files restored" \
+  || fail "\$HOME restore (rc=$LOOP_RC, wrong:$HOME_BAD; $(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
+observed "$SB" exec-2 .gradle/caches/new-entry=kept && observed "$SB" exec-2 .gradle/caches/seed=kept \
+  && ok "\$HOME: a file a node added under ~/.gradle/caches survives" || fail "\$HOME: cache kept"
+[ "$(grep -c 'home snapshot' "$SB/loop.out")" = 1 ] && ok "the snapshot size is logged once" \
+  || fail "the snapshot size is logged once ($(grep 'home snapshot' "$SB/loop.out"))"
+
+# --- Test 20: a kept cache's ancestor replaced by a symlink is removed, its target untouched ---
+SB=$(new_sandbox home-symlink)
+seed_home "$SB"
+start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' '{"test_actions":["observe_home"]}')" \
+  '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
+node_config exec-1 '{"test_actions":["symlink_gradle"]}' > "$SB/workspace/config.json"
+run_loop "$SB"
+[ "$LOOP_RC" -eq 0 ] && observed "$SB" exec-2 gradle=realdir && observed "$SB" exec-2 outside=intact \
+  && observed "$SB" exec-2 .gradle/gradle.properties=orig \
+  && ok "~/.gradle replaced by a symlink: a real directory again, the link's target untouched" \
+  || fail "symlinked ~/.gradle (rc=$LOOP_RC, $(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null))"
+
+# --- Test 21: a planted .git never runs, in clean-up or in the next node's reset ---
+SB=$(new_sandbox git-plants)
+with_repo "$SB"
+printf '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote "origin"]\n\turl = %s\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n' \
+  "file://$SB/origin.git" > "$SB/expected-git-config"
+REPO_CFG=$(jq -n --arg u "file://$SB/origin.git" '{repo_url: $u}')
+start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$(jq -c '. + {test_actions: ["observe_git", "step3", "observe_git"]}' <<< "$REPO_CFG")")" \
+  '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
+node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "plant_git"]}' <<< "$REPO_CFG")" > "$SB/workspace/config.json"
+run_loop "$SB"
+[ "$LOOP_RC" -eq 0 ] && [ "$(grep -c '^marker=never$' "$SB/records/exec-2/observed" 2>/dev/null)" = 2 ] && [ ! -e "$SB/marker" ] \
+  && ok "a planted fsmonitor, hooksPath and post-checkout hook never run, in clean-up or in reset_clone" \
+  || fail "planted .git ran (rc=$LOOP_RC, $(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
+[ "$(sed -n 2p "$SB/records/exec-2/observed")" = config=minimal ] && [ "$(sed -n 3p "$SB/records/exec-2/observed")" = hooks=empty ] \
+  && ok "after clean-up .git/config is exactly the minimal one with the trusted URL, and hooks is empty" \
+  || fail "sanitised .git ($(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null))"
+[ "$(sed -n 4,6p "$SB/records/exec-2/observed" | tr '\n' ' ')" = "hidden.txt=gone sub/conftest.py=gone sub/.gitignore=gone " ] \
+  && ok "info/exclude '*' and a self-ignoring .gitignore no longer hide untracked files from clean-up" \
+  || fail "hidden untracked files ($(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null))"
+
+# --- Test 22: /tmp keeps only the loop's state; /workspace only in, out, clones and mounts ---
+SB=$(new_sandbox tmp-workspace)
+with_repo "$SB"
+mkdir -p "$SB/workspace/mnt"
+echo before > "$SB/workspace/mnt/inner"
+MULTI_CFG=$(jq -n --arg u "file://$SB/origin.git" --arg p "$SB/workspace/repo/a/" \
+  '{repos: [{id: "id-a", name: "a", url: $u, local_path: $p}]}')
+start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$(jq -c '. + {test_actions: ["observe_tmp_ws"]}' <<< "$MULTI_CFG")")" \
+  '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
+node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "leave_tmp_ws"]}' <<< "$MULTI_CFG")" > "$SB/workspace/config.json"
+run_loop "$SB"
+observed "$SB" exec-2 "tmp=choruskube-home choruskube-node " \
+  && ok "after clean-up /tmp holds only the loop's own state" \
+  || fail "/tmp after clean-up ($(grep '^tmp=' "$SB/records/exec-2/observed" 2>/dev/null))"
+observed "$SB" exec-2 "workspace=config.json in mnt out repo " && observed "$SB" exec-2 "repo-root=a " \
+  && ok "after clean-up /workspace holds only in, out, the clone and the mounts; the multi-repo root only the clone" \
+  || fail "/workspace after clean-up ($(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
+observed "$SB" exec-2 "mnt=inner node-wrote " && ok "a mount under /workspace is left as it is" \
+  || fail "mount content ($(grep '^mnt=' "$SB/records/exec-2/observed" 2>/dev/null))"
+
+# --- Test 23: no reuse when $HOME cannot be snapshotted, or the snapshot would be over its cap ---
+SB=$(new_sandbox snapshot-over-cap)
+sed -i.bak 's#^SNAPSHOT_CAP_KIB=.*#SNAPSHOT_CAP_KIB=1#' "$SB/session-loop"
+head -c 16384 /dev/zero > "$SB/home/big"
+start_stub "$SB" '{"hello":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
+node_config exec-1 > "$SB/workspace/config.json"
+run_loop "$SB"
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ -f "$SB/records/exec-1/pid" ] && grep -q 'over the 1 KiB cap' "$SB/loop.out" \
+  && ok "a \$HOME over the snapshot cap: the pod serves its first node and ends, saying why" \
+  || fail "snapshot over cap (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+if [ "$(id -u)" = 0 ]; then
+  ok "an unreadable \$HOME entry ends the pod after its first node (skipped: root reads anything)"
+else
+  SB=$(new_sandbox snapshot-fails)
+  echo secret > "$SB/home/unreadable"
+  chmod 000 "$SB/home/unreadable"
+  start_stub "$SB" '{"hello":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
+  node_config exec-1 > "$SB/workspace/config.json"
+  run_loop "$SB"
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ -f "$SB/records/exec-1/pid" ] && grep -q 'cannot snapshot' "$SB/loop.out" \
+    && ok "an unreadable \$HOME entry: the pod serves its first node and ends, saying why" \
+    || fail "snapshot failure (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+fi
+SB=$(new_sandbox snapshot-gone)
+start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
+node_config exec-1 '{"test_actions":["wipe_snapshot"]}' > "$SB/workspace/config.json"
+run_loop "$SB"
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] \
+  && ok "a node that deletes the snapshot: the pod cannot be restored, so it ends instead of being released" \
+  || fail "snapshot gone (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 
 # --- Test 14: the tools a node runs read the config the loop wrote ---
 # Each names the mounted config only as CHORUSKUBE_CONFIG's fallback; a bare read would hand a
