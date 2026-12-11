@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.choruskube.core.SharedContextTest;
+import com.choruskube.core.model.AgentSession;
+import com.choruskube.core.repository.AgentSessionRepository;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -20,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -31,6 +34,9 @@ class AgentSessionServiceTest extends SharedContextTest {
 
     @Autowired
     private AgentSessionService service;
+
+    @Autowired
+    private AgentSessionRepository repo;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -307,6 +313,20 @@ class AgentSessionServiceTest extends SharedContextTest {
         UUID id = idleSession();
         assertThat(service.setPodName(id, "pod-1")).isTrue();
         assertThat(service.find(id).orElseThrow().getPodName()).isEqualTo("pod-1");
+    }
+
+    /** Only the guarded updates move a session: a change to a loaded entity never reaches the row. */
+    @Test
+    void aChangedEntity_isNotWrittenBack() {
+        UUID id = idleSession();
+
+        tx.executeWithoutResult(status -> {
+            AgentSession loaded = repo.findById(id).orElseThrow();
+            ReflectionTestUtils.setField(loaded, "state", "busy");
+            repo.flush();
+        });
+
+        assertThat(state(id)).isEqualTo("idle");
     }
 
     @Test
