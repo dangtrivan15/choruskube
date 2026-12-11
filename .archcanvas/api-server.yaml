@@ -41,7 +41,7 @@ nodes:
   - id: worker-api
     type: compute/function
     displayName: Worker API (/worker)
-    description: Registration against the one configured Fleet, workload prepare and complete, node-execution reads, status, logs, a run's GitHub token scope. Refuses a Worker that asks for a credential broker. The registrar and authorizer are single-implementation seams an overlay may replace.
+    description: Registration against the one configured Fleet, workload prepare and complete, node-execution reads, the warm-pod session registry, status, logs, a run's GitHub token scope. Refuses a Worker that asks for a credential broker. The registrar and authorizer are single-implementation seams an overlay may replace. Each registry move is one state-guarded update, and only token and secret hashes are stored.
     args:
       runtime: Java
     codeRefs:
@@ -49,6 +49,9 @@ nodes:
       - api-server/src/main/java/com/choruskube/core/controller/WorkerWorkloadController.java
       - api-server/src/main/java/com/choruskube/core/controller/WorkerNodeExecutionController.java
       - api-server/src/main/java/com/choruskube/core/controller/WorkerCredentialController.java
+      - api-server/src/main/java/com/choruskube/core/controller/WorkerAgentSessionController.java
+      - api-server/src/main/java/com/choruskube/core/service/AgentSessionService.java
+      - api-server/src/main/java/com/choruskube/core/repository/AgentSessionRepository.java
       - api-server/src/main/java/com/choruskube/core/service/SingleFleetWorkerRegistrar.java
       - api-server/src/main/java/com/choruskube/core/service/SingleFleetWorkerAuthorizer.java
   - id: runs

@@ -2,20 +2,29 @@ apiVersion: v1
 id: agent-workload
 type: ai/agent
 displayName: Agent workload
-description: One container (or Kubernetes Job) per node execution, launched by the Worker from a published agent image. It runs an agent runtime (Claude Code today) for an AI node, or a command for a script node, against a /workspace of config.json, in/, out/ and the cloned repos. It authenticates with its own execution's job secret and moves artifacts only through presigned URLs; it never holds an object-store or database credential.
+description: One container (or Kubernetes Job) launched by the Worker from a published agent image, which serves its run's nodes one at a time and ends itself after 5 minutes idle. For each node it runs an agent runtime (Claude Code today) for an AI node, or a command for a script node, against a /workspace of config.json, in/, out/ and the cloned repos, and cleans up before the next. Each node authenticates with its own execution's job secret, minted by the Worker for the first node and by the pod for every later one; the pod reaches its Worker's session channel with a session token. It moves artifacts only through presigned URLs and never holds an object-store or database credential.
 codeRefs:
   - agent-images
 nodes:
+  - id: session-loop
+    type: compute/function
+    displayName: Session loop
+    description: "The image's entrypoint. Runs the first node from the mounted config.json, then long-polls its Worker for the run's next node, mints that node's job secret, acknowledges the work with the secret's hash, and runs the driver as a child per node. Between nodes it kills leftovers, removes DinD containers, calls the runtime's reset, empties /workspace but the clones, restores $HOME but its download caches from a snapshot whose digest it keeps in memory, and swaps each clone's .git for an empty one. A pod it cannot clean, or one idle for 5 minutes, ends. Without a session it execs the driver."
+    args:
+      runtime: Shell
+    codeRefs:
+      - agent-images/agent-base/session-loop
+      - agent-images/agent-base/sanitize-clone
   - id: entrypoint
     type: compute/function
     displayName: Entrypoint
-    description: "The node's whole lifecycle: read config.json, pull inputs and the run log, clone and rebase each repo, build the system prompt, run the agent runtime or the script, verify, upload outputs, call back. Vendor-neutral: it reaches the runtime only through a JSON request and result."
+    description: "The node's whole lifecycle: read config.json (or the copy CHORUSKUBE_CONFIG names), pull inputs and the run log, clone each repo or reset a clone an earlier node left on a fresh .git, rebase, build the system prompt, run the agent runtime or the script, verify, upload outputs, call back. Vendor-neutral: it reaches the runtime only through a JSON request and result."
     codeRefs:
       - agent-images/agent-base/entrypoint.sh
   - id: claude-runtime
     type: compute/function
     displayName: Claude Code runtime adapter
-    description: "The executable agent-runtime-claude-code behind the driver's runtime contract: prepare, run, finish, and export and import of a parked session. It builds the Claude Code invocation, parses its stream, detects a quota stop and runs the repo sessions."
+    description: "The executable agent-runtime-claude-code behind the driver's runtime contract: prepare, run, finish, export and import of a parked session, and reset between the nodes of a warm pod. It builds the Claude Code invocation, parses its stream, detects a quota stop and runs the repo sessions; reset wipes Claude Code's session-keyed state and the Claude config in each clone."
     codeRefs:
       - agent-images/claude-code/agent-runtime-claude-code
       - agent-images/claude-code/quota-lib.sh
@@ -95,6 +104,16 @@ nodes:
     codeRefs:
       - agent-images/choruskube-dind
 edges:
+  - from:
+      node: session-loop
+    to:
+      node: entrypoint
+    label: Runs the driver once per node, as a child, with that node's config and secret
+  - from:
+      node: session-loop
+    to:
+      node: claude-runtime
+    label: reset with the node's clone paths, after each node
   - from:
       node: entrypoint
     to:

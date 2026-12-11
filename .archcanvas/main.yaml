@@ -127,13 +127,13 @@ edges:
     to:
       node: agent-workload
     protocol: Docker API or Kubernetes API
-    label: Launches one workload per node with its config, job secret and Claude token; bounds its lifetime and reclaims it
+    label: Launches a workload for a node when no warm one of its run can be claimed, with the first node's config and job secret and a session token; moves its deadline with each node it takes and reclaims it
   - from:
       node: agent-workload
     to:
       node: worker
     protocol: HTTP
-    label: Result callback and heartbeats; asks for the run's GitHub token; every call to its own execution's /internal routes (job secret), which the Worker verifies and forwards
+    label: Result callback and heartbeats; asks for the run's GitHub token; every call to its own execution's /internal routes (job secret), which the Worker verifies and forwards; a warm pod's session channel (session token) to pull its run's next node
   - from:
       node: agent-workload
     to:

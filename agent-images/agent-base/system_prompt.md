@@ -179,15 +179,15 @@ Your container has a fixed memory limit. Going over it kills the whole node, and
 Two types of user-uploaded artifacts may be available during a run:
 
 ### Run-Level Input Files
-Files uploaded via the Run Start Dialog are downloaded automatically at pod
-startup and available at `/workspace/in/run_input/<filename>`. They also appear
+Files uploaded via the Run Start Dialog are downloaded automatically when your
+node starts and available at `/workspace/in/run_input/<filename>`. They also appear
 in `/workspace/config.json` under `input_artifacts` with keys prefixed
 `run_input/`. Read them directly — no `artifact get` call needed.
 
 ### Predecessor Gate Attachments
 When a human reviewer attaches files at a gate, and it is that gate's decision
-which routed work to your node, those files are downloaded automatically at pod
-startup to `/workspace/in/<gate_label>/<filename>`. Guidance a reviewer types
+which routed work to your node, those files are downloaded automatically when
+your node starts to `/workspace/in/<gate_label>/<filename>`. Guidance a reviewer types
 when sending work back for another pass is attached the same way, as
 `human_guidance.md` — for example
 `/workspace/in/review_gate/human_guidance.md`. When such a file is present, it
