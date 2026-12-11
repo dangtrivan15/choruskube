@@ -54,9 +54,11 @@ session token, its state and its snapshot.
   docker CLI plugin, which a node could plant in a plugin directory or behind one: `docker info` runs them all, so
   the loop reads DinD's swarm state from the daemon's `/info` with `curl` instead, from the same `DOCKER_HOST` and
   TLS material its docker uses. Its other docker commands (`ps`, `rm`, `swarm leave`, `plugin ls` and `plugin rm`,
-  the prunes) run none, and a docker command added to the loop must not either. The `/info` read takes plain tcp,
-  tcp with `DOCKER_TLS_VERIFY`, or a unix socket; any other `DOCKER_HOST` fails clean-up, and the pod serves one
-  node.
+  the prunes) run none, and a docker command added to the loop must not either. The `/info` read takes plain tcp
+  or tcp with `DOCKER_TLS_VERIFY`, and never goes through a proxy, as the docker CLI's calls to its daemon don't.
+  Any other `DOCKER_HOST` fails clean-up, and the pod serves one node. That includes a unix socket: one the sidecar
+  shares through a volume can be replaced by a listener an unprivileged DinD container runs, which could then
+  answer that the daemon is empty while its containers keep writing.
 - The loop's own `HOME` is root's passwd home, so its `jq` never reads a `~/.jq` from a home a node can write.
 - A node therefore cannot read the loop's `/proc/1/environ`, signal the loop or trace it, whatever the host's Yama
   setting, as long as it does not become root on its host. DinD can give it that on the Docker executor, and on
