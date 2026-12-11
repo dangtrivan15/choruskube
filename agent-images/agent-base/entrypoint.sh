@@ -513,9 +513,9 @@ empty_gitlinks() {
   rm -f "$list"
 }
 
-# strip_tree_git_files <path>: before the checkout, deletes every .gitignore and .gitattributes in
-# the working tree and every .git below its root: an earlier node's copies would hide untracked
-# files, rewrite what the checkout writes, or run a config. The checkout restores tracked ones.
+# strip_tree_git_files <path>: before the checkout, deletes every .gitignore, .gitattributes and nested
+# .git an earlier node left, which would hide untracked files, rewrite the checkout or run a config.
+# The checkout restores tracked ones; a tool's own .git in an ignored cache goes too, costing a re-fetch.
 strip_tree_git_files() {
   (
     cd "$1" || exit 1
