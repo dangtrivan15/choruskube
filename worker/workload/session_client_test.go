@@ -3,6 +3,7 @@ package workload
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -123,7 +124,25 @@ func TestJobSecretHash_OnlyForAnExecutionThatIsStillRunning(t *testing.T) {
 	for _, st := range []string{"completed", "failed", "invalidated", "paused", "awaiting_human"} {
 		status = st
 		_, err := c.JobSecretHash(context.Background(), uuid.New(), uuid.New())
-		assert.Error(t, err, st)
+		assert.ErrorIs(t, err, ErrNotLive, st)
+	}
+}
+
+// Only the API server's own answer is ErrNotLive: a caller keeps a hash it already verified while
+// the API server cannot be asked.
+func TestJobSecretHash_TellsARefusalFromAnUnansweredCall(t *testing.T) {
+	for code, notLive := range map[int]bool{
+		http.StatusNotFound: true, http.StatusForbidden: true,
+		http.StatusInternalServerError: false, http.StatusBadGateway: false, http.StatusUnauthorized: false,
+		http.StatusTooManyRequests: false,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, http.StatusText(code), code)
+		}))
+		_, err := NewClient(srv.URL, func() string { return "t" }, nil).JobSecretHash(context.Background(), uuid.New(), uuid.New())
+		srv.Close()
+		require.Error(t, err, code)
+		assert.Equal(t, notLive, errors.Is(err, ErrNotLive), "%d", code)
 	}
 }
 

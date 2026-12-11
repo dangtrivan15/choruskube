@@ -77,7 +77,7 @@ func (b runBinding) ExecutionLive(ctx context.Context, runID, execID uuid.UUID) 
 	ne, err := b.api.GetNodeExecution(ctx, runID, execID)
 	if err != nil {
 		var apiErr *workload.APIError
-		if errors.As(err, &apiErr) && refusesExecution(apiErr.StatusCode) {
+		if errors.As(err, &apiErr) && workload.RefusesExecution(apiErr.StatusCode) {
 			return fmt.Errorf("%w: %w", modelproxy.ErrExecutionNotLive, err)
 		}
 		return err
@@ -86,17 +86,6 @@ func (b runBinding) ExecutionLive(ctx context.Context, runID, execID uuid.UUID) 
 		return fmt.Errorf("%w: status %s", modelproxy.ErrExecutionNotLive, ne.Status)
 	}
 	return nil
-}
-
-// refusesExecution reports whether an API status is a refusal of the execution itself. 401 (the
-// Worker's own credential), 408 and 429 are not: they say nothing about the execution, and are
-// answered as retryable.
-func refusesExecution(status int) bool {
-	switch status {
-	case http.StatusUnauthorized, http.StatusRequestTimeout, http.StatusTooManyRequests:
-		return false
-	}
-	return status >= 400 && status < 500
 }
 
 // modelCredentialSource is how a vendor's proxy re-resolves a run's credential: nil when the

@@ -458,9 +458,15 @@ the pod, which sends the Worker only its sha256. The callback, heartbeat, GitHub
 routes verify a node's secret against that hash like any other. A Worker process that has not cached it, such as
 another replica or one that restarted, reads it from the api-server, and accepts it only while the node is `pending`
 or `running`. Until `workload/complete` records a pulled node's hash, that Worker takes it from the session the node
-acknowledged, while the session is still busy with that node. Once a node's callback or `DeleteAgentJob` has finished
-it on a Worker process, that process refuses its secret without asking anyone, so a later node on the same pod that
-holds the secret cannot use it in the moments before the api-server records the finish.
+acknowledged, while the session is still busy with that node. A later node on the same pod may hold an earlier node's
+secret, so a finished node's secret stops working:
+
+- on a Worker process that finished the node, at once and without asking anyone: after its callback has completed the
+  activity, after a callback refused as already finalized, or after `DeleteAgentJob`. The refusal names the secret, not
+  the execution, so a retry that relaunches the execution with a new secret is still served;
+- on any other process, within a minute of the api-server recording the finish, because a process checks a cached hash
+  with the api-server again once it is a minute old. While the api-server cannot answer, a process keeps accepting a
+  hash it has already verified, so an outage does not fail live nodes.
 
 `DeleteAgentJob` on a node that ran on a warm pod ends the session and deletes the whole pod, unless a claim has
 already bound the pod to a later node. `FetchPodLogs` returns the pod's log tail. The session loop prints
