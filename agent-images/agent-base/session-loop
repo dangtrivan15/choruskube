@@ -281,7 +281,9 @@ node_env() {
   export JOB_SECRET="$1"
 }
 
-# serve_one_node <why>: runs the first node and ends the pod, which is never offered to another.
+# serve_one_node <why>: runs the first node and ends the pod, which is never offered to another. It
+# says no hello, which would make it claimable: a claim landing between the node's callback and this
+# end costs the run's next node its whole handover. Stopping the node deletes this pod anyway.
 serve_one_node() {
   log "$1; this pod serves one node"
   run_node "" ""

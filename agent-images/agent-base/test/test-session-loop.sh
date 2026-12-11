@@ -697,8 +697,8 @@ SB=$(new_sandbox no-reset)
 start_stub "$SB" '{"hello":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
 node_config exec-1 '{"runtime":"noreset"}' > "$SB/workspace/config.json"
 run_loop "$SB"
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ -f "$SB/records/exec-1/pid" ] \
-  && ok "no reset capability ends after first node" \
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ "$(count_route "$SB" hello)" = 0 ] && [ -f "$SB/records/exec-1/pid" ] \
+  && ok "no reset capability: the pod serves its first node with no hello, so no claim can bind it, then ends" \
   || fail "no reset capability ends after first node (rc=$LOOP_RC, $(routes "$SB"))"
 # The pod's exit status is its node's, as a pod without a session's is; the failure is still reported.
 SB=$(new_sandbox no-reset-fails)
@@ -1013,8 +1013,9 @@ head -c 16384 /dev/zero > "$SB/home/big"
 start_stub "$SB" '{"hello":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
 node_config exec-1 > "$SB/workspace/config.json"
 run_loop "$SB"
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ -f "$SB/records/exec-1/pid" ] && grep -q 'over the 1 KiB cap' "$SB/loop.out" \
-  && ok "a \$HOME over the snapshot cap: the pod serves its first node and ends, saying why" \
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ "$(count_route "$SB" hello)" = 0 ] && [ -f "$SB/records/exec-1/pid" ] \
+  && grep -q 'over the 1 KiB cap' "$SB/loop.out" \
+  && ok "a \$HOME over the snapshot cap: the pod serves its first node with no hello and ends, saying why" \
   || fail "snapshot over cap (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 if [ "$(id -u)" = 0 ]; then
   ok "an unreadable \$HOME entry ends the pod after its first node (skipped: root reads anything)"
