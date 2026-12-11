@@ -1442,19 +1442,23 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 
 				for _, targetID := range targets {
 					existingTracker, exists := nodes[targetID]
-					// A pending target already has its row and runs once its last predecessor
-					// completes; creating it again collides on (run, node, iteration). Keep the
-					// GetVersion call behind the status check: evaluated on every activation, it
-					// pins an open run to the old path once replay passes any earlier activation.
-					if exists && existingTracker.status == "pending" &&
-						workflow.GetVersion(ctx, activateTargetOnceChange, workflow.DefaultVersion, 1) >= 1 {
-						// The Supervisor's route must still release it from predecessors it waits on.
-						existingTracker.forceReady = existingTracker.forceReady || routedBySupervisor
-						continue
-					}
 					iteration := 1
 					reviewPass := 1
-					if exists && existingTracker.status == "completed" {
+					// Re-creating a pending or failed target collides on (run, node, iteration). Keep
+					// GetVersion behind the status check: evaluated on every activation, it pins an
+					// open run to the old path once replay passes any earlier activation.
+					if exists && (existingTracker.status == "pending" || existingTracker.status == "failed") &&
+						workflow.GetVersion(ctx, activateTargetOnceChange, workflow.DefaultVersion, 1) >= 1 {
+						// A pending target runs once its last predecessor completes, a failed one once
+						// its operator retries it. The Supervisor's route releases a pending target
+						// from predecessors it waits on, and re-runs a failed one as a retry does.
+						if existingTracker.status == "pending" || !routedBySupervisor {
+							existingTracker.forceReady = existingTracker.forceReady || routedBySupervisor
+							continue
+						}
+						iteration = existingTracker.iteration + 1
+						reviewPass = existingTracker.reviewPass
+					} else if exists && existingTracker.status == "completed" {
 						// Back-edge / loop — increment iteration. This is the ONLY site
 						// that advances reviewPass (see nodeTracker.reviewPass): a
 						// previously-completed node being re-activated is a genuine
@@ -1477,6 +1481,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					).Get(ctx, &execID)
 					// Without its row the target would run under a nil execution id that every API
 					// call refuses. Failing the completing node instead leaves it retryable.
+					// Keep createErr first: GetVersion on every create pins open runs to the old path.
 					if createErr != nil &&
 						workflow.GetVersion(ctx, activateTargetOnceChange, workflow.DefaultVersion, 1) >= 1 {
 						tracker.status = "failed"
@@ -1493,6 +1498,20 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 							activity.WriteExecutionLogParams{
 								RunID: params.RunID, NodeExecutionID: tracker.execID, Level: "error",
 								Message: errMsg,
+							},
+						).Get(ctx, nil)
+						// The run log already says this node completed and routed here; later agents
+						// read it, so the failure must follow.
+						workflow.ExecuteActivity(dbCtx, activities.AppendRunLog,
+							activity.AppendRunLogParams{
+								RunID:        params.RunID,
+								OrgSlug:      params.OrgSlug,
+								NodeLabel:    snapshotNode.Label,
+								Status:       "failed",
+								Iteration:    tracker.iteration,
+								Result:       completion.result,
+								ErrorMessage: errMsg,
+								ArtifactRefs: completion.artifactRefs,
 							},
 						).Get(ctx, nil)
 						return
@@ -1842,9 +1861,9 @@ func (f *gateFinalizer) settle(approvalID string, completionCh workflow.Channel)
 // gateIssuesOnWorkerChange is the version marker of the roadmap-write-then-issue-filing branch.
 const gateIssuesOnWorkerChange = "gate-issues-on-worker"
 
-// activateTargetOnceChange is the version marker of target activation that leaves a pending
-// target alone and fails the completing node when a target's row cannot be created. Renaming it
-// makes every history recorded with it replay as non-deterministic.
+// activateTargetOnceChange is the version marker of target activation that leaves a pending or
+// failed target alone (a Supervisor route re-runs a failed one) and fails the completing node when
+// a target's row cannot be created. Renaming it makes histories recorded with it non-deterministic.
 const activateTargetOnceChange = "activate-target-once"
 
 // asyncFinalizeMode is the finalize_mode a human gate is opened with; the API refuses to

@@ -34,6 +34,9 @@ type nodeRows struct {
 	statuses    []activity.UpdateNodeExecStatusParams
 	runStatuses []string
 	decisions   map[rowKey]string
+	runLog      []activity.AppendRunLogParams
+	// failing names the executions whose agent step fails.
+	failing map[rowKey]bool
 	// refuse, when set, fails a create before it reaches the table, as a quota refusal does.
 	refuse func(p activity.CreateNodeExecParams) error
 }
@@ -71,11 +74,35 @@ func (r *nodeRows) execute(_ context.Context, p activity.ExecuteAINodeFromSnapsh
 	defer r.mu.Unlock()
 	node := p.Identity.TemplateNodeID
 	r.ran[node] = append(r.ran[node], p.Identity.NodeExecutionID)
-	if _, ok := r.keyOf[p.Identity.NodeExecutionID]; !ok {
+	key, ok := r.keyOf[p.Identity.NodeExecutionID]
+	if !ok {
 		return activity.CallbackResult{}, fmt.Errorf("prepare: node execution not found: %s", p.Identity.NodeExecutionID)
+	}
+	if r.failing[key] {
+		return activity.CallbackResult{}, temporal.NewNonRetryableApplicationError("agent exited 1", "AgentFailed", nil)
 	}
 	r.finished = append(r.finished, node)
 	return activity.CallbackResult{}, nil
+}
+
+func (r *nodeRows) appendRunLog(_ context.Context, p activity.AppendRunLogParams) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.runLog = append(r.runLog, p)
+	return nil
+}
+
+// runLogOf is node label's run-log entries, as "status: error" in the order they were appended.
+func (r *nodeRows) runLogOf(label string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var entries []string
+	for _, p := range r.runLog {
+		if p.NodeLabel == label {
+			entries = append(entries, p.Status+": "+p.ErrorMessage)
+		}
+	}
+	return entries
 }
 
 func (r *nodeRows) decision(_ context.Context, p activity.GetNodeDecisionParams) (string, error) {
@@ -164,6 +191,7 @@ func (s *DAGExecutorTestSuite) fakeNodeRows(runID uuid.UUID, snapshot string, he
 		attempts:  map[uuid.UUID][]int{},
 		ran:       map[uuid.UUID][]uuid.UUID{},
 		decisions: map[rowKey]string{},
+		failing:   map[rowKey]bool{},
 	}
 	s.env.OnActivity("GetGraphRuntime", mock.Anything, runID).Return(snapshot, nil)
 	s.env.OnActivity("UpdateWorkflowRunStatus", mock.Anything, mock.Anything).Return(r.updateRunStatus)
@@ -180,7 +208,7 @@ func (s *DAGExecutorTestSuite) fakeNodeRows(runID uuid.UUID, snapshot string, he
 	s.env.OnActivity("ExecuteAINodeFromSnapshot", mock.Anything, mock.Anything).Return(r.execute).Maybe()
 
 	s.env.OnActivity("InitRunLog", mock.Anything, mock.Anything).Return(nil).Maybe()
-	s.env.OnActivity("AppendRunLog", mock.Anything, mock.Anything).Return(nil).Maybe()
+	s.env.OnActivity("AppendRunLog", mock.Anything, mock.Anything).Return(r.appendRunLog).Maybe()
 	s.env.OnActivity("WriteExecutionLog", mock.Anything, mock.Anything).Return(nil).Maybe()
 	s.env.OnActivity("SetTraversedEdges", mock.Anything, mock.Anything).Return(nil).Maybe()
 	s.env.OnActivity("SetNodeDecision", mock.Anything, mock.Anything).Return(nil).Maybe()
@@ -337,12 +365,10 @@ func indexOf(ids []uuid.UUID, id uuid.UUID) int {
 	return -1
 }
 
-// TestRefusedTargetCreateFailsTheCompletingNode: when a target's execution cannot be created,
-// the node whose edge fired is failed with the reason, so an operator can retry it. The target
-// is never dispatched without a row, and retrying the node activates the target.
-func (s *DAGExecutorTestSuite) TestRefusedTargetCreateFailsTheCompletingNode() {
-	runID := s.dagRunID()
-	nodeA, nodeB := uuid.New(), uuid.New()
+// refusedTargetRun is A → B, where B's first create is refused and A is retried an hour in.
+func (s *DAGExecutorTestSuite) refusedTargetRun() (runID, nodeA, nodeB uuid.UUID, rows *nodeRows) {
+	runID = s.dagRunID()
+	nodeA, nodeB = uuid.New(), uuid.New()
 	snapshot := `{
 		"nodes": [
 			{"templateNodeId": "` + nodeA.String() + `", "label": "A", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true},
@@ -352,7 +378,7 @@ func (s *DAGExecutorTestSuite) TestRefusedTargetCreateFailsTheCompletingNode() {
 			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `"}
 		]
 	}`
-	rows := s.fakeNodeRows(runID, snapshot, nil)
+	rows = s.fakeNodeRows(runID, snapshot, nil)
 	refused := false
 	rows.refuse = func(p activity.CreateNodeExecParams) error {
 		if p.TemplateNodeID != nodeB || refused {
@@ -364,6 +390,14 @@ func (s *DAGExecutorTestSuite) TestRefusedTargetCreateFailsTheCompletingNode() {
 	s.env.RegisterDelayedCallback(func() {
 		s.env.SignalWorkflow(SignalRetryNode, RetryNodeSignal{TemplateNodeID: nodeA.String()})
 	}, time.Hour)
+	return runID, nodeA, nodeB, rows
+}
+
+// TestRefusedTargetCreateFailsTheCompletingNode: when a target's execution cannot be created,
+// the node whose edge fired is failed with the reason, so an operator can retry it. The target
+// is never dispatched without a row, and retrying the node activates the target.
+func (s *DAGExecutorTestSuite) TestRefusedTargetCreateFailsTheCompletingNode() {
+	runID, nodeA, nodeB, rows := s.refusedTargetRun()
 
 	s.runDAG(runID)
 
@@ -376,6 +410,106 @@ func (s *DAGExecutorTestSuite) TestRefusedTargetCreateFailsTheCompletingNode() {
 	s.Equal([]uuid.UUID{rows.row(nodeB, 1)}, rows.ranWith(nodeB), "the retried A activates B")
 	s.Contains(rows.runStatuses, "awaiting_retry")
 	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestRefusedTargetCreateRecordsTheFailureInTheRunLog: A's completion is already in the run
+// log, routed to B, when B's create is refused. Later agents read that log, so A's failure
+// must follow it there.
+func (s *DAGExecutorTestSuite) TestRefusedTargetCreateRecordsTheFailureInTheRunLog() {
+	runID, _, _, rows := s.refusedTargetRun()
+
+	s.runDAG(runID)
+
+	entries := rows.runLogOf("A")
+	s.Require().Len(entries, 3, "completed, failed, then the retry's completed: %v", entries)
+	s.Equal("completed: ", entries[0])
+	s.True(strings.HasPrefix(entries[1], "failed: failed to activate B: "), entries[1])
+	s.Contains(entries[1], "organization quota exceeded")
+	s.Equal("completed: ", entries[2])
+}
+
+// failedTarget is entry → {target, side, triage}; side → hand --approved--> target. target runs as
+// soon as entry completes, since hand is not activated yet, and fails. side holds a minute, so
+// hand is activated only after that; triage holds two, so a decision it reaches comes later still.
+// handHold, when set, keeps hand running that long.
+type failedTarget struct {
+	runID, entry, target, side, hand, triage, supervisor uuid.UUID
+	rows                                                 *nodeRows
+}
+
+func (s *DAGExecutorTestSuite) newFailedTarget(handHold time.Duration) failedTarget {
+	f := failedTarget{runID: s.dagRunID(), entry: uuid.New(), target: uuid.New(), side: uuid.New(),
+		hand: uuid.New(), triage: uuid.New(), supervisor: uuid.New()}
+	snapshot := `{
+		"nodes": [
+			{"templateNodeId": "` + f.entry.String() + `", "label": "entry", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true},
+			{"templateNodeId": "` + f.target.String() + `", "label": "target", "executorType": "ai", "timeoutSeconds": 1800},
+			{"templateNodeId": "` + f.side.String() + `", "label": "side", "executorType": "ai", "timeoutSeconds": 1800},
+			{"templateNodeId": "` + f.hand.String() + `", "label": "hand", "executorType": "ai", "timeoutSeconds": 7200, "configOverrides": {"terminal_decisions": ["no_decision"]}},
+			{"templateNodeId": "` + f.triage.String() + `", "label": "triage", "executorType": "ai", "timeoutSeconds": 1800},
+			{"templateNodeId": "` + f.supervisor.String() + `", "label": "supervisor", "executorType": "human", "timeoutSeconds": 3600, "configOverrides": {"routing_hub": true}}
+		],
+		"edges": [
+			{"sourceNodeId": "` + f.entry.String() + `", "targetNodeId": "` + f.target.String() + `"},
+			{"sourceNodeId": "` + f.entry.String() + `", "targetNodeId": "` + f.side.String() + `"},
+			{"sourceNodeId": "` + f.entry.String() + `", "targetNodeId": "` + f.triage.String() + `"},
+			{"sourceNodeId": "` + f.side.String() + `", "targetNodeId": "` + f.hand.String() + `"},
+			{"sourceNodeId": "` + f.hand.String() + `", "targetNodeId": "` + f.target.String() + `", "condition": "approved"}
+		]
+	}`
+	held := map[uuid.UUID]time.Duration{f.side: time.Minute, f.triage: 2 * time.Minute}
+	if handHold > 0 {
+		held[f.hand] = handHold
+	}
+	f.rows = s.fakeNodeRows(f.runID, snapshot, held)
+	f.rows.failing[rowKey{f.target, 1}] = true
+	return f
+}
+
+// TestOrdinaryPredecessorLeavesAFailedTargetToItsOperator: target failed before hand, its other
+// predecessor, completed. hand's activation creates nothing and fails nothing: target waits for
+// its operator, and retrying it runs it once more.
+func (s *DAGExecutorTestSuite) TestOrdinaryPredecessorLeavesAFailedTargetToItsOperator() {
+	f := s.newFailedTarget(0)
+	f.rows.decisions[rowKey{f.hand, 1}] = "approved"
+	s.env.RegisterDelayedCallback(func() {
+		s.env.SignalWorkflow(SignalRetryNode, RetryNodeSignal{TemplateNodeID: f.target.String()})
+	}, time.Hour)
+
+	s.runDAG(f.runID)
+
+	s.Empty(f.rows.failures(f.rows.row(f.hand, 1)), "hand is not failed for target's failure")
+	s.Equal([]int{1, 2}, f.rows.createAttempts(f.target), "only the operator's retry creates target again")
+	s.Equal([]uuid.UUID{f.rows.row(f.target, 1), f.rows.row(f.target, 2)}, f.rows.ranWith(f.target))
+	s.Contains(f.rows.runStatuses, "awaiting_retry")
+	s.Equal("completed", f.rows.finalRunStatus())
+}
+
+// TestSupervisorRouteToAFailedTargetRunsItAgain: triage escalates after target failed, and the
+// Supervisor routes to target. The route runs it again as an operator retry would, at the next
+// iteration, and releases it from hand, which is still running.
+func (s *DAGExecutorTestSuite) TestSupervisorRouteToAFailedTargetRunsItAgain() {
+	execSupervisor := uuid.New()
+	f := s.newFailedTarget(time.Hour)
+	f.rows.preset[f.supervisor] = execSupervisor
+	f.rows.decisions[rowKey{f.triage, 1}] = "escalate"
+	f.rows.decisions[rowKey{f.supervisor, 1}] = "route:target"
+	s.env.RegisterDelayedCallback(func() {
+		s.env.SignalWorkflow(SignalHumanDecisionPrefix+execSupervisor.String(), HumanDecisionSignal{
+			NodeExecutionID: execSupervisor.String(),
+			Decision:        "route:target",
+		})
+	}, 0)
+
+	s.runDAG(f.runID)
+
+	s.Empty(f.rows.failures(f.rows.row(f.supervisor, 1)), "the Supervisor is not failed for routing to a failed node")
+	s.Equal([]int{1, 2}, f.rows.createAttempts(f.target), "the route creates the next iteration")
+	s.Equal([]uuid.UUID{f.rows.row(f.target, 1), f.rows.row(f.target, 2)}, f.rows.ranWith(f.target))
+	order := f.rows.finishOrder()
+	s.Less(indexOf(order, f.target), indexOf(order, f.hand), "target re-runs while hand is still running")
+	s.NotContains(f.rows.runStatuses, "awaiting_retry")
+	s.Equal("completed", f.rows.finalRunStatus())
 }
 
 // TestActivateTargetOnceVersionCheckAdmitsPreMarkerHistories pins the range the pending-target
