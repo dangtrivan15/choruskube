@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -121,7 +122,7 @@ type APIHashLookup interface {
 }
 
 // WithAPIFallback returns a resolver that asks primary first and the API server when primary has
-// none. primary may be nil.
+// none or fails. primary may be nil.
 func WithAPIFallback(primary SecretHashResolver, api APIHashLookup) SecretHashResolver {
 	return apiFallbackResolver{primary: primary, api: api}
 }
@@ -131,13 +132,25 @@ type apiFallbackResolver struct {
 	api     APIHashLookup
 }
 
+// ResolveJobSecretHash reports a primary failure other than executor.ErrNoJobSecret, which every
+// node a warm pod minted its secret for hits, even when the API server's answer covers for it.
 func (r apiFallbackResolver) ResolveJobSecretHash(ctx context.Context, runID, executionID uuid.UUID) (string, error) {
+	var primaryErr error
 	if r.primary != nil {
-		if hash, err := r.primary.ResolveJobSecretHash(ctx, runID, executionID); err == nil {
+		hash, err := r.primary.ResolveJobSecretHash(ctx, runID, executionID)
+		if err == nil {
 			return hash, nil
 		}
+		if !errors.Is(err, executor.ErrNoJobSecret) {
+			primaryErr = err
+			slog.Warn("executor could not resolve job secret hash; asking the API server", "execution_id", executionID, "error", err)
+		}
 	}
-	return r.api.JobSecretHash(ctx, runID, executionID)
+	hash, err := r.api.JobSecretHash(ctx, runID, executionID)
+	if err != nil && primaryErr != nil {
+		return "", errors.Join(primaryErr, err)
+	}
+	return hash, err
 }
 
 // SessionFinisher is an optional capability of a StatusClient: it records, on the warm pod an

@@ -1730,7 +1730,7 @@ func TestKubernetesExecutor_ResolveJobSecretHash_NotFound(t *testing.T) {
 	exec := NewKubernetesExecutor(fakeClient, Config{Namespace: testNamespace})
 
 	_, err := exec.ResolveJobSecretHash(context.Background(), uuid.Nil, uuid.New())
-	assert.Error(t, err)
+	assert.ErrorIs(t, err, coreexec.ErrNoJobSecret)
 }
 
 func TestKubernetesExecutor_HealthCheck(t *testing.T) {

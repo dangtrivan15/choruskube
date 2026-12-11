@@ -604,7 +604,7 @@ func (k *KubernetesExecutor) ResolveJobSecretHash(ctx context.Context, _, execut
 	secret, err := k.client.CoreV1().Secrets(namespace).Get(ctx, secretName, metav1.GetOptions{})
 	if err != nil {
 		if apierrors.IsNotFound(err) {
-			return "", fmt.Errorf("no job-secret found for execution %s", executionID)
+			return "", fmt.Errorf("%w: execution %s", coreexec.ErrNoJobSecret, executionID)
 		}
 		return "", fmt.Errorf("get secret: %w", err)
 	}

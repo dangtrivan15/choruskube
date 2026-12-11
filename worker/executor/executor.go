@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"time"
 
@@ -30,6 +31,11 @@ type Executor interface {
 	ResolveJobSecretHash(ctx context.Context, runID, executionID uuid.UUID) (string, error)
 	HealthCheck(ctx context.Context) error
 }
+
+// ErrNoJobSecret is wrapped by a ResolveJobSecretHash error that means the executor holds no secret
+// for the execution, as for a node whose warm pod minted its own: a caller may then look elsewhere
+// without treating it as a failure.
+var ErrNoJobSecret = errors.New("no job secret held for the execution")
 
 // CredentialConsumer is an optional capability an Executor implements when it makes its own calls
 // to the API server. The Worker's credential is minted at registration and rotated, so it does not

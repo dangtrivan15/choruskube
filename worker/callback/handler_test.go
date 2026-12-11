@@ -567,7 +567,7 @@ func (a *apiHash) JobSecretHash(context.Context, uuid.UUID, uuid.UUID) (string, 
 func TestVerifySecret_FallsBackToAPIHash(t *testing.T) {
 	execID, runID := uuid.New(), uuid.New()
 	missing := &mockExecutor{resolveJobSecretHashFn: func(context.Context, uuid.UUID, uuid.UUID) (string, error) {
-		return "", errors.New("no job-secret found")
+		return "", executor.ErrNoJobSecret
 	}}
 	api := &apiHash{hash: executor.HashSecret("pod-minted")}
 	cache := NewHashCache()
