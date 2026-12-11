@@ -143,6 +143,7 @@ new_sandbox() {
     -e "s#/usr/local/bin/entrypoint.sh#$sb/bin/entrypoint.sh#g" -e "s#/proc/self/mountinfo#$sb/mountinfo#g" \
     -e "s#/usr/local/lib/choruskube/session-tree-lib.sh#$HERE/../session-tree-lib.sh#g" \
     -e "s#^LOOP_PATH=.*#LOOP_PATH=$sb/fakebin:$PATH#" -e "s#^DOCKER_TIMEOUT=.*#DOCKER_TIMEOUT=2#" \
+    -e "s#^DOCKER_SOCKET=.*#DOCKER_SOCKET=$sb/docker.sock#" \
     "$LOOP_SRC" > "$sb/session-loop"
   # The loop empties /tmp and /workspace: a path the sed missed would reach this host's own.
   if sed "s#$sb#SANDBOX#g" "$sb/session-loop" | grep -n -E '(^|[^A-Za-z0-9_.-])/(tmp|workspace|proc|run)([/"[:space:]]|$)' >&2; then
@@ -1455,6 +1456,24 @@ else
     fi
   done
 fi
+
+# --- Test 44: a docker socket at the default path ends the pod, with or without DOCKER_HOST ---
+# A node reaches that daemon without DOCKER_HOST, and clean-up empties only DOCKER_HOST's.
+for CASE in no-docker-host tcp-docker-host; do
+  SB=$(new_sandbox "default-socket-$CASE")
+  : > "$SB/docker.sock"
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 > "$SB/workspace/config.json"
+  if [ "$CASE" = no-docker-host ]; then
+    run_loop "$SB"
+  else
+    run_loop "$SB" DOCKER_HOST="tcp://127.0.0.1:$PORT"
+  fi
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q -F "a docker daemon socket is at $SB/docker.sock" "$SB/loop.out" \
+    && ok "a docker socket at the default path, $CASE: clean-up fails and the pod serves one node, saying why" \
+    || fail "default docker socket, $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+done
 
 # --- Test 14: the tools a node runs read the config the loop wrote ---
 # Each names the mounted config only as CHORUSKUBE_CONFIG's fallback; a bare read would hand a

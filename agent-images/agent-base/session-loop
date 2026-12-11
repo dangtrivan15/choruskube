@@ -24,6 +24,8 @@ ROOT_STATE=/run/choruskube
 # A healthy daemon answers each of the loop's docker calls within seconds, a volume prune included;
 # one silent this long is wedged, and clean-up then fails at once rather than at the pod's deadline.
 DOCKER_TIMEOUT=60
+# The docker CLI's daemon when DOCKER_HOST is unset.
+DOCKER_SOCKET=/var/run/docker.sock
 
 log() { echo "session-loop: $*"; }
 # The clean-up's file-tree helpers.
@@ -570,6 +572,11 @@ cleanup() {
     loop_docker volume prune --all --force > /dev/null 2>&1 || loop_docker volume prune --force > /dev/null 2>&1 \
       || { log "could not prune the node's volumes"; rc=1; }
     loop_docker network prune --force > /dev/null 2>&1 || true
+  fi
+  # A node needs no DOCKER_HOST to reach that daemon, which clean-up never empties.
+  if [ -e "$DOCKER_SOCKET" ] || [ -L "$DOCKER_SOCKET" ]; then
+    log "a docker daemon socket is at $DOCKER_SOCKET, and clean-up empties only DOCKER_HOST's daemon"
+    rc=1
   fi
   if [ "$AS_ROOT" = 1 ]; then
     clone_parents_real || return 1
