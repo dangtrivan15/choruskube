@@ -349,17 +349,7 @@ func (d *DockerExecutor) Execute(ctx context.Context, params executor.ExecutionP
 
 	d.pullImageBestEffort(ctx, params.Image, pullAuth)
 
-	containerCfg := &container.Config{
-		Image:  params.Image,
-		Cmd:    params.Command,
-		Env:    env,
-		Labels: labels,
-	}
-	hostCfg := &container.HostConfig{
-		Mounts:      mounts,
-		NetworkMode: container.NetworkMode(d.network),
-	}
-
+	containerCfg, hostCfg := agentContainerConfig(params.Image, params.Command, env, labels, mounts, d.network)
 	resp, err := d.client.ContainerCreate(ctx, containerCfg, hostCfg, nil, nil, containerName)
 	if err != nil {
 		return executor.ExecutionResult{}, fmt.Errorf("create container: %w", err)
@@ -370,6 +360,25 @@ func (d *DockerExecutor) Execute(ctx context.Context, params executor.ExecutionP
 
 	success = true
 	return executor.ExecutionResult{PodName: containerName, JobSecretHash: hash}, nil
+}
+
+// agentContainerConfig is the agent container's create config. It starts as root only so its
+// session loop can run every node as the image's agent user; it keeps no capability but the loop's
+// and can gain none, so a node can never regain what the loop holds.
+func agentContainerConfig(image string, cmd, env []string, labels map[string]string, mounts []mount.Mount, network string) (*container.Config, *container.HostConfig) {
+	return &container.Config{
+			Image:  image,
+			Cmd:    cmd,
+			Env:    env,
+			Labels: labels,
+			User:   "0",
+		}, &container.HostConfig{
+			Mounts:      mounts,
+			NetworkMode: container.NetworkMode(network),
+			CapDrop:     []string{"ALL"},
+			CapAdd:      executor.AgentCapabilities(),
+			SecurityOpt: []string{"no-new-privileges:true"},
+		}
 }
 
 // Cleanup removes every Docker resource for executionID: the agent container, the DinD sidecar

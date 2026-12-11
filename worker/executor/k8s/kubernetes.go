@@ -318,19 +318,25 @@ func (k *KubernetesExecutor) buildJob(
 	}
 
 	// readOnlyRootFilesystem is intentionally false: the agent's tools (git, gh, the agent CLI, gradle)
-	// write under $HOME on the image-baked rootfs, which RORFS would mount EROFS. sysbox-runc,
-	// runAsNonRoot/runAsUser=1000, dropped capabilities, and restartPolicy=Never compensate.
+	// write under $HOME on the image-baked rootfs, which RORFS would mount EROFS. sysbox-runc, each
+	// node's drop to the agent user, dropped capabilities, and restartPolicy=Never compensate.
+	agentCaps := []corev1.Capability{}
+	for _, c := range coreexec.AgentCapabilities() {
+		agentCaps = append(agentCaps, corev1.Capability(c))
+	}
 	agentContainer := corev1.Container{
 		Name:            agentContainerName,
 		Image:           params.Image,
 		Command:         params.Command,
 		ImagePullPolicy: corev1.PullAlways,
+		// Root only for the session loop, which runs every node as the image's agent user; no
+		// privilege escalation, so a node can never regain what the loop holds.
 		SecurityContext: &corev1.SecurityContext{
-			RunAsUser:                int64Ptr(1000),
-			RunAsNonRoot:             boolPtr(true),
+			RunAsUser:                int64Ptr(0),
+			RunAsNonRoot:             boolPtr(false),
 			AllowPrivilegeEscalation: boolPtr(false),
 			ReadOnlyRootFilesystem:   boolPtr(false),
-			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}, Add: agentCaps},
 		},
 		EnvFrom: envFrom,
 		VolumeMounts: []corev1.VolumeMount{

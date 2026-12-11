@@ -7,6 +7,7 @@ import {
 } from "../helpers/api-client";
 import {
   agentContainersForRun,
+  agentWorkload,
   sessionIdleSeconds,
   sessionLoopLines,
   type AgentContainer,
@@ -20,7 +21,9 @@ import {
  * result.txt its pod's hostname and, for each place a node can leave a trace, the markers of the
  * earlier nodes whose traces it still sees there; then it leaves its own, marked with its node's
  * label. The api-server exposes no session state, so a pod is the container the Docker executor
- * launched for it, and a session's end is what its loop logged.
+ * launched for it, and a session's end is what its loop logged. It also reports the uid it ran as
+ * and whether it could read PID 1's environ, where the pod's session loop holds the session token —
+ * see docs/decisions/2026-12-11---03-a-node-runs-as-the-agent-user-under-a-root-session-loop.md.
  */
 
 const TRACES = [
@@ -43,6 +46,8 @@ const FINISHED = ["completed", "failed", "awaiting_retry", "cancelled"];
 
 interface Probe {
   hostname: string;
+  uid: string;
+  pid1Environ: string;
   seen: Traces;
 }
 
@@ -59,6 +64,8 @@ async function probeOf(api: TestApiClient, run: WorkflowRun, label: string): Pro
   const markers = (key: string) => (fields.get(key) ?? "").split(" ").filter((m) => m.length > 0);
   return {
     hostname: fields.get("hostname") ?? "",
+    uid: fields.get("uid") ?? "",
+    pid1Environ: fields.get("pid1_environ") ?? "",
     seen: Object.fromEntries(TRACES.map((t) => [t, markers(t)])) as unknown as Traces,
   };
 }
@@ -100,6 +107,21 @@ test.describe("Warm agent pods", () => {
     const [first, second] = await Promise.all([probeOf(api, run, "first"), probeOf(api, run, "second")]);
     expect(first.hostname).not.toBe("");
     expect(second.hostname).toBe(first.hostname);
+  });
+
+  test("a node runs as the agent user and cannot read the session loop's environ", async ({
+    api,
+    cloneableProject,
+  }) => {
+    test.setTimeout(300_000);
+    const run = await finishedReuseRun(api, cloneableProject);
+    expect(run.status).toBe("completed");
+
+    for (const label of ["first", "second"]) {
+      const probe = await probeOf(api, run, label);
+      expect(probe.uid, `${label} node's uid`).toBe("1000");
+      expect(probe.pid1Environ, `${label} node reading PID 1's environ`).toBe("unreadable");
+    }
   });
 
   test("no leftovers", async ({ api, cloneableProject }) => {
@@ -165,6 +187,38 @@ test.describe("Warm agent pods", () => {
       expect(lines).toContain("session-loop: session ended");
       const hold = (await api.getRun(started.id)).nodeExecutions.find((ne) => ne.label === "hold");
       expect(hold?.status, "the pod ended for idling, not because its run finished").toBe("awaiting_human");
+    } finally {
+      await api.cancelRun(started.id).catch(() => undefined);
+    }
+  });
+
+  test("the e2e helpers reach a later node on a warm pod, as they reach a first one", async ({
+    api,
+    cloneableProject,
+  }) => {
+    test.setTimeout(300_000);
+    // One branch runs on the pod start left, the other on a pod launched for it.
+    const started = await startSessionRun(api, "e2e-session-parallel", cloneableProject, { hold_seconds: "120" });
+    try {
+      const branches = async () =>
+        (await api.getRun(started.id)).nodeExecutions.filter((ne) => ne.label === "left" || ne.label === "right");
+      await expect
+        .poll(async () => (await branches()).filter((ne) => ne.status === "running").length, {
+          timeout: 180_000,
+          intervals: [2_000],
+        })
+        .toBe(2);
+      const running = await branches();
+      const workloads = await Promise.all(running.map((ne) => agentWorkload(started.id, ne.id)));
+      expect(new Set(workloads.map((w) => w.jobSecret)).size, "each branch has its own secret").toBe(2);
+      expect(new Set(workloads.map((w) => w.container)).size, "each branch has its own pod").toBe(2);
+      // The loop logs this only for a node it pulled, so exactly one branch is a later node on start's pod.
+      const pulled = await Promise.all(
+        running.map(async (ne, i) =>
+          (await sessionLoopLines(workloads[i].container)).includes(`session-loop: running node ${ne.id}`),
+        ),
+      );
+      expect(pulled.filter(Boolean), "one branch ran on the pod start left").toHaveLength(1);
     } finally {
       await api.cancelRun(started.id).catch(() => undefined);
     }

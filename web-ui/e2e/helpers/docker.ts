@@ -122,6 +122,10 @@ export interface AgentWorkload {
   container: string;
 }
 
+// An exec runs as the agent user, as nodes do: the container starts as root, and root without
+// CAP_SYS_PTRACE cannot read a node's environment.
+const AGENT_UID = "1000";
+
 // Run inside an agent container with the node's execution id as $1; prints "<JOB_SECRET>\t<output_path>"
 // when the container runs that node, else exits 3. On a warm pod the container's own environment and
 // /workspace/config.json hold only its first node's: each node, the first included, runs with its secret
@@ -136,8 +140,11 @@ for env in /proc/[0-9]*/environ; do
     exit 0
   fi
 done
-if [ "$(node_of /workspace/config.json)" = "$1" ]; then
-  printf '%s\\t%s\\n' "$(field /proc/1/environ JOB_SECRET)" "$(jq -r '.output_path // empty' /workspace/config.json)"
+# PID 1 is the node itself on a pod without a session, else a root session loop the agent user
+# cannot read: then the node's own processes have not started yet.
+secret=$(field /proc/1/environ JOB_SECRET)
+if [ -n "$secret" ] && [ "$(node_of /workspace/config.json)" = "$1" ]; then
+  printf '%s\\t%s\\n' "$secret" "$(jq -r '.output_path // empty' /workspace/config.json)"
   exit 0
 fi
 exit 3
@@ -178,7 +185,17 @@ async function nodeWorkloadIn(
 ): Promise<Omit<AgentWorkload, "container"> | null> {
   let stdout: string;
   try {
-    ({ stdout } = await run("docker", ["exec", container, "bash", "-c", NODE_WORKLOAD_SCRIPT, "bash", execId]));
+    ({ stdout } = await run("docker", [
+      "exec",
+      "-u",
+      AGENT_UID,
+      container,
+      "bash",
+      "-c",
+      NODE_WORKLOAD_SCRIPT,
+      "bash",
+      execId,
+    ]));
   } catch {
     // Exit 3, or the container stopped since it was listed: either way it does not run execId.
     return null;
@@ -197,7 +214,7 @@ async function nodeWorkloadIn(
  * `execFile` rejects with the full command line, which a test report would then print.
  */
 export async function putFromWorkload(container: string, signedUrl: string, body: string): Promise<number> {
-  const promise = run("docker", ["exec", "-i", container, "sh", "-c", CURL_PUT_SCRIPT, "sh", body]);
+  const promise = run("docker", ["exec", "-i", "-u", AGENT_UID, container, "sh", "-c", CURL_PUT_SCRIPT, "sh", body]);
   childOf(promise).stdin?.end(signedUrl);
   const { stdout } = await promise;
   return Number(stdout.trim());
