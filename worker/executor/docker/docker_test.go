@@ -306,6 +306,71 @@ func TestDockerExecutor_Execute_CreatesContainer(t *testing.T) {
 	assert.Nil(t, c, "container must be gone after Cleanup")
 }
 
+// The agent container starts as root, holding only the capabilities its session loop needs to run
+// every node as the image's agent user, with no way to gain more.
+func TestAgentContainerConfig_StartsAsRootWithOnlyTheLoopsCapabilities(t *testing.T) {
+	mounts := []mount.Mount{{Type: mount.TypeBind, Source: "/staging/config.json", Target: "/workspace/config.json", ReadOnly: true}}
+	cfg, host := agentContainerConfig("agent:latest", []string{"run"}, []string{"A=1"}, map[string]string{"k": "v"}, mounts, "net")
+
+	assert.Equal(t, "0", cfg.User)
+	assert.Equal(t, []string{"ALL"}, []string(host.CapDrop))
+	assert.ElementsMatch(t, []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "KILL", "SETUID", "SETGID"}, []string(host.CapAdd))
+	assert.Equal(t, []string{"no-new-privileges:true"}, host.SecurityOpt)
+	assert.False(t, host.Privileged)
+
+	assert.Equal(t, "agent:latest", cfg.Image)
+	assert.Equal(t, []string{"run"}, []string(cfg.Cmd))
+	assert.Equal(t, []string{"A=1"}, cfg.Env)
+	assert.Equal(t, map[string]string{"k": "v"}, cfg.Labels)
+	assert.Equal(t, mounts, host.Mounts)
+	assert.Equal(t, container.NetworkMode("net"), host.NetworkMode)
+}
+
+// What the daemon runs: the agent as root with exactly the loop's capabilities and no new
+// privileges, the DinD sidecar as before.
+func TestDockerExecutor_Execute_AgentRunsAsRootWithOnlyTheLoopsCapabilities(t *testing.T) {
+	skipUnlessBindMountWorks(t)
+	exec, err := New(Config{
+		Host:             "unix:///var/run/docker.sock",
+		Network:          "bridge",
+		StagingDir:       t.TempDir(),
+		DindReadyTimeout: 60 * time.Second,
+	})
+	require.NoError(t, err)
+	t.Cleanup(exec.Close)
+
+	params := executor.ExecutionParams{
+		RunID:           uuid.New(),
+		Bounds:          testBounds,
+		NodeExecutionID: uuid.New(),
+		NodeID:          uuid.New(),
+		Image:           "alpine:latest",
+		Command:         []string{"sh", "-c", "id -u; grep -E '^(CapEff|NoNewPrivs):' /proc/self/status; sleep 60"},
+		JobSecret:       "sec",
+		ConfigJSON:      map[string]any{},
+		EnableDocker:    true,
+	}
+	_, err = exec.Execute(context.Background(), params)
+	require.NoError(t, err)
+	defer exec.Cleanup(context.Background(), params.NodeExecutionID)
+
+	// CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID and SETUID are capability bits 0, 1, 3, 5, 6 and 7.
+	var logs string
+	assert.Eventually(t, func() bool {
+		logs, _ = exec.GetLogs(context.Background(), params.NodeExecutionID, 10)
+		return strings.Contains(logs, "NoNewPrivs")
+	}, 20*time.Second, 250*time.Millisecond)
+	assert.Regexp(t, `(?m)^0$`, logs, "uid")
+	assert.Regexp(t, `(?m)^CapEff:\s+00000000000000eb$`, logs)
+	assert.Regexp(t, `(?m)^NoNewPrivs:\s+1$`, logs)
+
+	dind, err := exec.client.ContainerInspect(context.Background(), dindNamePrefix+params.NodeExecutionID.String()[:8])
+	require.NoError(t, err)
+	assert.True(t, dind.HostConfig.Privileged, "the DinD sidecar stays privileged")
+	assert.Empty(t, dind.HostConfig.CapDrop)
+	assert.Empty(t, dind.Config.User)
+}
+
 func TestDockerExecutor_ResolveJobSecretHash(t *testing.T) {
 	skipUnlessBindMountWorks(t)
 
@@ -604,7 +669,7 @@ func TestDockerExecutor_Execute_WithDinD_SetsDockerHostEnv(t *testing.T) {
 }
 
 // buildNonRootAgentImage builds an image shaped like the real agent's: /workspace owned by a
-// uid-1000 user that the container runs as.
+// uid-1000 user, which its nodes run as.
 func buildNonRootAgentImage(t *testing.T, cli *dclient.Client) string {
 	t.Helper()
 	tag := "ck-test-nonroot-agent:" + uuid.New().String()[:8]
@@ -668,10 +733,12 @@ func TestDockerExecutor_Execute_WithDinD_SidecarSeesNonRootAgentWorkspace(t *tes
 		NodeExecutionID: uuid.New(),
 		NodeID:          uuid.New(),
 		Image:           agentImage,
-		Command:         []string{"sh", "-c", "mkdir -p /workspace/repo && echo hi > /workspace/repo/probe && sleep 60"},
-		JobSecret:       "sec",
-		ConfigJSON:      map[string]any{},
-		EnableDocker:    true,
+		// As a node does: the container starts as root, the session loop drops to the agent user.
+		Command: []string{"su", "agent", "-s", "/bin/sh", "-c",
+			"mkdir -p /workspace/repo && echo hi > /workspace/repo/probe && sleep 60"},
+		JobSecret:    "sec",
+		ConfigJSON:   map[string]any{},
+		EnableDocker: true,
 	}
 	_, err = exec.Execute(context.Background(), params)
 	require.NoError(t, err)

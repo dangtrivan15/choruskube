@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -135,6 +136,60 @@ func TestKubernetesExecutor_PodSecurity_Baseline(t *testing.T) {
 			}
 
 			assert.ElementsMatch(t, tc.want, baselineViolations(t, &pod.ObjectMeta, &pod.Spec))
+		})
+	}
+}
+
+// The agent container starts as root, holding only the capabilities its session loop needs to run
+// every node as the image's agent user: without them the loop cannot switch user, and with more a
+// node that escaped to root would hold them too. Nothing at pod level names a user, so the dind
+// sidecar keeps the template's.
+func TestKubernetesExecutor_Execute_AgentStartsAsRootWithOnlyTheLoopsCapabilities(t *testing.T) {
+	const templateNamespace = "choruskube"
+	const templateName = "choruskube-agent-pod-template"
+	for _, docker := range []bool{false, true} {
+		t.Run(fmt.Sprintf("docker=%v", docker), func(t *testing.T) {
+			fakeClient := fake.NewSimpleClientset()
+			cfg := Config{Namespace: testNamespace, AgentServiceAccount: "choruskube-agent"}
+			params := newTestParams()
+			if docker {
+				setupDindTemplate(t, fakeClient, templateNamespace, templateName)
+				cfg.AgentPodTemplateName = templateName
+				cfg.TemplateNamespace = templateNamespace
+				cfg.AgentResources = testAgentResources()
+				params.EnableDocker = true
+			}
+
+			result, err := NewKubernetesExecutor(fakeClient, cfg).Execute(context.Background(), params)
+			require.NoError(t, err)
+			job, err := fakeClient.BatchV1().Jobs(testNamespace).Get(context.Background(), result.PodName, metav1.GetOptions{})
+			require.NoError(t, err)
+			pod := job.Spec.Template.Spec
+
+			sc := pod.Containers[0].SecurityContext
+			require.NotNil(t, sc)
+			require.NotNil(t, sc.RunAsUser)
+			assert.Equal(t, int64(0), *sc.RunAsUser)
+			require.NotNil(t, sc.RunAsNonRoot)
+			assert.False(t, *sc.RunAsNonRoot)
+			require.NotNil(t, sc.AllowPrivilegeEscalation)
+			assert.False(t, *sc.AllowPrivilegeEscalation)
+			assert.Nil(t, sc.Privileged)
+			require.NotNil(t, sc.Capabilities)
+			assert.Equal(t, []corev1.Capability{"ALL"}, sc.Capabilities.Drop)
+			assert.ElementsMatch(t,
+				[]corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER", "KILL", "SETUID", "SETGID"},
+				sc.Capabilities.Add)
+
+			if pod.SecurityContext != nil {
+				assert.Nil(t, pod.SecurityContext.RunAsUser)
+				assert.Nil(t, pod.SecurityContext.RunAsGroup)
+				assert.Nil(t, pod.SecurityContext.FSGroup)
+				assert.Nil(t, pod.SecurityContext.RunAsNonRoot)
+			}
+			for _, c := range pod.InitContainers {
+				assert.Nil(t, c.SecurityContext, "the dind sidecar keeps exactly the template's security context")
+			}
 		})
 	}
 }

@@ -32,6 +32,14 @@ type Executor interface {
 	HealthCheck(ctx context.Context) error
 }
 
+// AgentCapabilities returns the only capabilities an agent container keeps. It starts as root so
+// its session loop can run every node as the image's agent user, which then cannot read the
+// session token or the loop's state; these let the loop switch user, signal a node's processes
+// and remove its files. Each is in Kubernetes Pod Security baseline's allowed set.
+func AgentCapabilities() []string {
+	return []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "KILL", "SETUID", "SETGID"}
+}
+
 // ErrNoJobSecret is wrapped by a ResolveJobSecretHash error that means the executor holds no secret
 // for the execution, as for a node whose warm pod minted its own: a caller may then look elsewhere
 // without treating it as a failure.
