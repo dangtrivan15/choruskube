@@ -208,9 +208,17 @@ test.describe("Warm agent pods", () => {
           intervals: [2_000],
         })
         .toBe(2);
-      const workloads = await Promise.all((await branches()).map((ne) => agentWorkload(started.id, ne.id)));
+      const running = await branches();
+      const workloads = await Promise.all(running.map((ne) => agentWorkload(started.id, ne.id)));
       expect(new Set(workloads.map((w) => w.jobSecret)).size, "each branch has its own secret").toBe(2);
       expect(new Set(workloads.map((w) => w.container)).size, "each branch has its own pod").toBe(2);
+      // The loop logs this only for a node it pulled, so exactly one branch is a later node on start's pod.
+      const pulled = await Promise.all(
+        running.map(async (ne, i) =>
+          (await sessionLoopLines(workloads[i].container)).includes(`session-loop: running node ${ne.id}`),
+        ),
+      );
+      expect(pulled.filter(Boolean), "one branch ran on the pod start left").toHaveLength(1);
     } finally {
       await api.cancelRun(started.id).catch(() => undefined);
     }
