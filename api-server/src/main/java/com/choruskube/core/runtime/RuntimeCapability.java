@@ -8,7 +8,8 @@ public enum RuntimeCapability {
     RESUME("resume"),
     QUOTA_PARK("quota_park"),
     EFFORT("effort"),
-    SKILLS("skills");
+    SKILLS("skills"),
+    RESET("reset");
 
     private final String wire;
 

@@ -75,6 +75,30 @@ type ExecutionParams struct {
 	// Bounds carries the launching activity's own timeouts, which the executor stamps onto the
 	// workload so it can reclaim the workload without the workflow's involvement.
 	Bounds Bounds
+
+	// Session, when set, launches the workload as a warm-pod session: the pod serves this node and
+	// may then serve the run's later ones. Nil keeps the one-node workload.
+	Session *SessionLaunch
+}
+
+// SessionLaunch identifies the warm-pod session a workload is launched into. Token is the pod's
+// credential to the session channel; only its hash is ever sent to the API server.
+type SessionLaunch struct {
+	ID    uuid.UUID
+	Token string
+	// Deadline is when the pod may be reclaimed if nothing extends it: the first node's deadline
+	// plus the idle wait that follows.
+	Deadline time.Time
+}
+
+// SessionExecutor is an optional capability of an Executor that can run warm-pod sessions; the
+// Worker runs sessions only on one that implements it, so a wrapper must forward all three. An
+// implementation addresses the pod by sessionID and may ignore the run and execution ids, which
+// a multi-tenant wrapper uses to choose the namespace.
+type SessionExecutor interface {
+	ExtendDeadline(ctx context.Context, runID, execID, sessionID uuid.UUID, deadline time.Time) error
+	CleanupSession(ctx context.Context, runID, execID, sessionID uuid.UUID) error
+	SessionLogs(ctx context.Context, runID, execID, sessionID uuid.UUID, tailLines int) (string, error)
 }
 
 // LogGrace is added to a node activity's own timeout to get a workload's deadline: the

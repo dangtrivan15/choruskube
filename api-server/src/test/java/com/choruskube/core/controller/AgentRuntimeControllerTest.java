@@ -25,8 +25,9 @@ class AgentRuntimeControllerTest extends SharedContextTest {
                 .andExpect(jsonPath("$.runtimes[0].capabilities[0]").value("effort"))
                 .andExpect(jsonPath("$.runtimes[0].capabilities[1]").value("quota_park"))
                 .andExpect(jsonPath("$.runtimes[0].capabilities[2]").value("repo_sessions"))
-                .andExpect(jsonPath("$.runtimes[0].capabilities[3]").value("resume"))
-                .andExpect(jsonPath("$.runtimes[0].capabilities[4]").value("skills"))
-                .andExpect(jsonPath("$.runtimes[0].capabilities.length()").value(5));
+                .andExpect(jsonPath("$.runtimes[0].capabilities[3]").value("reset"))
+                .andExpect(jsonPath("$.runtimes[0].capabilities[4]").value("resume"))
+                .andExpect(jsonPath("$.runtimes[0].capabilities[5]").value("skills"))
+                .andExpect(jsonPath("$.runtimes[0].capabilities.length()").value(6));
     }
 }

@@ -37,6 +37,8 @@ cat > "$FAKE_BIN/record-base" <<'STUB'
 touch "$CASE_DIR/recorded"
 STUB
 chmod +x "$FAKE_BIN/record-base"
+# Step 3's reset runs the real sanitize-clone, found on PATH as in the image.
+cp "$(dirname "$ENTRYPOINT")/sanitize-clone" "$FAKE_BIN/sanitize-clone"
 
 # --- Fixtures ---
 
@@ -295,11 +297,12 @@ jq -n --arg ua "file://$TESTDIR/wired-a.git" --arg pa "$C9/repo/wired-a" \
   '{repos: [{id: "id-a", name: "wired-a", url: $ua, local_path: $pa, working_branch: "run"},
             {id: "id-b", name: "wired-b", url: $ub, local_path: $pb}]}' > "$C9/config.json"
 {
+  printf 'CONFIG_FILE=%q\n' "$C9/config.json"
   echo 'SYSTEM_PROMPT=""'
   echo 'REPO_URL=""'
   echo 'WORKING_BRANCH=""'
   echo 'REPO_SESSIONS=false'
-  awk '/^# --- Step 3:/{f=1} f{print} f && /^fi$/{exit}' "$ENTRYPOINT" | sed "s#/workspace/config.json#$C9/config.json#g"
+  awk '/^# --- Step 3:/{f=1} f{print} f && /^fi$/{exit}' "$ENTRYPOINT"
 } > "$C9/step3.sh"
 rc_run "$C9" < "$C9/step3.sh"
 [ "$RC_RC" -eq 0 ] && ok "multi-repo Step 3: exits 0" || fail "multi-repo Step 3: exits 0 ($RC_OUT)"
@@ -326,12 +329,12 @@ C10="$TESTDIR/case10"
 mkdir -p "$C10"
 echo '{}' > "$C10/config.json"
 {
+  printf 'CONFIG_FILE=%q\n' "$C10/config.json"
   echo 'SYSTEM_PROMPT=""'
   printf 'REPO_URL=%q\n' "file://$TESTDIR/wired-single.git"
   echo 'WORKING_BRANCH=run'
   echo 'REPO_SESSIONS=false'
-  awk '/^# --- Step 3:/{f=1} f{print} f && /^fi$/{exit}' "$ENTRYPOINT" \
-    | sed -e "s#/workspace/config.json#$C10/config.json#g" -e "s#/workspace/repo#$C10/repo#g"
+  awk '/^# --- Step 3:/{f=1} f{print} f && /^fi$/{exit}' "$ENTRYPOINT" | sed -e "s#/workspace/repo#$C10/repo#g"
 } > "$C10/step3.sh"
 rc_run "$C10" < "$C10/step3.sh"
 [ "$RC_RC" -eq 0 ] && ok "single-repo Step 3: exits 0" || fail "single-repo Step 3: exits 0 ($RC_OUT)"
@@ -340,6 +343,278 @@ grep -q "f.txt" "$C10/in/rebase_status.md" 2>/dev/null \
   || fail "single-repo Step 3: conflict surfaced to the agent ($RC_OUT)"
 [ -e "$C10/recorded" ] && ok "single-repo Step 3: record-base still called" \
   || fail "single-repo Step 3: record-base still called"
+
+# --- Tests 11-14: a warm pod's next node resets the clone the previous node left ---
+# step3_single <case dir> <url> <run branch>: runs Step 3 in single-repo mode against <case dir>/repo.
+step3_single() {
+  [ -f "$1/config.json" ] || { mkdir -p "$1" && echo '{}' > "$1/config.json"; }
+  {
+    printf 'CONFIG_FILE=%q\n' "$1/config.json"
+    echo 'SYSTEM_PROMPT=""'
+    printf 'REPO_URL=%q\n' "$2"
+    printf 'WORKING_BRANCH=%q\n' "$3"
+    echo 'REPO_SESSIONS=false'
+    awk '/^# --- Step 3:/{f=1} f{print} f && /^fi$/{exit}' "$ENTRYPOINT" | sed -e "s#/workspace/repo#$1/repo#g"
+  } > "$1/step3.sh"
+  rc_run "$1" < "$1/step3.sh"
+}
+
+# leave_leftovers <clone>: what a node can leave in a clone, plus a marker that dies with a re-clone.
+leave_leftovers() {
+  echo untracked > "$1/untracked.txt"
+  mkdir -p "$1/newdir" && echo x > "$1/newdir/f"
+  echo ignored > "$1/ignored.txt"
+  echo local > "$1/local.txt"
+  git -C "$1" add local.txt
+  git -C "$1" commit -q -m "never pushed"
+  echo dirty > "$1/f.txt"
+  touch "$1/.git/node1-marker"
+}
+
+# reset_state <clone>: one line naming what survived the reset.
+reset_state() {
+  local f out=""
+  for f in untracked.txt newdir ignored.txt local.txt .git/node1-marker; do
+    [ -e "$1/$f" ] && out="$out $f=kept" || out="$out $f=gone"
+  done
+  echo "${out# } f.txt=$(cat "$1/f.txt")"
+}
+
+rc_origin warm-single main
+rc_commit warm-single main .gitignore ignored.txt
+rc_commit warm-single run r.txt run-v1
+C11="$TESTDIR/case11"
+step3_single "$C11" "file://$TESTDIR/warm-single.git" run
+[ "$RC_RC" -eq 0 ] && grep -q '^Cloning ' <<< "$RC_OUT" && ok "warm single repo: the first node clones" \
+  || fail "warm single repo: the first node clones ($RC_OUT)"
+leave_leftovers "$C11/repo"
+rc_commit warm-single run r.txt run-v2
+step3_single "$C11" "file://$TESTDIR/warm-single.git" run
+[ "$RC_RC" -eq 0 ] && ! grep -q '^Cloning ' <<< "$RC_OUT" && ok "warm single repo: the next node resets instead of cloning" \
+  || fail "warm single repo: the next node resets instead of cloning ($RC_OUT)"
+[ "$(reset_state "$C11/repo")" = "untracked.txt=gone newdir=gone ignored.txt=kept local.txt=gone .git/node1-marker=gone f.txt=base" ] \
+  && ok "warm single repo: untracked files and local work are gone, ignored files survive" \
+  || fail "warm single repo: reset state ($(reset_state "$C11/repo"))"
+[ "$(git -C "$C11/repo" rev-parse --abbrev-ref HEAD)" = run ] && [ "$(cat "$C11/repo/r.txt")" = run-v2 ] \
+  && [ "$(git -C "$C11/repo" rev-parse --abbrev-ref 'run@{upstream}' 2>/dev/null)" = origin/run ] \
+  && ok "warm single repo: on the run branch at origin's tip, tracking it as a clone would" \
+  || fail "warm single repo: branch $(git -C "$C11/repo" rev-parse --abbrev-ref HEAD), r.txt $(cat "$C11/repo/r.txt")"
+[ -e "$C11/recorded" ] && ok "warm single repo: the base is still recorded" || fail "warm single repo: the base is still recorded"
+
+rc_origin warm-a main
+rc_commit warm-a main .gitignore ignored.txt
+rc_commit warm-a run r.txt run-v1
+rc_origin warm-b main
+rc_commit warm-b main .gitignore ignored.txt
+C12="$TESTDIR/case12"
+mkdir -p "$C12"
+jq -n --arg ua "file://$TESTDIR/warm-a.git" --arg pa "$C12/repo/warm-a" \
+  --arg ub "file://$TESTDIR/warm-b.git" --arg pb "$C12/repo/warm-b" \
+  '{repos: [{id: "id-a", name: "warm-a", url: $ua, local_path: $pa, working_branch: "run"},
+            {id: "id-b", name: "warm-b", url: $ub, local_path: $pb}]}' > "$C12/config.json"
+step3_single "$C12" "" ""
+[ "$RC_RC" -eq 0 ] && [ -d "$C12/repo/warm-a/.git" ] && [ -d "$C12/repo/warm-b/.git" ] \
+  && ok "warm multi-repo: the first node clones both" || fail "warm multi-repo: the first node clones both ($RC_OUT)"
+leave_leftovers "$C12/repo/warm-a"
+leave_leftovers "$C12/repo/warm-b"
+rc_commit warm-b main f.txt main-v2
+step3_single "$C12" "" ""
+[ "$RC_RC" -eq 0 ] && ! grep -q '^Cloning ' <<< "$RC_OUT" && ok "warm multi-repo: the next node resets every clone" \
+  || fail "warm multi-repo: the next node resets every clone ($RC_OUT)"
+[ "$(reset_state "$C12/repo/warm-a")" = "untracked.txt=gone newdir=gone ignored.txt=kept local.txt=gone .git/node1-marker=gone f.txt=base" ] \
+  && [ "$(git -C "$C12/repo/warm-a" rev-parse --abbrev-ref HEAD)" = run ] \
+  && ok "warm multi-repo: the branch repo is back on origin's run branch, ignored files kept" \
+  || fail "warm multi-repo: warm-a ($(reset_state "$C12/repo/warm-a"))"
+[ "$(reset_state "$C12/repo/warm-b")" = "untracked.txt=gone newdir=gone ignored.txt=kept local.txt=gone .git/node1-marker=gone f.txt=main-v2" ] \
+  && [ "$(git -C "$C12/repo/warm-b" rev-parse --abbrev-ref HEAD)" = main ] \
+  && ok "warm multi-repo: the branchless repo is on origin's new default tip, ignored files kept" \
+  || fail "warm multi-repo: warm-b ($(reset_state "$C12/repo/warm-b"))"
+
+# A run branch the previous node never pushed starts again from the default branch, untracked.
+rc_origin warm-fresh main
+C13="$TESTDIR/case13"
+step3_single "$C13" "file://$TESTDIR/warm-fresh.git" fresh
+leave_leftovers "$C13/repo"
+step3_single "$C13" "file://$TESTDIR/warm-fresh.git" fresh
+[ "$RC_RC" -eq 0 ] && [ "$(git -C "$C13/repo" rev-parse --abbrev-ref HEAD)" = fresh ] \
+  && [ "$(git -C "$C13/repo" rev-parse HEAD)" = "$(git -C "$TESTDIR/warm-fresh.git" rev-parse main)" ] \
+  && ! git -C "$C13/repo" rev-parse --abbrev-ref 'fresh@{upstream}' > /dev/null 2>&1 \
+  && ok "warm, unpushed run branch: back at the default tip with no upstream, as a clone leaves it" \
+  || fail "warm, unpushed run branch: $(git -C "$C13/repo" rev-parse --abbrev-ref HEAD) ($RC_OUT)"
+
+# The origin is the trusted URL, never the clone's: a clone of another origin is reset onto it.
+rc_origin warm-other main
+rc_commit warm-other main other.txt other
+step3_single "$C13" "file://$TESTDIR/warm-other.git" ""
+[ "$RC_RC" -eq 0 ] && [ "$(git -C "$C13/repo" remote get-url origin)" = "file://$TESTDIR/warm-other.git" ] \
+  && [ "$(git -C "$C13/repo" rev-parse HEAD)" = "$(git -C "$TESTDIR/warm-other.git" rev-parse main)" ] \
+  && [ "$(cat "$C13/repo/other.txt")" = other ] \
+  && ok "warm repo of another origin: reset onto the trusted origin's tip" || fail "warm repo of another origin ($RC_OUT)"
+
+# --- Test 15: reset_clone sanitises a planted .git itself, when no clean-up ran before it ---
+MARK15="$TESTDIR/ran15"
+printf '#!/bin/bash\ntouch "%s"\n' "$MARK15" > "$TESTDIR/evil15"
+chmod +x "$TESTDIR/evil15"
+rc_origin warm-planted main
+rc_commit warm-planted main .gitignore ignored.txt
+C15="$TESTDIR/case15"
+step3_single "$C15" "file://$TESTDIR/warm-planted.git" ""
+git -C "$C15/repo" config remote.origin.url "file://$TESTDIR/elsewhere.git"
+printf '[core]\n\tfsmonitor = %s\n\thooksPath = %s\n' "$TESTDIR/evil15" "$TESTDIR/hooks15" >> "$C15/repo/.git/config"
+mkdir -p "$TESTDIR/hooks15" "$C15/repo/sub"
+cp "$TESTDIR/evil15" "$TESTDIR/hooks15/post-checkout"
+cp "$TESTDIR/evil15" "$C15/repo/.git/hooks/post-checkout"
+printf '*\n' > "$C15/repo/.git/info/exclude"
+echo hidden > "$C15/repo/hidden.txt"
+printf '*\n' > "$C15/repo/sub/.gitignore"
+echo planted > "$C15/repo/sub/conftest.py"
+echo ignored > "$C15/repo/ignored.txt"
+touch "$C15/repo/.git/node1-marker"
+rc_commit warm-planted main f.txt moved
+step3_single "$C15" "file://$TESTDIR/warm-planted.git" ""
+[ "$RC_RC" -eq 0 ] && [ ! -e "$MARK15" ] && ! grep -q '^Cloning ' <<< "$RC_OUT" \
+  && ok "planted .git: reset_clone never runs the fsmonitor, hooksPath or post-checkout hook" \
+  || fail "planted .git: reset_clone ran a planted script or re-cloned ($RC_OUT)"
+[ "$(git -C "$C15/repo" config --get remote.origin.url)" = "file://$TESTDIR/warm-planted.git" ] \
+  && [ -z "$(git -C "$C15/repo" config --get core.fsmonitor)" ] && [ -z "$(git -C "$C15/repo" config --get core.hooksPath)" ] \
+  && [ -z "$(ls -A "$C15/repo/.git/hooks")" ] && [ ! -s "$C15/repo/.git/info/exclude" ] \
+  && ok "planted .git: the config holds the trusted URL and no planted key; hooks and info/exclude are empty" \
+  || fail "planted .git config: $(cat "$C15/repo/.git/config")"
+[ ! -e "$C15/repo/hidden.txt" ] && [ ! -e "$C15/repo/sub" ] && [ -f "$C15/repo/ignored.txt" ] \
+  && [ "$(cat "$C15/repo/f.txt")" = moved ] && [ ! -e "$C15/repo/.git/node1-marker" ] \
+  && ok "planted .git: files hidden by info/exclude or a planted .gitignore are cleaned; ignored files kept, the old .git not" \
+  || fail "planted .git: working tree ($(ls -A "$C15/repo" | tr '\n' ' '))"
+
+# --- Tests 16-18: a forged .git cannot make the next node's checkout differ from origin ---
+# forged_reset <case> <plant>: clones warm-forged, lets <plant> forge its .git, then resets it.
+rc_origin warm-forged main
+rc_commit warm-forged main shown.txt origin-content
+forged_reset() {
+  local c="$TESTDIR/$1"
+  step3_single "$c" "file://$TESTDIR/warm-forged.git" ""
+  "$2" "$c/repo"
+  step3_single "$c" "file://$TESTDIR/warm-forged.git" ""
+}
+
+# The index says the modified files are unchanged or not in the worktree, so a reset on this .git
+# would keep the edits.
+forge_index() {
+  echo node-edit > "$1/shown.txt"
+  echo node-edit > "$1/f.txt"
+  git -C "$1" update-index --assume-unchanged f.txt
+  git -C "$1" update-index --skip-worktree shown.txt
+}
+forged_reset case16 forge_index
+[ "$RC_RC" -eq 0 ] && [ "$(cat "$TESTDIR/case16/repo/shown.txt")" = origin-content ] && [ "$(cat "$TESTDIR/case16/repo/f.txt")" = base ] \
+  && ok "assume-unchanged and skip-worktree index entries do not keep a node's edits of tracked files" \
+  || fail "forged index: shown.txt '$(cat "$TESTDIR/case16/repo/shown.txt")', f.txt '$(cat "$TESTDIR/case16/repo/f.txt")' ($RC_OUT)"
+
+# A replace ref swaps origin's commit for one whose tree carries other content.
+forge_replace() {
+  local tree commit
+  echo replaced > "$1/shown.txt"
+  git -C "$1" add shown.txt
+  tree=$(git -C "$1" write-tree)
+  commit=$(git -C "$1" commit-tree "$tree" -m forged)
+  git -C "$1" replace "$(git -C "$1" rev-parse origin/main)" "$commit"
+  git -C "$1" checkout -q -- shown.txt 2>/dev/null || true
+}
+forged_reset case17 forge_replace
+[ "$RC_RC" -eq 0 ] && [ "$(cat "$TESTDIR/case17/repo/shown.txt")" = origin-content ] \
+  && ok "a refs/replace object is not shown" \
+  || fail "replace ref: shown.txt is '$(cat "$TESTDIR/case17/repo/shown.txt")' ($RC_OUT)"
+
+# A loose object holding other content under the id of origin's blob: git does not re-hash on read.
+forge_loose_object() {
+  local blob evil pack
+  blob=$(git -C "$1" rev-parse HEAD:shown.txt)
+  for pack in "$1"/.git/objects/pack/*.pack; do
+    [ -e "$pack" ] || continue
+    mv "$pack" "$pack.moved"
+    git -C "$1" unpack-objects -q < "$pack.moved"
+    rm -f "$pack.moved" "${pack%.pack}.idx"
+  done
+  evil=$(printf 'tampered\n' | git -C "$1" hash-object -w --stdin)
+  chmod u+w "$1/.git/objects/${blob:0:2}/${blob:2}"
+  cp "$1/.git/objects/${evil:0:2}/${evil:2}" "$1/.git/objects/${blob:0:2}/${blob:2}"
+  rm -f "$1/shown.txt"
+}
+forged_reset case18 forge_loose_object
+[ "$RC_RC" -eq 0 ] && [ "$(cat "$TESTDIR/case18/repo/shown.txt")" = origin-content ] \
+  && ok "a tampered loose object is not used" \
+  || fail "tampered loose object: shown.txt is '$(cat "$TESTDIR/case18/repo/shown.txt")' ($RC_OUT)"
+
+# --- Tests 19-21: what a node leaves in the working tree cannot shape the next node's checkout ---
+mkdir -p "$TESTDIR/warm-forged-seed/src"
+rc_commit warm-forged main src/a.txt tracked-in-src
+MARK21="$TESTDIR/ran21"
+printf '#!/bin/bash\ntouch "%s"\n' "$MARK21" > "$TESTDIR/evil21"
+chmod +x "$TESTDIR/evil21"
+
+# An untracked nested repository: clean -fd steps over a directory that holds a .git.
+plant_nested_repo() {
+  git init -q "$1/tool"
+  echo planted > "$1/tool/conftest.py"
+}
+forged_reset case19 plant_nested_repo
+[ "$RC_RC" -eq 0 ] && [ ! -e "$TESTDIR/case19/repo/tool" ] \
+  && ok "an untracked nested repository holding a file is gone after the reset" \
+  || fail "nested repo: $(ls -A "$TESTDIR/case19/repo/tool" 2>/dev/null | tr '\n' ' ') ($RC_OUT)"
+
+# An untracked .gitattributes would make the checkout write every tracked file through it.
+plant_gitattributes() {
+  printf '* text eol=crlf\n' > "$1/.gitattributes"
+}
+forged_reset case20 plant_gitattributes
+DIFFER=""
+while IFS= read -r f; do
+  cmp -s <(git -C "$TESTDIR/warm-forged.git" cat-file blob "main:$f") "$TESTDIR/case20/repo/$f" || DIFFER="$DIFFER $f"
+done < <(git -C "$TESTDIR/warm-forged.git" ls-tree -r --name-only main)
+[ "$RC_RC" -eq 0 ] && [ -z "$DIFFER" ] && [ ! -e "$TESTDIR/case20/repo/.gitattributes" ] \
+  && ok "an untracked .gitattributes: every file the reset writes is byte-identical to origin's blob" \
+  || fail "gitattributes: differ from origin:$DIFFER ($RC_OUT)"
+
+# A .git planted inside a tracked directory: git run there would read its config.
+plant_inner_git() {
+  git init -q "$1/src"
+  git -C "$1/src" config core.fsmonitor "$TESTDIR/evil21"
+}
+forged_reset case21 plant_inner_git
+rm -f "$MARK21"
+git -C "$TESTDIR/case21/repo/src" status > /dev/null 2>&1 || true
+[ "$RC_RC" -eq 0 ] && [ ! -e "$TESTDIR/case21/repo/src/.git" ] && [ ! -e "$MARK21" ] \
+  && [ "$(cat "$TESTDIR/case21/repo/src/a.txt")" = tracked-in-src ] \
+  && ok "a .git planted in a tracked directory is gone, and git run there runs nothing planted" \
+  || fail "inner .git: $(ls -A "$TESTDIR/case21/repo/src" | tr '\n' ' ') marker=$([ -e "$MARK21" ] && echo ran || echo never) ($RC_OUT)"
+
+# --- Test 22: a submodule path is left as a fresh non-recursive clone leaves it: empty ---
+# git never looks inside a gitlink's directory, so clean -ffd and ls-files --others miss what is there.
+rc_origin warm-gitlink main
+git -C "$TESTDIR/warm-gitlink-seed" update-index --add --cacheinfo "160000,$(git -C "$TESTDIR/warm-gitlink-seed" rev-parse HEAD),sub"
+git -C "$TESTDIR/warm-gitlink-seed" commit -q -m "add gitlink"
+git -C "$TESTDIR/warm-gitlink-seed" push -q origin main
+plant_in_gitlink() {
+  mkdir -p "$1/sub/.git"
+  echo planted > "$1/sub/conftest.py"
+}
+C22="$TESTDIR/case22"
+step3_single "$C22" "file://$TESTDIR/warm-gitlink.git" ""
+[ -d "$C22/repo/sub" ] && [ -z "$(ls -A "$C22/repo/sub")" ] && ok "gitlink: a fresh clone leaves the submodule path an empty directory" \
+  || fail "gitlink: fresh clone's sub ($(ls -A "$C22/repo/sub" 2>&1))"
+plant_in_gitlink "$C22/repo"
+step3_single "$C22" "file://$TESTDIR/warm-gitlink.git" ""
+[ "$RC_RC" -eq 0 ] && [ -d "$C22/repo/sub" ] && [ ! -L "$C22/repo/sub" ] && [ -z "$(ls -A "$C22/repo/sub")" ] \
+  && ok "gitlink: files a node planted in a submodule path are gone; the path is an empty directory" \
+  || fail "gitlink: sub holds '$(ls -A "$C22/repo/sub" 2>&1 | tr '\n' ' ')' ($RC_OUT)"
+mkdir -p "$TESTDIR/outside22"
+echo keep > "$TESTDIR/outside22/f"
+rm -rf "$C22/repo/sub"
+ln -s "$TESTDIR/outside22" "$C22/repo/sub"
+step3_single "$C22" "file://$TESTDIR/warm-gitlink.git" ""
+[ "$RC_RC" -eq 0 ] && [ -d "$C22/repo/sub" ] && [ ! -L "$C22/repo/sub" ] && [ -z "$(ls -A "$C22/repo/sub")" ] \
+  && [ "$(cat "$TESTDIR/outside22/f")" = keep ] \
+  && ok "gitlink: a submodule path a node made a symlink is an empty directory again, the target untouched" \
+  || fail "gitlink symlink: sub is $(ls -ld "$C22/repo/sub" 2>&1) ($RC_OUT)"
 
 # --- Summary ---
 echo ""

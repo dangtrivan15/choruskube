@@ -9,7 +9,7 @@ Kubernetes pod. The agent:
 2. Reasons about the problem, reads relevant code, and writes changes
 3. Commits code to a working branch and optionally opens a Pull Request
 4. Submits a **routing decision** that controls which edge the workflow follows next
-5. Exits — the pod is reclaimed by Kubernetes
+5. Exits — its pod then serves the run's next node, or ends
 
 The agent operates entirely within the pod's filesystem; it communicates results back to the
 orchestrator only via the `report-result` CLI command and output artifacts in `/workspace/out/`.
@@ -22,14 +22,25 @@ When the orchestrator dispatches an AI Agent Node, the Worker that picks it up:
 
 1. Asks the API server for the node's execution parameters, which carry no credential — the
    API server does not create a credential secret.
-2. Launches the agent workload (a Kubernetes Job, or a Docker container locally) with a
-   per-execution secret. The Claude OAuth token stays in the Worker: the agent gets a stand-in and
-   the Worker's address, and the Worker adds the real token to each model call.
-3. The agent's `entrypoint.sh` sets up the environment and starts the Claude Code session.
+2. Hands the node to a warm pod of the same run, when one is free and was launched the same way.
+   Otherwise it launches a new agent workload (a Kubernetes Job, or a Docker container locally).
+   Each node gets a per-execution secret. The Claude OAuth token stays in the Worker: the agent
+   gets a stand-in and the Worker's address, and the Worker adds the real token to each model call.
+3. The pod's session loop runs the node's `entrypoint.sh`, which sets up the environment and starts
+   the Claude Code session.
+
+### The Pod Between Nodes
+
+A pod can serve several nodes of its run, one at a time. Between them it is cleaned: leftover
+processes and containers are stopped, `/workspace/in` and `/workspace/out` are emptied, `$HOME` is
+restored apart from its download caches, and each repo is reset to its remote branch. Git-ignored
+files in a repo, such as build outputs and `node_modules`, are kept. A pod with nothing to do for
+5 minutes ends itself, and the run's next node then gets a new pod.
 
 ### Reading Context: config.json
 
-The agent reads its primary task from `/workspace/config.json`, which contains:
+The agent reads its primary task from its configuration file, `$CHORUSKUBE_CONFIG` when that is set
+and `/workspace/config.json` otherwise, which contains:
 
 ```json
 {
@@ -50,7 +61,7 @@ Agents should read this file to understand the context established by earlier no
 ### Writing Output Artifacts
 
 The agent writes output files to `/workspace/out/`. All files in this directory are automatically
-uploaded to S3-compatible object storage when the agent pod exits. Uploaded artifacts are accessible:
+uploaded to S3-compatible object storage when the node finishes. Uploaded artifacts are accessible:
 
 - In the **Artifact Browser** tab of the Run Monitor
 - As inputs to subsequent nodes (referenced by path in the run log)

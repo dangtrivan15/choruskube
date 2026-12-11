@@ -44,6 +44,11 @@ const (
 	regcredPrefix   = "regcred-"
 	jobPrefix       = "agent-"
 
+	// sessionKeyPrefix keeps a session's resource names apart from any execution's.
+	sessionKeyPrefix = "s-"
+	sessionIDEnv     = "CHORUSKUBE_SESSION_ID"
+	sessionTokenEnv  = "CHORUSKUBE_SESSION_TOKEN"
+
 	dindInitContainerName = "dind"
 	agentContainerName    = "agent"
 
@@ -116,7 +121,10 @@ func NewKubernetesExecutor(client kubernetes.Interface, cfg Config) *KubernetesE
 	}
 }
 
-var _ coreexec.Executor = (*KubernetesExecutor)(nil)
+var (
+	_ coreexec.Executor        = (*KubernetesExecutor)(nil)
+	_ coreexec.SessionExecutor = (*KubernetesExecutor)(nil)
+)
 
 // WithNamespace returns a copy of k that launches into and tears down within ns. The copy shares
 // k's client and pod-template cache (pointer); only config.Namespace differs. A multi-tenant
@@ -138,7 +146,7 @@ func (k *KubernetesExecutor) Execute(ctx context.Context, params coreexec.Execut
 	}
 
 	ns := k.config.Namespace
-	execIDShort := params.NodeExecutionID.String()[:8]
+	execIDShort := resourceKey(params)
 
 	configBytes, err := json.MarshalIndent(params.ConfigJSON, "", "  ")
 	if err != nil {
@@ -195,8 +203,12 @@ func (k *KubernetesExecutor) Execute(ctx context.Context, params coreexec.Execut
 		}
 	}()
 
-	// The caller names the pairs; this package reads no node type and knows no env names.
+	// The caller names the credential pairs; this package reads no node type and names only JOB_SECRET and its session token.
 	secretData := map[string][]byte{"JOB_SECRET": []byte(params.JobSecret)}
+	if params.Session != nil {
+		// Delivered through envFrom with the rest of the Secret, never as a literal in the spec.
+		secretData[sessionTokenEnv] = []byte(params.Session.Token)
+	}
 	for k, v := range params.Credentials.SecretEnv {
 		secretData[k] = []byte(v)
 	}
@@ -328,10 +340,13 @@ func (k *KubernetesExecutor) buildJob(
 		},
 	}
 
-	// The caller supplies every extra env var; this package injects none of its own beyond the
+	// The caller supplies every extra env var; this package injects only the session ids and the
 	// Secret's JOB_SECRET/token and DOCKER_CONFIG (below).
 	for envName, envValue := range params.Environment {
 		agentContainer.Env = append(agentContainer.Env, corev1.EnvVar{Name: envName, Value: envValue})
+	}
+	if params.Session != nil {
+		agentContainer.Env = append(agentContainer.Env, corev1.EnvVar{Name: sessionIDEnv, Value: params.Session.ID.String()})
 	}
 
 	volumes := []corev1.Volume{
@@ -382,7 +397,7 @@ func (k *KubernetesExecutor) buildJob(
 		},
 		Spec: batchv1.JobSpec{
 			BackoffLimit:          int32Ptr(0),
-			ActiveDeadlineSeconds: int64Ptr(ceilSeconds(params.Bounds.Deadline())),
+			ActiveDeadlineSeconds: int64Ptr(ceilSeconds(launchDeadline(params))),
 			// Clamped: an unclamped retention past int32 seconds wraps, possibly below its floor.
 			TTLSecondsAfterFinished: int32Ptr(int32(min(ceilSeconds(params.Bounds.Retention(k.config.Retention)), math.MaxInt32))),
 			Template: corev1.PodTemplateSpec{
@@ -402,13 +417,32 @@ func (k *KubernetesExecutor) buildJob(
 	}
 }
 
+// resourceKey is the suffix of every resource name a launch creates: the session's id for a warm
+// pod, else the execution's.
+func resourceKey(params coreexec.ExecutionParams) string {
+	if params.Session != nil {
+		return sessionKeyPrefix + params.Session.ID.String()[:8]
+	}
+	return params.NodeExecutionID.String()[:8]
+}
+
 // Cleanup removes all Kubernetes resources for executionID in k.config.Namespace: the Job
 // (foreground propagation, so Pods go before the Job object), its ConfigMap, and Secret(s). Each
 // is addressed by deterministic name, not a cluster-wide label search, so this needs only
 // namespaced delete rights, never a cluster-scoped grant. Idempotent: a missing resource is fine.
 func (k *KubernetesExecutor) Cleanup(ctx context.Context, executionID uuid.UUID) error {
+	return k.deleteByKey(ctx, executionID.String()[:8])
+}
+
+// CleanupSession removes the Job, ConfigMap and Secrets of a warm-pod session, addressed by name
+// like Cleanup. Idempotent.
+func (k *KubernetesExecutor) CleanupSession(ctx context.Context, _, _, sessionID uuid.UUID) error {
+	return k.deleteByKey(ctx, sessionKeyPrefix+sessionID.String()[:8])
+}
+
+func (k *KubernetesExecutor) deleteByKey(ctx context.Context, key string) error {
 	namespace := k.config.Namespace
-	execIDShort := executionID.String()[:8]
+	execIDShort := key
 
 	propagation := metav1.DeletePropagationForeground
 	if err := k.client.BatchV1().Jobs(namespace).Delete(ctx, jobPrefix+execIDShort, metav1.DeleteOptions{PropagationPolicy: &propagation}); err != nil && !apierrors.IsNotFound(err) {
@@ -424,6 +458,35 @@ func (k *KubernetesExecutor) Cleanup(ctx context.Context, executionID uuid.UUID)
 		return fmt.Errorf("delete regcred secret: %w", err)
 	}
 	return nil
+}
+
+// ExtendDeadline moves a session Job's activeDeadlineSeconds so the Job ends at deadline: the
+// field counts from the Job's start, so it is set to deadline minus that start.
+func (k *KubernetesExecutor) ExtendDeadline(ctx context.Context, _, _, sessionID uuid.UUID, deadline time.Time) error {
+	namespace := k.config.Namespace
+	jobName := jobPrefix + sessionKeyPrefix + sessionID.String()[:8]
+	job, err := k.client.BatchV1().Jobs(namespace).Get(ctx, jobName, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("get session job: %w", err)
+	}
+	start := job.CreationTimestamp.Time
+	if job.Status.StartTime != nil {
+		start = job.Status.StartTime.Time
+	}
+	secs := ceilSeconds(deadline.Sub(start))
+	if secs < 1 {
+		secs = 1
+	}
+	patch := []byte(fmt.Sprintf(`{"spec":{"activeDeadlineSeconds":%d}}`, secs))
+	if _, err := k.client.BatchV1().Jobs(namespace).Patch(ctx, jobName, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		return fmt.Errorf("extend session job deadline: %w", err)
+	}
+	return nil
+}
+
+// SessionLogs is GetLogs for a warm-pod session's Job.
+func (k *KubernetesExecutor) SessionLogs(ctx context.Context, _, _, sessionID uuid.UUID, tailLines int) (string, error) {
+	return k.logsByJob(ctx, jobPrefix+sessionKeyPrefix+sessionID.String()[:8], tailLines)
 }
 
 // Terminate patches executionID's Job with activeDeadlineSeconds=1 so the Job controller stops it
@@ -447,8 +510,11 @@ func (k *KubernetesExecutor) Terminate(ctx context.Context, executionID uuid.UUI
 // LIST, never cluster-wide. Errors (pod not scheduled or already reaped) come back as text: log
 // retrieval is best-effort.
 func (k *KubernetesExecutor) GetLogs(ctx context.Context, executionID uuid.UUID, tailLines int) (string, error) {
+	return k.logsByJob(ctx, jobPrefix+executionID.String()[:8], tailLines)
+}
+
+func (k *KubernetesExecutor) logsByJob(ctx context.Context, jobName string, tailLines int) (string, error) {
 	namespace := k.config.Namespace
-	jobName := jobPrefix + executionID.String()[:8]
 	if _, err := k.client.BatchV1().Jobs(namespace).Get(ctx, jobName, metav1.GetOptions{}); err != nil {
 		if apierrors.IsNotFound(err) {
 			return "(no pod found)", nil
@@ -554,6 +620,15 @@ func (k *KubernetesExecutor) ResolveJobSecretHash(ctx context.Context, _, execut
 func (k *KubernetesExecutor) HealthCheck(ctx context.Context) error {
 	_, err := k.client.Discovery().ServerVersion()
 	return err
+}
+
+// launchDeadline is how long the workload may run from its start: the node's own deadline, or a
+// session's first deadline, which also covers the idle wait after the node.
+func launchDeadline(params coreexec.ExecutionParams) time.Duration {
+	if params.Session != nil && !params.Session.Deadline.IsZero() {
+		return time.Until(params.Session.Deadline)
+	}
+	return params.Bounds.Deadline()
 }
 
 func execLabels(params coreexec.ExecutionParams) map[string]string {

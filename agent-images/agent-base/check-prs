@@ -59,7 +59,7 @@ if [ -z "${JOB_SECRET:-}" ]; then
     exit 1
 fi
 
-CONFIG_FILE="/workspace/config.json"
+CONFIG_FILE="${CHORUSKUBE_CONFIG:-/workspace/config.json}"
 if [ ! -f "$CONFIG_FILE" ]; then
     echo "ERROR: $CONFIG_FILE not found." >&2
     exit 1

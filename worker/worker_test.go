@@ -3,6 +3,9 @@ package worker
 import (
 	"context"
 	"testing"
+	"time"
+
+	"github.com/dangtrivan15/choruskube/worker/activity"
 )
 
 type stubProvider struct{}
@@ -83,6 +86,15 @@ func TestConfigWithDefaults_FillsCallbackPortWhenZero(t *testing.T) {
 	got := Config{}.withDefaults()
 	if got.CallbackPort != defaultCallbackPort {
 		t.Fatalf("CallbackPort = %d, want the default %d", got.CallbackPort, defaultCallbackPort)
+	}
+}
+
+func TestConfigWithDefaults_FillsSessionIdleLimitWhenZero(t *testing.T) {
+	if got := (Config{}).withDefaults().SessionIdleLimit; got != activity.DefaultIdleLimit {
+		t.Fatalf("SessionIdleLimit = %s, want the default %s", got, activity.DefaultIdleLimit)
+	}
+	if got := (Config{SessionIdleLimit: 20 * time.Second}).withDefaults().SessionIdleLimit; got != 20*time.Second {
+		t.Fatalf("SessionIdleLimit = %s, want the configured 20s left untouched", got)
 	}
 }
 

@@ -312,6 +312,9 @@ services:
       # Short enough that workload-lifetime.spec.ts's ~7min poll budget covers the heartbeat-timeout
       # floor (Bounds.Retention) on this stack's short node timeouts.
       WORKLOAD_RETENTION: 30s
+      # test-only: agent-session.spec.ts waits out an idle warm pod; short also frees the memory
+      # each idle pod holds while the suite runs.
+      SESSION_IDLE_LIMIT: 20s
       # test-only: the Worker's own GitHub calls (gate compare/merge, run-branch cleanup, roadmap issue filing, and closing a done Task's issue) reach WireMock, not api.github.com.
       GITHUB_API_URL: http://wiremock:8080
       # test-only: the Worker's model-credential health check reaches WireMock, not the vendor API.

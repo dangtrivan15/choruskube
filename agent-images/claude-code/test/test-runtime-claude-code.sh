@@ -1,6 +1,8 @@
 #!/bin/bash
 # Tests for agent-runtime-claude-code: describe, env and tier mapping, the request, mode and cwd.
 set -euo pipefail
+# Inside a warm pod this names the pod's own config, which every fixture here replaces.
+unset CHORUSKUBE_CONFIG
 
 PASS=0
 FAIL=0
@@ -22,7 +24,7 @@ if [ ! -f "$ADAPTER" ]; then
   exit 1
 fi
 
-[ "$(bash "$ADAPTER" describe | jq -cS .)" = '{"capabilities":["effort","quota_park","repo_sessions","resume","skills"],"name":"claude-code","tiers":{"deep":"opus","fast":"sonnet"}}' ] \
+[ "$(bash "$ADAPTER" describe | jq -cS .)" = '{"capabilities":["effort","quota_park","repo_sessions","reset","resume","skills"],"name":"claude-code","tiers":{"deep":"opus","fast":"sonnet"}}' ] \
   && ok "describe" || fail "describe"
 bash "$ADAPTER" bogus >/dev/null 2>&1 && RC=0 || RC=$?; [ "$RC" = 64 ] && ok "unknown subcommand exits 64" || fail "unknown subcommand ($RC)"
 bash "$ADAPTER" >/dev/null 2>&1 && RC=0 || RC=$?; [ "$RC" = 64 ] && ok "no subcommand exits 64" || fail "no subcommand ($RC)"

@@ -521,6 +521,19 @@ export class TestApiClient {
     return res.json() as Promise<{ attachmentRefs: string }>;
   }
 
+  /** One of a node execution's output files, as text; `name` is its path under the node's out/. */
+  async getArtifactText(runId: string, nodeExecId: string, name: string): Promise<string> {
+    const path = `/api/v1/runs/${runId}/node-executions/${nodeExecId}/artifacts/${name
+      .split("/")
+      .map(encodeURIComponent)
+      .join("/")}`;
+    const res = await fetch(`${this.baseUrl}${path}`, { headers: await this.authHeaders() });
+    if (!res.ok) {
+      throw new Error(`GET ${path} → ${res.status}: ${await res.text()}`);
+    }
+    return res.text();
+  }
+
   /** A node execution's accumulated log entries, oldest first. */
   async getNodeLogs(runId: string, nodeExecId: string): Promise<ExecutionLogResponse[]> {
     return this.get(`/api/v1/runs/${runId}/nodes/${nodeExecId}/logs`);

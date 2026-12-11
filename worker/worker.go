@@ -11,6 +11,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/dangtrivan15/choruskube/worker/activity"
 	"github.com/dangtrivan15/choruskube/worker/executor"
 )
 
@@ -90,6 +91,9 @@ type Config struct {
 	// ModelProxyDrainTimeout is how long shutdown lets an in-flight model call finish. Zero means
 	// defaultModelProxyDrainTimeout.
 	ModelProxyDrainTimeout time.Duration
+	// SessionIdleLimit is how long a warm pod waits for its run's next node before it ends itself.
+	// Zero means activity.DefaultIdleLimit.
+	SessionIdleLimit time.Duration
 }
 
 // defaultModelProxyDrainTimeout is the agent CLI's default API timeout: a call it has not given up
@@ -141,6 +145,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.GitHubAPIURL == "" {
 		c.GitHubAPIURL = defaultGitHubAPIURL
+	}
+	if c.SessionIdleLimit == 0 {
+		c.SessionIdleLimit = activity.DefaultIdleLimit
 	}
 	return c
 }

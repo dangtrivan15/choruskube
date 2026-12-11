@@ -3,7 +3,10 @@
 set -euo pipefail
 
 # --- Configuration ---
-CONFIG_FILE="/workspace/config.json"
+# The first node's config is a read-only mount; a warm pod's session loop hands each node a
+# writable copy through CHORUSKUBE_CONFIG.
+MOUNTED_CONFIG_FILE="/workspace/config.json"
+CONFIG_FILE="${CHORUSKUBE_CONFIG:-$MOUNTED_CONFIG_FILE}"
 WORKSPACE_IN="/workspace/in"
 WORKSPACE_OUT="/workspace/out"
 
@@ -16,6 +19,9 @@ fi
 export NODE_EXECUTION_ID=$(jq -r '.node_execution_id' "$CONFIG_FILE")
 export RUN_ID=$(jq -r '.run_id' "$CONFIG_FILE")
 PROMPT=$(jq -r '.prompt' "$CONFIG_FILE")
+# Seeded prompts send the agent to the mount for its node's iteration, repos and branch; on a warm
+# pod's later node the mount holds the first node's.
+PROMPT="${PROMPT//"$MOUNTED_CONFIG_FILE"/$CONFIG_FILE}"
 export CALLBACK_URL=$(jq -r '.callback_url' "$CONFIG_FILE")
 OUTPUT_PATH=$(jq -r '.output_path' "$CONFIG_FILE")
 REPO_URL=$(jq -r '.repo_url // empty' "$CONFIG_FILE")
@@ -59,6 +65,8 @@ if [ -f "$SYSTEM_PROMPT_FILE" ]; then
 else
   SYSTEM_PROMPT=""
 fi
+# The template tells the agent to read the mounted config, which a warm pod's later node is not run on.
+SYSTEM_PROMPT="${SYSTEM_PROMPT//"$MOUNTED_CONFIG_FILE"/$CONFIG_FILE}"
 RUN_LOG_PATH=$(jq -r '.run_log_path // empty' "$CONFIG_FILE")
 export API_SERVER_URL=$(jq -r '.api_server_url // empty' "$CONFIG_FILE")
 NEED_DECISION=$(jq -r '.need_decision // false' "$CONFIG_FILE")
@@ -446,7 +454,78 @@ finish_repo_bases() {
 }
 
 # --- Step 3: Clone repo(s) if configured ---
-REPOS_JSON=$(jq -r '.repos // empty' /workspace/config.json)
+# reset_clone <url> <path> <run branch>: in a warm pod, brings the clone an earlier node left at
+# <path> to where a fresh clone would start, on a fresh .git: the old one's index, refs and objects
+# could show content origin does not hold. `clean -ffd`, never -x: git-ignored caches survive.
+reset_clone() {
+  local url="$1" path="${2%/}" branch="$3" default_branch untracked
+  [ -e "$path" ] || [ -L "$path" ] || return 1
+  sanitize-clone "$path" "$url" || return 1
+  strip_tree_git_files "$path" || return 1
+  clone_git "$path" fetch --quiet --depth 1 origin || return 1
+  # A fetch sets no origin/HEAD, which a clone takes from the remote to name the default branch.
+  clone_git "$path" remote set-head origin --auto > /dev/null || return 1
+  default_branch=$(clone_git "$path" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || true)
+  default_branch="${default_branch#origin/}"
+  [ -n "$default_branch" ] || default_branch=main
+  # Upstream as a clone's checkout sets it: the run branch tracks its origin copy, or nothing yet.
+  if [ -n "$branch" ] && clone_git "$path" rev-parse --verify --quiet "refs/remotes/origin/$branch" > /dev/null; then
+    clone_git "$path" checkout --quiet --force -B "$branch" "origin/$branch" || return 1
+  elif [ -n "$branch" ]; then
+    clone_git "$path" checkout --quiet --force --no-track -B "$branch" "origin/$default_branch" || return 1
+  else
+    clone_git "$path" checkout --quiet --force -B "$default_branch" "origin/$default_branch" || return 1
+  fi
+  clone_git "$path" reset --quiet --hard || return 1
+  empty_gitlinks "$path" || return 1
+  # -ff also removes an untracked nested repository; anything still untracked fails the reset, and
+  # the caller clones afresh.
+  clone_git "$path" clean -ffdq || return 1
+  untracked=$(clone_git "$path" ls-files --others --exclude-standard) && [ -z "$untracked" ]
+}
+
+# clone_git <path> <git args>: git in a reused clone. Global config stays: the fetch needs the
+# credential helper Step 2 wrote.
+clone_git() {
+  local path="$1"
+  shift
+  GIT_NO_REPLACE_OBJECTS=1 git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$path" "$@"
+}
+
+# empty_gitlinks <path>: a submodule path is an empty directory in a non-recursive clone, and git
+# never looks inside one, so a node's files there would outlive clean -ffd. Whatever is at the path
+# is removed, never followed, and an empty directory made, as long as no parent is a symlink.
+empty_gitlinks() {
+  local list="$1/.git/gitlinks" entry rel dir rest
+  clone_git "$1" ls-files -s -z > "$list" || return 1
+  while IFS= read -r -d '' entry; do
+    [ "${entry%% *}" = 160000 ] || continue
+    rel="${entry#*$'\t'}"
+    dir="$1"
+    rest="$rel"
+    while [ "${rest#*/}" != "$rest" ]; do
+      dir="$dir/${rest%%/*}"
+      rest="${rest#*/}"
+      [ -d "$dir" ] && [ ! -L "$dir" ] || return 1
+    done
+    rm -rf "${1:?}/$rel" && mkdir "$1/$rel" || return 1
+  done < "$list"
+  rm -f "$list"
+}
+
+# strip_tree_git_files <path>: before the checkout, deletes every .gitignore and .gitattributes in
+# the working tree and every .git below its root: an earlier node's copies would hide untracked
+# files, rewrite what the checkout writes, or run a config. The checkout restores tracked ones.
+strip_tree_git_files() {
+  (
+    cd "$1" || exit 1
+    find . -path ./.git -prune -o \( -name .git -o -name .gitignore -o -name .gitattributes \) -prune -exec rm -rf {} + \
+      || exit 1
+    [ -z "$(find . -path ./.git -prune -o \( -name .git -o -name .gitignore -o -name .gitattributes \) -print)" ]
+  )
+}
+
+REPOS_JSON=$(jq -r '.repos // empty' "$CONFIG_FILE")
 
 if [ -n "$REPOS_JSON" ] && [ "$REPOS_JSON" != "null" ]; then
   echo "Multi-repo mode: cloning repositories..."
@@ -461,10 +540,15 @@ if [ -n "$REPOS_JSON" ] && [ "$REPOS_JSON" != "null" ]; then
     repo_id=$(echo "$repo" | jq -r '.id // empty')
 
     (
-      echo "Cloning $repo_name: $repo_url -> $repo_path"
-      git clone --depth 1 --no-single-branch "$repo_url" "$repo_path"
-      if [ -n "$repo_branch" ]; then
-        git -C "$repo_path" checkout "$repo_branch" 2>/dev/null || git -C "$repo_path" checkout -b "$repo_branch"
+      if reset_clone "$repo_url" "$repo_path" "$repo_branch"; then
+        echo "Reset $repo_name to origin: $repo_path"
+      else
+        echo "Cloning $repo_name: $repo_url -> $repo_path"
+        [ ! -e "$repo_path" ] || rm -rf "$repo_path"
+        git clone --depth 1 --no-single-branch "$repo_url" "$repo_path"
+        if [ -n "$repo_branch" ]; then
+          git -C "$repo_path" checkout "$repo_branch" 2>/dev/null || git -C "$repo_path" checkout -b "$repo_branch"
+        fi
       fi
       rebase_onto_default "$repo_name" "$repo_path" "$repo_branch" "$repo_id"
       echo "Cloned $repo_name"
@@ -487,10 +571,15 @@ if [ -n "$REPOS_JSON" ] && [ "$REPOS_JSON" != "null" ]; then
 
 elif [ -n "$REPO_URL" ]; then
   # Single-repo mode (backwards compatible)
-  echo "Cloning $REPO_URL..."
-  git clone --depth 1 --no-single-branch "$REPO_URL" /workspace/repo/
-  if [ -n "$WORKING_BRANCH" ]; then
-    git -C /workspace/repo checkout "$WORKING_BRANCH" 2>/dev/null || git -C /workspace/repo checkout -b "$WORKING_BRANCH"
+  if reset_clone "$REPO_URL" /workspace/repo "$WORKING_BRANCH"; then
+    echo "Reset /workspace/repo to origin"
+  else
+    echo "Cloning $REPO_URL..."
+    [ ! -e /workspace/repo ] || rm -rf /workspace/repo
+    git clone --depth 1 --no-single-branch "$REPO_URL" /workspace/repo/
+    if [ -n "$WORKING_BRANCH" ]; then
+      git -C /workspace/repo checkout "$WORKING_BRANCH" 2>/dev/null || git -C /workspace/repo checkout -b "$WORKING_BRANCH"
+    fi
   fi
   rebase_onto_default "$(basename "$REPO_URL" .git)" /workspace/repo "$WORKING_BRANCH" ""
   finish_repo_bases

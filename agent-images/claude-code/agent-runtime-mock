@@ -7,11 +7,11 @@ MOCK_RT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 : "${MOCK_RT_STATE:=/tmp/agent-runtime-mock}"
 
 mock_rt_describe() {
-  printf '%s\n' '{"name":"mock","capabilities":["quota_park","repo_sessions","resume"],"tiers":{"deep":"mock-deep","fast":"mock-fast"}}'
+  printf '%s\n' '{"name":"mock","capabilities":["quota_park","repo_sessions","reset","resume"],"tiers":{"deep":"mock-deep","fast":"mock-fast"}}'
 }
 
 mock_rt_usage() {
-  echo "usage: agent-runtime-mock describe|prepare|run|finish|export-session|import-session [args]" >&2
+  echo "usage: agent-runtime-mock describe|prepare|run|finish|export-session|import-session|reset [args]" >&2
 }
 
 # One JSON line per call: the heartbeat counts lines, so a truncating write would stall it.
@@ -145,8 +145,13 @@ mock_rt_import_session() {
   printf '%s\n' "Resume mock session $sid."
 }
 
+# The mock keeps nothing between nodes but its state dir, and has no config in a clone to delete.
+mock_rt_reset() {
+  rm -rf "$MOCK_RT_STATE"
+}
+
 mock_rt_main() {
-  local sub="${1:-}"
+  local sub="${1:-}" a
   case "$sub" in
     describe) mock_rt_describe ;;
     prepare | finish)
@@ -167,6 +172,14 @@ mock_rt_main() {
       shift
       [ "${1:-}" = "--session" ] && [ -n "${2:-}" ] && [ "${3:-}" = "--in" ] && [ -n "${4:-}" ] || { mock_rt_usage; return 64; }
       mock_rt_import_session "$2" "$4"
+      ;;
+    reset)
+      shift
+      # The clone paths are checked as the contract asks: a relative one is a caller's mistake.
+      for a in "$@"; do
+        case "$a" in /*) ;; *) mock_rt_usage; return 64 ;; esac
+      done
+      mock_rt_reset
       ;;
     *)
       mock_rt_usage

@@ -1,0 +1,31 @@
+#!/bin/bash
+# sanitize-clone <path> <url> — entrypoint-only. Replaces the .git an earlier node of the pod left
+# at <path> with an empty repository whose one remote is <url>. The working tree, with its ignored
+# caches, stays; nothing of the old .git is read, so its config, hooks, index and objects are moot.
+set -euo pipefail
+
+path="${1:?usage: sanitize-clone <path> <url>}"
+url="${2:?usage: sanitize-clone <path> <url>}"
+path="${path%/}"
+
+# A symlinked clone would put the new repository, and the reset after it, somewhere else.
+if [ -L "$path" ] || [ ! -d "$path" ]; then
+  echo "sanitize-clone: $path is not a clone directory" >&2
+  exit 1
+fi
+case "$url" in
+  *[[:cntrl:]]*)
+    echo "sanitize-clone: the URL holds a control character" >&2
+    exit 1
+    ;;
+esac
+
+# Quoted and escaped as git's own config writer does, so the URL reads back verbatim.
+value=$(printf '%s' "$url" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
+case "$url" in ' '* | *' ' | *[\;#]*) value="\"$value\"" ;; esac
+
+# rm -rf removes a .git that is a symlink or a gitdir file without following it.
+rm -rf "$path/.git"
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init --quiet --template= --initial-branch=main "$path"
+printf '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote "origin"]\n\turl = %s\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n' \
+  "$value" > "$path/.git/config"

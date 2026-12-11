@@ -1,7 +1,8 @@
 /**
  * docker.ts — Docker-CLI helpers for e2e specs that need to see what the Docker executor
- * actually launched: `specs/workload-lifetime.spec.ts` (container/volume/staging-dir reclaim)
- * and `specs/agent-run-scope.spec.ts` (an agent's real `JOB_SECRET` and `output_path`).
+ * actually launched: `specs/workload-lifetime.spec.ts` (container/volume/staging-dir reclaim),
+ * `specs/agent-run-scope.spec.ts` (an agent's real `JOB_SECRET` and `output_path`) and
+ * `specs/agent-session.spec.ts` (which pod served which node, and when a warm pod ended).
  *
  * The REST API has no route for raw container/volume inspection -- the Worker's Docker executor
  * is the only thing that ever talks to the daemon directly (see
@@ -76,95 +77,92 @@ async function findWorkerContainer(): Promise<string | null> {
 // this spec runs unchanged against either.
 const E2E_STAGING_BASE = "/tmp/choruskube-e2e-staging";
 
+// Run inside the worker container with the run id as $1 and the staging base as $2: prints each
+// staging directory whose config.json names that run. A directory is named for the session or node
+// it was staged for, never for the run.
+const RUN_STAGING_SCRIPT = `
+for config in "$2"/ck-config-*/config.json; do
+  [ -f "$config" ] || continue
+  if grep -qE "\\"run_id\\": *\\"$1\\"" "$config"; then dirname "$config"; fi
+done
+`;
+
 /**
- * Staging directories (`ck-config-<execIdShort>-*`) left inside the worker container's own
- * `DOCKER_STAGING_DIR` for any of execIds (full execution UUIDs -- only the executor's own
- * `execIDShort`, their first 8 characters, actually names a directory).
+ * Staging directories left inside the worker container's own `DOCKER_STAGING_DIR` for runId.
  *
- * Runs `find` inside the worker container via `docker exec`, rather than reading this host's
+ * Runs inside the worker container via `docker exec`, rather than reading this host's
  * filesystem directly: DOCKER_STAGING_DIR is bind-mounted at an identical path on both sides
  * for a local Docker daemon, but nothing about this spec guarantees it is run on the same host
  * as the daemon.
  */
-export async function stagingDirsFor(execIds: string[]): Promise<string[]> {
+export async function stagingDirsForRun(runId: string): Promise<string[]> {
   const workerContainer = await findWorkerContainer();
-  if (!workerContainer || execIds.length === 0) {
+  if (!workerContainer) {
     return [];
   }
-
-  const patterns = execIds.map((id) => `ck-config-${id.slice(0, 8)}-*`);
-  const findExpr = patterns.flatMap((p) => ["-o", "-name", p]).slice(1); // drop the leading -o
-  try {
-    const { stdout } = await run("docker", [
-      "exec",
-      workerContainer,
-      "find",
-      E2E_STAGING_BASE,
-      "-maxdepth",
-      "1",
-      "-mindepth",
-      "1",
-      "-type",
-      "d",
-      "(",
-      ...findExpr,
-      ")",
-    ]);
-    return splitLines(stdout);
-  } catch {
-    // The base directory not existing yet (nothing has launched there) is the only expected
-    // failure here; the spec only ever asserts this list is empty, so either way the answer is
-    // the same to it.
-    return [];
-  }
+  const { stdout } = await run("docker", [
+    "exec",
+    workerContainer,
+    "sh",
+    "-c",
+    RUN_STAGING_SCRIPT,
+    "sh",
+    runId,
+    E2E_STAGING_BASE,
+  ]);
+  return splitLines(stdout);
 }
 
 export interface AgentWorkload {
-  /** The real `JOB_SECRET` the Docker executor launched this execution's container with. */
+  /** The `JOB_SECRET` the node runs with. */
   jobSecret: string;
-  /** The `output_path` the Worker wrote into the container's own `/workspace/config.json`. */
+  /** The `output_path` in the node's own config. */
   outputPath: string;
   /** The agent container's own name, for a `docker exec` run inside it (e.g. {@link putFromWorkload}). */
   container: string;
 }
 
+// Run inside an agent container with the node's execution id as $1; prints "<JOB_SECRET>\t<output_path>"
+// when the container runs that node, else exits 3. On a warm pod the container's own environment and
+// /workspace/config.json hold only its first node's: each node, the first included, runs with its secret
+// in its processes' environment and its config in the copy they name in CHORUSKUBE_CONFIG.
+const NODE_WORKLOAD_SCRIPT = `
+field() { tr '\\0' '\\n' < "$1" 2> /dev/null | sed -n "s/^$2=//p" | head -n 1; }
+node_of() { jq -r '.node_execution_id // empty' "$1" 2> /dev/null; }
+for env in /proc/[0-9]*/environ; do
+  config=$(field "$env" CHORUSKUBE_CONFIG)
+  if [ -n "$config" ] && [ "$(node_of "$config")" = "$1" ]; then
+    printf '%s\\t%s\\n' "$(field "$env" JOB_SECRET)" "$(jq -r '.output_path // empty' "$config")"
+    exit 0
+  fi
+done
+if [ "$(node_of /workspace/config.json)" = "$1" ]; then
+  printf '%s\\t%s\\n' "$(field /proc/1/environ JOB_SECRET)" "$(jq -r '.output_path // empty' /workspace/config.json)"
+  exit 0
+fi
+exit 3
+`;
+
 /**
- * The `JOB_SECRET` and `output_path` execId's agent container was launched with. The DinD sidecar
- * carries the same `choruskube/exec-id` but neither value, so it is skipped by `choruskube/dind`.
+ * The `JOB_SECRET` and `output_path` of execId, a running node of runId, and the container running
+ * it. A node's container is not named for it: a warm pod is labelled with its session, and serves
+ * nodes it pulled after launch. Polls briefly, since a node reads running just before its processes
+ * start.
  */
-export async function agentWorkload(execId: string): Promise<AgentWorkload> {
+export async function agentWorkload(runId: string, execId: string): Promise<AgentWorkload> {
   try {
-    const { stdout } = await run("docker", [
-      "ps",
-      "-a",
-      "--filter",
-      `label=choruskube/exec-id=${execId}`,
-      "--format",
-      '{{.Names}}\t{{.Label "choruskube/dind"}}',
-    ]);
-    const container = splitLines(stdout)
-      .map((line) => line.split("\t"))
-      .find(([, dind]) => dind !== "true")?.[0];
-    if (!container) {
-      throw new Error(`no agent container found for exec id ${execId}`);
+    const deadline = Date.now() + 20_000;
+    for (;;) {
+      for (const { name, state } of await agentContainersForRun(runId)) {
+        if (state !== "running") continue;
+        const found = await nodeWorkloadIn(name, execId);
+        if (found) return { ...found, container: name };
+      }
+      if (Date.now() > deadline) {
+        throw new Error(`no running agent container of run ${runId} runs it`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
     }
-
-    const { stdout: envOut } = await run("docker", ["inspect", "--format", "{{json .Config.Env}}", container]);
-    const env = parseJsonQuietly(envOut, "container environment") as string[];
-    const jobSecretEntry = env.find((entry) => entry.startsWith("JOB_SECRET="));
-    if (!jobSecretEntry) {
-      throw new Error(`container for exec id ${execId} has no JOB_SECRET in its environment`);
-    }
-    const jobSecret = jobSecretEntry.slice("JOB_SECRET=".length);
-
-    const { stdout: configOut } = await run("docker", ["exec", container, "cat", "/workspace/config.json"]);
-    const config = parseJsonQuietly(configOut, "config.json") as { output_path?: unknown };
-    const outputPath = config.output_path;
-    if (typeof outputPath !== "string" || outputPath.length === 0) {
-      throw new Error(`container for exec id ${execId} has no output_path in its config.json`);
-    }
-
-    return { jobSecret, outputPath, container };
   } catch (err) {
     // A fresh error holding one line: the original carries docker's stdout and stderr, so a report
     // that prints it can carry the container environment, secret included.
@@ -173,14 +171,23 @@ export async function agentWorkload(execId: string): Promise<AgentWorkload> {
   }
 }
 
-// JSON.parse's own message quotes the text around the fault, which here is the container
-// environment holding JOB_SECRET.
-function parseJsonQuietly(text: string, what: string): unknown {
+/** execId's secret and output path if `container` runs it, else null. */
+async function nodeWorkloadIn(
+  container: string,
+  execId: string,
+): Promise<Omit<AgentWorkload, "container"> | null> {
+  let stdout: string;
   try {
-    return JSON.parse(text);
+    ({ stdout } = await run("docker", ["exec", container, "bash", "-c", NODE_WORKLOAD_SCRIPT, "bash", execId]));
   } catch {
-    throw new Error(`${what} is not valid JSON`);
+    // Exit 3, or the container stopped since it was listed: either way it does not run execId.
+    return null;
   }
+  const [jobSecret, outputPath] = stdout.replace(/\n$/, "").split("\t");
+  if (!jobSecret || !outputPath) {
+    throw new Error(`the container running exec id ${execId} names no JOB_SECRET or output_path for it`);
+  }
+  return { jobSecret, outputPath };
 }
 
 /**
@@ -194,4 +201,79 @@ export async function putFromWorkload(container: string, signedUrl: string, body
   childOf(promise).stdin?.end(signedUrl);
   const { stdout } = await promise;
   return Number(stdout.trim());
+}
+
+export interface AgentContainer {
+  name: string;
+  /** What `$HOSTNAME` reads inside the container. */
+  hostname: string;
+  /** Docker's state: `running`, `exited`, ... */
+  state: string;
+}
+
+/**
+ * The agent containers labelled for runId, running or stopped, without their DinD sidecars. A warm
+ * pod is one container that serves several of the run's nodes. A container removed between the
+ * listing and its inspection is left out.
+ */
+export async function agentContainersForRun(runId: string): Promise<AgentContainer[]> {
+  const { stdout } = await run("docker", [
+    "ps",
+    "-a",
+    "--filter",
+    `label=choruskube/run-id=${runId}`,
+    "--format",
+    '{{.Names}}\t{{.Label "choruskube/dind"}}',
+  ]);
+  const names = splitLines(stdout)
+    .map((line) => line.split("\t"))
+    .filter(([, dind]) => dind !== "true")
+    .map(([name]) => name);
+  const containers: AgentContainer[] = [];
+  for (const name of names) {
+    try {
+      const { stdout: out } = await run("docker", [
+        "inspect",
+        "--format",
+        "{{.Config.Hostname}}\t{{.State.Status}}",
+        name,
+      ]);
+      const [hostname, state] = out.trim().split("\t");
+      containers.push({ name, hostname, state });
+    } catch {
+      // Gone since the listing: the janitor reclaimed it.
+    }
+  }
+  return containers;
+}
+
+/**
+ * The idle limit, in seconds, a warm pod was launched with, or null when its environment names none
+ * and its session loop keeps its own default. The template hands back only that one variable: the
+ * same environment holds the pod's `JOB_SECRET` and session token.
+ */
+export async function sessionIdleSeconds(container: string): Promise<number | null> {
+  const { stdout } = await run("docker", [
+    "inspect",
+    "--format",
+    '{{range .Config.Env}}{{if eq (index (split . "=") 0) "CHORUSKUBE_SESSION_IDLE_SECONDS"}}{{.}}{{end}}{{end}}',
+    container,
+  ]);
+  const value = stdout.trim().split("=")[1];
+  return value ? Number(value) : null;
+}
+
+/** The lines a warm pod's session loop logged, oldest first: they say when and why its session ended. */
+export async function sessionLoopLines(container: string): Promise<string[]> {
+  try {
+    const { stdout, stderr } = await run("docker", ["logs", container], { maxBuffer: 64 * 1024 * 1024 });
+    return `${stdout}\n${stderr}`
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith("session-loop:"));
+  } catch (err) {
+    // A failed execFile carries the whole log in its message; only the first line is kept.
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(`sessionLoopLines(${container}): ${message.split("\n")[0]}`);
+  }
 }

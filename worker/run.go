@@ -20,6 +20,7 @@ import (
 	"github.com/dangtrivan15/choruskube/worker/executor"
 	"github.com/dangtrivan15/choruskube/worker/github"
 	"github.com/dangtrivan15/choruskube/worker/modelproxy"
+	"github.com/dangtrivan15/choruskube/worker/sessionapi"
 	"github.com/dangtrivan15/choruskube/worker/workload"
 )
 
@@ -177,12 +178,17 @@ func clientOptions(f Fleet, cfg Config, tokens *tokenCache, key string) client.O
 	return opts
 }
 
+// A node whose handover a stop cuts fails until a person retries it; the margin covers the launch or
+// report after the handover. The stop follows the callback server's drain, so a deployment's stop
+// grace period must cover both (worker/README.md).
+const workerStopTimeout = activity.HandoverWait + 30*time.Second
+
 // fleetWorkerOptions is shared by serve and worker/temporal_methods_test.go, so the options the
 // test pins are the ones production actually runs. Activities only. This process never holds
 // workflow code -- DAG semantics are replay-deterministic and stay on the side that deploys
 // them -- so polling for workflow tasks would claim work it cannot execute.
 func fleetWorkerOptions() tworker.Options {
-	return tworker.Options{DisableWorkflowWorker: true}
+	return tworker.Options{DisableWorkflowWorker: true, WorkerStopTimeout: workerStopTimeout}
 }
 
 // fleetKey identifies a Fleet across successive FleetProvider.Fleets calls, so a renewed
@@ -416,6 +422,26 @@ func (b *statusBridge) WriteExecutionLog(ctx context.Context, runID, nodeExecID 
 	wc.WriteExecutionLog(ctx, runID, nodeExecID, level, message)
 }
 
+// FinishedSession implements callback.SessionFinisher. Best effort: a missed write leaves the session
+// busy, so no claim reuses the pod, and the pod ends itself after its idle limit.
+func (b *statusBridge) FinishedSession(ctx context.Context, runID, nodeExecID uuid.UUID, ok bool) {
+	wc, err := b.resolveClient(nodeExecID)
+	if err != nil {
+		return
+	}
+	id, found, err := wc.SessionByExecution(ctx, runID, nodeExecID)
+	if err != nil {
+		log.Printf("find session of execution %s: %v", nodeExecID, err)
+		return
+	}
+	if !found {
+		return
+	}
+	if _, err := wc.FinishedSession(ctx, runID, id, nodeExecID, ok); err != nil {
+		log.Printf("record finished session %s: %v", id, err)
+	}
+}
+
 func (b *statusBridge) resolveClient(execID uuid.UUID) (*workload.Client, error) {
 	p, ok := b.pending.Get(execID)
 	if !ok {
@@ -639,6 +665,7 @@ func Run(ctx context.Context, cfg Config) error {
 	acts.CallbackURL = cfg.CallbackURL
 	acts.SetCredentials(provider)
 	acts.SetGitHub(github.New(cfg.GitHubAPIURL))
+	acts.SetIdleLimit(cfg.SessionIdleLimit)
 
 	tokens := newTokenCache(fleets)
 
@@ -654,11 +681,14 @@ func Run(ctx context.Context, cfg Config) error {
 
 	completer := newActivityCompleter(acts.Pending, sup)
 	sc := &statusBridge{pending: acts.Pending, workloadClients: sup}
-	cbHandler := callback.NewHandler(hashCache, cfg.Executor, completer, sc)
-	hbHandler := callback.NewHeartbeatHandler(hashCache, cfg.Executor, completer)
+	// A node a warm pod serves has no Secret of its own for the executor to read back: the pod
+	// minted its secret, so only the API server holds the hash.
+	resolver := callback.WithAPIFallback(cfg.Executor, wc)
+	cbHandler := callback.NewHandler(hashCache, resolver, completer, sc)
+	hbHandler := callback.NewHeartbeatHandler(hashCache, resolver, completer)
 	binding := runBinding{pending: acts.Pending, api: wc}
-	tokenHandler := callback.NewGitHubTokenHandler(hashCache, cfg.Executor, binding, provider)
-	proxies, err := buildModelProxies(cfg, provider, callback.NewSecretVerifier(hashCache, cfg.Executor), binding)
+	tokenHandler := callback.NewGitHubTokenHandler(hashCache, resolver, binding, provider)
+	proxies, err := buildModelProxies(cfg, provider, callback.NewSecretVerifier(hashCache, resolver), binding)
 	if err != nil {
 		return err
 	}
@@ -666,12 +696,16 @@ func Run(ctx context.Context, cfg Config) error {
 	agentAPI, err := agentapi.New(agentapi.Config{
 		Upstream:   cfg.APIServerURL,
 		Credential: credentials.get,
-		Verifier:   callback.NewSecretVerifier(hashCache, cfg.Executor),
+		Verifier:   callback.NewSecretVerifier(hashCache, resolver),
 	})
 	if err != nil {
 		return fmt.Errorf("agent api proxy: %w", err)
 	}
-	cbServer := callback.NewServer(cfg.CallbackPort, cbHandler, hbHandler, tokenHandler, agentAPI, proxies.routes, cfg.ModelProxyDrainTimeout)
+	sessionAPI, err := sessionapi.New(sessionapi.Config{Registry: wc})
+	if err != nil {
+		return fmt.Errorf("session api: %w", err)
+	}
+	cbServer := callback.NewServer(cfg.CallbackPort, cbHandler, hbHandler, tokenHandler, agentAPI, sessionAPI, proxies.routes, cfg.ModelProxyDrainTimeout)
 	if err := cbServer.Listen(); err != nil {
 		return fmt.Errorf("callback server: %w", err)
 	}

@@ -1,0 +1,597 @@
+#!/bin/bash
+# agent-images/agent-base/session-loop
+# The agent pod's first process. A pod launched for a session runs its first node, then pulls the
+# run's later nodes from its Worker one after another; any other pod just runs the driver.
+set -euo pipefail
+
+DRIVER=/usr/local/bin/entrypoint.sh
+FIRST_CONFIG=/workspace/config.json
+WORKSPACE=/workspace
+STATE_DIR=/tmp/choruskube-node
+NODE_CONFIG="$STATE_DIR/config.json"
+WORK_FILE="$STATE_DIR/work.json"
+RESPONSE_FILE="$STATE_DIR/response.json"
+# Beside STATE_DIR: clean-up keeps exactly these two entries of their directory.
+HOME_SNAPSHOT=/tmp/choruskube-home
+SNAPSHOT_CAP_KIB=1048576
+# $HOME's download caches, which a node's successors reuse; everything else in $HOME is restored.
+HOME_KEEP=(.gradle/caches .gradle/wrapper .m2/repository .npm .cache go/pkg/mod .cargo/registry)
+MOUNTINFO=/proc/self/mountinfo
+# The loop's own commands come only from root-owned directories: an image may put a $HOME directory,
+# where a node can plant a binary, ahead of them on PATH.
+LOOP_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+log() { echo "session-loop: $*"; }
+
+unset LOOP_TOKEN LOOP_SESSION
+LOOP_TOKEN="${CHORUSKUBE_SESSION_TOKEN:-}"
+LOOP_SESSION="${CHORUSKUBE_SESSION_ID:-}"
+IDLE_LIMIT="${CHORUSKUBE_SESSION_IDLE_SECONDS:-300}"
+# Only this process may hold the session's credentials: with them a node could end its own pod.
+unset CHORUSKUBE_SESSION_TOKEN CHORUSKUBE_SESSION_ID CHORUSKUBE_SESSION_IDLE_SECONDS
+[[ "$IDLE_LIMIT" =~ ^[0-9]+$ ]] || IDLE_LIMIT=300
+
+if [ -z "$LOOP_TOKEN" ] || [ -z "$LOOP_SESSION" ]; then
+  exec "$DRIVER"
+fi
+
+RUN=$(jq -r '.run_id // empty' "$FIRST_CONFIG" 2>/dev/null || true)
+RUNTIME=$(jq -r '.runtime // empty' "$FIRST_CONFIG" 2>/dev/null || true)
+FIRST_CALLBACK_URL=$(jq -r '.callback_url // empty' "$FIRST_CONFIG" 2>/dev/null || true)
+WORKER_URL="$FIRST_CALLBACK_URL"
+while [ "${WORKER_URL%/}" != "$WORKER_URL" ]; do WORKER_URL="${WORKER_URL%/}"; done
+WORKER_URL="${WORKER_URL%/api/v1/callback}"
+
+# A node may wipe /tmp, so every write into the state dir recreates it first.
+state_dir() { mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"; }
+
+# The token, session and run are spliced into curl's config, so each must be one plain word.
+TOKEN_RE='^[A-Za-z0-9._~+/=-]+$'
+ID_RE='^[0-9A-Fa-f-]+$'
+if ! [[ "$LOOP_TOKEN" =~ $TOKEN_RE && "$LOOP_SESSION" =~ $ID_RE && "$RUN" =~ $ID_RE ]] || [ -z "$WORKER_URL" ] \
+  || ! { state_dir && cp "$FIRST_CONFIG" "$NODE_CONFIG"; }; then
+  log "no usable session; running the node without one"
+  exec "$DRIVER"
+fi
+
+NODE_PATH="$PATH"
+PATH="$LOOP_PATH"
+HOME_DIR="${HOME%/}"
+MY_UID=$(id -u)
+unset SNAPSHOT_DIGEST
+
+# runtime_resets: whether the pod's runtime can wipe what its agent remembered. A pod whose node
+# names no runtime runs no agent, so it has nothing to wipe.
+runtime_resets() {
+  local caps name_re='^[a-z0-9][a-z0-9-]*$'
+  [ -n "$RUNTIME" ] || return 0
+  [[ "$RUNTIME" =~ $name_re ]] || return 1
+  caps=$("agent-runtime-$RUNTIME" describe 2>/dev/null \
+    | jq -r '.capabilities | if type == "array" then map(select(type == "string")) | join(" ") else error("not an array") end' 2>/dev/null) \
+    || return 1
+  case " $caps " in *" reset "*) return 0 ;; esac
+  return 1
+}
+
+# call <method> <route> [json body]: prints the HTTP status, 000 when the Worker gave no answer.
+# The headers travel in curl's config on stdin, which keeps the token off every command line; -q
+# keeps a node's ~/.curlrc out of it.
+call() {
+  local max=15 status
+  [ "$2" != work ] || max=45
+  local args=(-s -o "$RESPONSE_FILE" -w '%{http_code}' -X "$1" --connect-timeout 5 --max-time "$max")
+  [ -z "${3:-}" ] || args+=(-H 'Content-Type: application/json' --data-binary "$3")
+  state_dir 2>/dev/null || true
+  rm -f "$RESPONSE_FILE"
+  status=$(printf 'header = "Authorization: Bearer %s"\nheader = "X-Choruskube-Session: %s"\nheader = "X-Choruskube-Run: %s"\n' \
+    "$LOOP_TOKEN" "$LOOP_SESSION" "$RUN" | curl -q -K - "${args[@]}" "$WORKER_URL/api/v1/session/$2") || status=000
+  echo "$status"
+}
+
+# call_retrying: call, retried with back-off while the Worker gives no answer or a server error, as
+# it does while restarting. Prints the last status.
+call_retrying() {
+  local status tries=1 delay=1
+  while :; do
+    status=$(call "$@")
+    case "$status" in 000 | 5??) ;; *) break ;; esac
+    [ "$tries" -lt 6 ] || break
+    sleep "$delay"
+    tries=$((tries + 1))
+    delay=$((delay * 2))
+    [ "$delay" -le 15 ] || delay=15
+  done
+  echo "$status"
+}
+
+# The token never changes, so a Worker that refuses it once refuses it for good.
+refused() {
+  log "the Worker refused this session's credentials; exiting"
+  exit 0
+}
+
+# end_and_exit: ends a pod the run's next node must not get, and exits even when a claim bound it
+# first; that claim's Worker then gives up on the handover and launches a fresh pod.
+end_and_exit() {
+  local status
+  status=$(call_retrying POST end)
+  log "session ended (HTTP $status)"
+  exit 0
+}
+
+# report_failure <rc>: a node whose driver exited non-zero may never have called back, and its run
+# would wait out the heartbeat timeout. A node that did report gets 409 (already finished).
+report_failure() {
+  local body status tries=1
+  if ! [[ "$NODE_SECRET" =~ $TOKEN_RE ]] || [ -z "$NODE_ID" ] || [ -z "$NODE_CALLBACK_URL" ]; then
+    log "cannot report node ${NODE_ID:-?} failed: its secret or callback URL is unknown"
+    return 0
+  fi
+  body=$(jq -n --arg id "$NODE_ID" --arg run "$RUN" --arg error "the node's driver exited $1 before reporting a result" \
+    '{node_execution_id: $id, run_id: $run, status: "failed", result: "", artifact_refs: {}, error_message: $error,
+      resume_at: null, session_id: null, session_artifact_path: null}')
+  while :; do
+    status=$(printf 'header = "Authorization: Bearer %s"\n' "$NODE_SECRET" \
+      | curl -q -K - -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+        --connect-timeout 5 --max-time 15 --data-binary "$body" "$NODE_CALLBACK_URL") || status=000
+    [ "$status" = 000 ] && [ "$tries" -lt 3 ] || break
+    sleep "$tries"
+    tries=$((tries + 1))
+  done
+  log "reported node $NODE_ID failed (HTTP $status)"
+}
+
+# end_session: ends an idle pod and exits, unless a claim bound it first (409), when it returns so
+# the caller pulls that node; the Worker's /work answer then says whether there is one.
+end_session() {
+  local status
+  status=$(call_retrying POST end)
+  case "$status" in
+    2??) log "session ended"; exit 0 ;;
+    409) log "the session could not end: a node claimed it, or it is already over" ;;
+    401) refused ;;
+    *) log "could not end the session (HTTP $status); exiting"; exit 0 ;;
+  esac
+}
+
+# run_node <job secret> <work file>: runs the driver on NODE_CONFIG as a child, in a process group
+# of its own so clean-up can find what it leaves running. A pulled node (a work file) gets the
+# work's env and its own secret; the first node keeps the pod's. Sets NODE_RC.
+run_node() {
+  NODE_RC=0
+  set -m
+  (
+    if [ -n "$2" ]; then
+      node_env "$1" "$2"
+    fi
+    export PATH="$NODE_PATH"
+    export CHORUSKUBE_CONFIG="$NODE_CONFIG"
+    exec "$DRIVER" < /dev/null
+  ) &
+  DRIVER_PGID=$!
+  set +m
+  wait "$DRIVER_PGID" || NODE_RC=$?
+}
+
+# node_env <job secret> <work file>, in the node's subshell. The Worker's per-node variables are
+# CHORUSKUBE_-prefixed and the first node's name that node, so a pulled node gets only the work's.
+node_env() {
+  local name value
+  for name in $(compgen -e); do
+    case "$name" in CHORUSKUBE_*) unset "$name" ;; esac
+  done
+  while IFS= read -r name; do
+    if ! (unset "$name") 2>/dev/null; then
+      log "the work's env names read-only $name; skipped"
+      continue
+    fi
+    value=$(jq -j --arg k "$name" '.env[$k] | tostring' "$2"; printf x)
+    export "$name=${value%x}"
+  done < <(jq -r '.env | if type == "object" then keys[] else empty end | select(test("\\A[A-Za-z_][A-Za-z0-9_]*\\z"))' "$2")
+  export JOB_SECRET="$1"
+}
+
+# serve_one_node <why>: runs the first node and ends the pod, which is never offered to another.
+serve_one_node() {
+  log "$1; this pod serves one node"
+  run_node "" ""
+  [ "$NODE_RC" -eq 0 ] || report_failure "$NODE_RC"
+  end_and_exit
+}
+
+# kill_leftovers: TERM, then KILL, whatever the node left running.
+kill_leftovers() {
+  local i
+  signal_leftovers TERM
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    leftovers_remain || return 0
+    sleep 0.2
+  done
+  signal_leftovers KILL
+}
+
+# As the container's first process, every other process in it is a node's; anywhere else, kill -1
+# would reach the host's, so only the driver's process group is signalled.
+signal_leftovers() {
+  [ -z "${DRIVER_PGID:-}" ] || kill "-$1" -- "-$DRIVER_PGID" 2>/dev/null || true
+  [ "$$" != 1 ] || kill "-$1" -1 2>/dev/null || true
+}
+
+leftovers_remain() {
+  if [ -n "${DRIVER_PGID:-}" ] && kill -0 -- "-$DRIVER_PGID" 2>/dev/null; then return 0; fi
+  [ "$$" = 1 ] && kill -0 -1 2>/dev/null
+}
+
+# read_mounts: MOUNTS becomes every mount point of the pod, so clean-up leaves them and what they hold.
+read_mounts() {
+  local _id _parent _dev _root point _rest
+  MOUNTS=()
+  [ -r "$MOUNTINFO" ] || return 0
+  while read -r _id _parent _dev _root point _rest; do
+    case "$point" in *\\*) point=$(printf '%b' "$point") ;; esac
+    MOUNTS+=("$point")
+  done < "$MOUNTINFO"
+}
+
+# mount_role <path>: MROLE becomes mount, ancestor (a mount lies below it) or none.
+mount_role() {
+  local m
+  MROLE=none
+  for m in ${MOUNTS[@]+"${MOUNTS[@]}"}; do
+    [ "$m" != "$1" ] || { MROLE=mount; return 0; }
+    case "$m" in "$1"/*) MROLE=ancestor ;; esac
+  done
+}
+
+# keep_role <rel> <kept rel...>: ROLE becomes keep, ancestor (a kept path lies below it) or other.
+keep_role() {
+  local rel="$1" k
+  shift
+  ROLE=other
+  for k in "$@"; do
+    [ "$k" != "$rel" ] || { ROLE=keep; return 0; }
+    case "$k" in "$rel"/*) ROLE=ancestor ;; esac
+  done
+}
+
+# remove_path <path>: rm -rf, which never follows a symlink; a directory a node made unwritable is
+# opened up and tried again. Only a real directory is chmod-ed: chmod follows a symlink it is given.
+remove_path() {
+  if ! rm -rf "$1" 2> /dev/null && [ -d "$1" ] && [ ! -L "$1" ]; then
+    chmod -R u+rwx "$1" 2> /dev/null || true
+    rm -rf "$1" 2> /dev/null || true
+  fi
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    log "could not remove $1"
+    return 1
+  fi
+}
+
+# prune <root> <rel> <kept rel...>: removes everything under root/rel but the kept paths, the real
+# directories above them, and mounts. A kept path or an ancestor that is now a symlink or no
+# directory is removed as well. With PRUNE_OWN_ONLY=1, only entries this uid owns go.
+prune() {
+  local root="$1" rel="$2" dir e crel rc=0
+  shift 2
+  dir="$root${rel:+/$rel}"
+  chmod u+rwx "$dir" 2> /dev/null || true
+  for e in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    crel="${rel:+$rel/}${e##*/}"
+    mount_role "$e"
+    [ "$MROLE" != mount ] || continue
+    keep_role "$crel" "$@"
+    # A node, never root, can only create entries it owns: another uid's came with the image.
+    if [ "${PRUNE_OWN_ONLY:-}" = 1 ] && [ "$(owner_of "$e")" != "$MY_UID" ]; then
+      if [ "$ROLE" != keep ] && [ -d "$e" ] && [ ! -L "$e" ] && [ -w "$e" ]; then
+        prune "$root" "$crel" "$@" || rc=1
+      fi
+      continue
+    fi
+    if [ -d "$e" ] && [ ! -L "$e" ]; then
+      [ "$ROLE" != keep ] || continue
+      if [ "$ROLE" = ancestor ] || [ "$MROLE" = ancestor ]; then
+        prune "$root" "$crel" "$@" || rc=1
+        continue
+      fi
+    fi
+    remove_path "$e" || rc=1
+  done
+  return "$rc"
+}
+
+mode_of() { stat -c %a "$1" 2> /dev/null || stat -f %Lp "$1"; }
+owner_of() { stat -c %u "$1" 2> /dev/null || stat -f %u "$1"; }
+
+# copy_tree <from> <to> <rel> <kept rel...>: copies everything under from/rel to to/rel but the
+# kept paths and $HOME's mounts, merging into the directories above them. With an empty <to> it
+# only adds the size in KiB to COPY_KIB.
+copy_tree() {
+  local from="$1" to="$2" rel="$3" e crel rc=0 kib
+  shift 3
+  for e in "$from${rel:+/$rel}"/* "$from${rel:+/$rel}"/.[!.]* "$from${rel:+/$rel}"/..?*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    crel="${rel:+$rel/}${e##*/}"
+    mount_role "$HOME_DIR/$crel"
+    [ "$MROLE" != mount ] || continue
+    keep_role "$crel" "$@"
+    [ "$ROLE" != keep ] || continue
+    if [ -d "$e" ] && [ ! -L "$e" ] && { [ "$ROLE" = ancestor ] || [ "$MROLE" = ancestor ]; }; then
+      if [ -z "$to" ]; then
+        copy_tree "$from" "" "$crel" "$@" || rc=1
+      else
+        { mkdir -p "$to/$crel" && copy_tree "$from" "$to" "$crel" "$@" && chmod "$(mode_of "$e")" "$to/$crel"; } || rc=1
+      fi
+      continue
+    fi
+    if [ -z "$to" ]; then
+      kib=$(du -sk "$e" | cut -f1) || rc=1
+      COPY_KIB=$((COPY_KIB + ${kib:-0}))
+    else
+      cp -a "$e" "$to/$crel" || rc=1
+    fi
+  done
+  return "$rc"
+}
+
+# snapshot_home: copies $HOME but its caches and mounts into HOME_SNAPSHOT, taken before any node
+# ran. Fails, with SNAPSHOT_WHY set, when it cannot or the copy would exceed SNAPSHOT_CAP_KIB.
+snapshot_home() {
+  COPY_KIB=0
+  SNAPSHOT_WHY="\$HOME could not be read"
+  [ -n "$HOME_DIR" ] && [ -d "$HOME_DIR" ] && [ ! -L "$HOME_DIR" ] || return 1
+  read_mounts
+  copy_tree "$HOME_DIR" "" "" "${HOME_KEEP[@]}" || return 1
+  if [ "$COPY_KIB" -gt "$SNAPSHOT_CAP_KIB" ]; then
+    SNAPSHOT_WHY="\$HOME holds ${COPY_KIB} KiB outside its caches, over the ${SNAPSHOT_CAP_KIB} KiB cap"
+    return 1
+  fi
+  SNAPSHOT_WHY="\$HOME could not be copied"
+  if ! { rm -rf "$HOME_SNAPSHOT" && mkdir -p "$HOME_SNAPSHOT/home" && chmod 700 "$HOME_SNAPSHOT" \
+    && copy_tree "$HOME_DIR" "$HOME_SNAPSHOT/home" "" "${HOME_KEEP[@]}" \
+    && mode_of "$HOME_DIR" > "$HOME_SNAPSHOT/mode" && SNAPSHOT_DIGEST=$(snapshot_digest); }; then
+    rm -rf "$HOME_SNAPSHOT" 2> /dev/null || true
+    return 1
+  fi
+  log "home snapshot: ${COPY_KIB} KiB outside the caches"
+}
+
+# snapshot_digest: sha256 over every path, type, mode, link target and file content in the
+# snapshot, NUL-separated so no name can pass for another record. The node, same uid, can rewrite
+# the snapshot but not this shell's memory, where the digest is kept unexported.
+snapshot_digest() {
+  (
+    cd "$HOME_SNAPSHOT" || exit 1
+    find . -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' p; do
+      if [ -L "$p" ]; then
+        printf 'l\0%s\0%s\0' "$p" "$(readlink "$p")"
+      elif [ -d "$p" ]; then
+        printf 'd\0%s\0%s\0' "$p" "$(mode_of "$p")"
+      elif [ -f "$p" ]; then
+        printf 'f\0%s\0%s\0%s\0' "$p" "$(mode_of "$p")" "$(sha256sum < "$p" | cut -d' ' -f1)"
+      else
+        printf 'o\0%s\0' "$p"
+      fi
+    done
+  ) | sha256sum | cut -d' ' -f1
+}
+
+# restore_home: makes every entry of $HOME but its caches and mounts what the snapshot holds.
+restore_home() {
+  if [ -z "${SNAPSHOT_DIGEST:-}" ] || [ -L "$HOME_SNAPSHOT" ] || [ "$(snapshot_digest)" != "$SNAPSHOT_DIGEST" ]; then
+    log "the \$HOME snapshot changed since the pod started, or is gone"
+    return 1
+  fi
+  prune "$HOME_DIR" "" "${HOME_KEEP[@]}" || return 1
+  if ! copy_tree "$HOME_SNAPSHOT/home" "$HOME_DIR" "" "${HOME_KEEP[@]}" || ! chmod "$(cat "$HOME_SNAPSHOT/mode")" "$HOME_DIR"; then
+    log "could not restore \$HOME"
+    return 1
+  fi
+}
+
+# drop_node_gits: replaces each clone's .git with an empty one, so the pod is offered with no git
+# state a node wrote, and no git ever reads it. The next node's reset fetches afresh and does the
+# authoritative clean; a path that is no clone is removed, so that node clones it afresh.
+drop_node_gits() {
+  local clone url rc=0
+  while IFS=$'\t' read -r clone url; do
+    clone="${clone%/}"
+    [ -n "$clone" ] || continue
+    [ -e "$clone" ] || [ -L "$clone" ] || continue
+    sanitize-clone "$clone" "$url" || remove_path "$clone" || rc=1
+  done <<< "$NODE_CLONES"
+  return "$rc"
+}
+
+# open_node_dirs: makes each directory under the clones that this uid owns readable, writable and
+# searchable again, so the runtime reset, the loop and the next node's reset can remove its contents.
+open_node_dirs() {
+  local clone url
+  while IFS=$'\t' read -r clone url; do
+    clone="${clone%/}"
+    [ -n "$clone" ] && [ -d "$clone" ] && [ ! -L "$clone" ] || continue
+    find "$clone" -type d -user "$MY_UID" ! -perm -700 -exec chmod u+rwx {} \; 2> /dev/null || true
+  done <<< "$NODE_CLONES"
+}
+
+# clones_removable: fails when a directory under a clone, outside .git, belongs to another uid or
+# cannot be read: the next node's reset could not remove what is in it, so no node may get the pod.
+clones_removable() {
+  local clone url foreign rc=0
+  while IFS=$'\t' read -r clone url; do
+    clone="${clone%/}"
+    [ -n "$clone" ] && [ -d "$clone" ] && [ ! -L "$clone" ] || continue
+    if ! foreign=$(cd "$clone" && find . -path ./.git -prune -o -type d ! -user "$MY_UID" -print 2> /dev/null) \
+      || [ -n "$foreign" ]; then
+      log "a directory under $clone belongs to another uid or cannot be read${foreign:+: ${foreign%%$'\n'*}}"
+      rc=1
+    fi
+  done <<< "$NODE_CLONES"
+  return "$rc"
+}
+
+# cleanup: leaves the pod as a fresh one would start but for the clones' working trees, which the
+# next node's driver resets, and $HOME's caches. Fails when the next node could still see this
+# one's containers, agent memory, files outside the clones, $HOME changes or git state.
+cleanup() {
+  local rc=0 ids clone url keep=() clones=()
+  kill_leftovers
+  if [ -n "${DOCKER_HOST:-}" ]; then
+    if ids=$(docker ps -aq 2>/dev/null); then
+      # shellcheck disable=SC2086
+      [ -z "$ids" ] || docker rm -f $ids > /dev/null 2>&1 || { log "could not remove the node's containers"; rc=1; }
+    else
+      log "could not list the node's containers"
+      rc=1
+    fi
+    # --all reaches named volumes too; a daemon older than Docker 23 knows only anonymous ones.
+    docker volume prune --all --force > /dev/null 2>&1 || docker volume prune --force > /dev/null 2>&1 \
+      || log "could not prune the node's volumes"
+    docker network prune --force > /dev/null 2>&1 || true
+  fi
+  open_node_dirs
+  while IFS=$'\t' read -r clone url; do
+    clone="${clone%/}"
+    [ -n "$clone" ] || continue
+    clones+=("$clone")
+    case "$clone" in "$WORKSPACE"/?*) keep+=("${clone#"$WORKSPACE"/}") ;; esac
+  done <<< "$NODE_CLONES"
+  if [ -n "$RUNTIME" ] && ! "agent-runtime-$RUNTIME" reset ${clones[@]+"${clones[@]}"}; then
+    log "runtime $RUNTIME could not reset"
+    rc=1
+  fi
+  read_mounts
+  prune "$WORKSPACE" "" ${keep[@]+"${keep[@]}"} || rc=1
+  mkdir -p "$WORKSPACE/in" "$WORKSPACE/out" || rc=1
+  PRUNE_OWN_ONLY=1 prune "${STATE_DIR%/*}" "" "${STATE_DIR##*/}" "${HOME_SNAPSHOT##*/}" || rc=1
+  restore_home || rc=1
+  drop_node_gits || rc=1
+  clones_removable || rc=1
+  # Clean-up's own commands ran after the first kill; whatever they left goes too.
+  kill_leftovers
+  return "$rc"
+}
+
+# node_clones: "<path>\t<url>" for each clone the node's config names, where its driver cloned it.
+# Read when the node starts: the node itself may remove its config.
+node_clones() {
+  jq -r 'if (.repos | type) == "array" and (.repos | length) > 0
+         then .repos[] | select((.local_path // "") != "") | "\(.local_path)\t\(.url // "")"
+         elif (.repo_url // "") != "" then "/workspace/repo\t\(.repo_url)" else empty end' "$NODE_CONFIG" 2>/dev/null || true
+}
+
+# after_node: cleans the pod, then offers it to the run's next node. A node that failed, or left what
+# clean-up could not remove, ends the pod instead: the next node must never get it.
+after_node() {
+  local status
+  if [ "$NODE_RC" -ne 0 ]; then
+    log "node $NODE_ID exited $NODE_RC; ending the session"
+    report_failure "$NODE_RC"
+    end_and_exit
+  fi
+  NODE_SECRET=""
+  if ! cleanup; then
+    log "clean-up failed; ending the session"
+    end_and_exit
+  fi
+  status=$(call_retrying POST release)
+  case "$status" in
+    2??) ;;
+    # Either a claim bound the pod during clean-up or the node's end ended it; /work tells which.
+    409) ;;
+    401) refused ;;
+    410) log "the session is over"; exit 0 ;;
+    *) log "could not release the session (HTTP $status); polling anyway" ;;
+  esac
+}
+
+# take_work: runs the node the last /work answer handed over. Fails when the work was not run.
+take_work() {
+  local exec_id secret hash status
+  state_dir && cp "$RESPONSE_FILE" "$WORK_FILE" || return 1
+  exec_id=$(jq -r '.nodeExecutionId // empty' "$WORK_FILE" 2>/dev/null || true)
+  # Left unacknowledged, the claim is given up by the Worker and the session ends.
+  if [ -z "$exec_id" ] || ! jq -e '.config | type == "object"' "$WORK_FILE" > /dev/null 2>&1 \
+    || ! jq '.config' "$WORK_FILE" > "$NODE_CONFIG.tmp" || ! mv "$NODE_CONFIG.tmp" "$NODE_CONFIG"; then
+    log "the work for ${exec_id:-an unnamed node} is unusable; not acknowledging it"
+    return 1
+  fi
+  # The node's secret lives only in this shell and the node's environment; the Worker gets its hash.
+  secret=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  hash=$(printf '%s' "$secret" | sha256sum | cut -d' ' -f1)
+  status=$(call_retrying POST ack "$(jq -n --arg id "$exec_id" --arg h "$hash" '{nodeExecutionId: $id, jobSecretHash: $h}')")
+  case "$status" in
+    2??) ;;
+    409) log "node $exec_id was taken back before it started"; return 1 ;;
+    401) refused ;;
+    410) log "the session is over"; exit 0 ;;
+    *) log "could not acknowledge node $exec_id (HTTP $status)"; return 1 ;;
+  esac
+  NODE_ID="$exec_id"
+  NODE_SECRET="$secret"
+  NODE_CLONES=$(node_clones)
+  NODE_CALLBACK_URL=$(jq -r '.config.callback_url // empty' "$WORK_FILE" 2>/dev/null || true)
+  [ -n "$NODE_CALLBACK_URL" ] || NODE_CALLBACK_URL="$FIRST_CALLBACK_URL"
+  log "running node $exec_id"
+  run_node "$secret" "$WORK_FILE"
+  secret=""
+  rm -f "$WORK_FILE"
+  after_node
+}
+
+# The first node runs with the secret the Worker minted into the pod's environment.
+NODE_ID=$(jq -r '.node_execution_id // empty' "$FIRST_CONFIG" 2>/dev/null || true)
+NODE_SECRET="${JOB_SECRET:-}"
+NODE_CALLBACK_URL="$FIRST_CALLBACK_URL"
+NODE_CLONES=$(node_clones)
+
+runtime_resets || serve_one_node "runtime ${RUNTIME} cannot reset its agent between nodes"
+# Taken before any node ran, so a later node's $HOME is restored to the image's, never to a node's.
+snapshot_home || serve_one_node "cannot snapshot \$HOME: $SNAPSHOT_WHY"
+
+status=$(call_retrying POST hello)
+case "$status" in
+  2??) ;;
+  # Only a session ended before this pod started refuses its hello: its node was paused or cancelled.
+  409)
+    log "the session ended before the pod started; not running node $NODE_ID"
+    exit 0
+    ;;
+  *)
+    log "the Worker did not accept this session (HTTP $status); running the node without one"
+    PATH="$NODE_PATH" exec "$DRIVER"
+    ;;
+esac
+
+run_node "" ""
+after_node
+
+idle_since=$SECONDS
+delay=1
+while :; do
+  status=$(call GET work)
+  case "$status" in
+    200)
+      if take_work; then
+        delay=1
+        idle_since=$SECONDS
+        continue
+      fi
+      ;;
+    204) delay=1 ;;
+    410) log "the session is over"; exit 0 ;;
+    401) refused ;;
+    *) log "polling for work got HTTP $status" ;;
+  esac
+  if [ $((SECONDS - idle_since)) -ge "$IDLE_LIMIT" ]; then
+    log "idle for ${IDLE_LIMIT}s; ending the session"
+    end_session
+    idle_since=$SECONDS
+    continue
+  fi
+  if [ "$status" != 204 ]; then
+    sleep "$delay"
+    delay=$((delay * 2))
+    [ "$delay" -le 15 ] || delay=15
+  fi
+done

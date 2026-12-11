@@ -1,5 +1,5 @@
 import { test, expect } from "../fixtures";
-import { workloadObjectsForRun, stagingDirsFor } from "../helpers/docker";
+import { workloadObjectsForRun, stagingDirsForRun } from "../helpers/docker";
 import { loadWorkloadLifetimeRunId, startWorkloadLifetimeRun } from "../helpers/workload-lifetime";
 
 // Serial, reclaim test first: the DinD run's sidecars must be gone before "Failure logs" starts a
@@ -31,13 +31,11 @@ test.describe("Docker workload lifetime", () => {
     const finished = await api.waitForRunStatus(runId, ["completed"], 120_000);
     expect(finished.status).toBe("completed");
 
-    const execIds = finished.nodeExecutions.map((ne) => ne.id);
-
     await expect
       .poll(
         async () => {
           const objects = await workloadObjectsForRun(runId);
-          const stagingDirs = await stagingDirsFor(execIds);
+          const stagingDirs = await stagingDirsForRun(runId);
           return objects.containers.length === 0 && objects.volumes.length === 0 && stagingDirs.length === 0;
         },
         {

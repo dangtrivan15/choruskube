@@ -145,10 +145,10 @@ func TestHandler_CacheMiss_ResolvesFromExecutor(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.True(t, resolverCalled)
 	assert.Equal(t, runID, gotRunID, "the callback's run_id must reach the resolver so it can resolve the namespace")
-	// Verify it was cached
-	cached, ok := cache.Get(execID)
-	assert.True(t, ok)
-	assert.Equal(t, hash, cached)
+	// Cached for the request, then dropped with the finished node.
+	_, ok := cache.Get(execID)
+	assert.False(t, ok)
+	_ = hash
 }
 
 type mockCompleter struct {
@@ -502,4 +502,151 @@ func TestHandler_FinalizedCheckError_ContinuesWithoutRejection(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, 1, completer.completeCt, "completion must proceed when the finalized check fails")
+}
+
+// sessionStatus is a StatusClient that also records warm-pod finishes, in order with completion.
+type sessionStatus struct {
+	mockStatusClient
+	events   *[]string
+	finished []bool
+}
+
+func (s *sessionStatus) FinishedSession(_ context.Context, _, _ uuid.UUID, ok bool) {
+	s.finished = append(s.finished, ok)
+	*s.events = append(*s.events, "finished")
+}
+
+func TestCallback_FinishedSession_OkAndFailure(t *testing.T) {
+	cases := []struct {
+		name   string
+		body   map[string]any
+		wantOK bool
+	}{
+		{"completed with a result", map[string]any{"status": "completed", "result": "done"}, true},
+		{"failed", map[string]any{"status": "failed", "result": "boom"}, false},
+		{"completed with an empty result", map[string]any{"status": "completed", "result": ""}, false},
+		{"rate limited with a result", map[string]any{"status": "rate_limited", "result": "x", "resume_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			execID := uuid.New()
+			cache := NewHashCache()
+			cache.Put(execID, executor.HashSecret("s"))
+			var events []string
+			status := &sessionStatus{events: &events}
+			completer := &mockCompleter{
+				completeFn: func(context.Context, CompletionRequest) error { events = append(events, "complete"); return nil },
+				failFn: func(context.Context, uuid.UUID, uuid.UUID, error) error {
+					events = append(events, "complete")
+					return nil
+				},
+			}
+			tc.body["node_execution_id"] = execID.String()
+			tc.body["run_id"] = uuid.New().String()
+			w := httptest.NewRecorder()
+			NewHandler(cache, nil, completer, status).ServeHTTP(w, callbackReq(t, execID, "s", tc.body))
+
+			assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			assert.Equal(t, []bool{tc.wantOK}, status.finished)
+			assert.Equal(t, []string{"finished", "complete"}, events, "the pod is told before the activity completes")
+		})
+	}
+}
+
+type apiHash struct {
+	hash string
+	err  error
+	asks int
+}
+
+func (a *apiHash) JobSecretHash(context.Context, uuid.UUID, uuid.UUID) (string, error) {
+	a.asks++
+	return a.hash, a.err
+}
+
+func TestVerifySecret_FallsBackToAPIHash(t *testing.T) {
+	execID, runID := uuid.New(), uuid.New()
+	missing := &mockExecutor{resolveJobSecretHashFn: func(context.Context, uuid.UUID, uuid.UUID) (string, error) {
+		return "", errors.New("no job-secret found")
+	}}
+	api := &apiHash{hash: executor.HashSecret("pod-minted")}
+	cache := NewHashCache()
+	resolver := WithAPIFallback(missing, api)
+
+	assert.False(t, verifySecret(context.Background(), cache, resolver, runID, execID, "wrong"))
+	assert.True(t, verifySecret(context.Background(), cache, resolver, runID, execID, "pod-minted"))
+	assert.Equal(t, 1, api.asks, "a recovered hash is cached")
+
+	h, ok := cache.Get(execID)
+	assert.True(t, ok)
+	assert.Equal(t, api.hash, h)
+}
+
+func TestVerifySecret_PrefersTheExecutorOverTheAPI(t *testing.T) {
+	execID := uuid.New()
+	fromExecutor := &mockExecutor{resolveJobSecretHashFn: func(context.Context, uuid.UUID, uuid.UUID) (string, error) {
+		return executor.HashSecret("s"), nil
+	}}
+	api := &apiHash{err: errors.New("unreachable")}
+
+	assert.True(t, verifySecret(context.Background(), NewHashCache(), WithAPIFallback(fromExecutor, api), uuid.New(), execID, "s"))
+	assert.Zero(t, api.asks)
+}
+
+func TestVerifySecret_FallbackRefusesAFinishedExecution(t *testing.T) {
+	// A stand-in for the real lookup, which refuses unless the execution is pending or running.
+	finished := &apiHash{err: errors.New("execution is completed")}
+	resolver := WithAPIFallback(nil, finished)
+	execID := uuid.New()
+	cache := NewHashCache()
+
+	assert.False(t, verifySecret(context.Background(), cache, resolver, uuid.New(), execID, "old-secret"))
+	_, cached := cache.Get(execID)
+	assert.False(t, cached)
+
+	h := NewHandler(cache, resolver, &mockCompleter{}, nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, callbackReq(t, execID, "old-secret", map[string]any{
+		"node_execution_id": execID.String(), "run_id": uuid.New().String(), "status": "completed", "result": "x",
+	}))
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandler_CompletionDropsTheCachedHash(t *testing.T) {
+	cases := map[string]map[string]any{
+		"completed":    {"status": "completed", "result": "done"},
+		"failed":       {"status": "failed", "result": "boom"},
+		"empty result": {"status": "completed", "result": ""},
+		"rate limited": {"status": "rate_limited", "resume_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)},
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			execID := uuid.New()
+			cache := NewHashCache()
+			cache.Put(execID, executor.HashSecret("s"))
+			body["node_execution_id"] = execID.String()
+			body["run_id"] = uuid.New().String()
+			w := httptest.NewRecorder()
+			NewHandler(cache, nil, &mockCompleter{}, nil).ServeHTTP(w, callbackReq(t, execID, "s", body))
+
+			assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			_, ok := cache.Get(execID)
+			assert.False(t, ok, "the hash must not outlive its node")
+		})
+	}
+}
+
+func TestHandler_FailedCompletionKeepsTheCachedHash(t *testing.T) {
+	execID := uuid.New()
+	cache := NewHashCache()
+	cache.Put(execID, executor.HashSecret("s"))
+	completer := &mockCompleter{completeFn: func(context.Context, CompletionRequest) error { return errors.New("temporal down") }}
+	w := httptest.NewRecorder()
+	NewHandler(cache, nil, completer, nil).ServeHTTP(w, callbackReq(t, execID, "s", map[string]any{
+		"node_execution_id": execID.String(), "run_id": uuid.New().String(), "status": "completed", "result": "x",
+	}))
+
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	_, ok := cache.Get(execID)
+	assert.True(t, ok, "the pod's retry must still authenticate")
 }

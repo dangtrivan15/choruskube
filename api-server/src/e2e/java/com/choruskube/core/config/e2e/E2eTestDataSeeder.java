@@ -118,10 +118,15 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     // drift_recheck: a stale approval is held, re-checked and re-applied — drift-recheck-at-approval.spec.ts.
     private static final String GRAPH_ID_DRIFT_RECHECK = "e2e-drift-recheck";
 
+    // Warm agent pods (agent-session.spec.ts): every agent node runs mock-agent.sh's session_probe.
+    private static final String GRAPH_ID_SESSION_REUSE = "e2e-session-reuse";
+    private static final String GRAPH_ID_SESSION_PARALLEL = "e2e-session-parallel";
+    private static final String GRAPH_ID_SESSION_IDLE = "e2e-session-idle";
+
     // run() early-returns when a template at the current VERSION already exists, so an edit
     // without a bump is a no-op against any environment whose database survived the
     // previous boot.
-    static final int VERSION = 13;
+    static final int VERSION = 14;
 
     private static final String E2E_REPO_URL = "https://github.com/e2e-test/mock-repo";
     private static final String E2E_SECONDARY_REPO_URL = "https://github.com/e2e-test/mock-frontend";
@@ -187,6 +192,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
 
         seedClaudeViaWorker();
         seedQuotaPark();
+        seedSessionTemplates(mockGate);
         seedLinearPipeline(mockSuccess);
         seedParallelFanout(mockSuccess, mockSlow);
         seedHumanGate(mockSuccess, mockGate);
@@ -236,7 +242,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         seedStoryDesignCopy();
         seedTaskDeliveryCopy();
 
-        log.info("E2eTestDataSeeder: seeded 3 git repos, 1 repo group, 23 node definitions, and 21 E2E templates");
+        log.info("E2eTestDataSeeder: seeded 3 git repos, 1 repo group, 24 node definitions, and 24 E2E templates");
     }
 
     private void seedDemoRepoGroup() {
@@ -419,6 +425,58 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         t.setSystem(true);
         templateRepo.save(t);
         createNode(t, ai, "park_then_resume", true, "{}");
+    }
+
+    // --- Warm agent pods: each probe reports the traces earlier nodes left, then leaves its own ---
+
+    private void seedSessionTemplates(NodeDefinition mockGate) {
+        NodeDefinition probe =
+                createNodeDef("session-probe", ExecutorType.ai, "mock-runtime: session_probe {node.label}", 300);
+        String projectInput =
+                "{\"name\":\"software_project_id\",\"label\":\"Software Project\",\"type\":\"software_project_id\",\"required\":true}";
+
+        GraphTemplate reuse = createSessionTemplate(
+                GRAPH_ID_SESSION_REUSE,
+                "E2E test: two sequential agent nodes; the second runs on the first's warm pod",
+                "[" + projectInput + "]");
+        createEdge(
+                reuse,
+                createNode(reuse, probe, "first", true, "{}"),
+                createNode(reuse, probe, "second", false, "{}"),
+                null);
+
+        // A run's hold_seconds keeps both branches busy, so cancel-ends-every-pod finds them running.
+        // No join: the orchestrator creates a fan-in node again for each predecessor that completes,
+        // and the second create fails the run.
+        GraphTemplate parallel = createSessionTemplate(
+                GRAPH_ID_SESSION_PARALLEL,
+                "E2E test: two parallel agent nodes, one on the pod the node before them left, one on a new pod",
+                "[" + projectInput + ",{\"name\":\"hold_seconds\",\"label\":\"Hold (s)\",\"type\":\"text\","
+                        + "\"required\":false,\"default\":\"0\"}]");
+        String holding = mockAgentNode("session_probe {node.label} --hold {run.hold_seconds}");
+        TemplateNode start = createNode(parallel, probe, "start", true, "{}");
+        TemplateNode left = createNode(parallel, probe, "left", false, holding);
+        TemplateNode right = createNode(parallel, probe, "right", false, holding);
+        createEdge(parallel, start, left, null);
+        createEdge(parallel, start, right, null);
+
+        // The probe's pod idles while the run waits at the gate, until its idle limit ends it.
+        GraphTemplate idle = createSessionTemplate(
+                GRAPH_ID_SESSION_IDLE,
+                "E2E test: an agent node, then a human gate its warm pod idles behind",
+                "[" + projectInput + "]");
+        createEdge(
+                idle,
+                createNode(idle, probe, "probe", true, "{}"),
+                createNode(idle, mockGate, "hold", false, "{}"),
+                null);
+    }
+
+    private GraphTemplate createSessionTemplate(String graphId, String description, String inputSchema) {
+        GraphTemplate t = createTemplate(graphId, graphId, description);
+        t.setInputSchema(inputSchema);
+        t.setSystem(true);
+        return templateRepo.save(t);
     }
 
     // --- Linear Pipeline: step_1 -> step_2 -> step_3 ---

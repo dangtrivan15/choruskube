@@ -1,6 +1,8 @@
 #!/bin/bash
 # Unit tests for mock-agent.sh logic fragments (no live container needed)
 set -euo pipefail
+# Inside a warm pod this names the pod's own config, which every fixture here replaces.
+unset CHORUSKUBE_CONFIG
 
 PASS=0
 FAIL=0
@@ -477,6 +479,88 @@ run_sd gate_approve --artifact review.md
 run_sd gate_approve
 [ -s "$SD_OUT/result.txt" ] && ok "gate_approve still writes result.txt by default" \
   || fail "gate_approve still writes result.txt by default"
+
+# --- session_probe: what a warm pod's node sees of an earlier node's traces ---
+# Run as a real subprocess with /workspace/out, config.json, /tmp and $HOME swapped for fixture
+# paths. The two probes share one fixture with no clean-up between them, so the second must see
+# every trace the first left; the e2e spec asserts which of them a warm pod's clean-up removes.
+SP_ROOT="$TESTDIR/sp"
+SP_OUT="$SP_ROOT/out"
+SP_TMP="$SP_ROOT/tmp"
+SP_HOME="$SP_ROOT/home"
+SP_CLONE="$SP_ROOT/clone"
+SP_CONFIG="$SP_ROOT/config.json"
+SP_MOCK="$TESTDIR/mock-agent_sp.sh"
+SP_FIRST="first-$$"
+SP_SECOND="second-$$"
+mkdir -p "$SP_OUT" "$SP_TMP" "$SP_HOME" "$SP_CLONE"
+printf '# fixture\n' > "$SP_CLONE/README.md"
+jq -n --arg p "$SP_CLONE" '{repos: [{name: "mock-repo", url: "https://github.com/e2e-test/mock-repo", local_path: $p}]}' \
+  > "$SP_CONFIG"
+sed -e "s#/workspace/config.json#$SP_CONFIG#g" -e "s#/workspace/out#$SP_OUT#g" -e "s#^PROBE_TMP=/tmp\$#PROBE_TMP=$SP_TMP#" \
+  "$MOCK_AGENT" > "$SP_MOCK"
+
+run_sp() {
+  # $@ = session_probe's arguments. Leaves output in SP_RUN_OUT and the exit status in SP_RUN_RC.
+  set +e
+  SP_RUN_OUT=$(HOME="$SP_HOME" bash "$SP_MOCK" session_probe "$@" 2>&1)
+  SP_RUN_RC=$?
+  set -e
+}
+
+sp_field() { sed -n "s/^$1=//p" "$SP_OUT/result.txt" 2> /dev/null || true; }
+
+# The probe's sleeps carry their marker as argv[0]; this harness must not leave them running.
+sp_sleep_pids() {
+  local f p
+  if [ -d "/proc/$$" ]; then
+    for f in /proc/[0-9]*/cmdline; do
+      if tr '\0' ' ' < "$f" 2> /dev/null | grep -q "^session-probe-sleep-[a-z]*-$$ "; then
+        p="${f#/proc/}"
+        echo "${p%/cmdline}"
+      fi
+    done
+  else
+    ps -A -o pid=,args= | awk -v re="^session-probe-sleep-[a-z]*-$$\$" '$2 ~ re { print $1 }'
+  fi
+}
+
+SP_FIELDS="out tmp process untracked tracked ignored config cache claude_home claude_clone"
+
+run_sp "$SP_FIRST"
+[ "$SP_RUN_RC" -eq 0 ] && ok "session_probe exits 0" || fail "session_probe exits 0 ($SP_RUN_OUT)"
+[ "$(sp_field hostname)" = "$HOSTNAME" ] && [ "$(sp_field marker)" = "$SP_FIRST" ] \
+  && ok "session_probe reports its hostname and marker" \
+  || fail "session_probe reports its hostname and marker ($(cat "$SP_OUT/result.txt" 2>/dev/null))"
+SP_SEEN=""
+for f in $SP_FIELDS; do SP_SEEN="$SP_SEEN$(sp_field "$f")"; done
+[ -z "$SP_SEEN" ] && ok "a first probe sees no earlier node's traces" \
+  || fail "a first probe sees no earlier node's traces ($(cat "$SP_OUT/result.txt"))"
+grep -q '^tmp_entries=' "$SP_OUT/result.txt" && ok "session_probe lists /tmp" || fail "session_probe lists /tmp"
+
+[ -e "$SP_OUT/session-probe-$SP_FIRST" ] && [ -e "$SP_TMP/session-probe-$SP_FIRST" ] \
+  && [ -e "$SP_CLONE/session-probe-untracked-$SP_FIRST" ] && [ -e "$SP_CLONE/build/session-probe-$SP_FIRST" ] \
+  && [ -e "$SP_HOME/.config/session-probe/$SP_FIRST" ] && [ -e "$SP_HOME/.cache/session-probe/$SP_FIRST" ] \
+  && [ "$(jq -r .sessionProbe "$SP_HOME/.claude/settings.local.json")" = "$SP_FIRST" ] \
+  && [ "$(jq -r .sessionProbe "$SP_CLONE/.claude/settings.local.json")" = "$SP_FIRST" ] \
+  && grep -qx "session-probe-tracked-$SP_FIRST" "$SP_CLONE/README.md" \
+  && ok "session_probe leaves a trace in every place it looks" \
+  || fail "session_probe leaves a trace in every place it looks ($(find "$SP_ROOT" | sort))"
+[ -n "$(sp_sleep_pids)" ] && ok "session_probe leaves a background sleep running" \
+  || fail "session_probe leaves a background sleep running"
+
+run_sp "$SP_SECOND" --hold 0
+SP_ALL_SEEN=1
+for f in $SP_FIELDS; do
+  [ "$(sp_field "$f")" = "$SP_FIRST" ] || { SP_ALL_SEEN=0; fail "a second probe sees the first's $f trace (got '$(sp_field "$f")')"; }
+done
+[ "$SP_RUN_RC" -eq 0 ] && [ "$SP_ALL_SEEN" = 1 ] && ok "a second probe sees every trace the first left, and only those" \
+  || fail "a second probe sees every trace the first left ($SP_RUN_OUT)"
+for p in $(sp_sleep_pids); do kill "$p" 2> /dev/null || true; done
+
+run_sp "../escape"
+[ "$SP_RUN_RC" -ne 0 ] && ok "session_probe refuses a marker that is not a plain word" \
+  || fail "session_probe refuses a marker that is not a plain word"
 
 # --- Summary ---
 echo ""

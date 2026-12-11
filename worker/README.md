@@ -191,13 +191,13 @@ Worker's, its agents' and its container runtime's — goes to four roles:
 
 | Caller | Destination | Protocol | What for |
 |---|---|---|---|
-| Worker | API server | HTTPS | `/worker` routes: registration and its once-a-minute renewal, the node-execution read, workload prepare and complete, status, logs, GitHub token scope |
+| Worker | API server | HTTPS | `/worker` routes: registration and its once-a-minute renewal, the node-execution read, workload prepare and complete, the [warm-pod registry](#warm-agent-pods), status, logs, GitHub token scope |
 | Worker | Temporal endpoint | gRPC over TLS on HTTP/2 | polling, results and heartbeats, as [Reaching Temporal through a proxy](#reaching-temporal-through-a-proxy) pins |
 | Worker | GitHub API, Anthropic API, and the registry its own registry login names | HTTPS | the Fleet's own credentials: gate compares and merges, issues, branch cleanup, credential health checks, and agents' model calls through the [model proxy](#the-model-proxy) |
 | Agent | API server | HTTPS | only from a pod launched before the Worker became the door: its own execution's `/internal` routes, directly |
 | Agent | object-store host | HTTPS | presigned artifact reads and writes, with no credential |
 | Agent | GitHub API | HTTPS | clone and push, pull requests |
-| Agent | Worker callback port | HTTP inside the Fleet's network | completion, heartbeat, GitHub token, model calls, and every `/internal/runs/{run}/node-executions/{exec}/**` api-server call, which the Worker verifies and forwards with its own credential; not egress |
+| Agent | Worker callback port | HTTP inside the Fleet's network | completion, heartbeat, GitHub token, model calls, a warm pod's [session channel](#the-pods-session-channel), and every `/internal/runs/{run}/node-executions/{exec}/**` api-server call, which the Worker verifies and forwards with its own credential; not egress |
 | Container runtime | image registry | HTTPS | the Worker, agent and DinD images, pulled with no login |
 | Container runtime | Docker Hub | HTTPS | the default DinD image, when no other is configured |
 | Agent and DinD workloads | the repo's own package and image sources | as the build needs | the customer's build, not listed here |
@@ -225,6 +225,7 @@ callback port inside the Fleet's own network.
 | `GITHUB_API_URL` | no | GitHub API root for the Worker's own GitHub calls (gate compares and merges, run-branch cleanup, roadmap issue filing and closing). Default `https://api.github.com`. |
 | `MODEL_API_URL_<VENDOR>` | no | A model vendor's API root; `<VENDOR>` is the vendor id upper-cased with `-` as `_`, so `MODEL_API_URL_ANTHROPIC`. The [model proxy](#the-model-proxy) forwards that vendor's calls here, and the credential health check reads the vendor's credential against it. Default `https://api.anthropic.com` for `anthropic`. |
 | `ANTHROPIC_API_URL` | — | Removed: set `MODEL_API_URL_ANTHROPIC` instead. A Worker that still sets only the old name sends model calls, and its credential health check, to the vendor default. |
+| `SESSION_IDLE_LIMIT` | no | Go duration in whole seconds (e.g. `90s`); default `5m`. How long a [warm pod](#warm-agent-pods) waits for its run's next node before it ends itself. The Worker launches each pod with it, as `CHORUSKUBE_SESSION_IDLE_SECONDS`, and adds it to the pod's deadline. A pod reads it once, at launch, so a new value reaches only pods launched after a restart. An unparseable, non-positive or fractional-second value fails startup. |
 | `MODEL_PROXY_DRAIN_TIMEOUT` | no | Go duration; default `10m`, Claude Code's own default API timeout. How long shutdown lets in-flight requests, model calls included, finish. The default suits a new-first rollout; a stop-first Worker keeps it near `90s` — see [Restarts and rollouts](#restarts-and-rollouts). An unparseable value fails startup. |
 
 `TEMPORAL_TLS_DISABLED` is opt-in so a deployment against a TLS Temporal cannot lose TLS by
@@ -425,6 +426,84 @@ No deadline bounds how long the step waits for a live Worker to pick it up; retr
 only once one runs it. GitHub's non-retryable answers — 404, 403, 410 or 422, for example — end the
 step without retry, and the issue stays open.
 
+## Warm agent pods
+
+A node runs on a warm pod of its run when one can be claimed. Otherwise the Worker launches a new pod, which serves
+this node first and can then serve the run's later nodes, one at a time. A pod belongs to one run and ends itself
+after `SESSION_IDLE_LIMIT` (default 5 minutes) with nothing to do. Why, what is cleaned between nodes, and what is
+not isolated are in [the warm-pod decision](../docs/decisions/2026-12-11---01-an-agent-pod-outlives-its-node.md).
+
+The Worker runs sessions only when its executor implements `executor.SessionExecutor`. Both executors here do. A
+wrapping executor that does not forward that interface keeps one pod per node. At startup the Worker logs
+`warm-pod sessions` with `enabled` true or false.
+
+For each agent or script node, the node activity:
+
+1. prepares the node through the api-server, as before;
+2. claims a pod of the run that has the same launch spec (image, Docker-in-Docker and its image, memory requests,
+   namespace, service account, runtime), has said hello, is `cleaning` or `idle`, and was heard from within the last
+   60 s. The claim writes the node's `config.json` and env into the registry, never its `JOB_SECRET`;
+3. waits up to 60 s for the pod to acknowledge the work. It then moves the pod's deadline to now + the node's timeout +
+   `LogGrace` + the idle limit, and reports the pod and the node secret's hash in `workload/complete`;
+4. without an acknowledgement, abandons the claim, deletes that pod and launches a new one. With no pod to claim, it
+   launches straight away.
+
+A pause or cancel is a workflow signal that ends the claimed session through `DeleteAgentJob`; the workflow never
+cancels the activity. The wait stops because each poll reads the registry and sees the session ended for this node,
+so the activity fails at once, without retry, and launches nothing. The wait's heartbeat only keeps the activity alive
+and delivers a Temporal-level cancel or the workflow's end.
+
+A pod's first node gets its `config.json` and `JOB_SECRET` at launch, as before. Each later node's secret is minted by
+the pod, which sends the Worker only its sha256. The callback, heartbeat, GitHub-token, model-proxy and agent API
+routes verify a node's secret against that hash like any other. A Worker process that has not cached it, such as
+another replica or one that restarted, reads it from the api-server, and accepts it only while the node is `pending`
+or `running`. Until `workload/complete` records a pulled node's hash, that Worker takes it from the session the node
+acknowledged, while the session is still busy with that node.
+
+`DeleteAgentJob` on a node that ran on a warm pod ends the session and deletes the whole pod, unless a claim has
+already bound the pod to a later node. `FetchPodLogs` returns the pod's log tail. The session loop prints
+`session-loop: running node <id>` before each node it pulls.
+
+### The pod's session channel
+
+The pod's session loop calls these on the Worker's callback port, with three headers: `Authorization: Bearer <session
+token>`, `X-Choruskube-Session: <session id>` and `X-Choruskube-Run: <run id>`. The Worker launched the pod with
+the token and the id in `CHORUSKUBE_SESSION_TOKEN` and `CHORUSKUBE_SESSION_ID`. The loop keeps both from the nodes it
+runs.
+
+| Route | What it does | Answers |
+|---|---|---|
+| `POST /api/v1/session/hello` | The loop is up. Only a session that said hello can be claimed. | 204; 409 when the session is over, and the loop then exits without running its first node, which was stopped |
+| `GET /api/v1/session/work` | Long-poll for the next node, held up to 30 s and answered as soon as a claim hands the pod work. | 200 `{nodeExecutionId, config, env}`; 204 nothing yet; 410 the session is over or the run finished |
+| `POST /api/v1/session/ack` | Body `{nodeExecutionId, jobSecretHash}`: the pod took the work, with the hash of the secret it minted for it. | 204; 409 when the claim was taken back |
+| `POST /api/v1/session/release` | Clean-up is done: `cleaning` → `idle`. | 204; 409 when a claim bound the pod during clean-up, or the session ended |
+| `POST /api/v1/session/end` | The pod ends its own session: idle too long, after a node that failed, or unable to clean up. | 204; 409 when a claim bound it first, and the loop then pulls that work |
+
+Every route answers 401, the same for any reason, to missing headers, a token that does not hash to the session's, or
+a session the api-server does not know for that run, such as one whose run was deleted. The loop treats a 401 as final
+and exits, because its token never rotates. A route answers 503 when the Worker cannot read the session from the
+api-server, and 502 when it cannot relay a step. A Worker trusts a verified token hash for 30 s. Each authenticated call also records that the
+pod was seen, which keeps it claimable.
+
+The Worker relays each step to the api-server with its own credential, on these run-scoped routes under
+`/worker/runs/{runId}`. They pass any proxy that passes `/worker/**`.
+
+| Route | Called when |
+|---|---|
+| `POST agent-sessions` | the Worker launched a pod for a node, registered busy with that node |
+| `POST agent-sessions/claim` | a node looks for a pod to run on; 204 when none can be claimed, 400 for work whose env holds `JOB_SECRET` |
+| `GET agent-sessions/{id}` | the handover waits for the acknowledgement, the session channel verifies a token or serves `/work`, or a Worker reads a pulled node's hash that `workload/complete` has not recorded yet |
+| `POST agent-sessions/{id}/hello`, `…/ack`, `…/release`, `…/end` | the pod's own steps, with its token's hash |
+| `POST agent-sessions/{id}/abandon` | a handover timed out |
+| `POST agent-sessions/{id}/finished` | the pod's node called back; a node that failed, returned an empty result or parked on its quota ends the session |
+| `POST agent-sessions/{id}/touch` | the pod called its session channel |
+| `PUT agent-sessions/{id}/deadline`, `PUT agent-sessions/{id}/pod` | the deadline moved; the launched pod's name is known |
+| `GET node-executions/{nodeExecId}/agent-session` | `DeleteAgentJob`, `FetchPodLogs` or a callback looks up a node's pod, or a Worker looks for a pulled node's hash |
+| `POST node-executions/{nodeExecId}/agent-session/end` | `DeleteAgentJob`, or a launch that failed |
+
+`GET node-executions/{nodeExecId}` also carries the node's `jobSecretHash`, read by a Worker process that has not
+cached it.
+
 ## Restarts and rollouts
 
 On SIGTERM the callback server stops accepting new connections and lets in-flight requests finish,
@@ -436,8 +515,16 @@ model calls, so all of them share the drain:
 - a new connection during the drain is refused. Claude Code retries a refused model call within
   the budget below, and a heartbeat is sent again on its next tick. A pod's final callback and a
   GitHub-token fetch are not retried;
-- the process keeps polling Temporal until the drain ends, so a synchronous activity still running
-  then is cut, and Temporal retries it after its timeout.
+- the process keeps polling Temporal until the drain ends. It then stops polling and lets an activity
+  still running finish for up to 90 s, long enough for a node's 60 s handover to a warm pod and the
+  launch or report after it. An activity still running after that is cut. Temporal retries it after
+  its timeout, except a node's activity, which is never retried: its node fails until a person
+  retries it.
+
+**The stop grace period must cover the drain plus those 90 s.** They run one after the other, and
+the 90 s are spent only while an activity is in flight. A Worker stops its Fleets in turn, so one serving N Fleets
+can need the drain plus N × 90 s; the arithmetic here covers one Fleet. A shorter grace period kills the Worker
+mid-drain, or cuts a node's handover and fails that node.
 
 **Claude Code's retry budget.** Claude Code 2.1.280 retries a failed model call 10 times, waiting
 min(500 ms · 2ⁿ⁻¹, 32 s) before retry n, plus up to 25% jitter, so it gives up about 160–200 s
@@ -453,6 +540,22 @@ every forwarded agent call, and during a multi-replica rollout a new pod's call 
 404 for `/internal/`. Do not roll the api-server back past this release while Workers run it. A new api-server with an
 old Worker is fine.
 
+### Warm pods across a restart
+
+A warm pod outlives a Worker restart, because the session's state is in the api-server, not the Worker:
+
+- Any Worker process serves a pod's session channel, so a new replica or a restarted Worker carries on where the old
+  one stopped.
+- The loop retries a session call that gets no answer or a 5xx: up to 6 attempts, waiting 1 s, then doubling up to
+  15 s. It keeps polling `/work` through a restart for as long as its idle limit allows.
+- If the pod's acknowledgement cannot get through within those retries, the claiming Worker gives the claim up after
+  60 s, ends that session, deletes its pod and launches a fresh one.
+- A callback handled by a Worker process that did not launch or hand over the node does not record the finish on the
+  session. This happens on another replica, or after a restart. The pod's release then gets 409, nothing can claim the
+  pod, and it ends itself after the idle limit. The run's next node gets a new pod. That pod is lost to reuse, but
+  nothing else is affected.
+- On Docker the session's deadline lives in a file in its staging directory, so a restarted janitor reads it again.
+
 ### New-first: a long drain
 
 Two Workers of one Fleet can run at once: each registers under its own instance id, Temporal gives
@@ -467,7 +570,7 @@ spec:
     rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
   template:
     spec:
-      terminationGracePeriodSeconds: 630   # MODEL_PROXY_DRAIN_TIMEOUT plus 30 s
+      terminationGracePeriodSeconds: 720   # MODEL_PROXY_DRAIN_TIMEOUT, the 90 s stop, plus 30 s
       containers:
         - name: worker
           readinessProbe:
@@ -477,7 +580,8 @@ spec:
 - The readiness probe keeps the old Worker running until the new one listens on its callback
   port. Without one, Kubernetes counts the new pod ready as soon as its container starts, before
   it has registered.
-- A grace period shorter than the drain limit plus 30 s lets Kubernetes kill the Worker mid-drain.
+- A grace period shorter than the drain limit, the 90 s stop and 30 s lets Kubernetes kill the Worker
+  mid-drain or mid-handover.
 
 ### Stop-first: a drain within the retry budget
 
@@ -487,10 +591,12 @@ it exits. With the `10m` default and a stop grace period raised to fit it, model
 and heartbeats would be refused for minutes, longer than Claude Code retries. Instead, either:
 
 - set `MODEL_PROXY_DRAIN_TIMEOUT=90s`, which leaves the new Worker over a minute to start within the
-  budget, with a stop grace period to match: `terminationGracePeriodSeconds: 120`, or
-  `stop_grace_period: 2m` in compose; or
+  budget, with a stop grace period that also covers the 90 s stop: `terminationGracePeriodSeconds: 210`,
+  or `stop_grace_period: 3m30s` in compose. Only a stop that finds an activity in flight, such as a
+  node's handover, spends any of those 90 s, and only then can the gap outlast the retry budget; or
 - leave Docker's default 10 s stop timeout, which cuts the drain at 10 s: in-flight model calls
-  are cut and retried, as before the drain existed.
+  are cut and retried, as before the drain existed, and a node's handover in flight is cut, which
+  fails that node until a person retries it.
 
 ## Executor configuration
 
@@ -564,7 +670,9 @@ a running (or created but never started) agent container is past its deadline (s
 or once there is no agent container left and everything else is past its deadline too. It removes a
 sidecar as soon as its agent has exited, without waiting on retention. A workload launched before
 these labels existed carries no deadline, and the janitor leaves it alone: remove such leftovers by
-hand once, with no run in flight. Reading labels straight off the daemon, rather
+hand once, with no run in flight. A warm pod's group is keyed by its session id instead of an execution id, and its
+deadline moves with every node it takes: the Worker rewrites a `deadline` file in the group's staging directory, which
+the janitor reads in preference to the label. Reading labels straight off the daemon, rather
 than any in-memory state, is what lets the janitor pick back up correctly after a Worker restart,
 and what keeps it from ever touching a workload whose staging directory lies outside its own
 `DOCKER_STAGING_DIR`.

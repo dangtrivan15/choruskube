@@ -10,6 +10,8 @@
 # /workspace prefix is rewritten to a mktemp sandbox — the same technique
 # test-check-prs.sh uses for CONFIG_FILE.
 set -euo pipefail
+# Inside a warm pod this names the pod's own config, which every fixture here replaces.
+unset CHORUSKUBE_CONFIG
 
 PASS=0
 FAIL=0

@@ -18,6 +18,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/dangtrivan15/choruskube/worker"
+	"github.com/dangtrivan15/choruskube/worker/activity"
 	"github.com/dangtrivan15/choruskube/worker/executor"
 	"github.com/dangtrivan15/choruskube/worker/executor/docker"
 	"github.com/dangtrivan15/choruskube/worker/executor/k8s"
@@ -126,7 +127,8 @@ func main() {
 }
 
 // baseConfigFromEnv builds the part of worker.Config that comes straight from the environment.
-// A malformed MODEL_PROXY_DRAIN_TIMEOUT is an error: a typo must not silently fall back to the default.
+// A malformed MODEL_PROXY_DRAIN_TIMEOUT or SESSION_IDLE_LIMIT is an error: a typo must not silently
+// fall back to the default.
 func baseConfigFromEnv(getenv func(string) string) (worker.Config, error) {
 	var drain time.Duration
 	if raw := getenv("MODEL_PROXY_DRAIN_TIMEOUT"); raw != "" {
@@ -135,6 +137,10 @@ func baseConfigFromEnv(getenv func(string) string) (worker.Config, error) {
 			return worker.Config{}, fmt.Errorf("invalid MODEL_PROXY_DRAIN_TIMEOUT %q: %w", raw, err)
 		}
 		drain = d
+	}
+	idleLimit, err := activity.ParseIdleLimit(getenv(activity.IdleLimitEnv))
+	if err != nil {
+		return worker.Config{}, err
 	}
 	cfg := worker.Config{
 		TemporalAddress: getenv("TEMPORAL_ADDRESS"),
@@ -145,6 +151,7 @@ func baseConfigFromEnv(getenv func(string) string) (worker.Config, error) {
 		GitHubAPIURL:           getenv("GITHUB_API_URL"),
 		ModelUpstreams:         worker.ModelUpstreamsFromEnv(getenv),
 		ModelProxyDrainTimeout: drain,
+		SessionIdleLimit:       idleLimit,
 	}
 	// This binary always holds its own credentials: there is no other plane to offer it.
 	cfg.CredentialPlane = worker.LocalCredentialPlane(

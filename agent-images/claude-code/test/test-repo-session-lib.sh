@@ -1,6 +1,8 @@
 #!/bin/bash
 # Tests for repo-session-lib.sh, and the driver blocks that hand repo_sessions to the runtime.
 set -euo pipefail
+# Inside a warm pod this names the pod's own config, which every fixture here replaces.
+unset CHORUSKUBE_CONFIG
 
 PASS=0
 FAIL=0
@@ -161,6 +163,17 @@ grep -qF "$(head -1 "$PROMPT_MD")" "$SP" && grep -qF '{{REPO}}' "$SP" \
   && ok "system prompt ends with prompt.md, {{REPO}} left for the server" || fail "system prompt ends with prompt.md, {{REPO}} left for the server"
 grep -qx 'BASE PROMPT BODY' "$SP" \
   && ok "system prompt keeps the base's last line whole" || fail "system prompt keeps the base's last line whole"
+# A warm pod's later node: the base's config path becomes the one this node runs on.
+SAVED_BASE="$REPO_SESSION_BASE_PROMPT"
+REPO_SESSION_BASE_PROMPT="$TESTDIR/warm-base.md"
+printf 'Read /workspace/config.json, then /workspace/config.json.\n' > "$REPO_SESSION_BASE_PROMPT"
+CHORUSKUBE_CONFIG=/tmp/node/config.json repo_sessions_write_system_prompt "$SD"
+[ "$(head -1 "$SP")" = "Read /tmp/node/config.json, then /tmp/node/config.json." ] \
+  && ok "system prompt names the config CHORUSKUBE_CONFIG names" || fail "system prompt names CHORUSKUBE_CONFIG ($(head -1 "$SP"))"
+repo_sessions_write_system_prompt "$SD"
+[ "$(head -1 "$SP")" = "Read /workspace/config.json, then /workspace/config.json." ] \
+  && ok "without CHORUSKUBE_CONFIG the base's config path is kept" || fail "base config path kept ($(head -1 "$SP"))"
+REPO_SESSION_BASE_PROMPT="$SAVED_BASE"
 
 # --- Test 6: mcp.json ---
 # The adapter exports it from the Worker's base URL before writing mcp.json.
@@ -259,7 +272,8 @@ run_step3() {
     printf 'RUNTIME_PROMPT_SECTION=%q\n' "$RT_SECTION_STUB"
     echo 'rebase_onto_default() { :; }'
     echo 'finish_repo_bases() { :; }'
-    awk '/^# --- Step 3:/{f=1} f{print} f && /^fi$/{exit}' "$ENTRYPOINT" | sed "s#/workspace/config.json#$case_dir/config.json#g"
+    printf 'CONFIG_FILE=%q\n' "$case_dir/config.json"
+    awk '/^# --- Step 3:/{f=1} f{print} f && /^fi$/{exit}' "$ENTRYPOINT"
     awk '/^# --- Workspace section of the system prompt ---/{f=1} /^# Narrate the Task identity/{f=0} f' "$ENTRYPOINT"
     printf 'printf "%%s" "$SYSTEM_PROMPT" > %q\n' "$case_dir/prompt"
   } > "$case_dir/step3.sh"

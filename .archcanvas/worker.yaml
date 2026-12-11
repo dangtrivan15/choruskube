@@ -29,16 +29,17 @@ nodes:
   - id: node-activities
     type: compute/function
     displayName: Node activities
-    description: "Runs a node from its snapshot: prepare through the API server, launch through the executor, then leave the activity open until the callback arrives. Also workload delete and log fetch."
+    description: "Runs a node from its snapshot: prepare through the API server, claim a warm pod of the run and wait up to 60 s for it to acknowledge the work, else launch a new pod through the executor, then leave the activity open until the callback arrives. Also workload delete and log fetch, which resolve a warm pod's node through the registry."
     args:
       runtime: Go
     codeRefs:
       - worker/activity/activities.go
+      - worker/activity/session.go
       - worker/activity/pending.go
   - id: workload-client
     type: compute/function
     displayName: Workload API client
-    description: "Calls the API server's /worker routes with the Worker's credential: prepare, complete, node-execution reads, status, logs, GitHub token scope."
+    description: "Calls the API server's /worker routes with the Worker's credential: prepare, complete, node-execution reads, the warm-pod registry, status, logs, GitHub token scope."
     args:
       runtime: Go
     codeRefs:
@@ -46,7 +47,7 @@ nodes:
   - id: executor
     type: compute/function
     displayName: Executor contract
-    description: "Tenant-agnostic: launches into the namespace, service account and credentials it is given and resolves none itself; bounds each workload's lifetime from a deadline and a retention."
+    description: "Tenant-agnostic: launches into the namespace, service account and credentials it is given and resolves none itself; bounds each workload's lifetime from a deadline and a retention. An executor that also implements SessionExecutor can run warm pods: it moves a pod's deadline, deletes it and reads its logs by session."
     args:
       runtime: Go
     codeRefs:
@@ -54,7 +55,7 @@ nodes:
   - id: docker-executor
     type: compute/function
     displayName: Docker executor
-    description: Sibling containers on the host's Docker daemon, on the stack's network; a janitor reclaims them by label.
+    description: Sibling containers on the host's Docker daemon, on the stack's network; a janitor reclaims them by label, and reads a warm pod's moved deadline from a file in its staging directory.
     args:
       runtime: Go
     codeRefs:
@@ -62,7 +63,7 @@ nodes:
   - id: k8s-executor
     type: compute/function
     displayName: Kubernetes executor
-    description: One Job per node in the one configured namespace, built from a PodTemplate in the template namespace; non-root, all capabilities dropped, no service-account token mounted.
+    description: One Job per node, or per warm-pod session, in the one configured namespace, built from a PodTemplate in the template namespace; non-root, all capabilities dropped, no service-account token mounted. A session's deadline moves by patching the Job's activeDeadlineSeconds.
     args:
       runtime: Go
     codeRefs:
@@ -70,11 +71,12 @@ nodes:
   - id: callback-server
     type: compute/service
     displayName: Callback server
-    description: "The endpoints agents call: result, heartbeat relay, the run's GitHub token, and the agent API proxy (worker/agentapi) that forwards an agent's /internal node-execution calls to the api-server with the Worker's own credential. Checks the job secret against the hash cached at launch. The callback routes take the run from that launch cache; the agent API proxy takes run and execution from the path and relies on the api-server's check that the execution belongs to the run."
+    description: "The endpoints agents call: result, heartbeat relay, the run's GitHub token, the agent API proxy (worker/agentapi) that forwards an agent's /internal node-execution calls to the api-server with the Worker's own credential, and a warm pod's session channel (worker/sessionapi: hello, work, ack, release, end), which checks the session token against the registry's hash and relays each step. Checks the job secret against the hash cached at launch or handover, else the one the api-server holds for a live node. The callback routes take the run from that launch cache; the agent API proxy takes run and execution from the path and relies on the api-server's check that the execution belongs to the run."
     args:
       language: Go
     codeRefs:
       - worker/callback
+      - worker/sessionapi
   - id: completer
     type: compute/function
     displayName: Activity completer
@@ -167,7 +169,7 @@ edges:
       node: callback-server
     to:
       node: workload-client
-    label: Node status and logs
+    label: Node status and logs; a warm pod's session steps
   - from:
       node: callback-server
     to:

@@ -150,6 +150,64 @@ class E2eTestDataSeederTest extends SharedContextTest {
         assertThat(def.getTimeoutSeconds()).isEqualTo(300);
     }
 
+    @Test
+    void sessionTemplatesRunTheProbeOnEveryAgentNodeAndValidate() throws Exception {
+        String probe = MOCK + " session_probe {node.label}";
+        assertSessionTemplate("e2e-session-reuse", Set.of(List.of("first", "second", "null")), Map.of());
+        assertSessionTemplate(
+                "e2e-session-parallel",
+                Set.of(List.of("start", "left", "null"), List.of("start", "right", "null")),
+                Map.of(
+                        "left", probe + " --hold {run.hold_seconds}",
+                        "right", probe + " --hold {run.hold_seconds}"));
+        assertSessionTemplate("e2e-session-idle", Set.of(List.of("probe", "hold", "null")), Map.of());
+
+        assertThat(nodeDefRepo
+                        .findById(nodesByLabel(copy("e2e-session-idle"))
+                                .get("hold")
+                                .getNodeDefinitionId())
+                        .orElseThrow()
+                        .getExecutorType())
+                .as("the idle template's pod waits at a human gate")
+                .isEqualTo(ExecutorType.human);
+        assertThat(objectMapper.readTree(copy("e2e-session-parallel").getInputSchema()))
+                .anySatisfy(field -> {
+                    assertThat(field.path("name").asText()).isEqualTo("hold_seconds");
+                    assertThat(field.path("default").asText()).isEqualTo("0");
+                });
+    }
+
+    /** Agent nodes run the probe under their own label, unless promptOverrides names another prompt. */
+    private void assertSessionTemplate(String graphId, Set<List<String>> edges, Map<String, String> promptOverrides)
+            throws Exception {
+        GraphTemplate t = copy(graphId);
+        assertThat(t.isSystem()).as(graphId).isTrue();
+        assertThat(objectMapper.readTree(t.getInputSchema()))
+                .as("%s runs on a project the spec passes in", graphId)
+                .anySatisfy(field -> assertThat(field.path("name").asText()).isEqualTo("software_project_id"));
+        assertThat(edgesOf(t)).as(graphId).isEqualTo(edges);
+        for (TemplateNode node : templateNodeRepo.findByGraphTemplateId(t.getId())) {
+            var def = nodeDefRepo.findById(node.getNodeDefinitionId()).orElseThrow();
+            if (!ExecutorType.launchesAgent(def.getExecutorType().name())) {
+                continue;
+            }
+            String override = objectMapper
+                    .readTree(node.getConfigOverrides())
+                    .path("prompt_template")
+                    .asText(null);
+            assertThat(override == null ? def.getPromptTemplate() : override)
+                    .as("%s/%s", graphId, node.getLabel())
+                    .isEqualTo(promptOverrides.getOrDefault(node.getLabel(), MOCK + " session_probe {node.label}"));
+        }
+        assertThat(graphValidationService
+                        .validate(
+                                templateNodeRepo.findByGraphTemplateId(t.getId()),
+                                edgeRepo.findByGraphTemplateId(t.getId()))
+                        .errors())
+                .as(graphId)
+                .isEmpty();
+    }
+
     private GraphTemplate copy(String graphId) {
         return templateRepo
                 .findByGraphIdAndVersion(graphId, E2eTestDataSeeder.VERSION)

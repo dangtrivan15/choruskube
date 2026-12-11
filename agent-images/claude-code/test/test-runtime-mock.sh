@@ -1,6 +1,8 @@
 #!/bin/bash
 # Tests for agent-runtime-mock: the e2e mock behind the runtime contract.
 set -euo pipefail
+# Inside a warm pod this names the pod's own config, which every fixture here replaces.
+unset CHORUSKUBE_CONFIG
 
 PASS=0
 FAIL=0
@@ -53,7 +55,7 @@ run_rt() {
 r() { jq -r "$1" "$RESULT"; }
 
 # describe
-[ "$(bash "$ADAPTER" describe | jq -cS .)" = '{"capabilities":["quota_park","repo_sessions","resume"],"name":"mock","tiers":{"deep":"mock-deep","fast":"mock-fast"}}' ] \
+[ "$(bash "$ADAPTER" describe | jq -cS .)" = '{"capabilities":["quota_park","repo_sessions","reset","resume"],"name":"mock","tiers":{"deep":"mock-deep","fast":"mock-fast"}}' ] \
   && ok "describe prints the exact JSON" || fail "describe prints the exact JSON"
 
 # usage

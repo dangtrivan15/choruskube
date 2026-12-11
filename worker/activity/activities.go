@@ -45,6 +45,10 @@ type Activities struct {
 	hashCache *callback.HashCache
 	Pending   *PendingCache
 	resolver  *templateResolver
+	// sessions is nil when the client cannot reach the warm-pod routes; every node then launches
+	// its own pod.
+	sessions  sessionClient
+	idleLimit time.Duration
 	// CallbackURL is the endpoint agent pods POST results to. Empty would launch an agent with no
 	// way to report back, hanging the activity until StartToClose, so ExecuteAINodeFromSnapshot
 	// rejects it up front.
@@ -93,7 +97,16 @@ func Register(r Registrar, a *Activities) {
 // the agent's completion POST without a round trip. Set CallbackURL on the
 // result before registering it with a Temporal worker.
 func NewWithExecutor(client workloadClient, exec executor.Executor, cache *callback.HashCache) *Activities {
+	// Sessions need an executor that can extend, delete and read a session's pod: without one a
+	// pod could be claimed that nothing can ever clean up.
+	var sessions sessionClient
+	if _, ok := exec.(executor.SessionExecutor); ok {
+		sessions, _ = client.(sessionClient)
+	}
+	slog.Info("warm-pod sessions", "enabled", sessions != nil)
 	return &Activities{
+		sessions:  sessions,
+		idleLimit: DefaultIdleLimit,
 		client:    client,
 		executor:  exec,
 		hashCache: cache,
@@ -530,15 +543,25 @@ func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params
 		HeartbeatTimeout: info.HeartbeatTimeout,
 	}
 
-	result, err := a.executor.Execute(ctx, execParams)
-	if err != nil {
-		return CallbackResult{}, fmt.Errorf("execute: %w", err)
+	var launched launchedWorkload
+	if a.sessions != nil {
+		launched, err = a.runOnSession(ctx, runID, prep, params.Node.Runtime, env, configJSON, execParams)
+		if err != nil {
+			return CallbackResult{}, err
+		}
+	} else {
+		result, err := a.executor.Execute(ctx, execParams)
+		if err != nil {
+			return CallbackResult{}, fmt.Errorf("execute: %w", err)
+		}
+		launched = launchedWorkload{podName: result.PodName, jobSecretHash: result.JobSecretHash}
+		a.hashCache.Put(params.Identity.NodeExecutionID, launched.jobSecretHash)
 	}
 
 	// Both caches are populated before complete is even called: the workload can call back the
 	// moment it starts, racing this activity's own report to the API server -- CompleteWorkload
-	// below is a network round trip a fast (e.g. script) workload can easily win.
-	a.hashCache.Put(params.Identity.NodeExecutionID, result.JobSecretHash)
+	// below is a network round trip a fast (e.g. script) workload can easily win. The session
+	// path caches its hash itself, before its own network calls.
 	a.Pending.Put(params.Identity.NodeExecutionID, PendingCompletion{
 		Namespace:  info.Namespace,
 		TaskQueue:  info.TaskQueue,
@@ -549,15 +572,15 @@ func (a *Activities) executeLocally(ctx context.Context, runID uuid.UUID, params
 	if err := a.client.CompleteWorkload(ctx, workload.CompleteParams{
 		RunID:         runID,
 		NodeExecID:    params.Identity.NodeExecutionID,
-		PodName:       result.PodName,
-		JobSecretHash: result.JobSecretHash,
+		PodName:       launched.podName,
+		JobSecretHash: launched.jobSecretHash,
 	}); err != nil {
 		return CallbackResult{}, fmt.Errorf("complete workload: %w", err)
 	}
 
-	slog.Info("agent launched", "node_execution_id", params.Identity.NodeExecutionID, "pod_name", result.PodName)
+	slog.Info("agent launched", "node_execution_id", params.Identity.NodeExecutionID, "pod_name", launched.podName)
 	a.client.WriteExecutionLog(ctx, runID, params.Identity.NodeExecutionID, "info",
-		fmt.Sprintf("Agent launched: %s", result.PodName))
+		fmt.Sprintf("Agent launched: %s", launched.podName))
 
 	return CallbackResult{}, temporalactivity.ErrResultPending
 }
@@ -578,16 +601,25 @@ func launchesAgent(executorType string) bool {
 // --- Activity: DeleteAgentJob ---
 
 type DeleteAgentJobParams struct {
+	RunID           uuid.UUID
 	NodeExecutionID uuid.UUID
 }
 
 func (a *Activities) DeleteAgentJob(ctx context.Context, params DeleteAgentJobParams) error {
+	id, found, err := a.sessionOf(ctx, params.RunID, params.NodeExecutionID)
+	if err != nil {
+		return err
+	}
+	if found {
+		return a.deleteSessionPod(ctx, params.RunID, params.NodeExecutionID, id)
+	}
 	return a.executor.Cleanup(ctx, params.NodeExecutionID)
 }
 
 // --- Activity: FetchPodLogs ---
 
 type FetchPodLogsParams struct {
+	RunID           uuid.UUID
 	NodeExecutionID uuid.UUID
 	TailLines       int
 }
@@ -596,6 +628,11 @@ func (a *Activities) FetchPodLogs(ctx context.Context, params FetchPodLogsParams
 	tailLines := params.TailLines
 	if tailLines <= 0 {
 		tailLines = 50
+	}
+	if id, found, err := a.sessionOf(ctx, params.RunID, params.NodeExecutionID); err != nil {
+		return "", err
+	} else if found {
+		return a.executor.(executor.SessionExecutor).SessionLogs(ctx, params.RunID, params.NodeExecutionID, id, tailLines)
 	}
 	return a.executor.GetLogs(ctx, params.NodeExecutionID, tailLines)
 }

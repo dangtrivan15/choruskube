@@ -96,6 +96,13 @@
 #                    Revision and requires await_story_revision/human_guidance.md
 #   task_spec_review  Task Spec Review: approves plan/plan.md and plan/task_spec.md
 #                    unchanged, writing them back with task_spec_review.md
+#   session_probe [marker]  A warm pod's node: writes to /workspace/out/result.txt its
+#                    hostname, a /tmp listing, and the markers of the traces earlier nodes
+#                    left that it can still see; then leaves its own traces under
+#                    [marker] (default: probe): files in /workspace/out, /tmp, ~/.config,
+#                    ~/.cache, ~/.claude and each clone (untracked, git-ignored under
+#                    build/, a tracked README.md line, .claude/settings.local.json), and
+#                    a background sleep
 #
 # Options:
 #   --delay <seconds>         Sleep duration for 'slow' scenario (default: 30)
@@ -123,6 +130,8 @@
 #                             top-level Epic alongside the extension of --epic-id
 #                             (default: false)
 #   --count <n>               Number of files to write for 'many_artifacts' (default: 40)
+#   --hold <seconds>          'session_probe' only: stay running this long after probing
+#                             (default: 0)
 #   --expect-input <relpath>  Assert $WORKSPACE_IN/<relpath> (default base /workspace/in)
 #                             exists and is non-empty before the scenario runs; exit 1 with
 #                             a listing of what IS present otherwise. Repeatable. <relpath>
@@ -139,6 +148,8 @@ set -euo pipefail
 
 # --- Defaults ---
 SCENARIO="${1:-}"
+# A warm pod's later node runs on the config the session loop wrote, not the first node's mount.
+MOCK_CONFIG="${CHORUSKUBE_CONFIG:-/workspace/config.json}"
 DELAY=30
 SUCCEED_AFTER=3
 ARTIFACT_TEXT=""
@@ -151,9 +162,15 @@ NEW_EPIC_ARG=""
 ARTIFACT_COUNT=40
 EXPECT_INPUTS=()
 PR_NUMBER=""
+PROBE_MARKER="probe"
+PROBE_HOLD=0
 
 # --- Parse arguments ---
 shift || true
+if [ "$SCENARIO" = session_probe ] && [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then
+  PROBE_MARKER="$1"
+  shift
+fi
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --delay)
@@ -202,6 +219,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --pr-number)
       PR_NUMBER="$2"
+      shift 2
+      ;;
+    --hold)
+      PROBE_HOLD="$2"
       shift 2
       ;;
     *)
@@ -258,8 +279,8 @@ write_artifact() {
 get_iteration() {
   if [ -n "${MOCK_ITERATION:-}" ]; then
     echo "$MOCK_ITERATION"
-  elif [ -f /workspace/config.json ]; then
-    jq -r '.iteration // 1' /workspace/config.json
+  elif [ -f "$MOCK_CONFIG" ]; then
+    jq -r '.iteration // 1' "$MOCK_CONFIG"
   else
     echo "1"
   fi
@@ -320,6 +341,101 @@ submit_decision() {
     echo "ERROR: Cannot submit decision — report-result not on PATH and API_SERVER_URL/RUN_ID/NODE_EXECUTION_ID not set" >&2
     exit 1
   fi
+}
+
+# --- session_probe ---
+# Every trace is named for its node's marker, so a probe reports which earlier nodes' traces it
+# still sees. The script tests point PROBE_TMP at a fixture.
+PROBE_TMP=/tmp
+
+# probe_clones: each clone the node's config names, one per line.
+probe_clones() {
+  jq -r 'if (.repos | type) == "array" and (.repos | length) > 0 then .repos[] | (.local_path // empty)
+         elif (.repo_url // "") != "" then "/workspace/repo" else empty end' "$MOCK_CONFIG" 2> /dev/null \
+    | sed 's#/*$##'
+}
+
+# probe_list: stdin's lines, sorted, unique and space-separated.
+probe_list() { sort -u | tr '\n' ' ' | sed 's/ $//'; }
+
+# probe_names <prefix> <path>...: for each path that exists, its name without <prefix>.
+probe_names() {
+  local prefix="$1" p name
+  shift
+  for p in "$@"; do
+    [ -e "$p" ] || [ -L "$p" ] || continue
+    name="${p##*/}"
+    printf '%s\n' "${name#"$prefix"}"
+  done
+}
+
+# probe_sleeps: the markers of the probe sleeps still running in this pod.
+probe_sleeps() {
+  local f
+  if [ -d "/proc/$$" ]; then
+    for f in /proc/[0-9]*/cmdline; do
+      tr '\0' ' ' < "$f" 2> /dev/null || true
+      echo
+    done
+  else
+    ps -A -o args= 2> /dev/null || true
+  fi | { grep -oE 'session-probe-sleep-[A-Za-z0-9_-]+' || true; } | sed 's/^session-probe-sleep-//'
+}
+
+# probe_report: what this node sees of the traces earlier nodes left, as key=value lines.
+probe_report() {
+  local clone
+  local -a clones=()
+  while IFS= read -r clone; do
+    [ -n "$clone" ] && clones+=("$clone")
+  done < <(probe_clones)
+  echo "hostname=$HOSTNAME"
+  echo "marker=$PROBE_MARKER"
+  echo "out=$(probe_names session-probe- /workspace/out/session-probe-* | probe_list)"
+  echo "tmp=$(probe_names session-probe- "$PROBE_TMP"/session-probe-* | probe_list)"
+  echo "process=$(probe_sleeps | probe_list)"
+  echo "untracked=$(for clone in ${clones[@]+"${clones[@]}"}; do
+    probe_names session-probe-untracked- "$clone"/session-probe-untracked-*
+  done | probe_list)"
+  echo "tracked=$(for clone in ${clones[@]+"${clones[@]}"}; do
+    [ -f "$clone/README.md" ] && sed -n 's/^session-probe-tracked-//p' "$clone/README.md"
+  done | probe_list)"
+  echo "ignored=$(for clone in ${clones[@]+"${clones[@]}"}; do
+    probe_names session-probe- "$clone"/build/session-probe-*
+  done | probe_list)"
+  echo "config=$(probe_names "" "$HOME"/.config/session-probe/* | probe_list)"
+  echo "cache=$(probe_names "" "$HOME"/.cache/session-probe/* | probe_list)"
+  echo "claude_home=$(jq -r '.sessionProbe // empty' "$HOME/.claude/settings.local.json" 2> /dev/null | probe_list)"
+  echo "claude_clone=$(for clone in ${clones[@]+"${clones[@]}"}; do
+    jq -r '.sessionProbe // empty' "$clone/.claude/settings.local.json" 2> /dev/null
+  done | probe_list)"
+  echo "tmp_entries=$(ls -A "$PROBE_TMP" 2> /dev/null | probe_list)"
+}
+
+# probe_leave_traces: everything a node could leave behind for the next one, under PROBE_MARKER.
+probe_leave_traces() {
+  local m="$PROBE_MARKER" clone settings
+  settings=$(jq -cn --arg m "$m" '{sessionProbe: $m}')
+  : > "/workspace/out/session-probe-$m"
+  : > "$PROBE_TMP/session-probe-$m"
+  mkdir -p "$HOME/.config/session-probe" "$HOME/.cache/session-probe" "$HOME/.claude"
+  : > "$HOME/.config/session-probe/$m"
+  : > "$HOME/.cache/session-probe/$m"
+  printf '%s\n' "$settings" > "$HOME/.claude/settings.local.json"
+  while IFS= read -r clone; do
+    [ -d "$clone" ] || continue
+    : > "$clone/session-probe-untracked-$m"
+    mkdir -p "$clone/build" "$clone/.claude"
+    : > "$clone/build/session-probe-$m"
+    printf '%s\n' "$settings" > "$clone/.claude/settings.local.json"
+    [ ! -f "$clone/README.md" ] || echo "session-probe-tracked-$m" >> "$clone/README.md"
+  done < <(probe_clones)
+  # Off every stream the driver reads, or the node would wait for the sleep; in a session of its
+  # own where setsid exists, as a daemon an agent starts would be.
+  local -a detach=()
+  ! command -v setsid > /dev/null || detach=(setsid)
+  nohup ${detach[@]+"${detach[@]}"} bash -c 'exec -a "$0" sleep 3600' "session-probe-sleep-$m" \
+    < /dev/null > /dev/null 2>&1 &
 }
 
 # --- Scenario dispatch ---
@@ -406,7 +522,7 @@ case "$SCENARIO" in
 
   multi_repo_pr)
     echo "Mock agent: multi_repo_pr scenario — registering PRs for all repos"
-    REPOS_JSON=$(jq -r '.repos // empty' /workspace/config.json 2>/dev/null || true)
+    REPOS_JSON=$(jq -r '.repos // empty' "$MOCK_CONFIG" 2>/dev/null || true)
 
     if [ -n "$REPOS_JSON" ] && [ "$REPOS_JSON" != "null" ]; then
       # Use process substitution for set -e compatibility
@@ -437,7 +553,7 @@ case "$SCENARIO" in
     # Later passes keep the base the entrypoint recorded, which the stubs call current.
     echo "Mock agent: drift_recheck scenario"
     iteration=$(get_iteration)
-    REPOS_JSON=$(jq -r '.repos // empty' /workspace/config.json 2>/dev/null || true)
+    REPOS_JSON=$(jq -r '.repos // empty' "$MOCK_CONFIG" 2>/dev/null || true)
     if [ "$iteration" -le 1 ] && [ -n "$REPOS_JSON" ] && [ "$REPOS_JSON" != "null" ]; then
       mkdir -p "${REPO_BASE_DIR:-/tmp/choruskube-repo-bases}"
       while IFS= read -r repo; do
@@ -484,7 +600,7 @@ case "$SCENARIO" in
     # entrypoint.sh's PR-verification block has something real to gate on when a
     # node has needs_pr: true, without a live Claude call.
     echo "Mock agent: check_prs_gate scenario"
-    REPOS_JSON=$(jq -r '.repos // empty' /workspace/config.json 2>/dev/null || true)
+    REPOS_JSON=$(jq -r '.repos // empty' "$MOCK_CONFIG" 2>/dev/null || true)
 
     if [ -z "$REPOS_JSON" ] || [ "$REPOS_JSON" = "null" ]; then
       echo "No repos configured for this node — nothing for check-prs to gate on."
@@ -966,7 +1082,7 @@ JSON
       exit 1
     fi
 
-    API_URL=$(jq -r '.api_server_url // empty' /workspace/config.json)
+    API_URL=$(jq -r '.api_server_url // empty' "$MOCK_CONFIG")
     if [ -z "$API_URL" ]; then
       echo "FAIL: api_server_url not in config.json" >&2
       exit 1
@@ -1102,10 +1218,10 @@ None."
     STEERING_PROMPT="${MOCK_PROMPT-}"
     STEERING_TITLE="${TASK_TITLE-}"
     if [ -z "${MOCK_PROMPT+x}" ]; then
-      STEERING_PROMPT=$(jq -r '.prompt // ""' /workspace/config.json 2>/dev/null || true)
+      STEERING_PROMPT=$(jq -r '.prompt // ""' "$MOCK_CONFIG" 2>/dev/null || true)
     fi
     if [ -z "${TASK_TITLE+x}" ]; then
-      STEERING_TITLE=$(jq -r '.task_context.task_title // ""' /workspace/config.json 2>/dev/null || true)
+      STEERING_TITLE=$(jq -r '.task_context.task_title // ""' "$MOCK_CONFIG" 2>/dev/null || true)
     fi
     STEERING="${STEERING_PROMPT}"$'\n'"${STEERING_TITLE}"
     MARKER_RE='\[e2e-analyze:([a-z_]+)\]'
@@ -1191,16 +1307,30 @@ No flaws found: the plan and Task spec are approved unchanged."
     exit 0
     ;;
 
+  session_probe)
+    echo "Mock agent: session_probe scenario (marker $PROBE_MARKER)"
+    if ! [[ "$PROBE_MARKER" =~ ^[A-Za-z0-9_-]+$ ]] || ! [[ "$PROBE_HOLD" =~ ^[0-9]+$ ]]; then
+      echo "ERROR: session_probe needs a marker of letters, digits, _ and -, and a whole --hold" >&2
+      exit 1
+    fi
+    mkdir -p /workspace/out
+    probe_report > /workspace/out/result.txt
+    cat /workspace/out/result.txt
+    probe_leave_traces
+    sleep "$PROBE_HOLD"
+    exit 0
+    ;;
+
   "")
     echo "ERROR: No scenario specified" >&2
     echo "Usage: mock-agent.sh <scenario> [options]" >&2
-    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_status_update, roadmap_status_update_env_default, roadmap_status_update_missing_task_id, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, story_spec_draft, story_spec_review, analyze, task_spec_review" >&2
+    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_status_update, roadmap_status_update_env_default, roadmap_status_update_missing_task_id, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, story_spec_draft, story_spec_review, analyze, task_spec_review, session_probe" >&2
     exit 1
     ;;
 
   *)
     echo "ERROR: Unknown scenario '$SCENARIO'" >&2
-    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_status_update, roadmap_status_update_env_default, roadmap_status_update_missing_task_id, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, story_spec_draft, story_spec_review, analyze, task_spec_review" >&2
+    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_status_update, roadmap_status_update_env_default, roadmap_status_update_missing_task_id, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, story_spec_draft, story_spec_review, analyze, task_spec_review, session_probe" >&2
     exit 1
     ;;
 esac

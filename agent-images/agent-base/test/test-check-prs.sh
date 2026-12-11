@@ -15,6 +15,8 @@
 # stands in for the ChorusKube API server, so every branch below is exercised through
 # check-prs's real, unmodified control flow.
 set -euo pipefail
+# Inside a warm pod this names the pod's own config, which every fixture here replaces.
+unset CHORUSKUBE_CONFIG
 
 PASS=0
 FAIL=0

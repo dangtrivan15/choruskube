@@ -25,6 +25,8 @@ RUN chmod +x /usr/local/bin/mock-agent.sh /usr/local/bin/agent-runtime-mock
 # build time instead, and redirect the seeded e2e-test/* URLs to them over
 # file://. Each container gets a fresh, private copy baked from this layer — no
 # shared state to leak across runs or workers, no daemon to keep healthy.
+# The git-ignored build/ is the kind of cache a warm pod keeps for its next node, which
+# agent-session.spec.ts asserts.
 RUN set -eux; \
     git config --global user.email "e2e@choruskube.local"; \
     git config --global user.name "ChorusKube E2E"; \
@@ -33,7 +35,8 @@ RUN set -eux; \
     cd "$seed"; \
     git init -q -b main .; \
     printf '# ChorusKube E2E mock repository\n' > README.md; \
-    git add README.md; \
+    printf 'build/\n' > .gitignore; \
+    git add README.md .gitignore; \
     git commit -q -m "Initial commit (e2e git fixture seed)"; \
     mkdir -p /opt/e2e-git-fixtures/e2e-test; \
     for r in mock-repo mock-frontend dind-repo claude-repo; do \

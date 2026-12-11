@@ -22,7 +22,8 @@ all major capabilities. Click any feature name to read the dedicated guide.
 
 Each AI node in a workflow run spawns a **Claude Code agent pod** that:
 
-- Reads context from `/workspace/config.json` and the accumulated run log
+- Reads context from `$CHORUSKUBE_CONFIG` when set, else `/workspace/config.json`, and the accumulated run log (a pod may serve several
+  nodes of its run, and `/workspace/config.json` holds only its first node's)
 - Writes output files to `/workspace/out/`
 - Commits code changes to a working branch
 - Opens a Pull Request via the GitHub API

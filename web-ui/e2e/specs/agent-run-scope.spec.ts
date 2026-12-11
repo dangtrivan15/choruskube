@@ -57,7 +57,10 @@ test.describe("Agent run-scope boundary", () => {
       const execIdA = branchBInA.id;
       const execIdB = branchBInB.id;
 
-      const [workloadA, workloadB] = await Promise.all([agentWorkload(execIdA), agentWorkload(execIdB)]);
+      const [workloadA, workloadB] = await Promise.all([
+        agentWorkload(runA.id, execIdA),
+        agentWorkload(runB.id, execIdB),
+      ]);
       const secretA = workloadA.jobSecret;
 
       const apiDocsRes = await fetch(`${API_BASE_URL}/v3/api-docs`);

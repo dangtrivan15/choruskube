@@ -64,6 +64,12 @@ creates with the bounds and runs its own janitor goroutine, which sweeps the dae
 label on an interval and reclaims a workload once its state and bounds call for it —
 see [docs/decisions/2026-11-09---02-launching-executor-bounds-workload-lifetime.md](docs/decisions/2026-11-09---02-launching-executor-bounds-workload-lifetime.md).
 
+**Warm pods.** A workload outlives its node: the next node of the same run that needs the same
+kind of workload runs in it, after the workload has cleaned up, and a workload with nothing to do
+for 5 minutes ends itself. Its deadline moves with every node it takes. The orchestrator does not
+know; the Worker claims a warm workload through a registry in the api-server, or launches a new
+one — see [docs/decisions/2026-12-11---01-an-agent-pod-outlives-its-node.md](docs/decisions/2026-12-11---01-an-agent-pod-outlives-its-node.md).
+
 ```
    ┌──────────┐  REST / WS   ┌──────────────┐  Temporal signals  ┌──────────────────┐
    │  web-ui  │ <──────────> │  api-server  │ <────────────────> │   orchestrator   │
@@ -77,7 +83,7 @@ see [docs/decisions/2026-11-09---02-launching-executor-bounds-workload-lifetime.
                      complete (state)──── worker calls ───────────┤ owns executor +  │
                                                                   │ callback server  │
                                                                   └────────┬─────────┘
-                                                                           │ creates per node;
+                                                                           │ creates, or reuses a warm one;
                                                                            │ agent returns its
                                                                            ▼ result via callback
                                                                   ┌──────────────────┐
@@ -218,7 +224,7 @@ same way a reconciler-observed merge would.
 ## AI nodes and artifacts
 
 An AI node runs Claude Code inside the agent container against the target repo.
-Nodes are isolated from each other, so they exchange data through **artifacts**:
+A node cannot count on the container of the node before it, so nodes exchange data through **artifacts**:
 the api-server hands outputs to and from an **object store** using presigned URLs,
 so containers read and write artifacts directly without proxying large blobs
 through the api-server.
@@ -227,14 +233,17 @@ Inside an agent container the workspace is laid out as:
 
 ```
 /workspace/
-├── config.json   # run context for this node (read-only)
+├── config.json   # run context of the pod's first node (read-only); each node's is at $CHORUSKUBE_CONFIG
 ├── in/           # input artifacts from predecessor nodes
 ├── out/          # outputs written here are uploaded to the object store
 └── repo/         # clone of the target git repo (if configured)
 ```
 
 A node reads its task from `config.json`, does its work against `repo/`, and writes
-results to `out/`; downstream nodes receive them in their `in/`.
+results to `out/`; downstream nodes receive them in their `in/`. A container may serve
+several nodes of its run in turn. Its `config.json` stays the first node's, so a node reads
+its own from `$CHORUSKUBE_CONFIG` when that is set, and between nodes `in/`, `out/`, `$HOME`
+apart from its download caches, and each repo but its git-ignored files are reset.
 
 ### Who the presigned URL is signed for
 
