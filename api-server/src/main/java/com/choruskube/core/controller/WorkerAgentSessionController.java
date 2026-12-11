@@ -115,7 +115,7 @@ public class WorkerAgentSessionController {
         }
         requireExecInRun(runId, request.nodeExecutionId());
         String work = request.work() == null ? "{}" : request.work().toString();
-        return sessions.claim(runId, request.launchSpec(), request.nodeExecutionId(), work, Instant.now())
+        return sessions.claim(runId, request.launchSpec(), request.nodeExecutionId(), work)
                 .map(id -> ResponseEntity.ok(new IdResponse(id)))
                 .orElseGet(() -> ResponseEntity.noContent().build());
     }

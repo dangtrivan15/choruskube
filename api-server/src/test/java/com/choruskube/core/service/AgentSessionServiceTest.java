@@ -6,6 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.model.AgentSession;
 import com.choruskube.core.repository.AgentSessionRepository;
+import com.choruskube.core.repository.WorkflowRunRepository;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -37,6 +40,9 @@ class AgentSessionServiceTest extends SharedContextTest {
 
     @Autowired
     private AgentSessionRepository repo;
+
+    @Autowired
+    private WorkflowRunRepository runRepo;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -87,19 +93,16 @@ class AgentSessionServiceTest extends SharedContextTest {
         UUID exec = service.find(id).orElseThrow().getBoundNodeExecutionId();
         service.finished(id, exec, true);
 
-        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}", Instant.now()))
-                .isEmpty();
+        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}")).isEmpty();
 
         service.hello(id, TOKEN);
-        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}", Instant.now()))
-                .contains(id);
+        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}")).contains(id);
     }
 
     @Test
     void claim_matchesLaunchSpecOnly() {
         idleSession();
-        assertThat(service.claim(runId, "spec-b", UUID.randomUUID(), "{}", Instant.now()))
-                .isEmpty();
+        assertThat(service.claim(runId, "spec-b", UUID.randomUUID(), "{}")).isEmpty();
     }
 
     @Test
@@ -109,8 +112,18 @@ class AgentSessionServiceTest extends SharedContextTest {
                 "update agent_session set last_seen_at = ? where id = ?",
                 java.sql.Timestamp.from(Instant.now().minusSeconds(61)),
                 id);
-        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}", Instant.now()))
-                .isEmpty();
+        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}")).isEmpty();
+    }
+
+    /** Freshness is judged by the service's own clock, the one every other move is stamped with. */
+    @Test
+    void claim_judgesFreshnessByTheServiceClock() {
+        idleSession();
+        AgentSessionService twoMinutesLater =
+                new AgentSessionService(repo, runRepo, Clock.offset(Clock.systemUTC(), Duration.ofMinutes(2)));
+
+        assertThat(twoMinutesLater.claim(runId, SPEC, UUID.randomUUID(), "{}")).isEmpty();
+        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}")).isPresent();
     }
 
     @Test
@@ -125,7 +138,7 @@ class AgentSessionServiceTest extends SharedContextTest {
                 id);
         UUID next = UUID.randomUUID();
 
-        assertThat(service.claim(runId, SPEC, next, "{\"k\":1}", Instant.now())).contains(id);
+        assertThat(service.claim(runId, SPEC, next, "{\"k\":1}")).contains(id);
 
         var s = service.find(id).orElseThrow();
         assertThat(s.getState()).isEqualTo("busy");
@@ -148,8 +161,7 @@ class AgentSessionServiceTest extends SharedContextTest {
                 };
                 Callable<Boolean> claim = () -> {
                     ready.await();
-                    return service.claim(runId, SPEC, UUID.randomUUID(), "{}", Instant.now())
-                            .isPresent();
+                    return service.claim(runId, SPEC, UUID.randomUUID(), "{}").isPresent();
                 };
                 List<Future<Boolean>> results = List.of(pool.submit(end), pool.submit(claim));
                 int wins = 0;
@@ -173,7 +185,7 @@ class AgentSessionServiceTest extends SharedContextTest {
             tx.executeWithoutResult(status -> {
                 assertThat(service.end(id, TOKEN)).isTrue();
                 try {
-                    assertThat(pool.submit(() -> service.claim(runId, SPEC, UUID.randomUUID(), "{}", Instant.now()))
+                    assertThat(pool.submit(() -> service.claim(runId, SPEC, UUID.randomUUID(), "{}"))
                                     .get(10, TimeUnit.SECONDS))
                             .isEmpty();
                 } catch (Exception e) {
@@ -192,8 +204,7 @@ class AgentSessionServiceTest extends SharedContextTest {
         ExecutorService pool = Executors.newSingleThreadExecutor();
         try {
             Future<Boolean> end = tx.execute(status -> {
-                assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}", Instant.now()))
-                        .contains(id);
+                assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}")).contains(id);
                 Future<Boolean> f = pool.submit(() -> service.end(id, TOKEN));
                 assertThatThrownBy(() -> f.get(500, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
                 return f;
@@ -213,8 +224,7 @@ class AgentSessionServiceTest extends SharedContextTest {
         ExecutorService pool = Executors.newSingleThreadExecutor();
         try {
             Future<Boolean> end = tx.execute(status -> {
-                assertThat(service.claim(runId, SPEC, execB, "{}", Instant.now()))
-                        .contains(id);
+                assertThat(service.claim(runId, SPEC, execB, "{}")).contains(id);
                 Future<Boolean> f = pool.submit(() -> service.endForExecution(runId, execA));
                 assertThatThrownBy(() -> f.get(500, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
                 return f;
@@ -232,12 +242,12 @@ class AgentSessionServiceTest extends SharedContextTest {
     void claim_clearsTheEarlierNodesSecretHash() {
         UUID id = idleSession();
         UUID first = UUID.randomUUID();
-        service.claim(runId, SPEC, first, "{}", Instant.now());
+        service.claim(runId, SPEC, first, "{}");
         assertThat(service.acknowledge(id, TOKEN, first, "hash-first")).isTrue();
         service.finished(id, first, true);
         service.release(id, TOKEN);
 
-        service.claim(runId, SPEC, UUID.randomUUID(), "{}", Instant.now());
+        service.claim(runId, SPEC, UUID.randomUUID(), "{}");
 
         assertThat(service.find(id).orElseThrow().getWorkSecretHash()).isNull();
     }
@@ -246,7 +256,7 @@ class AgentSessionServiceTest extends SharedContextTest {
     void acknowledge_repeatWithSameHashSucceeds_differentHashIsRefused() {
         UUID id = idleSession();
         UUID next = UUID.randomUUID();
-        service.claim(runId, SPEC, next, "{}", Instant.now());
+        service.claim(runId, SPEC, next, "{}");
 
         assertThat(service.acknowledge(id, TOKEN, next, "sh-1")).isTrue();
         assertThat(service.acknowledge(id, TOKEN, next, "sh-1")).isTrue();
@@ -267,8 +277,7 @@ class AgentSessionServiceTest extends SharedContextTest {
                 java.sql.Timestamp.from(Instant.now().minusSeconds(20)),
                 idle);
 
-        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}", Instant.now()))
-                .contains(idle);
+        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}")).contains(idle);
     }
 
     @Test
@@ -287,7 +296,7 @@ class AgentSessionServiceTest extends SharedContextTest {
     void end_withWorkWaiting_isRefused() {
         UUID id = idleSession();
         UUID next = UUID.randomUUID();
-        service.claim(runId, SPEC, next, "{}", Instant.now());
+        service.claim(runId, SPEC, next, "{}");
 
         assertThat(service.end(id, TOKEN)).isFalse();
         assertThat(state(id)).isEqualTo("busy");
@@ -362,8 +371,7 @@ class AgentSessionServiceTest extends SharedContextTest {
 
         assertThat(state(id)).isEqualTo("ended");
         assertThat(service.find(id).orElseThrow().getEndedAt()).isNotNull();
-        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}", Instant.now()))
-                .isEmpty();
+        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}")).isEmpty();
     }
 
     @Test
@@ -384,7 +392,7 @@ class AgentSessionServiceTest extends SharedContextTest {
     void acknowledge_wrongToken_isRefused() {
         UUID id = idleSession();
         UUID next = UUID.randomUUID();
-        service.claim(runId, SPEC, next, "{}", Instant.now());
+        service.claim(runId, SPEC, next, "{}");
 
         assertThat(service.acknowledge(id, "other", next, "sh")).isFalse();
         assertThat(service.find(id).orElseThrow().isWorkAcknowledged()).isFalse();
@@ -425,20 +433,19 @@ class AgentSessionServiceTest extends SharedContextTest {
     void abandon_unacknowledgedHandover_endsSession() {
         UUID id = idleSession();
         UUID next = UUID.randomUUID();
-        service.claim(runId, SPEC, next, "{}", Instant.now());
+        service.claim(runId, SPEC, next, "{}");
 
         assertThat(service.abandon(id, next)).isTrue();
         assertThat(state(id)).isEqualTo("ended");
         assertThat(service.find(id).orElseThrow().getEndedAt()).isNotNull();
-        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}", Instant.now()))
-                .isEmpty();
+        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}")).isEmpty();
     }
 
     @Test
     void abandon_afterAcknowledge_isRefused() {
         UUID id = idleSession();
         UUID next = UUID.randomUUID();
-        service.claim(runId, SPEC, next, "{}", Instant.now());
+        service.claim(runId, SPEC, next, "{}");
         service.acknowledge(id, TOKEN, next, "sh");
 
         assertThat(service.abandon(id, next)).isFalse();

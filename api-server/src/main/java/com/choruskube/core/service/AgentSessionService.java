@@ -46,8 +46,9 @@ public class AgentSessionService {
     }
 
     @Transactional
-    public Optional<UUID> claim(UUID runId, String launchSpec, UUID execId, String workJson, Instant now) {
-        return Optional.ofNullable(repo.claim(runId, launchSpec, execId, workJson, now.minus(FRESHNESS)));
+    public Optional<UUID> claim(UUID runId, String launchSpec, UUID execId, String workJson) {
+        return Optional.ofNullable(
+                repo.claim(runId, launchSpec, execId, workJson, clock.instant().minus(FRESHNESS)));
     }
 
     @Transactional
