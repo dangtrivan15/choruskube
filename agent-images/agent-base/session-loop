@@ -66,6 +66,11 @@ if [ "$NODE_UID" = 0 ]; then
   HOME_SNAPSHOT="$ROOT_STATE/home"
   LOOP_DOCKER_CONFIG="$STATE_DIR/docker"
   TMP_KEEP=()
+  # Without DOCKER_CERT_PATH the docker CLI reads its certificates from its config dir, and the loop's
+  # is empty: it never reads a node's.
+  if [ -n "${DOCKER_TLS_VERIFY:-}" ] && [ -z "${DOCKER_CERT_PATH:-}" ]; then
+    log "DOCKER_TLS_VERIFY is set without DOCKER_CERT_PATH: clean-up's docker calls will find no client certificates"
+  fi
 fi
 WORK_FILE="$STATE_DIR/work.json"
 RESPONSE_FILE="$STATE_DIR/response.json"

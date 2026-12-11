@@ -365,6 +365,7 @@ RT
 #!/bin/bash
 echo "$*" >> "$SB/calls/docker"
 echo "${DOCKER_CONFIG-<unset>}" >> "$SB/calls/docker-config"
+echo "${DOCKER_HOST-<unset>} ${DOCKER_TLS_VERIFY-<unset>} ${DOCKER_CERT_PATH-<unset>}" >> "$SB/calls/docker-tls"
 [ "$*" != "ps -aq" ] || printf 'c1\nc2\n'
 # A DinD container writes into a clone through a bind mount as root, which a node cannot.
 if [ "$*" = "ps -aq" ] && [ -n "${FAKE_DIND_OUTPUT:-}" ]; then
@@ -1054,6 +1055,31 @@ else
     && [ "$(jq -r .node_execution_id "$SB/tmp/choruskube-node/config.json" 2>/dev/null)" = exec-2 ] \
     && ok "a same-uid loop: its nodes share its uid and env, and its state stays in /tmp" \
     || fail "same-uid loop (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/records/exec-2/observed" 2>/dev/null | tr '\n' ' '); $(cat "$SB/loop.out"))"
+fi
+
+# --- Test 30: a root loop's docker keeps the pod's DinD TLS settings; only its config dir is its own ---
+if [ "$AS_ROOT" != 1 ]; then
+  skip "a root loop's docker keeps the pod's TLS settings (needs root)"
+else
+  SB=$(new_sandbox docker-tls)
+  mkdir -p "$SB/certs"
+  start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
+  node_config exec-1 > "$SB/workspace/config.json"
+  run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:2376 DOCKER_TLS_VERIFY=1 DOCKER_CERT_PATH="$SB/certs"
+  [ "$LOOP_RC" -eq 0 ] && [ "$(sort -u "$SB/calls/docker-tls" 2>/dev/null)" = "tcp://127.0.0.1:2376 1 $SB/certs" ] \
+    && ! grep -q 'DOCKER_CERT_PATH' "$SB/loop.out" \
+    && ok "a root loop's docker calls keep the DOCKER_HOST, DOCKER_TLS_VERIFY and DOCKER_CERT_PATH the pod started with" \
+    || fail "root loop docker TLS env (rc=$LOOP_RC, $(sort -u "$SB/calls/docker-tls" 2>/dev/null); $(cat "$SB/loop.out"))"
+
+  # The docker CLI looks for certificates in its config dir when DOCKER_CERT_PATH is unset; the
+  # loop's own is empty, so it says why its docker calls will fail.
+  SB=$(new_sandbox docker-tls-implicit)
+  start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
+  node_config exec-1 > "$SB/workspace/config.json"
+  run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:2376 DOCKER_TLS_VERIFY=1
+  [ "$LOOP_RC" -eq 0 ] && [ "$(grep -c 'DOCKER_CERT_PATH' "$SB/loop.out")" = 1 ] \
+    && ok "a root loop with DinD TLS but no DOCKER_CERT_PATH says once that its docker calls will find no certificates" \
+    || fail "implicit cert path (rc=$LOOP_RC: $(cat "$SB/loop.out"))"
 fi
 
 # --- Test 14: the tools a node runs read the config the loop wrote ---
