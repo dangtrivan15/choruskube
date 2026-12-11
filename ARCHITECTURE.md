@@ -69,6 +69,9 @@ kind of workload runs in it, after the workload has cleaned up, and a workload w
 for 5 minutes ends itself. Its deadline moves with every node it takes. The orchestrator does not
 know; the Worker claims a warm workload through a registry in the api-server, or launches a new
 one — see [docs/decisions/2026-12-11---01-an-agent-pod-outlives-its-node.md](docs/decisions/2026-12-11---01-an-agent-pod-outlives-its-node.md).
+The workload's first process, its session loop, runs as root and runs every node as the image's agent user,
+so a node cannot reach the loop's session token or state — see
+[docs/decisions/2026-12-11---03-a-node-runs-as-the-agent-user-under-a-root-session-loop.md](docs/decisions/2026-12-11---03-a-node-runs-as-the-agent-user-under-a-root-session-loop.md).
 
 ```
    ┌──────────┐  REST / WS   ┌──────────────┐  Temporal signals  ┌──────────────────┐

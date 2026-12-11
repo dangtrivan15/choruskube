@@ -55,7 +55,7 @@ nodes:
   - id: docker-executor
     type: compute/function
     displayName: Docker executor
-    description: Sibling containers on the host's Docker daemon, on the stack's network; a janitor reclaims them by label, and reads a warm pod's moved deadline from a file in its staging directory.
+    description: Sibling containers on the host's Docker daemon, on the stack's network; the agent container starts as root with the same six capabilities as on Kubernetes and no new privileges. A janitor reclaims them by label, and reads a warm pod's moved deadline from a file in its staging directory.
     args:
       runtime: Go
     codeRefs:
@@ -63,7 +63,7 @@ nodes:
   - id: k8s-executor
     type: compute/function
     displayName: Kubernetes executor
-    description: One Job per node, or per warm-pod session, in the one configured namespace, built from a PodTemplate in the template namespace; non-root, all capabilities dropped, no service-account token mounted. A session's deadline moves by patching the Job's activeDeadlineSeconds.
+    description: One Job per node, or per warm-pod session, in the one configured namespace, built from a PodTemplate in the template namespace; the agent container starts as root with only CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETUID and SETGID and no privilege escalation, so its session loop can run each node as uid 1000; no service-account token mounted. A session's deadline moves by patching the Job's activeDeadlineSeconds.
     args:
       runtime: Go
     codeRefs:

@@ -20,7 +20,9 @@ import {
  * result.txt its pod's hostname and, for each place a node can leave a trace, the markers of the
  * earlier nodes whose traces it still sees there; then it leaves its own, marked with its node's
  * label. The api-server exposes no session state, so a pod is the container the Docker executor
- * launched for it, and a session's end is what its loop logged.
+ * launched for it, and a session's end is what its loop logged. It also reports the uid it ran as
+ * and whether it could read PID 1's environ, where the pod's session loop holds the session token —
+ * see docs/decisions/2026-12-11---03-a-node-runs-as-the-agent-user-under-a-root-session-loop.md.
  */
 
 const TRACES = [
@@ -43,6 +45,8 @@ const FINISHED = ["completed", "failed", "awaiting_retry", "cancelled"];
 
 interface Probe {
   hostname: string;
+  uid: string;
+  pid1Environ: string;
   seen: Traces;
 }
 
@@ -59,6 +63,8 @@ async function probeOf(api: TestApiClient, run: WorkflowRun, label: string): Pro
   const markers = (key: string) => (fields.get(key) ?? "").split(" ").filter((m) => m.length > 0);
   return {
     hostname: fields.get("hostname") ?? "",
+    uid: fields.get("uid") ?? "",
+    pid1Environ: fields.get("pid1_environ") ?? "",
     seen: Object.fromEntries(TRACES.map((t) => [t, markers(t)])) as unknown as Traces,
   };
 }
@@ -100,6 +106,18 @@ test.describe("Warm agent pods", () => {
     const [first, second] = await Promise.all([probeOf(api, run, "first"), probeOf(api, run, "second")]);
     expect(first.hostname).not.toBe("");
     expect(second.hostname).toBe(first.hostname);
+  });
+
+  test("a node runs as the agent user and cannot read the session loop's environ", async ({ api, cloneableProject }) => {
+    test.setTimeout(300_000);
+    const run = await finishedReuseRun(api, cloneableProject);
+    expect(run.status).toBe("completed");
+
+    for (const label of ["first", "second"]) {
+      const probe = await probeOf(api, run, label);
+      expect(probe.uid, `${label} node's uid`).toBe("1000");
+      expect(probe.pid1Environ, `${label} node reading PID 1's environ`).toBe("unreadable");
+    }
   });
 
   test("no leftovers", async ({ api, cloneableProject }) => {

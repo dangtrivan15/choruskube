@@ -439,6 +439,13 @@ The Worker runs sessions only when its executor implements `executor.SessionExec
 wrapping executor that does not forward that interface keeps one pod per node. At startup the Worker logs
 `warm-pod sessions` with `enabled` true or false.
 
+Both executors start the agent container as root, with every capability dropped but `CHOWN`, `DAC_OVERRIDE`,
+`FOWNER`, `KILL`, `SETUID` and `SETGID`, and with no privilege escalation. The pod's session loop, its first process,
+runs every node as the image's agent user, uid 1000, so a node cannot read the loop's session token, signal the loop
+or reach its state. See [the agent-user decision](../docs/decisions/2026-12-11---03-a-node-runs-as-the-agent-user-under-a-root-session-loop.md).
+An image built before its loop dropped to uid 1000 runs its old entrypoint as root until it is rebuilt, and an AI
+node on Claude Code then fails, because Claude Code refuses to skip its permission prompts as root.
+
 For each agent or script node, the node activity:
 
 1. prepares the node through the api-server, as before;
@@ -714,7 +721,8 @@ when the template is missing or malformed, and reads it once per process — res
 editing it.
 
 **Pod Security contract.** A namespace enforcing the Kubernetes Pod Security `baseline` level
-admits every pod shape this executor builds. With Docker, that holds only as long as the
+admits every pod shape this executor builds. The agent container runs as root, which `baseline`
+allows, and adds only capabilities in `baseline`'s allowed set. With Docker, that holds only as long as the
 template-supplied parts also meet `baseline`: the `dind` sidecar must not be privileged, must add
 no capability outside `baseline`'s allowed set, must bind no host port, and must set no unconfined
 seccomp or AppArmor profile; no template volume may be a host path. `executor/k8s/podsecurity_test.go`
