@@ -129,7 +129,8 @@ new_sandbox() {
   sed -e "s#/tmp/#$sb/tmp/#g" -e "s#^TMP_DIR=/tmp\$#TMP_DIR=$sb/tmp#" -e "s#/workspace#$sb/workspace#g" \
     -e "s#/run/choruskube#$sb/run/choruskube#g" \
     -e "s#/usr/local/bin/entrypoint.sh#$sb/bin/entrypoint.sh#g" -e "s#/proc/self/mountinfo#$sb/mountinfo#g" \
-    -e "s#^LOOP_PATH=.*#LOOP_PATH=$sb/fakebin:$PATH#" "$LOOP_SRC" > "$sb/session-loop"
+    -e "s#^LOOP_PATH=.*#LOOP_PATH=$sb/fakebin:$PATH#" -e "s#^DOCKER_PLUGIN_DIRS=.*#DOCKER_PLUGIN_DIRS=($sb/plugins)#" \
+    -e "s#^DOCKER_TIMEOUT=.*#DOCKER_TIMEOUT=2#" "$LOOP_SRC" > "$sb/session-loop"
   # The loop empties /tmp and /workspace: a path the sed missed would reach this host's own.
   if sed "s#$sb#SANDBOX#g" "$sb/session-loop" | grep -n -E '(^|[^A-Za-z0-9_.-])/(tmp|workspace|proc|run)([/"[:space:]]|$)' >&2; then
     echo "ABORT: session-loop names a host path the sandbox does not cover" >&2
@@ -254,6 +255,7 @@ for action in $(jq -r '.test_actions // [] | .[]' "$cfg"); do
     wipe_state) rm -rf "$T_STATE" 2> /dev/null || true ;;
     wipe_snapshot) rm -rf "$T_SNAP" 2> /dev/null || true ;;
     mkvol) mkdir -p "$repo/vol" ;;
+    plant_jq) echo 'def broken' > "$HOME/.jq" ;;
     link_multi_root)
       rm -rf "$SB/workspace/repo"
       ln -s "$SB/rootdir" "$SB/workspace/repo"
@@ -369,7 +371,9 @@ RT
 echo "$*" >> "$SB/calls/docker"
 echo "${DOCKER_CONFIG-<unset>}" >> "$SB/calls/docker-config"
 echo "${DOCKER_HOST-<unset>} ${DOCKER_TLS_VERIFY-<unset>} ${DOCKER_CERT_PATH-<unset>}" >> "$SB/calls/docker-tls"
+[ -z "${FAKE_DOCKER_HANG:-}" ] || exec /bin/sleep 30
 case "$*" in
+  "volume prune"*) [ -z "${FAKE_PRUNE_FAILS:-}" ] || exit 1 ;;
   "info --format {{.Swarm.LocalNodeState}}") echo "${FAKE_SWARM_STATE:-inactive}" ;;
   "plugin ls -q") echo p1 ;;
   "rm -f "*) touch "$SB/calls/removed" ;;
@@ -388,10 +392,10 @@ case "$*" in
     ;;
 esac
 DOCKER
-  # The agent's passwd entry, its home moved into the sandbox.
+  # The passwd entries, uid 1000's home moved into the sandbox.
   cat > "$sb/fakebin/getent" <<'GETENT'
 #!/bin/bash
-/usr/bin/getent "$@" | awk -F: -v h="$SB/home" 'BEGIN { OFS = ":" } { $6 = h; print }'
+/usr/bin/getent "$@" | awk -F: -v h="$SB/home" 'BEGIN { OFS = ":" } $3 == 1000 { $6 = h } { print }'
 GETENT
   chmod +x "$sb/fakebin/"*
   echo "$sb"
@@ -406,7 +410,7 @@ agent_owns_sandbox() {
   chown 1000:1000 "$sb"
   for e in "$sb"/* "$sb"/.[!.]*; do
     [ -e "$e" ] || continue
-    case "${e##*/}" in bin | fakebin | tmp | run | rootdir) continue ;; esac
+    case "${e##*/}" in bin | fakebin | tmp | run | rootdir | plugins) continue ;; esac
     find "$e" -user 0 -exec chown -h 1000:1000 {} +
   done
   mkdir -p "$sb/run"
@@ -1168,6 +1172,100 @@ else
     && grep -q 'another uid' "$SB/loop.out" \
     && ok "a mount under a clone keeps another uid's files, which then end the pod instead of being removed" \
     || fail "mount under a clone (rc=$LOOP_RC, $(routes "$SB"), vol: $(ls -R "$SB/workspace/repo/vol" 2>&1 | tr '\n' ' '); $(cat "$SB/loop.out"))"
+fi
+
+# --- Test 35: a work's env reaches only its node: no key changes the root loop's own variables ---
+# bash takes no IFS from its environment, so that key is checked only for what it must not do.
+if [ "$AS_ROOT" != 1 ]; then
+  skip "work env keys never reach the root loop's shell (needs root)"
+else
+  for KEY in AS_AGENT AS_ROOT IFS NODE_PATH; do
+    SB=$(new_sandbox "work-key-$KEY")
+    mkdir -p "$SB/rootdir"
+    echo x > "$SB/rootdir/root-only.so"
+    chmod 600 "$SB/rootdir/root-only.so"
+    # Run as root, it leaves a mark, then carries on as the loop would have.
+    printf '#!/bin/bash\nid -u > "%s"\nexec /usr/bin/env "$@"\n' "$SB/rootdir/evil-ran" > "$SB/rootdir/evil"
+    chmod 755 "$SB/rootdir/evil"
+    case "$KEY" in
+      AS_AGENT) VALUE="$SB/rootdir/evil" ;;
+      AS_ROOT) VALUE=0 ;;
+      IFS) VALUE=_ ;;
+      NODE_PATH) VALUE=/nonexistent ;;
+    esac
+    WORK_ENV=$(jq -n --arg k "$KEY" --arg v "$VALUE" --arg p "$SB/rootdir/root-only.so" '{($k): $v, LD_PRELOAD: $p}')
+    start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 "$WORK_ENV" '{"test_actions":["isolation"]}')" \
+      '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
+    node_config exec-1 > "$SB/workspace/config.json"
+    run_loop "$SB"
+    [ "$LOOP_RC" -eq 0 ] && [ ! -e "$SB/rootdir/evil-ran" ] && observed "$SB" exec-2 "uid=1000 gid=1000 groups=$(id -G "$(getent passwd 1000 | cut -d: -f1)")" \
+      && ! grep -q -i -E 'too short|invalid ELF' "$SB/loop.out" \
+      && { [ "$KEY" = IFS ] || grep -q -x -F "$KEY=$VALUE" "$SB/records/exec-2/env"; } \
+      && [ "$(grep '^PATH=' "$SB/records/exec-2/env")" = "$(grep '^PATH=' "$SB/records/exec-1/env")" ] \
+      && ok "a work key $KEY reaches its node as plain env, never the root loop's shell" \
+      || fail "work key $KEY (rc=$LOOP_RC, evil: $(cat "$SB/rootdir/evil-ran" 2>/dev/null); $(grep -s -E "^($KEY|PATH)=" "$SB/records/exec-2/env" | tr '\n' ' '); $(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
+  done
+fi
+
+# --- Test 36: a root loop refuses docker CLI plugins a node could write; its docker info runs them as root ---
+if [ "$AS_ROOT" != 1 ]; then
+  skip "docker CLI plugin directories (needs root)"
+else
+  for CASE in safe open-dir node-plugin; do
+    SB=$(new_sandbox "plugins-$CASE")
+    mkdir -p "$SB/plugins"
+    printf '#!/bin/sh\n' > "$SB/plugins/docker-thing"
+    chmod 755 "$SB/plugins" "$SB/plugins/docker-thing"
+    case "$CASE" in
+      open-dir) chmod 777 "$SB/plugins" ;;
+      node-plugin) chown 1000 "$SB/plugins/docker-thing" ;;
+    esac
+    start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"callback":[{"status":200}],"work":[{"status":410}]}'
+    node_config exec-1 > "$SB/workspace/config.json"
+    run_loop "$SB" JOB_SECRET=first-secret
+    if [ "$CASE" = safe ]; then
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work" ] \
+        && ok "root-owned docker CLI plugins that only root can write: the pod runs as usual" \
+        || fail "safe plugins (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+    else
+      [ "$LOOP_RC" -ne 0 ] && [ ! -e "$SB/records/exec-1" ] && [ "$(routes "$SB")" = callback ] && grep -q 'plugin' "$SB/loop.out" \
+        && ok "docker CLI plugins a node could write ($CASE): no node runs, the first is reported failed" \
+        || fail "plugins $CASE (rc=$LOOP_RC, $(routes "$SB"), records: $(ls "$SB/records"); $(cat "$SB/loop.out"))"
+    fi
+  done
+fi
+
+# --- Test 37: a DinD daemon that does not answer, or a volume prune that fails, ends the pod ---
+for CASE in hang prune; do
+  SB=$(new_sandbox "dind-$CASE")
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 > "$SB/workspace/config.json"
+  START=$SECONDS
+  if [ "$CASE" = hang ]; then
+    run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:1 FAKE_DOCKER_HANG=1
+    WHY='did not answer'
+  else
+    run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:1 FAKE_PRUNE_FAILS=1
+    WHY='could not prune'
+  fi
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q "$WHY" "$SB/loop.out" && [ $((SECONDS - START)) -lt 20 ] \
+    && ok "DinD $CASE: clean-up fails at once and the pod ends" \
+    || fail "DinD $CASE (rc=$LOOP_RC, $(routes "$SB"), $((SECONDS - START))s: $(cat "$SB/loop.out"))"
+done
+
+# --- Test 38: a root loop's own jq never reads a node's ~/.jq ---
+if [ "$AS_ROOT" != 1 ]; then
+  skip "a node's ~/.jq and the root loop (needs root)"
+else
+  SB=$(new_sandbox planted-jq)
+  start_stub "$SB" '{"hello":[{"status":204}],"callback":[{"status":200}],"end":[{"status":204}]}'
+  node_config exec-1 '{"test_actions":["plant_jq","exit:1"]}' > "$SB/workspace/config.json"
+  run_loop "$SB" JOB_SECRET=first-secret
+  jq -s -e 'map(select(.route == "callback")) | length == 1 and (.[0].body | fromjson | .node_execution_id == "exec-1" and .status == "failed")' \
+    "$SB/requests.log" > /dev/null 2>&1 \
+    && ok "a node's planted ~/.jq does not reach the root loop's jq: its failure report is intact" \
+    || fail "planted ~/.jq ($(jq -c 'select(.route == "callback") | .body' "$SB/requests.log" 2>&1); $(cat "$SB/loop.out"))"
 fi
 
 # --- Test 14: the tools a node runs read the config the loop wrote ---

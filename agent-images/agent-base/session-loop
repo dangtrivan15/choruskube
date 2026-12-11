@@ -21,6 +21,12 @@ LOOP_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # Started as root, the loop runs every node as AGENT_UID and keeps its state under ROOT_STATE.
 AGENT_UID=1000
 ROOT_STATE=/run/choruskube
+# The docker CLI runs these directories' plugins, as root for the loop's `docker info`, so a root loop
+# refuses to start unless they are root's alone, as LOOP_PATH's directories must be.
+DOCKER_PLUGIN_DIRS=(/usr/{local/,}{lib,libexec}/docker/cli-plugins)
+# A healthy daemon answers each of the loop's docker calls within seconds, a volume prune included;
+# one silent this long is wedged, and clean-up then fails at once rather than at the pod's deadline.
+DOCKER_TIMEOUT=60
 
 log() { echo "session-loop: $*"; }
 
@@ -67,30 +73,45 @@ report_failure() {
   log "reported node $NODE_ID failed (HTTP $status)"
 }
 
-# exec_as_agent <command...>: execs the command, as the agent user when the loop is root. The root
-# env and setpriv never see a loader variable, which would run code as root; the agent gets it back.
+# exec_as_agent <command...>: execs the command, as the agent user when the loop is root, with
+# AGENT_ENV's NAME=value words set for it alone. The root env and setpriv never see a loader
+# variable, which would run code as root; the agent gets it back.
 exec_as_agent() {
-  local name loader=()
+  local name extra=()
   if [ "$AS_ROOT" = 1 ]; then
     for name in $(compgen -e); do
       case "$name" in
         LD_* | GLIBC_TUNABLES | GCONV_PATH | GETCONF_DIR | HOSTALIASES | LOCALDOMAIN | LOCPATH | MALLOC_* | NIS_PATH \
           | NLSPATH | RESOLV_HOST_CONF | RES_OPTIONS | TZDIR)
-          loader+=("$name=${!name}")
+          extra+=("$name=${!name}")
           unset "$name"
           ;;
       esac
     done
-    [ "${#loader[@]}" -eq 0 ] || set -- "$ENV_BIN" "${loader[@]}" "$@"
   fi
+  extra+=(${AGENT_ENV[@]+"${AGENT_ENV[@]}"})
+  [ "${#extra[@]}" -eq 0 ] || set -- "$ENV_BIN" "${extra[@]}" "$@"
   exec ${AS_AGENT[@]+"${AS_AGENT[@]}"} "$@"
 }
 as_agent() { (exec_as_agent "$@"); }
+
+# plugins_root_only: fails when a docker CLI plugin directory that exists, or a plugin in it, is not
+# root's or another user can write it.
+plugins_root_only() {
+  local d found
+  for d in "${DOCKER_PLUGIN_DIRS[@]}"; do
+    [ -e "$d" ] || [ -L "$d" ] || continue
+    found=$(find -L "$d" -maxdepth 1 \( ! -user 0 -o -perm /022 \) -print -quit 2> /dev/null) || return 1
+    [ -z "$found" ] || return 1
+  done
+}
 
 HOME_DIR="${HOME%/}"
 NODE_UID=$(id -u)
 AS_ROOT=0
 AS_AGENT=()
+AGENT_ENV=()
+ENV_BIN=$(command -v env) || ENV_BIN=""
 LOOP_DOCKER_CONFIG=""
 # The loop's own entries of TMP_DIR, which clean-up keeps.
 TMP_KEEP=("${STATE_DIR##*/}" "${HOME_SNAPSHOT##*/}")
@@ -99,18 +120,26 @@ TMP_KEEP=("${STATE_DIR##*/}" "${HOME_SNAPSHOT##*/}")
 # A loop started as the agent's uid (an older Worker) shares it with its nodes.
 if [ "$NODE_UID" = 0 ]; then
   AS_ROOT=1
+  # The loop's own jq reads ~/.jq: root's home, never one an image shares with its nodes.
+  root_home=$(getent passwd 0 | cut -d: -f6) || root_home=""
+  export HOME="${root_home:-/root}"
   agent_entry=$(getent passwd "$AGENT_UID") || agent_entry=""
   IFS=: read -r AGENT_USER _ _ AGENT_GID _ AGENT_HOME _ <<< "$agent_entry"
-  ENV_BIN=$(command -v env) || ENV_BIN=""
   setpriv_bin=$(command -v setpriv) || setpriv_bin=""
   # Absolute, because a node's PATH is in effect when a node starts: a planted env or setpriv
   # would otherwise run as root. No bounding-set change: it needs CAP_SETPCAP, which the pod lacks.
   AS_AGENT=("$ENV_BIN" HOME="$AGENT_HOME" USER="$AGENT_USER" LOGNAME="$AGENT_USER"
     "$setpriv_bin" --reuid="$AGENT_UID" --regid="$AGENT_GID" --init-groups --inh-caps=-all --no-new-privs --)
+  refusal=""
   if [ -z "$AGENT_USER" ] || ! [[ "$AGENT_GID" =~ ^[0-9]+$ ]] || [ -z "$AGENT_HOME" ] || [ -z "$ENV_BIN" ] \
     || [ -z "$setpriv_bin" ] || ! as_agent true; then
-    log "cannot run a node as uid $AGENT_UID; refusing to run it as root"
-    report_failure "the agent pod cannot run a node as uid $AGENT_UID: no passwd entry, or setpriv failed"
+    refusal="cannot run a node as uid $AGENT_UID: no passwd entry, or setpriv failed"
+  elif ! plugins_root_only; then
+    refusal="has a docker CLI plugin directory that is not root's alone, whose plugins the loop would run as root"
+  fi
+  if [ -n "$refusal" ]; then
+    log "the pod $refusal; running no node"
+    report_failure "the agent pod $refusal"
     exit 1
   fi
   HOME_DIR="${AGENT_HOME%/}"
@@ -246,26 +275,24 @@ run_node() {
   wait "$DRIVER_PGID" || NODE_RC=$?
 }
 
-# node_env <job secret> <work file>, in the node's subshell. The Worker's per-node variables are
-# CHORUSKUBE_-prefixed and the first node's name that node, so a pulled node gets only the work's.
+# node_env <job secret> <work file>, in the node's subshell: AGENT_ENV becomes the work's env, for the
+# node alone, since a work key set in this shell could rename its commands. The Worker's per-node
+# variables are CHORUSKUBE_-prefixed, so a pulled node gets only the work's.
 node_env() {
-  local name value i names=() values=()
+  local name value
   for name in $(compgen -e); do
     case "$name" in CHORUSKUBE_*) unset "$name" ;; esac
   done
+  AGENT_ENV=()
   while IFS= read -r name; do
+    case "$name" in JOB_SECRET | PATH | CHORUSKUBE_CONFIG) continue ;; esac
     if ! (unset "$name") 2>/dev/null; then
       log "the work's env names read-only $name; skipped"
       continue
     fi
     value=$(jq -j --arg k "$name" '.env[$k] | tostring' "$2"; printf x)
-    names+=("$name")
-    values+=("${value%x}")
+    AGENT_ENV+=("$name=${value%x}")
   done < <(jq -r '.env | if type == "object" then keys[] else empty end | select(test("\\A[A-Za-z_][A-Za-z0-9_]*\\z"))' "$2")
-  # Exported only once every jq has run: a work's loader variable must not reach a root process.
-  for i in ${names[@]+"${!names[@]}"}; do
-    export "${names[$i]}=${values[$i]}"
-  done
   export JOB_SECRET="$1"
 }
 
@@ -556,14 +583,22 @@ in_mount_below() {
   return 1
 }
 
-# loop_docker <args>: the loop's docker. A root loop's reads its client config only from a directory
-# a node cannot write: a config the node wrote could have it run a plugin the node planted.
+# loop_docker <args>: the loop's docker, bounded by DOCKER_TIMEOUT; once one call runs out of time,
+# every later one fails at once. A root loop's reads its client config only from a directory a node
+# cannot write: a config the node wrote could have it run a plugin the node planted.
 loop_docker() {
+  local rc=0
+  [ ! -e "$STATE_DIR/docker-timed-out" ] || return 124
   if [ -n "$LOOP_DOCKER_CONFIG" ]; then
-    mkdir -p -m 700 "$LOOP_DOCKER_CONFIG" && DOCKER_CONFIG="$LOOP_DOCKER_CONFIG" docker "$@"
+    mkdir -p -m 700 "$LOOP_DOCKER_CONFIG" || return 1
+    DOCKER_CONFIG="$LOOP_DOCKER_CONFIG" timeout -k 5 "$DOCKER_TIMEOUT" docker "$@" || rc=$?
   else
-    docker "$@"
+    timeout -k 5 "$DOCKER_TIMEOUT" docker "$@" || rc=$?
   fi
+  if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+    state_dir && : > "$STATE_DIR/docker-timed-out"
+  fi
+  return "$rc"
 }
 
 # remove_dind_workloads: leaves DinD running nothing a node started, before any file step: a swarm
@@ -586,13 +621,17 @@ remove_dind_workloads() {
   if ids=$(loop_docker ps -aq 2>/dev/null); then
     # shellcheck disable=SC2086
     [ -z "$ids" ] || loop_docker rm -f $ids > /dev/null 2>&1 || { log "could not remove the node's containers"; rc=1; }
+    sleep 2
+    if ! ids=$(loop_docker ps -aq 2>/dev/null) || [ -n "$ids" ]; then
+      log "the node's containers came back after their removal, or could not be listed again"
+      rc=1
+    fi
   else
     log "could not list the node's containers"
-    return 1
+    rc=1
   fi
-  sleep 2
-  if ! ids=$(loop_docker ps -aq 2>/dev/null) || [ -n "$ids" ]; then
-    log "the node's containers came back after their removal, or could not be listed again"
+  if [ -e "$STATE_DIR/docker-timed-out" ]; then
+    log "the DinD daemon did not answer within ${DOCKER_TIMEOUT}s"
     rc=1
   fi
   return "$rc"
@@ -605,10 +644,11 @@ cleanup() {
   local rc=0 clone url keep=() clones=()
   kill_leftovers
   if [ -n "${DOCKER_HOST:-}" ]; then
+    rm -f "$STATE_DIR/docker-timed-out"
     remove_dind_workloads || rc=1
     # --all reaches named volumes too; a daemon older than Docker 23 knows only anonymous ones.
     loop_docker volume prune --all --force > /dev/null 2>&1 || loop_docker volume prune --force > /dev/null 2>&1 \
-      || log "could not prune the node's volumes"
+      || { log "could not prune the node's volumes"; rc=1; }
     loop_docker network prune --force > /dev/null 2>&1 || true
   fi
   if [ "$AS_ROOT" = 1 ]; then
