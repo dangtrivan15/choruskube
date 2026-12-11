@@ -126,7 +126,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     // run() early-returns when a template at the current VERSION already exists, so an edit
     // without a bump is a no-op against any environment whose database survived the
     // previous boot.
-    static final int VERSION = 14;
+    static final int VERSION = 15;
 
     private static final String E2E_REPO_URL = "https://github.com/e2e-test/mock-repo";
     private static final String E2E_SECONDARY_REPO_URL = "https://github.com/e2e-test/mock-frontend";
@@ -446,19 +446,21 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 null);
 
         // A run's hold_seconds keeps both branches busy, so cancel-ends-every-pod finds them running.
-        // No join: the orchestrator creates a fan-in node again for each predecessor that completes,
-        // and the second create fails the run.
         GraphTemplate parallel = createSessionTemplate(
                 GRAPH_ID_SESSION_PARALLEL,
-                "E2E test: two parallel agent nodes, one on the pod the node before them left, one on a new pod",
+                "E2E test: two parallel agent nodes, one on the pod the node before them left, one on a new pod,"
+                        + " then a join on one of their pods",
                 "[" + projectInput + ",{\"name\":\"hold_seconds\",\"label\":\"Hold (s)\",\"type\":\"text\","
                         + "\"required\":false,\"default\":\"0\"}]");
         String holding = mockAgentNode("session_probe {node.label} --hold {run.hold_seconds}");
         TemplateNode start = createNode(parallel, probe, "start", true, "{}");
         TemplateNode left = createNode(parallel, probe, "left", false, holding);
         TemplateNode right = createNode(parallel, probe, "right", false, holding);
+        TemplateNode join = createNode(parallel, probe, "join", false, "{}");
         createEdge(parallel, start, left, null);
         createEdge(parallel, start, right, null);
+        createEdge(parallel, left, join, null);
+        createEdge(parallel, right, join, null);
 
         // The probe's pod idles while the run waits at the gate, until its idle limit ends it.
         GraphTemplate idle = createSessionTemplate(

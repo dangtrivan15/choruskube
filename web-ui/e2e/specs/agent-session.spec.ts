@@ -120,12 +120,17 @@ test.describe("Warm agent pods", () => {
     const run = await api.waitForRunStatus(started.id, FINISHED, 300_000);
     expect(run.status).toBe("completed");
 
-    const [start, left, right] = await Promise.all(
-      ["start", "left", "right"].map((label) => probeOf(api, run, label)),
+    const [start, left, right, join] = await Promise.all(
+      ["start", "left", "right", "join"].map((label) => probeOf(api, run, label)),
     );
     const branchPods = [left.hostname, right.hostname];
     expect(left.hostname, "branches running at once never share a pod").not.toBe(right.hostname);
     expect(branchPods, "one branch took the pod start left, so the other launched one").toContain(start.hostname);
+    expect(
+      run.nodeExecutions.filter((ne) => ne.label === "join").map((ne) => ne.status),
+      "both branches activate the join; it runs once",
+    ).toEqual(["completed"]);
+    expect(branchPods, "the join took a pod one of the branches left").toContain(join.hostname);
     expect((await agentContainersForRun(run.id)).map((c) => c.hostname).sort()).toEqual([...branchPods].sort());
   });
 
