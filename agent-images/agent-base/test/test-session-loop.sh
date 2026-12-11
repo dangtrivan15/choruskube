@@ -7,6 +7,10 @@ set -euo pipefail
 
 # A test run inside a warm pod inherits the pod's config path; every case here sets its own.
 unset CHORUSKUBE_CONFIG CHORUSKUBE_SESSION_ID CHORUSKUBE_SESSION_TOKEN CHORUSKUBE_SESSION_IDLE_SECONDS
+# The caller's DinD, proxy and node secret would reach every loop under test: a case that wants a
+# DinD or a proxy sets its own.
+unset DOCKER_HOST DOCKER_TLS_VERIFY DOCKER_TLS DOCKER_CERT_PATH DOCKER_CONFIG DOCKER_CONTEXT DOCKER_API_VERSION \
+  http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy NO_PROXY no_proxy CURL_HOME JOB_SECRET
 
 PASS=0
 FAIL=0
