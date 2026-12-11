@@ -58,8 +58,10 @@ A node activity prepares as before, then:
    `JOB_SECRET`, and the api-server refuses work that does (400).
 2. **Hand over.** The activity waits up to 60 s for the pod's acknowledgement. It then moves the pod's deadline and
    reports the pod's name and the node secret's hash in `workload/complete`, as a launch does. Without an
-   acknowledgement it abandons the claim, deletes that pod and launches. The wait heartbeats, so a pause or cancel
-   reaches it. A session found ended while still bound to the node and unacknowledged was ended by `DeleteAgentJob`
+   acknowledgement it abandons the claim, deletes that pod and launches. A pause or cancel is a workflow signal that
+   ends the claimed session through `DeleteAgentJob`, and the workflow never cancels the activity. The wait stops
+   because each poll reads the registry and sees the session ended. Its heartbeat only keeps the activity alive and
+   delivers a Temporal-level cancel or the workflow's end. A session found ended while still bound to the node and unacknowledged was ended by `DeleteAgentJob`
    for this node, because the pod's own end refuses such a session and a claim cannot rebind a busy one. The node
    was paused or cancelled, so the activity fails at once, without retry, and launches nothing.
 3. **Launch** when nothing could be claimed: a new pod whose first node is this one.
@@ -81,7 +83,8 @@ extended, so the executor would kill them mid-node.
 **A stopping Worker waits out a handover.** AI activities are never retried, so a node whose handover a Worker stop
 cut would fail until a person retries it. After the callback server's drain, the Worker therefore lets an activity in
 flight finish for up to 90 s: the 60 s handover, plus 30 s for the launch or report after it. A deployment's stop
-grace period must cover the drain plus those 90 s, which supersedes the grace period of the drain limit plus 30 s,
+grace period must cover the drain plus those 90 s for one Fleet. A Worker stops its Fleets in turn, so one serving N Fleets can
+need the drain plus N × 90 s. That requirement supersedes the grace period of the drain limit plus 30 s,
 and the cut at the drain's end, in
 [2026-12-04---01-the-agent-never-holds-the-claude-token-the-worker-adds-it](2026-12-04---01-the-agent-never-holds-the-claude-token-the-worker-adds-it.md).
 

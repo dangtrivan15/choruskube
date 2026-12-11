@@ -147,7 +147,8 @@ func (a *Activities) runOnSession(ctx context.Context, runID uuid.UUID, prep *wo
 func (a *Activities) awaitHandover(ctx context.Context, runID, id, exec uuid.UUID) (*workload.SessionState, error) {
 	deadline := time.Now().Add(handoverWait)
 	for {
-		// Temporal delivers a pause or cancel only on a heartbeat's answer.
+		// The heartbeat keeps the activity alive and delivers a Temporal cancel. A pause or cancel
+		// stops this wait through the registry read below, which sees the session ended.
 		recordHeartbeat(ctx)
 		state, err := a.sessions.GetSession(ctx, runID, id)
 		if err != nil {

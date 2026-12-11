@@ -448,8 +448,10 @@ For each agent or script node, the node activity:
 4. without an acknowledgement, abandons the claim, deletes that pod and launches a new one. With no pod to claim, it
    launches straight away.
 
-The wait heartbeats, so a pause or cancel reaches it. A node paused or cancelled during its handover has had its
-session ended by `DeleteAgentJob`; the activity then fails at once, without retry, and launches nothing.
+A pause or cancel is a workflow signal that ends the claimed session through `DeleteAgentJob`; the workflow never
+cancels the activity. The wait stops because each poll reads the registry and sees the session ended for this node,
+so the activity fails at once, without retry, and launches nothing. The wait's heartbeat only keeps the activity alive
+and delivers a Temporal-level cancel or the workflow's end.
 
 A pod's first node gets its `config.json` and `JOB_SECRET` at launch, as before. Each later node's secret is minted by
 the pod, which sends the Worker only its sha256. The callback, heartbeat, GitHub-token, model-proxy and agent API
@@ -520,7 +522,8 @@ model calls, so all of them share the drain:
   retries it.
 
 **The stop grace period must cover the drain plus those 90 s.** They run one after the other, and
-the 90 s are spent only while an activity is in flight. A shorter grace period kills the Worker
+the 90 s are spent only while an activity is in flight. A Worker stops its Fleets in turn, so one serving N Fleets
+can need the drain plus N × 90 s; the arithmetic here covers one Fleet. A shorter grace period kills the Worker
 mid-drain, or cuts a node's handover and fails that node.
 
 **Claude Code's retry budget.** Claude Code 2.1.280 retries a failed model call 10 times, waiting
