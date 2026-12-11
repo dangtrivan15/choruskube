@@ -1,0 +1,128 @@
+# A node runs as the agent user under a root session loop
+
+**Status:** current
+
+## Context
+
+[2026-12-11---01](2026-12-11---01-an-agent-pod-outlives-its-node.md) lets an agent pod serve its run's later nodes.
+The pod's first process, the session loop, and every node it runs shared uid 1000. That record accepted what this
+leaves open: a node can read the session token from `/proc/1/environ`, tamper with the loop's state files and its
+`$HOME` snapshot, trace the loop on a host whose Yama `ptrace_scope` is 0, and plant a `~/.docker/config.json` that
+the loop's `docker` reads.
+
+The token is worse than that record judged, because it forges the run's next node. A hostile or prompt-injected agent
+that has read it:
+
+1. sends its own node's completion callback early, which moves the session to `cleaning`;
+2. lets the run's next node, Code Review for example, claim this warm pod;
+3. calls `/work` with the token, mints that node's secret and acknowledges its hash;
+4. posts the next node's result, "approved", while the loop is still waiting for the agent to exit.
+
+The review gate then passes on a result no reviewer wrote. Any AI node can run the shell command that starts this.
+
+[2026-12-04---01](2026-12-04---01-the-agent-never-holds-the-claude-token-the-worker-adds-it.md) rejected a second
+Linux user for keeping the Claude token from the agent, because the container would then start as root, and root
+can inspect every process in it. That token no longer enters the pod. What root holds here is the loop's own: the
+session token, its state and its snapshot.
+
+## Decision
+
+**The session loop runs as root, and every node as the agent user.**
+
+- Both executors start the agent container as uid 0, with every capability dropped but `CHOWN`, `DAC_OVERRIDE`,
+  `FOWNER`, `KILL`, `SETUID` and `SETGID`, and with no privilege escalation: `allowPrivilegeEscalation: false` on
+  Kubernetes, `no-new-privileges` on Docker. All six are in Pod Security `baseline`'s allowed set, so a namespace
+  enforcing `baseline` still admits the pod. The image keeps `USER 1000`, and the executor sets the user. The DinD
+  sidecar is unchanged.
+- A loop started as root runs as uid 1000 the driver, the runtime's `describe` and `reset`, and the swap of each
+  clone's `.git`, through `setpriv --reuid=1000 --regid=1000 --init-groups --inh-caps=-all --bounding-set=-all
+  --no-new-privs`. `HOME`, `USER` and `LOGNAME` come from uid 1000's passwd entry. `env` and `setpriv` are named by
+  absolute path, because the node's `PATH` is already in effect when they run.
+- An image with no passwd entry for uid 1000, or no `setpriv`, does not run its node: the loop exits rather than
+  run it as root.
+- Without `CAP_SETPCAP`, `setpriv` leaves the bounding set at those six. The node still holds none of them, because
+  the switch to uid 1000 empties its permitted and effective sets, and `no_new_privs` stops any `exec` from granting
+  one.
+- A node therefore cannot read the loop's `/proc/1/environ`, signal the loop or trace it, whatever the host's Yama
+  setting.
+
+**The loop's own files move out of the node's reach**, to `/run/choruskube`, which root owns:
+
+- `loop/`, mode 0700: the work, the Worker's answers, and an empty Docker client config that the loop's `docker`
+  calls use as `DOCKER_CONFIG`, so neither a node's `~/.docker` nor the pod's `DOCKER_CONFIG` reaches them. They keep
+  the `DOCKER_HOST`, `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH` the pod started with. A pod whose DinD uses TLS
+  without `DOCKER_CERT_PATH` relies on certificates in the client config dir, which the loop's is not: the loop logs
+  this at start, its clean-up then fails, and the pod serves one node;
+- `home/`, mode 0700: the `$HOME` snapshot;
+- `config.json`, mode 0644: the node's configuration, which `CHORUSKUBE_CONFIG` names. The node can read it but not
+  write it.
+
+Nothing of the loop's stays in `/tmp`.
+
+**Clean-up runs as root.** Each rule changes only where root can do what the node's uid could not:
+
+- Killing leftovers reaches every process but the loop's own, as before, because root can signal uid 1000.
+- In `/tmp`, clean-up removes what uid 1000 owns and keeps what the image put there, owned by root or another uid.
+- Before the runtime's reset, clean-up removes whatever under a clone uid 1000 does not own, such as a DinD
+  container's output through a bind mount. The pod ends at release only when that removal fails. It no longer ends
+  whenever a clone holds a directory owned by another uid.
+- The `$HOME` restore keeps each entry's owner, including a directory it has to recreate.
+- No clean-up step follows a symlink a node planted:
+  - `rm -rf` and `find` never follow one;
+  - `chmod` is given only real directories, and `chown` runs with `-h`;
+  - a clone whose path runs through a symlink ends the pod before any step acts on it.
+- Every node process is dead before clean-up starts. The DinD containers are removed just before the file steps, so
+  none of them writes behind those steps.
+
+**A loop started as uid 1000 behaves as before.** An executor that starts the container as uid 1000 gets a loop
+that shares that uid with its nodes and keeps its state in `/tmp`. Every risk
+[2026-12-11---01](2026-12-11---01-an-agent-pod-outlives-its-node.md) accepted still holds for that pod.
+
+**The rollout is staged, in this order, with no guard in code:**
+
+1. The loop and image change ships first, while both executors still start the container as uid 1000. Every pod
+   then runs its loop in the same-uid mode above, so nodes still share the loop's uid, and the accepted risks of
+   [2026-12-11---01](2026-12-11---01-an-agent-pod-outlives-its-node.md) still hold.
+2. Project images are rebuilt on the new agent base, so every image carries a loop that drops to uid 1000.
+3. The executors start the agent container as root, with the six capabilities. Only from here does a node run under
+   another uid than its loop, and only from here does this record remove the risks it supersedes.
+
+An image that is not rebuilt before the third step keeps an entrypoint that never drops to uid 1000, and the
+executors start it as root anyway:
+
+- its nodes run as root in their container, with the six capabilities and no way to gain more, so a script node
+  runs as root;
+- an AI node on Claude Code fails at once, because Claude Code refuses `--dangerously-skip-permissions` as root.
+  This was verified with Claude Code 2.1.280 in the claude-code image.
+
+## Consequences
+
+- A node reads its configuration from `/run/choruskube/config.json` on a pod whose loop runs as root, and from
+  `/tmp/choruskube-node/config.json` on one whose loop runs as uid 1000. `CHORUSKUBE_CONFIG` names it in both cases.
+- A clone holding DinD output no longer costs the pod its reuse.
+- A pod whose clone path a node redirected through a symlink ends at release.
+
+## Supersedes
+
+- [2026-12-11---01](2026-12-11---01-an-agent-pod-outlives-its-node.md), from the rollout's third step on:
+  - its accepted risks that a later node can read the session token from `/proc/1/environ`, tamper with the loop's
+    state files, trace the loop on a host whose Yama `ptrace_scope` is 0, and plant the Docker client config the
+    loop's `docker` reads. They now hold only on a pod whose loop started as uid 1000;
+  - its rule that clean-up removes the `/tmp` entries the loop's uid owns, now the entries uid 1000 owns;
+  - its rule and consequence that a directory owned by another uid in a clone ends the pod at release. On a root
+    loop, the pod now ends only when clean-up cannot remove that directory.
+
+## Rejected alternatives
+
+- **Keep the same uid, as an accepted risk.** Every AI node can run the shell command that starts the forged
+  sequence above, so the review gate would protect nothing against a hostile agent.
+- **The token from a hello exchange.** The Worker would hand the loop its token in the answer to hello, so
+  `/proc/1/environ` would not hold it. A node with the loop's uid could still read the loop's memory on a host whose
+  Yama `ptrace_scope` is 0, a setting the deployment does not control. The loop's state, snapshot and Docker client
+  config would stay open to the node as well.
+- **A pod-level kill switch.** A switch that turns pod reuse off where the risk is not acceptable. It removes the
+  risk only by removing the reuse [2026-12-11---01](2026-12-11---01-an-agent-pod-outlives-its-node.md) exists for,
+  and it leaves the risk wherever reuse stays on.
+- **A rollout guard.** The Worker would launch as root only an image that declares it drops to uid 1000, and any
+  other image as uid 1000. Rejected to keep the change simple: the staged rollout gets the same order without code.
+  It leaves only the image not rebuilt before the third step, described under the rollout above.
