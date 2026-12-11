@@ -61,19 +61,15 @@ func (b *lateBoundAPI) GitHubTokenScope(ctx context.Context, runID uuid.UUID) ([
 	return api.GitHubTokenScope(ctx, runID)
 }
 
-// runBinding tells the pod token route which run an execution belongs to: from the pending cache
-// while this process remembers launching it, from the API server after a restart.
+// runBinding tells the pod token route and the model proxy which run an execution belongs to, from
+// the pending cache while this process remembers launching it, and whether it is still running,
+// from the API server.
 type runBinding struct {
 	pending *activity.PendingCache
 	api     *workload.Client
 }
 
 func (b runBinding) RunOf(execID uuid.UUID) (uuid.UUID, bool) { return b.pending.RunOf(execID) }
-
-func (b runBinding) ExecutionInRun(ctx context.Context, runID, execID uuid.UUID) error {
-	_, err := b.api.GetNodeExecution(ctx, runID, execID)
-	return err
-}
 
 // ExecutionLive fails unless the API server records the execution as pending or running. Only the
 // API's answer wraps modelproxy.ErrExecutionNotLive; an error getting one does not.

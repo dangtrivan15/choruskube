@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,14 +16,15 @@ import (
 
 	"github.com/dangtrivan15/choruskube/worker/credential"
 	"github.com/dangtrivan15/choruskube/worker/executor"
+	"github.com/dangtrivan15/choruskube/worker/modelproxy"
 )
 
 type fakeRunBinding struct {
-	runs       map[uuid.UUID]uuid.UUID // execution -> run the Worker launched it for
-	inRunErr   error
-	inRunCalls int
-	gotRun     uuid.UUID
-	gotExec    uuid.UUID
+	runs      map[uuid.UUID]uuid.UUID // execution -> run the Worker launched it for
+	liveErr   error
+	liveCalls int
+	gotRun    uuid.UUID
+	gotExec   uuid.UUID
 }
 
 func (f *fakeRunBinding) RunOf(execID uuid.UUID) (uuid.UUID, bool) {
@@ -30,10 +32,10 @@ func (f *fakeRunBinding) RunOf(execID uuid.UUID) (uuid.UUID, bool) {
 	return run, ok
 }
 
-func (f *fakeRunBinding) ExecutionInRun(_ context.Context, runID, execID uuid.UUID) error {
-	f.inRunCalls++
+func (f *fakeRunBinding) ExecutionLive(_ context.Context, runID, execID uuid.UUID) error {
+	f.liveCalls++
 	f.gotRun, f.gotExec = runID, execID
-	return f.inRunErr
+	return f.liveErr
 }
 
 type fakeTokenSource struct {
@@ -86,7 +88,6 @@ func TestTokenRoute_validSecret_boundRun_returnsToken(t *testing.T) {
 	assert.Contains(t, w.Header().Get("Content-Type"), "application/json")
 	assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 	assert.Equal(t, runID, tokens.gotRun)
-	assert.Zero(t, runs.inRunCalls, "a cached binding must not cost an API round trip")
 }
 
 func TestTokenRoute_wrongSecret_401(t *testing.T) {
@@ -120,17 +121,14 @@ func TestTokenRoute_runNotBoundToExecution_403(t *testing.T) {
 	boundRun, otherRun, execID := uuid.New(), uuid.New(), uuid.New()
 	cache := NewHashCache()
 	cache.Put(execID, executor.HashSecret("pod-secret"))
-	runs := &fakeRunBinding{
-		runs:     map[uuid.UUID]uuid.UUID{execID: boundRun},
-		inRunErr: errors.New("api error 404"),
-	}
+	runs := &fakeRunBinding{runs: map[uuid.UUID]uuid.UUID{execID: boundRun}}
 	tokens := &fakeTokenSource{token: "ghs_podtoken"}
 
 	w := serveToken(NewGitHubTokenHandler(cache, nil, runs, tokens), tokenReq(otherRun.String(), execID.String(), "pod-secret"))
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
 	assert.Zero(t, tokens.calls, "a token must never be minted for a run the execution does not belong to")
-	assert.Zero(t, runs.inRunCalls, "a known binding is final; the API must not be asked to overrule it")
+	assert.Zero(t, runs.liveCalls, "a known binding is final; the API must not be asked to overrule it")
 	assert.NotContains(t, w.Body.String(), "ghs_podtoken")
 }
 
@@ -165,7 +163,7 @@ func TestTokenRoute_cacheMiss_fallsBackToAPI(t *testing.T) {
 	w := serveToken(NewGitHubTokenHandler(cache, nil, runs, tokens), tokenReq(runID.String(), execID.String(), "pod-secret"))
 
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, 1, runs.inRunCalls)
+	assert.Equal(t, 1, runs.liveCalls)
 	assert.Equal(t, runID, runs.gotRun)
 	assert.Equal(t, execID, runs.gotExec)
 	assert.Equal(t, runID, tokens.gotRun)
@@ -176,13 +174,58 @@ func TestTokenRoute_cacheMiss_APIDeniesTheBinding_403(t *testing.T) {
 	runID, execID := uuid.New(), uuid.New()
 	cache := NewHashCache()
 	cache.Put(execID, executor.HashSecret("pod-secret"))
-	runs := &fakeRunBinding{inRunErr: errors.New("api error 404")}
+	runs := &fakeRunBinding{liveErr: fmt.Errorf("%w: api error 404", modelproxy.ErrExecutionNotLive)}
 	tokens := &fakeTokenSource{token: "ghs_podtoken"}
 
 	w := serveToken(NewGitHubTokenHandler(cache, nil, runs, tokens), tokenReq(runID.String(), execID.String(), "pod-secret"))
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
 	assert.Zero(t, tokens.calls, "an unverifiable binding fails closed")
+}
+
+var errNotLive = fmt.Errorf("%w: status completed", modelproxy.ErrExecutionNotLive)
+
+// A finished node's secret may still be held by a later node on the same warm pod: the route serves
+// only a node the api-server records as pending or running, whether or not this Worker launched it.
+func TestTokenRoute_finishedExecution_403(t *testing.T) {
+	for name, launchedHere := range map[string]bool{"launched here": true, "launched elsewhere": false} {
+		t.Run(name, func(t *testing.T) {
+			runID, execID := uuid.New(), uuid.New()
+			cache := NewHashCache()
+			cache.Put(execID, executor.HashSecret("pod-secret"))
+			runs := &fakeRunBinding{liveErr: errNotLive}
+			if launchedHere {
+				runs.runs = map[uuid.UUID]uuid.UUID{execID: runID}
+			}
+			tokens := &fakeTokenSource{token: "ghs_podtoken"}
+
+			w := serveToken(NewGitHubTokenHandler(cache, nil, runs, tokens), tokenReq(runID.String(), execID.String(), "pod-secret"))
+
+			assert.Equal(t, http.StatusForbidden, w.Code)
+			assert.Zero(t, tokens.calls)
+			assert.NotContains(t, w.Body.String(), "ghs_podtoken")
+		})
+	}
+}
+
+// An api-server outage must not cut a live agent off from GitHub when this Worker launched it; a
+// node it did not launch gets a retryable answer instead of a token it cannot vouch for.
+func TestTokenRoute_liveCheckUnanswered(t *testing.T) {
+	runID, execID := uuid.New(), uuid.New()
+	cache := NewHashCache()
+	cache.Put(execID, executor.HashSecret("pod-secret"))
+	unreachable := errors.New("dial tcp: connection refused")
+
+	launched := &fakeRunBinding{runs: map[uuid.UUID]uuid.UUID{execID: runID}, liveErr: unreachable}
+	w := serveToken(NewGitHubTokenHandler(cache, nil, launched, &fakeTokenSource{token: "ghs_podtoken"}),
+		tokenReq(runID.String(), execID.String(), "pod-secret"))
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	tokens := &fakeTokenSource{token: "ghs_podtoken"}
+	w = serveToken(NewGitHubTokenHandler(cache, nil, &fakeRunBinding{liveErr: unreachable}, tokens),
+		tokenReq(runID.String(), execID.String(), "pod-secret"))
+	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+	assert.Zero(t, tokens.calls)
 }
 
 func TestTokenRoute_providerError_503_noLeak(t *testing.T) {

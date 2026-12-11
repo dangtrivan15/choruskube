@@ -247,8 +247,8 @@ the Worker presents that instead.
 
 An agent pod fetches its GitHub token from the Worker that launched it
 (`GET /api/v1/github-token` on the callback port, authenticated with the pod's own job secret and
-refused unless the execution belongs to the run it names), so the Worker decides where the token
-comes from.
+refused unless the execution belongs to the run it names and the api-server records it as `pending` or
+`running`), so the Worker decides where the token comes from.
 
 | Credential | Where it lives | In the agent's pod or container? |
 |------------|----------------|----------------------------------|

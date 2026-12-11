@@ -3,20 +3,22 @@ package callback
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/google/uuid"
 
 	"github.com/dangtrivan15/choruskube/worker/credential"
+	"github.com/dangtrivan15/choruskube/worker/modelproxy"
 )
 
-// RunBinding says which run an execution belongs to. RunOf answers from memory; ExecutionInRun
-// asks the API server and fails unless the execution is in the run, for a Worker that restarted
-// and lost what it knew.
+// RunBinding says which run an execution belongs to and whether it is still running. RunOf answers
+// from memory, for an execution this Worker launched; ExecutionLive asks the API server, and its
+// error wraps modelproxy.ErrExecutionNotLive only when that is the API's answer.
 type RunBinding interface {
 	RunOf(execID uuid.UUID) (uuid.UUID, bool)
-	ExecutionInRun(ctx context.Context, runID, execID uuid.UUID) error
+	ExecutionLive(ctx context.Context, runID, execID uuid.UUID) error
 }
 
 // TokenSource supplies the GitHub token for a run. credential.Provider satisfies it.
@@ -70,15 +72,25 @@ func (h *GitHubTokenHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// A valid secret proves the execution, not the run in the query: without this a pod could
 	// name another run and be handed the credential resolved for that run's repository.
-	if bound, known := h.runs.RunOf(execID); known {
-		if bound != runID {
-			http.Error(w, "execution does not belong to this run", http.StatusForbidden)
-			return
-		}
-	} else if err := h.runs.ExecutionInRun(ctx, runID, execID); err != nil {
-		slog.Warn("could not confirm execution belongs to run", "run_id", runID, "execution_id", execID, "error", err)
+	bound, launchedHere := h.runs.RunOf(execID)
+	if launchedHere && bound != runID {
 		http.Error(w, "execution does not belong to this run", http.StatusForbidden)
 		return
+	}
+	// Asked even for an execution launched here: a later node on the same warm pod may hold a
+	// finished node's secret, and memory cannot tell that the node finished.
+	if err := h.runs.ExecutionLive(ctx, runID, execID); err != nil {
+		switch {
+		case errors.Is(err, modelproxy.ErrExecutionNotLive):
+			slog.Warn("token refused: execution is not running in this run", "run_id", runID, "execution_id", execID, "error", err)
+			http.Error(w, "execution is not running in this run", http.StatusForbidden)
+			return
+		case !launchedHere:
+			slog.Warn("could not confirm execution is running", "run_id", runID, "execution_id", execID, "error", err)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "could not confirm the execution is running"})
+			return
+		}
+		slog.Warn("could not confirm execution is running; serving it as launched by this Worker", "run_id", runID, "execution_id", execID, "error", err)
 	}
 
 	tok, err := h.tokens.GitHubToken(ctx, runID)
