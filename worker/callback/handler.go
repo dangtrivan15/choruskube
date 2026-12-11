@@ -483,6 +483,7 @@ func verifySecret(ctx context.Context, cache *HashCache, resolver SecretHashReso
 // checkSecret is verifySecret that tells a wrong secret (false, nil) from a hash it could not
 // recover (an error), so a caller can answer the second with a retryable status.
 func checkSecret(ctx context.Context, cache *HashCache, resolver SecretHashResolver, runID, execID uuid.UUID, bearer string) (bool, error) {
+	presentedHash := executor.HashSecret(bearer)
 	expectedHash, state := cache.lookup(execID)
 	switch {
 	case state == hashFinished:
@@ -505,16 +506,23 @@ func checkSecret(ctx context.Context, cache *HashCache, resolver SecretHashResol
 			// whose final callback is not retried.
 			slog.Warn("could not check a cached job secret hash again; accepting it", "execution_id", execID, "error", err)
 		default:
-			cache.forgetStale(execID, expectedHash)
+			// Only the node's own secret may retire its hash: anyone can send a wrong secret with a
+			// run id the api-server refuses, and that must not fail a live node at the next outage.
+			if state == hashStale && matches(presentedHash, expectedHash) {
+				cache.forgetStale(execID, expectedHash)
+			}
 			slog.Warn("failed to resolve job secret hash", "execution_id", execID, "error", err)
 			return false, fmt.Errorf("resolve job secret hash: %w", err)
 		}
 	}
 
-	// Constant-time: a length/byte-position leak here would let a caller who knows an
-	// execution ID brute-force its secret one byte at a time via response timing.
-	presentedHash := executor.HashSecret(bearer)
-	return subtle.ConstantTimeCompare([]byte(presentedHash), []byte(expectedHash)) == 1, nil
+	return matches(presentedHash, expectedHash), nil
+}
+
+// matches compares in constant time: a length/byte-position leak here would let a caller who knows
+// an execution ID brute-force its secret one byte at a time via response timing.
+func matches(presentedHash, expectedHash string) bool {
+	return subtle.ConstantTimeCompare([]byte(presentedHash), []byte(expectedHash)) == 1
 }
 
 // SecretVerifier checks a pod's presented secret against its execution's job-secret hash, as
