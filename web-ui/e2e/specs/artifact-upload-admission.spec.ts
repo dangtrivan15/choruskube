@@ -59,7 +59,7 @@ test.describe("Artifact upload admission", () => {
     try {
       const branchB = await api.waitForNodeStatus(run.id, "branch_b", ["running"], 60_000);
       const execId = branchB.id;
-      const workload = await agentWorkload(execId);
+      const workload = await agentWorkload(run.id, execId);
       const presignPath = expandPath(`${EXECUTION_SCOPED_PREFIX}/presign`, run.id, execId);
       const uploadPath = `${workload.outputPath}sized-upload.txt`;
 
