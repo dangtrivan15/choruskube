@@ -537,6 +537,11 @@ for f in $SP_FIELDS; do SP_SEEN="$SP_SEEN$(sp_field "$f")"; done
 [ -z "$SP_SEEN" ] && ok "a first probe sees no earlier node's traces" \
   || fail "a first probe sees no earlier node's traces ($(cat "$SP_OUT/result.txt"))"
 grep -q '^tmp_entries=' "$SP_OUT/result.txt" && ok "session_probe lists /tmp" || fail "session_probe lists /tmp"
+SP_PID1=unreadable
+cat /proc/1/environ > /dev/null 2>&1 && SP_PID1=readable
+[ "$(sp_field uid)" = "$(id -u)" ] && [ "$(sp_field pid1_environ)" = "$SP_PID1" ] \
+  && ok "session_probe reports its uid and whether it can read PID 1's environ" \
+  || fail "session_probe reports its uid and PID 1's environ ($(cat "$SP_OUT/result.txt"))"
 
 [ -e "$SP_OUT/session-probe-$SP_FIRST" ] && [ -e "$SP_TMP/session-probe-$SP_FIRST" ] \
   && [ -e "$SP_CLONE/session-probe-untracked-$SP_FIRST" ] && [ -e "$SP_CLONE/build/session-probe-$SP_FIRST" ] \

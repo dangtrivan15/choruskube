@@ -97,7 +97,8 @@
 #   task_spec_review  Task Spec Review: approves plan/plan.md and plan/task_spec.md
 #                    unchanged, writing them back with task_spec_review.md
 #   session_probe [marker]  A warm pod's node: writes to /workspace/out/result.txt its
-#                    hostname, a /tmp listing, and the markers of the traces earlier nodes
+#                    hostname, its uid, whether it can read PID 1's environ, a /tmp listing,
+#                    and the markers of the traces earlier nodes
 #                    left that it can still see; then leaves its own traces under
 #                    [marker] (default: probe): files in /workspace/out, /tmp, ~/.config,
 #                    ~/.cache, ~/.claude and each clone (untracked, git-ignored under
@@ -391,6 +392,9 @@ probe_report() {
   done < <(probe_clones)
   echo "hostname=$HOSTNAME"
   echo "marker=$PROBE_MARKER"
+  echo "uid=$(id -u)"
+  # PID 1 is the pod's session loop, whose environ holds the session token.
+  if cat /proc/1/environ > /dev/null 2>&1; then echo "pid1_environ=readable"; else echo "pid1_environ=unreadable"; fi
   echo "out=$(probe_names session-probe- /workspace/out/session-probe-* | probe_list)"
   echo "tmp=$(probe_names session-probe- "$PROBE_TMP"/session-probe-* | probe_list)"
   echo "process=$(probe_sleeps | probe_list)"

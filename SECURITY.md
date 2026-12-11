@@ -86,9 +86,35 @@ What that does not protect:
   (sysbox) and does not keep its Worker off the nodes agents run on. There the
   guarantee holds as long as that runtime keeps agents from escaping to the node.
 
+**A second exception holds where an agent pod's session loop starts as root: a
+node can't read the pod's session token or reach the loop's state.**
+A pod can serve several nodes of one run in turn. Its session loop, the pod's
+first process, holds the session token and keeps the state that cleans the pod
+between nodes. Started as root, it runs every node as uid 1000, so a node can't
+read the loop's environment, signal it, or reach its state or its `$HOME`
+snapshot. Without this a node could forge the result of the run's next node
+([why](docs/decisions/2026-12-11---03-a-node-runs-as-the-agent-user-under-a-root-session-loop.md)).
+
+What that does not protect:
+
+- **A pod whose loop starts as uid 1000**, or an image whose entrypoint is not the
+  session loop. Its nodes share the loop's uid, or run as root.
+- **Root on the host.** As above, anything that becomes root on the machine the
+  pod runs on reaches every process in it.
+- **DinD.** A node can start a privileged container through the DinD daemon and,
+  with documented flags alone (`--privileged --pid=host`, then `nsenter`), enter
+  the sidecar's namespaces and, once out of the inner container's cgroup, keep a
+  root writer on the shared workspace after clean-up, so a later node in the
+  same pod runs on planted content. It takes no
+  exploit. This is accepted: on the Docker executor, and on Kubernetes without a
+  sandboxed runtime, the same flags already give root on the host. On the hosted
+  Platform Fleet, whose sysbox runtime keeps the node off the host, it is the
+  whole gap left between nodes of a run.
+
 Please assume this posture when reporting. "The API has no authentication" and
 "an agent container can reach another service in the stack" are expected
 behavior for local single-tenant use, not vulnerabilities. Reports that
 meaningfully break this model — for example, an agent escaping its container
-onto the host, an agent reading the Claude token, secret leakage, or remote code
+onto the host, an agent reading the Claude token, a node reaching its pod's
+session token under a root session loop, secret leakage, or remote code
 execution — are in scope and very welcome.

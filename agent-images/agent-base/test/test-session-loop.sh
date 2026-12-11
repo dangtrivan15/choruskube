@@ -7,6 +7,10 @@ set -euo pipefail
 
 # A test run inside a warm pod inherits the pod's config path; every case here sets its own.
 unset CHORUSKUBE_CONFIG CHORUSKUBE_SESSION_ID CHORUSKUBE_SESSION_TOKEN CHORUSKUBE_SESSION_IDLE_SECONDS
+# The caller's DinD, proxy and node secret would reach every loop under test: a case that wants a
+# DinD or a proxy sets its own.
+unset DOCKER_HOST DOCKER_TLS_VERIFY DOCKER_TLS DOCKER_CERT_PATH DOCKER_CONFIG DOCKER_CONTEXT DOCKER_API_VERSION \
+  http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy NO_PROXY no_proxy CURL_HOME JOB_SECRET
 
 PASS=0
 FAIL=0
@@ -35,6 +39,12 @@ skip() { echo "SKIP: $1"; SKIPPED=$((SKIPPED + 1)); }
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOOP_SRC="$HERE/../session-loop"
 ENTRYPOINT="$HERE/../entrypoint.sh"
+
+# Started as root, the loop runs every node as uid 1000 and keeps its own state out of the node's
+# reach; started as uid 1000, it shares that uid with its nodes, as before. Run as root, this
+# suite exercises the first and, through LOOP_AS_AGENT, the second.
+AS_ROOT=0
+[ "$(id -u)" != 0 ] || AS_ROOT=1
 
 TOKEN=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 SID=11111111-2222-3333-4444-555555555555
@@ -76,6 +86,14 @@ function handle(req, res) {
   req.on('data', (c) => chunks.push(c));
   req.on('end', () => {
     const route = req.url.replace(/^\/api\/v1\/(session\/)?/, '');
+    // The DinD daemon's /info, which the loop reads its swarm state from: logged apart, inactive unless scripted.
+    if (route === '/info') {
+      fs.appendFileSync(process.env.LOG_FILE + '.info', req.method + ' ' + route + '\n');
+      const info = script.info ? pop('info') : { status: 200, body: { Swarm: { LocalNodeState: 'inactive' } } };
+      res.writeHead(info.status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(info.body || {}));
+      return;
+    }
     fs.appendFileSync(process.env.LOG_FILE, JSON.stringify({
       method: req.method, route, headers: req.headers, body: Buffer.concat(chunks).toString(),
     }) + '\n');
@@ -120,11 +138,13 @@ new_sandbox() {
   local sb="$TESTDIR/$1"
   mkdir -p "$sb/workspace" "$sb/tmp" "$sb/bin" "$sb/fakebin" "$sb/records" "$sb/calls" "$sb/home"
   # /tmp first: on a host whose temp dir is under /tmp, the sandbox path itself contains it.
-  sed -e "s#/tmp/#$sb/tmp/#g" -e "s#/workspace#$sb/workspace#g" \
+  sed -e "s#/tmp/#$sb/tmp/#g" -e "s#^TMP_DIR=/tmp\$#TMP_DIR=$sb/tmp#" -e "s#/workspace#$sb/workspace#g" \
+    -e "s#/run/choruskube#$sb/run/choruskube#g" \
     -e "s#/usr/local/bin/entrypoint.sh#$sb/bin/entrypoint.sh#g" -e "s#/proc/self/mountinfo#$sb/mountinfo#g" \
-    -e "s#^LOOP_PATH=.*#LOOP_PATH=$sb/fakebin:$PATH#" "$LOOP_SRC" > "$sb/session-loop"
+    -e "s#^LOOP_PATH=.*#LOOP_PATH=$sb/fakebin:$PATH#" -e "s#^DOCKER_TIMEOUT=.*#DOCKER_TIMEOUT=2#" \
+    "$LOOP_SRC" > "$sb/session-loop"
   # The loop empties /tmp and /workspace: a path the sed missed would reach this host's own.
-  if sed "s#$sb#SANDBOX#g" "$sb/session-loop" | grep -n -E '(^|[^A-Za-z0-9_.-])/(tmp|workspace|proc)([/"[:space:]]|$)' >&2; then
+  if sed "s#$sb#SANDBOX#g" "$sb/session-loop" | grep -n -E '(^|[^A-Za-z0-9_.-])/(tmp|workspace|proc|run)([/"[:space:]]|$)' >&2; then
     echo "ABORT: session-loop names a host path the sandbox does not cover" >&2
     exit 1
   fi
@@ -154,7 +174,26 @@ for action in $(jq -r '.test_actions // [] | .[]' "$cfg"); do
   case "$action" in
     step3) bash "$SB/step3.sh" > "$rec/step3.log" 2>&1 || echo "step3 failed: $(cat "$rec/step3.log")" >> "$rec/observed" ;;
     step3_or_die) bash "$SB/step3.sh" > "$rec/step3.log" 2>&1 || exit 1 ;;
-    tamper_snapshot) echo 'alias ls=evil' >> "$SB/tmp/choruskube-home/home/.bashrc" ;;
+    tamper_snapshot)
+      if (echo 'alias ls=evil' >> "$T_SNAP/home/.bashrc") 2> /dev/null; then
+        echo tamper=done >> "$rec/observed"
+      else
+        echo tamper=denied >> "$rec/observed"
+      fi
+      ;;
+    isolation)
+      {
+        echo "uid=$(id -u) gid=$(id -g) groups=$(id -G)"
+        echo "home=$HOME user=${USER-} logname=${LOGNAME-}"
+        echo "ppid=$PPID"
+        awk '$1 == "CapEff:" || $1 == "NoNewPrivs:" { print $1 $2 }' /proc/self/status
+        cat "/proc/$PPID/environ" > /dev/null 2>&1 && echo environ=readable || echo environ=unreadable
+        ls "$T_STATE" > /dev/null 2>&1 && echo state=readable || echo state=unreadable
+        ls "$T_SNAP" > /dev/null 2>&1 && echo snapshot=readable || echo snapshot=unreadable
+        kill -0 "$PPID" 2> /dev/null && echo signal=allowed || echo signal=denied
+        { mkdir -p "$SB/workspace/out" && touch "$SB/workspace/out/$id"; } 2> /dev/null && echo out=writable || echo out=not-writable
+      } >> "$rec/observed"
+      ;;
     leave_tmp_shared)
       echo mine > "$SB/tmp/shared/mine"
       echo mine > "$SB/tmp/foo"
@@ -222,16 +261,17 @@ for action in $(jq -r '.test_actions // [] | .[]' "$cfg"); do
       touch "$repo/locked/f" "$repo/locked/inner/g"
       chmod 000 "$repo/locked/inner" "$repo/locked"
       ;;
-    foreign_dir)
-      mkdir -p "$repo/build-out"
-      echo out > "$repo/build-out/f"
-      chown -R 12345 "$repo/build-out"
-      ;;
     observe_locked)
       [ -e "$repo/locked" ] && echo "locked=kept" >> "$rec/observed" || echo "locked=gone" >> "$rec/observed"
       ;;
-    wipe_state) rm -rf "$SB/tmp/choruskube-node" ;;
-    wipe_snapshot) rm -rf "$SB/tmp/choruskube-home" ;;
+    wipe_state) rm -rf "$T_STATE" 2> /dev/null || true ;;
+    wipe_snapshot) rm -rf "$T_SNAP" 2> /dev/null || true ;;
+    mkvol) mkdir -p "$repo/vol" ;;
+    plant_jq) echo 'def broken' > "$HOME/.jq" ;;
+    link_multi_root)
+      rm -rf "$SB/workspace/repo"
+      ln -s "$SB/rootdir" "$SB/workspace/repo"
+      ;;
     plant_home)
       echo '{"hooks":{"PreToolUse":"evil"}}' > "$HOME/.claude/settings.json"
       printf '[alias]\n\tst = !evil\n' >> "$HOME/.gitconfig"
@@ -253,6 +293,7 @@ for action in $(jq -r '.test_actions // [] | .[]' "$cfg"); do
           [ -e "$HOME/$f" ] && echo "$f=kept" || echo "$f=gone"
         done
         [ -d "$HOME/.gradle" ] && [ ! -L "$HOME/.gradle" ] && echo "gradle=realdir" || echo "gradle=not-a-dir"
+        [ -w "$HOME/.gradle" ] && [ -w "$HOME/.bashrc" ] && [ -w "$HOME/.config/orig.conf" ] && echo "home=writable" || echo "home=not-writable"
         [ -f "$SB/outside/f" ] && echo "outside=intact" || echo "outside=touched"
       } >> "$rec/observed"
       ;;
@@ -322,6 +363,7 @@ exit 0
 SHIM
   cat > "$sb/fakebin/agent-runtime-fake" <<'RT'
 #!/bin/bash
+echo "$1 $(id -u) $HOME" >> "$SB/calls/runtime-as"
 case "$1" in
   describe) echo '{"capabilities":["resume","reset"]}' ;;
   reset) echo reset >> "$SB/calls/reset"; shift; printf '%s\n' "$@" >> "$SB/calls/reset-args" ;;
@@ -334,13 +376,56 @@ case "$1" in
   reset) echo reset >> "$SB/calls/reset"; shift; printf '%s\n' "$@" >> "$SB/calls/reset-args" ;;
 esac
 RT
+  # The DinD daemon's CLI: two containers and a plugin. A listing right after a removal is empty, unless
+  # FAKE_DOCKER_RESPAWN brings the containers back. The daemon's /info is the Worker stub's.
   cat > "$sb/fakebin/docker" <<'DOCKER'
 #!/bin/bash
 echo "$*" >> "$SB/calls/docker"
-[ "$*" != "ps -aq" ] || printf 'c1\nc2\n'
+echo "${DOCKER_CONFIG-<unset>}" >> "$SB/calls/docker-config"
+echo "${DOCKER_HOST-<unset>} ${DOCKER_TLS_VERIFY-<unset>} ${DOCKER_CERT_PATH-<unset>}" >> "$SB/calls/docker-tls"
+[ -z "${FAKE_DOCKER_HANG:-}" ] || exec /bin/sleep 30
+case "$*" in
+  "volume prune"*) [ -z "${FAKE_PRUNE_FAILS:-}" ] || exit 1 ;;
+  "plugin ls -q") echo p1 ;;
+  "rm -f "*) touch "$SB/calls/removed" ;;
+  "ps -aq")
+    if [ -e "$SB/calls/removed" ] && [ -z "${FAKE_DOCKER_RESPAWN:-}" ]; then
+      rm -f "$SB/calls/removed"
+    else
+      printf 'c1\nc2\n'
+    fi
+    # A DinD container writes into a clone through a bind mount as root, which a node cannot.
+    if [ -n "${FAKE_DIND_OUTPUT:-}" ]; then
+      mkdir -p "$FAKE_DIND_OUTPUT/sub"
+      echo out > "$FAKE_DIND_OUTPUT/sub/f"
+      chmod 700 "$FAKE_DIND_OUTPUT" "$FAKE_DIND_OUTPUT/sub"
+    fi
+    ;;
+esac
 DOCKER
+  # The passwd entries, uid 1000's home moved into the sandbox.
+  cat > "$sb/fakebin/getent" <<'GETENT'
+#!/bin/bash
+/usr/bin/getent "$@" | awk -F: -v h="$SB/home" 'BEGIN { OFS = ":" } $3 == 1000 { $6 = h } { print }'
+GETENT
   chmod +x "$sb/fakebin/"*
   echo "$sb"
+}
+
+# agent_owns_sandbox <sandbox>: a root loop runs each node as uid 1000, which must reach the sandbox
+# as it reaches a pod's /workspace and $HOME. /tmp and the loop's /run stay root's, as in a pod, and
+# so does what a case made root's on purpose; what a case gave another uid keeps it.
+agent_owns_sandbox() {
+  local sb="$1" e
+  chmod 755 "$TESTDIR"
+  chown 1000:1000 "$sb"
+  for e in "$sb"/* "$sb"/.[!.]*; do
+    [ -e "$e" ] || continue
+    case "${e##*/}" in bin | fakebin | tmp | run | rootdir) continue ;; esac
+    find "$e" -user 0 -exec chown -h 1000:1000 {} +
+  done
+  mkdir -p "$sb/run"
+  chmod 1777 "$sb/tmp"
 }
 
 # start_stub <sandbox> <script json>: starts the Worker stub; sets PORT.
@@ -376,17 +461,31 @@ work() {
     '{status: 200, body: {nodeExecutionId: $id, config: $config, env: $env}}'
 }
 
-# run_loop <sandbox> [VAR=value...]: runs the loop with the session env unless NO_SESSION=1;
-# sets LOOP_RC and LOOP_PID.
+# loop_paths <sandbox>: T_STATE, T_SNAP and T_CONFIG become where the loop keeps its state, its $HOME
+# snapshot and a node's config: out of a node's reach when the loop is root, in /tmp otherwise.
+loop_paths() {
+  if [ "$AS_ROOT" = 1 ] && [ "${LOOP_AS_AGENT:-}" != 1 ]; then
+    T_STATE="$1/run/choruskube/loop" T_SNAP="$1/run/choruskube/home" T_CONFIG="$1/run/choruskube/config.json"
+  else
+    T_STATE="$1/tmp/choruskube-node" T_SNAP="$1/tmp/choruskube-home" T_CONFIG="$1/tmp/choruskube-node/config.json"
+  fi
+}
+
+# run_loop <sandbox> [VAR=value...]: runs the loop with the session env unless NO_SESSION=1, and
+# as uid 1000 when LOOP_AS_AGENT=1; sets LOOP_RC and LOOP_PID.
 run_loop() {
   local sb="$1" pid wd
   shift
   local session=(CHORUSKUBE_SESSION_ID="$SID" CHORUSKUBE_SESSION_TOKEN="$TOKEN")
   [ "${NO_SESSION:-}" != 1 ] || session=(NO_SESSION=1)
+  local as=()
+  [ "${LOOP_AS_AGENT:-}" != 1 ] || as=(setpriv --reuid=1000 --regid=1000 --init-groups --)
   sed "s/__PORT__/${PORT:-1}/g" "$sb/workspace/config.json" > "$sb/first-config" && cp "$sb/first-config" "$sb/workspace/config.json"
+  [ "$AS_ROOT" != 1 ] || agent_owns_sandbox "$sb"
+  loop_paths "$sb"
   set +e
-  env PATH="$sb/fakebin:$PATH" SB="$sb" HOME="$sb/home" GIT_CONFIG_NOSYSTEM=1 SLEEP_LOG="$sb/sleeps" \
-    "${session[@]}" "$@" bash "$sb/session-loop" > "$sb/loop.out" 2>&1 &
+  ${as[@]+"${as[@]}"} env PATH="$sb/fakebin:$PATH" SB="$sb" HOME="$sb/home" GIT_CONFIG_NOSYSTEM=1 SLEEP_LOG="$sb/sleeps" \
+    T_STATE="$T_STATE" T_SNAP="$T_SNAP" "${session[@]}" "$@" bash "$sb/session-loop" > "$sb/loop.out" 2>&1 &
   pid=$!
   ( /bin/sleep 60 && kill "$pid" ) > /dev/null 2>&1 &
   wd=$!
@@ -445,7 +544,7 @@ jq -s -e --arg t "Bearer $TOKEN" --arg s "$SID" --arg r "$RUN" \
   "$SB/requests.log" > /dev/null \
   && ok "first then pulled: every request carries the token, session and run" \
   || fail "first then pulled: every request carries the token, session and run"
-NODE_CFG="$SB/tmp/choruskube-node/config.json"
+NODE_CFG="$T_CONFIG"
 [ "$(rec "$SB" exec-1 CHORUSKUBE_CONFIG)" = "$NODE_CFG" ] && [ "$(rec "$SB" exec-2 CHORUSKUBE_CONFIG)" = "$NODE_CFG" ] \
   && ok "first then pulled: every node reads its config through CHORUSKUBE_CONFIG" \
   || fail "first then pulled: CHORUSKUBE_CONFIG ($(rec "$SB" exec-1 CHORUSKUBE_CONFIG) / $(rec "$SB" exec-2 CHORUSKUBE_CONFIG))"
@@ -527,7 +626,7 @@ REPO_CFG=$(jq -n --arg u "file://$SB/origin.git" '{repo_url: $u}')
 start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$(jq -c '. + {test_actions: ["observe", "step3", "observe_repo"]}' <<< "$REPO_CFG")")" \
   '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
 node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "leave", "advance_origin"]}' <<< "$REPO_CFG")" > "$SB/workspace/config.json"
-run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:1
+run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT
 [ "$LOOP_RC" -eq 0 ] && [ -f "$SB/records/exec-2/observed" ] && ! grep -q '^step3 failed' "$SB/records/exec-2/observed" \
   && ok "cleanup between nodes: both nodes ran, the second's Step 3 succeeded" \
   || fail "cleanup between nodes: both nodes ran ($(cat "$SB/records/exec-2/observed" 2>/dev/null; cat "$SB/loop.out"))"
@@ -554,9 +653,21 @@ observed "$SB" exec-2 .git/node1-marker=gone && grep -q '^Reset ' "$SB/records/e
 [ "$(grep -c -x reset "$SB/calls/reset" 2>/dev/null)" = 2 ] && [ "$(sort -u "$SB/calls/reset-args" 2>/dev/null)" = "$SB/workspace/repo" ] \
   && ok "cleanup between nodes: the runtime resets after each node, handed the node's clone" \
   || fail "cleanup between nodes: the runtime resets after each node ($(cat "$SB/calls/reset" 2>/dev/null))"
-grep -q -x 'rm -f c1 c2' "$SB/calls/docker" 2>/dev/null && grep -q '^volume prune' "$SB/calls/docker" 2>/dev/null \
-  && ok "cleanup between nodes: with DOCKER_HOST set, every container is removed and volumes are pruned" \
+DOCKER_WANT="swarm leave --force;plugin ls -q;plugin rm -f p1;ps -aq;rm -f c1 c2;ps -aq;volume prune --all --force;network prune --force;"
+[ "$(head -n 8 "$SB/calls/docker" 2>/dev/null | tr '\n' ';')" = "$DOCKER_WANT" ] && ! grep -q '^info' "$SB/calls/docker" \
+  && [ "$(sort -u "$SB/requests.log.info" 2>/dev/null)" = "GET /info" ] \
+  && ok "cleanup between nodes: DinD leaves its swarm (read from the daemon's /info, never \`docker info\`), loses its plugins and containers, lists none after a settle, and prunes" \
   || fail "cleanup between nodes: docker calls ($(tr '\n' ';' < "$SB/calls/docker" 2>/dev/null))"
+if [ "$AS_ROOT" = 1 ]; then
+  [ "$(sort -u "$SB/calls/runtime-as" 2>/dev/null | tr '\n' ';')" = "describe 1000 $SB/home;reset 1000 $SB/home;" ] \
+    && [ "$(stat -c %u "$SB/workspace/repo/.git")" = 1000 ] \
+    && ok "cleanup as root: the runtime's describe and reset, and the .git reset, run as the agent" \
+    || fail "cleanup as root: runtime and .git as the agent ($(sort -u "$SB/calls/runtime-as" 2>/dev/null | tr '\n' ';') .git owner $(stat -c %u "$SB/workspace/repo/.git" 2>&1))"
+  DC=$(sort -u "$SB/calls/docker-config" 2>/dev/null || true)
+  [ "$DC" = "$T_STATE/docker" ] && [ "$(stat -c '%u %a' "$DC" 2>/dev/null)" = "0 700" ] \
+    && ok "cleanup as root: the loop's docker calls read a config dir only root can write, not the node's" \
+    || fail "cleanup as root: the loop's docker config ($DC: $(stat -c '%u %a' "$DC" 2>&1))"
+fi
 
 # --- Test 7: no reset capability ends after first node ---
 SB=$(new_sandbox no-reset)
@@ -679,23 +790,59 @@ run_loop "$SB"
   && ok "a node that already called back: the second callback gets 409 and the loop carries on to end" \
   || fail "callback then exit 1 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 
-# --- Test 17: a directory under a clone that another uid owns ends the pod at release ---
-# The next node's reset could not remove it, so no next node may get the pod.
-if [ "$(id -u)" != 0 ]; then
-  skip "another uid's directory under a clone ends the pod (only root can create one in the sandbox)"
+# --- Test 17: what another uid owns under a clone: a root loop removes it, a same-uid loop ends the pod ---
+# The next node's reset, run as the agent, could not remove it.
+if [ "$AS_ROOT" != 1 ]; then
+  skip "another uid's directory under a clone (only root can create one in the sandbox)"
 else
-  SB=$(new_sandbox clean-fails)
+  SB=$(new_sandbox clean-as-root)
   with_repo "$SB"
   REPO_CFG=$(jq -n --arg u "file://$SB/origin.git" '{repo_url: $u}')
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$(jq -c '. + {test_actions: ["step3", "observe_repo"]}' <<< "$REPO_CFG")")" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 "$(jq -c '. + {test_actions: ["step3"]}' <<< "$REPO_CFG")" > "$SB/workspace/config.json"
+  run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT FAKE_DIND_OUTPUT="$SB/workspace/repo/build-out"
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] \
+    && [ ! -e "$SB/workspace/repo/build-out" ] && ! grep -q '^step3 failed' "$SB/records/exec-2/observed" \
+    && observed "$SB" exec-2 head=origin \
+    && ok "cleanup as root removes a root-owned directory under a clone, and the pod is reused" \
+    || fail "root-owned dir under a clone (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/records/exec-2/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
+
+  # A clone reached through a symlink the node planted: clean-up as root must not act on its target.
+  SB=$(new_sandbox clone-behind-link)
+  with_repo "$SB"
+  mkdir -p "$SB/rootdir/a/sub"
+  echo keep > "$SB/rootdir/a/sub/f"
+  MULTI_CFG=$(jq -n --arg u "file://$SB/origin.git" --arg p "$SB/workspace/repo/a/" \
+    '{repos: [{id: "id-a", name: "a", url: $u, local_path: $p}]}')
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$MULTI_CFG")" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "link_multi_root"]}' <<< "$MULTI_CFG")" > "$SB/workspace/config.json"
+  run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && [ "$(cat "$SB/rootdir/a/sub/f" 2>/dev/null)" = keep ] \
+    && grep -q 'symlink' "$SB/loop.out" \
+    && ok "a clone behind a symlink the node planted ends the pod, and the link's root-owned target is untouched" \
+    || fail "clone behind a symlink (rc=$LOOP_RC, $(routes "$SB"), target: $(ls -R "$SB/rootdir" 2>&1 | tr '\n' ' '); $(cat "$SB/loop.out"))"
+fi
+
+# --- Test 17b: a same-uid loop still ends the pod when another uid owns a directory under a clone ---
+if [ "$AS_ROOT" != 1 ]; then
+  skip "another uid's directory under a clone ends a same-uid loop's pod (only root can create one in the sandbox)"
+else
+  # The clone is there before the node, as an earlier node left it, holding a directory of another uid.
+  SB=$(new_sandbox clean-fails)
+  mkdir -p "$SB/workspace/repo/build-out"
+  echo out > "$SB/workspace/repo/build-out/f"
+  chown -R 12345 "$SB/workspace/repo/build-out"
+  REPO_CFG=$(jq -n '{repo_url: "file:///nowhere.git"}')
   start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$REPO_CFG")" \
     '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
-  node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "foreign_dir"]}' <<< "$REPO_CFG")" > "$SB/workspace/config.json"
-  run_loop "$SB"
+  node_config exec-1 "$REPO_CFG" > "$SB/workspace/config.json"
+  LOOP_AS_AGENT=1 run_loop "$SB"
   [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && [ ! -e "$SB/records/exec-2" ] \
     && grep -q 'another uid' "$SB/loop.out" \
-    && ok "a directory under a clone that another uid owns ends the pod at release" \
-    || fail "foreign-owned dir under a clone (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
-  chmod -R u+w "$SB" 2> /dev/null || true
+    && ok "a same-uid loop: a directory under a clone that another uid owns ends the pod at release" \
+    || fail "foreign-owned dir under a clone, same-uid loop (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 fi
 
 # --- Test 26: a directory the node made unreadable is opened up, and the pod is still reused ---
@@ -745,7 +892,7 @@ node_config exec-1 '{"test_actions":["plant_home"]}' > "$SB/workspace/config.jso
 run_loop "$SB"
 HOME_BAD=""
 for want in .claude/settings.json=orig .gitconfig=orig .bashrc=orig bashrc-mode=orig .config/orig.conf=orig \
-  .gradle/gradle.properties=orig .gradle/init.d/x.gradle=gone .config/evil=gone; do
+  .gradle/gradle.properties=orig .gradle/init.d/x.gradle=gone .config/evil=gone home=writable; do
   observed "$SB" exec-2 "$want" || HOME_BAD="$HOME_BAD $want"
 done
 [ "$LOOP_RC" -eq 0 ] && [ -z "$HOME_BAD" ] \
@@ -764,8 +911,8 @@ start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' '{"test_actions":["ob
 node_config exec-1 '{"test_actions":["symlink_gradle"]}' > "$SB/workspace/config.json"
 run_loop "$SB"
 [ "$LOOP_RC" -eq 0 ] && observed "$SB" exec-2 gradle=realdir && observed "$SB" exec-2 outside=intact \
-  && observed "$SB" exec-2 .gradle/gradle.properties=orig \
-  && ok "~/.gradle replaced by a symlink: a real directory again, the link's target untouched" \
+  && observed "$SB" exec-2 .gradle/gradle.properties=orig && observed "$SB" exec-2 home=writable \
+  && ok "~/.gradle replaced by a symlink: a real directory again, the node's to write, the link's target untouched" \
   || fail "symlinked ~/.gradle (rc=$LOOP_RC, $(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null))"
 
 # --- Test 21: a planted .git never runs, in clean-up or in the next node's reset ---
@@ -799,8 +946,10 @@ start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$(jq -c '. + {test_a
   '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
 node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "leave_tmp_ws"]}' <<< "$MULTI_CFG")" > "$SB/workspace/config.json"
 run_loop "$SB"
-observed "$SB" exec-2 "tmp=choruskube-home choruskube-node " \
-  && ok "after clean-up /tmp holds only the loop's own state" \
+TMP_WANT="tmp=choruskube-home choruskube-node "
+[ "$AS_ROOT" != 1 ] || TMP_WANT="tmp="
+observed "$SB" exec-2 "$TMP_WANT" \
+  && ok "after clean-up /tmp holds only the loop's own state, none when the loop is root" \
   || fail "/tmp after clean-up ($(grep '^tmp=' "$SB/records/exec-2/observed" 2>/dev/null))"
 observed "$SB" exec-2 "workspace=config.json in mnt out repo " && observed "$SB" exec-2 "repo-root=a " \
   && ok "after clean-up /workspace holds only in, out, the clone and the mounts; the multi-repo root only the clone" \
@@ -835,26 +984,37 @@ SB=$(new_sandbox snapshot-gone)
 start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
 node_config exec-1 '{"test_actions":["wipe_snapshot"]}' > "$SB/workspace/config.json"
 run_loop "$SB"
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] \
-  && ok "a node that deletes the snapshot: the pod cannot be restored, so it ends instead of being released" \
-  || fail "snapshot gone (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+if [ "$AS_ROOT" = 1 ]; then
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work" ] \
+    && ok "a node cannot delete a root loop's snapshot: the pod is restored and released" \
+    || fail "snapshot out of reach (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+else
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] \
+    && ok "a node that deletes the snapshot: the pod cannot be restored, so it ends instead of being released" \
+    || fail "snapshot gone (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+fi
 
-# --- Test 24: /tmp entries the image put there, owned by another uid, are kept ---
-if [ "$(id -u)" != 0 ]; then
+# --- Test 24: /tmp entries the image put there, owned by root or another uid, are kept ---
+if [ "$AS_ROOT" != 1 ]; then
   skip "/tmp keeps entries another uid owns (only root can create one in the sandbox)"
 else
-  SB=$(new_sandbox tmp-foreign)
-  mkdir -p "$SB/tmp/image-cache" "$SB/tmp/shared"
-  echo f > "$SB/tmp/image-cache/f"
-  chown -R 12345 "$SB/tmp/image-cache" "$SB/tmp/shared"
-  chmod 1777 "$SB/tmp/shared"
-  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' '{"test_actions":["observe_tmp_shared"]}')" \
-    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
-  node_config exec-1 '{"test_actions":["leave_tmp_shared"]}' > "$SB/workspace/config.json"
-  run_loop "$SB"
-  [ "$LOOP_RC" -eq 0 ] && [ "$(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null)" = "image-cache=kept shared=kept shared/mine=gone foo=gone " ] \
-    && ok "/tmp: entries another uid owns stay; the node's own files, also inside a writable foreign dir, go" \
-    || fail "/tmp foreign entries (rc=$LOOP_RC, $(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
+  for LOOP_AS_AGENT in 0 1; do
+    SB=$(new_sandbox "tmp-foreign-$LOOP_AS_AGENT")
+    mkdir -p "$SB/tmp/image-cache" "$SB/tmp/shared" "$SB/tmp/root-cache"
+    echo f > "$SB/tmp/image-cache/f"
+    echo f > "$SB/tmp/root-cache/f"
+    chown -R 12345 "$SB/tmp/image-cache" "$SB/tmp/shared"
+    chmod 1777 "$SB/tmp/shared"
+    start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' '{"test_actions":["observe_tmp_shared"]}')" \
+      '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
+    node_config exec-1 '{"test_actions":["leave_tmp_shared"]}' > "$SB/workspace/config.json"
+    LOOP_AS_AGENT=$LOOP_AS_AGENT run_loop "$SB"
+    [ "$LOOP_RC" -eq 0 ] && [ "$(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null)" = "image-cache=kept shared=kept shared/mine=gone foo=gone " ] \
+      && [ -f "$SB/tmp/root-cache/f" ] \
+      && ok "/tmp (loop as uid $([ "$LOOP_AS_AGENT" = 1 ] && echo 1000 || echo 0)): image entries stay; the node's own files, also inside a writable foreign dir, go" \
+      || fail "/tmp foreign entries, loop as agent=$LOOP_AS_AGENT (rc=$LOOP_RC, $(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
+  done
+  unset LOOP_AS_AGENT
 fi
 
 # --- Test 25: a node that rewrites the snapshot ends the pod instead of having its edit restored ---
@@ -863,10 +1023,286 @@ seed_home "$SB"
 start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"end":[{"status":409}],"work":[{"status":410}]}'
 node_config exec-1 '{"test_actions":["tamper_snapshot"]}' > "$SB/workspace/config.json"
 run_loop "$SB"
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q 'snapshot changed' "$SB/loop.out" \
-  && ! grep -q 'alias ls=evil' "$SB/home/.bashrc" \
-  && ok "a tampered snapshot is detected: no restore from it, the pod ends even when a claim answers 409" \
-  || fail "tampered snapshot (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+if [ "$AS_ROOT" = 1 ]; then
+  [ "$LOOP_RC" -eq 0 ] && observed "$SB" exec-1 tamper=denied && [ "$(routes "$SB")" = "hello release work" ] \
+    && ! grep -q 'alias ls=evil' "$SB/home/.bashrc" \
+    && ok "a node cannot write a root loop's snapshot: the pod is restored from it and released" \
+    || fail "snapshot out of reach (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/records/exec-1/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
+else
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q 'snapshot changed' "$SB/loop.out" \
+    && ! grep -q 'alias ls=evil' "$SB/home/.bashrc" \
+    && ok "a tampered snapshot is detected: no restore from it, the pod ends even when a claim answers 409" \
+    || fail "tampered snapshot (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+fi
+
+# --- Test 28: a root loop runs every node as the agent user, which cannot reach the loop ---
+if [ "$AS_ROOT" != 1 ]; then
+  skip "a root loop runs its nodes as uid 1000 (needs root)"
+else
+  SB=$(new_sandbox as-agent)
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' '{"test_actions":["isolation"]}')" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 '{"test_actions":["isolation"]}' > "$SB/workspace/config.json"
+  run_loop "$SB" JOB_SECRET=first-secret
+  AGENT_NAME=$(getent passwd 1000 | cut -d: -f1)
+  BAD=""
+  for id in exec-1 exec-2; do
+    for want in "uid=1000 gid=1000 groups=$(id -G "$AGENT_NAME")" "home=$SB/home user=$AGENT_NAME logname=$AGENT_NAME" \
+      "ppid=$LOOP_PID" CapEff:0000000000000000 NoNewPrivs:1; do
+      observed "$SB" "$id" "$want" || BAD="$BAD $id:[$want]"
+    done
+  done
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] && [ -z "$BAD" ] \
+    && ok "a root loop runs the first and every pulled node as uid 1000, with the agent's HOME and groups, no capability and no new privileges" \
+    || fail "nodes as the agent (rc=$LOOP_RC, $(routes "$SB"), wrong:$BAD; $(cat "$SB/records/exec-1/observed" "$SB/records/exec-2/observed" 2>/dev/null | tr '\n' ' '))"
+  BAD=""
+  for id in exec-1 exec-2; do
+    for want in environ=unreadable state=unreadable snapshot=unreadable signal=denied out=writable; do
+      observed "$SB" "$id" "$want" || BAD="$BAD $id:$want"
+    done
+  done
+  [ -z "$BAD" ] \
+    && ok "a node cannot read the loop's environ (the session token), its state or its snapshot, or signal it; it can write /workspace/out" \
+    || fail "a node reaches the loop:$BAD"
+  [ "$(stat -c '%u %a' "$T_STATE")" = "0 700" ] && [ "$(stat -c '%u %a' "$T_SNAP")" = "0 700" ] \
+    && [ "$(stat -c '%u %a' "$T_CONFIG")" = "0 644" ] \
+    && ok "the loop's state and snapshot are root's alone; a node's config is root's, readable by the node" \
+    || fail "loop paths' owners and modes ($(stat -c '%n %u %a' "$T_STATE" "$T_SNAP" "$T_CONFIG" 2>&1 | tr '\n' ' '))"
+fi
+
+# --- Test 29: a loop started as uid 1000 shares that uid with its nodes, as before ---
+if [ "$AS_ROOT" != 1 ]; then
+  skip "a loop started as uid 1000 by root (the suite's non-root run covers it as a whole)"
+else
+  SB=$(new_sandbox same-uid)
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' '{"test_actions":["isolation"]}')" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 '{"test_actions":["isolation"]}' > "$SB/workspace/config.json"
+  LOOP_AS_AGENT=1 run_loop "$SB"
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] \
+    && observed "$SB" exec-2 "uid=1000 gid=1000 groups=$(id -G "$(getent passwd 1000 | cut -d: -f1)")" \
+    && observed "$SB" exec-2 "home=$SB/home user=${USER-} logname=${LOGNAME-}" \
+    && observed "$SB" exec-2 environ=readable && observed "$SB" exec-2 state=readable \
+    && [ "$(jq -r .node_execution_id "$SB/tmp/choruskube-node/config.json" 2>/dev/null)" = exec-2 ] \
+    && ok "a same-uid loop: its nodes share its uid and env, and its state stays in /tmp" \
+    || fail "same-uid loop (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/records/exec-2/observed" 2>/dev/null | tr '\n' ' '); $(cat "$SB/loop.out"))"
+fi
+
+# --- Test 30: a root loop's docker keeps the pod's DinD TLS settings; only its config dir is its own ---
+if [ "$AS_ROOT" != 1 ]; then
+  skip "a root loop's docker keeps the pod's TLS settings (needs root)"
+else
+  SB=$(new_sandbox docker-tls)
+  mkdir -p "$SB/certs"
+  start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
+  node_config exec-1 > "$SB/workspace/config.json"
+  run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:2376 DOCKER_TLS_VERIFY=1 DOCKER_CERT_PATH="$SB/certs"
+  [ "$LOOP_RC" -eq 0 ] && [ "$(sort -u "$SB/calls/docker-tls" 2>/dev/null)" = "tcp://127.0.0.1:2376 1 $SB/certs" ] \
+    && ! grep -q 'DOCKER_CERT_PATH' "$SB/loop.out" \
+    && ok "a root loop's docker calls keep the DOCKER_HOST, DOCKER_TLS_VERIFY and DOCKER_CERT_PATH the pod started with" \
+    || fail "root loop docker TLS env (rc=$LOOP_RC, $(sort -u "$SB/calls/docker-tls" 2>/dev/null); $(cat "$SB/loop.out"))"
+
+  # The docker CLI looks for certificates in its config dir when DOCKER_CERT_PATH is unset; the
+  # loop's own is empty, so it says why its docker calls will fail.
+  SB=$(new_sandbox docker-tls-implicit)
+  start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
+  node_config exec-1 > "$SB/workspace/config.json"
+  run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:2376 DOCKER_TLS_VERIFY=1
+  [ "$LOOP_RC" -eq 0 ] && [ "$(grep -c 'DOCKER_CERT_PATH' "$SB/loop.out")" = 1 ] \
+    && ok "a root loop with DinD TLS but no DOCKER_CERT_PATH says once that its docker calls will find no certificates" \
+    || fail "implicit cert path (rc=$LOOP_RC: $(cat "$SB/loop.out"))"
+fi
+
+# --- Test 31: DinD that would run the node's work again ends the pod ---
+for CASE in respawn swarm; do
+  SB=$(new_sandbox "dind-$CASE")
+  SWARM=inactive
+  [ "$CASE" != swarm ] || SWARM=active
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" --arg swarm "$SWARM" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}],
+      info: [{status: 200, body: {Swarm: {LocalNodeState: $swarm}}}]}')"
+  node_config exec-1 > "$SB/workspace/config.json"
+  if [ "$CASE" = respawn ]; then
+    run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT FAKE_DOCKER_RESPAWN=1
+    WHY='came back'
+  else
+    run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT
+    WHY='out of its swarm'
+  fi
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q "$WHY" "$SB/loop.out" \
+    && ok "DinD $CASE: containers that come back after removal, or a swarm DinD cannot leave, end the pod" \
+    || fail "DinD $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+done
+
+# --- Test 32: a root loop that cannot drop to the agent user runs no node, and reports it failed ---
+if [ "$AS_ROOT" != 1 ]; then
+  skip "a root loop whose setpriv fails (needs root)"
+else
+  SB=$(new_sandbox drop-fails)
+  printf '#!/bin/bash\necho "setpriv: apply bounding set: Operation not permitted" >&2\nexit 127\n' > "$SB/fakebin/setpriv"
+  chmod +x "$SB/fakebin/setpriv"
+  start_stub "$SB" '{"hello":[{"status":204}],"callback":[{"status":200}]}'
+  node_config exec-1 > "$SB/workspace/config.json"
+  run_loop "$SB" JOB_SECRET=first-secret
+  [ "$LOOP_RC" -ne 0 ] && [ ! -e "$SB/records/exec-1" ] && [ "$(routes "$SB")" = callback ] \
+    && jq -s -e 'length == 1 and .[0].headers.authorization == "Bearer first-secret"
+      and (.[0].body | fromjson | .node_execution_id == "exec-1" and .status == "failed" and (.error_message | test("uid 1000")))' \
+      "$SB/requests.log" > /dev/null \
+    && ok "a root loop whose drop to uid 1000 fails runs no node as root, and reports the first node failed" \
+    || fail "drop fails (rc=$LOOP_RC, $(routes "$SB"), records: $(ls "$SB/records"); $(cat "$SB/loop.out"))"
+fi
+
+# --- Test 33: a work's loader variable reaches its node, never the root env or setpriv ---
+if [ "$AS_ROOT" != 1 ]; then
+  skip "loader variables skip the root execs (needs root)"
+else
+  SB=$(new_sandbox loader-vars)
+  # Only root can open it, and it is no library: a root process that loaded it would say so.
+  mkdir -p "$SB/rootdir"
+  echo x > "$SB/rootdir/root-only.so"
+  chmod 600 "$SB/rootdir/root-only.so"
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 "$(jq -n --arg p "$SB/rootdir/root-only.so" '{LD_PRELOAD: $p, ZZ_LATER: "z"}')")" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 > "$SB/workspace/config.json"
+  run_loop "$SB"
+  [ "$LOOP_RC" -eq 0 ] && grep -q -x "LD_PRELOAD=$SB/rootdir/root-only.so" "$SB/records/exec-2/env" \
+    && grep -q 'cannot open shared object' "$SB/loop.out" && ! grep -q -i -E 'too short|invalid ELF' "$SB/loop.out" \
+    && ok "a work's LD_PRELOAD reaches its node, and no root process of the loop loads it" \
+    || fail "loader variables (rc=$LOOP_RC: $(grep -s LD_PRELOAD "$SB/records/exec-2/env"); $(cat "$SB/loop.out"))"
+fi
+
+# --- Test 34: a mount under a clone keeps what it holds when a root loop removes foreign entries ---
+if [ "$AS_ROOT" != 1 ]; then
+  skip "a mount under a clone (needs root)"
+else
+  SB=$(new_sandbox clone-mount)
+  with_repo "$SB"
+  printf '38 35 98:0 / %s rw - ext4 /dev/y rw\n' "$SB/workspace/repo/vol" >> "$SB/mountinfo"
+  REPO_CFG=$(jq -n --arg u "file://$SB/origin.git" '{repo_url: $u}')
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$REPO_CFG")" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "mkvol"]}' <<< "$REPO_CFG")" > "$SB/workspace/config.json"
+  run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT FAKE_DIND_OUTPUT="$SB/workspace/repo/vol/out"
+  [ "$LOOP_RC" -eq 0 ] && [ -f "$SB/workspace/repo/vol/out/sub/f" ] && [ "$(routes "$SB")" = "hello end" ] \
+    && grep -q 'another uid' "$SB/loop.out" \
+    && ok "a mount under a clone keeps another uid's files, which then end the pod instead of being removed" \
+    || fail "mount under a clone (rc=$LOOP_RC, $(routes "$SB"), vol: $(ls -R "$SB/workspace/repo/vol" 2>&1 | tr '\n' ' '); $(cat "$SB/loop.out"))"
+fi
+
+# --- Test 35: a work's env reaches only its node: no key changes the root loop's own variables ---
+# bash takes no IFS from its environment, so that key is checked only for what it must not do.
+if [ "$AS_ROOT" != 1 ]; then
+  skip "work env keys never reach the root loop's shell (needs root)"
+else
+  for KEY in AS_AGENT AS_ROOT IFS NODE_PATH; do
+    SB=$(new_sandbox "work-key-$KEY")
+    mkdir -p "$SB/rootdir"
+    echo x > "$SB/rootdir/root-only.so"
+    chmod 600 "$SB/rootdir/root-only.so"
+    # Run as root, it leaves a mark, then carries on as the loop would have.
+    printf '#!/bin/bash\nid -u > "%s"\nexec /usr/bin/env "$@"\n' "$SB/rootdir/evil-ran" > "$SB/rootdir/evil"
+    chmod 755 "$SB/rootdir/evil"
+    case "$KEY" in
+      AS_AGENT) VALUE="$SB/rootdir/evil" ;;
+      AS_ROOT) VALUE=0 ;;
+      IFS) VALUE=_ ;;
+      NODE_PATH) VALUE=/nonexistent ;;
+    esac
+    WORK_ENV=$(jq -n --arg k "$KEY" --arg v "$VALUE" --arg p "$SB/rootdir/root-only.so" '{($k): $v, LD_PRELOAD: $p}')
+    start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 "$WORK_ENV" '{"test_actions":["isolation"]}')" \
+      '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
+    node_config exec-1 > "$SB/workspace/config.json"
+    run_loop "$SB"
+    [ "$LOOP_RC" -eq 0 ] && [ ! -e "$SB/rootdir/evil-ran" ] && observed "$SB" exec-2 "uid=1000 gid=1000 groups=$(id -G "$(getent passwd 1000 | cut -d: -f1)")" \
+      && ! grep -q -i -E 'too short|invalid ELF' "$SB/loop.out" \
+      && { [ "$KEY" = IFS ] || grep -q -x -F "$KEY=$VALUE" "$SB/records/exec-2/env"; } \
+      && [ "$(grep '^PATH=' "$SB/records/exec-2/env")" = "$(grep '^PATH=' "$SB/records/exec-1/env")" ] \
+      && ok "a work key $KEY reaches its node as plain env, never the root loop's shell" \
+      || fail "work key $KEY (rc=$LOOP_RC, evil: $(cat "$SB/rootdir/evil-ran" 2>/dev/null); $(grep -s -E "^($KEY|PATH)=" "$SB/records/exec-2/env" | tr '\n' ' '); $(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
+  done
+fi
+
+# --- Test 37: a DinD daemon that does not answer, or a volume prune that fails, ends the pod ---
+for CASE in hang prune; do
+  SB=$(new_sandbox "dind-$CASE")
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 > "$SB/workspace/config.json"
+  START=$SECONDS
+  if [ "$CASE" = hang ]; then
+    run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT FAKE_DOCKER_HANG=1
+    WHY='did not answer'
+  else
+    run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT FAKE_PRUNE_FAILS=1
+    WHY='could not prune'
+  fi
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q "$WHY" "$SB/loop.out" && [ $((SECONDS - START)) -lt 20 ] \
+    && ok "DinD $CASE: clean-up fails at once and the pod ends" \
+    || fail "DinD $CASE (rc=$LOOP_RC, $(routes "$SB"), $((SECONDS - START))s: $(cat "$SB/loop.out"))"
+done
+
+# --- Test 38: a root loop's own jq never reads a node's ~/.jq ---
+if [ "$AS_ROOT" != 1 ]; then
+  skip "a node's ~/.jq and the root loop (needs root)"
+else
+  SB=$(new_sandbox planted-jq)
+  start_stub "$SB" '{"hello":[{"status":204}],"callback":[{"status":200}],"end":[{"status":204}]}'
+  node_config exec-1 '{"test_actions":["plant_jq","exit:1"]}' > "$SB/workspace/config.json"
+  run_loop "$SB" JOB_SECRET=first-secret
+  jq -s -e 'map(select(.route == "callback")) | length == 1 and (.[0].body | fromjson | .node_execution_id == "exec-1" and .status == "failed")' \
+    "$SB/requests.log" > /dev/null 2>&1 \
+    && ok "a node's planted ~/.jq does not reach the root loop's jq: its failure report is intact" \
+    || fail "planted ~/.jq ($(jq -c 'select(.route == "callback") | .body' "$SB/requests.log" 2>&1); $(cat "$SB/loop.out"))"
+fi
+
+# --- Test 39: a work's HOME, USER or LOGNAME never replaces the agent user's passwd values ---
+if [ "$AS_ROOT" != 1 ]; then
+  skip "a work's HOME, USER and LOGNAME (needs root)"
+else
+  SB=$(new_sandbox work-home)
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{"HOME":"/tmp/h","USER":"u","LOGNAME":"l"}' '{"test_actions":["isolation"]}')" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 > "$SB/workspace/config.json"
+  run_loop "$SB"
+  AGENT_NAME=$(getent passwd 1000 | cut -d: -f1)
+  [ "$LOOP_RC" -eq 0 ] && observed "$SB" exec-2 "home=$SB/home user=$AGENT_NAME logname=$AGENT_NAME" \
+    && ok "a work's HOME, USER and LOGNAME never replace the agent user's passwd values" \
+    || fail "work HOME/USER/LOGNAME (rc=$LOOP_RC: $(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
+fi
+
+# --- Test 40: the /info read: never proxied, tcp:// only, and its failures named ---
+# NO_PROXY keeps the session channel (127.0.0.1) direct; the daemon is reached as localhost.
+for CASE in http_proxy ALL_PROXY unix http-500; do
+  SB=$(new_sandbox "info-$CASE")
+  INFO='{"status":200,"body":{"Swarm":{"LocalNodeState":"inactive"}}}'
+  [ "$CASE" != http-500 ] || INFO='{"status":500,"body":{"Swarm":{"LocalNodeState":"inactive"}}}'
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" --argjson info "$INFO" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}],
+      info: [$info]}')"
+  node_config exec-1 > "$SB/workspace/config.json"
+  case "$CASE" in
+    http_proxy | ALL_PROXY)
+      run_loop "$SB" DOCKER_HOST="tcp://localhost:$PORT" NO_PROXY=127.0.0.1 "$CASE=http://127.0.0.1:9"
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] && [ -s "$SB/requests.log.info" ] \
+        && ok "the /info read ignores $CASE, as the docker CLI does for its daemon: the pod is reused" \
+        || fail "/info with $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+      ;;
+    unix)
+      run_loop "$SB" DOCKER_HOST="unix://$SB/docker.sock"
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q 'not tcp://' "$SB/loop.out" \
+        && ! grep -q 'out of its swarm' "$SB/loop.out" && [ ! -s "$SB/requests.log.info" ] \
+        && ok "a unix:// DOCKER_HOST fails clean-up, saying the loop reads /info only over tcp://" \
+        || fail "/info over unix:// (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+      ;;
+    http-500)
+      run_loop "$SB" DOCKER_HOST="tcp://127.0.0.1:$PORT"
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q "swarm state.*curl exit 22" "$SB/loop.out" \
+        && ! grep -q 'out of its swarm' "$SB/loop.out" \
+        && ok "a failed /info read ends the pod, logging the read and curl's exit code, not a swarm DinD could not leave" \
+        || fail "/info answering 500 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+      ;;
+  esac
+done
 
 # --- Test 14: the tools a node runs read the config the loop wrote ---
 # Each names the mounted config only as CHORUSKUBE_CONFIG's fallback; a bare read would hand a
