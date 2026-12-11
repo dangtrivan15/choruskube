@@ -272,8 +272,9 @@ until a person clicks Retry, so a dirty pod would cost the run, not just one nod
   id>`. On Docker the container name carries those 8 hex and the `choruskube/exec-id` label the whole session id. The
   `choruskube/run-id` label still names the run, for operators to read.
 - A callback handled by a Worker process that did not launch or hand over the node, such as another replica or one
-  that restarted, does not record the finish on the session. The pod's release then loses, nothing can claim the pod,
-  and it ends after the idle limit. The run's next node gets a new pod. This is safe, but that pod is not reused.
+  that restarted, still records the finish on the session, through that process's api-server client. Only when that
+  write fails does the pod's release lose: nothing can claim the pod, and it ends after the idle limit. This is safe,
+  but that pod is not reused.
 - No reuse for:
   - a node that leaves a directory owned by another uid in a clone, for example through a DinD bind mount: its pod
     ends at release;

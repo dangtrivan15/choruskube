@@ -382,6 +382,9 @@ var _ workloadClientResolver = (*fleetSupervisor)(nil)
 type statusBridge struct {
 	pending         pendingLookup
 	workloadClients workloadClientResolver
+	// api serves an execution with no pending entry here: one another replica launched, or a
+	// previous process before a restart. Every served Fleet shares this one client.
+	api *workload.Client
 }
 
 func (b *statusBridge) GetNodeExecution(ctx context.Context, runID, nodeExecID uuid.UUID) (callback.NodeExecutionStatus, error) {
@@ -441,6 +444,9 @@ func (b *statusBridge) FinishedSession(ctx context.Context, runID, nodeExecID uu
 func (b *statusBridge) resolveClient(execID uuid.UUID) (*workload.Client, error) {
 	p, ok := b.pending.Get(execID)
 	if !ok {
+		if b.api != nil {
+			return b.api, nil
+		}
 		return nil, fmt.Errorf("no pending entry for execution %s", execID)
 	}
 	wc := b.workloadClients.workloadClientFor(p.Namespace, p.TaskQueue)
@@ -676,7 +682,7 @@ func Run(ctx context.Context, cfg Config) error {
 	defer sup.stopAll()
 
 	completer := newActivityCompleter(acts.Pending, sup)
-	sc := &statusBridge{pending: acts.Pending, workloadClients: sup}
+	sc := &statusBridge{pending: acts.Pending, workloadClients: sup, api: wc}
 	// A node a warm pod serves has no Secret of its own for the executor to read back: the pod
 	// minted its secret, so only the API server holds the hash.
 	resolver := callback.WithAPIFallback(cfg.Executor, wc)

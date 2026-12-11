@@ -554,10 +554,10 @@ A warm pod outlives a Worker restart, because the session's state is in the api-
   15 s. It keeps polling `/work` through a restart for as long as its idle limit allows.
 - If the pod's acknowledgement cannot get through within those retries, the claiming Worker gives the claim up after
   60 s, ends that session, deletes its pod and launches a fresh one.
-- A callback handled by a Worker process that did not launch or hand over the node does not record the finish on the
-  session. This happens on another replica, or after a restart. The pod's release then gets 409, nothing can claim the
-  pod, and it ends itself after the idle limit. The run's next node gets a new pod. That pod is lost to reuse, but
-  nothing else is affected.
+- A callback handled by a Worker process that did not launch or hand over the node, on another replica or after a
+  restart, still records the finish on the session, through the api-server client every Fleet of that process shares.
+  Only a failed write leaves the session busy: the pod's release then gets 409, nothing can claim the pod, and it ends
+  itself after the idle limit.
 - On Docker the session's deadline lives in a file in its staging directory, so a restarted janitor reads it again.
 
 ### New-first: a long drain

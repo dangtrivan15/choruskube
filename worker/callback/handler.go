@@ -155,8 +155,8 @@ func (r apiFallbackResolver) ResolveJobSecretHash(ctx context.Context, runID, ex
 
 // SessionFinisher is an optional capability of a StatusClient: it records, on the warm pod an
 // execution ran on, that the execution finished and whether it succeeded. It does nothing for an
-// execution that is on no pod. Like the other StatusClient calls it needs the execution's pending
-// entry, so the handler calls it before completing the activity.
+// execution that is on no pod. The handler calls it before completing the activity, so the pod can
+// already be claimed when the run's next node asks for one.
 type SessionFinisher interface {
 	FinishedSession(ctx context.Context, runID, nodeExecID uuid.UUID, ok bool)
 }
@@ -354,8 +354,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Clear the pod reference so the UI does not point at a deleted pod, and record the park.
-		// Both resolve their client through the pending entry completer.Complete drops below, so
-		// they run before it -- issued afterward they fail with "no pending entry".
+		// Both run before completer.Complete, so they land before the workflow acts on the park.
 		if h.status != nil {
 			if err := h.status.UpdateNodeExecution(ctx, runID, execID,
 				"running", "", "", "", ""); err != nil {
@@ -386,10 +385,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// --- Normal completion / failure ---
-	// Breadcrumb before Complete: completer.Complete drops the pending entry this write resolves
-	// its client through, so issuing it afterward fails with "no pending entry". The node's
-	// status/result/artifactRefs are persisted authoritatively by the orchestrator's
-	// UpdateNodeExecutionStatus on completion, so nothing is duplicated here.
+	// Breadcrumb before Complete, so it precedes what the workflow logs once the activity
+	// completes. The node's status/result/artifactRefs are persisted authoritatively by the
+	// orchestrator's UpdateNodeExecutionStatus on completion, so nothing is duplicated here.
 	if h.status != nil {
 		h.status.WriteExecutionLog(ctx, runID, execID, "info",
 			fmt.Sprintf("Callback received: status=%s result=%s", body.Status, body.Result))

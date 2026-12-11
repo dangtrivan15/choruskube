@@ -233,9 +233,8 @@ func TestHandler_NormalCompletion_BreadcrumbBeforeComplete_NoRedundantUpdate(t *
 	cache.Put(execID, executor.HashSecret(secret))
 
 	sc := &mockStatusClient{getStatus: "running"}
-	// completer.Complete drops the pending entry that every status write resolves its client
-	// through, so a write issued after it fails with "no pending entry". The breadcrumb must
-	// therefore be written before Complete -- the production ordering bug this guards against.
+	// Once completer.Complete returns, the workflow moves on and logs the node's outcome, so a
+	// breadcrumb written afterwards would read out of order.
 	completer := &mockCompleter{completeFn: func(context.Context, CompletionRequest) error {
 		if len(sc.logCalls) == 0 {
 			t.Errorf("execution-log breadcrumb must be written before completer.Complete")
