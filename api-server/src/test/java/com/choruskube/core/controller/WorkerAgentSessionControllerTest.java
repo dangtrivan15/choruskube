@@ -444,6 +444,19 @@ class WorkerAgentSessionControllerTest extends SharedContextTest {
                 .andExpect(status().isNotFound());
     }
 
+    @Test
+    void ack_firstNode_204Once_409ForAnotherSecret() throws Exception {
+        UUID first = exec();
+        UUID id = create(first);
+        String ack = "/" + id + "/ack";
+
+        send(runId, ack, ackBody(HASH, first, "js-1")).andExpect(status().isNoContent());
+        send(runId, ack, ackBody(HASH, first, "js-1")).andExpect(status().isNoContent());
+        send(runId, ack, ackBody(HASH, first, "js-2")).andExpect(status().isConflict());
+        assertThat(jdbc.queryForObject("select work_secret_hash from agent_session where id = ?", String.class, id))
+                .isEqualTo("js-1");
+    }
+
     private static String ackBody(String tokenHash, UUID exec, String jobSecretHash) {
         return "{\"tokenHash\":\"" + tokenHash + "\",\"nodeExecutionId\":\"" + exec + "\",\"jobSecretHash\":\""
                 + jobSecretHash + "\"}";

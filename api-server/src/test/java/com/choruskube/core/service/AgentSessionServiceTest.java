@@ -336,6 +336,31 @@ class AgentSessionServiceTest extends SharedContextTest {
     }
 
     @Test
+    void acknowledge_firstNode_recordsItsSecretOnce() {
+        UUID first = UUID.randomUUID();
+        UUID id = service.create(runId, SPEC, TOKEN, first, Instant.now().plusSeconds(600));
+
+        assertThat(service.acknowledge(id, TOKEN, first, "h1")).isTrue();
+        assertThat(service.acknowledge(id, TOKEN, first, "h1")).isTrue();
+        assertThat(service.acknowledge(id, TOKEN, first, "h2")).isFalse();
+
+        var s = service.find(id).orElseThrow();
+        assertThat(s.getWorkSecretHash()).isEqualTo("h1");
+        assertThat(s.getState()).isEqualTo("busy");
+        assertThat(s.isHello()).isFalse();
+    }
+
+    @Test
+    void acknowledge_firstNode_doesNotMakeThePodClaimable() {
+        UUID first = UUID.randomUUID();
+        UUID id = service.create(runId, SPEC, TOKEN, first, Instant.now().plusSeconds(600));
+        assertThat(service.acknowledge(id, TOKEN, first, "h1")).isTrue();
+        service.finished(id, first, true);
+
+        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}")).isEmpty();
+    }
+
+    @Test
     void claim_prefersIdleOverCleaning() {
         UUID cleaning = service.create(
                 runId, SPEC, "hash-c", UUID.randomUUID(), Instant.now().plusSeconds(600));

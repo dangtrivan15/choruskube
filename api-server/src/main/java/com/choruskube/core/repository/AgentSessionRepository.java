@@ -62,13 +62,14 @@ public interface AgentSessionRepository extends JpaRepository<AgentSession, UUID
             @Param("work") String work,
             @Param("freshAfter") Instant freshAfter);
 
+    // A first node arrives acknowledged with no secret hash; its loop records the hash once here.
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(
             value = "update agent_session set work_acknowledged = true, work_secret_hash = :secretHash,"
                     + " last_seen_at = :now"
                     + " where id = :id and token_hash = :tokenHash and state = 'busy'"
                     + " and bound_node_execution_id = :execId"
-                    + " and (work_acknowledged = false or work_secret_hash = :secretHash)",
+                    + " and (work_acknowledged = false or work_secret_hash is null or work_secret_hash = :secretHash)",
             nativeQuery = true)
     int acknowledge(
             @Param("id") UUID id,
