@@ -30,10 +30,13 @@ build_image() {
 }
 
 if [ "$DO_IMAGES" = "1" ]; then
-  echo "--- Building agent images (agent-base:latest → claude-code:latest → claude-code:e2e) ---"
+  echo "--- Building agent images (agent-base[-files]:latest → claude-code:latest → claude-code:e2e) ---"
+  # Without --target, docker build builds a Dockerfile's last stage: agent-base here.
+  docker build --target agent-base-files -t agent-base-files:latest "${REPO_ROOT}/agent-images/agent-base"
   build_image agent-base:latest \
     "${REPO_ROOT}/agent-images/agent-base" "${REPO_ROOT}/agent-images/agent-base/Dockerfile"
   docker build --build-arg AGENT_BASE_IMAGE=agent-base:latest \
+    --build-arg AGENT_BASE_FILES_IMAGE=agent-base-files:latest \
     -f "${REPO_ROOT}/agent-images/claude-code/Dockerfile" \
     -t claude-code:latest "${REPO_ROOT}/agent-images/claude-code"
   # The e2e derivative just layers the mock-agent onto claude-code:latest — a cheap local build.

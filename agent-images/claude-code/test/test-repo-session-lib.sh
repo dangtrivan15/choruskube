@@ -399,7 +399,7 @@ BASH_MAX_MS=$(sed -n 's/.*export BASH_DEFAULT_TIMEOUT_MS=[0-9]* BASH_MAX_TIMEOUT
 grep -q '^source "\$RT_DIR/repo-session-lib.sh"$' "$ADAPTER" \
   && ok "the adapter sources repo-session-lib.sh" || fail "the adapter sources repo-session-lib.sh"
 DOCKERFILE="$IMAGE_DIR/Dockerfile"
-grep -q '^COPY repo-session-lib.sh /usr/local/bin/repo-session-lib.sh$' "$DOCKERFILE" \
+grep -q '^COPY --chmod=0755 repo-session-lib.sh /usr/local/bin/repo-session-lib.sh$' "$DOCKERFILE" \
   && ok "repo-session-lib.sh is copied into the image" || fail "repo-session-lib.sh is copied into the image"
 grep -q '^COPY repo-session/ /usr/local/lib/choruskube/repo-session/$' "$DOCKERFILE" \
   && ok "repo-session/ is copied into the image" || fail "repo-session/ is copied into the image"

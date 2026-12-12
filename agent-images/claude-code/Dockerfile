@@ -1,8 +1,23 @@
 # agent-images/claude-code/Dockerfile
-# A bare `docker build` falls back to the published base, which can predate the tools in
-# this commit's agent-base; docker-bake.hcl binds the arg to the same-commit target.
+# claude-code-files (agent-base-files plus this adapter) changes several times a day; claude-code-base
+# (agent-base plus the CLI, its settings and the skills) rarely does. claude-code is the two, files last.
+# A plain `docker build` builds the last stage, falling back to the published agent-base and
+# agent-base-files, which can predate this commit's tools; docker-bake.hcl binds both to its targets.
 ARG AGENT_BASE_IMAGE=registry.choruskube.com/agent-base:latest
-FROM ${AGENT_BASE_IMAGE}
+ARG AGENT_BASE_FILES_IMAGE=registry.choruskube.com/agent-base-files:latest
+
+FROM ${AGENT_BASE_FILES_IMAGE} AS claude-code-files
+
+# The adapter sources quota-lib.sh and repo-session-lib.sh from its own directory, so they stay beside it.
+COPY --chmod=0755 quota-lib.sh /usr/local/bin/quota-lib.sh
+COPY --chmod=0755 repo-session-lib.sh /usr/local/bin/repo-session-lib.sh
+COPY --chmod=0755 agent-runtime-claude-code /usr/local/bin/agent-runtime-claude-code
+
+# The ask_repos MCP server, its runner and the repo-session prompt; repo-session-lib.sh
+# points mcp.json and the system prompt at these paths.
+COPY repo-session/ /usr/local/lib/choruskube/repo-session/
+
+FROM ${AGENT_BASE_IMAGE} AS claude-code-base
 
 USER root
 
@@ -16,18 +31,6 @@ USER root
 # which model the `deep` and `fast` tiers resolve to.
 ARG CLAUDE_CODE_VERSION=2.1.280
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
-
-# The adapter sources quota-lib.sh and repo-session-lib.sh from its own directory, so they stay beside it.
-COPY quota-lib.sh /usr/local/bin/quota-lib.sh
-COPY repo-session-lib.sh /usr/local/bin/repo-session-lib.sh
-COPY agent-runtime-claude-code /usr/local/bin/agent-runtime-claude-code
-RUN chmod +x /usr/local/bin/agent-runtime-claude-code \
-    /usr/local/bin/quota-lib.sh \
-    /usr/local/bin/repo-session-lib.sh
-
-# The ask_repos MCP server, its runner and the repo-session prompt; repo-session-lib.sh
-# points mcp.json and the system prompt at these paths.
-COPY repo-session/ /usr/local/lib/choruskube/repo-session/
 
 # Disable telemetry, update checks, and other non-essential network traffic.
 # Set via ENV (not settings.json) so it applies to all processes in the container.
@@ -60,3 +63,8 @@ COPY --chown=agent:agent skills/ /home/agent/.claude/skills/
 
 USER 1000
 WORKDIR /workspace
+
+FROM claude-code-base AS claude-code
+
+# Last, here and in every image built on claude-code-base: a changed layer rebuilds every layer after it.
+COPY --from=claude-code-files / /

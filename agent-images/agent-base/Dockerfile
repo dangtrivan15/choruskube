@@ -1,5 +1,43 @@
 # agent-images/agent-base/Dockerfile
-FROM debian:bookworm-slim
+# agent-base-files is the driver and its tools, which change several times a day; agent-base is the
+# system they run on. Each agent image copies the files in as its LAST layer, since a changed layer
+# rebuilds every layer after it. A plain `docker build` builds the last stage: keep agent-base last.
+
+# Only root-owned paths under /usr/local: copying this image onto another gives each directory in it
+# this image's owner and mode, so a path under $HOME here would change $HOME's owner in every agent image.
+FROM scratch AS agent-base-files
+
+# Helper scripts
+COPY --chmod=0755 report-result /usr/local/bin/report-result
+COPY --chmod=0755 fetch-github-token /usr/local/bin/fetch-github-token
+COPY --chmod=0755 check-decision /usr/local/bin/check-decision
+COPY --chmod=0755 list-decisions /usr/local/bin/list-decisions
+COPY --chmod=0755 send-heartbeat /usr/local/bin/send-heartbeat
+COPY --chmod=0755 send-callback /usr/local/bin/send-callback
+COPY --chmod=0755 record-base /usr/local/bin/record-base
+COPY --chmod=0755 artifact /usr/local/bin/artifact
+COPY --chmod=0755 create-proposal /usr/local/bin/create-proposal
+COPY --chmod=0755 list-proposals /usr/local/bin/list-proposals
+COPY --chmod=0755 register-pr /usr/local/bin/register-pr
+COPY --chmod=0755 check-prs /usr/local/bin/check-prs
+COPY --chmod=0755 update-proposal /usr/local/bin/update-proposal
+COPY --chmod=0755 create-story /usr/local/bin/create-story
+COPY --chmod=0755 create-task /usr/local/bin/create-task
+COPY --chmod=0755 create-dependency /usr/local/bin/create-dependency
+COPY --chmod=0755 create-milestone /usr/local/bin/create-milestone
+COPY --chmod=0755 get-roadmap-graph /usr/local/bin/get-roadmap-graph
+COPY --chmod=0755 propose-roadmap /usr/local/bin/propose-roadmap
+COPY --chmod=0755 update-task-status /usr/local/bin/update-task-status
+COPY --chmod=0755 run-all-tests /usr/local/bin/run-all-tests
+COPY harvest-junit.js /usr/local/bin/harvest-junit.js
+COPY system_prompt.md /usr/local/share/choruskube/system_prompt.md
+COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY --chmod=0755 session-loop /usr/local/bin/session-loop
+COPY --chmod=0755 sanitize-clone /usr/local/bin/sanitize-clone
+COPY session-tree-lib.sh /usr/local/lib/choruskube/session-tree-lib.sh
+COPY --chmod=0755 heavy-job-shim /usr/local/lib/choruskube/heavy-shims/heavy-job-shim
+
+FROM debian:bookworm-slim AS agent-base
 
 # Some networks restrict outbound traffic to 443, so apt has to reach the mirror
 # over HTTPS from its very first request. bookworm-slim ships no CA bundle (that is
@@ -47,64 +85,11 @@ RUN install -m 0755 -d /etc/apt/keyrings \
 # Create non-root user
 RUN groupadd -g 1000 agent && useradd -u 1000 -g agent -m agent
 
-# Copy helper scripts
-COPY report-result /usr/local/bin/report-result
-COPY fetch-github-token /usr/local/bin/fetch-github-token
-COPY check-decision /usr/local/bin/check-decision
-COPY list-decisions /usr/local/bin/list-decisions
-COPY send-heartbeat /usr/local/bin/send-heartbeat
-COPY send-callback /usr/local/bin/send-callback
-COPY record-base /usr/local/bin/record-base
-COPY artifact /usr/local/bin/artifact
-COPY create-proposal /usr/local/bin/create-proposal
-COPY list-proposals /usr/local/bin/list-proposals
-COPY register-pr /usr/local/bin/register-pr
-COPY check-prs /usr/local/bin/check-prs
-COPY update-proposal /usr/local/bin/update-proposal
-COPY create-story /usr/local/bin/create-story
-COPY create-task /usr/local/bin/create-task
-COPY create-dependency /usr/local/bin/create-dependency
-COPY create-milestone /usr/local/bin/create-milestone
-COPY get-roadmap-graph /usr/local/bin/get-roadmap-graph
-COPY propose-roadmap /usr/local/bin/propose-roadmap
-COPY update-task-status /usr/local/bin/update-task-status
-COPY run-all-tests /usr/local/bin/run-all-tests
-COPY harvest-junit.js /usr/local/bin/harvest-junit.js
-COPY system_prompt.md /usr/local/share/choruskube/system_prompt.md
-COPY entrypoint.sh /usr/local/bin/entrypoint.sh
-COPY session-loop /usr/local/bin/session-loop
-COPY sanitize-clone /usr/local/bin/sanitize-clone
-COPY session-tree-lib.sh /usr/local/lib/choruskube/session-tree-lib.sh
-RUN chmod +x /usr/local/bin/report-result \
-    /usr/local/bin/fetch-github-token \
-    /usr/local/bin/check-decision \
-    /usr/local/bin/list-decisions \
-    /usr/local/bin/send-heartbeat \
-    /usr/local/bin/send-callback \
-    /usr/local/bin/record-base \
-    /usr/local/bin/artifact \
-    /usr/local/bin/create-proposal \
-    /usr/local/bin/list-proposals \
-    /usr/local/bin/register-pr \
-    /usr/local/bin/check-prs \
-    /usr/local/bin/update-proposal \
-    /usr/local/bin/create-story \
-    /usr/local/bin/create-task \
-    /usr/local/bin/create-dependency \
-    /usr/local/bin/create-milestone \
-    /usr/local/bin/get-roadmap-graph \
-    /usr/local/bin/propose-roadmap \
-    /usr/local/bin/update-task-status \
-    /usr/local/bin/run-all-tests \
-    /usr/local/bin/session-loop \
-    /usr/local/bin/sanitize-clone \
-    /usr/local/bin/entrypoint.sh
-
-# Heavy-tool shims: PATH-first symlinks that serialize memory-heavy tools pod-wide.
+# Heavy-tool shims: PATH-first symlinks that serialize memory-heavy tools pod-wide. Their target,
+# heavy-job-shim, arrives with agent-base-files; the directory joins PATH only at run time.
 # util-linux (flock) is Essential in bookworm; the assert fails the build if that changes.
-COPY heavy-job-shim /usr/local/lib/choruskube/heavy-shims/heavy-job-shim
 RUN command -v flock \
-    && chmod +x /usr/local/lib/choruskube/heavy-shims/heavy-job-shim \
+    && mkdir -p /usr/local/lib/choruskube/heavy-shims \
     && cd /usr/local/lib/choruskube/heavy-shims \
     && for t in go npm yarn pnpm npx pytest mvn tsc vitest jest cargo; do ln -s heavy-job-shim "$t"; done
 

@@ -207,7 +207,7 @@ grep -q 'if \[ -z "\$QUOTA_RESET_AT" \] && \[ -n "\$MISSING_FILES" \]' "$ENTRYPO
   || fail "artifact branch cannot overwrite the quota reason"
 
 # --- Test 21: the library ships in the image ---
-grep -q 'COPY quota-lib.sh' "$(dirname "${BASH_SOURCE[0]}")/../Dockerfile" \
+grep -q '^COPY --chmod=0755 quota-lib.sh /usr/local/bin/quota-lib.sh$' "$(dirname "${BASH_SOURCE[0]}")/../Dockerfile" \
   && ok "quota-lib.sh is copied into the image" || fail "quota-lib.sh is copied into the image"
 
 # --- Test 22: every post-detection failure-message `if` is guarded on QUOTA_RESET_AT ---
