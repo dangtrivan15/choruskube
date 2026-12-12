@@ -72,6 +72,10 @@ public interface NodeExecutionRepository
 
     boolean existsByJobSecretHash(String jobSecretHash);
 
+    /** The hash on the execution row itself, for a node whose secret no session recorded. */
+    boolean existsByIdAndWorkflowRunIdAndJobSecretHashAndStatusIn(
+            UUID id, UUID workflowRunId, String jobSecretHash, Collection<NodeExecutionStatus> statuses);
+
     /** Backs {@link com.choruskube.core.config.RunScopeInterceptor}'s per-request membership check. */
     boolean existsByIdAndWorkflowRunId(UUID id, UUID workflowRunId);
 

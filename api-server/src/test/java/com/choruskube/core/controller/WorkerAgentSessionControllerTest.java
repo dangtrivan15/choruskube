@@ -599,4 +599,71 @@ class WorkerAgentSessionControllerTest extends SharedContextTest {
         jdbc.update("delete from workflow_run where id = ?", run);
         jdbc.update("delete from graph_template where id = ?", template);
     }
+
+    private ResultActions verify(UUID run, UUID exec, String body) throws Exception {
+        return mockMvc.perform(post("/worker/runs/{r}/node-executions/{e}/agent-session/verify", run, exec)
+                .header("Authorization", AUTH)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body));
+    }
+
+    private static String verifyBody(String hash) {
+        return "{\"jobSecretHash\":\"" + hash + "\"}";
+    }
+
+    @Test
+    void verify_204ForTheNodesOwnSecret_404AlikeForEveryRefusal() throws Exception {
+        UUID first = exec();
+        UUID id = create(first);
+        send(runId, "/" + id + "/ack", ackBody(HASH, first, "js-1")).andExpect(status().isNoContent());
+
+        verify(runId, first, verifyBody("js-1")).andExpect(status().isNoContent());
+
+        String wrongHash = verify(runId, first, verifyBody("js-2"))
+                .andExpect(status().isNotFound())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        jdbc.update("update node_execution set status = 'completed' where id = ?", first);
+        String finished = verify(runId, first, verifyBody("js-1"))
+                .andExpect(status().isNotFound())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        assertThat(wrongHash).isNotBlank().isEqualTo(finished);
+        assertThat(wrongHash).doesNotContain("js-");
+        // An unknown execution is refused by the run-scope interceptor before the route runs.
+        verify(runId, UUID.randomUUID(), verifyBody("js-1")).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void verify_blankHash_is400() throws Exception {
+        UUID first = exec();
+        verify(runId, first, "{}").andExpect(status().isBadRequest());
+        verify(runId, first, verifyBody(" ")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void verify_withoutAFleetToken_is401() throws Exception {
+        UUID first = exec();
+        mockMvc.perform(post("/worker/runs/{r}/node-executions/{e}/agent-session/verify", runId, first)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(verifyBody("js-1")))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void verify_execOfAnotherRun_is404() throws Exception {
+        UUID first = exec();
+        UUID id = create(first);
+        send(runId, "/" + id + "/ack", ackBody(HASH, first, "js-1")).andExpect(status().isNoContent());
+        UUID otherTemplate = UUID.randomUUID();
+        UUID otherRun = seedRunFor(otherTemplate);
+        try {
+            verify(otherRun, first, verifyBody("js-1")).andExpect(status().isNotFound());
+        } finally {
+            jdbc.update("delete from workflow_run where graph_template_id = ?", otherTemplate);
+            jdbc.update("delete from graph_template where id = ?", otherTemplate);
+        }
+    }
 }

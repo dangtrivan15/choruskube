@@ -131,4 +131,17 @@ public interface AgentSessionRepository extends JpaRepository<AgentSession, UUID
                     + " and work_acknowledged = false",
             nativeQuery = true)
     int abandon(@Param("id") UUID id, @Param("execId") UUID execId, @Param("now") Instant now);
+
+    /** True when a busy, acknowledged session of the run is bound to a live execution with this secret hash. */
+    @Query(value = """
+            select exists (
+                select 1 from agent_session s
+                  join node_execution ne on ne.id = s.bound_node_execution_id
+                 where s.workflow_run_id = :runId and ne.workflow_run_id = :runId
+                   and ne.id = :execId and ne.status::text in ('pending', 'running')
+                   and s.state = 'busy' and s.work_acknowledged = true
+                   and s.work_secret_hash = :secretHash)
+            """, nativeQuery = true)
+    boolean existsLiveNodeSecret(
+            @Param("runId") UUID runId, @Param("execId") UUID execId, @Param("secretHash") String secretHash);
 }

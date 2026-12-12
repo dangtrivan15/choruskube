@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.model.AgentSession;
 import com.choruskube.core.repository.AgentSessionRepository;
+import com.choruskube.core.repository.NodeExecutionRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import java.time.Clock;
 import java.time.Duration;
@@ -42,6 +43,9 @@ class AgentSessionServiceTest extends SharedContextTest {
     private WorkflowRunRepository runRepo;
 
     @Autowired
+    private NodeExecutionRepository execRepo;
+
+    @Autowired
     private JdbcTemplate jdbc;
 
     @Autowired
@@ -50,6 +54,7 @@ class AgentSessionServiceTest extends SharedContextTest {
     private TransactionTemplate tx;
     private UUID templateId;
     private UUID runId;
+    private UUID definitionId;
 
     @BeforeEach
     void seedRun() {
@@ -68,6 +73,39 @@ class AgentSessionServiceTest extends SharedContextTest {
     void cleanUp() {
         jdbc.update("delete from workflow_run where id = ?", runId);
         jdbc.update("delete from graph_template where id = ?", templateId);
+        if (definitionId != null) {
+            jdbc.update("delete from node_definition where id = ?", definitionId);
+        }
+    }
+
+    /** A real execution of the seeded run, in {@code status}: the secret check reads its row. */
+    private UUID seedExec(UUID run, String status) {
+        if (definitionId == null) {
+            definitionId = UUID.randomUUID();
+            jdbc.update(
+                    "insert into node_definition (id, name, executor_type) values (?, ?, 'script')",
+                    definitionId,
+                    "d-" + definitionId);
+        }
+        UUID nodeId = UUID.randomUUID();
+        UUID exec = UUID.randomUUID();
+        jdbc.update(
+                "insert into template_node (id, graph_template_id, node_definition_id, label) values (?, ?, ?, 'n')",
+                nodeId,
+                templateId,
+                definitionId);
+        jdbc.update(
+                "insert into node_execution (id, workflow_run_id, template_node_id, graph_version, status)"
+                        + " values (?, ?, ?, 1, cast(? as node_execution_status))",
+                exec,
+                run,
+                nodeId,
+                status);
+        return exec;
+    }
+
+    private void setStatus(UUID exec, String status) {
+        jdbc.update("update node_execution set status = cast(? as node_execution_status) where id = ?", status, exec);
     }
 
     private UUID idleSession() {
@@ -171,8 +209,8 @@ class AgentSessionServiceTest extends SharedContextTest {
     @Test
     void claim_judgesFreshnessByTheServiceClock() {
         idleSession();
-        AgentSessionService twoMinutesLater =
-                new AgentSessionService(repo, runRepo, Clock.offset(Clock.systemUTC(), Duration.ofMinutes(2)));
+        AgentSessionService twoMinutesLater = new AgentSessionService(
+                repo, runRepo, execRepo, Clock.offset(Clock.systemUTC(), Duration.ofMinutes(2)));
 
         assertThat(twoMinutesLater.claim(runId, SPEC, UUID.randomUUID(), "{}")).isEmpty();
         assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}")).isPresent();
@@ -592,5 +630,87 @@ class AgentSessionServiceTest extends SharedContextTest {
 
         assertThat(service.abandon(id, next)).isFalse();
         assertThat(state(id)).isEqualTo("busy");
+    }
+
+    @Test
+    void nodeSecretValid_onlyForTheBusyAcknowledgedSessionBoundToTheNode() {
+        UUID first = seedExec(runId, "running");
+        UUID id = service.create(runId, SPEC, TOKEN, first, Instant.now().plusSeconds(600));
+        assertThat(service.acknowledge(id, TOKEN, first, "h1")).isTrue();
+
+        assertThat(service.nodeSecretValid(runId, first, "h1")).isTrue();
+        assertThat(service.nodeSecretValid(runId, first, "h2")).isFalse();
+        assertThat(service.nodeSecretValid(UUID.randomUUID(), first, "h1")).isFalse();
+    }
+
+    @Test
+    void nodeSecretValid_falseOnceTheNodeFinishes() {
+        UUID first = seedExec(runId, "running");
+        UUID id = service.create(runId, SPEC, TOKEN, first, Instant.now().plusSeconds(600));
+        service.acknowledge(id, TOKEN, first, "h1");
+        assertThat(service.finished(id, first, true)).isTrue();
+
+        assertThat(service.nodeSecretValid(runId, first, "h1")).isFalse();
+    }
+
+    @Test
+    void nodeSecretValid_falseForTheEarlierNodeAndForAnUnacknowledgedClaim() {
+        UUID first = seedExec(runId, "running");
+        UUID id = service.create(runId, SPEC, TOKEN, first, Instant.now().plusSeconds(600));
+        service.acknowledge(id, TOKEN, first, "h1");
+        service.hello(id, TOKEN);
+        service.finished(id, first, true);
+        service.release(id, TOKEN);
+        UUID next = seedExec(runId, "running");
+        assertThat(service.claim(runId, SPEC, next, "{}")).contains(id);
+
+        assertThat(service.nodeSecretValid(runId, first, "h1")).isFalse();
+        assertThat(service.nodeSecretValid(runId, next, "h2")).isFalse();
+        assertThat(service.acknowledge(id, TOKEN, next, "h2")).isTrue();
+        assertThat(service.nodeSecretValid(runId, next, "h2")).isTrue();
+    }
+
+    @Test
+    void nodeSecretValid_falseForAnEndedSessionEvenWithTheHash() {
+        UUID first = seedExec(runId, "running");
+        UUID id = service.create(runId, SPEC, TOKEN, first, Instant.now().plusSeconds(600));
+        service.hello(id, TOKEN);
+        service.finished(id, first, true);
+        service.release(id, TOKEN);
+        UUID next = seedExec(runId, "running");
+        service.claim(runId, SPEC, next, "{}");
+        service.acknowledge(id, TOKEN, next, "h2");
+        assertThat(service.nodeSecretValid(runId, next, "h2")).isTrue();
+
+        assertThat(service.end(id, TOKEN)).isTrue();
+
+        assertThat(service.nodeSecretValid(runId, next, "h2")).isFalse();
+    }
+
+    @Test
+    void nodeSecretValid_falseWhenTheExecutionIsNoLongerLive() {
+        UUID first = seedExec(runId, "running");
+        UUID id = service.create(runId, SPEC, TOKEN, first, Instant.now().plusSeconds(600));
+        service.acknowledge(id, TOKEN, first, "h1");
+        assertThat(service.nodeSecretValid(runId, first, "h1")).isTrue();
+
+        for (String status : new String[] {"completed", "awaiting_human", "finalizing", "paused"}) {
+            setStatus(first, status);
+            assertThat(service.nodeSecretValid(runId, first, "h1")).as(status).isFalse();
+        }
+        setStatus(first, "pending");
+        assertThat(service.nodeSecretValid(runId, first, "h1")).isTrue();
+    }
+
+    @Test
+    void nodeSecretValid_acceptsTheHashRecordedOnALiveExecution() {
+        UUID exec = seedExec(runId, "running");
+        jdbc.update("update node_execution set job_secret_hash = 'h' where id = ?", exec);
+
+        assertThat(service.nodeSecretValid(runId, exec, "h")).isTrue();
+        assertThat(service.nodeSecretValid(runId, exec, "other")).isFalse();
+        assertThat(service.nodeSecretValid(UUID.randomUUID(), exec, "h")).isFalse();
+        setStatus(exec, "completed");
+        assertThat(service.nodeSecretValid(runId, exec, "h")).isFalse();
     }
 }
