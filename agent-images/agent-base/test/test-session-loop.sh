@@ -1157,15 +1157,12 @@ else
 fi
 
 # --- Test 45: DinD that clean-up can never read ends the pod at start, as a default socket does ---
-# A DOCKER_HOST that is not tcp://, or DinD TLS with no readable client certificates, is fixed for the
-# pod's life: every clean-up would fail it, so the pod serves one node with no hello, saying why. The
-# docker CLI looks for certificates in its config dir when DOCKER_CERT_PATH is unset, and a root
-# loop's own is empty.
-for CASE in unix-docker-host tls-no-cert-path tls-cert-path-missing-key tls-complete-certs; do
+# A DOCKER_HOST that is not tcp://, or DinD TLS with a certificate missing, is fixed for the pod's life:
+# every clean-up would fail, so the pod serves one node with no hello. A root loop's own config dir is empty.
+for CASE in unix-docker-host tls-no-cert-path tls-missing-key tls-missing-cert tls-missing-ca tls-complete-certs; do
   SB=$(new_sandbox "docker-unusable-$CASE")
   mkdir -p "$SB/certs" "$SB/no-docker-config"
-  : > "$SB/certs/ca.pem" && : > "$SB/certs/cert.pem"
-  [ "$CASE" != tls-complete-certs ] || : > "$SB/certs/key.pem"
+  for f in ca cert key; do [ "$CASE" = "tls-missing-$f" ] || : > "$SB/certs/$f.pem"; done
   start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
     '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
   node_config exec-1 > "$SB/workspace/config.json"
@@ -1178,7 +1175,7 @@ for CASE in unix-docker-host tls-no-cert-path tls-cert-path-missing-key tls-comp
       run_loop "$SB" DOCKER_HOST="tcp://127.0.0.1:$PORT" DOCKER_TLS_VERIFY=1 DOCKER_CONFIG="$SB/no-docker-config"
       WHY='DOCKER_TLS_VERIFY is set but DOCKER_CERT_PATH'
       ;;
-    tls-cert-path-missing-key)
+    tls-missing-*)
       run_loop "$SB" DOCKER_HOST="tcp://127.0.0.1:$PORT" DOCKER_TLS_VERIFY=1 DOCKER_CERT_PATH="$SB/certs"
       WHY='DOCKER_TLS_VERIFY is set but DOCKER_CERT_PATH'
       ;;
