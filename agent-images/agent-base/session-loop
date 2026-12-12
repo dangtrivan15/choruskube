@@ -47,9 +47,11 @@ PATH="$LOOP_PATH"
 RUN=$(jq -r '.run_id // empty' "$FIRST_CONFIG" 2>/dev/null || true)
 RUNTIME=$(jq -r '.runtime // empty' "$FIRST_CONFIG" 2>/dev/null || true)
 FIRST_CALLBACK_URL=$(jq -r '.callback_url // empty' "$FIRST_CONFIG" 2>/dev/null || true)
-# The first node runs with the secret the Worker minted into the pod's environment.
 NODE_ID=$(jq -r '.node_execution_id // empty' "$FIRST_CONFIG" 2>/dev/null || true)
+# The first node's secret is the pod's when its Worker minted one, else minted once the session is
+# known. Like a pulled node's, it reaches only its node's environment, never the loop's other children.
 NODE_SECRET="${JOB_SECRET:-}"
+unset JOB_SECRET
 NODE_CALLBACK_URL="$FIRST_CALLBACK_URL"
 # The token, session and run are spliced into curl's config, so each must be one plain word.
 TOKEN_RE='^[A-Za-z0-9._~+/=-]+$'
@@ -75,6 +77,13 @@ report_failure() {
     tries=$((tries + 1))
   done
   log "reported node $NODE_ID failed (HTTP $status)"
+}
+
+# report_no_agent_user: a root loop that cannot run a node as AGENT_UID runs none. It reports the
+# first node failed only once its secret is settled: a minted one authenticates only after its ack.
+report_no_agent_user() {
+  report_failure "the agent pod cannot run a node as uid $AGENT_UID: no passwd entry, or setpriv failed"
+  exit 1
 }
 
 # exec_as_agent <command...>: execs the command, as the agent user when the loop is root, with
@@ -103,6 +112,7 @@ as_agent() { (exec_as_agent "$@"); }
 HOME_DIR="${HOME:+${HOME%/}}"
 NODE_UID=$(id -u)
 AS_ROOT=0
+NO_AGENT_USER=0
 AS_AGENT=()
 AGENT_ENV=()
 ENV_BIN=$(command -v env) || ENV_BIN=""
@@ -127,8 +137,8 @@ if [ "$NODE_UID" = 0 ]; then
   if [ -z "$AGENT_USER" ] || ! [[ "$AGENT_GID" =~ ^[0-9]+$ ]] || [ -z "$AGENT_HOME" ] || [ -z "$ENV_BIN" ] \
     || [ -z "$setpriv_bin" ] || ! as_agent true; then
     log "cannot run a node as uid $AGENT_UID; refusing to run it as root"
-    report_failure "the agent pod cannot run a node as uid $AGENT_UID: no passwd entry, or setpriv failed"
-    exit 1
+    # Every path that would run a node calls report_no_agent_user first.
+    NO_AGENT_USER=1
   fi
   HOME_DIR="${AGENT_HOME%/}"
   NODE_UID="$AGENT_UID"
@@ -142,9 +152,22 @@ fi
 WORK_FILE="$STATE_DIR/work.json"
 RESPONSE_FILE="$STATE_DIR/response.json"
 
-if [ -z "$LOOP_TOKEN" ] || [ -z "$LOOP_SESSION" ]; then
+# run_without_session <why>: execs the driver on the first node as a pod without a session does. A
+# pod that holds no JOB_SECRET does not run it: a secret minted here is acknowledged only on a session.
+run_without_session() {
+  if [ -z "$NODE_SECRET" ]; then
+    log "$1, and the pod holds no JOB_SECRET; not running node ${NODE_ID:-?}"
+    exit 1
+  fi
+  [ "$NO_AGENT_USER" != 1 ] || report_no_agent_user
+  log "$1; running the node without one"
+  export JOB_SECRET="$NODE_SECRET"
   PATH="$NODE_PATH"
   exec_as_agent "$DRIVER"
+}
+
+if [ -z "$LOOP_TOKEN" ] || [ -z "$LOOP_SESSION" ]; then
+  run_without_session "no session"
 fi
 
 WORKER_URL="$FIRST_CALLBACK_URL"
@@ -160,9 +183,7 @@ state_dir() {
 
 if ! [[ "$LOOP_TOKEN" =~ $TOKEN_RE && "$LOOP_SESSION" =~ $ID_RE && "$RUN" =~ $ID_RE ]] || [ -z "$WORKER_URL" ] \
   || ! { state_dir && cp "$FIRST_CONFIG" "$NODE_CONFIG" && chmod 644 "$NODE_CONFIG"; }; then
-  log "no usable session; running the node without one"
-  PATH="$NODE_PATH"
-  exec_as_agent "$DRIVER"
+  run_without_session "no usable session"
 fi
 
 unset SNAPSHOT_DIGEST
@@ -239,16 +260,17 @@ end_session() {
   esac
 }
 
-# run_node <job secret> <work file>: runs the driver on NODE_CONFIG, in a process group of its own so
-# clean-up finds what it leaves running. A pulled node (a work file) gets the work's env and its own
-# secret; the first node keeps the pod's. Sets NODE_RC.
+# run_node <job secret> <work file>: runs the driver on NODE_CONFIG with the node's own secret, in a
+# process group of its own so clean-up finds what it leaves running. A pulled node (a work file) also
+# gets the work's env; the first node keeps the pod's. Sets NODE_RC.
 run_node() {
   NODE_RC=0
   set -m
   (
     if [ -n "$2" ]; then
-      node_env "$1" "$2"
+      node_env "$2"
     fi
+    export JOB_SECRET="$1"
     export PATH="$NODE_PATH"
     export CHORUSKUBE_CONFIG="$NODE_CONFIG"
     exec_as_agent "$DRIVER" < /dev/null
@@ -258,9 +280,9 @@ run_node() {
   wait "$DRIVER_PGID" || NODE_RC=$?
 }
 
-# node_env <job secret> <work file>, in the node's subshell: AGENT_ENV becomes the work's env, for the
-# node alone, since a work key set in this shell could rename its commands. The Worker's per-node
-# variables are CHORUSKUBE_-prefixed, so a pulled node gets only the work's.
+# node_env <work file>, in the node's subshell: AGENT_ENV becomes the work's env, for the node alone,
+# since a work key set in this shell could rename its commands. The Worker's per-node variables are
+# CHORUSKUBE_-prefixed, so a pulled node gets only the work's.
 node_env() {
   local name value
   for name in $(compgen -e); do
@@ -273,18 +295,17 @@ node_env() {
       log "the work's env names read-only $name; skipped"
       continue
     fi
-    value=$(jq -j --arg k "$name" '.env[$k] | tostring' "$2"; printf x)
+    value=$(jq -j --arg k "$name" '.env[$k] | tostring' "$1"; printf x)
     AGENT_ENV+=("$name=${value%x}")
-  done < <(jq -r '.env | if type == "object" then keys[] else empty end | select(test("\\A[A-Za-z_][A-Za-z0-9_]*\\z"))' "$2")
-  export JOB_SECRET="$1"
+  done < <(jq -r '.env | if type == "object" then keys[] else empty end | select(test("\\A[A-Za-z_][A-Za-z0-9_]*\\z"))' "$1")
 }
 
 # serve_one_node <why>: runs the first node and ends the pod, which is never offered to another. No
 # hello: it makes a pod claimable, and a claim before this end costs the next node its handover. A node
-# stopped before the pod started runs anyway, but no longer live, so the Worker's routes refuse it.
+# stopped before the pod started runs only on the pod's own secret, no longer live: the Worker refuses it.
 serve_one_node() {
   log "$1; this pod serves one node"
-  run_node "" ""
+  run_node "$NODE_SECRET" ""
   [ "$NODE_RC" -eq 0 ] || report_failure "the node's driver exited $NODE_RC before reporting a result"
   end_and_exit "$NODE_RC"
 }
@@ -702,6 +723,35 @@ take_work() {
   after_node
 }
 
+# ack_first_node: mints the first node's secret, as take_work does a pulled node's, unless the pod
+# holds one, and acknowledges its hash. A pod's own secret runs its node even when an older
+# api-server refuses that ack.
+ack_first_node() {
+  local minted=0 hash status
+  if [ -z "$NODE_SECRET" ]; then
+    NODE_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    minted=1
+  fi
+  hash=$(printf '%s' "$NODE_SECRET" | sha256sum | cut -d' ' -f1)
+  status=$(call_retrying POST ack "$(jq -n --arg id "$NODE_ID" --arg h "$hash" '{nodeExecutionId: $id, jobSecretHash: $h}')")
+  case "$status" in
+    2??) log "acknowledged node $NODE_ID"; return 0 ;;
+  esac
+  if [ "$minted" = 0 ]; then
+    log "could not acknowledge node $NODE_ID (HTTP $status); running it on the pod's secret"
+    return 0
+  fi
+  case "$status" in
+    # The session no longer holds the node: it ended before this pod started, as a stop ends it.
+    409) log "the session ended before the pod started; not running node $NODE_ID"; exit 0 ;;
+    401) refused ;;
+    *) log "could not acknowledge node $NODE_ID (HTTP $status); not running it"; exit 1 ;;
+  esac
+}
+
+ack_first_node
+[ "$NO_AGENT_USER" != 1 ] || report_no_agent_user
+
 NODE_CLONES=$(node_clones)
 
 runtime_resets || serve_one_node "runtime ${RUNTIME} cannot reset its agent between nodes"
@@ -723,14 +773,10 @@ case "$status" in
     log "the session ended before the pod started; not running node $NODE_ID"
     exit 0
     ;;
-  *)
-    log "the Worker did not accept this session (HTTP $status); running the node without one"
-    PATH="$NODE_PATH"
-    exec_as_agent "$DRIVER"
-    ;;
+  *) run_without_session "the Worker did not accept this session (HTTP $status)" ;;
 esac
 
-run_node "" ""
+run_node "$NODE_SECRET" ""
 after_node
 
 idle_since=$SECONDS
