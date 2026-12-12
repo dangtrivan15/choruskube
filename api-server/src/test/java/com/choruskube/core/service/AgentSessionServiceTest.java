@@ -464,9 +464,11 @@ class AgentSessionServiceTest extends SharedContextTest {
         assertThat(service.find(id).orElseThrow().getEndedAt()).isNotNull();
         UUID sibling = cleaningSession("hash-sibling");
         assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}"))
-                .as("a claim takes the run's healthy pod, never the ended one")
+                .as("a claim takes the run's healthy pod")
                 .contains(sibling);
-        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}")).isEmpty();
+        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}"))
+                .as("the ended pod is never claimed")
+                .isEmpty();
     }
 
     @Test
@@ -549,8 +551,11 @@ class AgentSessionServiceTest extends SharedContextTest {
         assertThat(service.find(id).orElseThrow().getEndedAt()).isNotNull();
         UUID sibling = cleaningSession("hash-sibling");
         assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}"))
-                .as("a claim takes the run's healthy pod, never the abandoned one")
+                .as("a claim takes the run's healthy pod")
                 .contains(sibling);
+        assertThat(service.claim(runId, SPEC, UUID.randomUUID(), "{}"))
+                .as("the abandoned pod is never claimed")
+                .isEmpty();
     }
 
     @Test
