@@ -1,6 +1,6 @@
 # A node runs as the agent user under a root session loop
 
-**Status:** current; its clean-up refusals are extended by [2026-12-12---01](2026-12-12---01-warm-pod-clean-up-refusals-exit-status-and-one-node-pods.md)
+**Status:** current; its clean-up refusals are extended by [2026-12-12---01](2026-12-12---01-warm-pod-clean-up-refusals-exit-status-and-one-node-pods.md); its statements that the loop logs a missing `DOCKER_CERT_PATH` at start and that a `DOCKER_HOST` other than tcp fails clean-up are partly superseded by [2026-12-12---02](2026-12-12---02-unreadable-dind-ends-a-warm-pod-at-start.md), under which the pod refuses both at start
 
 ## Context
 
