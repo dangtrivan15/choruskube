@@ -43,7 +43,7 @@ test.describe("Agent run-scope boundary", () => {
       workerRepo,
       cloneableProject,
     }) => {
-      test.setTimeout(300_000);
+      test.setTimeout(360_000);
 
       // The checked node holds until its run is cancelled, so agentWorkload finds it running.
       const runA = await startHeldRun(api, cloneableProject, held, "run-scope-a");
@@ -66,6 +66,7 @@ test.describe("Agent run-scope boundary", () => {
         const secretA = workloadA.jobSecret;
         // The Worker forwards no bare execution path, so the control reads one below it.
         const controlPath = expandPath(`${EXECUTION_SCOPED_PREFIX}/valid-decisions`, runA.id, execIdA);
+        const ownPathOfB = expandPath(`${EXECUTION_SCOPED_PREFIX}/valid-decisions`, runB.id, execIdB);
         // A node's processes can start before its Worker records the hash of its secret; until then every
         // route refuses it, and the refusals below would prove nothing.
         await expect.poll(() => probe(workloadA, "GET", controlPath, secretA), { timeout: 60_000 }).toBe(200);
@@ -83,6 +84,26 @@ test.describe("Agent run-scope boundary", () => {
             mismatches.push(`${label}: expected ${expected}, got ${status}`);
           }
         };
+        // The Worker re-resolves a stale cached hash under the run the path names: on another run's path
+        // that fails (503) and can drop the hash. So it is refreshed on `ownPath`, its execution's own run's
+        // path, before the probe and again before one retry of a 503.
+        const checkOutsideOwnRun = async (
+          label: string,
+          expected: number,
+          ownPath: string,
+          method: string,
+          path: string,
+        ) => {
+          const refreshThenProbe = async () => {
+            await probe(workloadA, "GET", ownPath, secretA);
+            return probe(workloadA, method, path, secretA);
+          };
+          const first = await refreshThenProbe();
+          const status = first === 503 ? await refreshThenProbe() : first;
+          if (status !== expected) {
+            mismatches.push(`${label}: expected ${expected}, got ${status}`);
+          }
+        };
 
         for (const op of ops) {
           const label = `${op.method} ${op.template}`;
@@ -95,15 +116,17 @@ test.describe("Agent run-scope boundary", () => {
             op.method,
             expandPath(op.template, runB.id, execIdB),
           );
-          await check(
+          await checkOutsideOwnRun(
             `${label} [B's execution in A's path]`,
             refused,
+            ownPathOfB,
             op.method,
             expandPath(op.template, runA.id, execIdB),
           );
-          await check(
+          await checkOutsideOwnRun(
             `${label} [A's execution in B's path]`,
             refused,
+            controlPath,
             op.method,
             expandPath(op.template, runB.id, execIdA),
           );

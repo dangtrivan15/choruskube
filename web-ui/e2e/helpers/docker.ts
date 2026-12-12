@@ -306,6 +306,43 @@ export function parseProbeOutput(stdout: string): ProbeResult {
   return { status, json: isObject ? (body as Record<string, unknown>) : {} };
 }
 
+/** One call a probe makes as a node: `path` is under the node's `api_server_url`, its Worker. */
+export interface ProbeRequest {
+  method: string;
+  path: string;
+  bearer: string;
+  body?: string;
+}
+
+/** What a probe runs: `docker` with `args`, writing `stdin` to it. */
+export interface ProbeInvocation {
+  args: string[];
+  stdin: string;
+}
+
+/**
+ * The invocation of {@link probeAsNode}, or of {@link probeAsEndedNode} given `ended`. The bearer goes
+ * only in curl's config on stdin: a failed `execFile` rejects with the full command line, which a test
+ * report would then print.
+ */
+export function probeInvocation(w: AgentWorkload, req: ProbeRequest, ended?: WorkloadNetwork): ProbeInvocation {
+  const args = ended
+    ? ["run", "--rm", "-i", "--pull", "never", "-u", AGENT_UID, "--network", ended.network]
+    : ["exec", "-i", "-u", AGENT_UID, w.container];
+  if (ended) {
+    args.push("--entrypoint", "curl", ended.image);
+  } else {
+    args.push("curl");
+  }
+  args.push("-q", "-K", "-", "-s", "-w", "\\n%{http_code}", "--max-time", "30", "-X", req.method);
+  if (req.body !== undefined) {
+    args.push("-H", "Content-Type: application/json", "--data-raw", req.body);
+  }
+  args.push(`${w.apiServerUrl}${req.path}`);
+  const stdin = `header = "Authorization: Bearer ${req.bearer.replace(/[\\"]/g, "\\$&")}"\n`;
+  return { args, stdin };
+}
+
 /**
  * Calls `path` under w's `api_server_url`, its Worker, from inside w's container as the node's own
  * CLIs do.
@@ -317,8 +354,8 @@ export async function probeAsNode(
   bearer: string,
   body?: string,
 ): Promise<ProbeResult> {
-  const curl = ["exec", "-i", "-u", AGENT_UID, w.container, "curl"];
-  return curlAsNode("probeAsNode", curl, w, method, path, bearer, body);
+  const req = { method, path, bearer, body };
+  return runProbe("probeAsNode", req, probeInvocation(w, req));
 }
 
 /** The image w's container runs and the one network it is on, for {@link probeAsEndedNode}. */
@@ -350,38 +387,32 @@ export async function probeAsEndedNode(
   bearer: string,
   body?: string,
 ): Promise<ProbeResult> {
-  const curl = ["run", "--rm", "-i", "--pull", "never", "-u", AGENT_UID, "--network", from.network];
-  curl.push("--entrypoint", "curl", from.image);
-  return curlAsNode("probeAsEndedNode", curl, w, method, path, bearer, body);
+  const req = { method, path, bearer, body };
+  return runProbe("probeAsEndedNode", req, probeInvocation(w, req, from));
 }
 
-/**
- * Runs `docker <curl...>` against w's Worker. `bearer` reaches curl's config over stdin, never argv: a
- * failed `execFile` rejects with the full command line, which a test report would then print.
- */
-async function curlAsNode(
-  caller: string,
-  curl: string[],
-  w: AgentWorkload,
-  method: string,
-  path: string,
-  bearer: string,
-  body?: string,
-): Promise<ProbeResult> {
-  const args = [...curl, "-q", "-K", "-", "-s", "-w", "\\n%{http_code}", "--max-time", "30", "-X", method];
-  if (body !== undefined) {
-    args.push("-H", "Content-Type: application/json", "--data-raw", body);
-  }
-  args.push(`${w.apiServerUrl}${path}`);
+async function runProbe(caller: string, req: ProbeRequest, { args, stdin }: ProbeInvocation): Promise<ProbeResult> {
+  const where = `${caller}(${req.method} ${req.path})`;
+  const input = { failed: false };
   let stdout: string;
   try {
     const promise = run("docker", args);
-    childOf(promise).stdin?.end(`header = "Authorization: Bearer ${bearer.replace(/[\\"]/g, "\\$&")}"\n`);
+    const pipe = childOf(promise).stdin;
+    // docker can exit before reading its stdin: an EPIPE with no listener is an uncaught exception,
+    // which ends the whole Playwright worker.
+    pipe?.on("error", () => {
+      input.failed = true;
+    });
+    pipe?.end(stdin);
     ({ stdout } = await promise);
   } catch (err) {
     // The rejection carries the container's stdout and stderr, so only its exit status is kept.
     const { code } = err as { code?: unknown };
-    throw new Error(`${caller}(${method} ${path}): exit ${String(code)}`);
+    throw new Error(`${where}: exit ${String(code)}`);
+  }
+  if (input.failed) {
+    // curl then ran without the bearer, so its answer says nothing about it.
+    throw new Error(`${where}: docker did not take the bearer on stdin`);
   }
   return parseProbeOutput(stdout);
 }
