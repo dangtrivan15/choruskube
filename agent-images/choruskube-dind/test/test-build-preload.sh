@@ -1,6 +1,10 @@
 #!/bin/bash
 # Unit tests for build-preload.sh (no live docker daemon needed).
 set -euo pipefail
+# The caller's DinD, proxy and curl settings would reach the scripts under test: a case that wants
+# one sets its own.
+unset DOCKER_HOST DOCKER_TLS_VERIFY DOCKER_TLS DOCKER_CERT_PATH DOCKER_CONFIG DOCKER_CONTEXT DOCKER_API_VERSION \
+  http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy NO_PROXY no_proxy CURL_HOME
 
 PASS=0
 FAIL=0

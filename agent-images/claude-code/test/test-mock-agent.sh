@@ -7,7 +7,8 @@ unset CHORUSKUBE_CONFIG
 PASS=0
 FAIL=0
 TESTDIR=$(mktemp -d)
-trap 'rm -rf "$TESTDIR"' EXIT
+FOREIGN_SLEEP=""
+trap '[ -z "$FOREIGN_SLEEP" ] || kill "$FOREIGN_SLEEP" 2> /dev/null || true; rm -rf "$TESTDIR"' EXIT
 
 ok() { echo "PASS: $1"; PASS=$((PASS+1)); }
 fail() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
@@ -508,22 +509,46 @@ run_sp() {
   set -e
 }
 
-sp_field() { sed -n "s/^$1=//p" "$SP_OUT/result.txt" 2> /dev/null || true; }
+# sp_field <key>: the last probe's value; of its process list, only this harness's own markers.
+sp_field() {
+  local v w own=""
+  v=$(sed -n "s/^$1=//p" "$SP_OUT/result.txt" 2> /dev/null || true)
+  [ "$1" = process ] || { printf '%s\n' "$v"; return 0; }
+  for w in $v; do
+    case "$w" in *-"$$") own="$own${own:+ }$w" ;; esac
+  done
+  printf '%s\n' "$own"
+}
 
-# The probe's sleeps carry their marker as argv[0]; this harness must not leave them running.
-sp_sleep_pids() {
-  local f p
+# argv0_pids <ERE>: the pids whose argv[0] matches, read in this shell, with no process per pid.
+argv0_pids() {
+  local f a0
   if [ -d "/proc/$$" ]; then
     for f in /proc/[0-9]*/cmdline; do
-      if tr '\0' ' ' < "$f" 2> /dev/null | grep -q "^session-probe-sleep-[a-z]*-$$ "; then
-        p="${f#/proc/}"
-        echo "${p%/cmdline}"
-      fi
+      IFS= read -r -d '' a0 < "$f" 2> /dev/null || continue
+      [[ "$a0" =~ $1 ]] || continue
+      f="${f#/proc/}"
+      echo "${f%/cmdline}"
     done
   else
-    ps -A -o pid=,args= | awk -v re="^session-probe-sleep-[a-z]*-$$\$" '$2 ~ re { print $1 }'
+    ps -A -o pid=,args= | awk -v re="$1" '$2 ~ re { print $1 }'
   fi
 }
+
+# The probe's sleeps carry their marker as argv[0]; this harness must not leave them running.
+sp_sleep_pids() { argv0_pids "^session-probe-sleep-[a-z]*-$$\$"; }
+
+# Another run's probe sleep on this machine: the probe sees it, and this harness must judge only
+# its own markers, which end in -$$.
+bash -c 'exec -a "$0" sleep 600' "session-probe-sleep-first-other$$" < /dev/null > /dev/null 2>&1 &
+FOREIGN_SLEEP=$!
+disown "$FOREIGN_SLEEP" 2> /dev/null || true
+for _ in $(seq 1 200); do
+  [ -z "$(argv0_pids "^session-probe-sleep-first-other$$\$")" ] || break
+  sleep 0.05
+done
+[ -n "$(argv0_pids "^session-probe-sleep-first-other$$\$")" ] && ok "another run's probe sleep runs before the first probe" \
+  || fail "another run's probe sleep runs before the first probe"
 
 SP_FIELDS="out tmp process untracked tracked ignored config cache claude_home claude_clone"
 
@@ -536,6 +561,12 @@ SP_SEEN=""
 for f in $SP_FIELDS; do SP_SEEN="$SP_SEEN$(sp_field "$f")"; done
 [ -z "$SP_SEEN" ] && ok "a first probe sees no earlier node's traces" \
   || fail "a first probe sees no earlier node's traces ($(cat "$SP_OUT/result.txt"))"
+# The filter above is tested only if the probe really listed the other run's sleep.
+case " $(sed -n 's/^process=//p' "$SP_OUT/result.txt") " in
+  *" first-other$$ "*) [ -z "$(sp_field process)" ] && ok "the first probe lists another run's sleep, which the harness leaves out" \
+    || fail "the harness leaves another run's sleep out ($(sp_field process))" ;;
+  *) fail "the first probe lists another run's sleep ($(cat "$SP_OUT/result.txt"))" ;;
+esac
 grep -q '^tmp_entries=' "$SP_OUT/result.txt" && ok "session_probe lists /tmp" || fail "session_probe lists /tmp"
 SP_PID1=unreadable
 cat /proc/1/environ > /dev/null 2>&1 && SP_PID1=readable

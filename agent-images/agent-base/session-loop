@@ -2,6 +2,9 @@
 # agent-images/agent-base/session-loop
 # The agent pod's first process. A pod launched for a session runs its first node, then pulls the
 # run's later nodes from its Worker one after another; any other pod just runs the driver.
+
+# No CHORUSKUBE_* variable of the pod reaches a pulled node: they hold the first node's values, such as
+# CHORUSKUBE_MODEL_BASE_URL, and the work carries the pulled node's own.
 set -euo pipefail
 
 DRIVER=/usr/local/bin/entrypoint.sh
@@ -24,8 +27,12 @@ ROOT_STATE=/run/choruskube
 # A healthy daemon answers each of the loop's docker calls within seconds, a volume prune included;
 # one silent this long is wedged, and clean-up then fails at once rather than at the pod's deadline.
 DOCKER_TIMEOUT=60
+# The docker CLI's daemon when DOCKER_HOST is unset.
+DOCKER_SOCKET=/var/run/docker.sock
 
 log() { echo "session-loop: $*"; }
+# The clean-up's file-tree helpers.
+. /usr/local/lib/choruskube/session-tree-lib.sh
 
 unset LOOP_TOKEN LOOP_SESSION
 LOOP_TOKEN="${CHORUSKUBE_SESSION_TOKEN:-}"
@@ -92,7 +99,8 @@ exec_as_agent() {
 }
 as_agent() { (exec_as_agent "$@"); }
 
-HOME_DIR="${HOME%/}"
+# Unset, empty or /, HOME leaves HOME_DIR empty, which snapshot_home refuses: the pod serves one node.
+HOME_DIR="${HOME:+${HOME%/}}"
 NODE_UID=$(id -u)
 AS_ROOT=0
 AS_AGENT=()
@@ -214,13 +222,13 @@ refused() {
   exit 0
 }
 
-# end_and_exit: ends a pod the run's next node must not get, and exits even when a claim bound it
-# first; that claim's Worker then gives up on the handover and launches a fresh pod.
+# end_and_exit [rc]: ends a pod the run's next node must not get, and exits with rc even when a claim
+# bound it first; that claim's Worker then gives up on the handover and launches a fresh pod.
 end_and_exit() {
   local status
   status=$(call_retrying POST end)
   log "session ended (HTTP $status)"
-  exit 0
+  exit "${1:-0}"
 }
 
 # end_session: ends an idle pod and exits, unless a claim bound it first (409), when it returns so
@@ -276,12 +284,14 @@ node_env() {
   export JOB_SECRET="$1"
 }
 
-# serve_one_node <why>: runs the first node and ends the pod, which is never offered to another.
+# serve_one_node <why>: runs the first node and ends the pod, which is never offered to another. No
+# hello: it makes a pod claimable, and a claim before this end costs the next node its handover. A node
+# stopped before the pod started runs anyway, but no longer live, so the Worker's routes refuse it.
 serve_one_node() {
   log "$1; this pod serves one node"
   run_node "" ""
   [ "$NODE_RC" -eq 0 ] || report_failure "the node's driver exited $NODE_RC before reporting a result"
-  end_and_exit
+  end_and_exit "$NODE_RC"
 }
 
 # kill_leftovers: TERM, then KILL, whatever the node left running.
@@ -307,128 +317,14 @@ leftovers_remain() {
   [ "$$" = 1 ] && kill -0 -1 2>/dev/null
 }
 
-# read_mounts: MOUNTS becomes every mount point of the pod, so clean-up leaves them and what they hold.
-read_mounts() {
-  local _id _parent _dev _root point _rest
-  MOUNTS=()
-  [ -r "$MOUNTINFO" ] || return 0
-  while read -r _id _parent _dev _root point _rest; do
-    case "$point" in *\\*) point=$(printf '%b' "$point") ;; esac
-    MOUNTS+=("$point")
-  done < "$MOUNTINFO"
-}
-
-# mount_role <path>: MROLE becomes mount, ancestor (a mount lies below it) or none.
-mount_role() {
-  local m
-  MROLE=none
-  for m in ${MOUNTS[@]+"${MOUNTS[@]}"}; do
-    [ "$m" != "$1" ] || { MROLE=mount; return 0; }
-    case "$m" in "$1"/*) MROLE=ancestor ;; esac
-  done
-}
-
-# keep_role <rel> <kept rel...>: ROLE becomes keep, ancestor (a kept path lies below it) or other.
-keep_role() {
-  local rel="$1" k
-  shift
-  ROLE=other
-  for k in "$@"; do
-    [ "$k" != "$rel" ] || { ROLE=keep; return 0; }
-    case "$k" in "$rel"/*) ROLE=ancestor ;; esac
-  done
-}
-
-# remove_path <path>: rm -rf, which never follows a symlink; a directory a node made unwritable is
-# opened up and tried again. Only a real directory is chmod-ed: chmod follows a symlink it is given.
-remove_path() {
-  if ! rm -rf "$1" 2> /dev/null && [ -d "$1" ] && [ ! -L "$1" ]; then
-    chmod -R u+rwx "$1" 2> /dev/null || true
-    rm -rf "$1" 2> /dev/null || true
-  fi
-  if [ -e "$1" ] || [ -L "$1" ]; then
-    log "could not remove $1"
-    return 1
-  fi
-}
-
-# prune <root> <rel> <kept rel...>: removes everything under root/rel but the kept paths, the real
-# directories above them, and mounts. A kept path or an ancestor that is now a symlink or no
-# directory is removed as well. With PRUNE_OWN_ONLY=1, only entries the node's uid owns go.
-prune() {
-  local root="$1" rel="$2" dir e crel rc=0
-  shift 2
-  dir="$root${rel:+/$rel}"
-  chmod u+rwx "$dir" 2> /dev/null || true
-  for e in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
-    [ -e "$e" ] || [ -L "$e" ] || continue
-    crel="${rel:+$rel/}${e##*/}"
-    mount_role "$e"
-    [ "$MROLE" != mount ] || continue
-    keep_role "$crel" "$@"
-    # A node, never root, can only create entries it owns: another uid's came with the image.
-    if [ "${PRUNE_OWN_ONLY:-}" = 1 ] && [ "$(owner_of "$e")" != "$NODE_UID" ]; then
-      if [ "$ROLE" != keep ] && [ -d "$e" ] && [ ! -L "$e" ] && [ -w "$e" ]; then
-        prune "$root" "$crel" "$@" || rc=1
-      fi
-      continue
-    fi
-    if [ -d "$e" ] && [ ! -L "$e" ]; then
-      [ "$ROLE" != keep ] || continue
-      if [ "$ROLE" = ancestor ] || [ "$MROLE" = ancestor ]; then
-        prune "$root" "$crel" "$@" || rc=1
-        continue
-      fi
-    fi
-    remove_path "$e" || rc=1
-  done
-  return "$rc"
-}
-
-mode_of() { stat -c %a "$1" 2> /dev/null || stat -f %Lp "$1"; }
-owner_of() { stat -c %u "$1" 2> /dev/null || stat -f %u "$1"; }
-# owned_like <from> <to>: a directory a root loop makes in $HOME keeps its original's owner, or the
-# node could no longer write there.
-owned_like() { [ "$AS_ROOT" != 1 ] || chown -h --reference="$1" "$2"; }
-
-# copy_tree <from> <to> <rel> <kept rel...>: copies everything under from/rel to to/rel but the
-# kept paths and $HOME's mounts, merging into the directories above them. With an empty <to> it
-# only adds the size in KiB to COPY_KIB.
-copy_tree() {
-  local from="$1" to="$2" rel="$3" e crel rc=0 kib
-  shift 3
-  for e in "$from${rel:+/$rel}"/* "$from${rel:+/$rel}"/.[!.]* "$from${rel:+/$rel}"/..?*; do
-    [ -e "$e" ] || [ -L "$e" ] || continue
-    crel="${rel:+$rel/}${e##*/}"
-    mount_role "$HOME_DIR/$crel"
-    [ "$MROLE" != mount ] || continue
-    keep_role "$crel" "$@"
-    [ "$ROLE" != keep ] || continue
-    if [ -d "$e" ] && [ ! -L "$e" ] && { [ "$ROLE" = ancestor ] || [ "$MROLE" = ancestor ]; }; then
-      if [ -z "$to" ]; then
-        copy_tree "$from" "" "$crel" "$@" || rc=1
-      else
-        { mkdir -p "$to/$crel" && owned_like "$e" "$to/$crel" && copy_tree "$from" "$to" "$crel" "$@" \
-          && chmod "$(mode_of "$e")" "$to/$crel"; } || rc=1
-      fi
-      continue
-    fi
-    if [ -z "$to" ]; then
-      kib=$(du -sk "$e" | cut -f1) || rc=1
-      COPY_KIB=$((COPY_KIB + ${kib:-0}))
-    else
-      cp -a "$e" "$to/$crel" || rc=1
-    fi
-  done
-  return "$rc"
-}
-
 # snapshot_home: copies $HOME but its caches and mounts into HOME_SNAPSHOT, taken before any node
 # ran. Fails, with SNAPSHOT_WHY set, when it cannot or the copy would exceed SNAPSHOT_CAP_KIB.
 snapshot_home() {
   COPY_KIB=0
+  SNAPSHOT_WHY="\$HOME is unset, empty or /"
+  [ -n "$HOME_DIR" ] || return 1
   SNAPSHOT_WHY="\$HOME could not be read"
-  [ -n "$HOME_DIR" ] && [ -d "$HOME_DIR" ] && [ ! -L "$HOME_DIR" ] || return 1
+  [ -d "$HOME_DIR" ] && [ ! -L "$HOME_DIR" ] || return 1
   read_mounts
   copy_tree "$HOME_DIR" "" "" "${HOME_KEEP[@]}" || return 1
   if [ "$COPY_KIB" -gt "$SNAPSHOT_CAP_KIB" ]; then
@@ -453,7 +349,9 @@ snapshot_digest() {
     cd "$HOME_SNAPSHOT" || exit 1
     find . -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' p; do
       if [ -L "$p" ]; then
-        printf 'l\0%s\0%s\0' "$p" "$(readlink "$p")"
+        # -n and the x keep a target's trailing newlines, which BSD readlink and $(...) drop: "a\n"
+        # must not pass for "a".
+        printf 'l\0%s\0%s\0' "$p" "$(readlink -n "$p"; printf x)"
       elif [ -d "$p" ]; then
         printf 'd\0%s\0%s\0' "$p" "$(mode_of "$p")"
       elif [ -f "$p" ]; then
@@ -503,18 +401,40 @@ open_node_dirs() {
   done <<< "$NODE_CLONES"
 }
 
-# clones_removable: fails when a directory under a clone, outside .git, belongs to another uid or
-# cannot be read: the next node's reset could not remove what is in it, so no node may get the pod.
+# clones_removable: fails when the next node could not clear a clone, by reset or by making it afresh: a
+# directory under it, outside .git, is another uid's or unreadable, or one above it up to WORKSPACE is
+# not root's or the node uid's, or that uid cannot search it, or write the nearest, where a clone is made.
 clones_removable() {
-  local clone url foreign rc=0
+  local clone url foreign dir owner nearest rc=0
   while IFS=$'\t' read -r clone url; do
     clone="${clone%/}"
-    [ -n "$clone" ] && [ -d "$clone" ] && [ ! -L "$clone" ] || continue
-    if ! foreign=$(cd "$clone" && find . -path ./.git -prune -o -type d ! -user "$NODE_UID" -print 2> /dev/null) \
-      || [ -n "$foreign" ]; then
-      log "a directory under $clone belongs to another uid or cannot be read${foreign:+: ${foreign%%$'\n'*}}"
-      rc=1
+    [ -n "$clone" ] || continue
+    if [ -d "$clone" ] && [ ! -L "$clone" ]; then
+      if ! foreign=$(cd "$clone" && find . -path ./.git -prune -o -type d ! -user "$NODE_UID" -print 2> /dev/null) \
+        || [ -n "$foreign" ]; then
+        log "a directory under $clone belongs to another uid or cannot be read${foreign:+: ${foreign%%$'\n'*}}"
+        rc=1
+      fi
     fi
+    case "$clone" in "$WORKSPACE"/?*) ;; *) continue ;; esac
+    dir="$clone"
+    nearest=1
+    while [ "$dir" != "$WORKSPACE" ]; do
+      dir="${dir%/*}"
+      [ -e "$dir" ] || continue
+      owner=$(owner_of "$dir") || owner=""
+      if [ "$owner" != 0 ] && [ "$owner" != "$NODE_UID" ]; then
+        log "$dir, above clone $clone, belongs to uid ${owner:-?}"
+        rc=1
+      elif [ "$nearest" = 1 ] && ! as_agent test -w "$dir" -a -x "$dir"; then
+        log "uid $NODE_UID cannot both write and search $dir, where clone $clone is made afresh"
+        rc=1
+      elif [ "$nearest" != 1 ] && ! as_agent test -x "$dir"; then
+        log "uid $NODE_UID cannot search $dir, above clone $clone"
+        rc=1
+      fi
+      nearest=0
+    done
   done <<< "$NODE_CLONES"
   return "$rc"
 }
@@ -554,15 +474,6 @@ remove_foreign() {
   return "$rc"
 }
 
-# in_mount_below <dir> <path>: whether path lies inside a mount below dir.
-in_mount_below() {
-  local m
-  for m in ${MOUNTS[@]+"${MOUNTS[@]}"}; do
-    case "$m" in "$1"/*) case "$2" in "$m"/*) return 0 ;; esac ;; esac
-  done
-  return 1
-}
-
 # loop_docker <args>: the loop's docker, bounded by DOCKER_TIMEOUT; once one call runs out of time,
 # every later one fails at once. A root loop's reads its client config only from a directory a node
 # cannot write: a config the node wrote could have it run a plugin the node planted.
@@ -585,7 +496,7 @@ loop_docker() {
 # which runs every docker CLI plugin, as root here. Only tcp is read: a DinD container can replace a unix
 # socket the sidecar shares with a listener of its own. Never proxied, as the docker CLI's own calls aren't.
 swarm_state() {
-  local url body rc=0 certs="" args=(-q -s -f --noproxy '*' --connect-timeout 5 --max-time "$DOCKER_TIMEOUT")
+  local url body state rc=0 certs="" args=(-q -s -f --noproxy '*' --connect-timeout 5 --max-time "$DOCKER_TIMEOUT")
   [ ! -e "$STATE_DIR/docker-timed-out" ] || return 124
   case "$DOCKER_HOST" in
     tcp://*)
@@ -609,10 +520,15 @@ swarm_state() {
     log "could not read DinD's swarm state from its /info${certs:+ with the certificates in $certs}: curl exit $rc" >&2
     return "$rc"
   fi
-  if ! jq -r '.Swarm.LocalNodeState // empty' <<< "$body" 2> /dev/null; then
+  if ! state=$(jq -r 'try .Swarm.LocalNodeState catch null | strings' <<< "$body" 2> /dev/null); then
     log "could not read DinD's swarm state: its /info is not JSON" >&2
     return 1
   fi
+  if [ -z "$state" ]; then
+    log "could not read DinD's swarm state: its /info has no Swarm.LocalNodeState" >&2
+    return 1
+  fi
+  echo "$state"
 }
 
 # remove_dind_workloads: leaves DinD running nothing a node started, before any file step: a swarm
@@ -653,9 +569,9 @@ remove_dind_workloads() {
   return "$rc"
 }
 
-# cleanup: leaves the pod as a fresh one would start but for the clones' working trees, which the
-# next node's driver resets, and $HOME's caches. Fails when the next node could still see this
-# one's containers, agent memory, files outside the clones, $HOME changes or git state.
+# cleanup: leaves the pod as a fresh one would start but for the clones' working trees and $HOME's
+# caches. Fails when the next node could still see this one's containers, agent memory, files
+# outside the clones, $HOME changes or git state, or get a clone its reset could not clear.
 cleanup() {
   local rc=0 clone url keep=() clones=()
   kill_leftovers
@@ -666,6 +582,11 @@ cleanup() {
     loop_docker volume prune --all --force > /dev/null 2>&1 || loop_docker volume prune --force > /dev/null 2>&1 \
       || { log "could not prune the node's volumes"; rc=1; }
     loop_docker network prune --force > /dev/null 2>&1 || true
+  fi
+  # A node needs no DOCKER_HOST to reach that daemon, which clean-up never empties.
+  if [ -e "$DOCKER_SOCKET" ] || [ -L "$DOCKER_SOCKET" ]; then
+    log "a docker daemon socket is at $DOCKER_SOCKET, and clean-up empties only DOCKER_HOST's daemon"
+    rc=1
   fi
   if [ "$AS_ROOT" = 1 ]; then
     clone_parents_real || return 1
@@ -710,7 +631,8 @@ after_node() {
   if [ "$NODE_RC" -ne 0 ]; then
     log "node $NODE_ID exited $NODE_RC; ending the session"
     report_failure "the node's driver exited $NODE_RC before reporting a result"
-    end_and_exit
+    # The pod then exits as the driver would have without a session: with the node's status.
+    end_and_exit "$NODE_RC"
   fi
   NODE_SECRET=""
   if ! cleanup; then
@@ -765,6 +687,10 @@ take_work() {
 NODE_CLONES=$(node_clones)
 
 runtime_resets || serve_one_node "runtime ${RUNTIME} cannot reset its agent between nodes"
+# A node cannot add one there, so a socket found now fails every clean-up: no node may claim the pod.
+if [ -e "$DOCKER_SOCKET" ] || [ -L "$DOCKER_SOCKET" ]; then
+  serve_one_node "a docker daemon socket is at $DOCKER_SOCKET, which clean-up does not empty"
+fi
 # Taken before any node ran, so a later node's $HOME is restored to the image's, never to a node's.
 snapshot_home || serve_one_node "cannot snapshot \$HOME: $SNAPSHOT_WHY"
 

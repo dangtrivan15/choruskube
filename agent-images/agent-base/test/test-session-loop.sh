@@ -141,7 +141,9 @@ new_sandbox() {
   sed -e "s#/tmp/#$sb/tmp/#g" -e "s#^TMP_DIR=/tmp\$#TMP_DIR=$sb/tmp#" -e "s#/workspace#$sb/workspace#g" \
     -e "s#/run/choruskube#$sb/run/choruskube#g" \
     -e "s#/usr/local/bin/entrypoint.sh#$sb/bin/entrypoint.sh#g" -e "s#/proc/self/mountinfo#$sb/mountinfo#g" \
+    -e "s#/usr/local/lib/choruskube/session-tree-lib.sh#$HERE/../session-tree-lib.sh#g" \
     -e "s#^LOOP_PATH=.*#LOOP_PATH=$sb/fakebin:$PATH#" -e "s#^DOCKER_TIMEOUT=.*#DOCKER_TIMEOUT=2#" \
+    -e "s#^DOCKER_SOCKET=.*#DOCKER_SOCKET=$sb/docker.sock#" \
     "$LOOP_SRC" > "$sb/session-loop"
   # The loop empties /tmp and /workspace: a path the sed missed would reach this host's own.
   if sed "s#$sb#SANDBOX#g" "$sb/session-loop" | grep -n -E '(^|[^A-Za-z0-9_.-])/(tmp|workspace|proc|run)([/"[:space:]]|$)' >&2; then
@@ -266,6 +268,8 @@ for action in $(jq -r '.test_actions // [] | .[]' "$cfg"); do
       ;;
     wipe_state) rm -rf "$T_STATE" 2> /dev/null || true ;;
     wipe_snapshot) rm -rf "$T_SNAP" 2> /dev/null || true ;;
+    retarget_snapshot_link) rm -f "$T_SNAP/home/nl-link" && ln -s target "$T_SNAP/home/nl-link" ;;
+    plant_docker_socket) : > "$SB/docker.sock" ;;
     mkvol) mkdir -p "$repo/vol" ;;
     plant_jq) echo 'def broken' > "$HOME/.jq" ;;
     link_multi_root)
@@ -394,6 +398,9 @@ case "$*" in
     else
       printf 'c1\nc2\n'
     fi
+    # A DinD container can change, as root, a directory a bind mount reaches.
+    [ -z "${FAKE_DIND_CHOWN:-}" ] || chown $FAKE_DIND_CHOWN
+    [ -z "${FAKE_DIND_CHMOD:-}" ] || chmod $FAKE_DIND_CHMOD
     # A DinD container writes into a clone through a bind mount as root, which a node cannot.
     if [ -n "${FAKE_DIND_OUTPUT:-}" ]; then
       mkdir -p "$FAKE_DIND_OUTPUT/sub"
@@ -403,6 +410,21 @@ case "$*" in
     ;;
 esac
 DOCKER
+  # Fake owners, so a run without root reaches the branches another uid's files take: with FAKE_UID
+  # the loop reads that as its own uid, and with FAKE_OWNED_BY=<path>:<uid> that path's owner is uid.
+  cat > "$sb/fakebin/id" <<'ID'
+#!/bin/bash
+if [ -n "${FAKE_UID:-}" ] && [ "$*" = -u ]; then echo "$FAKE_UID"; exit 0; fi
+exec /usr/bin/id "$@"
+ID
+  cat > "$sb/fakebin/stat" <<'STAT'
+#!/bin/bash
+if [ -n "${FAKE_OWNED_BY:-}" ] && [ "$#" = 3 ] && [ "$2" = %u ] && [ "$3" = "${FAKE_OWNED_BY%:*}" ]; then
+  echo "${FAKE_OWNED_BY##*:}"
+  exit 0
+fi
+exec /usr/bin/stat "$@"
+STAT
   # The passwd entries, uid 1000's home moved into the sandbox.
   cat > "$sb/fakebin/getent" <<'GETENT'
 #!/bin/bash
@@ -471,8 +493,8 @@ loop_paths() {
   fi
 }
 
-# run_loop <sandbox> [VAR=value...]: runs the loop with the session env unless NO_SESSION=1, and
-# as uid 1000 when LOOP_AS_AGENT=1; sets LOOP_RC and LOOP_PID.
+# run_loop <sandbox> [VAR=value...]: runs the loop with the session env unless NO_SESSION=1, as uid
+# 1000 when LOOP_AS_AGENT=1, and with HOME unset or empty when LOOP_HOME says so; sets LOOP_RC and LOOP_PID.
 run_loop() {
   local sb="$1" pid wd
   shift
@@ -480,11 +502,13 @@ run_loop() {
   [ "${NO_SESSION:-}" != 1 ] || session=(NO_SESSION=1)
   local as=()
   [ "${LOOP_AS_AGENT:-}" != 1 ] || as=(setpriv --reuid=1000 --regid=1000 --init-groups --)
+  local home=(HOME="$sb/home")
+  case "${LOOP_HOME:-}" in unset) home=(-u HOME) ;; empty) home=(HOME=) ;; esac
   sed "s/__PORT__/${PORT:-1}/g" "$sb/workspace/config.json" > "$sb/first-config" && cp "$sb/first-config" "$sb/workspace/config.json"
   [ "$AS_ROOT" != 1 ] || agent_owns_sandbox "$sb"
   loop_paths "$sb"
   set +e
-  ${as[@]+"${as[@]}"} env PATH="$sb/fakebin:$PATH" SB="$sb" HOME="$sb/home" GIT_CONFIG_NOSYSTEM=1 SLEEP_LOG="$sb/sleeps" \
+  ${as[@]+"${as[@]}"} env "${home[@]}" PATH="$sb/fakebin:$PATH" SB="$sb" GIT_CONFIG_NOSYSTEM=1 SLEEP_LOG="$sb/sleeps" \
     T_STATE="$T_STATE" T_SNAP="$T_SNAP" "${session[@]}" "$@" bash "$sb/session-loop" > "$sb/loop.out" 2>&1 &
   pid=$!
   ( /bin/sleep 60 && kill "$pid" ) > /dev/null 2>&1 &
@@ -674,9 +698,19 @@ SB=$(new_sandbox no-reset)
 start_stub "$SB" '{"hello":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
 node_config exec-1 '{"runtime":"noreset"}' > "$SB/workspace/config.json"
 run_loop "$SB"
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ -f "$SB/records/exec-1/pid" ] \
-  && ok "no reset capability ends after first node" \
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ "$(count_route "$SB" hello)" = 0 ] && [ -f "$SB/records/exec-1/pid" ] \
+  && ok "no reset capability: the pod serves its first node with no hello, so no claim can bind it, then ends" \
   || fail "no reset capability ends after first node (rc=$LOOP_RC, $(routes "$SB"))"
+# The pod's exit status is its node's, as a pod without a session's is; the failure is still reported.
+SB=$(new_sandbox no-reset-fails)
+start_stub "$SB" '{"hello":[{"status":204}],"callback":[{"status":200}],"end":[{"status":204}],"work":[{"status":410}]}'
+node_config exec-1 '{"runtime":"noreset","test_actions":["exit:4"]}' > "$SB/workspace/config.json"
+run_loop "$SB" JOB_SECRET=first-secret
+[ "$LOOP_RC" -eq 4 ] && [ "$(routes "$SB")" = "callback end" ] \
+  && jq -s -e 'map(select(.route == "callback")) | length == 1 and (.[0].body | fromjson | .node_execution_id == "exec-1" and .status == "failed" and (.error_message | test("exited 4")))' \
+    "$SB/requests.log" > /dev/null \
+  && ok "a pod that serves one node exits with its failed node's status, after reporting the failure" \
+  || fail "one-node pod, failed node (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 
 # --- Test 8: worker restart ---
 SB=$(new_sandbox restart)
@@ -709,8 +743,8 @@ SB=$(new_sandbox failed-node)
 start_stub "$SB" '{"hello":[{"status":204}],"callback":[{"status":200}],"end":[{"status":409}],"release":[{"status":204}],"work":[{"status":410}]}'
 node_config exec-1 '{"test_actions":["exit:3"]}' > "$SB/workspace/config.json"
 run_loop "$SB" JOB_SECRET=first-secret
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello callback end" ] \
-  && ok "a driver that exits non-zero ends the session, and exits even when a claim answers 409" \
+[ "$LOOP_RC" -eq 3 ] && [ "$(routes "$SB")" = "hello callback end" ] \
+  && ok "a driver that exits non-zero ends the session, and exits with its status even when a claim answers 409" \
   || fail "a failed node ends the pod (rc=$LOOP_RC, $(routes "$SB"))"
 jq -s -e --arg r "$RUN" 'map(select(.route == "callback")) | length == 1 and (.[0].headers.authorization == "Bearer first-secret")
   and (.[0].body | fromjson | .node_execution_id == "exec-1" and .run_id == $r and .status == "failed" and (.error_message | test("exited 3")))' \
@@ -767,8 +801,8 @@ start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' '{"test_actions":["ex
 node_config exec-1 > "$SB/workspace/config.json"
 run_loop "$SB"
 S2=$(rec "$SB" exec-2 JOB_SECRET)
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack callback end" ] \
-  && ok "a pulled node that exits 1 without calling back: reported, then the session ends" \
+[ "$LOOP_RC" -eq 1 ] && [ "$(routes "$SB")" = "hello release work ack callback end" ] \
+  && ok "a pulled node that exits 1 without calling back: reported, then the session ends and the loop exits 1" \
   || fail "a pulled node that dies is reported (rc=$LOOP_RC, $(routes "$SB"))"
 jq -s -e --arg a "Bearer $S2" --arg r "$RUN" 'map(select(.route == "callback")) | length == 1 and (.[0].headers.authorization == $a)
   and (.[0].body | fromjson | .node_execution_id == "exec-2" and .run_id == $r and .status == "failed" and .result == ""
@@ -785,15 +819,17 @@ start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' '{"test_actions":["ca
     end: [{status: 204}], work: [$w2, {status: 410}]}')"
 node_config exec-1 > "$SB/workspace/config.json"
 run_loop "$SB"
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack callback end" ] && [ "$(count_route "$SB" callback)" = 2 ] \
+[ "$LOOP_RC" -eq 1 ] && [ "$(routes "$SB")" = "hello release work ack callback end" ] && [ "$(count_route "$SB" callback)" = 2 ] \
   && grep -q 'reported node exec-2 failed (HTTP 409)' "$SB/loop.out" \
   && ok "a node that already called back: the second callback gets 409 and the loop carries on to end" \
   || fail "callback then exit 1 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 
 # --- Test 17: what another uid owns under a clone: a root loop removes it, a same-uid loop ends the pod ---
-# The next node's reset, run as the agent, could not remove it.
+# The next node's reset, run as the agent, could not remove it. Removing it, and refusing a clone
+# reached through a symlink, are steps only a loop started as root takes, and no fake makes a loop
+# root: it would have to drop to uid 1000 through setpriv.
 if [ "$AS_ROOT" != 1 ]; then
-  skip "another uid's directory under a clone (only root can create one in the sandbox)"
+  skip "a root loop removes another uid's directory under a clone (only a loop started as root does)"
 else
   SB=$(new_sandbox clean-as-root)
   with_repo "$SB"
@@ -827,7 +863,7 @@ fi
 
 # --- Test 17b: a same-uid loop still ends the pod when another uid owns a directory under a clone ---
 if [ "$AS_ROOT" != 1 ]; then
-  skip "another uid's directory under a clone ends a same-uid loop's pod (only root can create one in the sandbox)"
+  skip "a real uid's directory under a clone ends a same-uid loop's pod (only root can chown one; Test 17c fakes the owner)"
 else
   # The clone is there before the node, as an earlier node left it, holding a directory of another uid.
   SB=$(new_sandbox clean-fails)
@@ -844,6 +880,20 @@ else
     && ok "a same-uid loop: a directory under a clone that another uid owns ends the pod at release" \
     || fail "foreign-owned dir under a clone, same-uid loop (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 fi
+
+# --- Test 17c: the same branch without root: the loop is told it runs as another uid ---
+# Every directory under the clone then reads as another uid's, so the check must end the pod.
+SB=$(new_sandbox clean-fails-fake-uid)
+mkdir -p "$SB/workspace/repo/build-out"
+REPO_CFG=$(jq -n '{repo_url: "file:///nowhere.git"}')
+start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$REPO_CFG")" \
+  '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
+node_config exec-1 "$REPO_CFG" > "$SB/workspace/config.json"
+LOOP_AS_AGENT=$AS_ROOT run_loop "$SB" FAKE_UID=4242
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && [ ! -e "$SB/records/exec-2" ] \
+  && grep -q -F "a directory under $SB/workspace/repo belongs to another uid" "$SB/loop.out" \
+  && ok "a same-uid loop: a directory under a clone that is not its uid's ends the pod at release, without root too" \
+  || fail "faked foreign dir under a clone (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 
 # --- Test 26: a directory the node made unreadable is opened up, and the pod is still reused ---
 SB=$(new_sandbox locked-dir)
@@ -964,11 +1014,12 @@ head -c 16384 /dev/zero > "$SB/home/big"
 start_stub "$SB" '{"hello":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
 node_config exec-1 > "$SB/workspace/config.json"
 run_loop "$SB"
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ -f "$SB/records/exec-1/pid" ] && grep -q 'over the 1 KiB cap' "$SB/loop.out" \
-  && ok "a \$HOME over the snapshot cap: the pod serves its first node and ends, saying why" \
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ "$(count_route "$SB" hello)" = 0 ] && [ -f "$SB/records/exec-1/pid" ] \
+  && grep -q 'over the 1 KiB cap' "$SB/loop.out" \
+  && ok "a \$HOME over the snapshot cap: the pod serves its first node with no hello and ends, saying why" \
   || fail "snapshot over cap (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 if [ "$(id -u)" = 0 ]; then
-  ok "an unreadable \$HOME entry ends the pod after its first node (skipped: root reads anything)"
+  skip "an unreadable \$HOME entry ends the pod after its first node (root reads anything)"
 else
   SB=$(new_sandbox snapshot-fails)
   echo secret > "$SB/home/unreadable"
@@ -1172,8 +1223,9 @@ else
 fi
 
 # --- Test 34: a mount under a clone keeps what it holds when a root loop removes foreign entries ---
+# Only a loop started as root removes another uid's entries, so only root reaches this.
 if [ "$AS_ROOT" != 1 ]; then
-  skip "a mount under a clone (needs root)"
+  skip "a mount under a clone keeps another uid's files (only a loop started as root removes them)"
 else
   SB=$(new_sandbox clone-mount)
   with_repo "$SB"
@@ -1223,12 +1275,13 @@ else
 fi
 
 # --- Test 37: a DinD daemon that does not answer, or a volume prune that fails, ends the pod ---
+# "At once" is a state, not a time: after the first docker call that timed out, none runs and DinD's
+# /info is never read.
 for CASE in hang prune; do
   SB=$(new_sandbox "dind-$CASE")
   start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
     '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
   node_config exec-1 > "$SB/workspace/config.json"
-  START=$SECONDS
   if [ "$CASE" = hang ]; then
     run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT FAKE_DOCKER_HANG=1
     WHY='did not answer'
@@ -1236,9 +1289,10 @@ for CASE in hang prune; do
     run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT FAKE_PRUNE_FAILS=1
     WHY='could not prune'
   fi
-  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q "$WHY" "$SB/loop.out" && [ $((SECONDS - START)) -lt 20 ] \
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q "$WHY" "$SB/loop.out" \
+    && { [ "$CASE" != hang ] || { [ "$(cat "$SB/calls/docker")" = "swarm leave --force" ] && [ ! -s "$SB/requests.log.info" ]; }; } \
     && ok "DinD $CASE: clean-up fails at once and the pod ends" \
-    || fail "DinD $CASE (rc=$LOOP_RC, $(routes "$SB"), $((SECONDS - START))s: $(cat "$SB/loop.out"))"
+    || fail "DinD $CASE (rc=$LOOP_RC, $(routes "$SB"), docker calls: $(tr '\n' ';' < "$SB/calls/docker" 2> /dev/null): $(cat "$SB/loop.out"))"
 done
 
 # --- Test 38: a root loop's own jq never reads a node's ~/.jq ---
@@ -1272,10 +1326,11 @@ fi
 
 # --- Test 40: the /info read: never proxied, tcp:// only, and its failures named ---
 # NO_PROXY keeps the session channel (127.0.0.1) direct; the daemon is reached as localhost.
-for CASE in http_proxy ALL_PROXY unix http-500; do
+for CASE in http_proxy ALL_PROXY unix http-500 no-swarm-field; do
   SB=$(new_sandbox "info-$CASE")
   INFO='{"status":200,"body":{"Swarm":{"LocalNodeState":"inactive"}}}'
   [ "$CASE" != http-500 ] || INFO='{"status":500,"body":{"Swarm":{"LocalNodeState":"inactive"}}}'
+  [ "$CASE" != no-swarm-field ] || INFO='{"status":200,"body":{"ID":"x"}}'
   start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" --argjson info "$INFO" \
     '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}],
       info: [$info]}')"
@@ -1301,7 +1356,151 @@ for CASE in http_proxy ALL_PROXY unix http-500; do
         && ok "a failed /info read ends the pod, logging the read and curl's exit code, not a swarm DinD could not leave" \
         || fail "/info answering 500 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
       ;;
+    no-swarm-field)
+      run_loop "$SB" DOCKER_HOST="tcp://127.0.0.1:$PORT"
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q 'its /info has no Swarm.LocalNodeState' "$SB/loop.out" \
+        && ! grep -q 'out of its swarm' "$SB/loop.out" \
+        && ok "an /info with no swarm state ends the pod, naming the missing field, not a swarm DinD could not leave" \
+        || fail "/info with no Swarm field (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+      ;;
   esac
+done
+
+# --- Test 41: an unset or empty HOME is a start-up failure like an unreadable one ---
+# A same-uid loop restores $HOME between nodes, so without one its pod serves one node; a root loop
+# takes the agent's home from passwd and never reads the pod's.
+for CASE in unset empty; do
+  SB=$(new_sandbox "home-$CASE")
+  start_stub "$SB" '{"hello":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
+  node_config exec-1 > "$SB/workspace/config.json"
+  LOOP_AS_AGENT=$AS_ROOT LOOP_HOME=$CASE run_loop "$SB"
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ -f "$SB/records/exec-1/pid" ] \
+    && grep -q 'cannot snapshot \$HOME: \$HOME is unset, empty or /; this pod serves one node' "$SB/loop.out" \
+    && ok "a same-uid loop with HOME $CASE serves its first node and ends, saying why" \
+    || fail "same-uid loop, HOME $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+  SB=$(new_sandbox "home-$CASE-no-session")
+  node_config exec-1 '{"test_actions":["exit:6"]}' > "$SB/workspace/config.json"
+  NO_SESSION=1 LOOP_AS_AGENT=$AS_ROOT LOOP_HOME=$CASE run_loop "$SB"
+  [ "$LOOP_RC" -eq 6 ] && [ "$(rec "$SB" exec-1 pid)" = "$LOOP_PID" ] \
+    && ok "a loop with HOME $CASE and no session still execs the driver" \
+    || fail "no session, HOME $CASE (rc=$LOOP_RC: $(cat "$SB/loop.out"))"
+  if [ "$AS_ROOT" = 1 ]; then
+    SB=$(new_sandbox "home-$CASE-root")
+    start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
+      '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
+    node_config exec-1 > "$SB/workspace/config.json"
+    LOOP_HOME=$CASE run_loop "$SB"
+    [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] \
+      && ok "a root loop with HOME $CASE restores the agent's passwd home, and the pod is reused" \
+      || fail "root loop, HOME $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+  fi
+done
+
+# --- Test 42: the snapshot's digest tells a link target from the same target plus a newline ---
+# A same-uid loop's node can rewrite the snapshot; only the digest stops its edit being restored.
+SB=$(new_sandbox snapshot-link-newline)
+ln -s "target"$'\n' "$SB/home/nl-link"
+start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
+node_config exec-1 '{"test_actions":["retarget_snapshot_link"]}' > "$SB/workspace/config.json"
+LOOP_AS_AGENT=$AS_ROOT run_loop "$SB"
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q 'snapshot changed' "$SB/loop.out" \
+  && [ "$(readlink -n "$SB/home/nl-link"; printf x)" = "target"$'\n'"x" ] \
+  && ok "a snapshot link retargeted from 'target\\n' to 'target' is caught, and \$HOME keeps the original" \
+  || fail "link target with a trailing newline (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+
+# --- Test 43: a directory above a clone, up to /workspace, the next node could not get through ---
+# Each must be root's or the agent's and searchable by the agent, and the nearest writable by it, where
+# a failed reset makes the clone afresh. DinD, as root, can change any of them through a bind mount.
+
+# ancestor_case <name> <extra run_loop args...>: a multi-repo clone under /workspace/repo; sets SB.
+# SBDIR and STUBPORT in an argument become the case's sandbox and stub port.
+ancestor_case() {
+  local name="$1" cfg a args=()
+  shift
+  SB=$(new_sandbox "ancestor-$name")
+  with_repo "$SB"
+  cfg=$(jq -n --arg u "file://$SB/origin.git" --arg p "$SB/workspace/repo/a" '{repos: [{id: "id-a", name: "a", url: $u, local_path: $p}]}')
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$(jq -c '. + {test_actions: ["step3"]}' <<< "$cfg")")" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 "$(jq -c '. + {test_actions: ["step3"]}' <<< "$cfg")" > "$SB/workspace/config.json"
+  for a in "$@"; do
+    a="${a//SBDIR/$SB}"
+    args+=("${a//STUBPORT/$PORT}")
+  done
+  run_loop "$SB" ${args[@]+"${args[@]}"}
+}
+ancestor_case faked-owner FAKE_OWNED_BY="SBDIR/workspace/repo:12345"
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] \
+  && grep -q -F "$SB/workspace/repo, above clone $SB/workspace/repo/a, belongs to uid 12345" "$SB/loop.out" \
+  && ok "a directory above a clone that another uid owns ends the pod at release (owner faked, without root too)" \
+  || fail "faked foreign ancestor (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+if [ "$AS_ROOT" != 1 ]; then
+  # The agent's own directories need no root to test, but prune opens them back up to it first.
+  skip "an ancestor DinD gave root or another uid, or closed to the agent (only root can chown one; the faked owner above covers the owner rule)"
+else
+  for CASE in foreign-repo-root foreign-workspace unsearchable unwritable unsearchable-workspace root-0777; do
+    case "$CASE" in
+      foreign-repo-root) ancestor_case "$CASE" DOCKER_HOST=tcp://127.0.0.1:STUBPORT FAKE_DIND_CHOWN="12345 SBDIR/workspace/repo" ;;
+      foreign-workspace) ancestor_case "$CASE" DOCKER_HOST=tcp://127.0.0.1:STUBPORT FAKE_DIND_CHOWN="12345 SBDIR/workspace" ;;
+      unsearchable) ancestor_case "$CASE" DOCKER_HOST=tcp://127.0.0.1:STUBPORT FAKE_DIND_CHOWN="0 SBDIR/workspace/repo" FAKE_DIND_CHMOD="700 SBDIR/workspace/repo" ;;
+      unwritable) ancestor_case "$CASE" DOCKER_HOST=tcp://127.0.0.1:STUBPORT FAKE_DIND_CHOWN="0 SBDIR/workspace/repo" FAKE_DIND_CHMOD="755 SBDIR/workspace/repo" ;;
+      unsearchable-workspace) ancestor_case "$CASE" DOCKER_HOST=tcp://127.0.0.1:STUBPORT FAKE_DIND_CHOWN="0 SBDIR/workspace" FAKE_DIND_CHMOD="700 SBDIR/workspace" ;;
+      # A Kubernetes emptyDir /workspace is root's and 0777.
+      root-0777) ancestor_case "$CASE" DOCKER_HOST=tcp://127.0.0.1:STUBPORT FAKE_DIND_CHOWN="0 SBDIR/workspace SBDIR/workspace/repo" \
+        FAKE_DIND_CHMOD="777 SBDIR/workspace SBDIR/workspace/repo" ;;
+    esac
+    case "$CASE" in
+      foreign-repo-root) WHY="$SB/workspace/repo, above clone $SB/workspace/repo/a, belongs to uid 12345" ;;
+      foreign-workspace) WHY="$SB/workspace, above clone $SB/workspace/repo/a, belongs to uid 12345" ;;
+      unsearchable | unwritable) WHY="uid 1000 cannot both write and search $SB/workspace/repo, where clone $SB/workspace/repo/a is made afresh" ;;
+      unsearchable-workspace) WHY="uid 1000 cannot search $SB/workspace, above clone $SB/workspace/repo/a" ;;
+    esac
+    if [ "$CASE" = root-0777 ]; then
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] \
+        && ! grep -q '^step3 failed' "$SB/records/exec-2/observed" 2> /dev/null \
+        && ok "root-owned 0777 directories above a clone, as a Kubernetes emptyDir is, keep the pod reusable" \
+        || fail "root-owned 0777 ancestors (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+    else
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q -F "$WHY" "$SB/loop.out" \
+        && ok "a clone below a directory DinD left $CASE ends the pod at release, naming that directory" \
+        || fail "ancestor $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+    fi
+  done
+fi
+
+# --- Test 44: a docker socket at the default path ends the pod, with or without DOCKER_HOST ---
+# A node reaches that daemon without DOCKER_HOST, and clean-up empties only DOCKER_HOST's. Found at
+# start, the pod serves one node with no hello, so no next node claims it and waits out the handover.
+for CASE in no-docker-host tcp-docker-host appears-after-start; do
+  SB=$(new_sandbox "default-socket-$CASE")
+  [ "$CASE" = appears-after-start ] || : > "$SB/docker.sock"
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
+  case "$CASE" in
+    no-docker-host)
+      node_config exec-1 > "$SB/workspace/config.json"
+      run_loop "$SB"
+      ;;
+    tcp-docker-host)
+      node_config exec-1 > "$SB/workspace/config.json"
+      run_loop "$SB" DOCKER_HOST="tcp://127.0.0.1:$PORT"
+      ;;
+    appears-after-start)
+      node_config exec-1 '{"test_actions":["plant_docker_socket"]}' > "$SB/workspace/config.json"
+      run_loop "$SB" DOCKER_HOST="tcp://127.0.0.1:$PORT"
+      ;;
+  esac
+  if [ "$CASE" = appears-after-start ]; then
+    [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] \
+      && grep -q -F "a docker daemon socket is at $SB/docker.sock, and clean-up empties only DOCKER_HOST's daemon" "$SB/loop.out" \
+      && ok "a docker socket at the default path that appears during a node fails clean-up, and the pod ends" \
+      || fail "default docker socket, $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+  else
+    [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ -f "$SB/records/exec-1/pid" ] \
+      && grep -q -F "a docker daemon socket is at $SB/docker.sock, which clean-up does not empty; this pod serves one node" "$SB/loop.out" \
+      && ok "a docker socket at the default path at start, $CASE: the pod serves one node with no hello, saying why" \
+      || fail "default docker socket, $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+  fi
 done
 
 # --- Test 14: the tools a node runs read the config the loop wrote ---

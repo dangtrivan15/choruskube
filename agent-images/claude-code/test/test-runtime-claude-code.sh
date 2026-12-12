@@ -34,6 +34,8 @@ done
 
 # shellcheck source=/dev/null
 source "$ADAPTER"
+# shellcheck source=lib/proc-wait.sh
+source "$(dirname "$ADAPTER")/test/lib/proc-wait.sh"
 
 for p in deep:opus fast:sonnet opus:opus sonnet:sonnet claude-opus-4-1:claude-opus-4-1 :; do
   [ "$(claude_rt_model_for_tier "${p%%:*}")" = "${p#*:}" ] && ok "tier ${p%%:*}" || fail "tier ${p%%:*}"
@@ -419,12 +421,7 @@ set -e
 
 # The tail: a late line reaches stderr, and finish ends the tail
 echo 'late-line-from-a-repo-session' >> "$RSD/progress.log"
-SEEN=no
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if grep -F 'late-line-from-a-repo-session' "$ERR" >/dev/null; then SEEN=yes; break; fi
-  sleep 0.2
-done
-[ "$SEEN" = yes ] && ok "tail carries a progress.log line to stderr" || fail "tail line (err: $(cat "$ERR"))"
+wait_until grep -q -F 'late-line-from-a-repo-session' "$ERR" && ok "tail carries a progress.log line to stderr" || fail "tail line (err: $(cat "$ERR"))"
 TAIL_PID=$(cat "$RSD/tail.pid")
 kill -0 "$TAIL_PID" 2>/dev/null && ok "tail runs after prepare" || fail "tail not running"
 
@@ -434,7 +431,7 @@ echo '{"type":"result"}' > "$DIR_MULTI/progress/progress.jsonl"
 rm -f "$DIR_MULTI/child"
 perl -e '$SIG{TERM}="IGNORE"; setpgrp(0,0); exec @ARGV' bash -c 'sleep 30 & echo $! > "$1"; wait' _ "$DIR_MULTI/child" &
 SLEEP_PID=$!; disown "$SLEEP_PID" 2>/dev/null || true
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$DIR_MULTI/child" ] && break; sleep 0.2; done
+wait_until filled "$DIR_MULTI/child" || true
 CHILD_PID=$(cat "$DIR_MULTI/child")
 jq -n --argjson p "$SLEEP_PID" --arg t "$(cat "$DIR_MULTI/st/pod_started_at")" \
   '{repos:{alpha:{calls:[{startedAt:"2999-01-01T00:00:00.000Z",turns:2,costUsd:0.25}]}},active:{alpha:$p}}' > "$RSD/state.json"
@@ -444,16 +441,9 @@ grep -F 'Repo session alpha: calls=' <<< "$FIN" >/dev/null && grep -F 'Node cost
   && ok "finish prints the repo-session cost summary" || fail "finish summary ($FIN)"
 grep -qxF '=== Claude stderr ===' <<< "$FIN" && grep -qxF 'stderr-line-x' <<< "$FIN" && grep -qxF '=== Claude JSON output (first 1000 chars) ===' <<< "$FIN" \
   && grep -qxF '{"type":"result"}' <<< "$FIN" && ok "finish prints the Claude diagnostics" || fail "finish diagnostics ($FIN)"
-GONE=no
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
-  if ! kill -0 "$SLEEP_PID" 2>/dev/null && ! kill -0 "$CHILD_PID" 2>/dev/null; then GONE=yes; break; fi
-  sleep 0.5
-done
-[ "$GONE" = yes ] && ok "finish kills the process group named in state.json" || { fail "finish stop_all"; kill -KILL "$SLEEP_PID" "$CHILD_PID" 2>/dev/null || true; }
+wait_until all_dead "$SLEEP_PID" "$CHILD_PID" && ok "finish kills the process group named in state.json" || { fail "finish stop_all"; kill -KILL "$SLEEP_PID" "$CHILD_PID" 2>/dev/null || true; }
 wait "$SLEEP_PID" 2>/dev/null || true
-DEAD=no
-for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$TAIL_PID" 2>/dev/null || { DEAD=yes; break; }; sleep 0.2; done
-[ "$DEAD" = yes ] && ok "the tail is dead after finish" || { fail "tail alive after finish"; kill "$TAIL_PID" 2>/dev/null || true; }
+wait_until all_dead "$TAIL_PID" && ok "the tail is dead after finish" || { fail "tail alive after finish"; kill "$TAIL_PID" 2>/dev/null || true; }
 
 # finish: runs=0 is quiet; modes off and one print diagnostics but no summary
 echo 0 > "$DIR_MULTI/st/runs"

@@ -9,7 +9,8 @@ node can read the session token from `/proc/1/environ`, tamper with the loop's s
 ending of a pod whose clone holds another uid's directory are superseded by
 [2026-12-11---03](2026-12-11---03-a-node-runs-as-the-agent-user-under-a-root-session-loop.md) for a pod whose loop
 starts as root; its best-effort volume prune, and the accepted risk that unpruned DinD volumes reach the next node,
-are superseded by the same entry for every pod: a failed volume prune ends the pod
+are superseded by the same entry for every pod: a failed volume prune ends the pod; its failure and no-reuse
+conditions are extended by [2026-12-12---01](2026-12-12---01-warm-pod-clean-up-refusals-exit-status-and-one-node-pods.md)
 
 ## Context
 

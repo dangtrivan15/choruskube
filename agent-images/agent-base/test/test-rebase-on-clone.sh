@@ -616,6 +616,88 @@ step3_single "$C22" "file://$TESTDIR/warm-gitlink.git" ""
   && ok "gitlink: a submodule path a node made a symlink is an empty directory again, the target untouched" \
   || fail "gitlink symlink: sub is $(ls -ld "$C22/repo/sub" 2>&1) ($RC_OUT)"
 
+# A submodule path whose name holds a space and a newline is emptied all the same, by the reset.
+rc_origin warm-oddlink main
+ODD=$'odd dir/sub\nmod'
+printf '160000 %s 0\t%s\0' "$(git -C "$TESTDIR/warm-oddlink-seed" rev-parse HEAD)" "$ODD" \
+  | git -C "$TESTDIR/warm-oddlink-seed" update-index -z --index-info
+git -C "$TESTDIR/warm-oddlink-seed" commit -q -m "add an oddly named gitlink"
+git -C "$TESTDIR/warm-oddlink-seed" push -q origin main
+C22B="$TESTDIR/case22b"
+step3_single "$C22B" "file://$TESTDIR/warm-oddlink.git" ""
+mkdir -p "$C22B/repo/$ODD/.git"
+echo planted > "$C22B/repo/$ODD/conftest.py"
+step3_single "$C22B" "file://$TESTDIR/warm-oddlink.git" ""
+[ "$RC_RC" -eq 0 ] && ! grep -q '^Cloning ' <<< "$RC_OUT" && [ -d "$C22B/repo/$ODD" ] && [ ! -L "$C22B/repo/$ODD" ] \
+  && [ -z "$(ls -A "$C22B/repo/$ODD")" ] \
+  && ok "gitlink: a submodule path with a space and a newline in its name is emptied by the reset" \
+  || fail "odd gitlink path: holds '$(ls -A "$C22B/repo/$ODD" 2>&1 | tr '\n' ' ')' ($RC_OUT)"
+
+# racing_git <bin dir> <git subcommand> <shell command>: a git that runs the real one, then, once,
+# after <subcommand> in a clone, runs <shell command> with the clone's path as $1: a writer racing the reset.
+REAL_GIT=$(command -v git)
+racing_git() {
+  mkdir -p "$1"
+  cat > "$1/git" <<RACER
+#!/bin/bash
+"$REAL_GIT" "\$@" || exit
+dir=""
+prev=""
+for a in "\$@"; do
+  [ "\$prev" != -C ] || dir="\$a"
+  if [ "\$a" = "$2" ] && [ -n "\$dir" ] && [ ! -e "$1/raced" ]; then
+    : > "$1/raced"
+    bash -c '$3' _ "\$dir"
+  fi
+  prev="\$a"
+done
+RACER
+  chmod +x "$1/git"
+}
+
+# A submodule path below a directory made a symlink: nothing is removed through the link, whether a
+# node left the link or it appears once the checkout is done.
+rc_origin warm-deeplink main
+printf '160000 %s 0\t%s\0' "$(git -C "$TESTDIR/warm-deeplink-seed" rev-parse HEAD)" deep/sub \
+  | git -C "$TESTDIR/warm-deeplink-seed" update-index -z --index-info
+git -C "$TESTDIR/warm-deeplink-seed" commit -q -m "add a nested gitlink"
+git -C "$TESTDIR/warm-deeplink-seed" push -q origin main
+C22C="$TESTDIR/case22c"
+step3_single "$C22C" "file://$TESTDIR/warm-deeplink.git" ""
+for WHEN in node-left after-checkout; do
+  OUT22C="$TESTDIR/outside22c-$WHEN"
+  mkdir -p "$OUT22C/sub"
+  echo keep > "$OUT22C/sub/f"
+  if [ "$WHEN" = node-left ]; then
+    rm -rf "$C22C/repo/deep"
+    ln -s "$OUT22C" "$C22C/repo/deep"
+    step3_single "$C22C" "file://$TESTDIR/warm-deeplink.git" ""
+  else
+    racing_git "$TESTDIR/racer22c" reset "rm -rf \"\$1/deep\" && ln -s $OUT22C \"\$1/deep\""
+    PATH="$TESTDIR/racer22c:$PATH" step3_single "$C22C" "file://$TESTDIR/warm-deeplink.git" ""
+  fi
+  [ "$RC_RC" -eq 0 ] && [ -d "$C22C/repo/deep" ] && [ ! -L "$C22C/repo/deep" ] && [ -d "$C22C/repo/deep/sub" ] \
+    && [ -z "$(ls -A "$C22C/repo/deep/sub")" ] && [ "$(cat "$OUT22C/sub/f" 2> /dev/null)" = keep ] \
+    && { [ "$WHEN" = node-left ] || { [ -e "$TESTDIR/racer22c/raced" ] && grep -q '^Cloning ' <<< "$RC_OUT"; }; } \
+    && ok "gitlink: below a parent made a symlink ($WHEN), the path is an empty directory again, the link's target untouched" \
+    || fail "gitlink under a symlinked parent ($WHEN): deep is $(ls -ld "$C22C/repo/deep" 2>&1), target $(ls -R "$OUT22C" 2>&1 | tr '\n' ' ') ($RC_OUT)"
+done
+
+# --- Test 23: an untracked file the reset's clean left fails its guard, and the clone is made afresh ---
+# What a node leaves cannot get past clean -ffd on its own: clean removes it or fails. A file written
+# right after the clean stands in for a writer racing the reset.
+rc_origin warm-guard main
+rc_commit warm-guard main .gitignore ignored.txt
+C23="$TESTDIR/case23"
+step3_single "$C23" "file://$TESTDIR/warm-guard.git" ""
+echo ignored > "$C23/repo/ignored.txt"
+racing_git "$TESTDIR/racer23" clean 'echo late > "$1/late.txt"'
+PATH="$TESTDIR/racer23:$PATH" step3_single "$C23" "file://$TESTDIR/warm-guard.git" ""
+[ "$RC_RC" -eq 0 ] && [ -e "$TESTDIR/racer23/raced" ] && grep -q '^Cloning ' <<< "$RC_OUT" && [ ! -e "$C23/repo/late.txt" ] \
+  && [ ! -e "$C23/repo/ignored.txt" ] && [ "$(git -C "$C23/repo" rev-parse HEAD)" = "$(git -C "$TESTDIR/warm-guard.git" rev-parse main)" ] \
+  && ok "an untracked file left after the reset's clean fails its ls-files guard, and the clone is made afresh" \
+  || fail "ls-files guard: raced=$([ -e "$TESTDIR/racer23/raced" ] && echo yes || echo no), late.txt=$([ -e "$C23/repo/late.txt" ] && echo kept || echo gone) ($RC_OUT)"
+
 # --- Summary ---
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

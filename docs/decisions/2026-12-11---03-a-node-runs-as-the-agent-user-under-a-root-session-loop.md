@@ -1,6 +1,6 @@
 # A node runs as the agent user under a root session loop
 
-**Status:** current
+**Status:** current; its clean-up refusals are extended by [2026-12-12---01](2026-12-12---01-warm-pod-clean-up-refusals-exit-status-and-one-node-pods.md)
 
 ## Context
 
