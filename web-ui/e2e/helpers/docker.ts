@@ -361,17 +361,24 @@ export async function releaseHeldProbe(container: string): Promise<void> {
 // The Worker logs this once it polls its Fleet's task queue again (worker/run.go).
 const WORKER_SERVING = "serving fleet:";
 
+// docker restart's own cap: the Worker's SIGTERM grace, then the start.
+const WORKER_RESTART_CAP_MS = 90_000;
+const WORKER_SERVE_WAIT_MS = 120_000;
+
+/** The longest restartWorker waits before it fails with its own error. */
+export const RESTART_WORKER_MAX_MS = WORKER_RESTART_CAP_MS + WORKER_SERVE_WAIT_MS;
+
 /**
  * Restarts the Worker that launched runId's agent containers, and returns once the new process
  * serves its Fleet again. It is the compose `worker` service on the network those containers
  * joined, so a stack that is not this run's is never touched. The stop is a SIGTERM, as a deploy
- * sends, so the Worker drains first; docker kills it only after 150 s.
+ * sends, so the Worker drains first; docker kills it only after 60 s.
  */
 export async function restartWorker(runId: string): Promise<void> {
   const worker = await workerOfRun(runId);
   const before = (await inspect(worker, "{{.State.StartedAt}}")).trim();
-  await run("docker", ["restart", "--time", "150", worker], { timeout: 180_000 });
-  const deadline = Date.now() + 120_000;
+  await run("docker", ["restart", "--time", "60", worker], { timeout: WORKER_RESTART_CAP_MS });
+  const deadline = Date.now() + WORKER_SERVE_WAIT_MS;
   for (;;) {
     const startedAt = (await inspect(worker, "{{.State.StartedAt}}")).trim();
     if (startedAt !== before) {
@@ -381,7 +388,8 @@ export async function restartWorker(runId: string): Promise<void> {
       if (`${stdout}\n${stderr}`.includes(WORKER_SERVING)) return;
     }
     if (Date.now() > deadline) {
-      throw new Error(`restartWorker(${runId}): ${worker} did not serve its Fleet again within 120 s`);
+      const within = `${WORKER_SERVE_WAIT_MS} ms`;
+      throw new Error(`restartWorker(${runId}): ${worker} did not serve its Fleet again within ${within}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 1_000));
   }

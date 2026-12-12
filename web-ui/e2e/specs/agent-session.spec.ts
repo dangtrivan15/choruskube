@@ -9,6 +9,7 @@ import {
   agentContainersForRun,
   agentWorkload,
   releaseHeldProbe,
+  RESTART_WORKER_MAX_MS,
   restartWorker,
   sessionIdleSeconds,
   sessionLoopLines,
@@ -280,19 +281,24 @@ test.describe("Warm agent pods", () => {
         test.info().project.name !== WORKER_RESTART_PROJECT,
         "restarts the Worker every concurrent spec's runs depend on; playwright.config.ts runs it after them",
       );
-      test.setTimeout(600_000);
+      // Every wait below gives up with its own error well before the test times out, so the finally
+      // still cancels a run whose first node would otherwise hold its pod to the node timeout.
+      const firstRunningMs = 180_000;
+      const workloadMs = 60_000; // agentWorkload's own deadline
+      const finishMs = 240_000;
+      test.setTimeout(firstRunningMs + workloadMs + RESTART_WORKER_MAX_MS + finishMs + 120_000);
       const started = await startSessionRun(api, "e2e-session-hold", cloneableProject, {
         first_hold: "release",
         second_hold: "0",
       });
       try {
-        const first = await api.waitForNodeStatus(started.id, "first", ["running"], 180_000);
+        const first = await api.waitForNodeStatus(started.id, "first", ["running"], firstRunningMs);
         // Found only once first's own processes run, so the restart lands while the pod is busy with it.
         const pod = await agentWorkload(started.id, first.id);
         await restartWorker(started.id);
         await releaseHeldProbe(pod.container);
 
-        const run = await api.waitForRunStatus(started.id, FINISHED, 240_000);
+        const run = await api.waitForRunStatus(started.id, FINISHED, finishMs);
         expect(run.status).toBe("completed");
         for (const label of ["first", "second"]) {
           expect(
