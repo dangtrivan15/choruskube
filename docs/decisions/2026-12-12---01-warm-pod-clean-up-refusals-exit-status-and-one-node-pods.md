@@ -1,6 +1,6 @@
 # A warm pod refuses a default docker socket and an unreachable clone parent, exits as its failed node, and serves one node without hello
 
-**Status:** current
+**Status:** current; its start-time refusals are extended by [2026-12-12---02](2026-12-12---02-unreadable-dind-ends-a-warm-pod-at-start.md)
 
 ## Context
 

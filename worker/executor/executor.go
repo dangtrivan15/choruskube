@@ -114,6 +114,13 @@ type SessionExecutor interface {
 	SessionLogs(ctx context.Context, runID, execID, sessionID uuid.UUID, tailLines int) (string, error)
 }
 
+// What GetLogs returns for a workload it confirmed is not there, so a caller that could not
+// confirm the same thing can tell it from logs.
+const (
+	NoPodFound       = "(no pod found)"
+	NoContainerFound = "(no container found)"
+)
+
 // LogGrace is added to a node activity's own timeout to get a workload's deadline: the
 // workflow's failure path still needs time to read a timed-out node's logs (three 30s attempts)
 // before the workload that produced them can be reclaimed.

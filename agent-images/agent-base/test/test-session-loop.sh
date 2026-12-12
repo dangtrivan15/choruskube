@@ -1145,6 +1145,7 @@ if [ "$AS_ROOT" != 1 ]; then
 else
   SB=$(new_sandbox docker-tls)
   mkdir -p "$SB/certs"
+  : > "$SB/certs/ca.pem" && : > "$SB/certs/cert.pem" && : > "$SB/certs/key.pem"
   start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
   node_config exec-1 > "$SB/workspace/config.json"
   run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:2376 DOCKER_TLS_VERIFY=1 DOCKER_CERT_PATH="$SB/certs"
@@ -1153,16 +1154,46 @@ else
     && ok "a root loop's docker calls keep the DOCKER_HOST, DOCKER_TLS_VERIFY and DOCKER_CERT_PATH the pod started with" \
     || fail "root loop docker TLS env (rc=$LOOP_RC, $(sort -u "$SB/calls/docker-tls" 2>/dev/null); $(cat "$SB/loop.out"))"
 
-  # The docker CLI looks for certificates in its config dir when DOCKER_CERT_PATH is unset; the
-  # loop's own is empty, so it says why its docker calls will fail.
-  SB=$(new_sandbox docker-tls-implicit)
-  start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
-  node_config exec-1 > "$SB/workspace/config.json"
-  run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:2376 DOCKER_TLS_VERIFY=1
-  [ "$LOOP_RC" -eq 0 ] && [ "$(grep -c 'DOCKER_CERT_PATH' "$SB/loop.out")" = 1 ] \
-    && ok "a root loop with DinD TLS but no DOCKER_CERT_PATH says once that its docker calls will find no certificates" \
-    || fail "implicit cert path (rc=$LOOP_RC: $(cat "$SB/loop.out"))"
 fi
+
+# --- Test 45: DinD that clean-up can never read ends the pod at start, as a default socket does ---
+# A DOCKER_HOST that is not tcp://, or DinD TLS with a certificate missing, is fixed for the pod's life:
+# every clean-up would fail, so the pod serves one node with no hello. A root loop's own config dir is empty.
+for CASE in unix-docker-host tls-no-cert-path tls-missing-key tls-missing-cert tls-missing-ca tls-complete-certs; do
+  SB=$(new_sandbox "docker-unusable-$CASE")
+  mkdir -p "$SB/certs" "$SB/no-docker-config"
+  for f in ca cert key; do [ "$CASE" = "tls-missing-$f" ] || : > "$SB/certs/$f.pem"; done
+  start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
+    '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
+  node_config exec-1 > "$SB/workspace/config.json"
+  case "$CASE" in
+    unix-docker-host)
+      run_loop "$SB" DOCKER_HOST="unix://$SB/dind.sock"
+      WHY='DOCKER_HOST is not tcp://'
+      ;;
+    tls-no-cert-path)
+      run_loop "$SB" DOCKER_HOST="tcp://127.0.0.1:$PORT" DOCKER_TLS_VERIFY=1 DOCKER_CONFIG="$SB/no-docker-config"
+      WHY='DOCKER_TLS_VERIFY is set but DOCKER_CERT_PATH'
+      ;;
+    tls-missing-*)
+      run_loop "$SB" DOCKER_HOST="tcp://127.0.0.1:$PORT" DOCKER_TLS_VERIFY=1 DOCKER_CERT_PATH="$SB/certs"
+      WHY='DOCKER_TLS_VERIFY is set but DOCKER_CERT_PATH'
+      ;;
+    tls-complete-certs)
+      run_loop "$SB" DOCKER_HOST="tcp://127.0.0.1:$PORT" DOCKER_TLS_VERIFY=1 DOCKER_CERT_PATH="$SB/certs"
+      ;;
+  esac
+  if [ "$CASE" = tls-complete-certs ]; then
+    ! grep -q 'this pod serves one node' "$SB/loop.out" && [ "$(routes "$SB" | cut -d' ' -f1)" = hello ] \
+      && ok "DinD TLS with complete client certificates is not refused at start" \
+      || fail "complete DinD certs (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+  else
+    [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ -f "$SB/records/exec-1/pid" ] \
+      && grep -q -F "$WHY" "$SB/loop.out" && grep -q 'this pod serves one node' "$SB/loop.out" \
+      && ok "DinD that clean-up cannot read, $CASE: the pod serves one node with no hello, saying why" \
+      || fail "unusable DinD, $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+  fi
+done
 
 # --- Test 31: DinD that would run the node's work again ends the pod ---
 for CASE in respawn swarm; do
@@ -1344,9 +1375,9 @@ for CASE in http_proxy ALL_PROXY unix http-500 no-swarm-field; do
       ;;
     unix)
       run_loop "$SB" DOCKER_HOST="unix://$SB/docker.sock"
-      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q 'not tcp://' "$SB/loop.out" \
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && grep -q 'not tcp://' "$SB/loop.out" \
         && ! grep -q 'out of its swarm' "$SB/loop.out" && [ ! -s "$SB/requests.log.info" ] \
-        && ok "a unix:// DOCKER_HOST fails clean-up, saying the loop reads /info only over tcp://" \
+        && ok "a unix:// DOCKER_HOST ends the pod at start, saying the loop reads /info only over tcp://" \
         || fail "/info over unix:// (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
       ;;
     http-500)

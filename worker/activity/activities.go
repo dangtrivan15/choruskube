@@ -631,9 +631,17 @@ func (a *Activities) FetchPodLogs(ctx context.Context, params FetchPodLogsParams
 	if tailLines <= 0 {
 		tailLines = 50
 	}
-	if id, found, err := a.sessionOf(ctx, params.RunID, params.NodeExecutionID); err != nil {
-		return "", err
-	} else if found {
+	id, found, err := a.sessionOf(ctx, params.RunID, params.NodeExecutionID)
+	if err != nil {
+		// The lookup confirms nothing, so only real logs answer; anything else fails and is retried.
+		logs, logsErr := a.executor.GetLogs(ctx, params.NodeExecutionID, tailLines)
+		if logsErr != nil || logs == executor.NoPodFound || logs == executor.NoContainerFound {
+			return "", err
+		}
+		slog.Warn("find session for logs", "node_execution_id", params.NodeExecutionID, "error", err)
+		return logs, nil
+	}
+	if found {
 		return a.executor.(executor.SessionExecutor).SessionLogs(ctx, params.RunID, params.NodeExecutionID, id, tailLines)
 	}
 	return a.executor.GetLogs(ctx, params.NodeExecutionID, tailLines)

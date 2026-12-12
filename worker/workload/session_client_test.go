@@ -224,3 +224,30 @@ func TestJobSecretHash_FallsBackToTheAcknowledgedSessionOfAPulledNode(t *testing
 		assert.Error(t, err, name)
 	}
 }
+
+func TestFinishedSession_WireContractAndConflict(t *testing.T) {
+	run, exec, sid := uuid.New(), uuid.New(), uuid.New()
+	var gotPath string
+	var gotBody map[string]any
+	status := http.StatusNoContent
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotBody = r.URL.Path, nil
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.WriteHeader(status)
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, func() string { return "t" }, nil)
+
+	for _, ok := range []bool{true, false} {
+		applied, err := c.FinishedSession(context.Background(), run, sid, exec, ok)
+		require.NoError(t, err)
+		assert.True(t, applied)
+		assert.True(t, strings.HasSuffix(gotPath, "/"+sid.String()+"/finished"), gotPath)
+		assert.Equal(t, map[string]any{"nodeExecutionId": exec.String(), "ok": ok}, gotBody)
+	}
+
+	status = http.StatusConflict
+	applied, err := c.FinishedSession(context.Background(), run, sid, exec, true)
+	require.NoError(t, err)
+	assert.False(t, applied, "409 is a transition that did not apply, not an error")
+}

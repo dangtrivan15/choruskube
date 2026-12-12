@@ -148,7 +148,6 @@ func TestHandler_CacheMiss_ResolvesFromExecutor(t *testing.T) {
 	// Cached for the request, then dropped with the finished node.
 	_, ok := cache.Get(execID)
 	assert.False(t, ok)
-	_ = hash
 }
 
 type mockCompleter struct {
