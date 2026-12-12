@@ -4,7 +4,7 @@
  */
 import { test, expect } from "../fixtures";
 import { uniqueName } from "../helpers/api-client";
-import { agentWorkload } from "../helpers/docker";
+import { agentWorkload, sessionLoopLines } from "../helpers/docker";
 import {
   executionScopedOperations,
   expandPath,
@@ -40,28 +40,44 @@ test.describe("Agent run-scope boundary", () => {
   test("a job secret from one run is refused on every agent route outside that run", async ({
     api,
     workerRepo,
+    cloneableProject,
   }) => {
-    // agentWorkload's `docker exec` needs branch_b's container running; its `slow --delay 120`
-    // (E2eTestDataSeeder#seedParallelFanout) outlasts this timeout.
-    test.setTimeout(120_000);
+    test.setTimeout(300_000);
 
-    const template = await api.getTemplateByName("e2e-parallel-fanout");
-    const runA = await api.startRun({ graphTemplateId: template.id, name: uniqueName("run-scope-a") });
-    const runB = await api.startRun({ graphTemplateId: template.id, name: uniqueName("run-scope-b") });
+    // The checked node is each run's second, which runs on the warm pod its first left, with a
+    // secret that pod minted; it holds until the run is cancelled, so agentWorkload finds it running.
+    const template = await api.getTemplateByName("e2e-session-hold");
+    const inputs = { software_project_id: cloneableProject.id, first_hold: "0", second_hold: "release" };
+    const runA = await api.startRun({ graphTemplateId: template.id, name: uniqueName("run-scope-a"), inputs });
+    const runB = await api.startRun({ graphTemplateId: template.id, name: uniqueName("run-scope-b"), inputs });
 
     try {
-      const [branchBInA, branchBInB] = await Promise.all([
-        api.waitForNodeStatus(runA.id, "branch_b", ["running"], 60_000),
-        api.waitForNodeStatus(runB.id, "branch_b", ["running"], 60_000),
+      const [secondInA, secondInB] = await Promise.all([
+        api.waitForNodeStatus(runA.id, "second", ["running"], 180_000),
+        api.waitForNodeStatus(runB.id, "second", ["running"], 180_000),
       ]);
-      const execIdA = branchBInA.id;
-      const execIdB = branchBInB.id;
+      const execIdA = secondInA.id;
+      const execIdB = secondInB.id;
 
       const [workloadA, workloadB] = await Promise.all([
         agentWorkload(runA.id, execIdA),
         agentWorkload(runB.id, execIdB),
       ]);
+      // The loop logs this only for a node it pulled after its pod's first.
+      expect(await sessionLoopLines(workloadA.container), "run A's second runs on a warm pod").toContain(
+        `session-loop: running node ${execIdA}`,
+      );
+      expect(await sessionLoopLines(workloadB.container), "run B's second runs on a warm pod").toContain(
+        `session-loop: running node ${execIdB}`,
+      );
       const secretA = workloadA.jobSecret;
+      // A pulled node's processes can start before its Worker records the hash of the secret its pod
+      // minted; until then every route refuses it, and the refusals below would prove nothing.
+      await expect
+        .poll(() => probe("GET", expandPath(EXECUTION_SCOPED_PREFIX, runA.id, execIdA), secretA), {
+          timeout: 60_000,
+        })
+        .toBe(200);
 
       const apiDocsRes = await fetch(`${API_BASE_URL}/v3/api-docs`);
       expect(apiDocsRes.ok).toBe(true);

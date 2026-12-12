@@ -9,7 +9,7 @@
  */
 import { test, expect } from "../fixtures";
 import { uniqueName } from "../helpers/api-client";
-import { agentWorkload, putFromWorkload } from "../helpers/docker";
+import { agentWorkload, putFromWorkload, sessionLoopLines } from "../helpers/docker";
 import { expandPath, EXECUTION_SCOPED_PREFIX } from "../helpers/agent-routes";
 
 const API_BASE_URL = process.env.E2E_API_URL ?? "http://localhost:28080";
@@ -45,23 +45,38 @@ async function presignProbe(
 }
 
 test.describe("Artifact upload admission", () => {
-  test("size validation, budget admission, store enforcement, and run-closedness", async ({ api }) => {
-    // agentWorkload's `docker exec` needs branch_b's container running; its `slow --delay 120`
-    // (E2eTestDataSeeder#seedParallelFanout) outlasts this timeout.
-    test.setTimeout(120_000);
+  test("size validation, budget admission, store enforcement, and run-closedness", async ({
+    api,
+    cloneableProject,
+  }) => {
+    test.setTimeout(300_000);
 
-    const template = await api.getTemplateByName("e2e-parallel-fanout");
+    // The checked node is second, which runs on the warm pod first left, with a secret that pod
+    // minted; it holds until the run is cancelled, so agentWorkload finds it running.
+    const template = await api.getTemplateByName("e2e-session-hold");
     const run = await api.startRun({
       graphTemplateId: template.id,
       name: uniqueName("upload-admission"),
+      inputs: { software_project_id: cloneableProject.id, first_hold: "0", second_hold: "release" },
     });
 
     try {
-      const branchB = await api.waitForNodeStatus(run.id, "branch_b", ["running"], 60_000);
-      const execId = branchB.id;
+      const second = await api.waitForNodeStatus(run.id, "second", ["running"], 180_000);
+      const execId = second.id;
       const workload = await agentWorkload(run.id, execId);
+      // The loop logs this only for a node it pulled after its pod's first.
+      expect(await sessionLoopLines(workload.container), "second runs on a warm pod").toContain(
+        `session-loop: running node ${execId}`,
+      );
       const presignPath = expandPath(`${EXECUTION_SCOPED_PREFIX}/presign`, run.id, execId);
       const uploadPath = `${workload.outputPath}sized-upload.txt`;
+      // A pulled node's processes can start before its Worker records the hash of the secret its pod
+      // minted, and until then every presign is refused.
+      await expect
+        .poll(async () => (await presignProbe(presignPath, uploadPath, workload.jobSecret, "GET")).status, {
+          timeout: 60_000,
+        })
+        .toBe(200);
 
       // Missing size on a PUT presign.
       const missingSize = await presignProbe(presignPath, uploadPath, workload.jobSecret, "PUT");
@@ -77,8 +92,8 @@ test.describe("Artifact upload admission", () => {
       );
       expect(overBudget.status).toBe(413);
       expect(overBudget.json.budgetBytes).toBe(536_870_912);
-      // Not zero: `start` (and maybe branch_a/branch_c) already uploaded outputs through the sized
-      // CLI, booking them against this same run before branch_b could run.
+      // Not zero: `first` already uploaded its outputs through the sized CLI, booking them against
+      // this same run before second could run.
       const bookedBytes = overBudget.json.bookedBytes;
       expect(typeof bookedBytes).toBe("number");
       expect(bookedBytes as number).toBeGreaterThanOrEqual(0);

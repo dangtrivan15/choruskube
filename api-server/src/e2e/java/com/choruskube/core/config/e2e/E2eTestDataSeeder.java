@@ -122,6 +122,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     private static final String GRAPH_ID_SESSION_REUSE = "e2e-session-reuse";
     private static final String GRAPH_ID_SESSION_PARALLEL = "e2e-session-parallel";
     private static final String GRAPH_ID_SESSION_IDLE = "e2e-session-idle";
+    private static final String GRAPH_ID_SESSION_HOLD = "e2e-session-hold";
 
     // run() early-returns when a template at the current VERSION already exists, so an edit
     // without a bump is a no-op against any environment whose database survived the
@@ -470,6 +471,28 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 idle,
                 createNode(idle, probe, "probe", true, "{}"),
                 createNode(idle, mockGate, "hold", false, "{}"),
+                null);
+
+        // second always runs on the pod first left; each holds as its run input says, so a spec can act
+        // while either one is busy and then release it.
+        GraphTemplate hold = createSessionTemplate(
+                GRAPH_ID_SESSION_HOLD,
+                "E2E test: two sequential agent nodes on one warm pod, each held as its run input says",
+                "[" + projectInput + "," + holdInput("first_hold") + "," + holdInput("second_hold") + "]");
+        createEdge(
+                hold,
+                createNode(
+                        hold,
+                        probe,
+                        "first",
+                        true,
+                        mockAgentNode("session_probe {node.label} --hold {run.first_hold}")),
+                createNode(
+                        hold,
+                        probe,
+                        "second",
+                        false,
+                        mockAgentNode("session_probe {node.label} --hold {run.second_hold}")),
                 null);
     }
 
