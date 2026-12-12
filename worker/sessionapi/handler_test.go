@@ -356,3 +356,37 @@ func TestNewNeedsRegistry(t *testing.T) {
 	_, err := New(Config{})
 	assert.Error(t, err)
 }
+
+func TestRelay_RegistryRefusalIs410AndOutageIs502(t *testing.T) {
+	for _, status := range []int{404, 403} {
+		g := newRig(t, nil)
+		g.reg.applyErr = &workload.APIError{StatusCode: status}
+		assert.Equal(t, 410, g.do("POST", "/api/v1/session/end", token, "").Code, "registry %d", status)
+	}
+	g := newRig(t, nil)
+	g.reg.applyErr = errors.New("registry down")
+	assert.Equal(t, 502, g.do("POST", "/api/v1/session/release", token, "").Code)
+	g.reg.applyErr = &workload.APIError{StatusCode: 500}
+	assert.Equal(t, 502, g.do("POST", "/api/v1/session/hello", token, "").Code)
+}
+
+// A registry that fails every read for the whole poll is an outage, not an empty queue.
+func TestWork_PersistentReadErrorIs503(t *testing.T) {
+	g := newRig(t, func(c *Config) { c.CacheTTL = time.Minute })
+	rec := g.do("GET", "/api/v1/session/work", token, "") // verifies and caches the token
+	require.Equal(t, 204, rec.Code)
+	g.reg.mu.Lock()
+	g.reg.getErr = errors.New("down")
+	g.reg.mu.Unlock()
+
+	assert.Equal(t, 503, g.do("GET", "/api/v1/session/work", token, "").Code)
+}
+
+func TestWork_UnreadableStoredWorkIs500(t *testing.T) {
+	g := newRig(t, nil)
+	exec := uuid.New()
+	g.reg.state.State = "busy"
+	g.reg.state.BoundNodeExecutionID = &exec
+	g.reg.state.Work = json.RawMessage(`"not an object"`)
+	assert.Equal(t, 500, g.do("GET", "/api/v1/session/work", token, "").Code)
+}

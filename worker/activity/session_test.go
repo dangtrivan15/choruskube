@@ -451,6 +451,87 @@ func TestExecute_TransientReadErrorDuringHandoverIsRetried(t *testing.T) {
 	require.Len(t, rig.completed, 1)
 }
 
+// A launch that fails ends the session row it just created, so no busy row stays bound to the node.
+func TestExecute_FailedLaunchEndsTheSessionAndFails(t *testing.T) {
+	rig := newSessionRig(t)
+	exec := rig.params.Identity.NodeExecutionID
+	rig.exec.mockExecutor.executeFn = func(context.Context, executor.ExecutionParams) (executor.ExecutionResult, error) {
+		return executor.ExecutionResult{}, errors.New("no capacity")
+	}
+
+	_, err := rig.acts.ExecuteAINodeFromSnapshot(context.Background(), rig.params)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no capacity")
+	assert.Equal(t, []uuid.UUID{exec}, rig.sessions.ended)
+	assert.Empty(t, rig.sessions.pod, "no pod is recorded for a launch that failed")
+	assert.Empty(t, rig.completed)
+}
+
+// A registry that cannot be read for the whole wait is treated like a pod that never answered: the
+// claim is abandoned and the node launches.
+func TestExecute_PersistentReadErrorsAbandonTheClaimAndLaunch(t *testing.T) {
+	rig := newSessionRig(t)
+	warm := uuid.New()
+	rig.sessions.claimID = warm
+	rig.sessions.abandonOK = true
+	rig.sessions.getFn = func(int) *workload.SessionState { return nil }
+
+	rig.run(t)
+
+	assert.True(t, rig.sessions.abandoned)
+	assert.Equal(t, []uuid.UUID{warm}, rig.exec.cleaned)
+	require.Len(t, rig.executed, 1)
+}
+
+// An abandon that lost, followed by a state that is neither handed over nor stopped, leaves the
+// claim unusable: the node launches rather than waiting on a pod that is not going to answer.
+func TestExecute_AbandonConflictInAnyOtherStateLaunches(t *testing.T) {
+	rig := newSessionRig(t)
+	rig.sessions.claimID = uuid.New()
+	rig.sessions.abandonOK = false
+	other := uuid.New()
+	rig.sessions.getFn = func(int) *workload.SessionState {
+		return &workload.SessionState{State: "busy", BoundNodeExecutionID: &other}
+	}
+
+	rig.run(t)
+
+	require.Len(t, rig.executed, 1)
+	assert.Empty(t, rig.exec.cleaned, "the pod now serves another node and must stay")
+}
+
+func TestExecute_AbandonConflictThenUnreadableSessionFails(t *testing.T) {
+	rig := newSessionRig(t)
+	rig.sessions.claimID = uuid.New()
+	rig.sessions.abandonOK = false
+	rig.sessions.getFn = func(int) *workload.SessionState { return nil }
+
+	_, err := rig.acts.ExecuteAINodeFromSnapshot(context.Background(), rig.params)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "read session")
+	assert.Empty(t, rig.executed)
+}
+
+func TestExecute_CancelDuringHandoverWaitStopsIt(t *testing.T) {
+	rig := newSessionRig(t)
+	exec := rig.params.Identity.NodeExecutionID
+	rig.sessions.claimID = uuid.New()
+	rig.sessions.getFn = func(int) *workload.SessionState {
+		return &workload.SessionState{State: "busy", BoundNodeExecutionID: &exec}
+	}
+	handoverWait, handoverPoll = time.Minute, 50*time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, cancel)
+
+	_, err := rig.acts.ExecuteAINodeFromSnapshot(ctx, rig.params)
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.False(t, rig.sessions.abandoned)
+	assert.Empty(t, rig.executed)
+}
+
 func TestLaunchSpec_StableAndSensitive(t *testing.T) {
 	base := &workload.PrepareResponse{
 		Image: "img", EnableDocker: true, DindImage: "dind", AgentMemoryRequest: "1Gi",
