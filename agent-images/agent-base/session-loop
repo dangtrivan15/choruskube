@@ -399,11 +399,11 @@ open_node_dirs() {
   done <<< "$NODE_CLONES"
 }
 
-# clones_removable: fails when the next node's reset could not clear a clone, so no node may get the
-# pod: a directory under it, outside .git, belongs to another uid or cannot be read, or one above it
-# up to WORKSPACE belongs to neither root nor the node's uid, or the node's uid cannot search it.
+# clones_removable: fails when the next node could not clear a clone, by reset or by making it afresh: a
+# directory under it, outside .git, is another uid's or unreadable, or one above it up to WORKSPACE is
+# not root's or the node uid's, or that uid cannot search it, or write the nearest, where a clone is made.
 clones_removable() {
-  local clone url foreign dir owner rc=0
+  local clone url foreign dir owner nearest rc=0
   while IFS=$'\t' read -r clone url; do
     clone="${clone%/}"
     [ -n "$clone" ] || continue
@@ -416,6 +416,7 @@ clones_removable() {
     fi
     case "$clone" in "$WORKSPACE"/?*) ;; *) continue ;; esac
     dir="$clone"
+    nearest=1
     while [ "$dir" != "$WORKSPACE" ]; do
       dir="${dir%/*}"
       [ -e "$dir" ] || continue
@@ -423,10 +424,14 @@ clones_removable() {
       if [ "$owner" != 0 ] && [ "$owner" != "$NODE_UID" ]; then
         log "$dir, above clone $clone, belongs to uid ${owner:-?}"
         rc=1
-      elif ! as_agent test -x "$dir"; then
+      elif [ "$nearest" = 1 ] && ! as_agent test -w "$dir" -a -x "$dir"; then
+        log "uid $NODE_UID cannot both write and search $dir, where clone $clone is made afresh"
+        rc=1
+      elif [ "$nearest" != 1 ] && ! as_agent test -x "$dir"; then
         log "uid $NODE_UID cannot search $dir, above clone $clone"
         rc=1
       fi
+      nearest=0
     done
   done <<< "$NODE_CLONES"
   return "$rc"

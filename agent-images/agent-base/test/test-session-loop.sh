@@ -1408,8 +1408,9 @@ LOOP_AS_AGENT=$AS_ROOT run_loop "$SB"
   || fail "link target with a trailing newline (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 
 # --- Test 43: a directory above a clone, up to /workspace, the next node could not get through ---
-# It must belong to root or the agent and be searchable by the agent, or the next node's reset or
-# fresh clone cannot reach the clone. A DinD container, as root, can change one through a bind mount.
+# Each must be root's or the agent's and searchable by the agent, and the nearest writable by it, where
+# a failed reset makes the clone afresh. DinD, as root, can change any of them through a bind mount.
+
 # ancestor_case <name> <extra run_loop args...>: a multi-repo clone under /workspace/repo; sets SB.
 # SBDIR and STUBPORT in an argument become the case's sandbox and stub port.
 ancestor_case() {
@@ -1433,25 +1434,31 @@ ancestor_case faked-owner FAKE_OWNED_BY="SBDIR/workspace/repo:12345"
   && ok "a directory above a clone that another uid owns ends the pod at release (owner faked, without root too)" \
   || fail "faked foreign ancestor (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 if [ "$AS_ROOT" != 1 ]; then
-  skip "an ancestor DinD gave root or another uid (only root can chown one; the faked owner above covers the check)"
+  # The agent's own directories need no root to test, but prune opens them back up to it first.
+  skip "an ancestor DinD gave root or another uid, or closed to the agent (only root can chown one; the faked owner above covers the owner rule)"
 else
-  for CASE in foreign-repo-root foreign-workspace unsearchable root-searchable; do
+  for CASE in foreign-repo-root foreign-workspace unsearchable unwritable unsearchable-workspace root-0777; do
     case "$CASE" in
       foreign-repo-root) ancestor_case "$CASE" DOCKER_HOST=tcp://127.0.0.1:STUBPORT FAKE_DIND_CHOWN="12345 SBDIR/workspace/repo" ;;
       foreign-workspace) ancestor_case "$CASE" DOCKER_HOST=tcp://127.0.0.1:STUBPORT FAKE_DIND_CHOWN="12345 SBDIR/workspace" ;;
       unsearchable) ancestor_case "$CASE" DOCKER_HOST=tcp://127.0.0.1:STUBPORT FAKE_DIND_CHOWN="0 SBDIR/workspace/repo" FAKE_DIND_CHMOD="700 SBDIR/workspace/repo" ;;
-      root-searchable) ancestor_case "$CASE" DOCKER_HOST=tcp://127.0.0.1:STUBPORT FAKE_DIND_CHOWN="0 SBDIR/workspace/repo" FAKE_DIND_CHMOD="755 SBDIR/workspace/repo" ;;
+      unwritable) ancestor_case "$CASE" DOCKER_HOST=tcp://127.0.0.1:STUBPORT FAKE_DIND_CHOWN="0 SBDIR/workspace/repo" FAKE_DIND_CHMOD="755 SBDIR/workspace/repo" ;;
+      unsearchable-workspace) ancestor_case "$CASE" DOCKER_HOST=tcp://127.0.0.1:STUBPORT FAKE_DIND_CHOWN="0 SBDIR/workspace" FAKE_DIND_CHMOD="700 SBDIR/workspace" ;;
+      # A Kubernetes emptyDir /workspace is root's and 0777.
+      root-0777) ancestor_case "$CASE" DOCKER_HOST=tcp://127.0.0.1:STUBPORT FAKE_DIND_CHOWN="0 SBDIR/workspace SBDIR/workspace/repo" \
+        FAKE_DIND_CHMOD="777 SBDIR/workspace SBDIR/workspace/repo" ;;
     esac
     case "$CASE" in
       foreign-repo-root) WHY="$SB/workspace/repo, above clone $SB/workspace/repo/a, belongs to uid 12345" ;;
       foreign-workspace) WHY="$SB/workspace, above clone $SB/workspace/repo/a, belongs to uid 12345" ;;
-      unsearchable) WHY="uid 1000 cannot search $SB/workspace/repo, above clone $SB/workspace/repo/a" ;;
+      unsearchable | unwritable) WHY="uid 1000 cannot both write and search $SB/workspace/repo, where clone $SB/workspace/repo/a is made afresh" ;;
+      unsearchable-workspace) WHY="uid 1000 cannot search $SB/workspace, above clone $SB/workspace/repo/a" ;;
     esac
-    if [ "$CASE" = root-searchable ]; then
+    if [ "$CASE" = root-0777 ]; then
       [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] \
         && ! grep -q '^step3 failed' "$SB/records/exec-2/observed" 2> /dev/null \
-        && ok "a root-owned directory above a clone that the agent can search keeps the pod reusable" \
-        || fail "root-owned searchable ancestor (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+        && ok "root-owned 0777 directories above a clone, as a Kubernetes emptyDir is, keep the pod reusable" \
+        || fail "root-owned 0777 ancestors (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
     else
       [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q -F "$WHY" "$SB/loop.out" \
         && ok "a clone below a directory DinD left $CASE ends the pod at release, naming that directory" \
