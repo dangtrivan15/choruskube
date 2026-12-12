@@ -2,7 +2,8 @@
 # agent-images/agent-base/session-loop
 # The agent pod's first process. A pod launched for a session runs its first node, then pulls the
 # run's later nodes from its Worker one after another; any other pod just runs the driver.
-# No CHORUSKUBE_* variable of the pod reaches a pulled node: the loop's channel settings must not.
+# No CHORUSKUBE_* variable of the pod reaches a pulled node: they hold the first node's values, such as
+# CHORUSKUBE_MODEL_BASE_URL, and the work carries the pulled node's own.
 set -euo pipefail
 
 DRIVER=/usr/local/bin/entrypoint.sh
