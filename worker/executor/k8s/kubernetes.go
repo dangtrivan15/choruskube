@@ -523,7 +523,7 @@ func (k *KubernetesExecutor) logsByJob(ctx context.Context, jobName string, tail
 	namespace := k.config.Namespace
 	if _, err := k.client.BatchV1().Jobs(namespace).Get(ctx, jobName, metav1.GetOptions{}); err != nil {
 		if apierrors.IsNotFound(err) {
-			return "(no pod found)", nil
+			return coreexec.NoPodFound, nil
 		}
 		return "", fmt.Errorf("get job: %w", err)
 	}
@@ -533,7 +533,7 @@ func (k *KubernetesExecutor) logsByJob(ctx context.Context, jobName string, tail
 		return "", fmt.Errorf("list pods: %w", err)
 	}
 	if len(pods.Items) == 0 {
-		return "(no pod found)", nil
+		return coreexec.NoPodFound, nil
 	}
 	pod := &pods.Items[0]
 	summary := podStatusSummary(pod)

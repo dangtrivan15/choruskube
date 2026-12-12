@@ -447,7 +447,7 @@ func (d *DockerExecutor) GetLogs(ctx context.Context, executionID uuid.UUID, tai
 		return "", fmt.Errorf("find container: %w", err)
 	}
 	if c == nil {
-		return "(no container found)", nil
+		return executor.NoContainerFound, nil
 	}
 
 	reader, err := d.client.ContainerLogs(ctx, c.ID, container.LogsOptions{

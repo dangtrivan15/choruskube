@@ -706,6 +706,32 @@ func TestFetchPodLogs_LookupErrorFallsBackToTheExecutionsLogs(t *testing.T) {
 	assert.Empty(t, exec.logsOf)
 }
 
+// A lookup that failed confirms nothing about the node: a fallback that finds no workload is not an
+// answer, so the error comes back and Temporal retries instead of recording a placeholder as the logs.
+func TestFetchPodLogs_LookupErrorWithoutConfirmedLogsFails(t *testing.T) {
+	cases := map[string]func(context.Context, uuid.UUID, int) (string, error){
+		"fallback fails":        func(context.Context, uuid.UUID, int) (string, error) { return "", errors.New("api down") },
+		"fallback finds no pod": func(context.Context, uuid.UUID, int) (string, error) { return executor.NoPodFound, nil },
+		"fallback finds no container": func(context.Context, uuid.UUID, int) (string, error) {
+			return executor.NoContainerFound, nil
+		},
+	}
+	for name, fallback := range cases {
+		t.Run(name, func(t *testing.T) {
+			execID := uuid.New()
+			acts, sessions, exec, _ := deleteRig(t, "busy", &execID)
+			sessions.byErr = errors.New("registry down")
+			exec.mockExecutor.getLogsFn = fallback
+
+			logs, err := acts.FetchPodLogs(context.Background(), FetchPodLogsParams{RunID: uuid.New(), NodeExecutionID: execID})
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "registry down")
+			assert.Empty(t, logs)
+		})
+	}
+}
+
 // sessionCapableClient is a workload client that also reaches the warm-pod routes.
 type sessionCapableClient struct {
 	*mockWorkloadClient
