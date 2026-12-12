@@ -201,28 +201,31 @@ harvest_failures() {
     node "$HARVEST_JUNIT" "$root" 2>/dev/null || true
 }
 
-# Playwright's JSON reporter, when the config emits one. jq rather than the Node
-# harvester because this is already JSON — and an absent file is the expected state on
-# any repo whose config has not been updated, so it must be silent, not a warning.
+# Playwright's JSON reporter, when the config emits one: one results.json per Playwright run, each
+# in a playwright* directory of its own (the suite's, and the Worker-restart phase's). jq rather
+# than the Node harvester because this is already JSON — and an absent file is the expected state
+# on any repo whose config has not been updated, so it must be silent, not a warning.
 harvest_playwright() {
-    local json="$1/playwright/results.json"
-    [ -f "$json" ] || return 0
-    jq -r '
-      def specs: .. | objects | select(has("specs")) | .specs[];
-      [ specs | select(.ok == false) ] as $failed
-      | if ($failed | length) == 0 then empty
-        else
-          "#### playwright — \($failed | length) failing", "",
-          ( $failed[]
-            | "- **\(.title)**",
-              ( [ .tests[]?.results[]? | select(.status != "passed") | .error?.message? // empty ]
-                | first // empty
-                | "  - " + (. | gsub("\\s*\n\\s*"; " "))
-              )
-          ),
-          ""
-        end
-    ' "$json" 2>/dev/null || true
+    local json
+    for json in "$1"/playwright*/results.json; do
+        [ -f "$json" ] || continue
+        jq -r --arg run "$(basename "$(dirname "$json")")" '
+          def specs: .. | objects | select(has("specs")) | .specs[];
+          [ specs | select(.ok == false) ] as $failed
+          | if ($failed | length) == 0 then empty
+            else
+              "#### \($run) — \($failed | length) failing", "",
+              ( $failed[]
+                | "- **\(.title)**",
+                  ( [ .tests[]?.results[]? | select(.status != "passed") | .error?.message? // empty ]
+                    | first // empty
+                    | "  - " + (. | gsub("\\s*\n\\s*"; " "))
+                  )
+              ),
+              ""
+            end
+        ' "$json" 2>/dev/null || true
+    done
 }
 
 ARCHIVE_NOTES=""

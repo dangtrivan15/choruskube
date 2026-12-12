@@ -353,7 +353,8 @@ val e2ePlaywright = tasks.register<Exec>("e2ePlaywright") {
 }
 
 // The spec that restarts the stack's one Worker runs alone, after the suite: every run in flight
-// depends on that Worker. Its own report dir, or it would overwrite the suite's results.json.
+// depends on that Worker. Its own report dir, with or without -Dtest.reports.dir, or it would
+// overwrite the suite's results.json; run-all-tests harvests every playwright* dir.
 val e2eWorkerRestart = tasks.register<Exec>("e2eWorkerRestart") {
     description = "Run the Playwright spec that restarts the Worker, once the rest of the suite has run"
     group = "verification"
@@ -361,7 +362,11 @@ val e2eWorkerRestart = tasks.register<Exec>("e2eWorkerRestart") {
     dependsOn(":web-ui:npmInstall")
     mustRunAfter(e2ePlaywright)
     environment("E2E_WORKER_RESTART", "1")
-    reportsRoot.orNull?.let { environment("PLAYWRIGHT_HTML_OUTPUT_DIR", "$it/playwright-worker-restart") }
+    environment(
+        "PLAYWRIGHT_HTML_OUTPUT_DIR",
+        reportsRoot.orNull?.let { "$it/playwright-worker-restart" }
+            ?: file("web-ui/e2e/playwright-report-worker-restart").absolutePath,
+    )
     commandLine("npx", "playwright", "test", "--project=worker-restart")
 }
 

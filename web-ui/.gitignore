@@ -29,6 +29,7 @@ e2e/.auth/
 
 # Playwright run artifacts (regenerated each run; uploaded as a CI artifact)
 e2e/playwright-report/
+e2e/playwright-report-worker-restart/
 e2e/test-results/
 
 # Gradle / Eclipse Buildship
