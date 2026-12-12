@@ -138,11 +138,6 @@ if [ "$NODE_UID" = 0 ]; then
   HOME_SNAPSHOT="$ROOT_STATE/home"
   LOOP_DOCKER_CONFIG="$STATE_DIR/docker"
   TMP_KEEP=()
-  # Without DOCKER_CERT_PATH the docker CLI reads its certificates from its config dir, and the loop's
-  # is empty: it never reads a node's.
-  if [ -n "${DOCKER_TLS_VERIFY:-}" ] && [ -z "${DOCKER_CERT_PATH:-}" ]; then
-    log "DOCKER_TLS_VERIFY is set without DOCKER_CERT_PATH: clean-up's docker calls will find no client certificates"
-  fi
 fi
 WORK_FILE="$STATE_DIR/work.json"
 RESPONSE_FILE="$STATE_DIR/response.json"
@@ -492,6 +487,30 @@ loop_docker() {
   return "$rc"
 }
 
+# docker_certs_dir: where clean-up's docker calls read DinD's client certificates. Without
+# DOCKER_CERT_PATH that is the docker CLI's own default, its client config dir; a root loop's is
+# its own, empty, and never a node's.
+docker_certs_dir() {
+  printf '%s\n' "${DOCKER_CERT_PATH:-${LOOP_DOCKER_CONFIG:-${DOCKER_CONFIG:-$HOME/.docker}}}"
+}
+
+# docker_unusable: says why clean-up can never empty DOCKER_HOST's daemon, when nothing a node does
+# can change that. It reads the daemon only over tcp://, with the client certificates DOCKER_TLS_VERIFY needs.
+docker_unusable() {
+  local certs f
+  [ -n "${DOCKER_HOST:-}" ] || return 1
+  case "$DOCKER_HOST" in
+    tcp://*) ;;
+    *) echo "DOCKER_HOST is not tcp://, the only form clean-up reads"; return 0 ;;
+  esac
+  [ -n "${DOCKER_TLS_VERIFY:-}" ] || return 1
+  certs=$(docker_certs_dir)
+  for f in ca.pem cert.pem key.pem; do
+    [ -r "$certs/$f" ] || { echo "DOCKER_TLS_VERIFY is set but DOCKER_CERT_PATH, or the docker config dir without it, has no readable ca.pem, cert.pem and key.pem"; return 0; }
+  done
+  return 1
+}
+
 # swarm_state: prints DinD's swarm state, read from the daemon's /info with curl, never `docker info`,
 # which runs every docker CLI plugin, as root here. Only tcp is read: a DinD container can replace a unix
 # socket the sidecar shares with a listener of its own. Never proxied, as the docker CLI's own calls aren't.
@@ -503,8 +522,7 @@ swarm_state() {
       url="${DOCKER_HOST#tcp://}"
       url="http://${url%/}/info"
       if [ -n "${DOCKER_TLS_VERIFY:-}" ]; then
-        # The docker CLI's own default when DOCKER_CERT_PATH is unset: its client config dir.
-        certs="${DOCKER_CERT_PATH:-${LOOP_DOCKER_CONFIG:-${DOCKER_CONFIG:-$HOME/.docker}}}"
+        certs=$(docker_certs_dir)
         args+=(--cacert "$certs/ca.pem" --cert "$certs/cert.pem" --key "$certs/key.pem")
         url="https://${url#http://}"
       fi
@@ -690,6 +708,9 @@ runtime_resets || serve_one_node "runtime ${RUNTIME} cannot reset its agent betw
 # A node cannot add one there, so a socket found now fails every clean-up: no node may claim the pod.
 if [ -e "$DOCKER_SOCKET" ] || [ -L "$DOCKER_SOCKET" ]; then
   serve_one_node "a docker daemon socket is at $DOCKER_SOCKET, which clean-up does not empty"
+fi
+if why=$(docker_unusable); then
+  serve_one_node "$why"
 fi
 # Taken before any node ran, so a later node's $HOME is restored to the image's, never to a node's.
 snapshot_home || serve_one_node "cannot snapshot \$HOME: $SNAPSHOT_WHY"
