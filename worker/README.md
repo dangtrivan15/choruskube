@@ -462,8 +462,9 @@ cancels the activity. The wait stops because each poll reads the registry and se
 so the activity fails at once, without retry, and launches nothing. The wait's heartbeat only keeps the activity alive
 and delivers a Temporal-level cancel or the workflow's end.
 
-A pod's first node gets its `config.json` and `JOB_SECRET` at launch, as before. Each later node's secret is minted by
-the pod, which sends the Worker only its sha256. The callback, heartbeat, GitHub-token, model-proxy and agent API
+A pod's first node gets its `config.json` at launch. A node's secret is minted by the pod, first node and later nodes
+alike, and the pod sends only its sha256 in the acknowledgement. A pod launched with a secret of the Worker's own
+runs its first node on that one. The callback, heartbeat, GitHub-token, model-proxy and agent API
 routes verify a node's secret against that hash like any other. A Worker process that has not cached it, such as
 another replica or one that restarted, reads it from the api-server, and accepts it only while the node is `pending`
 or `running`. Until `workload/complete` records a pulled node's hash, that Worker takes it from the session the node
@@ -493,7 +494,7 @@ runs.
 |---|---|---|
 | `POST /api/v1/session/hello` | The loop is up. Only a session that said hello can be claimed. | 204; 409 when the session is over, and the loop then exits without running its first node, which was stopped |
 | `GET /api/v1/session/work` | Long-poll for the next node, held up to 30 s and answered as soon as a claim hands the pod work. The hold is also the idle clock's granularity: the loop checks its idle limit between polls, so a pod ends up to about 30 s after the limit, not at it. | 200 `{nodeExecutionId, config, env}`; 204 nothing yet; 410 the session is over or the run finished |
-| `POST /api/v1/session/ack` | Body `{nodeExecutionId, jobSecretHash}`: the pod took the work, with the hash of the secret it minted for it. | 204; 409 when the claim was taken back |
+| `POST /api/v1/session/ack` | Body `{nodeExecutionId, jobSecretHash}`: the pod took the work, with the hash of the secret it minted for it. The first node is acknowledged too. | 204; 409 when the claim was taken back, or for the first node when the session ended before the pod started, and the loop then exits without running it; 410 when the session is over, with the same exit |
 | `POST /api/v1/session/release` | Clean-up is done: `cleaning` → `idle`. | 204; 409 when a claim bound the pod during clean-up, or the session ended |
 | `POST /api/v1/session/end` | The pod ends its own session: idle too long, after a node that failed, or unable to clean up. | 204; 409 when a claim bound it first, and the loop then pulls that work |
 

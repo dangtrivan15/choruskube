@@ -1,6 +1,6 @@
 # The live cross-run proof reads real secrets from containers and its route list from `/v3/api-docs`
 
-**Status:** current
+**Status:** current; its probes through a plain `fetch` to the api-server are superseded by [2026-12-12---03](2026-12-12---03-a-nodes-secret-is-minted-in-its-pod-and-checked-against-its-session.md)
 
 ## Context
 

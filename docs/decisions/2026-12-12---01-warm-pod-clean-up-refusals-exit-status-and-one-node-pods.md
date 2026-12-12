@@ -1,6 +1,6 @@
 # A warm pod refuses a default docker socket and an unreachable clone parent, exits as its failed node, and serves one node without hello
 
-**Status:** current; its start-time refusals are extended by [2026-12-12---02](2026-12-12---02-unreadable-dind-ends-a-warm-pod-at-start.md)
+**Status:** current; its start-time refusals are extended by [2026-12-12---02](2026-12-12---02-unreadable-dind-ends-a-warm-pod-at-start.md); its accepted window, "the Worker may accept its secret: the launch caches it", is closed from the release in which the Worker stops minting by [2026-12-12---03](2026-12-12---03-a-nodes-secret-is-minted-in-its-pod-and-checked-against-its-session.md), because a one-node pod's first-node acknowledgement answered 409 ends the pod without running the node
 
 ## Context
 
