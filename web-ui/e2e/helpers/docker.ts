@@ -77,13 +77,14 @@ async function findWorkerContainer(): Promise<string | null> {
 // this spec runs unchanged against either.
 const E2E_STAGING_BASE = "/tmp/choruskube-e2e-staging";
 
-// Run inside the worker container with the run id as $1 and the staging base as $2: prints each
-// staging directory whose config.json names that run. A directory is named for the session or node
-// it was staged for, never for the run.
-const RUN_STAGING_SCRIPT = `
-for config in "$2"/ck-config-*/config.json; do
-  [ -f "$config" ] || continue
-  if grep -qE "\\"run_id\\": *\\"$1\\"" "$config"; then dirname "$config"; fi
+// Run inside the worker container with the staging base as $1: prints each staged config.json's
+// directory and content, each followed by a NUL. The worker image has no JSON parser, so the run a
+// directory belongs to is read here, from the parsed config: a directory is named for the session
+// or node it was staged for, never for the run.
+const STAGED_CONFIGS_SCRIPT = `
+for config in "$1"/ck-config-*/config.json; do
+  content=$(cat "$config" 2> /dev/null) || continue
+  printf '%s\\0%s\\0' "\${config%/config.json}" "$content"
 done
 `;
 
@@ -100,17 +101,27 @@ export async function stagingDirsForRun(runId: string): Promise<string[]> {
   if (!workerContainer) {
     return [];
   }
-  const { stdout } = await run("docker", [
-    "exec",
-    workerContainer,
-    "sh",
-    "-c",
-    RUN_STAGING_SCRIPT,
-    "sh",
-    runId,
-    E2E_STAGING_BASE,
-  ]);
-  return splitLines(stdout);
+  // Every staged config in full, a real-prompt one included: far past execFile's 1 MiB default.
+  const { stdout } = await run(
+    "docker",
+    ["exec", workerContainer, "sh", "-c", STAGED_CONFIGS_SCRIPT, "sh", E2E_STAGING_BASE],
+    { maxBuffer: 64 * 1024 * 1024 },
+  );
+  const fields = stdout.split("\0");
+  const dirs: string[] = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    let config: unknown;
+    try {
+      config = JSON.parse(fields[i + 1]);
+    } catch {
+      // Still being written, so staged for a node launching now: never one of a finished run's.
+      continue;
+    }
+    if (typeof config === "object" && config !== null && (config as { run_id?: unknown }).run_id === runId) {
+      dirs.push(fields[i]);
+    }
+  }
+  return dirs;
 }
 
 export interface AgentWorkload {
@@ -129,20 +140,27 @@ const AGENT_UID = "1000";
 // Run inside an agent container with the node's execution id as $1; prints "<JOB_SECRET>\t<output_path>"
 // when the container runs that node, else exits 3. On a warm pod the container's own environment and
 // /workspace/config.json hold only its first node's: each node, the first included, runs with its secret
-// in its processes' environment and its config in the copy they name in CHORUSKUBE_CONFIG.
+// in its processes' environment and its config in the copy they name in CHORUSKUBE_CONFIG. That copy is
+// one path the loop rewrites for each node, so a process is matched by the NODE_EXECUTION_ID the
+// driver exported to it: an earlier node's leftover names the same config, but its own node. Each
+// environment is read once, because a node's short-lived child can exit between two reads.
 const NODE_WORKLOAD_SCRIPT = `
-field() { tr '\\0' '\\n' < "$1" 2> /dev/null | sed -n "s/^$2=//p" | head -n 1; }
+field() { printf '%s\\n' "$1" | sed -n "s/^$2=//p" | head -n 1; }
 node_of() { jq -r '.node_execution_id // empty' "$1" 2> /dev/null; }
 for env in /proc/[0-9]*/environ; do
-  config=$(field "$env" CHORUSKUBE_CONFIG)
-  if [ -n "$config" ] && [ "$(node_of "$config")" = "$1" ]; then
-    printf '%s\\t%s\\n' "$(field "$env" JOB_SECRET)" "$(jq -r '.output_path // empty' "$config")"
+  vars=$(tr '\\0' '\\n' 2> /dev/null < "$env") || continue
+  [ "$(field "$vars" NODE_EXECUTION_ID)" = "$1" ] || continue
+  secret=$(field "$vars" JOB_SECRET)
+  config=$(field "$vars" CHORUSKUBE_CONFIG)
+  config=\${config:-/workspace/config.json}
+  if [ -n "$secret" ] && [ "$(node_of "$config")" = "$1" ]; then
+    printf '%s\\t%s\\n' "$secret" "$(jq -r '.output_path // empty' "$config")"
     exit 0
   fi
 done
 # PID 1 is the node itself on a pod without a session, else a root session loop the agent user
 # cannot read: then the node's own processes have not started yet.
-secret=$(field /proc/1/environ JOB_SECRET)
+secret=$(field "$(tr '\\0' '\\n' 2> /dev/null < /proc/1/environ)" JOB_SECRET)
 if [ -n "$secret" ] && [ "$(node_of /workspace/config.json)" = "$1" ]; then
   printf '%s\\t%s\\n' "$secret" "$(jq -r '.output_path // empty' /workspace/config.json)"
   exit 0
@@ -150,23 +168,28 @@ fi
 exit 3
 `;
 
+// The script's exit status for a container that runs other work, not the node asked for.
+const NOT_THIS_NODE = 3;
+
 /**
  * The `JOB_SECRET` and `output_path` of execId, a running node of runId, and the container running
  * it. A node's container is not named for it: a warm pod is labelled with its session, and serves
- * nodes it pulled after launch. Polls briefly, since a node reads running just before its processes
- * start.
+ * nodes it pulled after launch. Polls, since a node reads running just before its processes start.
  */
 export async function agentWorkload(runId: string, execId: string): Promise<AgentWorkload> {
+  const failures = new Map<string, string>();
   try {
-    const deadline = Date.now() + 20_000;
+    const deadline = Date.now() + 60_000;
     for (;;) {
       for (const { name, state } of await agentContainersForRun(runId)) {
         if (state !== "running") continue;
-        const found = await nodeWorkloadIn(name, execId);
+        const found = await nodeWorkloadIn(name, execId, failures);
         if (found) return { ...found, container: name };
       }
       if (Date.now() > deadline) {
-        throw new Error(`no running agent container of run ${runId} runs it`);
+        const why = [...failures].map(([container, failure]) => `${container}: ${failure}`).join("; ");
+        const failed = why ? ` (docker exec failed: ${why})` : "";
+        throw new Error(`no running agent container of run ${runId} runs it${failed}`);
       }
       await new Promise((resolve) => setTimeout(resolve, 1_000));
     }
@@ -178,10 +201,16 @@ export async function agentWorkload(runId: string, execId: string): Promise<Agen
   }
 }
 
-/** execId's secret and output path if `container` runs it, else null. */
+/**
+ * execId's secret and output path if `container` runs it, else null. A `docker exec` that failed
+ * for another reason than the container running other work is recorded in `failures`, by
+ * container, as its exit status and last line of stderr: the script prints the secret only to
+ * stdout, and only when it succeeds.
+ */
 async function nodeWorkloadIn(
   container: string,
   execId: string,
+  failures: Map<string, string>,
 ): Promise<Omit<AgentWorkload, "container"> | null> {
   let stdout: string;
   try {
@@ -196,8 +225,18 @@ async function nodeWorkloadIn(
       "bash",
       execId,
     ]));
-  } catch {
-    // Exit 3, or the container stopped since it was listed: either way it does not run execId.
+  } catch (err) {
+    const { code, stderr } = err as { code?: unknown; stderr?: unknown };
+    if (code === NOT_THIS_NODE) {
+      failures.delete(container);
+    } else {
+      const lastLine = String(stderr ?? "")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+        .pop();
+      failures.set(container, `exit ${String(code)}${lastLine ? `: ${lastLine}` : ""}`);
+    }
     return null;
   }
   const [jobSecret, outputPath] = stdout.replace(/\n$/, "").split("\t");
