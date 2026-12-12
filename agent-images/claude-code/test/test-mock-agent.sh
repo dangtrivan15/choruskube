@@ -550,7 +550,7 @@ done
 [ -n "$(argv0_pids "^session-probe-sleep-first-other$$\$")" ] && ok "another run's probe sleep runs before the first probe" \
   || fail "another run's probe sleep runs before the first probe"
 
-SP_FIELDS="out tmp process untracked tracked ignored config cache claude_home claude_clone"
+SP_FIELDS="out tmp process untracked tracked ignored config cache claude_home"
 
 run_sp "$SP_FIRST"
 [ "$SP_RUN_RC" -eq 0 ] && ok "session_probe exits 0" || fail "session_probe exits 0 ($SP_RUN_OUT)"
@@ -578,7 +578,6 @@ cat /proc/1/environ > /dev/null 2>&1 && SP_PID1=readable
   && [ -e "$SP_CLONE/session-probe-untracked-$SP_FIRST" ] && [ -e "$SP_CLONE/build/session-probe-$SP_FIRST" ] \
   && [ -e "$SP_HOME/.config/session-probe/$SP_FIRST" ] && [ -e "$SP_HOME/.cache/session-probe/$SP_FIRST" ] \
   && [ "$(jq -r .sessionProbe "$SP_HOME/.claude/settings.local.json")" = "$SP_FIRST" ] \
-  && [ "$(jq -r .sessionProbe "$SP_CLONE/.claude/settings.local.json")" = "$SP_FIRST" ] \
   && grep -qx "session-probe-tracked-$SP_FIRST" "$SP_CLONE/README.md" \
   && ok "session_probe leaves a trace in every place it looks" \
   || fail "session_probe leaves a trace in every place it looks ($(find "$SP_ROOT" | sort))"

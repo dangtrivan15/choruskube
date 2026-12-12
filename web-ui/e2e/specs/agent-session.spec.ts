@@ -36,7 +36,6 @@ const TRACES = [
   "config",
   "cache",
   "claude_home",
-  "claude_clone",
 ] as const;
 type Traces = Record<(typeof TRACES)[number], string[]>;
 

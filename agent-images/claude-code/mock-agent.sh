@@ -102,8 +102,7 @@
 #                    left that it can still see; then leaves its own traces under
 #                    [marker] (default: probe): files in /workspace/out, /tmp, ~/.config,
 #                    ~/.cache, ~/.claude and each clone (untracked, git-ignored under
-#                    build/, a tracked README.md line, .claude/settings.local.json), and
-#                    a background sleep
+#                    build/, a tracked README.md line), and a background sleep
 #
 # Options:
 #   --delay <seconds>         Sleep duration for 'slow' scenario (default: 30)
@@ -410,9 +409,6 @@ probe_report() {
   echo "config=$(probe_names "" "$HOME"/.config/session-probe/* | probe_list)"
   echo "cache=$(probe_names "" "$HOME"/.cache/session-probe/* | probe_list)"
   echo "claude_home=$(jq -r '.sessionProbe // empty' "$HOME/.claude/settings.local.json" 2> /dev/null | probe_list)"
-  echo "claude_clone=$(for clone in ${clones[@]+"${clones[@]}"}; do
-    jq -r '.sessionProbe // empty' "$clone/.claude/settings.local.json" 2> /dev/null
-  done | probe_list)"
   echo "tmp_entries=$(ls -A "$PROBE_TMP" 2> /dev/null | probe_list)"
 }
 
@@ -429,9 +425,8 @@ probe_leave_traces() {
   while IFS= read -r clone; do
     [ -d "$clone" ] || continue
     : > "$clone/session-probe-untracked-$m"
-    mkdir -p "$clone/build" "$clone/.claude"
+    mkdir -p "$clone/build"
     : > "$clone/build/session-probe-$m"
-    printf '%s\n' "$settings" > "$clone/.claude/settings.local.json"
     [ ! -f "$clone/README.md" ] || echo "session-probe-tracked-$m" >> "$clone/README.md"
   done < <(probe_clones)
   # Off every stream the driver reads, or the node would wait for the sleep; in a session of its
