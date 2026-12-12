@@ -387,7 +387,9 @@ val e2eChain =
 // that does not dependOn the failed one, so without this a failed e2eStackUp still runs all of
 // Playwright against no stack, and its failures read as regressions.
 e2eChain.forEachIndexed { i, phase ->
-    val earlier = e2eChain.take(i)
+    // The stub check reads WireMock's journal, whatever the restart test did, so its failure must not
+    // hide a stub call the api-server made; the check still runs after it, to cover its traffic.
+    val earlier = e2eChain.take(i).filterNot { phase == e2eApiServerMadeNoStubCall && it == e2eWorkerRestart }
     phase.configure {
         onlyIf("every earlier e2e phase in this build succeeded") {
             earlier.none { prev -> prev.get().state.let { s -> s.executed && (s.failure != null || s.skipped) } }
