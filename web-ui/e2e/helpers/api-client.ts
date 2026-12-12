@@ -1118,7 +1118,10 @@ export class TestApiClient {
     throw new Error(`Run ${runId} did not complete within ${timeoutMs}ms`);
   }
 
-  /** {@link waitForNodeStatus} for one iteration of the node, e.g. a re-run after a loop-back. */
+  /**
+   * {@link waitForNodeStatus} for one iteration of the node, e.g. a re-run after a loop-back. A run
+   * that ends before the iteration gets there fails here at once.
+   */
   async waitForNodeIteration(
     runId: string,
     nodeLabel: string,
@@ -1128,10 +1131,17 @@ export class TestApiClient {
     pollIntervalMs = 2_000,
   ): Promise<NodeExecution> {
     const exec = await pollUntil(
-      async () =>
-        (await this.getRun(runId)).nodeExecutions.find(
+      async () => {
+        const run = await this.getRun(runId);
+        const found = run.nodeExecutions.find(
           (ne) => ne.label === nodeLabel && ne.iteration === iteration && targetStatuses.includes(ne.status),
-        ),
+        );
+        if (found) return found;
+        if (RUN_ENDED.includes(run.status)) {
+          throw new Error(`Run ${runId} is ${run.status} before "${nodeLabel}" iteration ${iteration} got there`);
+        }
+        return undefined;
+      },
       timeoutMs,
       pollIntervalMs,
     );
@@ -1145,13 +1155,18 @@ export class TestApiClient {
 
 /**
  * What {@link TestApiClient.waitForGate} and {@link TestApiClient.waitForRunCompletion} allow one step
- * of a run: a mock node a quiet runner finishes in seconds can take minutes on a runner that is
- * rebuilding images.
+ * of a run: a step a quiet runner finishes in seconds, and a runner rebuilding images pushed past the
+ * old 60 s for a whole test. A stuck step burns it all, so it stays small: a wedge that stalls every
+ * run-driving gate test costs about 14 x 75 s x 2 attempts / 4 workers, under 9 minutes.
  */
-export const RUN_STEP_TIMEOUT_MS = 180_000;
+export const RUN_STEP_TIMEOUT_MS = 75_000;
 
-// Statuses a run does not leave without a person: completed, failed, cancelled, or parked for a retry.
-const RUN_ENDED = ["completed", "failed", "cancelled", "awaiting_retry"];
+/** A test that waits for its run twice, gate then completion, plus the UI between them. */
+export const TWO_RUN_STEPS_TEST_TIMEOUT_MS = 2 * RUN_STEP_TIMEOUT_MS + 60_000;
+
+// Statuses a run does not leave without a person: completed, failed, cancelled, paused, or parked
+// for a retry.
+const RUN_ENDED = ["completed", "failed", "cancelled", "paused", "awaiting_retry"];
 
 /** Reads every `intervalMs` until `read` returns a value; the last read lands at the deadline. */
 async function pollUntil<T>(

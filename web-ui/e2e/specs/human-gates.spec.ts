@@ -1,6 +1,6 @@
 import type { Locator } from "@playwright/test";
 import { test, expect } from "../fixtures";
-import { RUN_STEP_TIMEOUT_MS, uniqueName } from "../helpers/api-client";
+import { TWO_RUN_STEPS_TEST_TIMEOUT_MS, uniqueName } from "../helpers/api-client";
 import type { ApprovalsPage } from "../pages/approvals.page";
 
 /**
@@ -24,10 +24,6 @@ async function gateCard(approvalsPage: ApprovalsPage, runName: string): Promise<
 }
 
 test.describe("Human Gates", () => {
-  // A test that drives its own run waits for a gate and for the run's completion, each with the
-  // budget waitForGate and waitForRunCompletion give a busy runner, plus the UI between them.
-  test.describe.configure({ timeout: 2 * RUN_STEP_TIMEOUT_MS + 60_000 });
-
   test("approvals page lists an open gate under a pending-count badge", async ({
     approvalsPage,
     parkedGateRun,
@@ -65,6 +61,7 @@ test.describe("Human Gates", () => {
   });
 
   test("approve gate advances the workflow", async ({ runMonitorPage, api }) => {
+    test.setTimeout(TWO_RUN_STEPS_TEST_TIMEOUT_MS);
     const template = await api.getTemplateByName("e2e-human-gate");
 
     const run = await api.startRun({
@@ -129,6 +126,7 @@ test.describe("Human Gates", () => {
     approvalsPage,
     api,
   }) => {
+    test.setTimeout(TWO_RUN_STEPS_TEST_TIMEOUT_MS);
     const template = await api.getTemplateByName("e2e-human-gate");
 
     // Use a SHORT unique run name to isolate THIS gate's card — the approvals
@@ -161,6 +159,7 @@ test.describe("Human Gates", () => {
     approvalsPage,
     api,
   }) => {
+    test.setTimeout(TWO_RUN_STEPS_TEST_TIMEOUT_MS);
     // e2e-spec-and-plan-gate's approve_spec_and_plan node has outgoing edges
     // approved/rereview/redraft, which PendingGateService surfaces as decisionOptions
     // so the gate card renders Approve / Re-review / Redraft (and no Reject).
@@ -229,6 +228,7 @@ test.describe("Human Gates", () => {
   });
 
   test("signal endpoint rejects feedback over 20000 characters", async ({ runMonitorPage, api }) => {
+    test.setTimeout(TWO_RUN_STEPS_TEST_TIMEOUT_MS);
     // A run of its own: a regression here must never be able to decide the gate every
     // other spec in this file reads.
     const template = await api.getTemplateByName("e2e-human-gate");
@@ -260,6 +260,7 @@ test.describe("Human Gates", () => {
   test("gate attachment upload is admitted only while its gate awaits a decision", async ({
     api,
   }) => {
+    test.setTimeout(TWO_RUN_STEPS_TEST_TIMEOUT_MS);
     // A run of its own: the second half of this test re-uploads after the run has
     // completed, which would be timing-dependent against parkedGateRun's shared gate.
     const template = await api.getTemplateByName("e2e-human-gate");

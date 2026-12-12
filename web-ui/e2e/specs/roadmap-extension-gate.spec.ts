@@ -1,7 +1,7 @@
 import { test, expect, seededRepos } from "../fixtures";
 import { RoadmapCandidateGatePage } from "../pages/roadmap-candidate-gate.page";
 import {
-  RUN_STEP_TIMEOUT_MS,
+  TWO_RUN_STEPS_TEST_TIMEOUT_MS,
   uniqueName,
   type TestApiClient,
   type Epic,
@@ -110,9 +110,8 @@ async function startExtensionRun(
 }
 
 test.describe("Roadmap extension gate (Feature Development's Final Approval, mirrored)", () => {
-  // Each test waits for its run's gate and its completion, each with the budget waitForGate and
-  // waitForRunCompletion give a busy runner, plus the UI and the issue filing between them.
-  test.describe.configure({ timeout: 2 * RUN_STEP_TIMEOUT_MS + 120_000 });
+  // Every test here drives its own run to its gate and its completion; the issue filing adds a minute.
+  test.describe.configure({ timeout: TWO_RUN_STEPS_TEST_TIMEOUT_MS + 60_000 });
 
   test("approving materializes the extension's new Stories/Tasks and dependency edges under the anchor Epic", async ({
     page,

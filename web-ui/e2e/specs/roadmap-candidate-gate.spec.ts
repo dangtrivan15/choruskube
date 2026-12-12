@@ -1,6 +1,6 @@
 import { test, expect } from "../fixtures";
 import { RoadmapCandidateGatePage } from "../pages/roadmap-candidate-gate.page";
-import { RUN_STEP_TIMEOUT_MS, uniqueName } from "../helpers/api-client";
+import { RUN_STEP_TIMEOUT_MS, TWO_RUN_STEPS_TEST_TIMEOUT_MS, uniqueName } from "../helpers/api-client";
 
 // Exercises the Roadmap Provisioner's structured candidate-breakdown gate: the
 // analyzer emits `roadmap_candidates.json` alongside its markdown, the reviewer
@@ -18,9 +18,8 @@ import { RUN_STEP_TIMEOUT_MS, uniqueName } from "../helpers/api-client";
 // PendingGateService.resolveCandidateBreakdown for the read-side contract this
 // spec depends on.
 test.describe("Roadmap Provisioner candidate gate", () => {
-  // Each test waits for its run's gate, and most for its completion or a second gate, each with the
-  // budget waitForGate and waitForRunCompletion give a busy runner, plus the UI between them.
-  test.describe.configure({ timeout: 2 * RUN_STEP_TIMEOUT_MS + 60_000 });
+  // Every test here drives its own run: a gate, then its completion or a second gate.
+  test.describe.configure({ timeout: TWO_RUN_STEPS_TEST_TIMEOUT_MS });
 
   test("approvals page shows an editable breakdown before any decision", async ({
     page,
