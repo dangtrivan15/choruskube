@@ -1,12 +1,15 @@
 package com.choruskube.core.service;
 
 import com.choruskube.core.model.AgentSession;
+import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatusGroups;
 import com.choruskube.core.repository.AgentSessionRepository;
+import com.choruskube.core.repository.NodeExecutionRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -22,13 +25,19 @@ public class AgentSessionService {
     /** A session whose pod has not been heard from within this window is not offered to a node. */
     static final Duration FRESHNESS = Duration.ofSeconds(60);
 
+    private static final List<NodeExecutionStatus> LIVE =
+            List.of(NodeExecutionStatus.pending, NodeExecutionStatus.running);
+
     private final AgentSessionRepository repo;
     private final WorkflowRunRepository runRepo;
+    private final NodeExecutionRepository execRepo;
     private final Clock clock;
 
-    public AgentSessionService(AgentSessionRepository repo, WorkflowRunRepository runRepo, Clock clock) {
+    public AgentSessionService(
+            AgentSessionRepository repo, WorkflowRunRepository runRepo, NodeExecutionRepository execRepo, Clock clock) {
         this.repo = repo;
         this.runRepo = runRepo;
+        this.execRepo = execRepo;
         this.clock = clock;
     }
 
@@ -110,6 +119,19 @@ public class AgentSessionService {
     @Transactional(readOnly = true)
     public Optional<AgentSession> findByExecution(UUID runId, UUID execId) {
         return repo.findFirstByWorkflowRunIdAndBoundNodeExecutionIdOrderByCreatedAtDesc(runId, execId);
+    }
+
+    /**
+     * Whether {@code secretHash} is the secret of a live node of the run: the one the busy session
+     * bound to it recorded on acknowledge, or the hash on the execution row.
+     */
+    @Transactional(readOnly = true)
+    public boolean nodeSecretValid(UUID runId, UUID execId, String secretHash) {
+        if (secretHash == null || secretHash.isBlank()) {
+            return false;
+        }
+        return repo.existsLiveNodeSecret(runId, execId, secretHash)
+                || execRepo.existsByIdAndWorkflowRunIdAndJobSecretHashAndStatusIn(execId, runId, secretHash, LIVE);
     }
 
     @Transactional(readOnly = true)

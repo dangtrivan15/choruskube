@@ -550,6 +550,13 @@ routes() { jq -r '.route' "$1/requests.log" | uniq | tr '\n' ' ' | sed 's/ $//';
 count_route() { jq -r '.route' "$1/requests.log" | grep -c -x "$2" || true; }
 rec() { cat "$1/records/$2/$3" 2>/dev/null || echo "<none>"; }
 observed() { grep -x -F "$3" "$1/records/$2/observed" > /dev/null 2>&1; }
+# sha <text>: the sha256 hex of text, as an ack carries a secret's.
+sha() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
+# first_ack_is <sandbox> <hash>: the run's only ack names exec-1 and carries hash.
+first_ack_is() {
+  jq -s -e --arg h "$2" 'map(select(.route == "ack")) | length == 1
+    and (.[0].body | fromjson | .nodeExecutionId == "exec-1" and .jobSecretHash == $h)' "$1/requests.log" > /dev/null
+}
 
 # --- Test 1: first node then pulled node ---
 SB=$(new_sandbox first-then-pulled)
@@ -560,8 +567,8 @@ node_config exec-1 > "$SB/workspace/config.json"
 run_loop "$SB" JOB_SECRET=first-secret CHORUSKUBE_MODEL_BASE_URL=http://first
 
 [ "$LOOP_RC" -eq 0 ] && ok "first then pulled: exits 0 on 410" || fail "first then pulled: exits 0 on 410 (rc=$LOOP_RC: $(cat "$SB/loop.out"))"
-[ "$(routes "$SB")" = "hello release work ack release work ack release work" ] \
-  && ok "first then pulled: hello, first node, release, then pull-ack-release per node" \
+[ "$(routes "$SB")" = "ack hello release work ack release work ack release work" ] \
+  && ok "first then pulled: ack, hello, first node, release, then pull-ack-release per node" \
   || fail "first then pulled: request order ($(routes "$SB"))"
 jq -s -e --arg t "Bearer $TOKEN" --arg s "$SID" --arg r "$RUN" \
   'length > 0 and all(.headers.authorization == $t and .headers["x-choruskube-session"] == $s and .headers["x-choruskube-run"] == $r)' \
@@ -585,8 +592,8 @@ ACK_HASHES=$(jq -r 'select(.route == "ack") | .body | fromjson | "\(.nodeExecuti
 [[ "$S2" =~ ^[0-9a-f]{64}$ ]] && [[ "$S3" =~ ^[0-9a-f]{64}$ ]] && [ "$S2" != "$S3" ] && [ "$S2" != first-secret ] \
   && ok "first then pulled: each pulled node gets its own fresh 32-byte hex secret" \
   || fail "first then pulled: each pulled node gets its own fresh 32-byte hex secret ($S2 / $S3)"
-[ "$ACK_HASHES" = "exec-2=$(printf '%s' "$S2" | sha256sum | cut -d' ' -f1) exec-3=$(printf '%s' "$S3" | sha256sum | cut -d' ' -f1) " ] \
-  && ok "first then pulled: the ack carries the node's id and the sha256 of its secret" \
+[ "$ACK_HASHES" = "exec-1=$(printf '%s' first-secret | sha256sum | cut -d' ' -f1) exec-2=$(printf '%s' "$S2" | sha256sum | cut -d' ' -f1) exec-3=$(printf '%s' "$S3" | sha256sum | cut -d' ' -f1) " ] \
+  && ok "first then pulled: every node's ack, the first's included, carries its id and the sha256 of its secret" \
   || fail "first then pulled: ack bodies ($ACK_HASHES)"
 [ "$(rec "$SB" exec-2 CHORUSKUBE_MODEL_BASE_URL)" = http://second ] && [ "$(rec "$SB" exec-2 FOO)" = "$(printf 'two\nlines')" ] \
   && ok "first then pulled: a pulled node gets the work's env, values verbatim" \
@@ -603,15 +610,15 @@ done
 ON_DISK=$(grep -r -l -F -e "$S2" -e "$TOKEN" "$SB" --exclude-dir=records 2>/dev/null | grep -v -e '/requests.log$' -e '/loop.out$' || true)
 [ -n "$S2" ] && [ -z "$ON_DISK" ] && ok "first then pulled: neither a minted secret nor the token is written to disk" \
   || fail "first then pulled: secret or token on disk: $ON_DISK"
-if grep -q -F -e "$S2" -e "$S3" -e "$TOKEN" "$SB/loop.out"; then fail "first then pulled: the loop logs no secret or token"; else ok "first then pulled: the loop logs no secret or token"; fi
+if grep -q -F -e first-secret -e "$S2" -e "$S3" -e "$TOKEN" "$SB/loop.out"; then fail "first then pulled: the loop logs no secret or token"; else ok "first then pulled: the loop logs no secret or token"; fi
 
 # --- Test 2: idle exit ---
 SB=$(new_sandbox idle-exit)
-start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":204}],"end":[{"status":204}]}'
+start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":204}],"end":[{"status":204}]}'
 node_config exec-1 > "$SB/workspace/config.json"
 run_loop "$SB" CHORUSKUBE_SESSION_IDLE_SECONDS=1
 [ "$LOOP_RC" -eq 0 ] && ok "idle exit: exits 0" || fail "idle exit: exits 0 (rc=$LOOP_RC: $(cat "$SB/loop.out"))"
-[ "$(routes "$SB")" = "hello release work end" ] && [ "$(count_route "$SB" end)" = 1 ] \
+[ "$(routes "$SB")" = "ack hello release work end" ] && [ "$(count_route "$SB" end)" = 1 ] \
   && ok "idle exit: polls until the idle limit, then ends the session once" \
   || fail "idle exit: request order ($(routes "$SB"))"
 
@@ -623,24 +630,25 @@ start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
 node_config exec-1 > "$SB/workspace/config.json"
 run_loop "$SB" CHORUSKUBE_SESSION_IDLE_SECONDS=1
 [ "$LOOP_RC" -eq 0 ] && ok "idle exit loses to a claim: exits 0" || fail "idle exit loses to a claim: exits 0 (rc=$LOOP_RC: $(cat "$SB/loop.out"))"
-[ "$(routes "$SB")" = "hello release work end work ack release work" ] && [ -f "$SB/records/exec-2/pid" ] \
+[ "$(routes "$SB")" = "ack hello release work end work ack release work" ] && [ -f "$SB/records/exec-2/pid" ] \
   && ok "idle exit loses to a claim: a 409 from end pulls and runs the claimed node" \
   || fail "idle exit loses to a claim: request order ($(routes "$SB"))"
 
 # --- Test 4: 410 exits ---
 SB=$(new_sandbox gone)
-start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
+start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
 node_config exec-1 > "$SB/workspace/config.json"
 run_loop "$SB"
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work" ] && [ "$(count_route "$SB" work)" = 1 ] \
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello release work" ] && [ "$(count_route "$SB" work)" = 1 ] \
   && ok "410 exits" || fail "410 exits (rc=$LOOP_RC, $(routes "$SB"))"
 
 # --- Test 5: no session env execs entrypoint ---
 SB=$(new_sandbox no-session)
 node_config exec-1 '{"test_actions":["exit:7"]}' > "$SB/workspace/config.json"
-NO_SESSION=1 run_loop "$SB"
+NO_SESSION=1 run_loop "$SB" JOB_SECRET=first-secret
 [ "$LOOP_RC" -eq 7 ] && [ "$(rec "$SB" exec-1 pid)" = "$LOOP_PID" ] && [ "$(rec "$SB" exec-1 CHORUSKUBE_CONFIG)" = "<unset>" ] \
-  && ok "no session env execs entrypoint" \
+  && [ "$(rec "$SB" exec-1 JOB_SECRET)" = first-secret ] \
+  && ok "no session env execs entrypoint, on the pod's JOB_SECRET" \
   || fail "no session env execs entrypoint (rc=$LOOP_RC pid=$(rec "$SB" exec-1 pid)/$LOOP_PID cfg=$(rec "$SB" exec-1 CHORUSKUBE_CONFIG))"
 
 # --- Test 6: cleanup between nodes ---
@@ -695,18 +703,18 @@ fi
 
 # --- Test 7: no reset capability ends after first node ---
 SB=$(new_sandbox no-reset)
-start_stub "$SB" '{"hello":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
+start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
 node_config exec-1 '{"runtime":"noreset"}' > "$SB/workspace/config.json"
 run_loop "$SB"
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ "$(count_route "$SB" hello)" = 0 ] && [ -f "$SB/records/exec-1/pid" ] \
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack end" ] && [ "$(count_route "$SB" hello)" = 0 ] && [ -f "$SB/records/exec-1/pid" ] \
   && ok "no reset capability: the pod serves its first node with no hello, so no claim can bind it, then ends" \
   || fail "no reset capability ends after first node (rc=$LOOP_RC, $(routes "$SB"))"
 # The pod's exit status is its node's, as a pod without a session's is; the failure is still reported.
 SB=$(new_sandbox no-reset-fails)
-start_stub "$SB" '{"hello":[{"status":204}],"callback":[{"status":200}],"end":[{"status":204}],"work":[{"status":410}]}'
+start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"callback":[{"status":200}],"end":[{"status":204}],"work":[{"status":410}]}'
 node_config exec-1 '{"runtime":"noreset","test_actions":["exit:4"]}' > "$SB/workspace/config.json"
 run_loop "$SB" JOB_SECRET=first-secret
-[ "$LOOP_RC" -eq 4 ] && [ "$(routes "$SB")" = "callback end" ] \
+[ "$LOOP_RC" -eq 4 ] && [ "$(routes "$SB")" = "ack callback end" ] \
   && jq -s -e 'map(select(.route == "callback")) | length == 1 and (.[0].body | fromjson | .node_execution_id == "exec-1" and .status == "failed" and (.error_message | test("exited 4")))' \
     "$SB/requests.log" > /dev/null \
   && ok "a pod that serves one node exits with its failed node's status, after reporting the failure" \
@@ -723,27 +731,27 @@ run_loop "$SB" SLEEP_WAIT_PORT="$PORT" SLEEP_WAIT_AT=2
 [ "$(grep -x '[0-9][0-9]*' "$SB/sleeps" 2>/dev/null | tr '\n' ' ')" = "1 2 " ] \
   && ok "worker restart: two refused polls back off 1s then 2s" \
   || fail "worker restart: back-off ($(tr '\n' ' ' < "$SB/sleeps" 2>/dev/null))"
-[ "$(routes "$SB")" = "hello release work ack release work" ] && [ -f "$SB/records/exec-2/pid" ] \
-  && jq -s -e --arg s "$SID" --arg t "Bearer $TOKEN" 'map(select(.route == "ack")) | length == 1 and all(.headers["x-choruskube-session"] == $s and .headers.authorization == $t)' "$SB/requests.log" > /dev/null \
+[ "$(routes "$SB")" = "ack hello release work ack release work" ] && [ -f "$SB/records/exec-2/pid" ] \
+  && jq -s -e --arg s "$SID" --arg t "Bearer $TOKEN" 'map(select(.route == "ack")) | length == 2 and all(.headers["x-choruskube-session"] == $s and .headers.authorization == $t)' "$SB/requests.log" > /dev/null \
   && ok "worker restart: the loop keeps its session and takes the next node" \
   || fail "worker restart: the loop keeps its session ($(routes "$SB"))"
 
 # --- Test 9: a 401 from the session channel is final ---
 SB=$(new_sandbox refused)
-start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":401}]}'
+start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":401}]}'
 node_config exec-1 > "$SB/workspace/config.json"
 run_loop "$SB"
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work" ] && [ "$(count_route "$SB" work)" = 1 ] \
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello release work" ] && [ "$(count_route "$SB" work)" = 1 ] \
   && [ "$(grep -c -i 'refused' "$SB/loop.out")" = 1 ] && ! grep -q -F "$TOKEN" "$SB/loop.out" \
   && ok "401 is final: logged once, no retry, exit 0" \
   || fail "401 is final (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 
 # --- Test 10: a failed node ends the pod ---
 SB=$(new_sandbox failed-node)
-start_stub "$SB" '{"hello":[{"status":204}],"callback":[{"status":200}],"end":[{"status":409}],"release":[{"status":204}],"work":[{"status":410}]}'
+start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"callback":[{"status":200}],"end":[{"status":409}],"release":[{"status":204}],"work":[{"status":410}]}'
 node_config exec-1 '{"test_actions":["exit:3"]}' > "$SB/workspace/config.json"
 run_loop "$SB" JOB_SECRET=first-secret
-[ "$LOOP_RC" -eq 3 ] && [ "$(routes "$SB")" = "hello callback end" ] \
+[ "$LOOP_RC" -eq 3 ] && [ "$(routes "$SB")" = "ack hello callback end" ] \
   && ok "a driver that exits non-zero ends the session, and exits with its status even when a claim answers 409" \
   || fail "a failed node ends the pod (rc=$LOOP_RC, $(routes "$SB"))"
 jq -s -e --arg r "$RUN" 'map(select(.route == "callback")) | length == 1 and (.[0].headers.authorization == "Bearer first-secret")
@@ -758,16 +766,16 @@ start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
   '{hello: [{status: 204}], release: [{status: 409}, {status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
 node_config exec-1 > "$SB/workspace/config.json"
 run_loop "$SB"
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] && [ -f "$SB/records/exec-2/pid" ] \
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello release work ack release work" ] && [ -f "$SB/records/exec-2/pid" ] \
   && ok "a 409 from release pulls the node claimed during clean-up" \
   || fail "a claim made during clean-up is taken (rc=$LOOP_RC, $(routes "$SB"))"
 
 # --- Test 12: a refused hello runs the node as an ordinary pod ---
 SB=$(new_sandbox hello-refused)
-start_stub "$SB" '{"hello":[{"status":401}]}'
+start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":401}]}'
 node_config exec-1 '{"test_actions":["exit:5"]}' > "$SB/workspace/config.json"
 run_loop "$SB"
-[ "$LOOP_RC" -eq 5 ] && [ "$(rec "$SB" exec-1 pid)" = "$LOOP_PID" ] && [ "$(routes "$SB")" = hello ] \
+[ "$LOOP_RC" -eq 5 ] && [ "$(rec "$SB" exec-1 pid)" = "$LOOP_PID" ] && [ "$(routes "$SB")" = "ack hello" ] \
   && ! grep -q '^CHORUSKUBE_SESSION' "$SB/records/exec-1/env" \
   && ok "a refused hello execs the driver without the session" \
   || fail "a refused hello execs the driver (rc=$LOOP_RC, $(routes "$SB"))"
@@ -776,19 +784,20 @@ run_loop "$SB"
 # Only a session ended before the pod started refuses its hello: the node was stopped, and its pod
 # should already be gone.
 SB=$(new_sandbox hello-ended)
-start_stub "$SB" '{"hello":[{"status":409}]}'
+start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":409}]}'
 node_config exec-1 '{"test_actions":["exit:5"]}' > "$SB/workspace/config.json"
 run_loop "$SB" JOB_SECRET=first-secret
-[ "$LOOP_RC" -eq 0 ] && [ ! -e "$SB/records/exec-1" ] && [ "$(routes "$SB")" = hello ] \
+[ "$LOOP_RC" -eq 0 ] && [ ! -e "$SB/records/exec-1" ] && [ "$(routes "$SB")" = "ack hello" ] \
   && ok "a hello answered 409 exits 0 without running the node or calling back" \
   || fail "a hello answered 409 exits without running the node (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 
 # --- Test 13: unusable work is never acknowledged ---
 SB=$(new_sandbox bad-work)
-start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":200,"body":{"nodeExecutionId":"exec-2","config":"not an object","env":{}}},{"status":410}]}'
+start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":200,"body":{"nodeExecutionId":"exec-2","config":"not an object","env":{}}},{"status":410}]}'
 node_config exec-1 > "$SB/workspace/config.json"
 run_loop "$SB"
-[ "$LOOP_RC" -eq 0 ] && [ "$(count_route "$SB" ack)" = 0 ] && [ ! -e "$SB/records/exec-2" ] \
+[ "$LOOP_RC" -eq 0 ] && [ ! -e "$SB/records/exec-2" ] \
+  && jq -s -e 'map(select(.route == "ack") | .body | fromjson | .nodeExecutionId) == ["exec-1"]' "$SB/requests.log" > /dev/null \
   && grep -q -x '[0-9][0-9]*' "$SB/sleeps" 2>/dev/null \
   && ok "unusable work is never acknowledged, and the next poll backs off" \
   || fail "unusable work is never acknowledged (rc=$LOOP_RC, $(routes "$SB"))"
@@ -801,7 +810,7 @@ start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' '{"test_actions":["ex
 node_config exec-1 > "$SB/workspace/config.json"
 run_loop "$SB"
 S2=$(rec "$SB" exec-2 JOB_SECRET)
-[ "$LOOP_RC" -eq 1 ] && [ "$(routes "$SB")" = "hello release work ack callback end" ] \
+[ "$LOOP_RC" -eq 1 ] && [ "$(routes "$SB")" = "ack hello release work ack callback end" ] \
   && ok "a pulled node that exits 1 without calling back: reported, then the session ends and the loop exits 1" \
   || fail "a pulled node that dies is reported (rc=$LOOP_RC, $(routes "$SB"))"
 jq -s -e --arg a "Bearer $S2" --arg r "$RUN" 'map(select(.route == "callback")) | length == 1 and (.[0].headers.authorization == $a)
@@ -819,7 +828,7 @@ start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' '{"test_actions":["ca
     end: [{status: 204}], work: [$w2, {status: 410}]}')"
 node_config exec-1 > "$SB/workspace/config.json"
 run_loop "$SB"
-[ "$LOOP_RC" -eq 1 ] && [ "$(routes "$SB")" = "hello release work ack callback end" ] && [ "$(count_route "$SB" callback)" = 2 ] \
+[ "$LOOP_RC" -eq 1 ] && [ "$(routes "$SB")" = "ack hello release work ack callback end" ] && [ "$(count_route "$SB" callback)" = 2 ] \
   && grep -q 'reported node exec-2 failed (HTTP 409)' "$SB/loop.out" \
   && ok "a node that already called back: the second callback gets 409 and the loop carries on to end" \
   || fail "callback then exit 1 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
@@ -838,7 +847,7 @@ else
     '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
   node_config exec-1 "$(jq -c '. + {test_actions: ["step3"]}' <<< "$REPO_CFG")" > "$SB/workspace/config.json"
   run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT FAKE_DIND_OUTPUT="$SB/workspace/repo/build-out"
-  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] \
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello release work ack release work" ] \
     && [ ! -e "$SB/workspace/repo/build-out" ] && ! grep -q '^step3 failed' "$SB/records/exec-2/observed" \
     && observed "$SB" exec-2 head=origin \
     && ok "cleanup as root removes a root-owned directory under a clone, and the pod is reused" \
@@ -855,7 +864,7 @@ else
     '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
   node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "link_multi_root"]}' <<< "$MULTI_CFG")" > "$SB/workspace/config.json"
   run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT
-  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && [ "$(cat "$SB/rootdir/a/sub/f" 2>/dev/null)" = keep ] \
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello end" ] && [ "$(cat "$SB/rootdir/a/sub/f" 2>/dev/null)" = keep ] \
     && grep -q 'symlink' "$SB/loop.out" \
     && ok "a clone behind a symlink the node planted ends the pod, and the link's root-owned target is untouched" \
     || fail "clone behind a symlink (rc=$LOOP_RC, $(routes "$SB"), target: $(ls -R "$SB/rootdir" 2>&1 | tr '\n' ' '); $(cat "$SB/loop.out"))"
@@ -875,7 +884,7 @@ else
     '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
   node_config exec-1 "$REPO_CFG" > "$SB/workspace/config.json"
   LOOP_AS_AGENT=1 run_loop "$SB"
-  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && [ ! -e "$SB/records/exec-2" ] \
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello end" ] && [ ! -e "$SB/records/exec-2" ] \
     && grep -q 'another uid' "$SB/loop.out" \
     && ok "a same-uid loop: a directory under a clone that another uid owns ends the pod at release" \
     || fail "foreign-owned dir under a clone, same-uid loop (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
@@ -890,7 +899,7 @@ start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$REPO_CFG")" \
   '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
 node_config exec-1 "$REPO_CFG" > "$SB/workspace/config.json"
 LOOP_AS_AGENT=$AS_ROOT run_loop "$SB" FAKE_UID=4242
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && [ ! -e "$SB/records/exec-2" ] \
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello end" ] && [ ! -e "$SB/records/exec-2" ] \
   && grep -q -F "a directory under $SB/workspace/repo belongs to another uid" "$SB/loop.out" \
   && ok "a same-uid loop: a directory under a clone that is not its uid's ends the pod at release, without root too" \
   || fail "faked foreign dir under a clone (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
@@ -903,7 +912,7 @@ start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$(jq -c '. + {test_a
   '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
 node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "lock"]}' <<< "$REPO_CFG")" > "$SB/workspace/config.json"
 run_loop "$SB"
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] \
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello release work ack release work" ] \
   && observed "$SB" exec-2 locked=gone && ! grep -q '^step3 failed' "$SB/records/exec-2/observed" \
   && ok "a mode-000 directory the node owns is opened, cleaned by the next reset, and the pod reused" \
   || fail "mode-000 dir (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/records/exec-2/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
@@ -914,7 +923,7 @@ start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
   '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
 node_config exec-1 '{"test_actions":["wipe_state"]}' > "$SB/workspace/config.json"
 run_loop "$SB"
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] \
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello release work ack release work" ] \
   && [ "$(jq -r .node_execution_id "$SB/records/exec-2/config.json" 2>/dev/null)" = exec-2 ] \
   && ok "a node that deletes the state dir: the next node still runs on its own config" \
   || fail "state dir wiped (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
@@ -1011,10 +1020,10 @@ observed "$SB" exec-2 "mnt=inner node-wrote " && ok "a mount under /workspace is
 SB=$(new_sandbox snapshot-over-cap)
 sed -i.bak 's#^SNAPSHOT_CAP_KIB=.*#SNAPSHOT_CAP_KIB=1#' "$SB/session-loop"
 head -c 16384 /dev/zero > "$SB/home/big"
-start_stub "$SB" '{"hello":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
+start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
 node_config exec-1 > "$SB/workspace/config.json"
 run_loop "$SB"
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ "$(count_route "$SB" hello)" = 0 ] && [ -f "$SB/records/exec-1/pid" ] \
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack end" ] && [ "$(count_route "$SB" hello)" = 0 ] && [ -f "$SB/records/exec-1/pid" ] \
   && grep -q 'over the 1 KiB cap' "$SB/loop.out" \
   && ok "a \$HOME over the snapshot cap: the pod serves its first node with no hello and ends, saying why" \
   || fail "snapshot over cap (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
@@ -1024,23 +1033,23 @@ else
   SB=$(new_sandbox snapshot-fails)
   echo secret > "$SB/home/unreadable"
   chmod 000 "$SB/home/unreadable"
-  start_stub "$SB" '{"hello":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
+  start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
   node_config exec-1 > "$SB/workspace/config.json"
   run_loop "$SB"
-  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ -f "$SB/records/exec-1/pid" ] && grep -q 'cannot snapshot' "$SB/loop.out" \
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack end" ] && [ -f "$SB/records/exec-1/pid" ] && grep -q 'cannot snapshot' "$SB/loop.out" \
     && ok "an unreadable \$HOME entry: the pod serves its first node and ends, saying why" \
     || fail "snapshot failure (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 fi
 SB=$(new_sandbox snapshot-gone)
-start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
+start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"release":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
 node_config exec-1 '{"test_actions":["wipe_snapshot"]}' > "$SB/workspace/config.json"
 run_loop "$SB"
 if [ "$AS_ROOT" = 1 ]; then
-  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work" ] \
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello release work" ] \
     && ok "a node cannot delete a root loop's snapshot: the pod is restored and released" \
     || fail "snapshot out of reach (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 else
-  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] \
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello end" ] \
     && ok "a node that deletes the snapshot: the pod cannot be restored, so it ends instead of being released" \
     || fail "snapshot gone (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 fi
@@ -1071,16 +1080,16 @@ fi
 # --- Test 25: a node that rewrites the snapshot ends the pod instead of having its edit restored ---
 SB=$(new_sandbox snapshot-tampered)
 seed_home "$SB"
-start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"end":[{"status":409}],"work":[{"status":410}]}'
+start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"release":[{"status":204}],"end":[{"status":409}],"work":[{"status":410}]}'
 node_config exec-1 '{"test_actions":["tamper_snapshot"]}' > "$SB/workspace/config.json"
 run_loop "$SB"
 if [ "$AS_ROOT" = 1 ]; then
-  [ "$LOOP_RC" -eq 0 ] && observed "$SB" exec-1 tamper=denied && [ "$(routes "$SB")" = "hello release work" ] \
+  [ "$LOOP_RC" -eq 0 ] && observed "$SB" exec-1 tamper=denied && [ "$(routes "$SB")" = "ack hello release work" ] \
     && ! grep -q 'alias ls=evil' "$SB/home/.bashrc" \
     && ok "a node cannot write a root loop's snapshot: the pod is restored from it and released" \
     || fail "snapshot out of reach (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/records/exec-1/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
 else
-  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q 'snapshot changed' "$SB/loop.out" \
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello end" ] && grep -q 'snapshot changed' "$SB/loop.out" \
     && ! grep -q 'alias ls=evil' "$SB/home/.bashrc" \
     && ok "a tampered snapshot is detected: no restore from it, the pod ends even when a claim answers 409" \
     || fail "tampered snapshot (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
@@ -1103,7 +1112,7 @@ else
       observed "$SB" "$id" "$want" || BAD="$BAD $id:[$want]"
     done
   done
-  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] && [ -z "$BAD" ] \
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello release work ack release work" ] && [ -z "$BAD" ] \
     && ok "a root loop runs the first and every pulled node as uid 1000, with the agent's HOME and groups, no capability and no new privileges" \
     || fail "nodes as the agent (rc=$LOOP_RC, $(routes "$SB"), wrong:$BAD; $(cat "$SB/records/exec-1/observed" "$SB/records/exec-2/observed" 2>/dev/null | tr '\n' ' '))"
   BAD=""
@@ -1130,7 +1139,7 @@ else
     '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
   node_config exec-1 '{"test_actions":["isolation"]}' > "$SB/workspace/config.json"
   LOOP_AS_AGENT=1 run_loop "$SB"
-  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] \
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello release work ack release work" ] \
     && observed "$SB" exec-2 "uid=1000 gid=1000 groups=$(id -G "$(getent passwd 1000 | cut -d: -f1)")" \
     && observed "$SB" exec-2 "home=$SB/home user=${USER-} logname=${LOGNAME-}" \
     && observed "$SB" exec-2 environ=readable && observed "$SB" exec-2 state=readable \
@@ -1146,7 +1155,7 @@ else
   SB=$(new_sandbox docker-tls)
   mkdir -p "$SB/certs"
   : > "$SB/certs/ca.pem" && : > "$SB/certs/cert.pem" && : > "$SB/certs/key.pem"
-  start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
+  start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
   node_config exec-1 > "$SB/workspace/config.json"
   run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:2376 DOCKER_TLS_VERIFY=1 DOCKER_CERT_PATH="$SB/certs"
   [ "$LOOP_RC" -eq 0 ] && [ "$(sort -u "$SB/calls/docker-tls" 2>/dev/null)" = "tcp://127.0.0.1:2376 1 $SB/certs" ] \
@@ -1184,11 +1193,11 @@ for CASE in unix-docker-host tls-no-cert-path tls-missing-key tls-missing-cert t
       ;;
   esac
   if [ "$CASE" = tls-complete-certs ]; then
-    ! grep -q 'this pod serves one node' "$SB/loop.out" && [ "$(routes "$SB" | cut -d' ' -f1)" = hello ] \
+    ! grep -q 'this pod serves one node' "$SB/loop.out" && [ "$(routes "$SB" | cut -d' ' -f1-2)" = "ack hello" ] \
       && ok "DinD TLS with complete client certificates is not refused at start" \
       || fail "complete DinD certs (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
   else
-    [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ -f "$SB/records/exec-1/pid" ] \
+    [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack end" ] && [ -f "$SB/records/exec-1/pid" ] \
       && grep -q -F "$WHY" "$SB/loop.out" && grep -q 'this pod serves one node' "$SB/loop.out" \
       && ok "DinD that clean-up cannot read, $CASE: the pod serves one node with no hello, saying why" \
       || fail "unusable DinD, $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
@@ -1211,7 +1220,7 @@ for CASE in respawn swarm; do
     run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT
     WHY='out of its swarm'
   fi
-  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q "$WHY" "$SB/loop.out" \
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello end" ] && grep -q "$WHY" "$SB/loop.out" \
     && ok "DinD $CASE: containers that come back after removal, or a swarm DinD cannot leave, end the pod" \
     || fail "DinD $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 done
@@ -1223,11 +1232,11 @@ else
   SB=$(new_sandbox drop-fails)
   printf '#!/bin/bash\necho "setpriv: apply bounding set: Operation not permitted" >&2\nexit 127\n' > "$SB/fakebin/setpriv"
   chmod +x "$SB/fakebin/setpriv"
-  start_stub "$SB" '{"hello":[{"status":204}],"callback":[{"status":200}]}'
+  start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"callback":[{"status":200}]}'
   node_config exec-1 > "$SB/workspace/config.json"
   run_loop "$SB" JOB_SECRET=first-secret
-  [ "$LOOP_RC" -ne 0 ] && [ ! -e "$SB/records/exec-1" ] && [ "$(routes "$SB")" = callback ] \
-    && jq -s -e 'length == 1 and .[0].headers.authorization == "Bearer first-secret"
+  [ "$LOOP_RC" -ne 0 ] && [ ! -e "$SB/records/exec-1" ] && [ "$(routes "$SB")" = "ack callback" ] \
+    && jq -s -e 'map(select(.route == "callback")) | length == 1 and .[0].headers.authorization == "Bearer first-secret"
       and (.[0].body | fromjson | .node_execution_id == "exec-1" and .status == "failed" and (.error_message | test("uid 1000")))' \
       "$SB/requests.log" > /dev/null \
     && ok "a root loop whose drop to uid 1000 fails runs no node as root, and reports the first node failed" \
@@ -1266,7 +1275,7 @@ else
     '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
   node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "mkvol"]}' <<< "$REPO_CFG")" > "$SB/workspace/config.json"
   run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT FAKE_DIND_OUTPUT="$SB/workspace/repo/vol/out"
-  [ "$LOOP_RC" -eq 0 ] && [ -f "$SB/workspace/repo/vol/out/sub/f" ] && [ "$(routes "$SB")" = "hello end" ] \
+  [ "$LOOP_RC" -eq 0 ] && [ -f "$SB/workspace/repo/vol/out/sub/f" ] && [ "$(routes "$SB")" = "ack hello end" ] \
     && grep -q 'another uid' "$SB/loop.out" \
     && ok "a mount under a clone keeps another uid's files, which then end the pod instead of being removed" \
     || fail "mount under a clone (rc=$LOOP_RC, $(routes "$SB"), vol: $(ls -R "$SB/workspace/repo/vol" 2>&1 | tr '\n' ' '); $(cat "$SB/loop.out"))"
@@ -1320,7 +1329,7 @@ for CASE in hang prune; do
     run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT FAKE_PRUNE_FAILS=1
     WHY='could not prune'
   fi
-  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q "$WHY" "$SB/loop.out" \
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello end" ] && grep -q "$WHY" "$SB/loop.out" \
     && { [ "$CASE" != hang ] || { [ "$(cat "$SB/calls/docker")" = "swarm leave --force" ] && [ ! -s "$SB/requests.log.info" ]; }; } \
     && ok "DinD $CASE: clean-up fails at once and the pod ends" \
     || fail "DinD $CASE (rc=$LOOP_RC, $(routes "$SB"), docker calls: $(tr '\n' ';' < "$SB/calls/docker" 2> /dev/null): $(cat "$SB/loop.out"))"
@@ -1331,7 +1340,7 @@ if [ "$AS_ROOT" != 1 ]; then
   skip "a node's ~/.jq and the root loop (needs root)"
 else
   SB=$(new_sandbox planted-jq)
-  start_stub "$SB" '{"hello":[{"status":204}],"callback":[{"status":200}],"end":[{"status":204}]}'
+  start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"callback":[{"status":200}],"end":[{"status":204}]}'
   node_config exec-1 '{"test_actions":["plant_jq","exit:1"]}' > "$SB/workspace/config.json"
   run_loop "$SB" JOB_SECRET=first-secret
   jq -s -e 'map(select(.route == "callback")) | length == 1 and (.[0].body | fromjson | .node_execution_id == "exec-1" and .status == "failed")' \
@@ -1369,27 +1378,27 @@ for CASE in http_proxy ALL_PROXY unix http-500 no-swarm-field; do
   case "$CASE" in
     http_proxy | ALL_PROXY)
       run_loop "$SB" DOCKER_HOST="tcp://localhost:$PORT" NO_PROXY=127.0.0.1 "$CASE=http://127.0.0.1:9"
-      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] && [ -s "$SB/requests.log.info" ] \
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello release work ack release work" ] && [ -s "$SB/requests.log.info" ] \
         && ok "the /info read ignores $CASE, as the docker CLI does for its daemon: the pod is reused" \
         || fail "/info with $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
       ;;
     unix)
       run_loop "$SB" DOCKER_HOST="unix://$SB/docker.sock"
-      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && grep -q 'not tcp://' "$SB/loop.out" \
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack end" ] && grep -q 'not tcp://' "$SB/loop.out" \
         && ! grep -q 'out of its swarm' "$SB/loop.out" && [ ! -s "$SB/requests.log.info" ] \
         && ok "a unix:// DOCKER_HOST ends the pod at start, saying the loop reads /info only over tcp://" \
         || fail "/info over unix:// (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
       ;;
     http-500)
       run_loop "$SB" DOCKER_HOST="tcp://127.0.0.1:$PORT"
-      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q "swarm state.*curl exit 22" "$SB/loop.out" \
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello end" ] && grep -q "swarm state.*curl exit 22" "$SB/loop.out" \
         && ! grep -q 'out of its swarm' "$SB/loop.out" \
         && ok "a failed /info read ends the pod, logging the read and curl's exit code, not a swarm DinD could not leave" \
         || fail "/info answering 500 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
       ;;
     no-swarm-field)
       run_loop "$SB" DOCKER_HOST="tcp://127.0.0.1:$PORT"
-      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q 'its /info has no Swarm.LocalNodeState' "$SB/loop.out" \
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello end" ] && grep -q 'its /info has no Swarm.LocalNodeState' "$SB/loop.out" \
         && ! grep -q 'out of its swarm' "$SB/loop.out" \
         && ok "an /info with no swarm state ends the pod, naming the missing field, not a swarm DinD could not leave" \
         || fail "/info with no Swarm field (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
@@ -1402,16 +1411,16 @@ done
 # takes the agent's home from passwd and never reads the pod's.
 for CASE in unset empty; do
   SB=$(new_sandbox "home-$CASE")
-  start_stub "$SB" '{"hello":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
+  start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
   node_config exec-1 > "$SB/workspace/config.json"
   LOOP_AS_AGENT=$AS_ROOT LOOP_HOME=$CASE run_loop "$SB"
-  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ -f "$SB/records/exec-1/pid" ] \
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack end" ] && [ -f "$SB/records/exec-1/pid" ] \
     && grep -q 'cannot snapshot \$HOME: \$HOME is unset, empty or /; this pod serves one node' "$SB/loop.out" \
     && ok "a same-uid loop with HOME $CASE serves its first node and ends, saying why" \
     || fail "same-uid loop, HOME $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
   SB=$(new_sandbox "home-$CASE-no-session")
   node_config exec-1 '{"test_actions":["exit:6"]}' > "$SB/workspace/config.json"
-  NO_SESSION=1 LOOP_AS_AGENT=$AS_ROOT LOOP_HOME=$CASE run_loop "$SB"
+  NO_SESSION=1 LOOP_AS_AGENT=$AS_ROOT LOOP_HOME=$CASE run_loop "$SB" JOB_SECRET=first-secret
   [ "$LOOP_RC" -eq 6 ] && [ "$(rec "$SB" exec-1 pid)" = "$LOOP_PID" ] \
     && ok "a loop with HOME $CASE and no session still execs the driver" \
     || fail "no session, HOME $CASE (rc=$LOOP_RC: $(cat "$SB/loop.out"))"
@@ -1421,7 +1430,7 @@ for CASE in unset empty; do
       '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
     node_config exec-1 > "$SB/workspace/config.json"
     LOOP_HOME=$CASE run_loop "$SB"
-    [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] \
+    [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello release work ack release work" ] \
       && ok "a root loop with HOME $CASE restores the agent's passwd home, and the pod is reused" \
       || fail "root loop, HOME $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
   fi
@@ -1431,10 +1440,10 @@ done
 # A same-uid loop's node can rewrite the snapshot; only the digest stops its edit being restored.
 SB=$(new_sandbox snapshot-link-newline)
 ln -s "target"$'\n' "$SB/home/nl-link"
-start_stub "$SB" '{"hello":[{"status":204}],"release":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
+start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"release":[{"status":204}],"end":[{"status":204}],"work":[{"status":410}]}'
 node_config exec-1 '{"test_actions":["retarget_snapshot_link"]}' > "$SB/workspace/config.json"
 LOOP_AS_AGENT=$AS_ROOT run_loop "$SB"
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q 'snapshot changed' "$SB/loop.out" \
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello end" ] && grep -q 'snapshot changed' "$SB/loop.out" \
   && [ "$(readlink -n "$SB/home/nl-link"; printf x)" = "target"$'\n'"x" ] \
   && ok "a snapshot link retargeted from 'target\\n' to 'target' is caught, and \$HOME keeps the original" \
   || fail "link target with a trailing newline (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
@@ -1461,7 +1470,7 @@ ancestor_case() {
   run_loop "$SB" ${args[@]+"${args[@]}"}
 }
 ancestor_case faked-owner FAKE_OWNED_BY="SBDIR/workspace/repo:12345"
-[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] \
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello end" ] \
   && grep -q -F "$SB/workspace/repo, above clone $SB/workspace/repo/a, belongs to uid 12345" "$SB/loop.out" \
   && ok "a directory above a clone that another uid owns ends the pod at release (owner faked, without root too)" \
   || fail "faked foreign ancestor (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
@@ -1487,12 +1496,12 @@ else
       unsearchable-workspace) WHY="uid 1000 cannot search $SB/workspace, above clone $SB/workspace/repo/a" ;;
     esac
     if [ "$CASE" = root-0777 ]; then
-      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello release work ack release work" ] \
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello release work ack release work" ] \
         && ! grep -q '^step3 failed' "$SB/records/exec-2/observed" 2> /dev/null \
         && ok "root-owned 0777 directories above a clone, as a Kubernetes emptyDir is, keep the pod reusable" \
         || fail "root-owned 0777 ancestors (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
     else
-      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q -F "$WHY" "$SB/loop.out" \
+      [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello end" ] && grep -q -F "$WHY" "$SB/loop.out" \
         && ok "a clone below a directory DinD left $CASE ends the pod at release, naming that directory" \
         || fail "ancestor $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
     fi
@@ -1522,17 +1531,162 @@ for CASE in no-docker-host tcp-docker-host appears-after-start; do
       ;;
   esac
   if [ "$CASE" = appears-after-start ]; then
-    [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] \
+    [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello end" ] \
       && grep -q -F "a docker daemon socket is at $SB/docker.sock, and clean-up empties only DOCKER_HOST's daemon" "$SB/loop.out" \
       && ok "a docker socket at the default path that appears during a node fails clean-up, and the pod ends" \
       || fail "default docker socket, $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
   else
-    [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ -f "$SB/records/exec-1/pid" ] \
+    [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack end" ] && [ -f "$SB/records/exec-1/pid" ] \
       && grep -q -F "a docker daemon socket is at $SB/docker.sock, which clean-up does not empty; this pod serves one node" "$SB/loop.out" \
       && ok "a docker socket at the default path at start, $CASE: the pod serves one node with no hello, saying why" \
       || fail "default docker socket, $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
   fi
 done
+
+# --- Test 46: a pod that holds no JOB_SECRET mints its first node's, and acknowledges its hash ---
+SB=$(new_sandbox first-minted)
+start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
+node_config exec-1 > "$SB/workspace/config.json"
+run_loop "$SB"
+S1=$(rec "$SB" exec-1 JOB_SECRET)
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello release work" ] && [[ "$S1" =~ ^[0-9a-f]{64}$ ]] \
+  && first_ack_is "$SB" "$(sha "$S1")" \
+  && ok "a pod without JOB_SECRET runs its first node on a fresh 32-byte hex secret, acknowledged by its sha256 before hello" \
+  || fail "first node's minted secret (rc=$LOOP_RC, $(routes "$SB"), secret of ${#S1} chars: $(cat "$SB/loop.out"))"
+ON_DISK=$(grep -r -l -F -e "$S1" -e "$(sha "$S1")" "$SB" --exclude-dir=records 2>/dev/null | grep -v '/requests.log$' || true)
+grep -q -x 'session-loop: acknowledged node exec-1' "$SB/loop.out" && [ -z "$ON_DISK" ] \
+  && ok "the loop logs that it acknowledged the first node, and neither the minted secret nor its hash reaches its log or disk" \
+  || fail "first node's ack log or a secret on disk ($ON_DISK: $(cat "$SB/loop.out"))"
+
+# --- Test 47: the pod's own secret is acknowledged, and runs its node even when an older api-server refuses the ack ---
+SB=$(new_sandbox first-pod-secret-refused)
+start_stub "$SB" '{"ack":[{"status":409}],"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
+node_config exec-1 > "$SB/workspace/config.json"
+run_loop "$SB" JOB_SECRET=first-secret
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello release work" ] && [ "$(rec "$SB" exec-1 JOB_SECRET)" = first-secret ] \
+  && first_ack_is "$SB" "$(sha first-secret)" \
+  && ok "the pod's own JOB_SECRET is acknowledged by its sha256, and a 409 still runs the first node on it" \
+  || fail "pod secret, ack refused (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+
+# --- Test 48: a minted secret's ack answered 409: the session ended before the pod started ---
+SB=$(new_sandbox first-ack-ended)
+start_stub "$SB" '{"ack":[{"status":409}],"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
+node_config exec-1 > "$SB/workspace/config.json"
+run_loop "$SB"
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = ack ] && [ "$(count_route "$SB" ack)" = 1 ] && [ ! -e "$SB/records/exec-1" ] \
+  && ok "a minted secret's ack answered 409 exits 0 without running the node or saying hello" \
+  || fail "minted secret, ack 409 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+
+# --- Test 49: a minted secret the Worker never acknowledges runs no node ---
+SB=$(new_sandbox first-ack-unavailable)
+start_stub "$SB" '{"ack":[{"status":503}],"hello":[{"status":204}]}'
+node_config exec-1 > "$SB/workspace/config.json"
+run_loop "$SB"
+[ "$LOOP_RC" -eq 1 ] && [ "$(routes "$SB")" = ack ] && [ "$(count_route "$SB" ack)" -gt 1 ] && [ ! -e "$SB/records/exec-1" ] \
+  && grep -q -F 'could not acknowledge node exec-1 (HTTP 503)' "$SB/loop.out" \
+  && ok "a minted secret whose ack keeps failing: retried, then the node is not run, and the loop says why and exits 1" \
+  || fail "minted secret, ack 503 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+
+# --- Test 50: a pod that serves one node acknowledges its minted secret, and still never says hello ---
+SB=$(new_sandbox first-minted-no-reset)
+start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"end":[{"status":204}]}'
+node_config exec-1 '{"runtime":"noreset"}' > "$SB/workspace/config.json"
+run_loop "$SB"
+S1=$(rec "$SB" exec-1 JOB_SECRET)
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack end" ] && [ "$(count_route "$SB" hello)" = 0 ] && [[ "$S1" =~ ^[0-9a-f]{64}$ ]] \
+  && first_ack_is "$SB" "$(sha "$S1")" \
+  && ok "a runtime without reset: the pod acknowledges its first node's minted secret, runs the node on it, never says hello" \
+  || fail "one-node pod, minted secret (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+
+# --- Test 51: a root loop that cannot drop to the agent user reports its first node failed with the acknowledged secret ---
+if [ "$AS_ROOT" != 1 ]; then
+  skip "a root loop whose setpriv fails reports on the secret it minted and acknowledged (needs root)"
+else
+  SB=$(new_sandbox drop-fails-minted)
+  printf '#!/bin/bash\necho "setpriv: apply bounding set: Operation not permitted" >&2\nexit 127\n' > "$SB/fakebin/setpriv"
+  chmod +x "$SB/fakebin/setpriv"
+  start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}],"callback":[{"status":200}]}'
+  node_config exec-1 > "$SB/workspace/config.json"
+  run_loop "$SB"
+  BEARER=$(jq -r 'select(.route == "callback") | .headers.authorization' "$SB/requests.log" | sed -n 's/^Bearer //p')
+  [ "$LOOP_RC" -eq 1 ] && [ ! -e "$SB/records/exec-1" ] && [ "$(routes "$SB")" = "ack callback" ] && [[ "$BEARER" =~ ^[0-9a-f]{64}$ ]] \
+    && first_ack_is "$SB" "$(sha "$BEARER")" \
+    && jq -s -e 'map(select(.route == "callback")) | length == 1
+      and (.[0].body | fromjson | .node_execution_id == "exec-1" and .status == "failed" and (.error_message | test("uid 1000")))' \
+      "$SB/requests.log" > /dev/null \
+    && ok "a root loop whose drop to uid 1000 fails acknowledges a minted secret, then reports the first node failed with it" \
+    || fail "drop fails, minted secret (rc=$LOOP_RC, $(routes "$SB"), records: $(ls "$SB/records"); $(cat "$SB/loop.out"))"
+fi
+
+# --- Test 52: no usable session and no JOB_SECRET: no secret of the node's can be acknowledged ---
+for CASE in malformed-token no-session; do
+  SB=$(new_sandbox "no-secret-$CASE")
+  start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":204}]}'
+  node_config exec-1 > "$SB/workspace/config.json"
+  if [ "$CASE" = no-session ]; then
+    NO_SESSION=1 run_loop "$SB"
+    WHY='no session'
+  else
+    run_loop "$SB" CHORUSKUBE_SESSION_TOKEN='not a token'
+    WHY='no usable session'
+  fi
+  [ "$LOOP_RC" -eq 1 ] && [ ! -e "$SB/records/exec-1" ] && [ ! -s "$SB/requests.log" ] \
+    && grep -q -x -F "session-loop: $WHY, and the pod holds no JOB_SECRET; not running node exec-1" "$SB/loop.out" \
+    && ok "$CASE and no JOB_SECRET: the node is not run, and the loop says why and exits 1" \
+    || fail "$CASE, no JOB_SECRET (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+done
+
+# --- Test 53: a hello that fails runs the first node without the session, on its acknowledged secret ---
+SB=$(new_sandbox first-minted-hello-fails)
+start_stub "$SB" '{"ack":[{"status":204}],"hello":[{"status":500}],"release":[{"status":204}],"work":[{"status":410}]}'
+node_config exec-1 > "$SB/workspace/config.json"
+run_loop "$SB"
+S1=$(rec "$SB" exec-1 JOB_SECRET)
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello" ] && [[ "$S1" =~ ^[0-9a-f]{64}$ ]] && first_ack_is "$SB" "$(sha "$S1")" \
+  && ok "a hello that keeps failing runs the first node on its minted, acknowledged secret, and never releases" \
+  || fail "minted secret, hello 500 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+
+# --- Test 54: a pod that would serve one node, whose node was stopped before it started, runs nothing ---
+SB=$(new_sandbox first-ack-ended-no-reset)
+start_stub "$SB" '{"ack":[{"status":409}],"hello":[{"status":204}],"end":[{"status":204}]}'
+node_config exec-1 '{"runtime":"noreset"}' > "$SB/workspace/config.json"
+run_loop "$SB"
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = ack ] && [ ! -e "$SB/records/exec-1" ] \
+  && ok "a runtime without reset and a minted secret's ack answered 409: the stopped node is not run, and the loop exits 0" \
+  || fail "one-node pod, ack 409 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+
+# --- Test 55: a minted secret's ack answered 410: the Worker's registry no longer knows the session ---
+SB=$(new_sandbox first-ack-gone)
+start_stub "$SB" '{"ack":[{"status":410}],"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
+node_config exec-1 > "$SB/workspace/config.json"
+run_loop "$SB"
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = ack ] && [ "$(count_route "$SB" ack)" = 1 ] && [ ! -e "$SB/records/exec-1" ] \
+  && grep -q -x -F 'session-loop: the session is over; not running node exec-1' "$SB/loop.out" \
+  && ok "a minted secret's ack answered 410 exits 0 without running the node, as every other 410 does" \
+  || fail "minted secret, ack 410 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+
+# --- Test 56: a minted secret's ack answered 401: the Worker refuses the session's credentials for good ---
+SB=$(new_sandbox first-ack-refused)
+start_stub "$SB" '{"ack":[{"status":401}],"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
+node_config exec-1 > "$SB/workspace/config.json"
+run_loop "$SB"
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = ack ] && [ "$(count_route "$SB" ack)" = 1 ] && [ ! -e "$SB/records/exec-1" ] \
+  && grep -q -x -F "session-loop: the Worker refused this session's credentials; exiting" "$SB/loop.out" \
+  && ok "a minted secret's ack answered 401 is final: no retry, no node, exit 0" \
+  || fail "minted secret, ack 401 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+
+# --- Test 57: the pod's own secret runs its node after an ack the Worker keeps failing ---
+# The sleep shim skips the whole-second back-off, so the retries cost no wall time.
+SB=$(new_sandbox first-pod-secret-unavailable)
+start_stub "$SB" '{"ack":[{"status":503}],"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
+node_config exec-1 > "$SB/workspace/config.json"
+run_loop "$SB" JOB_SECRET=first-secret
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello release work" ] && [ "$(count_route "$SB" ack)" -gt 1 ] \
+  && [ "$(grep -x '[0-9][0-9]*' "$SB/sleeps" 2>/dev/null | tr '\n' ' ')" = "1 2 4 8 15 " ] \
+  && [ "$(rec "$SB" exec-1 JOB_SECRET)" = first-secret ] \
+  && grep -q -x -F "session-loop: could not acknowledge node exec-1 (HTTP 503); running it on the pod's secret" "$SB/loop.out" \
+  && ok "the pod's own secret: an ack that keeps failing is retried with back-off, then the first node runs on that secret" \
+  || fail "pod secret, ack 503 (rc=$LOOP_RC, $(routes "$SB"), sleeps: $(tr '\n' ' ' < "$SB/sleeps" 2>/dev/null): $(cat "$SB/loop.out"))"
 
 # --- Test 14: the tools a node runs read the config the loop wrote ---
 # Each names the mounted config only as CHORUSKUBE_CONFIG's fallback; a bare read would hand a

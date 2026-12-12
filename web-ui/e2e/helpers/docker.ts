@@ -1,7 +1,7 @@
 /**
  * docker.ts — Docker-CLI helpers for e2e specs that need to see what the Docker executor
  * actually launched: `specs/workload-lifetime.spec.ts` (container/volume/staging-dir reclaim),
- * `specs/agent-run-scope.spec.ts` (an agent's real `JOB_SECRET` and `output_path`) and
+ * `specs/agent-run-scope.spec.ts` (an agent's real `JOB_SECRET`, presented from inside its container) and
  * `specs/agent-session.spec.ts` (which pod served which node, when a warm pod ended, and what a
  * Worker restart does to it).
  *
@@ -130,6 +130,8 @@ export interface AgentWorkload {
   jobSecret: string;
   /** The `output_path` in the node's own config. */
   outputPath: string;
+  /** The `api_server_url` in the node's own config: its Worker's root, where its CLIs call. */
+  apiServerUrl: string;
   /** The agent container's own name, for a `docker exec` run inside it (e.g. {@link putFromWorkload}). */
   container: string;
 }
@@ -138,16 +140,18 @@ export interface AgentWorkload {
 // CAP_SYS_PTRACE cannot read a node's environment.
 const AGENT_UID = "1000";
 
-// Run inside an agent container with the node's execution id as $1; prints "<JOB_SECRET>\t<output_path>"
-// when the container runs that node, else exits 3. On a warm pod the container's own environment and
-// /workspace/config.json hold only its first node's: each node, the first included, runs with its secret
-// in its processes' environment and its config in the copy they name in CHORUSKUBE_CONFIG. That copy is
-// one path the loop rewrites for each node, so a process is matched by the NODE_EXECUTION_ID the
-// driver exported to it: an earlier node's leftover names the same config, but its own node. Each
-// environment is read once, because a node's short-lived child can exit between two reads.
+// Run inside an agent container with the node's execution id as $1; prints
+// "<JOB_SECRET>\t<output_path>\t<api_server_url>" when the container runs that node, else exits 3. On a
+// warm pod the container's own environment and /workspace/config.json hold only its first node's: each
+// node, the first included, runs with its secret in its processes' environment and its config in the
+// copy they name in CHORUSKUBE_CONFIG. That copy is one path the loop rewrites for each node, so a
+// process is matched by the NODE_EXECUTION_ID the driver exported to it: an earlier node's leftover
+// names the same config, but its own node. Each environment is read once, because a node's short-lived
+// child can exit between two reads.
 const NODE_WORKLOAD_SCRIPT = `
 field() { printf '%s\\n' "$1" | sed -n "s/^$2=//p" | head -n 1; }
 node_of() { jq -r '.node_execution_id // empty' "$1" 2> /dev/null; }
+roots_of() { jq -r '"\\(.output_path // "")\\t\\(.api_server_url // "")"' "$1"; }
 for env in /proc/[0-9]*/environ; do
   vars=$(tr '\\0' '\\n' 2> /dev/null < "$env") || continue
   [ "$(field "$vars" NODE_EXECUTION_ID)" = "$1" ] || continue
@@ -155,7 +159,7 @@ for env in /proc/[0-9]*/environ; do
   config=$(field "$vars" CHORUSKUBE_CONFIG)
   config=\${config:-/workspace/config.json}
   if [ -n "$secret" ] && [ "$(node_of "$config")" = "$1" ]; then
-    printf '%s\\t%s\\n' "$secret" "$(jq -r '.output_path // empty' "$config")"
+    printf '%s\\t%s\\n' "$secret" "$(roots_of "$config")"
     exit 0
   fi
 done
@@ -163,7 +167,7 @@ done
 # cannot read: then the node's own processes have not started yet.
 secret=$(field "$(tr '\\0' '\\n' 2> /dev/null < /proc/1/environ)" JOB_SECRET)
 if [ -n "$secret" ] && [ "$(node_of /workspace/config.json)" = "$1" ]; then
-  printf '%s\\t%s\\n' "$secret" "$(jq -r '.output_path // empty' /workspace/config.json)"
+  printf '%s\\t%s\\n' "$secret" "$(roots_of /workspace/config.json)"
   exit 0
 fi
 exit 3
@@ -173,9 +177,10 @@ exit 3
 const NOT_THIS_NODE = 3;
 
 /**
- * The `JOB_SECRET` and `output_path` of execId, a running node of runId, and the container running
- * it. A node's container is not named for it: a warm pod is labelled with its session, and serves
- * nodes it pulled after launch. Polls, since a node reads running just before its processes start.
+ * The `JOB_SECRET`, `output_path` and `api_server_url` of execId, a running node of runId, and the
+ * container running it. A node's container is not named for it: a warm pod is labelled with its
+ * session, and serves nodes it pulled after launch. Polls, since a node reads running just before its
+ * processes start.
  */
 export async function agentWorkload(runId: string, execId: string): Promise<AgentWorkload> {
   const failures = new Map<string, string>();
@@ -203,8 +208,8 @@ export async function agentWorkload(runId: string, execId: string): Promise<Agen
 }
 
 /**
- * execId's secret and output path if `container` runs it, else null. A `docker exec` that failed
- * for another reason than the container running other work is recorded in `failures`, by
+ * execId's secret, output path and api root if `container` runs it, else null. A `docker exec` that
+ * failed for another reason than the container running other work is recorded in `failures`, by
  * container, as its exit status and last line of stderr: the script prints the secret only to
  * stdout, and only when it succeeds.
  */
@@ -240,11 +245,13 @@ async function nodeWorkloadIn(
     }
     return null;
   }
-  const [jobSecret, outputPath] = stdout.replace(/\n$/, "").split("\t");
-  if (!jobSecret || !outputPath) {
-    throw new Error(`the container running exec id ${execId} names no JOB_SECRET or output_path for it`);
+  const [jobSecret, outputPath, apiServerUrl] = stdout.replace(/\n$/, "").split("\t");
+  if (!jobSecret || !outputPath || !apiServerUrl) {
+    throw new Error(
+      `the container running exec id ${execId} names no JOB_SECRET, output_path or api_server_url for it`,
+    );
   }
-  return { jobSecret, outputPath };
+  return { jobSecret, outputPath, apiServerUrl };
 }
 
 /** The node `container` was launched for: the one its mounted /workspace/config.json names. */
@@ -273,6 +280,141 @@ export async function putFromWorkload(container: string, signedUrl: string, body
   childOf(promise).stdin?.end(signedUrl);
   const { stdout } = await promise;
   return Number(stdout.trim());
+}
+
+export interface ProbeResult {
+  status: number;
+  /** The body as a JSON object; `{}` for an empty body or any other. */
+  json: Record<string, unknown>;
+}
+
+/** {@link probeAsNode}'s curl output, its body then `\n<status>`, split apart. */
+export function parseProbeOutput(stdout: string): ProbeResult {
+  const cut = stdout.lastIndexOf("\n");
+  const status = cut < 0 ? NaN : Number(stdout.slice(cut + 1));
+  if (!Number.isInteger(status) || status < 100 || status > 599) {
+    // Never the output: it can hold what the route answered, a signed URL included.
+    throw new Error("probe: curl printed no HTTP status");
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(stdout.slice(0, cut));
+  } catch {
+    body = {};
+  }
+  const isObject = typeof body === "object" && body !== null && !Array.isArray(body);
+  return { status, json: isObject ? (body as Record<string, unknown>) : {} };
+}
+
+/** One call a probe makes as a node: `path` is under the node's `api_server_url`, its Worker. */
+export interface ProbeRequest {
+  method: string;
+  path: string;
+  bearer: string;
+  body?: string;
+}
+
+/** What a probe runs: `docker` with `args`, writing `stdin` to it. */
+export interface ProbeInvocation {
+  args: string[];
+  stdin: string;
+}
+
+/**
+ * The invocation of {@link probeAsNode}, or of {@link probeAsEndedNode} given `ended`. The bearer goes
+ * only in curl's config on stdin: a failed `execFile` rejects with the full command line, which a test
+ * report would then print.
+ */
+export function probeInvocation(w: AgentWorkload, req: ProbeRequest, ended?: WorkloadNetwork): ProbeInvocation {
+  const args = ended
+    ? ["run", "--rm", "-i", "--pull", "never", "-u", AGENT_UID, "--network", ended.network]
+    : ["exec", "-i", "-u", AGENT_UID, w.container];
+  if (ended) {
+    args.push("--entrypoint", "curl", ended.image);
+  } else {
+    args.push("curl");
+  }
+  args.push("-q", "-K", "-", "-s", "-w", "\\n%{http_code}", "--max-time", "30", "-X", req.method);
+  if (req.body !== undefined) {
+    args.push("-H", "Content-Type: application/json", "--data-raw", req.body);
+  }
+  args.push(`${w.apiServerUrl}${req.path}`);
+  const stdin = `header = "Authorization: Bearer ${req.bearer.replace(/[\\"]/g, "\\$&")}"\n`;
+  return { args, stdin };
+}
+
+/**
+ * Calls `path` under w's `api_server_url`, its Worker, from inside w's container as the node's own
+ * CLIs do.
+ */
+export async function probeAsNode(
+  w: AgentWorkload,
+  method: string,
+  path: string,
+  bearer: string,
+  body?: string,
+): Promise<ProbeResult> {
+  const req = { method, path, bearer, body };
+  return runProbe("probeAsNode", req, probeInvocation(w, req));
+}
+
+/** The image w's container runs and the one network it is on, for {@link probeAsEndedNode}. */
+export interface WorkloadNetwork {
+  image: string;
+  network: string;
+}
+
+/** Read while w's container still exists: a cancel removes it. */
+export async function workloadNetworkOf(w: AgentWorkload): Promise<WorkloadNetwork> {
+  const format = "{{.Config.Image}}\t{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}";
+  const [image, names = ""] = (await inspect(w.container, format)).trim().split("\t");
+  const networks = names.split(/\s+/).filter((n) => n.length > 0);
+  if (!image || networks.length !== 1) {
+    throw new Error(`workloadNetworkOf(${w.container}): no image, or ${networks.length} networks rather than one`);
+  }
+  return { image, network: networks[0] };
+}
+
+/**
+ * {@link probeAsNode} for a node whose container is gone: the same call, from a fresh container of its
+ * image on its network, as a process that outlived the node would make it.
+ */
+export async function probeAsEndedNode(
+  w: AgentWorkload,
+  from: WorkloadNetwork,
+  method: string,
+  path: string,
+  bearer: string,
+  body?: string,
+): Promise<ProbeResult> {
+  const req = { method, path, bearer, body };
+  return runProbe("probeAsEndedNode", req, probeInvocation(w, req, from));
+}
+
+async function runProbe(caller: string, req: ProbeRequest, { args, stdin }: ProbeInvocation): Promise<ProbeResult> {
+  const where = `${caller}(${req.method} ${req.path})`;
+  const input = { failed: false };
+  let stdout: string;
+  try {
+    const promise = run("docker", args);
+    const pipe = childOf(promise).stdin;
+    // docker can exit before reading its stdin: an EPIPE with no listener is an uncaught exception,
+    // which ends the whole Playwright worker.
+    pipe?.on("error", () => {
+      input.failed = true;
+    });
+    pipe?.end(stdin);
+    ({ stdout } = await promise);
+  } catch (err) {
+    // The rejection carries the container's stdout and stderr, so only its exit status is kept.
+    const { code } = err as { code?: unknown };
+    throw new Error(`${where}: exit ${String(code)}`);
+  }
+  if (input.failed) {
+    // curl then ran without the bearer, so its answer says nothing about it.
+    throw new Error(`${where}: docker did not take the bearer on stdin`);
+  }
+  return parseProbeOutput(stdout);
 }
 
 export interface AgentContainer {

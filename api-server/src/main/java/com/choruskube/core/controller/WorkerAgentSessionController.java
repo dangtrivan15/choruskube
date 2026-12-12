@@ -46,6 +46,8 @@ public class WorkerAgentSessionController {
 
     public record AckRequest(String tokenHash, UUID nodeExecutionId, String jobSecretHash) {}
 
+    public record VerifyRequest(String jobSecretHash) {}
+
     public record PodRequest(String podName) {}
 
     public record EndedResponse(boolean ended) {}
@@ -218,6 +220,25 @@ public class WorkerAgentSessionController {
             return unauthorized();
         }
         return ResponseEntity.ok(new EndedResponse(sessions.endForExecution(runId, nodeExecId)));
+    }
+
+    /**
+     * Run-scoped by the interceptor. Every refusal of the hash this route makes is the same 404,
+     * so it never says which part failed.
+     */
+    @PostMapping("/node-executions/{nodeExecId}/agent-session/verify")
+    public ResponseEntity<Void> verify(
+            HttpServletRequest http,
+            @PathVariable UUID runId,
+            @PathVariable UUID nodeExecId,
+            @RequestBody VerifyRequest r) {
+        if (!authorize(http, runId)) {
+            return unauthorized();
+        }
+        if (!sessions.nodeSecretValid(runId, nodeExecId, required(r.jobSecretHash(), "jobSecretHash"))) {
+            throw new NotFoundException("Node secret not valid");
+        }
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/agent-sessions/{id}/touch")

@@ -1,6 +1,6 @@
 # An agent reaches the api-server only through its Worker
 
-**Status:** current
+**Status:** current; its Worker verifying the bearer with the callback routes' verifier is superseded, from the release in which the Worker stops minting, by [2026-12-12---03](2026-12-12---03-a-nodes-secret-is-minted-in-its-pod-and-checked-against-its-session.md)
 
 ## Context
 

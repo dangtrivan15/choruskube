@@ -242,6 +242,23 @@ test.describe("Warm agent pods", () => {
     }
   });
 
+  test("a pod's loop acknowledges its first node's secret", async ({ api, cloneableProject }) => {
+    test.setTimeout(300_000);
+    // first holds its pod until the cancel, so the pod is still there to read.
+    const started = await startSessionRun(api, "e2e-session-hold", cloneableProject, {
+      first_hold: "release",
+      second_hold: "0",
+    });
+    try {
+      const first = await api.waitForNodeStatus(started.id, "first", ["running"], 180_000);
+      // Found only once first's own processes run, which the loop starts after the ack.
+      const pod = await agentWorkload(started.id, first.id);
+      expect(await sessionLoopLines(pod.container)).toContain(`session-loop: acknowledged node ${first.id}`);
+    } finally {
+      await api.cancelRun(started.id).catch(() => undefined);
+    }
+  });
+
   test("cancel ends every session pod", async ({ api, cloneableProject }) => {
     test.setTimeout(300_000);
     // Neither branch is released: both hold their pods until the cancel ends them.

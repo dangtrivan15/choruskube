@@ -1,6 +1,6 @@
 # A Worker stops Fleets together, records any pod's finish, matches the registry login and refuses finished secrets
 
-**Status:** current
+**Status:** current; its re-check through the executor and the api-server is superseded, from the release in which the Worker stops minting, by the registry check in [2026-12-12---03](2026-12-12---03-a-nodes-secret-is-minted-in-its-pod-and-checked-against-its-session.md); its guarantees stand
 
 ## Context
 

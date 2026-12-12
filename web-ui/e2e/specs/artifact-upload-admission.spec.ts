@@ -1,53 +1,57 @@
 /**
- * Covers `GET .../presign?method=PUT&size=...` admission: a missing/invalid `size` (400), a
- * declaration past the run's upload budget (413, with budget fields in the body), a declaration
- * the store itself then enforces on the actual bytes (see
- * `ObjectStorePresignIntegrationTest#urlSignedForNBytes_acceptsExactlyN_refusesOffByOneAndEmpty`
- * for why only `>= 400` is asserted on the store's own refusal, not a specific code), and a
- * closed run (409) — while a GET presign stays unaffected by both `size` and run-closedness. See
+ * Covers `GET .../presign?method=PUT&size=...` admission, asked from inside the node through its
+ * Worker: a missing/invalid `size` (400), a declaration past the run's upload budget (413, with
+ * budget fields in the body), a declaration the store itself then enforces on the actual bytes (see
+ * `ObjectStorePresignIntegrationTest#urlSignedForNBytes_acceptsExactlyN_refusesOffByOneAndEmpty` for
+ * why only `>= 400` is asserted on the store's own refusal, not a specific code), and a cancelled node,
+ * which can presign nothing: its Worker refuses its secret (401) before the api-server's closed-run
+ * check (409, `InternalArtifactControllerTest`) is reached. See
  * `docs/decisions/2026-11-18---01-agent-uploads-are-sized-and-budgeted-per-run.md`.
  */
 import { test, expect } from "../fixtures";
-import { agentWorkload, putFromWorkload } from "../helpers/docker";
+import {
+  agentContainersForRun,
+  agentWorkload,
+  probeAsEndedNode,
+  probeAsNode,
+  putFromWorkload,
+  workloadNetworkOf,
+  type AgentWorkload,
+  type ProbeResult,
+  type WorkloadNetwork,
+} from "../helpers/docker";
 import { expectHeldNodePlacement, HELD_NODES, startHeldRun } from "../helpers/held-node";
 import { expandPath, EXECUTION_SCOPED_PREFIX } from "../helpers/agent-routes";
 
-const API_BASE_URL = process.env.E2E_API_URL ?? "http://localhost:28080";
-
 const ONE_TIB_BYTES = (1024 ** 4).toString();
 
-interface PresignProbeResult {
-  status: number;
-  json: Record<string, unknown>;
-}
-
 /**
- * Plain `fetch`, never Playwright's `request` fixture, whose traces would record the secret.
- * `presignPath` is the already-expanded `.../presign` route; `objectPath` and `method` become
- * its `path`/`method` query params, with `size` added only when given.
+ * `presignPath` is the already-expanded `.../presign` route, asked by `node` through its Worker, from
+ * a fresh container on `ended` once the node's own is gone; `objectPath` and `method` become its
+ * `path`/`method` query params, with `size` added only when given.
  */
 async function presignProbe(
+  node: AgentWorkload,
   presignPath: string,
   objectPath: string,
-  bearer: string,
   method: "GET" | "PUT",
   size?: string,
-): Promise<PresignProbeResult> {
+  ended?: WorkloadNetwork,
+): Promise<ProbeResult> {
   const query = new URLSearchParams({ path: objectPath, method });
   if (size !== undefined) {
     query.set("size", size);
   }
-  const res = await fetch(`${API_BASE_URL}${presignPath}?${query.toString()}`, {
-    headers: { Authorization: `Bearer ${bearer}` },
-  });
-  const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  return { status: res.status, json };
+  const path = `${presignPath}?${query.toString()}`;
+  return ended
+    ? probeAsEndedNode(node, ended, "GET", path, node.jobSecret)
+    : probeAsNode(node, "GET", path, node.jobSecret);
 }
 
 test.describe("Artifact upload admission", () => {
   // A first node's secret is minted by its Worker at launch, a warm pod's later node's by that pod.
   for (const held of HELD_NODES) {
-    test(`size validation, budget admission, store enforcement, and run-closedness, for ${held.kind}`, async ({
+    test(`size and budget admission, store enforcement, and no presign once cancelled, for ${held.kind}`, async ({
       api,
       cloneableProject,
     }) => {
@@ -66,23 +70,15 @@ test.describe("Artifact upload admission", () => {
         // A node's processes can start before its Worker records the hash of its secret, and until then
         // every presign is refused.
         await expect
-          .poll(async () => (await presignProbe(presignPath, uploadPath, workload.jobSecret, "GET")).status, {
-            timeout: 60_000,
-          })
+          .poll(async () => (await presignProbe(workload, presignPath, uploadPath, "GET")).status, { timeout: 60_000 })
           .toBe(200);
 
         // Missing size on a PUT presign.
-        const missingSize = await presignProbe(presignPath, uploadPath, workload.jobSecret, "PUT");
+        const missingSize = await presignProbe(workload, presignPath, uploadPath, "PUT");
         expect(missingSize.status).toBe(400);
 
         // Declaring far more than the run's upload budget (default 512 MiB).
-        const overBudget = await presignProbe(
-          presignPath,
-          uploadPath,
-          workload.jobSecret,
-          "PUT",
-          ONE_TIB_BYTES,
-        );
+        const overBudget = await presignProbe(workload, presignPath, uploadPath, "PUT", ONE_TIB_BYTES);
         expect(overBudget.status).toBe(413);
         expect(overBudget.json.budgetBytes).toBe(536_870_912);
         // Zero for a first node; a later node's run has already booked the outputs `first` uploaded
@@ -98,7 +94,7 @@ test.describe("Artifact upload admission", () => {
         expect(overBudget.json.url).toBeUndefined();
 
         // A declaration the budget admits, signed for exactly 5 bytes.
-        const admitted = await presignProbe(presignPath, uploadPath, workload.jobSecret, "PUT", "5");
+        const admitted = await presignProbe(workload, presignPath, uploadPath, "PUT", "5");
         expect(admitted.status).toBe(200);
         const signedUrl = admitted.json.url as string;
         expect(typeof signedUrl).toBe("string");
@@ -112,22 +108,33 @@ test.describe("Artifact upload admission", () => {
         expect(matchedStatus).toBeGreaterThanOrEqual(200);
         expect(matchedStatus).toBeLessThan(300);
 
+        // Read now: the cancel removes the node's container.
+        const network = await workloadNetworkOf(workload);
         await api.cancelRun(run.id);
+        // The Worker refuses the node's secret from the moment the cancel reaches it, and only then
+        // removes its container, so the removal says the refusal is in place.
+        await expect
+          .poll(async () => (await agentContainersForRun(run.id)).some((c) => c.name === workload.container), {
+            message: "the cancel removed the node's container",
+            timeout: 90_000,
+            intervals: [2_000],
+          })
+          .toBe(false);
 
-        // A closed run refuses a PUT presign outright, before it would even look at size/budget.
+        // A cancelled node can presign nothing: neither an upload nor a read.
         const afterCancelPut = await presignProbe(
+          workload,
           presignPath,
           `${workload.outputPath}sized-upload-after-cancel.txt`,
-          workload.jobSecret,
           "PUT",
           "5",
+          network,
         );
-        expect(afterCancelPut.status).toBe(409);
-        expect(afterCancelPut.json.error).toMatch(/Run is closed/);
-
-        // A GET presign ignores both size and run-closedness.
-        const afterCancelGet = await presignProbe(presignPath, uploadPath, workload.jobSecret, "GET");
-        expect(afterCancelGet.status).toBe(200);
+        expect(afterCancelPut.status).toBe(401);
+        expect(afterCancelPut.json.url).toBeUndefined();
+        const afterCancelGet = await presignProbe(workload, presignPath, uploadPath, "GET", undefined, network);
+        expect(afterCancelGet.status).toBe(401);
+        expect(afterCancelGet.json.url).toBeUndefined();
       } finally {
         await api.cancelRun(run.id).catch(() => {});
       }
