@@ -8,6 +8,8 @@ import {
 import {
   agentContainersForRun,
   agentWorkload,
+  releaseHeldProbe,
+  restartWorker,
   sessionIdleSeconds,
   sessionLoopLines,
   type AgentContainer,
@@ -45,6 +47,11 @@ type Traces = Record<(typeof TRACES)[number], string[]>;
 const NO_TRACES = Object.fromEntries(TRACES.map((t) => [t, []])) as unknown as Traces;
 
 const FINISHED = ["completed", "failed", "awaiting_retry", "cancelled"];
+
+// The playwright.config.ts project, and the tag it selects, that run the Worker-restart test alone,
+// after every other spec.
+const WORKER_RESTART_PROJECT = "worker-restart";
+const WORKER_RESTART_TAG = "@worker-restart";
 
 interface Probe {
   hostname: string;
@@ -264,4 +271,41 @@ test.describe("Warm agent pods", () => {
       await api.cancelRun(started.id).catch(() => undefined);
     }
   });
+
+  test(
+    "a run whose warm pod is busy across a Worker restart completes, each node once, on that pod",
+    { tag: WORKER_RESTART_TAG },
+    async ({ api, cloneableProject }) => {
+      test.skip(
+        test.info().project.name !== WORKER_RESTART_PROJECT,
+        "restarts the Worker every concurrent spec's runs depend on; playwright.config.ts runs it after them",
+      );
+      test.setTimeout(600_000);
+      const started = await startSessionRun(api, "e2e-session-hold", cloneableProject, {
+        first_hold: "release",
+        second_hold: "0",
+      });
+      try {
+        const first = await api.waitForNodeStatus(started.id, "first", ["running"], 180_000);
+        // Found only once first's own processes run, so the restart lands while the pod is busy with it.
+        const pod = await agentWorkload(started.id, first.id);
+        await restartWorker(started.id);
+        await releaseHeldProbe(pod.container);
+
+        const run = await api.waitForRunStatus(started.id, FINISHED, 240_000);
+        expect(run.status).toBe("completed");
+        for (const label of ["first", "second"]) {
+          expect(
+            run.nodeExecutions.filter((ne) => ne.label === label).map((ne) => ne.status),
+            `${label} runs exactly once`,
+          ).toEqual(["completed"]);
+        }
+        // The restarted Worker recorded first's finish and handed second to the same pod.
+        const [firstProbe, secondProbe] = await Promise.all([probeOf(api, run, "first"), probeOf(api, run, "second")]);
+        expect(secondProbe.hostname, "second ran on the pod first held across the restart").toBe(firstProbe.hostname);
+      } finally {
+        await api.cancelRun(started.id).catch(() => undefined);
+      }
+    },
+  );
 });

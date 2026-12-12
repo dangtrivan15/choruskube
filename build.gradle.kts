@@ -79,6 +79,7 @@ abstract class TaskTimingService :
         ":e2eSmoke" to "e2e: smoke",
         ":e2eSeed" to "e2e: seed",
         ":e2ePlaywright" to "e2e: playwright",
+        ":e2eWorkerRestart" to "e2e: playwright, Worker restart",
         ":e2eApiServerMadeNoStubCall" to "e2e: api-server made no stub call",
         ":e2eDown" to "e2e: teardown",
     )
@@ -351,6 +352,19 @@ val e2ePlaywright = tasks.register<Exec>("e2ePlaywright") {
     commandLine(args)
 }
 
+// The spec that restarts the stack's one Worker runs alone, after the suite: every run in flight
+// depends on that Worker. Its own report dir, or it would overwrite the suite's results.json.
+val e2eWorkerRestart = tasks.register<Exec>("e2eWorkerRestart") {
+    description = "Run the Playwright spec that restarts the Worker, once the rest of the suite has run"
+    group = "verification"
+    workingDir = file("web-ui")
+    dependsOn(":web-ui:npmInstall")
+    mustRunAfter(e2ePlaywright)
+    environment("E2E_WORKER_RESTART", "1")
+    reportsRoot.orNull?.let { environment("PLAYWRIGHT_HTML_OUTPUT_DIR", "$it/playwright-worker-restart") }
+    commandLine("npx", "playwright", "test", "--project=worker-restart")
+}
+
 // Core-only: a suite that composes the Playwright specs may run a server that legitimately
 // calls the stub, so this check stays a task here and never moves into a shared spec.
 val e2eApiServerMadeNoStubCall = tasks.register<Exec>("e2eApiServerMadeNoStubCall") {
@@ -358,10 +372,11 @@ val e2eApiServerMadeNoStubCall = tasks.register<Exec>("e2eApiServerMadeNoStubCal
     group = "verification"
     workingDir = rootDir
     commandLine("bash", "e2e/check-api-server-made-no-stub-call.sh")
-    mustRunAfter(e2ePlaywright)
+    mustRunAfter(e2eWorkerRestart)
 }
 
-val e2eChain = listOf(e2eImages, e2eStackUp, e2eSmoke, e2eSeed, e2ePlaywright, e2eApiServerMadeNoStubCall)
+val e2eChain =
+    listOf(e2eImages, e2eStackUp, e2eSmoke, e2eSeed, e2ePlaywright, e2eWorkerRestart, e2eApiServerMadeNoStubCall)
 
 // mustRunAfter orders the phases but does not stop them: org.gradle.continue=true runs every task
 // that does not dependOn the failed one, so without this a failed e2eStackUp still runs all of
@@ -379,7 +394,7 @@ e2eChain.forEachIndexed { i, phase ->
 // this aggregate only has to name them. Teardown is reached through :e2eStackUp's finalizer,
 // which is why it is not listed here.
 tasks.register("e2eTest") {
-    description = "Run the full e2e chain: images -> stack up -> smoke -> seed -> playwright -> api-server made no stub call"
+    description = "Run the full e2e chain: images -> stack up -> smoke -> seed -> playwright -> Worker restart -> api-server made no stub call"
     group = "verification"
     dependsOn(e2eChain)
 }

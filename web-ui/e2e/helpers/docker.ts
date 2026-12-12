@@ -2,7 +2,8 @@
  * docker.ts — Docker-CLI helpers for e2e specs that need to see what the Docker executor
  * actually launched: `specs/workload-lifetime.spec.ts` (container/volume/staging-dir reclaim),
  * `specs/agent-run-scope.spec.ts` (an agent's real `JOB_SECRET` and `output_path`) and
- * `specs/agent-session.spec.ts` (which pod served which node, and when a warm pod ended).
+ * `specs/agent-session.spec.ts` (which pod served which node, when a warm pod ended, and what a
+ * Worker restart does to it).
  *
  * The REST API has no route for raw container/volume inspection -- the Worker's Docker executor
  * is the only thing that ever talks to the daemon directly (see
@@ -333,3 +334,75 @@ export async function sessionLoopLines(container: string): Promise<string[]> {
     throw new Error(`sessionLoopLines(${container}): ${message.split("\n")[0]}`);
   }
 }
+
+// Run inside an agent container: a session probe held with `--hold release` returns once this exists.
+const RELEASE_PROBE_SCRIPT = ": > /tmp/session-probe-release";
+
+/** Lets the session probe `container` runs under `--hold release` finish. */
+export async function releaseHeldProbe(container: string): Promise<void> {
+  await run("docker", ["exec", "-u", AGENT_UID, container, "sh", "-c", RELEASE_PROBE_SCRIPT]);
+}
+
+// The Worker logs this once it polls its Fleet's task queue again (worker/run.go).
+const WORKER_SERVING = "serving fleet:";
+
+/**
+ * Restarts the Worker that launched runId's agent containers, and returns once the new process
+ * serves its Fleet again. It is the compose `worker` service on the network those containers
+ * joined, so a stack that is not this run's is never touched. The stop is a SIGTERM, as a deploy
+ * sends, so the Worker drains first; docker kills it only after 150 s.
+ */
+export async function restartWorker(runId: string): Promise<void> {
+  const worker = await workerOfRun(runId);
+  const before = (await inspect(worker, "{{.State.StartedAt}}")).trim();
+  await run("docker", ["restart", "--time", "150", worker], { timeout: 180_000 });
+  const deadline = Date.now() + 120_000;
+  for (;;) {
+    const startedAt = (await inspect(worker, "{{.State.StartedAt}}")).trim();
+    if (startedAt !== before) {
+      const { stdout, stderr } = await run("docker", ["logs", "--since", startedAt, worker], {
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      if (`${stdout}\n${stderr}`.includes(WORKER_SERVING)) return;
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`restartWorker(${runId}): ${worker} did not serve its Fleet again within 120 s`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+}
+
+async function inspect(container: string, format: string): Promise<string> {
+  const { stdout } = await run("docker", ["inspect", "--format", format, container]);
+  return stdout;
+}
+
+async function workerOfRun(runId: string): Promise<string> {
+  const [agent] = await agentContainersForRun(runId);
+  if (!agent) {
+    throw new Error(`run ${runId} has no agent container to find its Worker by`);
+  }
+  const networks = (await inspect(agent.name, "{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}"))
+    .trim()
+    .split(/\s+/)
+    .filter((n) => n.length > 0);
+  const workers = new Set<string>();
+  for (const network of networks) {
+    const { stdout } = await run("docker", [
+      "ps",
+      "--filter",
+      "label=com.docker.compose.service=worker",
+      "--filter",
+      `network=${network}`,
+      "--format",
+      "{{.Names}}",
+    ]);
+    splitLines(stdout).forEach((name) => workers.add(name));
+  }
+  if (workers.size !== 1) {
+    const names = [...workers].join(", ");
+    throw new Error(`run ${runId}'s agent containers share a network with ${workers.size} Workers: ${names}`);
+  }
+  return [...workers][0];
+}
+

@@ -89,7 +89,7 @@ jobs:
       - uses: actions/checkout@v4
 
       # `./gradlew test -Pe2e`: the three unit suites in parallel, then the e2e chain —
-      # :e2eImages → :e2eStackUp → :e2eSmoke → :e2eSeed → :e2ePlaywright. The `-Pe2e` is
+      # :e2eImages → :e2eStackUp → :e2eSmoke → :e2eSeed → :e2ePlaywright → :e2eWorkerRestart. The `-Pe2e` is
       # load-bearing: a bare `./gradlew test` runs the unit suites only and never boots the
       # stack, so dropping it would turn a dispatched run into a unit-test job while still
       # reporting green.
