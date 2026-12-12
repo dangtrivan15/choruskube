@@ -247,6 +247,21 @@ async function nodeWorkloadIn(
   return { jobSecret, outputPath };
 }
 
+/** The node `container` was launched for: the one its mounted /workspace/config.json names. */
+export async function launchedNodeOf(container: string): Promise<string> {
+  const { stdout } = await run("docker", [
+    "exec",
+    "-u",
+    AGENT_UID,
+    container,
+    "jq",
+    "-r",
+    ".node_execution_id // empty",
+    "/workspace/config.json",
+  ]);
+  return stdout.trim();
+}
+
 /**
  * PUTs `body` to `signedUrl` from inside `container` (the agent, not this host, so the request
  * goes through whatever network the workload actually has) and returns only the HTTP status

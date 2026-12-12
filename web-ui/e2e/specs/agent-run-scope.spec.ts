@@ -3,8 +3,8 @@
  * docs/decisions/2026-11-13---03-live-cross-run-proof-reads-containers-and-the-api-description.md.
  */
 import { test, expect } from "../fixtures";
-import { uniqueName } from "../helpers/api-client";
-import { agentWorkload, sessionLoopLines } from "../helpers/docker";
+import { agentWorkload } from "../helpers/docker";
+import { expectHeldNodePlacement, HELD_NODES, startHeldRun } from "../helpers/held-node";
 import {
   executionScopedOperations,
   expandPath,
@@ -37,128 +37,123 @@ function outsideStoragePrefix(path: string): string {
 }
 
 test.describe("Agent run-scope boundary", () => {
-  test("a job secret from one run is refused on every agent route outside that run", async ({
-    api,
-    workerRepo,
-    cloneableProject,
-  }) => {
-    test.setTimeout(300_000);
+  // A first node's secret is minted by its Worker at launch, a warm pod's later node's by that pod.
+  for (const held of HELD_NODES) {
+    test(`a job secret of ${held.kind} in one run is refused on every agent route outside that run`, async ({
+      api,
+      workerRepo,
+      cloneableProject,
+    }) => {
+      test.setTimeout(300_000);
 
-    // The checked node is each run's second, which runs on the warm pod its first left, with a
-    // secret that pod minted; it holds until the run is cancelled, so agentWorkload finds it running.
-    const template = await api.getTemplateByName("e2e-session-hold");
-    const inputs = { software_project_id: cloneableProject.id, first_hold: "0", second_hold: "release" };
-    const runA = await api.startRun({ graphTemplateId: template.id, name: uniqueName("run-scope-a"), inputs });
-    const runB = await api.startRun({ graphTemplateId: template.id, name: uniqueName("run-scope-b"), inputs });
+      // The checked node holds until its run is cancelled, so agentWorkload finds it running.
+      const runA = await startHeldRun(api, cloneableProject, held, "run-scope-a");
+      const runB = await startHeldRun(api, cloneableProject, held, "run-scope-b");
 
-    try {
-      const [secondInA, secondInB] = await Promise.all([
-        api.waitForNodeStatus(runA.id, "second", ["running"], 180_000),
-        api.waitForNodeStatus(runB.id, "second", ["running"], 180_000),
-      ]);
-      const execIdA = secondInA.id;
-      const execIdB = secondInB.id;
+      try {
+        const [heldInA, heldInB] = await Promise.all([
+          api.waitForNodeStatus(runA.id, held.label, ["running"], 180_000),
+          api.waitForNodeStatus(runB.id, held.label, ["running"], 180_000),
+        ]);
+        const execIdA = heldInA.id;
+        const execIdB = heldInB.id;
 
-      const [workloadA, workloadB] = await Promise.all([
-        agentWorkload(runA.id, execIdA),
-        agentWorkload(runB.id, execIdB),
-      ]);
-      // The loop logs this only for a node it pulled after its pod's first.
-      expect(await sessionLoopLines(workloadA.container), "run A's second runs on a warm pod").toContain(
-        `session-loop: running node ${execIdA}`,
-      );
-      expect(await sessionLoopLines(workloadB.container), "run B's second runs on a warm pod").toContain(
-        `session-loop: running node ${execIdB}`,
-      );
-      const secretA = workloadA.jobSecret;
-      // A pulled node's processes can start before its Worker records the hash of the secret its pod
-      // minted; until then every route refuses it, and the refusals below would prove nothing.
-      await expect
-        .poll(() => probe("GET", expandPath(EXECUTION_SCOPED_PREFIX, runA.id, execIdA), secretA), {
-          timeout: 60_000,
-        })
-        .toBe(200);
+        const [workloadA, workloadB] = await Promise.all([
+          agentWorkload(runA.id, execIdA),
+          agentWorkload(runB.id, execIdB),
+        ]);
+        await expectHeldNodePlacement(workloadA.container, execIdA, held);
+        await expectHeldNodePlacement(workloadB.container, execIdB, held);
+        const secretA = workloadA.jobSecret;
+        // A node's processes can start before its Worker records the hash of its secret; until then every
+        // route refuses it, and the refusals below would prove nothing.
+        await expect
+          .poll(() => probe("GET", expandPath(EXECUTION_SCOPED_PREFIX, runA.id, execIdA), secretA), {
+            timeout: 60_000,
+          })
+          .toBe(200);
 
-      const apiDocsRes = await fetch(`${API_BASE_URL}/v3/api-docs`);
-      expect(apiDocsRes.ok).toBe(true);
-      const ops = executionScopedOperations(await apiDocsRes.json());
+        const apiDocsRes = await fetch(`${API_BASE_URL}/v3/api-docs`);
+        expect(apiDocsRes.ok).toBe(true);
+        const ops = executionScopedOperations(await apiDocsRes.json());
 
-      expect(missingFloorRoutes(ops)).toEqual([]);
+        expect(missingFloorRoutes(ops)).toEqual([]);
 
-      const mismatches: string[] = [];
-      const check = async (label: string, expected: number, method: string, path: string, body?: unknown) => {
-        const status = await probe(method, path, secretA, body);
-        if (status !== expected) {
-          mismatches.push(`${label}: expected ${expected}, got ${status}`);
+        const mismatches: string[] = [];
+        const check = async (label: string, expected: number, method: string, path: string, body?: unknown) => {
+          const status = await probe(method, path, secretA, body);
+          if (status !== expected) {
+            mismatches.push(`${label}: expected ${expected}, got ${status}`);
+          }
+        };
+
+        for (const op of ops) {
+          const label = `${op.method} ${op.template}`;
+
+          await check(
+            `${label} [B's execution in B's path]`,
+            401,
+            op.method,
+            expandPath(op.template, runB.id, execIdB),
+          );
+          await check(
+            `${label} [B's execution in A's path]`,
+            401,
+            op.method,
+            expandPath(op.template, runA.id, execIdB),
+          );
+          await check(
+            `${label} [A's execution in B's path]`,
+            401,
+            op.method,
+            expandPath(op.template, runB.id, execIdA),
+          );
         }
-      };
 
-      for (const op of ops) {
-        const label = `${op.method} ${op.template}`;
+        // Positive control: without it, a secret no route accepts would pass every refusal above.
+        await check(
+          "GET positive control",
+          200,
+          "GET",
+          expandPath(EXECUTION_SCOPED_PREFIX, runA.id, execIdA),
+        );
+        const presignControlPath =
+          expandPath(`${EXECUTION_SCOPED_PREFIX}/presign`, runA.id, execIdA) +
+          `?path=${encodeURIComponent(`${workloadA.outputPath}probe.txt`)}&method=GET`;
+        await check("GET presign positive control", 200, "GET", presignControlPath);
 
-        await check(
-          `${label} [B's execution in B's path]`,
-          401,
-          op.method,
-          expandPath(op.template, runB.id, execIdB),
-        );
-        await check(
-          `${label} [B's execution in A's path]`,
-          401,
-          op.method,
-          expandPath(op.template, runA.id, execIdB),
-        );
-        await check(
-          `${label} [A's execution in B's path]`,
-          401,
-          op.method,
-          expandPath(op.template, runB.id, execIdA),
-        );
+        // Body-reference probes, all on run A's own path with run A's secret.
+        const statusPath = expandPath(`${EXECUTION_SCOPED_PREFIX}/status`, runA.id, execIdA);
+        await check("PUT status [artifactRefs in B's tree]", 400, "PUT", statusPath, {
+          status: "running",
+          artifactRefs: JSON.stringify({ out: `${workloadB.outputPath}x` }),
+        });
+        await check("PUT status [artifactRefs outside A's storage prefix]", 400, "PUT", statusPath, {
+          status: "running",
+          artifactRefs: JSON.stringify({ out: `${outsideStoragePrefix(workloadA.outputPath)}x` }),
+        });
+
+        const pullRequestsPath = expandPath(`${EXECUTION_SCOPED_PREFIX}/pull-requests`, runA.id, execIdA);
+        await check("POST pull-requests [repo outside A]", 404, "POST", pullRequestsPath, {
+          gitRepoId: workerRepo.gitRepo.id,
+          prUrl: "https://example.invalid/e2e-run-scope/pull/1",
+        });
+
+        const repoBasesPath = expandPath(`${EXECUTION_SCOPED_PREFIX}/repo-bases`, runA.id, execIdA);
+        await check("POST repo-bases [repo outside A]", 404, "POST", repoBasesPath, {
+          repos: [{ gitRepoId: workerRepo.gitRepo.id, outcome: "unavailable" }],
+        });
+
+        const presignOutsidePath =
+          expandPath(`${EXECUTION_SCOPED_PREFIX}/presign`, runA.id, execIdA) +
+          `?path=${encodeURIComponent(`${workloadB.outputPath}x`)}&method=GET`;
+        await check("GET presign [B's object]", 403, "GET", presignOutsidePath);
+
+        expect(mismatches).toEqual([]);
+      } finally {
+        await api.cancelRun(runA.id).catch(() => {});
+        await api.cancelRun(runB.id).catch(() => {});
       }
-
-      // Positive control: without it, a secret no route accepts would pass every refusal above.
-      await check(
-        "GET positive control",
-        200,
-        "GET",
-        expandPath(EXECUTION_SCOPED_PREFIX, runA.id, execIdA),
-      );
-      const presignControlPath =
-        expandPath(`${EXECUTION_SCOPED_PREFIX}/presign`, runA.id, execIdA) +
-        `?path=${encodeURIComponent(`${workloadA.outputPath}probe.txt`)}&method=GET`;
-      await check("GET presign positive control", 200, "GET", presignControlPath);
-
-      // Body-reference probes, all on run A's own path with run A's secret.
-      const statusPath = expandPath(`${EXECUTION_SCOPED_PREFIX}/status`, runA.id, execIdA);
-      await check("PUT status [artifactRefs in B's tree]", 400, "PUT", statusPath, {
-        status: "running",
-        artifactRefs: JSON.stringify({ out: `${workloadB.outputPath}x` }),
-      });
-      await check("PUT status [artifactRefs outside A's storage prefix]", 400, "PUT", statusPath, {
-        status: "running",
-        artifactRefs: JSON.stringify({ out: `${outsideStoragePrefix(workloadA.outputPath)}x` }),
-      });
-
-      const pullRequestsPath = expandPath(`${EXECUTION_SCOPED_PREFIX}/pull-requests`, runA.id, execIdA);
-      await check("POST pull-requests [repo outside A]", 404, "POST", pullRequestsPath, {
-        gitRepoId: workerRepo.gitRepo.id,
-        prUrl: "https://example.invalid/e2e-run-scope/pull/1",
-      });
-
-      const repoBasesPath = expandPath(`${EXECUTION_SCOPED_PREFIX}/repo-bases`, runA.id, execIdA);
-      await check("POST repo-bases [repo outside A]", 404, "POST", repoBasesPath, {
-        repos: [{ gitRepoId: workerRepo.gitRepo.id, outcome: "unavailable" }],
-      });
-
-      const presignOutsidePath =
-        expandPath(`${EXECUTION_SCOPED_PREFIX}/presign`, runA.id, execIdA) +
-        `?path=${encodeURIComponent(`${workloadB.outputPath}x`)}&method=GET`;
-      await check("GET presign [B's object]", 403, "GET", presignOutsidePath);
-
-      expect(mismatches).toEqual([]);
-    } finally {
-      await api.cancelRun(runA.id).catch(() => {});
-      await api.cancelRun(runB.id).catch(() => {});
-    }
-  });
+    });
+  }
 });
