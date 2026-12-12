@@ -1,6 +1,6 @@
 import { test, expect } from "../fixtures";
 import { RoadmapCandidateGatePage } from "../pages/roadmap-candidate-gate.page";
-import { uniqueName } from "../helpers/api-client";
+import { RUN_STEP_TIMEOUT_MS, uniqueName } from "../helpers/api-client";
 
 // Exercises the Roadmap Provisioner's structured candidate-breakdown gate: the
 // analyzer emits `roadmap_candidates.json` alongside its markdown, the reviewer
@@ -18,6 +18,10 @@ import { uniqueName } from "../helpers/api-client";
 // PendingGateService.resolveCandidateBreakdown for the read-side contract this
 // spec depends on.
 test.describe("Roadmap Provisioner candidate gate", () => {
+  // Each test waits for its run's gate, and most for its completion or a second gate, each with the
+  // budget waitForGate and waitForRunCompletion give a busy runner, plus the UI between them.
+  test.describe.configure({ timeout: 2 * RUN_STEP_TIMEOUT_MS + 60_000 });
+
   test("approvals page shows an editable breakdown before any decision", async ({
     page,
     api,
@@ -29,7 +33,7 @@ test.describe("Roadmap Provisioner candidate gate", () => {
     const runName = uniqueName("cg-view");
     const run = await api.startRun({ graphTemplateId: template.id, name: runName });
 
-    await api.waitForNodeStatus(run.id, "review_candidates", ["awaiting_human"], 60_000);
+    await api.waitForGate(run.id, "review_candidates");
 
     const gatePage = new RoadmapCandidateGatePage(page);
     await gatePage.goto();
@@ -62,7 +66,7 @@ test.describe("Roadmap Provisioner candidate gate", () => {
       inputs: { software_project_id: workerRepo.gitRepo.id },
     });
 
-    await api.waitForNodeStatus(run.id, "review_candidates", ["awaiting_human"], 60_000);
+    await api.waitForGate(run.id, "review_candidates");
 
     const gatePage = new RoadmapCandidateGatePage(page);
     await gatePage.goto();
@@ -74,7 +78,7 @@ test.describe("Roadmap Provisioner candidate gate", () => {
 
     // Approval materializes the (edited) breakdown deterministically — no second
     // AI agent — so the run completes and an Epic with the edited title exists.
-    const finished = await api.waitForRunStatus(run.id, ["completed"], 60_000);
+    const finished = await api.waitForRunCompletion(run.id);
     expect(finished.status).toBe("completed");
 
     const epics = await api.listEpics();
@@ -112,7 +116,7 @@ test.describe("Roadmap Provisioner candidate gate", () => {
       inputs: { software_project_id: workerRepo.gitRepo.id },
     });
 
-    await api.waitForNodeStatus(run.id, "review_candidates", ["awaiting_human"], 60_000);
+    await api.waitForGate(run.id, "review_candidates");
 
     await runMonitorPage.goto(run.id);
     await runMonitorPage.selectNode("review_candidates");
@@ -126,7 +130,7 @@ test.describe("Roadmap Provisioner candidate gate", () => {
     // Approval materializes the analyzer's candidate breakdown deterministically
     // (no second AI agent) — same materialization path the Approvals-page-driven
     // test above exercises, just reached via the previously-broken surface.
-    const finished = await api.waitForRunStatus(run.id, ["completed"], 60_000);
+    const finished = await api.waitForRunCompletion(run.id);
     expect(finished.status).toBe("completed");
 
     const afterApprove = await api.listEpicsForProject(workerRepo.gitRepo.id);
@@ -161,7 +165,7 @@ test.describe("Roadmap Provisioner candidate gate", () => {
       inputs: { software_project_id: workerRepo.gitRepo.id },
     });
 
-    await api.waitForNodeStatus(run.id, "review_candidates", ["awaiting_human"], 60_000);
+    await api.waitForGate(run.id, "review_candidates");
 
     const gatePage = new RoadmapCandidateGatePage(page);
     await gatePage.goto();
@@ -174,7 +178,7 @@ test.describe("Roadmap Provisioner candidate gate", () => {
     // Rejecting loops back to the analyzer (same "rejected" edge convention as
     // e2e-human-gate) rather than materializing anything — no Epic/Story/Task
     // rows should exist for this candidate breakdown.
-    await api.waitForNodeStatus(run.id, "review_candidates", ["awaiting_human"], 60_000, 2_000);
+    await api.waitForNodeIteration(run.id, "review_candidates", 2, ["awaiting_human"], RUN_STEP_TIMEOUT_MS);
 
     // Scope the "nothing was created" check to this run's candidates by diffing
     // Epic IDs, not titles: the analyzer's mocked candidate breakdown proposes the
@@ -198,7 +202,7 @@ test.describe("Roadmap Provisioner candidate gate", () => {
     const runName = uniqueName("cg-graph");
     const run = await api.startRun({ graphTemplateId: template.id, name: runName });
 
-    await api.waitForNodeStatus(run.id, "review_candidates", ["awaiting_human"], 60_000);
+    await api.waitForGate(run.id, "review_candidates");
 
     const gatePage = new RoadmapCandidateGatePage(page);
     await gatePage.goto();
