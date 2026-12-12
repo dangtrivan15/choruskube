@@ -222,7 +222,7 @@ public class WorkerAgentSessionController {
         return ResponseEntity.ok(new EndedResponse(sessions.endForExecution(runId, nodeExecId)));
     }
 
-    /** Run-scoped by the interceptor. Every refusal is the same 404, so the answer never says which part failed. */
+    /** Run-scoped by the interceptor. Every refusal this route makes is the same 404, so it never says which part failed. */
     @PostMapping("/node-executions/{nodeExecId}/agent-session/verify")
     public ResponseEntity<Void> verify(
             HttpServletRequest http,

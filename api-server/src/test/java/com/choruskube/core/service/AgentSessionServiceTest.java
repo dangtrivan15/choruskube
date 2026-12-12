@@ -668,6 +668,9 @@ class AgentSessionServiceTest extends SharedContextTest {
         assertThat(service.nodeSecretValid(runId, next, "h2")).isFalse();
         assertThat(service.acknowledge(id, TOKEN, next, "h2")).isTrue();
         assertThat(service.nodeSecretValid(runId, next, "h2")).isTrue();
+        assertThat(service.nodeSecretValid(runId, first, "h2"))
+                .as("one node's secret is no other live node's")
+                .isFalse();
     }
 
     @Test
@@ -712,5 +715,13 @@ class AgentSessionServiceTest extends SharedContextTest {
         assertThat(service.nodeSecretValid(UUID.randomUUID(), exec, "h")).isFalse();
         setStatus(exec, "completed");
         assertThat(service.nodeSecretValid(runId, exec, "h")).isFalse();
+    }
+
+    @Test
+    void nodeSecretValid_nullOrBlankHashIsNeverValid() {
+        UUID exec = seedExec(runId, "running");
+
+        assertThat(service.nodeSecretValid(runId, exec, null)).isFalse();
+        assertThat(service.nodeSecretValid(runId, exec, " ")).isFalse();
     }
 }

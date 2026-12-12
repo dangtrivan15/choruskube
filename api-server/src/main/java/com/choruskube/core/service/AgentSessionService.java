@@ -127,6 +127,9 @@ public class AgentSessionService {
      */
     @Transactional(readOnly = true)
     public boolean nodeSecretValid(UUID runId, UUID execId, String secretHash) {
+        if (secretHash == null || secretHash.isBlank()) {
+            return false;
+        }
         return repo.existsLiveNodeSecret(runId, execId, secretHash)
                 || execRepo.existsByIdAndWorkflowRunIdAndJobSecretHashAndStatusIn(execId, runId, secretHash, LIVE);
     }
