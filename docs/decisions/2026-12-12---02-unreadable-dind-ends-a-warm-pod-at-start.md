@@ -12,10 +12,9 @@ This entry adds two more conditions of the same kind.
 
 ## Decision
 
-**The threat.** Clean-up empties DinD so the next node cannot see the last one's containers, volumes or swarm. If it
-cannot read DinD's state, it cannot tell an empty daemon from one a node left running work in, and a node that kept
-its work alive would reach the next node's run. Clean-up therefore fails and the pod ends. That is safe, and it is
-what already happened, but only at the first release.
+**The problem.** Clean-up empties DinD so the next node cannot see the last one's containers, volumes or swarm. When it
+cannot read DinD's state it fails and the pod ends, so nothing is exposed: that is already what happens, at the first
+release. What is lost by finding the condition that late is one wasted claim and a 60 s handover wait.
 
 **Two conditions make every clean-up fail:**
 
@@ -37,3 +36,10 @@ the Worker launched another pod. Refusing at start costs that node nothing.
   release.
 - A pod with DinD TLS must have its client certificates in `DOCKER_CERT_PATH`, with all three files readable by the
   loop, to be reused.
+
+## Rejected alternatives
+
+- **Keep the start-time warning and refuse only at release.** The pod says hello, a claim lands on a pod that is about
+  to end, and the claimed node waits out the 60 s handover before the Worker launches another pod.
+- **Fail the first node too.** That costs a node that would otherwise run. The refusal should cost only reuse, so the
+  first node still runs and the pod ends after it.
