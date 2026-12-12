@@ -151,7 +151,7 @@ The Claude runtime passes every clone to Claude Code as a working directory (`--
 
 ## Architecture Rules
 
-- The **Worker owns the workload executor** — it creates and manages the agent containers (a Docker container locally, a Kubernetes Job in a cluster) for each node execution. The orchestrator dispatches node work as Temporal activities; it never creates containers directly
+- The **Worker owns the workload executor** — it creates and manages the agent containers (a Docker container locally, a Kubernetes Job in a cluster) for each node execution, or once for a run's several nodes when a warm pod serves them. The orchestrator dispatches node work as Temporal activities; it never creates containers directly
 - **The workload executor is tenant-agnostic** — it launches into a namespace, service account, and credentials it is *given*, and never resolves an organization, namespace, or credential itself. The API server returns execution parameters (workload `prepare`) — a self-hosted server attaches no credential — and records execution state (workload `complete`); it is the source of truth for state but is out of the execution hot path
 - Workflows are Temporal workflows — all side effects must be in activities, not workflow functions
 - The API server is the single source of truth for run/execution state (PostgreSQL)
