@@ -157,18 +157,19 @@ for t in agent-base agent-base-files; do
   case "$b" in *'context   = "${CORE_ROOT}/agent-images/agent-base"'*) ok "bake: $t has agent-base's context" ;; *) fail "bake: $t context" ;; esac
   case "$b" in *"target    = \"$t\""*) ok "bake: $t builds stage $t" ;; *) fail "bake: $t stage" ;; esac
 done
-# binds <target> <arg> <context> <bound-target>: the arg names a context bound to the target.
+# binds <target> <arg> <bound-target>: the arg's value is a context key, and that key maps to
+# target:<bound-target> in the same block, so two args cannot swap their contexts unnoticed.
 binds() {
-  local b
+  local b val
   b="$(block "$BAKE" "$1")"
-  case "$b" in *"$2 "*"= \"$3\""*) ;; *) return 1 ;; esac
-  case "$b" in *"\"$3\" "*"= \"target:$4\""*) ;; *) return 1 ;; esac
+  val="$(printf '%s\n' "$b" | sed -n -E "s/^[[:space:]]*$2[[:space:]]*=[[:space:]]*\"([^\"]+)\".*/\1/p" | head -1)"
+  [ -n "$val" ] && printf '%s\n' "$b" | grep -E "^[[:space:]]*\"$val\"[[:space:]]*=[[:space:]]*\"target:$3\"" >/dev/null
 }
-binds claude-code-files AGENT_BASE_FILES_IMAGE agent-base-files-target agent-base-files && ok "bake: claude-code-files on target:agent-base-files" || fail "bake: claude-code-files binding"
-binds claude-code-base AGENT_BASE_IMAGE agent-base-target agent-base && ok "bake: claude-code-base on target:agent-base" || fail "bake: claude-code-base binding"
-binds claude-code AGENT_BASE_IMAGE agent-base-target agent-base && binds claude-code AGENT_BASE_FILES_IMAGE agent-base-files-target agent-base-files \
+binds claude-code-files AGENT_BASE_FILES_IMAGE agent-base-files && ok "bake: claude-code-files on target:agent-base-files" || fail "bake: claude-code-files binding"
+binds claude-code-base AGENT_BASE_IMAGE agent-base && ok "bake: claude-code-base on target:agent-base" || fail "bake: claude-code-base binding"
+binds claude-code AGENT_BASE_IMAGE agent-base && binds claude-code AGENT_BASE_FILES_IMAGE agent-base-files \
   && ok "bake: claude-code on target:agent-base and target:agent-base-files" || fail "bake: claude-code bindings"
-binds choruskube-dev BASE_AGENT_IMAGE claude-code-base-target claude-code-base && binds choruskube-dev AGENT_FILES_IMAGE claude-code-files-target claude-code-files \
+binds choruskube-dev BASE_AGENT_IMAGE claude-code-base && binds choruskube-dev AGENT_FILES_IMAGE claude-code-files \
   && ok "bake: choruskube-dev on target:claude-code-base and target:claude-code-files" || fail "bake: choruskube-dev bindings"
 
 # cmd_of <file> <needle>: each whole shell command (backslash continuations joined) naming the
@@ -183,12 +184,14 @@ cmd_of() {
 for sc in scripts/build-agent-images.sh scripts/e2e-up.sh; do
   files_n="$(grep -n -e '--target agent-base-files' "$ROOT/$sc" | head -1 | cut -d: -f1 || true)"
   base_n="$(grep -n '/agent-base"' "$ROOT/$sc" | grep -v -e '--target' | head -1 | cut -d: -f1 || true)"
-  cc_n="$(grep -n '/claude-code"' "$ROOT/$sc" | head -1 | cut -d: -f1 || true)"
+  cc_n="$(grep -n '/claude-code"' "$ROOT/$sc" | grep -v -e '--target' | head -1 | cut -d: -f1 || true)"
   [ -n "$files_n" ] && [ -n "$base_n" ] && [ -n "$cc_n" ] && [ "$files_n" -lt "$cc_n" ] && [ "$base_n" -lt "$cc_n" ] \
     && ok "$sc builds agent-base-files and agent-base before claude-code" || fail "$sc order (files=$files_n base=$base_n cc=$cc_n)"
   cmd="$(cmd_of "$ROOT/$sc" '/claude-code"' | grep -v -e 'claude-code-e2e' -e '--target' | head -1 || true)"
   case "$cmd" in *AGENT_BASE_IMAGE=*AGENT_BASE_FILES_IMAGE=*) ok "$sc passes both base args to the claude-code build" ;; *) fail "$sc claude-code build lacks AGENT_BASE_IMAGE/AGENT_BASE_FILES_IMAGE" ;; esac
 done
+dev_cmd="$(cmd_of "$ROOT/scripts/build-agent-images.sh" '/choruskube-dev"' | head -1 || true)"
+case "$dev_cmd" in *'BASE_AGENT_IMAGE=$AGENT_BASE_IMAGE'*'AGENT_FILES_IMAGE=$AGENT_FILES_IMAGE'*) ok "build-agent-images.sh builds choruskube-dev on claude-code-base and claude-code-files" ;; *) fail "build-agent-images.sh choruskube-dev args" ;; esac
 WF="$ROOT/.github/workflows/build-images.yml"
 filter="$(awk '/^            claude-code:$/ { on = 1; next } on && /^            [a-z-]+:$/ { exit } on { print }' "$WF")"
 case "$filter" in *"'agent-images/agent-base/**'"*) ok "workflow: claude-code filter lists agent-base" ;; *) fail "workflow: claude-code filter lacks agent-base" ;; esac
@@ -197,6 +200,9 @@ for img in agent-base agent-base-files claude-code-base claude-code-files claude
   has "$WF" "            $img.tags=\${{ env.PUBLIC_REGISTRY }}/$img:latest" && has "$WF" "            $img.tags=\${{ env.PUBLIC_REGISTRY }}/$img:\${{ github.sha }}" \
     && ok "workflow: publishes $img latest and sha tags" || fail "workflow $img tags"
 done
+
+has "$WF" '          targets: choruskube-dev' && has "$WF" '            choruskube-dev.tags=${{ env.PUBLIC_REGISTRY }}/choruskube-dev:latest' \
+  && ok "workflow: bakes and publishes choruskube-dev" || fail "workflow choruskube-dev target/tags"
 
 # The mock runtime is a test addition: only the e2e image may carry it.
 if ! grep -q 'agent-runtime-mock' "$ROOT/agent-images/claude-code/Dockerfile"; then ok "production claude-code Dockerfile does not install agent-runtime-mock"; else fail "production Dockerfile installs agent-runtime-mock"; fi
