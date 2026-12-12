@@ -745,6 +745,7 @@ ack_first_node() {
     # The session no longer holds the node: it ended before this pod started, as a stop ends it.
     409) log "the session ended before the pod started; not running node $NODE_ID"; exit 0 ;;
     401) refused ;;
+    410) log "the session is over; not running node $NODE_ID"; exit 0 ;;
     *) log "could not acknowledge node $NODE_ID (HTTP $status); not running it"; exit 1 ;;
   esac
 }

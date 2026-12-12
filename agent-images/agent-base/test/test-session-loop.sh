@@ -1625,11 +1625,13 @@ for CASE in malformed-token no-session; do
   node_config exec-1 > "$SB/workspace/config.json"
   if [ "$CASE" = no-session ]; then
     NO_SESSION=1 run_loop "$SB"
+    WHY='no session'
   else
     run_loop "$SB" CHORUSKUBE_SESSION_TOKEN='not a token'
+    WHY='no usable session'
   fi
   [ "$LOOP_RC" -eq 1 ] && [ ! -e "$SB/records/exec-1" ] && [ ! -s "$SB/requests.log" ] \
-    && grep -q -F 'the pod holds no JOB_SECRET; not running node exec-1' "$SB/loop.out" \
+    && grep -q -x -F "session-loop: $WHY, and the pod holds no JOB_SECRET; not running node exec-1" "$SB/loop.out" \
     && ok "$CASE and no JOB_SECRET: the node is not run, and the loop says why and exits 1" \
     || fail "$CASE, no JOB_SECRET (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 done
@@ -1652,6 +1654,39 @@ run_loop "$SB"
 [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = ack ] && [ ! -e "$SB/records/exec-1" ] \
   && ok "a runtime without reset and a minted secret's ack answered 409: the stopped node is not run, and the loop exits 0" \
   || fail "one-node pod, ack 409 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+
+# --- Test 55: a minted secret's ack answered 410: the Worker's registry no longer knows the session ---
+SB=$(new_sandbox first-ack-gone)
+start_stub "$SB" '{"ack":[{"status":410}],"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
+node_config exec-1 > "$SB/workspace/config.json"
+run_loop "$SB"
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = ack ] && [ "$(count_route "$SB" ack)" = 1 ] && [ ! -e "$SB/records/exec-1" ] \
+  && grep -q -x -F 'session-loop: the session is over; not running node exec-1' "$SB/loop.out" \
+  && ok "a minted secret's ack answered 410 exits 0 without running the node, as every other 410 does" \
+  || fail "minted secret, ack 410 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+
+# --- Test 56: a minted secret's ack answered 401: the Worker refuses the session's credentials for good ---
+SB=$(new_sandbox first-ack-refused)
+start_stub "$SB" '{"ack":[{"status":401}],"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
+node_config exec-1 > "$SB/workspace/config.json"
+run_loop "$SB"
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = ack ] && [ "$(count_route "$SB" ack)" = 1 ] && [ ! -e "$SB/records/exec-1" ] \
+  && grep -q -x -F "session-loop: the Worker refused this session's credentials; exiting" "$SB/loop.out" \
+  && ok "a minted secret's ack answered 401 is final: no retry, no node, exit 0" \
+  || fail "minted secret, ack 401 (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
+
+# --- Test 57: the pod's own secret runs its node after an ack the Worker keeps failing ---
+# The sleep shim skips the whole-second back-off, so the retries cost no wall time.
+SB=$(new_sandbox first-pod-secret-unavailable)
+start_stub "$SB" '{"ack":[{"status":503}],"hello":[{"status":204}],"release":[{"status":204}],"work":[{"status":410}]}'
+node_config exec-1 > "$SB/workspace/config.json"
+run_loop "$SB" JOB_SECRET=first-secret
+[ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "ack hello release work" ] && [ "$(count_route "$SB" ack)" -gt 1 ] \
+  && [ "$(grep -x '[0-9][0-9]*' "$SB/sleeps" 2>/dev/null | tr '\n' ' ')" = "1 2 4 8 15 " ] \
+  && [ "$(rec "$SB" exec-1 JOB_SECRET)" = first-secret ] \
+  && grep -q -x -F "session-loop: could not acknowledge node exec-1 (HTTP 503); running it on the pod's secret" "$SB/loop.out" \
+  && ok "the pod's own secret: an ack that keeps failing is retried with back-off, then the first node runs on that secret" \
+  || fail "pod secret, ack 503 (rc=$LOOP_RC, $(routes "$SB"), sleeps: $(tr '\n' ' ' < "$SB/sleeps" 2>/dev/null): $(cat "$SB/loop.out"))"
 
 # --- Test 14: the tools a node runs read the config the loop wrote ---
 # Each names the mounted config only as CHORUSKUBE_CONFIG's fallback; a bare read would hand a
