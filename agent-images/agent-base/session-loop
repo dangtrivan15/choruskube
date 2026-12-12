@@ -685,6 +685,10 @@ take_work() {
 NODE_CLONES=$(node_clones)
 
 runtime_resets || serve_one_node "runtime ${RUNTIME} cannot reset its agent between nodes"
+# A node cannot add one there, so a socket found now fails every clean-up: no node may claim the pod.
+if [ -e "$DOCKER_SOCKET" ] || [ -L "$DOCKER_SOCKET" ]; then
+  serve_one_node "a docker daemon socket is at $DOCKER_SOCKET, which clean-up does not empty"
+fi
 # Taken before any node ran, so a later node's $HOME is restored to the image's, never to a node's.
 snapshot_home || serve_one_node "cannot snapshot \$HOME: $SNAPSHOT_WHY"
 

@@ -269,6 +269,7 @@ for action in $(jq -r '.test_actions // [] | .[]' "$cfg"); do
     wipe_state) rm -rf "$T_STATE" 2> /dev/null || true ;;
     wipe_snapshot) rm -rf "$T_SNAP" 2> /dev/null || true ;;
     retarget_snapshot_link) rm -f "$T_SNAP/home/nl-link" && ln -s target "$T_SNAP/home/nl-link" ;;
+    plant_docker_socket) : > "$SB/docker.sock" ;;
     mkvol) mkdir -p "$repo/vol" ;;
     plant_jq) echo 'def broken' > "$HOME/.jq" ;;
     link_multi_root)
@@ -1468,21 +1469,38 @@ else
 fi
 
 # --- Test 44: a docker socket at the default path ends the pod, with or without DOCKER_HOST ---
-# A node reaches that daemon without DOCKER_HOST, and clean-up empties only DOCKER_HOST's.
-for CASE in no-docker-host tcp-docker-host; do
+# A node reaches that daemon without DOCKER_HOST, and clean-up empties only DOCKER_HOST's. Found at
+# start, the pod serves one node with no hello, so no next node claims it and waits out the handover.
+for CASE in no-docker-host tcp-docker-host appears-after-start; do
   SB=$(new_sandbox "default-socket-$CASE")
-  : > "$SB/docker.sock"
+  [ "$CASE" = appears-after-start ] || : > "$SB/docker.sock"
   start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
     '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
-  node_config exec-1 > "$SB/workspace/config.json"
-  if [ "$CASE" = no-docker-host ]; then
-    run_loop "$SB"
+  case "$CASE" in
+    no-docker-host)
+      node_config exec-1 > "$SB/workspace/config.json"
+      run_loop "$SB"
+      ;;
+    tcp-docker-host)
+      node_config exec-1 > "$SB/workspace/config.json"
+      run_loop "$SB" DOCKER_HOST="tcp://127.0.0.1:$PORT"
+      ;;
+    appears-after-start)
+      node_config exec-1 '{"test_actions":["plant_docker_socket"]}' > "$SB/workspace/config.json"
+      run_loop "$SB" DOCKER_HOST="tcp://127.0.0.1:$PORT"
+      ;;
+  esac
+  if [ "$CASE" = appears-after-start ]; then
+    [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] \
+      && grep -q -F "a docker daemon socket is at $SB/docker.sock, and clean-up empties only DOCKER_HOST's daemon" "$SB/loop.out" \
+      && ok "a docker socket at the default path that appears during a node fails clean-up, and the pod ends" \
+      || fail "default docker socket, $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
   else
-    run_loop "$SB" DOCKER_HOST="tcp://127.0.0.1:$PORT"
+    [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = end ] && [ -f "$SB/records/exec-1/pid" ] \
+      && grep -q -F "a docker daemon socket is at $SB/docker.sock, which clean-up does not empty; this pod serves one node" "$SB/loop.out" \
+      && ok "a docker socket at the default path at start, $CASE: the pod serves one node with no hello, saying why" \
+      || fail "default docker socket, $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
   fi
-  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q -F "a docker daemon socket is at $SB/docker.sock" "$SB/loop.out" \
-    && ok "a docker socket at the default path, $CASE: clean-up fails and the pod serves one node, saying why" \
-    || fail "default docker socket, $CASE (rc=$LOOP_RC, $(routes "$SB"): $(cat "$SB/loop.out"))"
 done
 
 # --- Test 14: the tools a node runs read the config the loop wrote ---
