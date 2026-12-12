@@ -24,6 +24,9 @@ import {
  * launched for it, and a session's end is what its loop logged. It also reports the uid it ran as
  * and whether it could read PID 1's environ, where the pod's session loop holds the session token —
  * see docs/decisions/2026-12-11---03-a-node-runs-as-the-agent-user-under-a-root-session-loop.md.
+ *
+ * A probe run with `--hold release` stays busy until the spec releases it through its pod, so a
+ * test that needs a node busy waits on that state instead of on a hold long enough for the machine.
  */
 
 const TRACES = [
@@ -143,7 +146,7 @@ test.describe("Warm agent pods", () => {
 
   test("parallel branches get two pods", async ({ api, cloneableProject }) => {
     test.setTimeout(360_000);
-    const started = await startSessionRun(api, "e2e-session-parallel", cloneableProject, { hold_seconds: "0" });
+    const started = await startSessionRun(api, "e2e-session-parallel", cloneableProject, { hold: "0" });
     const run = await api.waitForRunStatus(started.id, FINISHED, 300_000);
     expect(run.status).toBe("completed");
 
@@ -174,9 +177,10 @@ test.describe("Warm agent pods", () => {
         throw new Error(`no container of run ${started.id} has the probe's hostname ${probe.hostname}`);
       }
 
-      // The loop checks how long it has idled each time a poll for work returns, which takes up to 30s.
+      // Waits on the pod's own state. The budget only bounds a pod that never ends: its idle limit, the
+      // poll for work it checks the limit after (up to 30 s), and its clean-up and exit on a loaded runner.
       const idleSeconds = (await sessionIdleSeconds(pod.name)) ?? 300;
-      const budgetMs = (idleSeconds + 60) * 1000;
+      const budgetMs = (idleSeconds + 180) * 1000;
       test.setTimeout(test.info().timeout + budgetMs);
       await expect
         .poll(
@@ -202,8 +206,9 @@ test.describe("Warm agent pods", () => {
     cloneableProject,
   }) => {
     test.setTimeout(300_000);
-    // One branch runs on the pod start left, the other on a pod launched for it.
-    const started = await startSessionRun(api, "e2e-session-parallel", cloneableProject, { hold_seconds: "120" });
+    // One branch runs on the pod start left, the other on a pod launched for it. Neither is released:
+    // each stays busy until the cancel, however long the other takes to start.
+    const started = await startSessionRun(api, "e2e-session-parallel", cloneableProject, { hold: "release" });
     try {
       const branches = async () =>
         (await api.getRun(started.id)).nodeExecutions.filter((ne) => ne.label === "left" || ne.label === "right");
@@ -231,8 +236,8 @@ test.describe("Warm agent pods", () => {
 
   test("cancel ends every session pod", async ({ api, cloneableProject }) => {
     test.setTimeout(300_000);
-    // Both branches hold their pods well past the cancel.
-    const started = await startSessionRun(api, "e2e-session-parallel", cloneableProject, { hold_seconds: "180" });
+    // Neither branch is released: both hold their pods until the cancel ends them.
+    const started = await startSessionRun(api, "e2e-session-parallel", cloneableProject, { hold: "release" });
     try {
       await expect
         .poll(

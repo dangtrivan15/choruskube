@@ -126,7 +126,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     // run() early-returns when a template at the current VERSION already exists, so an edit
     // without a bump is a no-op against any environment whose database survived the
     // previous boot.
-    static final int VERSION = 15;
+    static final int VERSION = 16;
 
     private static final String E2E_REPO_URL = "https://github.com/e2e-test/mock-repo";
     private static final String E2E_SECONDARY_REPO_URL = "https://github.com/e2e-test/mock-frontend";
@@ -445,14 +445,13 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 createNode(reuse, probe, "second", false, "{}"),
                 null);
 
-        // A run's hold_seconds keeps both branches busy, so cancel-ends-every-pod finds them running.
+        // A run's hold keeps both branches busy, so cancel-ends-every-pod finds them running.
         GraphTemplate parallel = createSessionTemplate(
                 GRAPH_ID_SESSION_PARALLEL,
                 "E2E test: two parallel agent nodes, one on the pod the node before them left, one on a new pod,"
                         + " then a join on one of their pods",
-                "[" + projectInput + ",{\"name\":\"hold_seconds\",\"label\":\"Hold (s)\",\"type\":\"text\","
-                        + "\"required\":false,\"default\":\"0\"}]");
-        String holding = mockAgentNode("session_probe {node.label} --hold {run.hold_seconds}");
+                "[" + projectInput + "," + holdInput("hold") + "]");
+        String holding = mockAgentNode("session_probe {node.label} --hold {run.hold}");
         TemplateNode start = createNode(parallel, probe, "start", true, "{}");
         TemplateNode left = createNode(parallel, probe, "left", false, holding);
         TemplateNode right = createNode(parallel, probe, "right", false, holding);
@@ -472,6 +471,12 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 createNode(idle, probe, "probe", true, "{}"),
                 createNode(idle, mockGate, "hold", false, "{}"),
                 null);
+    }
+
+    /** Whole seconds, or "release": the probe then holds until a spec releases it through its pod. */
+    private static String holdInput(String name) {
+        return "{\"name\":\"" + name + "\",\"label\":\"" + name + "\",\"type\":\"text\",\"required\":false,"
+                + "\"default\":\"0\"}";
     }
 
     private GraphTemplate createSessionTemplate(String graphId, String description, String inputSchema) {

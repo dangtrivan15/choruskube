@@ -597,6 +597,40 @@ done
   || fail "a second probe sees both sleeps once its own runs (got '$(sp_field process_after)')"
 for p in $(sp_sleep_pids); do kill "$p" 2> /dev/null || true; done
 
+# --hold release: the probe stays until the release file appears, then exits 0.
+SP_HELD="held-$$"
+rm -f "$SP_TMP/session-probe-release"
+HOME="$SP_HOME" bash "$SP_MOCK" session_probe "$SP_HELD" --hold release > /dev/null 2>&1 &
+SP_HELD_PID=$!
+for _ in $(seq 1 200); do
+  grep -q '^process_after=' "$SP_OUT/result.txt" 2> /dev/null && [ "$(sp_field marker)" = "$SP_HELD" ] && break
+  sleep 0.05
+done
+# Two of its one-second checks pass with no release file, so the probe is holding, not done.
+sleep 2.5
+kill -0 "$SP_HELD_PID" 2> /dev/null && ok "session_probe --hold release holds until released" \
+  || fail "session_probe --hold release holds until released"
+: > "$SP_TMP/session-probe-release"
+SP_HELD_RC=124
+for _ in $(seq 1 100); do
+  if ! kill -0 "$SP_HELD_PID" 2> /dev/null; then
+    set +e
+    wait "$SP_HELD_PID"
+    SP_HELD_RC=$?
+    set -e
+    break
+  fi
+  sleep 0.1
+done
+[ "$SP_HELD_RC" -eq 0 ] && ok "session_probe --hold release exits 0 once released" \
+  || fail "session_probe --hold release exits 0 once released (rc=$SP_HELD_RC)"
+kill "$SP_HELD_PID" 2> /dev/null || true
+for p in $(sp_sleep_pids); do kill "$p" 2> /dev/null || true; done
+
+run_sp "bad-hold-$$" --hold soon
+[ "$SP_RUN_RC" -ne 0 ] && ok "session_probe refuses a --hold that is neither whole seconds nor release" \
+  || fail "session_probe refuses a --hold that is neither whole seconds nor release"
+
 run_sp "../escape"
 [ "$SP_RUN_RC" -ne 0 ] && ok "session_probe refuses a marker that is not a plain word" \
   || fail "session_probe refuses a marker that is not a plain word"

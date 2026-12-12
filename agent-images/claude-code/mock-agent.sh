@@ -131,8 +131,9 @@
 #                             top-level Epic alongside the extension of --epic-id
 #                             (default: false)
 #   --count <n>               Number of files to write for 'many_artifacts' (default: 40)
-#   --hold <seconds>          'session_probe' only: stay running this long after probing
-#                             (default: 0)
+#   --hold <seconds|release>  'session_probe' only: stay running this long after probing
+#                             (default: 0), or with 'release' until /tmp/session-probe-release
+#                             exists
 #   --expect-input <relpath>  Assert $WORKSPACE_IN/<relpath> (default base /workspace/in)
 #                             exists and is non-empty before the scenario runs; exit 1 with
 #                             a listing of what IS present otherwise. Repeatable. <relpath>
@@ -1332,8 +1333,8 @@ No flaws found: the plan and Task spec are approved unchanged."
 
   session_probe)
     echo "Mock agent: session_probe scenario (marker $PROBE_MARKER)"
-    if ! [[ "$PROBE_MARKER" =~ ^[A-Za-z0-9_-]+$ ]] || ! [[ "$PROBE_HOLD" =~ ^[0-9]+$ ]]; then
-      echo "ERROR: session_probe needs a marker of letters, digits, _ and -, and a whole --hold" >&2
+    if ! [[ "$PROBE_MARKER" =~ ^[A-Za-z0-9_-]+$ ]] || ! [[ "$PROBE_HOLD" =~ ^([0-9]+|release)$ ]]; then
+      echo "ERROR: session_probe needs a marker of letters, digits, _ and -, and a --hold of whole seconds or release" >&2
       exit 1
     fi
     mkdir -p /workspace/out
@@ -1342,7 +1343,11 @@ No flaws found: the plan and Task spec are approved unchanged."
     probe_leave_traces
     # The positive control for the process row: the same lookup, once this node's own sleep runs.
     echo "process_after=$(probe_sleeps | probe_list)" | tee -a /workspace/out/result.txt
-    sleep "$PROBE_HOLD"
+    if [ "$PROBE_HOLD" = release ]; then
+      until [ -e "$PROBE_TMP/session-probe-release" ]; do sleep 1; done
+    else
+      sleep "$PROBE_HOLD"
+    fi
     exit 0
     ;;
 
