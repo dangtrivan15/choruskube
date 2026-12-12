@@ -631,8 +631,10 @@ func (a *Activities) FetchPodLogs(ctx context.Context, params FetchPodLogsParams
 	if tailLines <= 0 {
 		tailLines = 50
 	}
-	if id, found, err := a.sessionOf(ctx, params.RunID, params.NodeExecutionID); err != nil {
-		return "", err
+	id, found, err := a.sessionOf(ctx, params.RunID, params.NodeExecutionID)
+	if err != nil {
+		// Logs are best effort: the execution's own workload is still worth reading.
+		slog.Warn("find session for logs", "node_execution_id", params.NodeExecutionID, "error", err)
 	} else if found {
 		return a.executor.(executor.SessionExecutor).SessionLogs(ctx, params.RunID, params.NodeExecutionID, id, tailLines)
 	}

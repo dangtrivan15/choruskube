@@ -40,6 +40,7 @@ type fakeSessions struct {
 	ended     []uuid.UUID
 
 	bySession uuid.UUID // zero = the execution is on no session
+	byErr     error     // what SessionByExecution fails with, when set
 	// endReturns is what EndSessionForExecution reports; false means it had nothing to end.
 	endReturns *bool
 }
@@ -104,6 +105,9 @@ func (f *fakeSessions) EndSessionForExecution(_ context.Context, _, execID uuid.
 func (f *fakeSessions) SessionByExecution(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.byErr != nil {
+		return uuid.Nil, false, f.byErr
+	}
 	return f.bySession, f.bySession != uuid.Nil, nil
 }
 
@@ -599,6 +603,26 @@ func TestFetchPodLogs_SessionNodeReadsTheSessionPod(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "pod logs", logs)
 	assert.Equal(t, []uuid.UUID{sid}, exec.logsOf)
+}
+
+// Logs are best effort: a registry that cannot say which pod a node ran on still leaves the
+// execution's own workload to read.
+func TestFetchPodLogs_LookupErrorFallsBackToTheExecutionsLogs(t *testing.T) {
+	execID := uuid.New()
+	acts, sessions, exec, _ := deleteRig(t, "busy", &execID)
+	sessions.byErr = errors.New("registry down")
+	var gotExec uuid.UUID
+	exec.mockExecutor.getLogsFn = func(_ context.Context, id uuid.UUID, _ int) (string, error) {
+		gotExec = id
+		return "own logs", nil
+	}
+
+	logs, err := acts.FetchPodLogs(context.Background(), FetchPodLogsParams{RunID: uuid.New(), NodeExecutionID: execID})
+
+	require.NoError(t, err)
+	assert.Equal(t, "own logs", logs)
+	assert.Equal(t, execID, gotExec)
+	assert.Empty(t, exec.logsOf)
 }
 
 // sessionCapableClient is a workload client that also reaches the warm-pod routes.
