@@ -1,7 +1,6 @@
 package com.choruskube.core.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -10,10 +9,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.credential.GitHubTokenScopeResolver;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -45,6 +45,8 @@ class WorkerAgentSessionControllerTest extends SharedContextTest {
     @Autowired
     private ObjectMapper json;
 
+    // Unused here, but declared as WorkerCredentialControllerTest declares it: a mock is part of the
+    // context cache key, by type and field name.
     @MockitoBean
     private GitHubTokenScopeResolver scopeResolver;
 
@@ -107,6 +109,11 @@ class WorkerAgentSessionControllerTest extends SharedContextTest {
                 .header("Authorization", AUTH)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body));
+    }
+
+    /** The whole stored row: a route that answers an error must leave every column as it was. */
+    private Map<String, Object> row(UUID id) {
+        return jdbc.queryForMap("select * from agent_session where id = ?", id);
     }
 
     private UUID create(UUID firstExec) throws Exception {
@@ -178,26 +185,75 @@ class WorkerAgentSessionControllerTest extends SharedContextTest {
         send(runId, "/" + id + "/finished", "{\"nodeExecutionId\":\"" + first + "\",\"ok\":true}")
                 .andExpect(status().isNoContent());
         send(runId, "/" + id + "/release", "{\"tokenHash\":\"" + HASH + "\"}").andExpect(status().isNoContent());
-        send(runId, "/claim", "{\"launchSpec\":\"spec-a\",\"nodeExecutionId\":\"" + exec() + "\",\"work\":{}}")
+        UUID next = exec();
+        send(runId, "/claim", "{\"launchSpec\":\"spec-a\",\"nodeExecutionId\":\"" + next + "\",\"work\":{}}")
                 .andExpect(status().isOk());
+        Map<String, Object> claimed = row(id);
 
         send(runId, "/" + id + "/end", "{\"tokenHash\":\"" + HASH + "\"}").andExpect(status().isConflict());
+
+        assertThat(row(id)).as("the refused end left the claim as it was").isEqualTo(claimed);
+        assertThat(claimed.get("state")).isEqualTo("busy");
+        assertThat(claimed.get("bound_node_execution_id")).isEqualTo(next);
+        assertThat(claimed.get("work_acknowledged")).isEqualTo(false);
     }
 
     @Test
     void routes_refuseUnknownWorkerCredential() throws Exception {
         UUID id = create(exec());
+        Map<String, Object> before = row(id);
+
         mockMvc.perform(get("/worker/runs/{r}/agent-sessions/{id}", runId, id).header("Authorization", "Bearer nope"))
                 .andExpect(status().isForbidden());
         mockMvc.perform(post("/worker/runs/{r}/agent-sessions/{id}/touch", runId, id)
                         .header("Authorization", "Bearer nope"))
                 .andExpect(status().isForbidden());
-        verifyNoInteractions(scopeResolver);
+        mockMvc.perform(post("/worker/runs/{r}/agent-sessions/{id}/end", runId, id)
+                        .header("Authorization", "Bearer nope")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tokenHash\":\"" + HASH + "\"}"))
+                .andExpect(status().isForbidden());
+
+        assertThat(row(id)).as("a refused credential changes nothing").isEqualTo(before);
+        // The control: the same touch with the Fleet's credential applies.
+        send(runId, "/" + id + "/touch", "").andExpect(status().isNoContent());
+        assertThat(row(id).get("last_seen_at")).isNotEqualTo(before.get("last_seen_at"));
+    }
+
+    /** Without a bearer token the filter answers 401 before any route runs. */
+    @Test
+    void routes_withoutAFleetToken_are401_andChangeNothing() throws Exception {
+        UUID id = create(exec());
+        Map<String, Object> before = row(id);
+
+        mockMvc.perform(get("/worker/runs/{r}/agent-sessions/{id}", runId, id))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("Missing fleet token"));
+        mockMvc.perform(post("/worker/runs/{r}/agent-sessions/{id}/end", runId, id)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tokenHash\":\"" + HASH + "\"}"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/worker/runs/{r}/agent-sessions/{id}/touch", runId, id)
+                        .header("Authorization", "Bearer "))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/worker/runs/{r}/agent-sessions", runId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody(exec())))
+                .andExpect(status().isUnauthorized());
+
+        assertThat(row(id)).isEqualTo(before);
+        assertThat(jdbc.queryForObject(
+                        "select count(*) from agent_session where workflow_run_id = ?", Integer.class, runId))
+                .isEqualTo(1);
+        // The control: the same end with the Fleet's credential applies.
+        send(runId, "/" + id + "/end", "{\"tokenHash\":\"" + HASH + "\"}").andExpect(status().isNoContent());
+        assertThat(row(id).get("state")).isEqualTo("ended");
     }
 
     @Test
     void session_ofAnotherRun_is404() throws Exception {
         UUID id = create(exec());
+        Map<String, Object> before = row(id);
         UUID otherTemplate = UUID.randomUUID();
         UUID otherRun = seedRunFor(otherTemplate);
         try {
@@ -207,12 +263,15 @@ class WorkerAgentSessionControllerTest extends SharedContextTest {
             send(otherRun, "/" + id + "/end", "{\"tokenHash\":\"" + HASH + "\"}")
                     .andExpect(status().isNotFound());
             send(otherRun, "/" + id + "/touch", "").andExpect(status().isNotFound());
-            JsonNode still = json.readTree(mockMvc.perform(get("/worker/runs/{r}/agent-sessions/{id}", runId, id)
-                            .header("Authorization", AUTH))
-                    .andReturn()
-                    .getResponse()
-                    .getContentAsString());
-            assertThat(still.get("state").asText()).isEqualTo("busy");
+            mockMvc.perform(put("/worker/runs/{r}/agent-sessions/{id}/deadline", otherRun, id)
+                            .header("Authorization", AUTH)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"deadlineAt\":\"" + Instant.now().plusSeconds(60) + "\"}"))
+                    .andExpect(status().isNotFound());
+
+            assertThat(row(id))
+                    .as("no route of another run changed the session")
+                    .isEqualTo(before);
         } finally {
             jdbc.update("delete from workflow_run where id = ?", otherRun);
             jdbc.update("delete from graph_template where id = ?", otherTemplate);
@@ -336,6 +395,58 @@ class WorkerAgentSessionControllerTest extends SharedContextTest {
         mockMvc.perform(get("/worker/runs/{r}/agent-sessions/{id}", runId, id).header("Authorization", AUTH))
                 .andExpect(jsonPath("$.workAcknowledged").value(true))
                 .andExpect(jsonPath("$.workSecretHash").value("js-hash"));
+    }
+
+    /** Each refusal is the guarded move losing: 409, and the stored acknowledgement stays the first one. */
+    @Test
+    void ack_409_forAnotherTokenOrExecutionOrSecret_204_whenRepeated() throws Exception {
+        UUID second = exec();
+        UUID id = claimedSession(second);
+        String ack = "/" + id + "/ack";
+
+        send(runId, ack, ackBody("other-token", second, "js-1")).andExpect(status().isConflict());
+        send(runId, ack, ackBody(HASH, exec(), "js-1")).andExpect(status().isConflict());
+        assertThat(jdbc.queryForObject("select work_acknowledged from agent_session where id = ?", Boolean.class, id))
+                .isFalse();
+
+        send(runId, ack, ackBody(HASH, second, "js-1")).andExpect(status().isNoContent());
+        send(runId, ack, ackBody(HASH, second, "js-1")).andExpect(status().isNoContent());
+        send(runId, ack, ackBody(HASH, second, "js-2")).andExpect(status().isConflict());
+
+        mockMvc.perform(get("/worker/runs/{r}/agent-sessions/{id}", runId, id).header("Authorization", AUTH))
+                .andExpect(jsonPath("$.workAcknowledged").value(true))
+                .andExpect(jsonPath("$.workSecretHash").value("js-1"));
+    }
+
+    @Test
+    void deadline_isMoved_andReturned_404ForAnUnknownSession() throws Exception {
+        UUID id = create(exec());
+        Instant deadline = Instant.now().plus(2, ChronoUnit.HOURS).truncatedTo(ChronoUnit.SECONDS);
+
+        mockMvc.perform(put("/worker/runs/{r}/agent-sessions/{id}/deadline", runId, id)
+                        .header("Authorization", AUTH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deadlineAt\":\"" + deadline + "\"}"))
+                .andExpect(status().isNoContent());
+        String body = mockMvc.perform(
+                        get("/worker/runs/{r}/agent-sessions/{id}", runId, id).header("Authorization", AUTH))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        assertThat(Instant.parse(json.readTree(body).get("deadlineAt").asText()))
+                .isEqualTo(deadline);
+
+        mockMvc.perform(put("/worker/runs/{r}/agent-sessions/{id}/deadline", runId, UUID.randomUUID())
+                        .header("Authorization", AUTH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deadlineAt\":\"" + deadline + "\"}"))
+                .andExpect(status().isNotFound());
+    }
+
+    private static String ackBody(String tokenHash, UUID exec, String jobSecretHash) {
+        return "{\"tokenHash\":\"" + tokenHash + "\",\"nodeExecutionId\":\"" + exec + "\",\"jobSecretHash\":\""
+                + jobSecretHash + "\"}";
     }
 
     @Test
