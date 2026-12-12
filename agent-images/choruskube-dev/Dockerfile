@@ -1,8 +1,10 @@
 # agent-images/choruskube-dev/Dockerfile
-# Extends the base Claude Code agent with Java 25 and Go 1.25 for choruskube development.
-# BASE_AGENT_IMAGE selects the base agent runtime to extend. Defaults to the public
-# agent image; CI builds through docker-bake.hcl, which binds it to the claude-code target.
-ARG BASE_AGENT_IMAGE=registry.choruskube.com/claude-code:latest
+# Extends the Claude Code agent with Java 25 and Go 1.25 for choruskube development: claude-code-base,
+# this toolchain, then claude-code-files LAST (agent-images/claude-code/Dockerfile). Both default to the
+# published images; CI builds through docker-bake.hcl, which binds them to the same-commit targets.
+ARG BASE_AGENT_IMAGE=registry.choruskube.com/claude-code-base:latest
+ARG AGENT_FILES_IMAGE=registry.choruskube.com/claude-code-files:latest
+FROM ${AGENT_FILES_IMAGE} AS agent-files
 FROM ${BASE_AGENT_IMAGE}
 
 USER root
@@ -97,5 +99,8 @@ RUN cd /warmup/web-ui && npm ci --no-audit --no-fund \
 # Lets one Gradle build at a time run tests in this container, so builds an agent runs in parallel
 # queue for the test JVM instead of each forking one inside the same memory limit.
 COPY --chown=1000:1000 one-test-run-at-a-time.gradle /home/agent/.gradle/init.d/
+
+# Last: the agent's scripts change several times a day, and a changed layer rebuilds every layer after it.
+COPY --from=agent-files / /
 
 USER 1000

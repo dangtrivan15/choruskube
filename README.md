@@ -43,7 +43,9 @@ the API is open and every request is scoped to a seeded "system" organization.
   agent callback server; receives work from Fleets.
 - **web-ui** — React + Vite. Graph visualization, live monitoring, approval gates.
 - **agent images** — `agent-base` (the vendor-neutral tools), `claude-code` (the AI
-  agent, built on it) and `choruskube-dev` (a fuller dev toolchain on top).
+  agent, built on it) and `choruskube-dev` (a fuller dev toolchain on top). Each is a
+  stable base with its scripts copied in last, so a script change rebuilds only that
+  layer; an image of your own builds on `claude-code-base` and copies `claude-code-files` last.
 
 The Worker holds the install's credentials — the Claude token and the GitHub PAT or
 App key — in its own credentials folder; see
