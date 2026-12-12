@@ -26,6 +26,8 @@ if [ ! -f "$LIB" ]; then
 fi
 # shellcheck source=/dev/null
 source "$LIB"
+# shellcheck source=lib/proc-wait.sh
+source "$IMAGE_DIR/test/lib/proc-wait.sh"
 
 # The image paths the lib defaults to must be where the Dockerfile puts the files.
 [ "$REPO_SESSION_SERVER" = "/usr/local/lib/choruskube/repo-session/server.mjs" ] \
@@ -410,34 +412,34 @@ mkdir -p "$LIFE"
 rm -f "$LIFE/child"
 perl -e '$SIG{TERM}="IGNORE"; setpgrp(0,0); exec @ARGV' bash -c 'sleep 30 & echo $! > "$1"; wait' _ "$LIFE/child" &
 SLEEP_PID=$!
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$LIFE/child" ] && break; sleep 0.2; done
+wait_until filled "$LIFE/child" || true
 CHILD_PID=$(cat "$LIFE/child")
 printf '{"repos":{},"active":{"alpha":%s}}' "$SLEEP_PID" > "$LIFE/state.json"
 repo_sessions_stop_all "$LIFE"
-GONE=no
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
-  if ! kill -0 "$SLEEP_PID" 2>/dev/null && ! kill -0 "$CHILD_PID" 2>/dev/null; then GONE=yes; break; fi
-  sleep 0.5
-done
-[ "$GONE" = yes ] && ok "stop_all kills a TERM-ignoring process group, child included" || { fail "stop_all kills a TERM-ignoring process group, child included"; kill -KILL "$SLEEP_PID" "$CHILD_PID" 2>/dev/null || true; }
+wait_until all_dead "$SLEEP_PID" "$CHILD_PID" && ok "stop_all kills a TERM-ignoring process group, child included" || { fail "stop_all kills a TERM-ignoring process group, child included"; kill -KILL "$SLEEP_PID" "$CHILD_PID" 2>/dev/null || true; }
 wait "$SLEEP_PID" 2>/dev/null || true
 
-# TERM alone must reach the whole group: with TERM-default members, a correct stop_all
-# returns well before the 5 s KILL escalation, a leader-only signal waits it out.
-rm -f "$LIFE/child"
-perl -e 'setpgrp(0,0); exec @ARGV' bash -c 'sleep 30 & echo $! > "$1"; wait' _ "$LIFE/child" &
+# TERM alone must reach the whole group, not only its leader. A member that records the TERM it got
+# says so however slowly the machine runs; one a leader-only signal missed dies at the KILL escalation.
+rm -f "$LIFE/child" "$LIFE/termed" "$LIFE/termed.ready"
+cat > "$LIFE/member.sh" <<'MEMBER'
+trap 'echo TERM > "$1"; exit 0' TERM
+echo ready > "$1.ready"
+sleep 30 &
+wait
+MEMBER
+perl -e 'setpgrp(0,0); exec @ARGV' bash -c 'bash "$2" "$3" & echo $! > "$1"; wait' _ "$LIFE/child" "$LIFE/member.sh" "$LIFE/termed" &
 SLEEP_PID=$!
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$LIFE/child" ] && break; sleep 0.2; done
+wait_until filled "$LIFE/child" || true
 CHILD_PID=$(cat "$LIFE/child")
+wait_until filled "$LIFE/termed.ready" || true
 printf '{"repos":{},"active":{"alpha":%s}}' "$SLEEP_PID" > "$LIFE/state.json"
-T0=$(date +%s)
 repo_sessions_stop_all "$LIFE"
-ELAPSED=$(( $(date +%s) - T0 ))
 wait "$SLEEP_PID" 2>/dev/null || true
-if [ "$ELAPSED" -le 3 ] && ! kill -0 "$CHILD_PID" 2>/dev/null; then
-  ok "stop_all's TERM reaches the whole group before the KILL escalation"
+if wait_until all_dead "$CHILD_PID" && [ "$(cat "$LIFE/termed" 2> /dev/null)" = TERM ]; then
+  ok "stop_all's TERM reaches every member of the group, not only its leader"
 else
-  fail "stop_all's TERM reaches the whole group before the KILL escalation (took ${ELAPSED}s)"
+  fail "stop_all's TERM reaches every member of the group, not only its leader"
   kill -KILL "$CHILD_PID" 2>/dev/null || true
 fi
 
@@ -491,16 +493,11 @@ rm -f "$LIFE/child"
 perl -e '$SIG{TERM}="IGNORE"; setpgrp(0,0); exec @ARGV' bash -c \
   'perl -e "setpgrp(0,0); exec @ARGV" sleep 30 & echo $! > "$1"; wait' _ "$LIFE/child" &
 LEADER_PID=$!
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$LIFE/child" ] && break; sleep 0.2; done
+wait_until filled "$LIFE/child" || true
 JOB_PID=$(cat "$LIFE/child")
 printf '{"repos":{},"active":{"alpha":%s}}' "$LEADER_PID" > "$LIFE/state.json"
 repo_sessions_stop_all "$LIFE"
-GONE=no
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if ! kill -0 "$JOB_PID" 2>/dev/null; then GONE=yes; break; fi
-  sleep 0.2
-done
-[ "$GONE" = yes ] && ok "stop_all's KILL reaches a job in its own process group" \
+wait_until all_dead "$JOB_PID" && ok "stop_all's KILL reaches a job in its own process group" \
   || { fail "stop_all's KILL reaches a job in its own process group"; kill -KILL "$JOB_PID" 2>/dev/null || true; }
 kill -KILL "$LEADER_PID" 2>/dev/null || true
 wait "$LEADER_PID" 2>/dev/null || true

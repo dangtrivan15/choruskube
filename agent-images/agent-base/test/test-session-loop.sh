@@ -1274,12 +1274,13 @@ else
 fi
 
 # --- Test 37: a DinD daemon that does not answer, or a volume prune that fails, ends the pod ---
+# "At once" is a state, not a time: after the first docker call that timed out, none runs and DinD's
+# /info is never read.
 for CASE in hang prune; do
   SB=$(new_sandbox "dind-$CASE")
   start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}')" \
     '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], end: [{status: 204}], work: [$w2, {status: 410}]}')"
   node_config exec-1 > "$SB/workspace/config.json"
-  START=$SECONDS
   if [ "$CASE" = hang ]; then
     run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT FAKE_DOCKER_HANG=1
     WHY='did not answer'
@@ -1287,9 +1288,10 @@ for CASE in hang prune; do
     run_loop "$SB" DOCKER_HOST=tcp://127.0.0.1:$PORT FAKE_PRUNE_FAILS=1
     WHY='could not prune'
   fi
-  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q "$WHY" "$SB/loop.out" && [ $((SECONDS - START)) -lt 20 ] \
+  [ "$LOOP_RC" -eq 0 ] && [ "$(routes "$SB")" = "hello end" ] && grep -q "$WHY" "$SB/loop.out" \
+    && { [ "$CASE" != hang ] || { [ "$(cat "$SB/calls/docker")" = "swarm leave --force" ] && [ ! -s "$SB/requests.log.info" ]; }; } \
     && ok "DinD $CASE: clean-up fails at once and the pod ends" \
-    || fail "DinD $CASE (rc=$LOOP_RC, $(routes "$SB"), $((SECONDS - START))s: $(cat "$SB/loop.out"))"
+    || fail "DinD $CASE (rc=$LOOP_RC, $(routes "$SB"), docker calls: $(tr '\n' ';' < "$SB/calls/docker" 2> /dev/null): $(cat "$SB/loop.out"))"
 done
 
 # --- Test 38: a root loop's own jq never reads a node's ~/.jq ---
