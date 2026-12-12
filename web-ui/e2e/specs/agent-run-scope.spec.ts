@@ -3,7 +3,7 @@
  * docs/decisions/2026-11-13---03-live-cross-run-proof-reads-containers-and-the-api-description.md.
  */
 import { test, expect } from "../fixtures";
-import { agentWorkload } from "../helpers/docker";
+import { agentWorkload, probeAsNode, type AgentWorkload } from "../helpers/docker";
 import { expectHeldNodePlacement, HELD_NODES, startHeldRun } from "../helpers/held-node";
 import {
   executionScopedOperations,
@@ -16,17 +16,16 @@ const API_BASE_URL = process.env.E2E_API_URL ?? "http://localhost:28080";
 
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
-/** Plain `fetch`, never Playwright's `request` fixture, whose traces would record the secret. */
-async function probe(method: string, path: string, bearer: string, body?: unknown): Promise<number> {
-  const headers: Record<string, string> = { Authorization: `Bearer ${bearer}` };
-  let requestBody: string | undefined;
-  if (WRITE_METHODS.has(method)) {
-    requestBody = JSON.stringify(body ?? {});
-    headers["Content-Type"] = "application/json";
-  }
-  const res = await fetch(`${API_BASE_URL}${path}`, { method, headers, body: requestBody });
-  await res.text(); // releases the connection to Node's pool
-  return res.status;
+/** Sent from inside `node`'s container to its Worker, as the node's own CLIs call. */
+async function probe(
+  node: AgentWorkload,
+  method: string,
+  path: string,
+  bearer: string,
+  body?: unknown,
+): Promise<number> {
+  const requestBody = WRITE_METHODS.has(method) ? JSON.stringify(body ?? {}) : undefined;
+  return (await probeAsNode(node, method, path, bearer, requestBody)).status;
 }
 
 /** `path`'s own run-storage prefix (its first segment) replaced, so it sits outside every run's tree. */
@@ -65,13 +64,11 @@ test.describe("Agent run-scope boundary", () => {
         await expectHeldNodePlacement(workloadA.container, execIdA, held);
         await expectHeldNodePlacement(workloadB.container, execIdB, held);
         const secretA = workloadA.jobSecret;
+        // The Worker forwards no bare execution path, so the control reads one below it.
+        const controlPath = expandPath(`${EXECUTION_SCOPED_PREFIX}/valid-decisions`, runA.id, execIdA);
         // A node's processes can start before its Worker records the hash of its secret; until then every
         // route refuses it, and the refusals below would prove nothing.
-        await expect
-          .poll(() => probe("GET", expandPath(EXECUTION_SCOPED_PREFIX, runA.id, execIdA), secretA), {
-            timeout: 60_000,
-          })
-          .toBe(200);
+        await expect.poll(() => probe(workloadA, "GET", controlPath, secretA), { timeout: 60_000 }).toBe(200);
 
         const apiDocsRes = await fetch(`${API_BASE_URL}/v3/api-docs`);
         expect(apiDocsRes.ok).toBe(true);
@@ -81,7 +78,7 @@ test.describe("Agent run-scope boundary", () => {
 
         const mismatches: string[] = [];
         const check = async (label: string, expected: number, method: string, path: string, body?: unknown) => {
-          const status = await probe(method, path, secretA, body);
+          const status = await probe(workloadA, method, path, secretA, body);
           if (status !== expected) {
             mismatches.push(`${label}: expected ${expected}, got ${status}`);
           }
@@ -89,34 +86,31 @@ test.describe("Agent run-scope boundary", () => {
 
         for (const op of ops) {
           const label = `${op.method} ${op.template}`;
+          // The Worker answers the bare execution path 404 whatever the secret: it forwards none.
+          const refused = op.template === EXECUTION_SCOPED_PREFIX ? 404 : 401;
 
           await check(
             `${label} [B's execution in B's path]`,
-            401,
+            refused,
             op.method,
             expandPath(op.template, runB.id, execIdB),
           );
           await check(
             `${label} [B's execution in A's path]`,
-            401,
+            refused,
             op.method,
             expandPath(op.template, runA.id, execIdB),
           );
           await check(
             `${label} [A's execution in B's path]`,
-            401,
+            refused,
             op.method,
             expandPath(op.template, runB.id, execIdA),
           );
         }
 
         // Positive control: without it, a secret no route accepts would pass every refusal above.
-        await check(
-          "GET positive control",
-          200,
-          "GET",
-          expandPath(EXECUTION_SCOPED_PREFIX, runA.id, execIdA),
-        );
+        await check("GET positive control", 200, "GET", controlPath);
         const presignControlPath =
           expandPath(`${EXECUTION_SCOPED_PREFIX}/presign`, runA.id, execIdA) +
           `?path=${encodeURIComponent(`${workloadA.outputPath}probe.txt`)}&method=GET`;

@@ -7,8 +7,8 @@ export interface AgentOperation {
 }
 
 /**
- * `InternalAuthFilter` accepts a `JOB_SECRET` only on a path naming its execution in this shape, so
- * every route an agent can reach sits under it. Narrowing it silently drops agent routes from the probe.
+ * The Worker accepts a node's secret only on a path naming its own execution in this shape, so every
+ * route an agent can reach sits under it. Narrowing it silently drops agent routes from the probe.
  */
 export const EXECUTION_SCOPED_PREFIX = "/internal/runs/{runId}/node-executions/{nodeExecId}";
 
