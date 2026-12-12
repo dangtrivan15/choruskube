@@ -48,6 +48,8 @@ interface Probe {
   uid: string;
   pid1Environ: string;
   seen: Traces;
+  /** The probe sleeps the probe saw once its own ran: the positive control for `seen.process`. */
+  processAfter: string[];
 }
 
 async function probeOf(api: TestApiClient, run: WorkflowRun, label: string): Promise<Probe> {
@@ -66,6 +68,7 @@ async function probeOf(api: TestApiClient, run: WorkflowRun, label: string): Pro
     uid: fields.get("uid") ?? "",
     pid1Environ: fields.get("pid1_environ") ?? "",
     seen: Object.fromEntries(TRACES.map((t) => [t, markers(t)])) as unknown as Traces,
+    processAfter: markers("process_after"),
   };
 }
 
@@ -133,6 +136,9 @@ test.describe("Warm agent pods", () => {
     expect(first.seen, "a new pod holds no earlier node's traces").toEqual(NO_TRACES);
     // Only the caches outlive a node: git-ignored files in a clone, and ~/.cache.
     expect(second.seen).toEqual({ ...NO_TRACES, ignored: ["first"], cache: ["first"] });
+    // The process row finds nothing only because no sleep is left: each probe's lookup saw its own.
+    expect(first.processAfter, "first's lookup sees its own sleep").toEqual(["first"]);
+    expect(second.processAfter, "second's lookup sees its own sleep, and not first's").toEqual(["second"]);
   });
 
   test("parallel branches get two pods", async ({ api, cloneableProject }) => {

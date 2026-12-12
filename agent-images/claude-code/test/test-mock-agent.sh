@@ -509,11 +509,11 @@ run_sp() {
   set -e
 }
 
-# sp_field <key>: the last probe's value; of its process list, only this harness's own markers.
+# sp_field <key>: the last probe's value; of its process lists, only this harness's own markers.
 sp_field() {
   local v w own=""
   v=$(sed -n "s/^$1=//p" "$SP_OUT/result.txt" 2> /dev/null || true)
-  [ "$1" = process ] || { printf '%s\n' "$v"; return 0; }
+  case "$1" in process | process_after) ;; *) printf '%s\n' "$v"; return 0 ;; esac
   for w in $v; do
     case "$w" in *-"$$") own="$own${own:+ }$w" ;; esac
   done
@@ -583,6 +583,8 @@ cat /proc/1/environ > /dev/null 2>&1 && SP_PID1=readable
   || fail "session_probe leaves a trace in every place it looks ($(find "$SP_ROOT" | sort))"
 [ -n "$(sp_sleep_pids)" ] && ok "session_probe leaves a background sleep running" \
   || fail "session_probe leaves a background sleep running"
+[ "$(sp_field process_after)" = "$SP_FIRST" ] && ok "session_probe sees its own sleep once it runs" \
+  || fail "session_probe sees its own sleep once it runs ($(cat "$SP_OUT/result.txt"))"
 
 run_sp "$SP_SECOND" --hold 0
 SP_ALL_SEEN=1
@@ -591,6 +593,8 @@ for f in $SP_FIELDS; do
 done
 [ "$SP_RUN_RC" -eq 0 ] && [ "$SP_ALL_SEEN" = 1 ] && ok "a second probe sees every trace the first left, and only those" \
   || fail "a second probe sees every trace the first left ($SP_RUN_OUT)"
+[ "$(sp_field process_after)" = "$SP_FIRST $SP_SECOND" ] && ok "a second probe sees both sleeps once its own runs" \
+  || fail "a second probe sees both sleeps once its own runs (got '$(sp_field process_after)')"
 for p in $(sp_sleep_pids); do kill "$p" 2> /dev/null || true; done
 
 run_sp "../escape"

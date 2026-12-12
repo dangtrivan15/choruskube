@@ -102,7 +102,8 @@
 #                    left that it can still see; then leaves its own traces under
 #                    [marker] (default: probe): files in /workspace/out, /tmp, ~/.config,
 #                    ~/.cache, ~/.claude and each clone (untracked, git-ignored under
-#                    build/, a tracked README.md line), and a background sleep
+#                    build/, a tracked README.md line), and a background sleep; then adds
+#                    the probe sleeps it sees once its own runs (process_after)
 #
 # Options:
 #   --delay <seconds>         Sleep duration for 'slow' scenario (default: 30)
@@ -1339,6 +1340,8 @@ No flaws found: the plan and Task spec are approved unchanged."
     probe_report > /workspace/out/result.txt
     cat /workspace/out/result.txt
     probe_leave_traces
+    # The positive control for the process row: the same lookup, once this node's own sleep runs.
+    echo "process_after=$(probe_sleeps | probe_list)" | tee -a /workspace/out/result.txt
     sleep "$PROBE_HOLD"
     exit 0
     ;;
