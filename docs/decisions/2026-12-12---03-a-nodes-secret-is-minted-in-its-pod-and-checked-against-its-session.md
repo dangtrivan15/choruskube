@@ -10,8 +10,9 @@ executor's resolver that hands the hash back to a Worker process that never saw 
 secret was minted by the pod
 ([2026-12-11---01-an-agent-pod-outlives-its-node.md](2026-12-11---01-an-agent-pod-outlives-its-node.md)).
 
-Every launch is now a session, so the registry already knows which node a pod is bound to. The goal: nothing outside
-the pod mints a node secret or keeps a readable copy of one.
+A session binds a pod to one node, so the registry knows which node a pod serves. In the release in which the Worker
+stops minting, every launch is a session. The goal: nothing outside the pod mints a node secret or keeps a readable
+copy of one.
 
 The session token cannot be that credential. It authenticates the loop, which runs as root, not a node. A node that
 held it could end its own node early, acknowledge the next node's work and post that node's result
@@ -24,13 +25,14 @@ So each node needs a credential that names only itself. The question was who iss
 and acknowledges the node with its sha256. This is what it already did for a pulled node. It now does the same for
 the first node when the pod was launched with no secret.
 
-**The session row is the only record of it.** The registry stores the hash on the session bound to the node, from
-that acknowledgement, and never the secret. A first node arrives acknowledged with no hash; the loop's `/ack` records
+**From the release in which the Worker stops minting, the session row is the only record of it.** The registry stores
+the hash on the session bound to the node, from that acknowledgement, and never the secret. A hash recorded on the
+execution row is still accepted until the release that drops that column. A first node arrives acknowledged with no hash; the loop's `/ack` records
 the hash once.
 
 **The Worker verifies through the registry.** A route that takes a node's secret asks the api-server
 (`POST /worker/runs/{runId}/node-executions/{nodeExecId}/agent-session/verify`) whether the hash belongs to the
-live session bound to that node. It answers 204, or 404 for every refusal, so it never says which part failed. The
+live session bound to that node. It answers 204, or 404 for every refusal of the hash, so it never says which part failed. The
 Worker keeps the guarantees of
 [2026-12-11---02-warm-pod-stop-finish-launch-spec-and-finished-secrets.md](2026-12-11---02-warm-pod-stop-finish-launch-spec-and-finished-secrets.md):
 
@@ -39,8 +41,17 @@ Worker keeps the guarantees of
 - while the api-server cannot answer, a hash a process already verified keeps working, so an outage does not fail
   live nodes.
 
-**The Worker mints, mounts and stores none.** Its executors launch a pod with no node secret, and the executor's
-resolver of a node's hash goes. Every launch is a session, so the registry is the only place a hash is recovered from.
+**From the release in which the Worker stops minting, it mints, mounts and stores none.** Its executors launch a pod
+with no node secret, and the executor's resolver of a node's hash goes. Every launch is a session, so the registry is
+the only place a hash is recovered from.
+
+**Why the loop mints it.** Measured against the threats below, a loop-minted per-node secret is blocked on T1, dead
+at `busy -> cleaning` for T2, a dead secret for T3, bounded to its own live node for T4, hashed only for T5 and
+reuses `/ack` for T6.
+
+The threats: forging the next node's result (T1), using a credential after its node finished (T2), a privileged
+container outliving clean-up in the pod's network namespace (T3), an exfiltrated credential (T4), a readable copy at
+rest (T5), and new surface (T6).
 
 ### What the loop does with the first node
 
@@ -54,7 +65,7 @@ resolver of a node's hash goes. Every launch is a session, so the registry is th
 
 ### Rollout
 
-This is staged with no guard in code, and each step ships in its own release.
+This is staged with no guard in code. The first and third steps ship in different releases.
 
 1. **The api-server and the loop learn the new way.** The api-server records a first node's hash on `/ack` and serves
    the verify route; the loop acknowledges and mints the first node's secret; the e2e agent-route probes go through
@@ -62,25 +73,27 @@ This is staged with no guard in code, and each step ships in its own release.
    step works as it did.
 2. **Every project image is rebuilt `FROM` the published agent image.** This is the owner's gate. It needs a week of
    sessions without a defect that sessions cause, every image of every project with a run in the last 30 days rebuilt,
-   and proof from traffic, after a day of normal runs, that no session reached the api-server without a recorded hash.
+   and proof from traffic, after a day of normal runs, for each active project: its pods log
+   `session-loop: acknowledged node <id>`, or its image was built after the first step's agent-image publish.
 3. **The release in which the Worker stops minting.** It launches no secret, verifies through the registry and makes
    sessions the only launch path. A pod in flight at its deploy whose acknowledgement failed still has the secret its
    Worker minted, and the verifier keeps accepting a hash recorded on the execution for those pods.
-4. **A day later, the api-server stops recording hashes on the execution.** The dead routes, request fields and
-   orchestrator code that carried a node secret go with it.
+4. **The api-server stops recording hashes on the execution.** It waits until no node relying on an execution-row
+   hash is still live, and at least a day after the third step. The dead routes, request fields and orchestrator code
+   that carried a node secret go with it.
 
 An image not rebuilt before the third step fails outright, not quietly: its old entrypoint finds no `JOB_SECRET`, and
 the driver stops with "JOB_SECRET environment variable not set", so the node fails at its heartbeat timeout. It cannot
 run unauthenticated. Rebuilding is the repair.
 
-**For a self-hoster**, the second and third steps ship in different releases, and the third's release notes say:
+**For a self-hoster**, the first and third steps ship in different releases, and the third's release notes say:
 rebuild every image built `FROM` the published agent images before upgrading.
 
 ## Consequences
 
-- No process outside a pod ever holds a node secret. A copy a pod's operator can read, in a Secret or a container's
+- From the release in which the Worker stops minting, no process outside a pod holds a node secret. A copy a pod's operator can read, in a Secret or a container's
   `env`, is gone for the first node as it was for a later one.
-- A node's secret works only while its session is bound to that node. A DinD container that outlives clean-up and
+- From that release, a node's secret works only while its session is bound to that node. A DinD container that outlives clean-up and
   shares the pod's network namespace holds a secret that is dead once the session moves on.
 - A node whose acknowledgement is refused does not run. A stopped first node, which a pod launched with a
   Worker-minted secret could run until its deadline, now ends with its pod once the Worker mints none.
@@ -98,8 +111,8 @@ rebuild every image built `FROM` the published agent images before upgrading.
   "Old images degrade": a pod from an image before the loop's first-node acknowledgement now fails instead of
   behaving as a one-node pod.
 - [2026-12-11---02-warm-pod-stop-finish-launch-spec-and-finished-secrets.md](2026-12-11---02-warm-pod-stop-finish-launch-spec-and-finished-secrets.md):
-  the minute's re-check through the executor and the api-server's pending-or-running gate is replaced by the
-  registry check. Its guarantees stand.
+  the minute's re-check path through the executor and the api-server's recorded hashes is replaced by the
+  registry check, which keeps the pending-or-running gate. Its guarantees stand.
 - [2026-12-12---01-warm-pod-clean-up-refusals-exit-status-and-one-node-pods.md](2026-12-12---01-warm-pod-clean-up-refusals-exit-status-and-one-node-pods.md):
   its accepted window, where a one-node pod runs a stopped first node and the Worker may accept its secret because the
   launch cached it. A first node's acknowledgement answered 409 now ends the pod without running it.
@@ -111,9 +124,7 @@ Each supersession takes effect in the release in which the Worker stops minting,
 
 ## Rejected alternatives
 
-The threats an alternative is measured against: forging the next node's result (T1), using a credential after its node
-finished (T2), a privileged container outliving clean-up in the pod's network namespace (T3), an exfiltrated
-credential (T4), a readable copy at rest (T5), and new surface (T6).
+Each is measured against the threats named in the Decision.
 
 - **The node holds the session token.** It forges the next node's result and everything a root loop may do, and a
   stolen token serves every later node of the pod.
@@ -127,5 +138,3 @@ credential (T4), a readable copy at rest (T5), and new surface (T6).
   environment, and keeps both executor resolvers.
 - **Collapsing the last two steps.** A pod in flight at the deploy of the step before would lose its hash recovery
   before anyone had shown none is live.
-- **A loop-minted per-node secret, the chosen option.** It is blocked on T1, dead at `busy -> cleaning` for T2, a dead
-  secret for T3, bounded to its own live node for T4, hashed only for T5 and reuses `/ack` for T6.
