@@ -18,7 +18,7 @@ why a pod that serves only one node never says hello. This entry adds all four. 
 **Threat.** A node can reach a docker daemon without `DOCKER_HOST`: the docker CLI's default is
 `/var/run/docker.sock`, and `docker -H unix:///var/run/docker.sock` names it whatever the pod sets. Clean-up empties
 only the daemon `DOCKER_HOST` names, and only when it is set. Containers a node started on the default socket's
-daemon would keep running, and writing into the workspace, after clean-up, for the run's next node to find.
+daemon could keep running, and writing into the workspace, after clean-up, for the run's next node to find.
 [2026-12-11---03](2026-12-11---03-a-node-runs-as-the-agent-user-under-a-root-session-loop.md) already fails clean-up
 for a `DOCKER_HOST` that is not tcp; a socket that `DOCKER_HOST` does not name escaped that rule.
 
@@ -29,7 +29,8 @@ for a `DOCKER_HOST` that is not tcp; a socket that `DOCKER_HOST` does not name e
   found then fails every later clean-up. The pod serves its first node with no hello (see the last section) and ends.
 - Clean-up looks again at release and fails when it finds one, logging the path.
 
-Neither executor gives an agent container that socket: both point `DOCKER_HOST` at DinD over tcp and mount no socket.
+The Docker executor points `DOCKER_HOST` at DinD over tcp and mounts no socket. On Kubernetes the agent container's
+env and extra mounts come from the operator's PodTemplate, so whether it has a socket there is the template's choice.
 
 ### Every directory above a clone, up to /workspace, must let the agent reach and remake the clone
 
@@ -74,8 +75,9 @@ loop cannot snapshot (unset, empty or `/` included), and for a docker socket at 
 paused or cancelled before the pod started, exits without running the node. A one-node pod runs the node anyway:
 
 - a stop deletes the pod, unless it lands before the launch has created the pod;
-- in that window the node runs until the pod's deadline, but it is no longer live. The Worker refuses its secret once
-  the stop has run, and serves its GitHub-token and model-proxy routes only to a live node.
+- in that window the node runs until the pod's deadline, and the Worker may accept its secret: the launch caches it
+  after the stop revoked it. The node is no longer live, though: the Worker serves its GitHub-token and model-proxy
+  routes only to a live node, and the API server refuses its callback.
 
 A pod without a session has always had the same window.
 
