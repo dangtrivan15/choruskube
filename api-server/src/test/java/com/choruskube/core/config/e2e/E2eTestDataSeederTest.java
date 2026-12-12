@@ -162,9 +162,15 @@ class E2eTestDataSeederTest extends SharedContextTest {
                         List.of("left", "join", "null"),
                         List.of("right", "join", "null")),
                 Map.of(
-                        "left", probe + " --hold {run.hold_seconds}",
-                        "right", probe + " --hold {run.hold_seconds}"));
+                        "left", probe + " --hold {run.hold}",
+                        "right", probe + " --hold {run.hold}"));
         assertSessionTemplate("e2e-session-idle", Set.of(List.of("probe", "hold", "null")), Map.of());
+        assertSessionTemplate(
+                "e2e-session-hold",
+                Set.of(List.of("first", "second", "null")),
+                Map.of(
+                        "first", probe + " --hold {run.first_hold}",
+                        "second", probe + " --hold {run.second_hold}"));
 
         assertThat(nodeDefRepo
                         .findById(nodesByLabel(copy("e2e-session-idle"))
@@ -174,11 +180,18 @@ class E2eTestDataSeederTest extends SharedContextTest {
                         .getExecutorType())
                 .as("the idle template's pod waits at a human gate")
                 .isEqualTo(ExecutorType.human);
-        assertThat(objectMapper.readTree(copy("e2e-session-parallel").getInputSchema()))
-                .anySatisfy(field -> {
-                    assertThat(field.path("name").asText()).isEqualTo("hold_seconds");
-                    assertThat(field.path("default").asText()).isEqualTo("0");
-                });
+        assertHoldInputs("e2e-session-parallel", "hold");
+        assertHoldInputs("e2e-session-hold", "first_hold", "second_hold");
+    }
+
+    private void assertHoldInputs(String graphId, String... names) throws Exception {
+        JsonNode schema = objectMapper.readTree(copy(graphId).getInputSchema());
+        for (String name : names) {
+            assertThat(schema).as("%s declares %s", graphId, name).anySatisfy(field -> {
+                assertThat(field.path("name").asText()).isEqualTo(name);
+                assertThat(field.path("default").asText()).isEqualTo("0");
+            });
+        }
     }
 
     /** Agent nodes run the probe under their own label, unless promptOverrides names another prompt. */

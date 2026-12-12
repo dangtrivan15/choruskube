@@ -83,8 +83,14 @@ export default defineConfig({
     {
       name: "chromium",
       use: { ...devices["Desktop Chrome"], storageState: AUTH_FILE },
+      grepInvert: /@worker-restart/,
       dependencies: ["setup"],
     },
+    /* Restarts the stack's one Worker, which every run in flight depends on, so it runs alone: only
+     * when E2E_WORKER_RESTART is set, as the root build's :e2eWorkerRestart sets it once the rest of the
+     * suite has run. A dependency on chromium instead would run the whole suite before any filtered run.
+     * It drives no browser, so it needs no setup. */
+    ...(process.env.E2E_WORKER_RESTART ? [{ name: "worker-restart", grep: /@worker-restart/ }] : []),
   ],
 
   /* Global timeout per test */

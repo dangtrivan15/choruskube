@@ -1,6 +1,13 @@
 import { test, expect, seededRepos } from "../fixtures";
 import { RoadmapCandidateGatePage } from "../pages/roadmap-candidate-gate.page";
-import { uniqueName, type TestApiClient, type Epic, type Story, type Task } from "../helpers/api-client";
+import {
+  TWO_RUN_STEPS_TEST_TIMEOUT_MS,
+  uniqueName,
+  type TestApiClient,
+  type Epic,
+  type Story,
+  type Task,
+} from "../helpers/api-client";
 import { findWireMockRequests, headerOf } from "../helpers/wiremock";
 
 // Exercises Feature Development's roadmap-extension gate: an Implement-equivalent node
@@ -98,11 +105,14 @@ async function startExtensionRun(
     },
   });
 
-  await api.waitForNodeStatus(run.id, "final_approval", ["awaiting_human"], 60_000);
+  await api.waitForGate(run.id, "final_approval");
   return { run, runName };
 }
 
 test.describe("Roadmap extension gate (Feature Development's Final Approval, mirrored)", () => {
+  // Every test here drives its own run to its gate and its completion; the issue filing adds a minute.
+  test.describe.configure({ timeout: TWO_RUN_STEPS_TEST_TIMEOUT_MS + 60_000 });
+
   test("approving materializes the extension's new Stories/Tasks and dependency edges under the anchor Epic", async ({
     page,
     api,
@@ -124,7 +134,7 @@ test.describe("Roadmap extension gate (Feature Development's Final Approval, mir
 
     await gatePage.approve(card);
 
-    const finished = await api.waitForRunStatus(run.id, ["completed"], 60_000);
+    const finished = await api.waitForRunCompletion(run.id);
     expect(finished.status).toBe("completed");
 
     const graph = await api.getGraph(epic.id);
@@ -205,7 +215,7 @@ test.describe("Roadmap extension gate (Feature Development's Final Approval, mir
     await expect(card.getByTestId("candidate-dependencies")).toHaveCount(0);
     await gatePage.approve(card);
 
-    const finished = await api.waitForRunStatus(run.id, ["completed"], 60_000);
+    const finished = await api.waitForRunCompletion(run.id);
     expect(finished.status).toBe("completed");
 
     const graph = await api.getGraph(epic.id);
@@ -218,8 +228,6 @@ test.describe("Roadmap extension gate (Feature Development's Final Approval, mir
     page,
     api,
   }) => {
-    test.setTimeout(120_000);
-
     const projectId = await seedProject(api);
     const { epic, story, task } = await seedAnchor(api, projectId);
     const { run, runName } = await startExtensionRun(api, projectId, epic.id, "false", "rx-invalid");
@@ -256,7 +264,7 @@ test.describe("Roadmap extension gate (Feature Development's Final Approval, mir
     await expect(
       page.locator("[data-sonner-toast]").filter({ hasText: "Finalizing your approval…" }),
     ).toBeVisible();
-    const finished = await api.waitForRunStatus(run.id, ["completed"], 60_000);
+    const finished = await api.waitForRunCompletion(run.id);
     expect(finished.status).toBe("completed");
 
     // The corrected proposal is the one written: the mock agent's story, not the rejected one.
@@ -281,7 +289,7 @@ test.describe("Roadmap extension gate (Feature Development's Final Approval, mir
 
     await gatePage.approve(card);
 
-    const finished = await api.waitForRunStatus(run.id, ["completed"], 60_000);
+    const finished = await api.waitForRunCompletion(run.id);
     expect(finished.status).toBe("completed");
 
     const epicsAfter = await api.listEpicsForProject(projectId);

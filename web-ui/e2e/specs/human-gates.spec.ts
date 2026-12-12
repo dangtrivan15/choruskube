@@ -1,6 +1,6 @@
 import type { Locator } from "@playwright/test";
 import { test, expect } from "../fixtures";
-import { uniqueName } from "../helpers/api-client";
+import { TWO_RUN_STEPS_TEST_TIMEOUT_MS, uniqueName } from "../helpers/api-client";
 import type { ApprovalsPage } from "../pages/approvals.page";
 
 /**
@@ -61,6 +61,7 @@ test.describe("Human Gates", () => {
   });
 
   test("approve gate advances the workflow", async ({ runMonitorPage, api }) => {
+    test.setTimeout(TWO_RUN_STEPS_TEST_TIMEOUT_MS);
     const template = await api.getTemplateByName("e2e-human-gate");
 
     const run = await api.startRun({
@@ -68,12 +69,7 @@ test.describe("Human Gates", () => {
       name: "e2e-approve-gate-test",
     });
 
-    await api.waitForNodeStatus(
-      run.id,
-      "review_gate",
-      ["awaiting_human"],
-      60_000,
-    );
+    await api.waitForGate(run.id, "review_gate");
 
     await runMonitorPage.goto(run.id);
     await runMonitorPage.selectNode("review_gate");
@@ -83,7 +79,7 @@ test.describe("Human Gates", () => {
 
     // The approved edge routes draft -> review_gate -> publish; the run must
     // complete. The gate node ends "completed", and publish runs to completion.
-    const finished = await api.waitForRunStatus(run.id, ["completed"], 60_000);
+    const finished = await api.waitForRunCompletion(run.id);
     expect(finished.status).toBe("completed");
     await api.waitForNodeStatus(run.id, "review_gate", ["completed"], 10_000);
     await api.waitForNodeStatus(run.id, "publish", ["completed"], 10_000);
@@ -130,6 +126,7 @@ test.describe("Human Gates", () => {
     approvalsPage,
     api,
   }) => {
+    test.setTimeout(TWO_RUN_STEPS_TEST_TIMEOUT_MS);
     const template = await api.getTemplateByName("e2e-human-gate");
 
     // Use a SHORT unique run name to isolate THIS gate's card — the approvals
@@ -142,19 +139,14 @@ test.describe("Human Gates", () => {
       name: runName,
     });
 
-    await api.waitForNodeStatus(
-      run.id,
-      "review_gate",
-      ["awaiting_human"],
-      60_000,
-    );
+    await api.waitForGate(run.id, "review_gate");
     await gateCard(approvalsPage, runName);
 
     // Approve it from the approvals page — this signals the workflow.
     await approvalsPage.approveGate(runName, "Approved via approvals page");
 
     // The run must advance to completion past the approved gate.
-    const finished = await api.waitForRunStatus(run.id, ["completed"], 60_000);
+    const finished = await api.waitForRunCompletion(run.id);
     expect(finished.status).toBe("completed");
   });
 
@@ -167,6 +159,7 @@ test.describe("Human Gates", () => {
     approvalsPage,
     api,
   }) => {
+    test.setTimeout(TWO_RUN_STEPS_TEST_TIMEOUT_MS);
     // e2e-spec-and-plan-gate's approve_spec_and_plan node has outgoing edges
     // approved/rereview/redraft, which PendingGateService surfaces as decisionOptions
     // so the gate card renders Approve / Re-review / Redraft (and no Reject).
@@ -176,12 +169,7 @@ test.describe("Human Gates", () => {
       name: "e2e-v23-spec-gate",
     });
 
-    await api.waitForNodeStatus(
-      run.id,
-      "approve_spec_and_plan",
-      ["awaiting_human"],
-      60_000,
-    );
+    await api.waitForGate(run.id, "approve_spec_and_plan");
 
     try {
       await approvalsPage.goto();
@@ -240,6 +228,7 @@ test.describe("Human Gates", () => {
   });
 
   test("signal endpoint rejects feedback over 20000 characters", async ({ runMonitorPage, api }) => {
+    test.setTimeout(TWO_RUN_STEPS_TEST_TIMEOUT_MS);
     // A run of its own: a regression here must never be able to decide the gate every
     // other spec in this file reads.
     const template = await api.getTemplateByName("e2e-human-gate");
@@ -250,7 +239,7 @@ test.describe("Human Gates", () => {
     });
 
     try {
-      const exec = await api.waitForNodeStatus(run.id, "review_gate", ["awaiting_human"], 60_000);
+      const exec = await api.waitForGate(run.id, "review_gate");
 
       await expect(
         api.signalNode(run.id, exec.id, { decision: "approved", feedback: "a".repeat(20001) }),
@@ -271,6 +260,7 @@ test.describe("Human Gates", () => {
   test("gate attachment upload is admitted only while its gate awaits a decision", async ({
     api,
   }) => {
+    test.setTimeout(TWO_RUN_STEPS_TEST_TIMEOUT_MS);
     // A run of its own: the second half of this test re-uploads after the run has
     // completed, which would be timing-dependent against parkedGateRun's shared gate.
     const template = await api.getTemplateByName("e2e-human-gate");
@@ -281,7 +271,7 @@ test.describe("Human Gates", () => {
     });
 
     try {
-      const exec = await api.waitForNodeStatus(run.id, "review_gate", ["awaiting_human"], 60_000);
+      const exec = await api.waitForGate(run.id, "review_gate");
 
       const { attachmentRefs } = await api.uploadGateAttachments(run.id, exec.id, [
         { name: "note.txt", content: "looks good" },
@@ -295,7 +285,7 @@ test.describe("Human Gates", () => {
         api.uploadGateAttachments(run.id, exec.id, [{ name: "late.txt", content: "too late" }]),
       ).rejects.toThrow(/→ 409:/);
 
-      const finished = await api.waitForRunStatus(run.id, ["completed"], 60_000);
+      const finished = await api.waitForRunCompletion(run.id);
       expect(finished.status).toBe("completed");
 
       // The run has closed too, so the same upload is refused on that ground as well.

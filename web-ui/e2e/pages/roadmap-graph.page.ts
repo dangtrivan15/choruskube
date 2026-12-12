@@ -156,7 +156,7 @@ export class RoadmapGraphPage {
     await this.crossEpicTargetSelect.click();
     await clickOption(this.page.getByRole("option", { name: targetEpicTitle }));
     await this.crossEpicItemSelect.click();
-    await this.page.getByRole("option", { name: blockerItemTitle }).click();
+    await clickOption(this.page.getByRole("option", { name: blockerItemTitle }));
     await this.crossEpicSubmit.click();
   }
 

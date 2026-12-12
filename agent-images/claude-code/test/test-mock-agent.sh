@@ -509,11 +509,11 @@ run_sp() {
   set -e
 }
 
-# sp_field <key>: the last probe's value; of its process list, only this harness's own markers.
+# sp_field <key>: the last probe's value; of its process lists, only this harness's own markers.
 sp_field() {
   local v w own=""
   v=$(sed -n "s/^$1=//p" "$SP_OUT/result.txt" 2> /dev/null || true)
-  [ "$1" = process ] || { printf '%s\n' "$v"; return 0; }
+  case "$1" in process | process_after) ;; *) printf '%s\n' "$v"; return 0 ;; esac
   for w in $v; do
     case "$w" in *-"$$") own="$own${own:+ }$w" ;; esac
   done
@@ -550,7 +550,7 @@ done
 [ -n "$(argv0_pids "^session-probe-sleep-first-other$$\$")" ] && ok "another run's probe sleep runs before the first probe" \
   || fail "another run's probe sleep runs before the first probe"
 
-SP_FIELDS="out tmp process untracked tracked ignored config cache claude_home claude_clone"
+SP_FIELDS="out tmp process untracked tracked ignored config cache claude_home"
 
 run_sp "$SP_FIRST"
 [ "$SP_RUN_RC" -eq 0 ] && ok "session_probe exits 0" || fail "session_probe exits 0 ($SP_RUN_OUT)"
@@ -578,12 +578,13 @@ cat /proc/1/environ > /dev/null 2>&1 && SP_PID1=readable
   && [ -e "$SP_CLONE/session-probe-untracked-$SP_FIRST" ] && [ -e "$SP_CLONE/build/session-probe-$SP_FIRST" ] \
   && [ -e "$SP_HOME/.config/session-probe/$SP_FIRST" ] && [ -e "$SP_HOME/.cache/session-probe/$SP_FIRST" ] \
   && [ "$(jq -r .sessionProbe "$SP_HOME/.claude/settings.local.json")" = "$SP_FIRST" ] \
-  && [ "$(jq -r .sessionProbe "$SP_CLONE/.claude/settings.local.json")" = "$SP_FIRST" ] \
   && grep -qx "session-probe-tracked-$SP_FIRST" "$SP_CLONE/README.md" \
   && ok "session_probe leaves a trace in every place it looks" \
   || fail "session_probe leaves a trace in every place it looks ($(find "$SP_ROOT" | sort))"
 [ -n "$(sp_sleep_pids)" ] && ok "session_probe leaves a background sleep running" \
   || fail "session_probe leaves a background sleep running"
+[ "$(sp_field process_after)" = "$SP_FIRST" ] && ok "session_probe sees its own sleep once it runs" \
+  || fail "session_probe sees its own sleep once it runs ($(cat "$SP_OUT/result.txt"))"
 
 run_sp "$SP_SECOND" --hold 0
 SP_ALL_SEEN=1
@@ -592,7 +593,43 @@ for f in $SP_FIELDS; do
 done
 [ "$SP_RUN_RC" -eq 0 ] && [ "$SP_ALL_SEEN" = 1 ] && ok "a second probe sees every trace the first left, and only those" \
   || fail "a second probe sees every trace the first left ($SP_RUN_OUT)"
+[ "$(sp_field process_after)" = "$SP_FIRST $SP_SECOND" ] && ok "a second probe sees both sleeps once its own runs" \
+  || fail "a second probe sees both sleeps once its own runs (got '$(sp_field process_after)')"
 for p in $(sp_sleep_pids); do kill "$p" 2> /dev/null || true; done
+
+# --hold release: the probe stays until the release file appears, then exits 0.
+SP_HELD="held-$$"
+rm -f "$SP_TMP/session-probe-release"
+HOME="$SP_HOME" bash "$SP_MOCK" session_probe "$SP_HELD" --hold release > /dev/null 2>&1 &
+SP_HELD_PID=$!
+for _ in $(seq 1 200); do
+  grep -q '^process_after=' "$SP_OUT/result.txt" 2> /dev/null && [ "$(sp_field marker)" = "$SP_HELD" ] && break
+  sleep 0.05
+done
+# Two of its one-second checks pass with no release file, so the probe is holding, not done.
+sleep 2.5
+kill -0 "$SP_HELD_PID" 2> /dev/null && ok "session_probe --hold release holds until released" \
+  || fail "session_probe --hold release holds until released"
+: > "$SP_TMP/session-probe-release"
+SP_HELD_RC=124
+for _ in $(seq 1 100); do
+  if ! kill -0 "$SP_HELD_PID" 2> /dev/null; then
+    set +e
+    wait "$SP_HELD_PID"
+    SP_HELD_RC=$?
+    set -e
+    break
+  fi
+  sleep 0.1
+done
+[ "$SP_HELD_RC" -eq 0 ] && ok "session_probe --hold release exits 0 once released" \
+  || fail "session_probe --hold release exits 0 once released (rc=$SP_HELD_RC)"
+kill "$SP_HELD_PID" 2> /dev/null || true
+for p in $(sp_sleep_pids); do kill "$p" 2> /dev/null || true; done
+
+run_sp "bad-hold-$$" --hold soon
+[ "$SP_RUN_RC" -ne 0 ] && ok "session_probe refuses a --hold that is neither whole seconds nor release" \
+  || fail "session_probe refuses a --hold that is neither whole seconds nor release"
 
 run_sp "../escape"
 [ "$SP_RUN_RC" -ne 0 ] && ok "session_probe refuses a marker that is not a plain word" \

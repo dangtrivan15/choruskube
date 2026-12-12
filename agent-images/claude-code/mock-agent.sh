@@ -102,8 +102,8 @@
 #                    left that it can still see; then leaves its own traces under
 #                    [marker] (default: probe): files in /workspace/out, /tmp, ~/.config,
 #                    ~/.cache, ~/.claude and each clone (untracked, git-ignored under
-#                    build/, a tracked README.md line, .claude/settings.local.json), and
-#                    a background sleep
+#                    build/, a tracked README.md line), and a background sleep; then adds
+#                    the probe sleeps it sees once its own runs (process_after)
 #
 # Options:
 #   --delay <seconds>         Sleep duration for 'slow' scenario (default: 30)
@@ -131,8 +131,9 @@
 #                             top-level Epic alongside the extension of --epic-id
 #                             (default: false)
 #   --count <n>               Number of files to write for 'many_artifacts' (default: 40)
-#   --hold <seconds>          'session_probe' only: stay running this long after probing
-#                             (default: 0)
+#   --hold <seconds|release>  'session_probe' only: stay running this long after probing
+#                             (default: 0), or with 'release' until /tmp/session-probe-release
+#                             exists
 #   --expect-input <relpath>  Assert $WORKSPACE_IN/<relpath> (default base /workspace/in)
 #                             exists and is non-empty before the scenario runs; exit 1 with
 #                             a listing of what IS present otherwise. Repeatable. <relpath>
@@ -410,9 +411,6 @@ probe_report() {
   echo "config=$(probe_names "" "$HOME"/.config/session-probe/* | probe_list)"
   echo "cache=$(probe_names "" "$HOME"/.cache/session-probe/* | probe_list)"
   echo "claude_home=$(jq -r '.sessionProbe // empty' "$HOME/.claude/settings.local.json" 2> /dev/null | probe_list)"
-  echo "claude_clone=$(for clone in ${clones[@]+"${clones[@]}"}; do
-    jq -r '.sessionProbe // empty' "$clone/.claude/settings.local.json" 2> /dev/null
-  done | probe_list)"
   echo "tmp_entries=$(ls -A "$PROBE_TMP" 2> /dev/null | probe_list)"
 }
 
@@ -429,9 +427,8 @@ probe_leave_traces() {
   while IFS= read -r clone; do
     [ -d "$clone" ] || continue
     : > "$clone/session-probe-untracked-$m"
-    mkdir -p "$clone/build" "$clone/.claude"
+    mkdir -p "$clone/build"
     : > "$clone/build/session-probe-$m"
-    printf '%s\n' "$settings" > "$clone/.claude/settings.local.json"
     [ ! -f "$clone/README.md" ] || echo "session-probe-tracked-$m" >> "$clone/README.md"
   done < <(probe_clones)
   # Off every stream the driver reads, or the node would wait for the sleep; in a session of its
@@ -1336,15 +1333,21 @@ No flaws found: the plan and Task spec are approved unchanged."
 
   session_probe)
     echo "Mock agent: session_probe scenario (marker $PROBE_MARKER)"
-    if ! [[ "$PROBE_MARKER" =~ ^[A-Za-z0-9_-]+$ ]] || ! [[ "$PROBE_HOLD" =~ ^[0-9]+$ ]]; then
-      echo "ERROR: session_probe needs a marker of letters, digits, _ and -, and a whole --hold" >&2
+    if ! [[ "$PROBE_MARKER" =~ ^[A-Za-z0-9_-]+$ ]] || ! [[ "$PROBE_HOLD" =~ ^([0-9]+|release)$ ]]; then
+      echo "ERROR: session_probe needs a marker of letters, digits, _ and -, and a --hold of whole seconds or release" >&2
       exit 1
     fi
     mkdir -p /workspace/out
     probe_report > /workspace/out/result.txt
     cat /workspace/out/result.txt
     probe_leave_traces
-    sleep "$PROBE_HOLD"
+    # The positive control for the process row: the same lookup, once this node's own sleep runs.
+    echo "process_after=$(probe_sleeps | probe_list)" | tee -a /workspace/out/result.txt
+    if [ "$PROBE_HOLD" = release ]; then
+      until [ -e "$PROBE_TMP/session-probe-release" ]; do sleep 1; done
+    else
+      sleep "$PROBE_HOLD"
+    fi
     exit 0
     ;;
 

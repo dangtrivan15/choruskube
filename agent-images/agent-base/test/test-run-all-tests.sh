@@ -200,6 +200,36 @@ BLANK_BEFORE_FULL_OUTPUT4=$(awk '/^Full output:/{print prev; exit} {prev=$0}' "$
     && ok "blank line separates the failing section from Full output:" \
     || fail "blank line separates the failing section from Full output: (got [$BLANK_BEFORE_FULL_OUTPUT4])"
 
+# --- Test 4b: a second Playwright run's results.json, in a playwright* dir of its own, is harvested too ---
+S4B="$TESTDIR/s4b"
+mkdir -p "$S4B/workspace/repo" "$S4B/workspace/out/reports/widget/playwright" \
+    "$S4B/workspace/out/reports/widget/playwright-worker-restart"
+cat > "$S4B/workspace/out/reports/widget/playwright/results.json" <<'EOF'
+{"suites": [{"title": "a.spec.ts", "specs": [{"title": "suite spec fails", "ok": false,
+  "tests": [{"results": [{"status": "failed", "error": {"message": "suite boom"}}]}]}]}]}
+EOF
+cat > "$S4B/workspace/out/reports/widget/playwright-worker-restart/results.json" <<'EOF'
+{"suites": [{"title": "b.spec.ts", "specs": [{"title": "restart spec fails", "ok": false,
+  "tests": [{"results": [{"status": "failed", "error": {"message": "restart boom"}}]}]}]}]}
+EOF
+cat > "$S4B/workspace/config.json" <<EOF
+{
+  "repo_url": "https://example.invalid/acme/widget.git",
+  "test_command": "echo pw -Dtest.reports.dir=$S4B/workspace/out/reports/widget ; exit 1"
+}
+EOF
+COPY4B=$(make_copy "$S4B")
+set +e
+bash "$COPY4B" > "$S4B/stdout.txt" 2>&1
+set -e
+REPORT4B="$S4B/workspace/out/test_report.md"
+grep -qF "#### playwright — 1 failing" "$REPORT4B" && grep -qF "suite spec fails" "$REPORT4B" \
+    && ok "index names the suite run's failing spec" || fail "index names the suite run's failing spec"
+grep -qF "#### playwright-worker-restart — 1 failing" "$REPORT4B" && grep -qF "restart spec fails" "$REPORT4B" \
+    && grep -qF "restart boom" "$REPORT4B" \
+    && ok "index names the restart run's failing spec, under its own heading" \
+    || fail "index names the restart run's failing spec, under its own heading"
+
 # --- Test 5: absent results.json is silent, not an error ---
 S5="$TESTDIR/s5"
 mkdir -p "$S5/workspace/repo" "$S5/workspace/out/reports/widget/playwright"

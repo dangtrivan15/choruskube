@@ -1,5 +1,6 @@
 import { test, expect } from "../fixtures";
 import { workloadObjectsForRun, stagingDirsForRun } from "../helpers/docker";
+import { HELD_NODES, startHeldRun } from "../helpers/held-node";
 import { loadWorkloadLifetimeRunId, startWorkloadLifetimeRun } from "../helpers/workload-lifetime";
 
 // Serial, reclaim test first: the DinD run's sidecars must be gone before "Failure logs" starts a
@@ -55,5 +56,25 @@ test.describe("Failure logs", () => {
     // logs before it parks the run there, not before it marks the node failed.
     const logs = await api.getNodeLogs(failedRun.id, failingStep.id);
     expect(logs.map((l) => l.message).join("\n")).toContain("Mock agent: timeout scenario");
+  });
+});
+
+// The reclaim test passes on an empty staging lookup, so a lookup that finds nothing must fail here.
+test.describe("Staging lookup", () => {
+  test("finds the staging directory of a live run, and none for a run that staged nothing", async ({
+    api,
+    cloneableProject,
+  }) => {
+    test.setTimeout(240_000);
+    const firstNode = HELD_NODES.find((held) => !held.pulled)!;
+    const run = await startHeldRun(api, cloneableProject, firstNode, "staging-lookup");
+    try {
+      // A node reads running only once its pod launched, and a launch stages its config first.
+      await api.waitForNodeStatus(run.id, firstNode.label, ["running"], 180_000);
+      expect(await stagingDirsForRun(run.id)).not.toEqual([]);
+      expect(await stagingDirsForRun("00000000-0000-0000-0000-000000000000")).toEqual([]);
+    } finally {
+      await api.cancelRun(run.id).catch(() => undefined);
+    }
   });
 });
