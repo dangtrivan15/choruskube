@@ -2,6 +2,7 @@ package com.choruskube.core.service;
 
 import com.choruskube.core.dto.*;
 import com.choruskube.core.exception.BadRequestException;
+import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.ForbiddenException;
 import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.model.*;
@@ -162,6 +163,11 @@ public class InternalRunService {
         // and never reveals whether another run's objects exist.
         runStorageScope.requireContainedRefs(exec.getWorkflowRunId(), req.artifactRefs());
 
+        if (exec.getStatus() == NodeExecutionStatus.invalidated) {
+            log.info("Ignoring {} for node execution {} of run {}: it was replaced", req.status(), nodeExecId, runId);
+            return toNodeExecResponse(exec);
+        }
+
         // A retried gate-open write can land after a reviewer's approval claimed the gate. Applied,
         // it reopens a finalizing gate, and the finalize steps then fail the node.
         if ("awaiting_human".equals(req.status()) && exec.getStatus() == NodeExecutionStatus.finalizing) {
@@ -208,6 +214,9 @@ public class InternalRunService {
         if ("failed".equals(status)) {
             voidApprovalOfFailedGate(exec);
         }
+        if ("invalidated".equals(status)) {
+            voidApprovalsOfReplacedGate(exec);
+        }
         if ("completed".equals(status)) {
             storyConflictRecorder.onNodeCompleted(run, exec);
         }
@@ -221,6 +230,27 @@ public class InternalRunService {
             gateRecheck.voidForFailedGate(failed.getWorkflowRunId(), failed.getTemplateNodeId(), failed.getId());
         } catch (RuntimeException e) {
             log.error("Could not void the approval of failed node execution {}: {}", failed.getId(), e.getMessage(), e);
+        }
+    }
+
+    /** Left live, a replaced gate's claimed approval would block approving its replacement. */
+    private void voidApprovalsOfReplacedGate(NodeExecution replaced) {
+        try {
+            gateRecheck.voidForReplacedGate(
+                    replaced.getWorkflowRunId(), replaced.getTemplateNodeId(), replaced.getId());
+        } catch (RuntimeException e) {
+            log.error(
+                    "Could not void the approvals of replaced node execution {}: {}",
+                    replaced.getId(),
+                    e.getMessage(),
+                    e);
+        }
+    }
+
+    private void requireNotReplaced(NodeExecution exec) {
+        if (exec.getStatus() == NodeExecutionStatus.invalidated) {
+            throw new ConflictException(
+                    "Node execution " + exec.getId() + " was replaced by newer work; its decision is not recorded");
         }
     }
 
@@ -696,6 +726,7 @@ public class InternalRunService {
         NodeExecution exec = execRepo.findById(nodeExecId)
                 .orElseThrow(() -> new NotFoundException("Node execution not found: " + nodeExecId));
 
+        requireNotReplaced(exec);
         DecisionsWithSnapshot dws = buildValidDecisionsWithSnapshot(runId, exec);
         List<String> validConditions = dws.validConditions();
 
@@ -743,6 +774,7 @@ public class InternalRunService {
             throw new NotFoundException("Node execution not found in run " + runId + ": " + nodeExecId);
         }
 
+        requireNotReplaced(exec);
         String previous = exec.getDecision();
         if (previous == null) {
             return null;

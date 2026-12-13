@@ -4,8 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.choruskube.core.SharedContextTest;
+import com.choruskube.core.TemplateEnds;
 import com.choruskube.core.dto.InternalUpdateNodeExecutionRequest;
 import com.choruskube.core.dto.InternalUpdateRunStatusRequest;
+import com.choruskube.core.dto.SignalRequest;
+import com.choruskube.core.exception.ConflictException;
+import com.choruskube.core.exception.GateClaimConflictException;
 import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.model.DriftRecheckConfig.StampMode;
 import com.choruskube.core.model.GateStamp;
@@ -21,6 +25,7 @@ import com.choruskube.core.repository.GateStampRepository;
 import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.NodeDefinitionRepository;
 import com.choruskube.core.repository.NodeExecutionRepository;
+import com.choruskube.core.repository.TemplateEdgeRepository;
 import com.choruskube.core.repository.TemplateNodeRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import java.util.UUID;
@@ -41,6 +46,9 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
     private GateRecheckService gateRecheck;
 
     @Autowired
+    private RunService runService;
+
+    @Autowired
     private GateStampRepository stampRepo;
 
     @Autowired
@@ -57,6 +65,9 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
 
     @Autowired
     private TemplateNodeRepository templateNodeRepo;
+
+    @Autowired
+    private TemplateEdgeRepository templateEdgeRepo;
 
     private WorkflowRun run;
     private TemplateNode templateNode;
@@ -305,6 +316,89 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
                 new InternalUpdateNodeExecutionRequest("running", null, null, null, null, null, null));
 
         assertThat(stampRepo.findById(stamp.getId()).orElseThrow().getStatus()).isEqualTo(GateStampStatus.finalizing);
+    }
+
+    @Test
+    void aStatusWriteToAnInvalidatedExecutionChangesNothing() {
+        gateExec.setStatus(NodeExecutionStatus.invalidated);
+        gateExec.setResult("kept");
+        execRepo.save(gateExec);
+
+        internalRunService.updateNodeExecutionStatus(
+                run.getId(),
+                gateExec.getId(),
+                new InternalUpdateNodeExecutionRequest("completed", "late", null, null, null, null, null));
+
+        NodeExecution reloaded = execRepo.findById(gateExec.getId()).orElseThrow();
+        assertThat(reloaded.getStatus()).isEqualTo(NodeExecutionStatus.invalidated);
+        assertThat(reloaded.getResult()).isEqualTo("kept");
+    }
+
+    @Test
+    void aDecisionOnAnInvalidatedExecutionIsRefused() {
+        gateExec.setStatus(NodeExecutionStatus.invalidated);
+        execRepo.save(gateExec);
+
+        assertThatThrownBy(() -> internalRunService.submitDecision(run.getId(), gateExec.getId(), "approved"))
+                .isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> internalRunService.withdrawDecision(run.getId(), gateExec.getId()))
+                .isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void invalidatedGateVoidsItsLiveApprovals() {
+        TemplateEnds.endAfter(
+                templateNodeRepo,
+                templateEdgeRepo,
+                graphTemplateRepo.findById(templateNode.getGraphTemplateId()).orElseThrow(),
+                templateNode,
+                "approved");
+        GateStamp held = gateRecheck.holdFromFinalizing(gateRecheck
+                .begin(run.getId(), gateExec, "final_approval", StampMode.always, null, null, null)
+                .getId());
+
+        internalRunService.updateNodeExecutionStatus(run.getId(), gateExec.getId(), invalidated());
+
+        GateStamp voided = stampRepo.findById(held.getId()).orElseThrow();
+        assertThat(voided.getStatus()).isEqualTo(GateStampStatus.voided);
+        assertThat(voided.getVoidReason()).isEqualTo(GateRecheckService.REPLACED);
+        assertThatThrownBy(() -> runService.signalHumanDecision(
+                        run.getId(), gateExec.getId(), new SignalRequest("approved", null, null, null)))
+                .isInstanceOf(GateClaimConflictException.class);
+    }
+
+    @Test
+    void aVoidedReplacementRowLeavesTheKeptGatesFinalizingApproval() {
+        gateExec.setFinalizeMode("async");
+        gateExec.setStatus(NodeExecutionStatus.finalizing);
+        gateExec = execRepo.save(gateExec);
+        GateStamp stamp =
+                gateRecheck.begin(run.getId(), gateExec, "final_approval", StampMode.always, null, null, null);
+        NodeExecution replacement = reopenedGate(NodeExecutionStatus.pending);
+
+        internalRunService.updateNodeExecutionStatus(run.getId(), replacement.getId(), invalidated());
+
+        assertThat(stampRepo.findById(stamp.getId()).orElseThrow().getStatus()).isEqualTo(GateStampStatus.finalizing);
+    }
+
+    @Test
+    void aReplacedGateWhoseFinalizeWasAbandonedHasItsClaimedApprovalVoided() {
+        gateExec.setFinalizeMode("async");
+        gateExec.setStatus(NodeExecutionStatus.finalizing);
+        gateExec = execRepo.save(gateExec);
+        GateStamp stamp =
+                gateRecheck.begin(run.getId(), gateExec, "final_approval", StampMode.always, null, null, null);
+        reopenedGate(NodeExecutionStatus.pending);
+
+        internalRunService.updateNodeExecutionStatus(run.getId(), gateExec.getId(), invalidated());
+
+        GateStamp voided = stampRepo.findById(stamp.getId()).orElseThrow();
+        assertThat(voided.getStatus()).isEqualTo(GateStampStatus.voided);
+        assertThat(voided.getVoidReason()).isEqualTo(GateRecheckService.REPLACED);
+    }
+
+    private static InternalUpdateNodeExecutionRequest invalidated() {
+        return new InternalUpdateNodeExecutionRequest("invalidated", null, null, null, null, null, null);
     }
 
     private NodeExecution reopenedGate(NodeExecutionStatus status) {

@@ -34,6 +34,8 @@ public class GateRecheckService {
     static final String REVISED =
             "The spec was revised during the re-check, so it is no longer the spec that was approved.";
     static final String RUN_ENDED = "The run ended before the approval was finalized.";
+    public static final String REPLACED =
+            "Newer work reached the gate, so the request this approval answered was replaced.";
     static final String GATE_FAILED = "The gate failed while finalizing the approval.";
 
     private static final List<GateStampStatus> LIVE = List.of(GateStampStatus.pending, GateStampStatus.finalizing);
@@ -143,6 +145,30 @@ public class GateRecheckService {
                         runId, gateTemplateNodeId, GateStampStatus.finalizing)
                 .forEach(s -> live.putIfAbsent(s.getId(), s));
         live.values().forEach(s -> voidParked(s, GATE_FAILED, gateExecId));
+        return live.size();
+    }
+
+    /**
+     * Voids the approvals live at a gate execution that newer work replaced, and the gate's
+     * finalizing ones when no other execution of it is awaiting or finalizing: a replacement that
+     * won after the approval was claimed abandoned that finalize. Otherwise the kept pass is still
+     * finalizing its own approval, which must stay live. A repeat call finds none.
+     */
+    @Transactional
+    public int voidForReplacedGate(UUID runId, UUID gateTemplateNodeId, UUID gateExecId) {
+        Map<UUID, GateStamp> live = new LinkedHashMap<>();
+        stampRepo.findByStampedNodeExecutionIdAndStatusIn(gateExecId, LIVE).forEach(s -> live.put(s.getId(), s));
+        boolean anotherPassActive = execRepo.findByWorkflowRunIdAndTemplateNodeId(runId, gateTemplateNodeId).stream()
+                .anyMatch(e -> !gateExecId.equals(e.getId())
+                        && (e.getStatus() == NodeExecutionStatus.awaiting_human
+                                || e.getStatus() == NodeExecutionStatus.finalizing));
+        if (!anotherPassActive) {
+            stampRepo
+                    .findByWorkflowRunIdAndGateTemplateNodeIdAndStatus(
+                            runId, gateTemplateNodeId, GateStampStatus.finalizing)
+                    .forEach(s -> live.putIfAbsent(s.getId(), s));
+        }
+        live.values().forEach(s -> voidParked(s, REPLACED, gateExecId));
         return live.size();
     }
 

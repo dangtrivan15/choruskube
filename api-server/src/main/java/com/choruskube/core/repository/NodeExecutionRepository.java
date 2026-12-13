@@ -44,6 +44,8 @@ public interface NodeExecutionRepository
             @Param("expectedStatus") NodeExecutionStatus expectedStatus,
             @Param("newStatus") NodeExecutionStatus newStatus);
 
+    List<NodeExecution> findByWorkflowRunIdAndTemplateNodeId(UUID workflowRunId, UUID templateNodeId);
+
     List<NodeExecution> findByWorkflowRunIdIn(Collection<UUID> workflowRunIds);
 
     List<NodeExecution> findByWorkflowRunIdAndStatus(UUID workflowRunId, NodeExecutionStatus status);

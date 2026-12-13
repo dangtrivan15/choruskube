@@ -122,6 +122,7 @@ public class RunEventPublisher {
                 || "finalizing".equals(status)
                 || "completed".equals(status)
                 || "failed".equals(status)
+                || "invalidated".equals(status)
                 || "signaled".equals(status)) {
             feedPublisher.pendingGatesChanged(runId, event);
         }

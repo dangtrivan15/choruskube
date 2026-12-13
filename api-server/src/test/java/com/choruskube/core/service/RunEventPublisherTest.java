@@ -90,6 +90,13 @@ class RunEventPublisherTest {
     }
 
     @Test
+    void invalidatedNodeRefreshesPendingGates() {
+        publisher.publishNodeStatusChanged(RUN_ID, NODE_EXEC_ID, "invalidated");
+
+        verify(feedPublisher).pendingGatesChanged(eq(RUN_ID), any(RunEvent.class));
+    }
+
+    @Test
     void publishNodeStatusChanged_running_sendsOnlyToRunTopic() {
         publisher.publishNodeStatusChanged(RUN_ID, NODE_EXEC_ID, "running");
 
