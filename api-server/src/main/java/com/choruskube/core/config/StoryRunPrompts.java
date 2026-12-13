@@ -153,11 +153,13 @@ final class StoryRunPrompts {
             after every merge.
 
             The entrypoint rebased each story branch onto the latest default branch when it cloned, so a Task
-            merged in an earlier pass has a new sha now. Before anything else, find each merged Task's commit
-            with `git log --format=%H --grep='^ChorusKube-Task: <task id>$'` and report it merged again with
-            that sha. If /workspace/in/rebase_status.md exists, the rebase did not complete: rebase, resolve
-            and push first. Then resume: merge a built Task from its pushed branch, start a started Task over
-            from the story branch, and build a planned Task as usual.
+            merged in an earlier pass has a new sha now. Before anything else, in this order: if
+            /workspace/in/rebase_status.md exists, the rebase did not complete, so rebase and resolve it
+            yourself; push the story branch with `git push --force-with-lease origin HEAD`; then find each
+            merged Task's commit with `git log --format=%H --grep='^ChorusKube-Task: <task id>$'` and report
+            it merged again with that sha. Then resume: merge a built Task from its pushed branch, start a
+            started Task over from the story branch (it is already started: do not report it again), and
+            build a planned Task as usual.
 
             With several repos, a repo's own session runs this section's commands in that repo: ask it
             through `ask_repos`, one request per repo, and have it answer with the shas you report.
@@ -233,7 +235,10 @@ final class StoryRunPrompts {
             `update-task-status --task-id <id> --state merged --branch <repo>=<story branch>@<sha>`, one
             --branch per repo the Task touches; <repo> is the repo's "name" in /workspace/config.json "repos".
             A fix that reworks a Task follows Build's rules: report it started, then built with its Task
-            branch, then merged.
+            branch, then merged. A Task's branch is `<story branch>-task-<task id>`: rework the Task there,
+            push it and report it built, then land it on the story branch as one squashed commit ending
+            `ChorusKube-Task: <task id>` and report it merged. Finish every rework you start, built then
+            merged, before you report approved or revised.
             If /workspace/in/build/roadmap_candidates.json exists, review that proposal and re-install it,
             amended as needed, with `propose-roadmap --file <path>`.
 

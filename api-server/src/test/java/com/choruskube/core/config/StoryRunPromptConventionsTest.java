@@ -83,6 +83,38 @@ class StoryRunPromptConventionsTest {
                 .contains("report it started, then built with its Task branch, then merged");
     }
 
+    @Test
+    void reviewPromptCarriesTheTaskBranchRuleItself() {
+        assertThat(collapsed(REVIEW_PROMPT))
+                .as("Review never sees Build's prompt, and a guessed --branch is recorded without error")
+                .contains("A Task's branch is `<story branch>-task-<task id>`: rework the Task there")
+                .contains("one squashed commit ending `ChorusKube-Task: <task id>` and report it merged")
+                .as("a Task left started reaches Final Approval without Test checking its commit")
+                .contains("Finish every rework you start, built then merged, before you report approved or revised");
+    }
+
+    @Test
+    void buildResumesByRebasingThenPushingThenReRecording() {
+        String p = collapsed(BUILD_PROMPT);
+        String resume = p.substring(p.indexOf("Before anything else"), p.indexOf("Then resume"));
+        int rebase = resume.indexOf("rebase_status.md");
+        int push = resume.indexOf("push the story branch with `git push --force-with-lease origin HEAD`");
+        int reRecord = resume.indexOf("report it merged again");
+        assertThat(rebase).as("a pending rebase comes first").isNotNegative();
+        assertThat(push)
+                .as("a merged sha is reported once the story branch holding it is pushed")
+                .isGreaterThan(rebase);
+        assertThat(reRecord).isGreaterThan(push);
+    }
+
+    @Test
+    void buildNeverReportsAResumedStartedTaskAgain() {
+        assertThat(collapsed(BUILD_PROMPT))
+                .as("started -> started is refused")
+                .contains("start a started Task over from the story branch (it is already started: do not report it"
+                        + " again)");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"build", "review"})
     void branchReportsNameTheRepoAsTheRunNamesIt(String name) {
