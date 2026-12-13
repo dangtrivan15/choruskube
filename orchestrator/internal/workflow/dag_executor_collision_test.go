@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -234,6 +235,101 @@ func (s *DAGExecutorTestSuite) TestInputWhileAnApprovalIsAppliedLeavesTheApprova
 	warn := "warn: Input from p arrived while the approval of g was being applied; the approval stands"
 	s.Contains(rows.logsOf(g1), warn)
 	s.Contains(rows.logsOf(rows.row(c.p, 2)), warn)
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// approvalDuringReplacement is resent with gate g, g --approved--> next. p's second pass reaches g
+// ten minutes in, while g waits, and g's replacement create takes five minutes. g is approved two
+// minutes into that create, and its merge step runs for half an hour.
+type approvalDuringReplacement struct {
+	resent
+	gate, next, g1 uuid.UUID
+	rows           *nodeRows
+}
+
+// newApprovalDuringReplacement stubs the gate's finalize; stub, called after any expectation that
+// must precede fakeNodeRows' catch-alls, stubs the rest.
+func (s *DAGExecutorTestSuite) newApprovalDuringReplacement(merged activity.GateGitHubResult) *approvalDuringReplacement {
+	g := &graphSpec{}
+	gate := g.gate("g")
+	a := &approvalDuringReplacement{resent: newResent(s.dagRunID(), g, gate), gate: gate, g1: uuid.New()}
+	a.next = g.node("next", "")
+	g.edgeOn(gate, a.next, "approved")
+	pr := activity.GatePR{RowID: uuid.New(), OwnerRepo: "acme/app", Number: 7, Label: "app", DefaultBranch: "main"}
+	s.env.OnActivity("PlanGateFinalize", mock.Anything, mock.Anything).
+		Return(activity.GatePlan{Outcome: activity.GatePlanProceed, PRs: []activity.GatePR{pr}, MergeMethod: "squash"}, nil).Once()
+	s.env.OnActivity("RunGateGitHubSteps", mock.Anything, mock.Anything).After(30*time.Minute).Return(merged, nil).Once()
+	s.env.OnActivity("CreateNodeExecution", mock.Anything, mock.MatchedBy(func(p activity.CreateNodeExecParams) bool {
+		return p.TemplateNodeID == gate && p.Iteration == 2
+	})).After(5 * time.Minute).Return(func(ctx context.Context, p activity.CreateNodeExecParams) (uuid.UUID, error) {
+		return a.rows.create(ctx, p)
+	}).Once()
+	return a
+}
+
+func (a *approvalDuringReplacement) stub(s *DAGExecutorTestSuite) {
+	a.rows = s.fakeNodeRows(a.runID, a.g.json(), map[uuid.UUID]time.Duration{a.r: 10 * time.Minute})
+	a.rows.preset[a.gate] = a.g1
+	s.env.RegisterDelayedCallback(func() {
+		s.env.SignalWorkflow(SignalHumanDecisionPrefix+a.g1.String(),
+			HumanDecisionSignal{NodeExecutionID: a.g1.String(), Decision: "approved", ApprovalID: "a1"})
+	}, 12*time.Minute)
+}
+
+// TestApprovalLandingDuringTheReplacementsCreateStands: g was waiting when p's second pass decided to
+// replace it, but its approval starts applying while the replacement's row is created. The approval
+// stands: the merge is not cancelled, the new row is voided, and g routes on its approval.
+func (s *DAGExecutorTestSuite) TestApprovalLandingDuringTheReplacementsCreateStands() {
+	a := s.newApprovalDuringReplacement(activity.GateGitHubResult{})
+	s.env.OnActivity("CompleteGateFinalize", mock.Anything, mock.Anything).
+		Return(activity.GateStepResult{Outcome: activity.GateStepCompleted, Result: "merged", AttachmentRefs: "{}"}, nil).Once()
+	a.stub(s)
+	a.decide(a.rows)
+	a.rows.decisions[rowKey{a.gate, 1}] = "approved"
+
+	s.runDAG(a.runID)
+
+	rows := a.rows
+	s.Equal([]int{1, 2}, rows.createAttempts(a.gate), "the replacement's row was created before the approval landed")
+	s.Equal([]string{"awaiting_human", "completed"}, rows.statusesOf(a.g1), "never invalidated")
+	s.Equal([]string{"invalidated"}, rows.statusesOf(rows.row(a.gate, 2)), "the replacement's row is voided")
+	s.Equal([]uuid.UUID{rows.row(a.next, 1)}, rows.ranWith(a.next), "the approved edge fires")
+	warn := "warn: Input from p arrived while the approval of g was being applied; the approval stands"
+	s.Contains(rows.logsOf(a.g1), warn)
+	s.Contains(rows.logsOf(rows.row(a.p, 2)), warn)
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestGateKeptOverAVoidedReplacementIsReplacedPastIt: as above, but the merge step is refused, so g
+// waits again on its first pass. When p's third pass then replaces it, the new pass goes past the
+// voided row's iteration instead of colliding with it.
+func (s *DAGExecutorTestSuite) TestGateKeptOverAVoidedReplacementIsReplacedPastIt() {
+	a := s.newApprovalDuringReplacement(activity.GateGitHubResult{Refused: "a check failed"})
+	s.env.OnActivity("RefuseGateApproval", mock.Anything, mock.Anything).Return(nil).Once()
+	// r's second pass outlasts the merge step, so p's third pass reaches g after the refusal.
+	s.env.OnActivity("ExecuteAINodeFromSnapshot", mock.Anything, mock.MatchedBy(func(p activity.ExecuteAINodeFromSnapshotParams) bool {
+		return p.Identity.TemplateNodeID == a.r && p.Node.Iteration == 2
+	})).After(40 * time.Minute).Return(func(ctx context.Context, p activity.ExecuteAINodeFromSnapshotParams) (activity.CallbackResult, error) {
+		return a.rows.execute(ctx, p)
+	}).Once()
+	a.stub(s)
+	a.rows.decisions[rowKey{a.r, 1}] = "again"
+	a.rows.decisions[rowKey{a.r, 2}] = "again"
+	a.rows.decisions[rowKey{a.r, 3}] = "done"
+	a.rows.decisions[rowKey{a.gate, 3}] = "approved"
+	s.env.RegisterDelayedCallback(func() {
+		g3 := a.rows.row(a.gate, 3)
+		s.env.SignalWorkflow(SignalHumanDecisionPrefix+g3.String(),
+			HumanDecisionSignal{NodeExecutionID: g3.String(), Decision: "approved"})
+	}, 90*time.Minute)
+
+	s.runDAG(a.runID)
+
+	rows := a.rows
+	s.Equal([]int{1, 2, 3}, rows.createAttempts(a.gate), "the later replacement goes past the voided row")
+	s.Equal([]string{"invalidated"}, rows.statusesOf(rows.row(a.gate, 2)))
+	s.Equal([]string{"awaiting_human", "invalidated"}, rows.statusesOf(a.g1), "replaced once its approval was refused")
+	s.Equal([]uuid.UUID{rows.row(a.next, 1)}, rows.ranWith(a.next), "the third pass's approval routes")
 	s.Equal("completed", rows.finalRunStatus())
 }
 

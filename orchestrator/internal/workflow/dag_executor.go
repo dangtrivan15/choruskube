@@ -100,6 +100,14 @@ type nodeTracker struct {
 	// finalizing is set by the gate's wait while an approval is applied. Such a gate is answered:
 	// replacing it would leave the approval's merges or roadmap applied under an invalidated pass.
 	finalizing bool
+	// voidedIteration is the row a replacement created and voided because this pass's approval
+	// started applying meanwhile. It sits past iteration, so the node's next row must go past it.
+	voidedIteration int
+}
+
+// nextIteration is the iteration of the node's next row.
+func (t *nodeTracker) nextIteration() int {
+	return max(t.iteration, t.voidedIteration) + 1
 }
 
 // failNodeAndRun stamps the node and its run terminal with one reason. Returning an error
@@ -436,7 +444,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 				}
 
 				targetNode, _ := GetNodeByID(snap, templateNodeID)
-				newIteration := tracker.iteration + 1
+				newIteration := tracker.nextIteration()
 
 				// Create new node execution
 				var execID uuid.UUID
@@ -499,7 +507,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 
 					retryTimerCancel()
 
-					newIteration := failedTracker.iteration + 1
+					newIteration := failedTracker.nextIteration()
 
 					// Create new node execution for the retry
 					var execID uuid.UUID
@@ -1489,20 +1497,15 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 						continue
 					case exists && existingTracker.status == "awaiting_human" && existingTracker.finalizing:
 						// Answered: its approval is being applied, so the input is dropped, not the approval.
-						msg := fmt.Sprintf("Input from %s arrived while the approval of %s was being applied; the approval stands",
+						keepAnsweredGate(ctx, dbCtx, params, tracker.execID, existingTracker.execID,
 							snapshotNode.Label, targetNode.Label)
-						for _, logged := range []uuid.UUID{tracker.execID, existingTracker.execID} {
-							workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
-								activity.WriteExecutionLogParams{RunID: params.RunID, NodeExecutionID: logged, Level: "warn", Message: msg},
-							).Get(ctx, nil)
-						}
 						continue
 					case exists && (existingTracker.status == "running" || existingTracker.status == "awaiting_human"):
 						// Newest input wins: the busy pass works from older input. Its replacement keeps
 						// the review count and the activation: a fresh count on a replaced Supervisor drops
 						// the holds of escalations it has not decided yet, and their joins run early.
 						stale = existingTracker
-						iteration = existingTracker.iteration + 1
+						iteration = existingTracker.nextIteration()
 						reviewPass = existingTracker.reviewPass
 						activatedAt = existingTracker.activatedAt
 					case exists && existingTracker.status == "failed":
@@ -1511,7 +1514,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 						if !firesReRouteInto(snap, completion.nodeID, targetID, tracker.firedEdges) {
 							continue
 						}
-						iteration = existingTracker.iteration + 1
+						iteration = existingTracker.nextIteration()
 						reviewPass = existingTracker.reviewPass
 					case exists && existingTracker.status == "completed":
 						// Back-edge / loop — increment iteration. This is the ONLY site
@@ -1519,7 +1522,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 						// previously-completed node being re-activated is a genuine
 						// review-decision self-loop (e.g. Spec Review / Code Review's
 						// "revised" edge), not an infra retry.
-						iteration = existingTracker.iteration + 1
+						iteration = existingTracker.nextIteration()
 						reviewPass = existingTracker.reviewPass + 1
 					}
 
@@ -1569,6 +1572,19 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 						return
 					}
 
+					// The create yields, so the gate's approval may have started applying since the
+					// check above. It then stands as well, over a pass whose row is voided here.
+					if stale != nil && stale.finalizing {
+						if err := workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
+							activity.UpdateNodeExecStatusParams{RunID: params.RunID, NodeExecutionID: execID, Status: "invalidated"},
+						).Get(ctx, nil); err != nil {
+							logger.Warn("UpdateNodeExecutionStatus(invalidated) on a voided pass failed (non-fatal)",
+								"nodeID", targetID, "execID", execID, "err", err)
+						}
+						stale.voidedIteration = iteration
+						keepAnsweredGate(ctx, dbCtx, params, tracker.execID, stale.execID, snapshotNode.Label, targetNode.Label)
+						continue
+					}
 					nodes[targetID] = &nodeTracker{
 						status:      "pending",
 						execID:      execID,
@@ -1721,8 +1737,8 @@ func replaceStalePass(
 ) {
 	var activities *activity.Activities
 	logger := workflow.GetLogger(ctx)
-	// Stopped before the status write yields: a decision received meanwhile would start finalizing
-	// the replaced gate's approval.
+	// Stopped before any yield here, as an approval received meanwhile would start applying on a gate
+	// being replaced. The caller's create yields earlier; the caller re-checks finalizing after it.
 	if stale.stopWait != nil {
 		stale.stopWait()
 	}
@@ -1748,6 +1764,21 @@ func replaceStalePass(
 			Message: fmt.Sprintf("Replaced by newer input from %s; this pass is invalidated", cause),
 		},
 	).Get(ctx, nil)
+}
+
+// keepAnsweredGate drops input from sender to a gate whose approval is being applied, and says so in
+// both execution logs.
+func keepAnsweredGate(
+	ctx, dbCtx workflow.Context, params DAGExecutorParams, senderExec, gateExec uuid.UUID, senderLabel, gateLabel string,
+) {
+	var activities *activity.Activities
+	msg := fmt.Sprintf("Input from %s arrived while the approval of %s was being applied; the approval stands",
+		senderLabel, gateLabel)
+	for _, exec := range []uuid.UUID{senderExec, gateExec} {
+		workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
+			activity.WriteExecutionLogParams{RunID: params.RunID, NodeExecutionID: exec, Level: "warn", Message: msg},
+		).Get(ctx, nil)
+	}
 }
 
 // cleanupRunBranches has the API plan which repos' run branches to clean up and the Worker that
