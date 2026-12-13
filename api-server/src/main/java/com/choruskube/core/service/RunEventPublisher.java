@@ -52,6 +52,12 @@ public class RunEventPublisher {
                 "/topic/runs/" + runId, new RunEvent("run_artifacts_expired", runId, null, null)));
     }
 
+    /** After commit, so a page refetching on it already reads the stored states. */
+    public void publishEdgeStatesChanged(UUID runId) {
+        publishAfterCommit(() -> messagingTemplate.convertAndSend(
+                "/topic/runs/" + runId, new RunEvent("edge_states_changed", runId, null, null)));
+    }
+
     /**
      * Publishes a roadmap-item change for an Epic, Story, or Task. {@code itemType} is one of
      * "epic"/"story"/"task" and doubles as the resource-type key the feed is scoped

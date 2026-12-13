@@ -1250,6 +1250,27 @@ public class InternalRunService {
                 null);
     }
 
+    private static final Set<String> EDGE_STATES = Set.of("arrived", "wont_come", "not_yet");
+
+    @Transactional
+    public void updateEdgeStates(UUID runId, InternalEdgeStatesRequest req) {
+        WorkflowRun run =
+                runRepo.findById(runId).orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId));
+        List<EdgeStateEntry> edges = req.edges() == null ? List.of() : req.edges();
+        for (EdgeStateEntry e : edges) {
+            if (e == null || e.templateEdgeId() == null || !EDGE_STATES.contains(e.state())) {
+                throw new BadRequestException("Edge state must be one of arrived, wont_come, not_yet");
+            }
+        }
+        try {
+            run.setEdgeStates(objectMapper.writeValueAsString(edges));
+        } catch (JsonProcessingException e) {
+            throw new BadRequestException("Edge states could not be serialized");
+        }
+        runRepo.save(run);
+        eventPublisher.publishEdgeStatesChanged(runId);
+    }
+
     public void setTraversedEdges(UUID runId, UUID nodeExecId, InternalSetTraversedEdgesRequest req) {
         NodeExecution exec = execRepo.findById(nodeExecId)
                 .orElseThrow(() -> new NotFoundException("Node execution not found: " + nodeExecId));

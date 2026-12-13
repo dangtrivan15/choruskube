@@ -78,6 +78,10 @@ public class WorkflowRun {
     @Column(name = "input_artifact_refs", columnDefinition = "jsonb", nullable = false)
     private String inputArtifactRefs = "{}";
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "edge_states", columnDefinition = "jsonb")
+    private String edgeStates;
+
     @Column(name = "started_at")
     private Instant startedAt;
 
@@ -242,5 +246,13 @@ public class WorkflowRun {
 
     public void setDeletedAt(Instant deletedAt) {
         this.deletedAt = deletedAt;
+    }
+
+    public String getEdgeStates() {
+        return edgeStates;
+    }
+
+    public void setEdgeStates(String edgeStates) {
+        this.edgeStates = edgeStates;
     }
 }

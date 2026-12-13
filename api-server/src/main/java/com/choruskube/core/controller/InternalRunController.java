@@ -75,6 +75,12 @@ public class InternalRunController {
         service.updateRunStatus(runId, request);
     }
 
+    @PutMapping("/{runId}/edge-states")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void updateEdgeStates(@PathVariable UUID runId, @RequestBody InternalEdgeStatesRequest request) {
+        service.updateEdgeStates(runId, request);
+    }
+
     @PostMapping("/{runId}/node-executions/{nodeExecId}/logs")
     @ResponseStatus(HttpStatus.CREATED)
     public void writeExecutionLog(

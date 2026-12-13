@@ -444,7 +444,8 @@ public class StoryDesignService {
                 autopilotId,
                 r.softwareProject(),
                 r.storySpecVersion(),
-                r.artifactsExpiredAt());
+                r.artifactsExpiredAt(),
+                r.edgeStates());
     }
 
     private static List<UUID> idsOf(List<StoryConflict> conflicts) {

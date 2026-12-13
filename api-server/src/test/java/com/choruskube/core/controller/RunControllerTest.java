@@ -321,6 +321,20 @@ public class RunControllerTest extends SharedContextTest {
                 .andExpect(jsonPath("$.task.softwareProject.type").value("git_repo"));
     }
 
+    @Test
+    void getRunCarriesEdgeStates() throws Exception {
+        GraphTemplate template = createTemplate("Edge States Template", "edge-states-template");
+        WorkflowRun run = createRun(template);
+        UUID edgeId = UUID.randomUUID();
+        run.setEdgeStates("[{\"templateEdgeId\":\"" + edgeId + "\",\"state\":\"wont_come\"}]");
+        runRepo.save(run);
+
+        mockMvc.perform(get("/api/v1/runs/" + run.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.edgeStates[0].templateEdgeId").value(edgeId.toString()))
+                .andExpect(jsonPath("$.edgeStates[0].state").value("wont_come"));
+    }
+
     // -----------------------------------------------------------------------
     // GET /api/v1/runs/{id} — promptText field
     // -----------------------------------------------------------------------

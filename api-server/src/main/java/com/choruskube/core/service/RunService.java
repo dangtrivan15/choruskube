@@ -28,6 +28,7 @@ import com.choruskube.core.util.NodeExecutionUtil;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -1338,7 +1339,18 @@ public class RunService {
                 run.getAutopilotId(),
                 softwareProjectRef,
                 run.getStorySpecVersion(),
-                run.getArtifactsExpiredAt());
+                run.getArtifactsExpiredAt(),
+                parseEdgeStates(run));
+    }
+
+    private List<EdgeStateEntry> parseEdgeStates(WorkflowRun run) {
+        if (run.getEdgeStates() == null) return List.of();
+        try {
+            return objectMapper.readValue(run.getEdgeStates(), new TypeReference<List<EdgeStateEntry>>() {});
+        } catch (JsonProcessingException e) {
+            logger.warn("Unreadable edge states on run {}: {}", run.getId(), e.getMessage());
+            return List.of();
+        }
     }
 
     private @Nullable String extractPromptText(@Nullable GraphTemplate template, @Nullable String inputsJson) {
