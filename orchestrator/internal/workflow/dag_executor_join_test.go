@@ -6,6 +6,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/mock"
+
+	"github.com/dangtrivan15/choruskube/orchestrator/internal/activity"
 )
 
 // graphSpec builds a run's graph snapshot. Every node is an AI node unless built otherwise.
@@ -428,6 +431,77 @@ func (s *DAGExecutorTestSuite) TestRetriedJoinKeepsTheInputsThatCompletedIntoIts
 	s.Equal([]int{1, 2}, rows.createAttempts(start), "side sends the run back to s once")
 	s.Equal([]int{1, 2}, rows.createAttempts(join))
 	s.Equal([]uuid.UUID{rows.row(join, 1), rows.row(join, 2)}, rows.ranWith(join), "the retried join runs")
+	s.Equal("failed", rows.finalRunStatus(), "s's failed pass is never retried")
+}
+
+// resentWhileJoinWaits is s → a → join beside s → side, where side sends the run back to s once and
+// s's second pass fails, so s can still run a again. side holds for a minute, after a completed into join.
+type resentWhileJoinWaits struct {
+	runID, start, a, side, join uuid.UUID
+	g                           *graphSpec
+}
+
+func (s *DAGExecutorTestSuite) newResentWhileJoinWaits() resentWhileJoinWaits {
+	g := &graphSpec{}
+	r := resentWhileJoinWaits{runID: s.dagRunID(), g: g}
+	r.start = g.node("s", entrypoint)
+	r.a = g.node("a", "")
+	r.side = g.node("side", "")
+	r.join = g.node("join", "")
+	g.edge(r.start, r.a)
+	g.edge(r.start, r.side)
+	g.edge(r.a, r.join)
+	g.sendBack(r.side, r.start, "again")
+	return r
+}
+
+func (r resentWhileJoinWaits) stub(s *DAGExecutorTestSuite) *nodeRows {
+	rows := s.fakeNodeRows(r.runID, r.g.json(), map[uuid.UUID]time.Duration{r.side: time.Minute})
+	rows.decisions[rowKey{r.side, 1}] = "again"
+	rows.failing[rowKey{r.start, 2}] = true
+	return rows
+}
+
+// TestRequeuedJoinKeepsTheInputsThatCompletedIntoItsPass: join parks on a quota until 30 minutes in,
+// and s's second pass fails meanwhile. The requeued pass keeps its activation: a's completion still
+// counts, and join runs without waiting on s.
+func (s *DAGExecutorTestSuite) TestRequeuedJoinKeepsTheInputsThatCompletedIntoItsPass() {
+	r := s.newResentWhileJoinWaits()
+	// Registered before fakeNodeRows' catch-alls: testify takes the first matching expectation.
+	resumeAt := s.env.Now().Add(30 * time.Minute)
+	s.env.OnActivity("ExecuteAINodeFromSnapshot", mock.Anything, mock.MatchedBy(func(p activity.ExecuteAINodeFromSnapshotParams) bool {
+		return p.Identity.TemplateNodeID == r.join && p.Node.Iteration == 1
+	})).Return(activity.CallbackResult{Status: "rate_limited", ResumeAt: resumeAt}, nil).Once()
+	rows := r.stub(s)
+
+	s.runDAG(r.runID)
+
+	s.Equal([]int{1, 2}, rows.createAttempts(r.start), "side sends the run back to s while join is parked")
+	s.Equal([]int{1, 2}, rows.createAttempts(r.join))
+	s.Equal([]uuid.UUID{rows.row(r.join, 2)}, rows.ranWith(r.join), "the requeued join runs")
+	s.Equal("failed", rows.finalRunStatus(), "s's failed pass is never retried")
+}
+
+// TestPauseRecoveredJoinKeepsTheInputsThatCompletedIntoItsPass: join's pass is paused at 2 minutes,
+// after s's second pass failed, and its heartbeat times out after the resume. The recovered pass keeps
+// its activation: a's completion still counts, and join runs without waiting on s.
+func (s *DAGExecutorTestSuite) TestPauseRecoveredJoinKeepsTheInputsThatCompletedIntoItsPass() {
+	r := s.newResentWhileJoinWaits()
+	paused := uuid.New()
+	// Registered before fakeNodeRows' catch-alls: testify takes the first matching expectation.
+	s.env.OnActivity("ExecuteAINodeFromSnapshot", mock.Anything, mock.MatchedBy(func(p activity.ExecuteAINodeFromSnapshotParams) bool {
+		return p.Identity.NodeExecutionID == paused
+	})).After(10*time.Minute).Return(activity.CallbackResult{}, fmt.Errorf("heartbeat timeout"))
+	rows := r.stub(s)
+	rows.preset[r.join] = paused
+	s.pauseResumeAfterStart(paused, 2*time.Minute, 3*time.Minute)
+
+	s.runDAG(r.runID)
+
+	s.Equal([]int{1, 2}, rows.createAttempts(r.start), "side sends the run back to s before the pause")
+	s.Equal([]string{"paused", "invalidated"}, rows.statusesOf(paused), "the paused pass is recovered, not failed")
+	s.Equal([]int{1, 2}, rows.createAttempts(r.join))
+	s.Equal([]uuid.UUID{rows.row(r.join, 2)}, rows.ranWith(r.join), "the recovered join runs")
 	s.Equal("failed", rows.finalRunStatus(), "s's failed pass is never retried")
 }
 

@@ -24,21 +24,23 @@ import (
 type simSweep struct {
 	minNodes, maxNodes int
 	maxBack            int
-	// maxPasses bounds how many passes one node may run; a path that needs more is cut, not failed.
+	// maxPasses bounds how many passes one node, the Supervisor included, may run; a path that needs
+	// more is cut, not failed.
 	maxPasses int
 	// maxStates bounds the states explored per template; a template that needs more is reported.
 	maxStates int
 	// supervisor adds a Supervisor to every template: any node may escalate to it, and it routes to any node.
 	supervisor bool
-	// pendingOwnerDecision bounds, in a strict sweep, the templates in each class an owner decision leaves
-	// open: more fails the test, fewer is logged so the bound can come down.
+	// pendingOwnerDecision bounds the templates in each class an owner decision leaves open: more fails a
+	// strict sweep and is logged by any other, fewer is logged so the bound can come down.
 	pendingOwnerDecision map[string]int
 }
 
 // The Supervisor's CI sweep stops at 4 nodes, as at 5 it takes minutes; the large sweeps cover 5.
 var ciSweeps = []simSweep{
 	{minNodes: 3, maxNodes: 5, maxBack: 1, maxPasses: 2, maxStates: 20000,
-		pendingOwnerDecision: map[string]int{classMissedMultiEntry: 0, classJoinRedelivered: 3232}},
+		pendingOwnerDecision: map[string]int{classMissedMultiEntry: 0, classJoinRedelivered: 3232,
+			classRoutePastJoin: 0, classStaleEscalation: 0, classRouted: 0}},
 	{minNodes: 3, maxNodes: 4, maxBack: 1, maxPasses: 2, maxStates: 20000, supervisor: true,
 		pendingOwnerDecision: map[string]int{classMissedMultiEntry: 0, classJoinRedelivered: 403,
 			classRoutePastJoin: 0, classStaleEscalation: 0}},
@@ -50,9 +52,12 @@ var ciSweeps = []simSweep{
 var largeSweeps = []simSweep{
 	{minNodes: 3, maxNodes: 6, maxBack: 1, maxPasses: 3, maxStates: 200000},
 	{minNodes: 3, maxNodes: 5, maxBack: 2, maxPasses: 2, maxStates: 200000},
-	{minNodes: 3, maxNodes: 4, maxBack: 1, maxPasses: 3, maxStates: 200000, supervisor: true},
-	{minNodes: 3, maxNodes: 5, maxBack: 1, maxPasses: 2, maxStates: 200000, supervisor: true},
-	{minNodes: 3, maxNodes: 4, maxBack: 2, maxPasses: 2, maxStates: 200000, supervisor: true},
+	{minNodes: 3, maxNodes: 4, maxBack: 1, maxPasses: 3, maxStates: 200000, supervisor: true,
+		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 55}},
+	{minNodes: 3, maxNodes: 5, maxBack: 1, maxPasses: 2, maxStates: 200000, supervisor: true,
+		pendingOwnerDecision: map[string]int{classRoutePastJoin: 68, classStaleEscalation: 0}},
+	{minNodes: 3, maxNodes: 4, maxBack: 2, maxPasses: 2, maxStates: 200000, supervisor: true,
+		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 0}},
 }
 
 type simBack struct {
@@ -322,10 +327,10 @@ const (
 	// its pass could not foresee, breaks none.
 	classCollision = "replaced: work reached a node still running"
 	classRouted    = "routed: the Supervisor's route, or work it caused, ran a node again"
-	// A route started a join or a node past it, and the rule took a node past the join for one of the
-	// join's own passes, so the join ran without the input that node then fed back. Only a route
-	// meeting a join fed by a loop.
-	classRoutePastJoin = "a route started a join or a node past it; the join ran without what a node past it fed back"
+	// Work descended from any route reached a join or a node past it, and the rule took a node past the
+	// join for one of the join's own passes, so the join ran without the input that node then fed back.
+	// Only a route meeting a join fed by a loop.
+	classRoutePastJoin = "work descended from a route reached a join or a node past it; the join ran without what a node past it fed back"
 	// A node escalated, then ran again; the rule stopped holding for it, and the Supervisor's route on
 	// the old escalation fed a join back through a loop. Only a route meeting a join fed by a loop.
 	classStaleEscalation = "a join ran while a node's earlier escalation was undecided, whose route then fed it"
@@ -919,18 +924,19 @@ func checkSweep(t *testing.T, sweep simSweep, strict bool) {
 	if result.capped > 0 {
 		t.Errorf("%d templates hit the state bound; raise maxStates or narrow the sweep", result.capped)
 	}
-	if !strict {
-		return
-	}
-	for _, class := range []string{classStuck, classMissed} {
-		if result.counts[class] > 0 {
-			t.Errorf("%d templates: %s", result.counts[class], class)
+	if strict {
+		for _, class := range []string{classStuck, classMissed} {
+			if result.counts[class] > 0 {
+				t.Errorf("%d templates: %s", result.counts[class], class)
+			}
 		}
 	}
 	for class, bound := range sweep.pendingOwnerDecision {
 		switch count := result.counts[class]; {
-		case count > bound:
+		case count > bound && strict:
 			t.Errorf("%d templates, more than the %d known: %s", count, bound, class)
+		case count > bound:
+			t.Logf("%d templates, more than the %d known: %s", count, bound, class)
 		case count < bound:
 			t.Logf("%d templates, fewer than the %d known; lower the bound: %s", count, bound, class)
 		}

@@ -1741,11 +1741,16 @@ func failStuckNode(
 		errMsg = fmt.Sprintf("waiting on %s, which can no longer complete", strings.Join(labels, ", "))
 	}
 	tracker.status = "failed"
-	workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
+	// The tracker is failed whether or not this write lands, so a lost write leaves the row pending
+	// while the run awaits a retry of it.
+	if err := workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
 		activity.UpdateNodeExecStatusParams{
 			RunID: params.RunID, NodeExecutionID: tracker.execID, Status: "failed", ErrorMessage: &errMsg,
 		},
-	).Get(ctx, nil)
+	).Get(ctx, nil); err != nil {
+		workflow.GetLogger(ctx).Error("Could not record a stuck node as failed",
+			"nodeID", nodeID, "execID", tracker.execID, "err", err)
+	}
 	workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
 		activity.WriteExecutionLogParams{
 			RunID: params.RunID, NodeExecutionID: tracker.execID, Level: "error", Message: errMsg,
