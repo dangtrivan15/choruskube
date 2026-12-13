@@ -299,4 +299,13 @@ public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, UUID>,
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("UPDATE WorkflowRun r SET r.storySpecVersion = :version WHERE r.id = :id")
     int setStorySpecVersion(@Param("id") UUID id, @Param("version") int version);
+
+    /** Column-targeted for the same reason as {@link #setStorySpecVersion}: it is the run row's most frequent write. */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+            value =
+                    "UPDATE workflow_run SET edge_states = CAST(:states AS jsonb) WHERE id = :id AND deleted_at IS NULL",
+            nativeQuery = true)
+    int setEdgeStates(@Param("id") UUID id, @Param("states") String states);
 }

@@ -95,6 +95,10 @@ class TransitivePredecessorTest {
         return Map.of("source_node_id", source.toString(), "target_node_id", target.toString());
     }
 
+    private Map<String, String> edge(UUID source, UUID target, String kind) {
+        return Map.of("source_node_id", source.toString(), "target_node_id", target.toString(), "kind", kind);
+    }
+
     private void stubRun(String snapshot) {
         WorkflowRun run = new WorkflowRun();
         run.setId(runId);
@@ -260,5 +264,49 @@ class TransitivePredecessorTest {
 
         assertThat(result).hasSize(1);
         assertThat(result.get(0).result()).isEqualTo("iter2-result");
+    }
+
+    @Test
+    void theSupervisorAndNodesThatOnlyEscalateAreNoPredecessors() {
+        // a → b; x → y beside it. a and y page the Supervisor, which can route to a, b and x.
+        UUID nodeA = UUID.randomUUID();
+        UUID nodeB = UUID.randomUUID();
+        UUID nodeX = UUID.randomUUID();
+        UUID nodeY = UUID.randomUUID();
+        UUID supervisor = UUID.randomUUID();
+
+        String snapshot = buildSnapshot(
+                List.of(
+                        node(nodeA, "a"),
+                        node(nodeB, "b"),
+                        node(nodeX, "x"),
+                        node(nodeY, "y"),
+                        node(supervisor, "supervisor")),
+                List.of(
+                        edge(nodeA, nodeB, "forward"),
+                        edge(nodeX, nodeY, "forward"),
+                        edge(nodeA, supervisor, "escalate"),
+                        edge(nodeY, supervisor, "escalate"),
+                        edge(supervisor, nodeA, "re_route"),
+                        edge(supervisor, nodeB, "re_route"),
+                        edge(supervisor, nodeX, "re_route")));
+        stubRun(snapshot);
+
+        UUID execIdB = UUID.randomUUID();
+        NodeExecution execB = makeExec(execIdB, nodeB, NodeExecutionStatus.pending, 1);
+        when(execRepo.findById(execIdB)).thenReturn(Optional.of(execB));
+        when(execRepo.findByWorkflowRunId(runId))
+                .thenReturn(List.of(
+                        makeExec(UUID.randomUUID(), nodeA, NodeExecutionStatus.completed, 1),
+                        makeExec(UUID.randomUUID(), nodeX, NodeExecutionStatus.completed, 1),
+                        makeExec(UUID.randomUUID(), nodeY, NodeExecutionStatus.completed, 1),
+                        makeExec(UUID.randomUUID(), supervisor, NodeExecutionStatus.completed, 1),
+                        execB));
+
+        List<PredecessorArtifactsResponse> result = service.getCompletedPredecessors(runId, execIdB);
+
+        assertThat(result)
+                .extracting(PredecessorArtifactsResponse::templateNodeId)
+                .containsExactly(nodeA);
     }
 }

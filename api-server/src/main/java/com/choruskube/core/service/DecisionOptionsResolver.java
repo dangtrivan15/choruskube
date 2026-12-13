@@ -1,5 +1,6 @@
 package com.choruskube.core.service;
 
+import com.choruskube.core.model.enums.EdgeKind;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
@@ -60,6 +61,16 @@ public class DecisionOptionsResolver {
             }
         }
         return options;
+    }
+
+    /**
+     * Whether a snapshot edge is one of the Supervisor's {@code escalate} or {@code re_route} edges. They
+     * reach every node, so a predecessor walk over them would make the Supervisor and every agent each
+     * other's inputs; the orchestrator's readiness rule leaves them out too.
+     */
+    public static boolean isSupervisorEdge(JsonNode edge) {
+        String kind = edge.path("kind").asText("");
+        return EdgeKind.escalate.name().equals(kind) || EdgeKind.re_route.name().equals(kind);
     }
 
     /** The template's Supervisor node, or {@code null} if it declares none. */

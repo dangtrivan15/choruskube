@@ -10,6 +10,7 @@ import com.choruskube.core.config.WorkflowClientRegistry;
 import com.choruskube.core.dto.EdgeStateEntry;
 import com.choruskube.core.dto.InternalEdgeStatesRequest;
 import com.choruskube.core.exception.BadRequestException;
+import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
@@ -18,6 +19,7 @@ import com.choruskube.core.repository.WorkflowRunRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -83,6 +85,45 @@ class InternalRunServiceEdgeStatesTest extends SharedContextTest {
         String stored = runRepo.findById(run.getId()).orElseThrow().getEdgeStates();
         assertThat(objectMapper.readTree(stored)).isEqualTo(objectMapper.valueToTree(edges));
         verify(runEventPublisher).publishEdgeStatesChanged(run.getId());
+    }
+
+    @Test
+    void aReportLeavesTheRunsOtherColumnsAsAnotherWriterLeftThem() {
+        // Written behind this persistence context, as a concurrent status write or cancel would be.
+        Instant completedAt = Instant.parse("2026-12-13T10:00:00Z");
+        entityManager
+                .createNativeQuery("UPDATE workflow_run SET status = 'completed', completed_at = :at,"
+                        + " story_spec_version = 3 WHERE id = :id")
+                .setParameter("at", completedAt)
+                .setParameter("id", run.getId())
+                .executeUpdate();
+
+        internalRunService.updateEdgeStates(
+                run.getId(), new InternalEdgeStatesRequest(List.of(new EdgeStateEntry(UUID.randomUUID(), "arrived"))));
+
+        entityManager.flush();
+        entityManager.clear();
+        WorkflowRun stored = runRepo.findById(run.getId()).orElseThrow();
+        assertThat(stored.getStatus()).isEqualTo(WorkflowRunStatus.completed);
+        assertThat(stored.getCompletedAt()).isEqualTo(completedAt);
+        assertThat(stored.getStorySpecVersion()).isEqualTo(3);
+        assertThat(stored.getEdgeStates()).isNotNull();
+    }
+
+    @Test
+    void aReportForAnUnknownOrDeletedRunIsNotFound() {
+        var req = new InternalEdgeStatesRequest(List.of(new EdgeStateEntry(UUID.randomUUID(), "arrived")));
+        entityManager
+                .createNativeQuery("UPDATE workflow_run SET deleted_at = now() WHERE id = :id")
+                .setParameter("id", run.getId())
+                .executeUpdate();
+        entityManager.clear();
+
+        assertThatThrownBy(() -> internalRunService.updateEdgeStates(UUID.randomUUID(), req))
+                .isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> internalRunService.updateEdgeStates(run.getId(), req))
+                .isInstanceOf(NotFoundException.class);
+        verifyNoInteractions(runEventPublisher);
     }
 
     @Test

@@ -473,14 +473,13 @@ public class InternalRunService {
 
             List<GraphRuntimeSnapshotResponse.RuntimeEdge> edges = new ArrayList<>();
             for (JsonNode e : snapshot.path("edges")) {
+                JsonNode kind = e.path("kind");
                 edges.add(new GraphRuntimeSnapshotResponse.RuntimeEdge(
                         UUID.fromString(e.get("template_edge_id").asText()),
                         UUID.fromString(e.get("source_node_id").asText()),
                         UUID.fromString(e.get("target_node_id").asText()),
                         e.path("condition").asText(null),
-                        e.path("kind").isNull() || e.path("kind").isMissingNode()
-                                ? null
-                                : EdgeKind.valueOf(e.get("kind").asText())));
+                        kind.isNull() || kind.isMissingNode() ? null : EdgeKind.valueOf(kind.asText())));
             }
 
             Map<String, Object> inputs = Map.of();
@@ -682,6 +681,9 @@ public class InternalRunService {
                 UUID current = queue.poll();
                 if (edges != null) {
                     for (var edge : edges) {
+                        if (DecisionOptionsResolver.isSupervisorEdge(edge)) {
+                            continue;
+                        }
                         UUID tgtId = UUID.fromString(edge.get("target_node_id").asText());
                         if (tgtId.equals(current)) {
                             UUID srcId =
@@ -1224,12 +1226,6 @@ public class InternalRunService {
         return null;
     }
 
-    /** A Supervisor's generated edges are not a decision the node must make: they are taken only by escalating or routing. */
-    private static boolean isSupervisorEdge(com.fasterxml.jackson.databind.JsonNode edge) {
-        String kind = edge.path("kind").asText("");
-        return EdgeKind.escalate.name().equals(kind) || EdgeKind.re_route.name().equals(kind);
-    }
-
     private boolean hasConditionalEdges(UUID runId, UUID templateNodeId) {
         try {
             WorkflowRun run =
@@ -1241,7 +1237,8 @@ public class InternalRunService {
                 if (edge.get("source_node_id").asText().equals(templateNodeId.toString())
                         && edge.has("condition")
                         && !edge.get("condition").isNull()
-                        && !isSupervisorEdge(edge)) {
+                        // Taken only by escalating or routing, so not a decision the node must make.
+                        && !DecisionOptionsResolver.isSupervisorEdge(edge)) {
                     return true;
                 }
             }
@@ -1286,20 +1283,21 @@ public class InternalRunService {
 
     @Transactional
     public void updateEdgeStates(UUID runId, InternalEdgeStatesRequest req) {
-        WorkflowRun run =
-                runRepo.findById(runId).orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId));
         List<EdgeStateEntry> edges = req.edges() == null ? List.of() : req.edges();
         for (EdgeStateEntry e : edges) {
             if (e == null || e.templateEdgeId() == null || e.state() == null || !EDGE_STATES.contains(e.state())) {
                 throw new BadRequestException("Edge state must be one of arrived, wont_come, not_yet");
             }
         }
+        String states;
         try {
-            run.setEdgeStates(objectMapper.writeValueAsString(edges));
+            states = objectMapper.writeValueAsString(edges);
         } catch (JsonProcessingException e) {
             throw new BadRequestException("Edge states could not be serialized");
         }
-        runRepo.save(run);
+        if (runRepo.setEdgeStates(runId, states) == 0) {
+            throw new NotFoundException("Workflow run not found: " + runId);
+        }
         eventPublisher.publishEdgeStatesChanged(runId);
     }
 

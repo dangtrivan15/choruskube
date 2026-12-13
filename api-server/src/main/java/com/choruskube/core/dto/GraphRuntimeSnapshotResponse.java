@@ -62,5 +62,9 @@ public record GraphRuntimeSnapshotResponse(
             String outputSpec) {}
 
     public record RuntimeEdge(
-            UUID templateEdgeId, UUID sourceNodeId, UUID targetNodeId, String condition, EdgeKind kind) {}
+            UUID templateEdgeId,
+            UUID sourceNodeId,
+            UUID targetNodeId,
+            String condition,
+            @Nullable EdgeKind kind) {}
 }

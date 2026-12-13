@@ -1,6 +1,7 @@
 package com.choruskube.core.model;
 
 import com.choruskube.core.model.enums.EdgeKind;
+import jakarta.annotation.Nullable;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -77,6 +78,7 @@ public class TemplateEdge {
         this.condition = condition;
     }
 
+    @Nullable
     public EdgeKind getKind() {
         return kind;
     }

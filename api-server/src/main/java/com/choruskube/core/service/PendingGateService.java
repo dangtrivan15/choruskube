@@ -167,8 +167,9 @@ public class PendingGateService {
                 // three cannot drift.
                 decisionOptions = decisionOptionsResolver.resolve(snapshot, exec.getTemplateNodeId());
 
-                // The Supervisor has no inbound edges, so predecessorOutputs above is empty for
-                // it — this is the replacement context, built only when this gate IS the hub.
+                // The walk above skips escalate edges, the only ones into the Supervisor, so its
+                // predecessorOutputs is empty — this is the replacement context, built only when this
+                // gate IS the hub.
                 JsonNode hub = decisionOptionsResolver.findRoutingHub(snapshot);
                 if (hub != null
                         && hub.get("template_node_id")
@@ -213,6 +214,9 @@ public class PendingGateService {
         // Find direct predecessors (one level)
         Set<UUID> predecessorNodeIds = new LinkedHashSet<>();
         for (JsonNode edge : edgesArr) {
+            if (DecisionOptionsResolver.isSupervisorEdge(edge)) {
+                continue;
+            }
             UUID tgtId = UUID.fromString(edge.get("target_node_id").asText());
             if (tgtId.equals(targetNodeId)) {
                 UUID srcId = UUID.fromString(edge.get("source_node_id").asText());
