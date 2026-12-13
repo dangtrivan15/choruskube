@@ -448,10 +448,10 @@ class StorySpecVersionRepositoryTest extends SharedContextTest {
     @Test
     void workflowRun_findsRunsByStoryAndStatus_skippingDeleted() {
         Story story = newStory("run-finders");
-        WorkflowRun running = newRun(story.getId(), WorkflowRunStatus.running);
-        newRun(story.getId(), WorkflowRunStatus.completed);
         WorkflowRun deleted = newRun(story.getId(), WorkflowRunStatus.running);
         jdbc.update("UPDATE workflow_run SET deleted_at = now() WHERE id = ?", deleted.getId());
+        WorkflowRun running = newRun(story.getId(), WorkflowRunStatus.running);
+        newRun(story.getId(), WorkflowRunStatus.completed);
 
         assertThat(runRepo.findByStoryIdInAndStatusInAndDeletedAtIsNull(
                         List.of(story.getId()), List.of(WorkflowRunStatus.running, WorkflowRunStatus.pending)))
