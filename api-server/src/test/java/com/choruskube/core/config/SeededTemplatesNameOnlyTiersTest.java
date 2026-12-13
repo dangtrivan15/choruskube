@@ -24,7 +24,8 @@ class SeededTemplatesNameOnlyTiersTest extends SharedContextTest {
             GraphIds.STORY_DESIGN, BaseStoryDesignSeeder.VERSION,
             GraphIds.TASK_DELIVERY, BaseTaskDeliverySeeder.VERSION,
             GraphIds.ROADMAP_PROVISIONER, BaseRoadmapProvisionerSeeder.VERSION,
-            GraphIds.DELIVERY_CHECK, BaseDeliveryCheckSeeder.VERSION);
+            GraphIds.DELIVERY_CHECK, BaseDeliveryCheckSeeder.VERSION,
+            GraphIds.STORY_RUN, BaseStoryRunSeeder.VERSION);
 
     private static final Set<String> TIERS = Set.of(ModelTiers.DEEP, ModelTiers.FAST);
     private static final Pattern CLAUDE_MODEL = Pattern.compile("(?i)\\b(opus|sonnet|haiku)\\b");

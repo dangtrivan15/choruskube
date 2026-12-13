@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/temporal"
 
 	"github.com/dangtrivan15/choruskube/orchestrator/internal/activity"
@@ -44,6 +45,23 @@ func TestBuildPromptVariables_NoInputs(t *testing.T) {
 
 	assert.NotContains(t, vars, "run.repo_url")
 	assert.Contains(t, vars, "run.id")
+}
+
+func TestBuildPromptVariables_ExposesScalarConfigOverrides(t *testing.T) {
+	nodeID := uuid.New()
+	snap, err := ParseSnapshot(`{"nodes": [{"templateNodeId": "` + nodeID.String() + `", "label": "build",
+		"configOverrides": {"max_parallel_tasks": 3, "needs_pr": "true", "story_task_check": true,
+			"max_turns": 1000000, "drift_recheck": {"route": "x"}, "tags": ["a"]}}]}`)
+	require.NoError(t, err)
+
+	vars := buildPromptVariables(snap, nil, uuid.New(), nodeID, 1)
+
+	assert.Equal(t, "3", vars["node.config.max_parallel_tasks"])
+	assert.Equal(t, "true", vars["node.config.needs_pr"])
+	assert.Equal(t, "true", vars["node.config.story_task_check"])
+	assert.Equal(t, "1000000", vars["node.config.max_turns"], "a JSON number decodes as float64")
+	assert.NotContains(t, vars, "node.config.drift_recheck")
+	assert.NotContains(t, vars, "node.config.tags")
 }
 
 // dispatchedRepos runs a one-AI-node run whose snapshot carries snapshotTail (further top-level

@@ -3,7 +3,8 @@ package com.choruskube.core.config;
 // A prompt edit reaches a database only with a BaseStoryDesignSeeder.VERSION bump.
 final class StoryDesignPrompts {
 
-    static final String DRAFT_STORY_SPEC_PROMPT = """
+    static final String DRAFT_STORY_SPEC_PROMPT =
+            """
             You are designing a Story: writing the one specification its Tasks are built
             from, and breaking the work into those Tasks. Each Task is delivered later by
             its own run, which reads this spec, plans its files against the main branch of
@@ -21,17 +22,7 @@ final class StoryDesignPrompts {
             a revision of an approved spec: follow "Revising an approved spec" below, which
             overrides the rest of this prompt where the two differ.
 
-            Repositories are cloned under /workspace/repo/<name>/ — one subdirectory per
-            repo in this run. Your system prompt's "Repository workspace" section says
-            how to work in them. Per-repo metadata (including each repo's test_command)
-            is in /workspace/config.json under the "repos" array.
-
-            Read each repo's architecture, patterns and conventions before writing. When
-            the run has several repos, explore them in parallel with one `ask_repos` call,
-            one request per repo, and consolidate the answers before you draft. Choose
-            each request's `model`: `fast` for mechanical exploration, `deep` for
-            anything needing judgment about architecture, ambiguous requirements or
-            cross-cutting tradeoffs.
+            """ + StoryRunPrompts.REPOSITORY_PARAGRAPH + """
 
             The run that delivers each Task carries the parts of this spec its change needs
             into each repo (decision records, the architecture doc, pull request bodies), so

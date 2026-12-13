@@ -24,14 +24,16 @@ class RepoSessionsTemplatesTest extends SharedContextTest {
             GraphIds.STORY_DESIGN, BaseStoryDesignSeeder.VERSION,
             GraphIds.TASK_DELIVERY, BaseTaskDeliverySeeder.VERSION,
             GraphIds.FEATURE_DEVELOPMENT, BaseFeatureDevSeeder.CURRENT_VERSION,
-            GraphIds.ROADMAP_PROVISIONER, BaseRoadmapProvisionerSeeder.VERSION);
+            GraphIds.ROADMAP_PROVISIONER, BaseRoadmapProvisionerSeeder.VERSION,
+            GraphIds.STORY_RUN, BaseStoryRunSeeder.VERSION);
 
     /** The node in each template that explores the repos before writing. */
     private static final Map<String, String> EXPLORING_NODE = Map.ofEntries(
             entry(GraphIds.STORY_DESIGN, StoryDesignGraph.DRAFT),
             entry(GraphIds.TASK_DELIVERY, TaskDeliveryGraph.ANALYZE),
             entry(GraphIds.FEATURE_DEVELOPMENT, "draft_spec_and_plan"),
-            entry(GraphIds.ROADMAP_PROVISIONER, "roadmap_analyzer"));
+            entry(GraphIds.ROADMAP_PROVISIONER, "roadmap_analyzer"),
+            entry(GraphIds.STORY_RUN, StoryRunGraph.PLAN));
 
     /**
      * A command that changes a repo or runs `gh`: with several repos, only that repo's session may run it. Matched
@@ -152,7 +154,7 @@ class RepoSessionsTemplatesTest extends SharedContextTest {
         latestNodes().stream()
                 .filter(n -> n.label().equals(TaskDeliveryGraph.IMPLEMENT))
                 .forEach(nodes::add);
-        assertThat(nodes).as("four exploring nodes and two Implement nodes").hasSize(6);
+        assertThat(nodes).as("five exploring nodes and two Implement nodes").hasSize(7);
         assertThat(nodes).allSatisfy(n -> assertThat(n.collapsedPrompt())
                 .as("%s: the root loads a deferred tool only by searching for its name", n.name())
                 .contains("`ask_repos`"));

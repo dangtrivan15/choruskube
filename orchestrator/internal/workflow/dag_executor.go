@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strconv"
 	"strings"
 	"time"
 
@@ -2281,6 +2282,11 @@ func buildPromptVariables(
 	node, ok := GetNodeByID(snap, nodeID)
 	if ok {
 		vars["node.label"] = node.Label
+		for k, v := range node.ConfigOverrides {
+			if s, scalar := scalarConfigValue(v); scalar {
+				vars["node.config."+k] = s
+			}
+		}
 	}
 
 	// Populate run.* variables from snapshot inputs
@@ -2296,6 +2302,21 @@ func buildPromptVariables(
 	}
 
 	return vars
+}
+
+// scalarConfigValue renders a config_overrides value for a {node.config.<key>} placeholder; an
+// object or array has no one-line form, so its placeholder stays unresolved and fails the node.
+// A JSON number decodes as float64, which %v would print as 1e+06 from a million up.
+func scalarConfigValue(v interface{}) (string, bool) {
+	switch val := v.(type) {
+	case string:
+		return val, true
+	case bool:
+		return strconv.FormatBool(val), true
+	case float64:
+		return strconv.FormatFloat(val, 'f', -1, 64), true
+	}
+	return "", false
 }
 
 // extractConfigField extracts a string field from config overrides map

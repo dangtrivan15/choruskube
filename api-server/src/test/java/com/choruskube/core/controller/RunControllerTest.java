@@ -142,7 +142,11 @@ public class RunControllerTest extends SharedContextTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"story-design, Starts from a Story", "task-delivery, Starts from a Task"})
+    @CsvSource({
+        "story-design, Starts from a Story",
+        "task-delivery, Starts from a Task",
+        "story-run, Starts from a Story: use Start run"
+    })
     void startRun_roadmapStartedTemplate_isRefused(String graphId, String reason) throws Exception {
         GraphTemplate template = graphTemplateRepo
                 .findFirstByGraphIdOrderByVersionDesc(graphId)

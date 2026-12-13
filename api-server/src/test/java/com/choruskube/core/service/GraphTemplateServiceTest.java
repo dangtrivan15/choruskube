@@ -160,6 +160,7 @@ class GraphTemplateServiceTest {
                         makeTemplate("Story Design", "story-design", 2),
                         makeTemplate("Task Delivery", "task-delivery", 2),
                         makeTemplate("Delivery Check", "delivery-check", 1),
+                        makeTemplate("Story Run", "story-run", 1),
                         makeTemplate("Story Design copy", "story-design-copy", 1)));
 
         List<GraphTemplateResponse> result = service.list(true);
@@ -171,6 +172,7 @@ class GraphTemplateServiceTest {
                         tuple("story-design", "Starts from a Story: use Design Story on the Story's page."),
                         tuple("task-delivery", "Starts from a Task: use Start on the Task's page."),
                         tuple("delivery-check", "Starts from a Task: use Close as delivered on the Task's page."),
+                        tuple("story-run", "Starts from a Story: use Start run on the Story's page."),
                         tuple("story-design-copy", null));
     }
 
