@@ -77,6 +77,18 @@ class TemplateWriterTest {
     }
 
     @Test
+    void aSecondEndForTheSameTemplateIsTheFirstNode() {
+        InMemoryGraph graph = new InMemoryGraph();
+        GraphTemplate t = named(graph);
+
+        TemplateNode first = graph.writer.end(t);
+        TemplateNode second = graph.writer.end(t);
+
+        assertThat(second).isSameAs(first);
+        assertThat(graph.nodes()).filteredOn(n -> "end".equals(n.getLabel())).hasSize(1);
+    }
+
+    @Test
     void finishWritesTheSupervisorsEdgesAndRefusesAnInvalidTemplate() {
         InMemoryGraph graph = new InMemoryGraph();
         GraphTemplate t = named(graph);

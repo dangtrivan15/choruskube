@@ -289,6 +289,10 @@ class E2eTestDataSeederTest extends SharedContextTest {
             assertThat(edges).as(t.getGraphId()).allSatisfy(e -> assertThat(e.getKind())
                     .as("%s edge kind", t.getGraphId())
                     .isNotNull());
+            assertThat(templateNodeRepo.findByGraphTemplateId(t.getId()))
+                    .as("%s End nodes", t.getGraphId())
+                    .filteredOn(n -> "end".equals(n.getLabel()))
+                    .hasSizeLessThanOrEqualTo(1);
             assertThat(graphValidationService
                             .validate(templateNodeRepo.findByGraphTemplateId(t.getId()), edges)
                             .errors())

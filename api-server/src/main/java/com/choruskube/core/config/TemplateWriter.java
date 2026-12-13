@@ -100,6 +100,11 @@ public final class TemplateWriter {
 
     /** The template's one End node: a run that reaches it is finished. */
     public TemplateNode end(GraphTemplate t) {
+        for (TemplateNode existing : writtenFor(t).nodes()) {
+            if (END_LABEL.equals(existing.getLabel())) {
+                return existing;
+            }
+        }
         NodeDefinition def = nodeDefRepo
                 .findFirstByNameAndExecutorTypeOrderByIdAsc(END_DEFINITION, ExecutorType.human)
                 .orElseGet(() -> nodeDef(
