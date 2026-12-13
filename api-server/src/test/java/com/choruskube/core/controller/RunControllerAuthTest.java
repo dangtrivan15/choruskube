@@ -4,6 +4,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.choruskube.core.SharedContextTest;
+import com.choruskube.core.TemplateEnds;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.NodeDefinition;
 import com.choruskube.core.model.TemplateNode;
@@ -44,6 +45,9 @@ class RunControllerAuthTest extends SharedContextTest {
     private TemplateNodeRepository templateNodeRepo;
 
     @Autowired
+    private com.choruskube.core.repository.TemplateEdgeRepository templateEdgeRepo;
+
+    @Autowired
     private WorkflowRunRepository runRepo;
 
     private GraphTemplate template;
@@ -73,7 +77,8 @@ class RunControllerAuthTest extends SharedContextTest {
         tn.setLabel("auth-test-node");
         tn.setConfigOverrides("{}");
         tn.setEntrypoint(true);
-        templateNodeRepo.save(tn);
+        tn = templateNodeRepo.save(tn);
+        TemplateEnds.endAfter(templateNodeRepo, templateEdgeRepo, template, tn, null);
 
         run = new WorkflowRun();
         run.setGraphTemplateId(template.getId());

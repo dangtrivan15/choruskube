@@ -8,37 +8,31 @@ import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 /**
- * Shared resolver for "what decisions are legal for this node" — the union of a node's outgoing
- * edge conditions, its configured {@code terminal_decisions}, and the implicit
- * Supervisor vocabulary (dynamic routing, not edge topology): every AI node gains
- * {@link #ESCALATE_DECISION} when the template declares a Supervisor (a human node with {@code
- * config_overrides.routing_hub: true} and no edges of its own), and the Supervisor itself gains a
- * {@code route:<label>} decision for every other node in the template. Every call site that
- * computes decision validity (gate presentation, decision submission, the agent-facing
- * valid-decisions endpoint) delegates here instead of re-deriving the rule inline, so the three
- * can't drift apart.
- *
- * <p>A node opts into a terminal decision by listing it (case-insensitively matched, same
- * convention as edge-condition matching) in its {@code config_overrides.terminal_decisions} JSON
- * array — see {@code orchestrator/internal/workflow/graph.go}'s {@code EvaluateEdges} for the
- * matching logic on the routing side.
+ * Shared resolver for "what decisions are legal for this node": the conditions of its outgoing
+ * edges, in edge order. The Supervisor's {@code escalate} and {@code route:<label>} decisions are
+ * the conditions of the {@code escalate} and {@code re_route} edges the template declares, so
+ * nothing is implied from the node's role. Every call site that computes decision validity (gate
+ * presentation, decision submission, the agent-facing valid-decisions endpoint) delegates here
+ * instead of re-deriving the rule inline, so the three can't drift apart.
  */
 @Component
 public class DecisionOptionsResolver {
 
-    static final String TERMINAL_DECISIONS_KEY = "terminal_decisions";
     static final String ROUTING_HUB_KEY = "routing_hub";
     static final String END_KEY = "end";
 
-    /** Implicit decision offered to every AI node in a template that declares a Supervisor. */
+    /** The condition of an {@code escalate} edge, from an agent node to the Supervisor. */
     public static final String ESCALATE_DECISION = "escalate";
 
-    /** Prefix of the Supervisor's implicit routing decisions: {@code route:<target label>}. */
+    /** Prefix of the Supervisor's routing decisions: {@code route:<target label>}. */
     public static final String ROUTE_PREFIX = "route:";
 
+    private static final String BLOCKED_DECISION = "blocked";
+
     /**
-     * The ordered, de-duplicated set of decisions this node may submit: its outgoing edge
-     * conditions, then its {@code terminal_decisions}, then the implicit Supervisor decisions.
+     * The ordered, case-insensitively de-duplicated conditions of the node's outgoing edges, without
+     * {@code blocked} for a human node: a person approves or sends back, and ends a run as blocked
+     * only through an agent's report.
      *
      * @param snapshot a full graph runtime snapshot as produced by {@code GraphSnapshotBuilder}
      *     (snake_case field names), or {@code null}
@@ -47,6 +41,9 @@ public class DecisionOptionsResolver {
     public List<String> resolve(JsonNode snapshot, UUID sourceNodeId) {
         JsonNode nodesArr = snapshot == null ? null : snapshot.get("nodes");
         JsonNode edgesArr = snapshot == null ? null : snapshot.get("edges");
+        JsonNode sourceNode = findNode(nodesArr, sourceNodeId);
+        boolean human = sourceNode != null
+                && "human".equalsIgnoreCase(sourceNode.path("executor_type").asText());
 
         List<String> options = new ArrayList<>();
         if (edgesArr != null) {
@@ -54,40 +51,13 @@ public class DecisionOptionsResolver {
                 if (edge.get("source_node_id").asText().equals(sourceNodeId.toString())
                         && edge.has("condition")
                         && !edge.get("condition").isNull()) {
-                    addIfAbsent(options, edge.get("condition").asText());
+                    String condition = edge.get("condition").asText();
+                    if (human && BLOCKED_DECISION.equalsIgnoreCase(condition)) {
+                        continue;
+                    }
+                    addIfAbsent(options, condition);
                 }
             }
-        }
-
-        JsonNode sourceNode = findNode(nodesArr, sourceNodeId);
-        JsonNode overrides = configOverridesOf(sourceNode);
-        if (overrides != null && overrides.has(TERMINAL_DECISIONS_KEY)) {
-            JsonNode terminalDecisions = overrides.get(TERMINAL_DECISIONS_KEY);
-            if (terminalDecisions.isArray()) {
-                for (JsonNode decision : terminalDecisions) {
-                    addIfAbsent(options, decision.asText());
-                }
-            }
-        }
-
-        JsonNode hub = findRoutingHub(snapshot);
-        if (hub == null || sourceNode == null) {
-            return options;
-        }
-        if (isRoutingHub(sourceNode)) {
-            // The Supervisor routes to any node of work: not itself, not End (no stored edge backs it). Order follows
-            // the nodes array so the
-            // picker reads in template order.
-            for (JsonNode node : nodesArr) {
-                if (isRoutingHub(node) || isEnd(node)) {
-                    continue;
-                }
-                addIfAbsent(options, ROUTE_PREFIX + node.path("label").asText());
-            }
-        } else if ("ai".equalsIgnoreCase(sourceNode.path("executor_type").asText())) {
-            // Script nodes have no agent session and cannot author escalation.md; human nodes
-            // already have a human present.
-            addIfAbsent(options, ESCALATE_DECISION);
         }
         return options;
     }
@@ -165,11 +135,6 @@ public class DecisionOptionsResolver {
     private boolean isRoutingHub(JsonNode node) {
         JsonNode overrides = configOverridesOf(node);
         return overrides != null && isStrictlyTrue(overrides.path(ROUTING_HUB_KEY));
-    }
-
-    private boolean isEnd(JsonNode node) {
-        JsonNode overrides = configOverridesOf(node);
-        return overrides != null && isStrictlyTrue(overrides.path(END_KEY));
     }
 
     private static boolean isStrictlyTrue(JsonNode value) {

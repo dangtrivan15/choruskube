@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.choruskube.core.SharedContextTest;
+import com.choruskube.core.TemplateEnds;
 import com.choruskube.core.config.InternalAuthFilter;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.NodeDefinition;
@@ -79,6 +80,9 @@ class RunStartAttachmentE2ETest extends SharedContextTest {
     private TemplateNodeRepository templateNodeRepo;
 
     @Autowired
+    private com.choruskube.core.repository.TemplateEdgeRepository templateEdgeRepo;
+
+    @Autowired
     private WorkflowRunRepository runRepo;
 
     @Autowired
@@ -123,7 +127,8 @@ class RunStartAttachmentE2ETest extends SharedContextTest {
         templateNode.setLabel("Attach Seam Node");
         templateNode.setConfigOverrides("{}");
         templateNode.setEntrypoint(true);
-        templateNodeRepo.save(templateNode);
+        templateNode = templateNodeRepo.save(templateNode);
+        TemplateEnds.endAfter(templateNodeRepo, templateEdgeRepo, template, templateNode, null);
     }
 
     @Test

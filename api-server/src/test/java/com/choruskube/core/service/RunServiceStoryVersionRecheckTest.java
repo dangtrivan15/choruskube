@@ -100,10 +100,9 @@ class RunServiceStoryVersionRecheckTest {
     private final UUID taskId = UUID.randomUUID();
     private final UUID storyId = UUID.randomUUID();
 
-    private static final String STORY_RECHECK_GATE =
-            "{\"terminal_decisions\":[\"approved\"]," + "\"story_version_recheck\":{\"route\":\"rereview\"}}";
+    private static final String STORY_RECHECK_GATE = "{" + "\"story_version_recheck\":{\"route\":\"rereview\"}}";
 
-    private static final String PLAIN_GATE = "{\"terminal_decisions\":[\"approved\"]}";
+    private static final String PLAIN_GATE = "{}";
 
     @BeforeEach
     void setUp() {
@@ -189,7 +188,9 @@ class RunServiceStoryVersionRecheckTest {
         when(runRepo.findById(runId)).thenReturn(Optional.of(run));
         String snapshot = """
                 {"nodes":[{"template_node_id":"%s","label":"final_approval","executor_type":"human","timeout_seconds":86400,"config_overrides":%s}],
-                 "edges":[{"source_node_id":"%s","target_node_id":"%s","condition":"rereview"}]}""".formatted(templateNodeId, gateConfig, templateNodeId, UUID.randomUUID());
+                 "edges":[{"source_node_id":"%s","target_node_id":"%s","condition":"rereview"},
+                  {"source_node_id":"%s","target_node_id":"%s","condition":"approved","kind":"end"}]}""".formatted(
+                templateNodeId, gateConfig, templateNodeId, UUID.randomUUID(), templateNodeId, UUID.randomUUID());
         when(snapshotBuilder.buildSnapshotForRun(run)).thenReturn(snapshot);
         when(workflowClient.newUntypedWorkflowStub("test-workflow-id")).thenReturn(workflowStub);
         return run;
@@ -454,8 +455,7 @@ class RunServiceStoryVersionRecheckTest {
         NodeExecution exec = stubExec();
         exec.setFinalizeMode("async");
         stubRun(
-                "{\"terminal_decisions\":[\"approved\"],\"merge_pull_requests\":\"squash\","
-                        + "\"story_version_recheck\":{\"route\":\"rereview\"}}",
+                "{\"merge_pull_requests\":\"squash\"," + "\"story_version_recheck\":{\"route\":\"rereview\"}}",
                 taskId,
                 1);
         currentVersion(2);

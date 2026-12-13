@@ -74,7 +74,7 @@ public class InternalRoadmapProposalService {
     public RoadmapProposalValidationResponse validate(UUID runId, UUID nodeExecId, JsonNode body) {
         requireCallerInRun(runId, nodeExecId);
         RoadmapGateResolver.RoadmapGate gate = gateResolver
-                .forRun(runId)
+                .forExecution(runId, nodeExecId)
                 .orElseThrow(() -> new ConflictException(
                         "This workflow has no roadmap review gate, so a proposal would never be reviewed. File a"
                                 + " GitHub issue for deferred work instead."));

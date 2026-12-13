@@ -105,16 +105,14 @@ class RunServiceAsyncGateTest {
     private WorkflowRun run;
     private NodeExecution exec;
 
-    private static final String RECHECK_AND_MATERIALIZE_GATE = "{\"terminal_decisions\":[\"approved\"],"
+    private static final String RECHECK_AND_MATERIALIZE_GATE = "{"
             + "\"materialize\":\"roadmap_extension\",\"merge_pull_requests\":\"squash\","
             + "\"drift_recheck\":{\"route\":\"rereview\",\"stamp\":\"if_unchanged\"}}";
-    private static final String PLAIN_GATE = "{\"terminal_decisions\":[\"approved\"]}";
-    private static final String MERGE_ONLY_GATE =
-            "{\"terminal_decisions\":[\"approved\"],\"merge_pull_requests\":\"squash\"}";
-    private static final String RECHECK_ONLY_GATE = "{\"terminal_decisions\":[\"approved\"],"
-            + "\"drift_recheck\":{\"route\":\"rereview\",\"stamp\":\"if_unchanged\"}}";
-    private static final String MATERIALIZE_ONLY_GATE =
-            "{\"terminal_decisions\":[\"approved\"],\"materialize\":\"roadmap_extension\"}";
+    private static final String PLAIN_GATE = "{}";
+    private static final String MERGE_ONLY_GATE = "{\"merge_pull_requests\":\"squash\"}";
+    private static final String RECHECK_ONLY_GATE =
+            "{" + "\"drift_recheck\":{\"route\":\"rereview\",\"stamp\":\"if_unchanged\"}}";
+    private static final String MATERIALIZE_ONLY_GATE = "{\"materialize\":\"roadmap_extension\"}";
 
     @BeforeEach
     void setUp() {
@@ -190,10 +188,11 @@ class RunServiceAsyncGateTest {
         run.setStatus(WorkflowRunStatus.running);
         run.setExternalRunId("wf-1");
         when(runRepo.findById(runId)).thenReturn(Optional.of(run));
-        when(snapshotBuilder.buildSnapshotForRun(run))
-                .thenReturn("""
+        when(snapshotBuilder.buildSnapshotForRun(run)).thenReturn("""
                 {"nodes":[{"template_node_id":"%s","label":"final_approval","executor_type":"human","config_overrides":%s}],
-                 "edges":[{"source_node_id":"%s","target_node_id":"%s","condition":"rereview"}]}""".formatted(templateNodeId, nodeConfig, templateNodeId, UUID.randomUUID()));
+                 "edges":[{"source_node_id":"%s","target_node_id":"%s","condition":"rereview"},
+                  {"source_node_id":"%s","target_node_id":"%s","condition":"approved","kind":"end"}]}""".formatted(
+                templateNodeId, nodeConfig, templateNodeId, UUID.randomUUID(), templateNodeId, UUID.randomUUID()));
     }
 
     private String signalled() {

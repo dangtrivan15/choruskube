@@ -185,7 +185,14 @@ class RunServiceRoadmapMaterializationTest {
                 nodeConfigOverridesJson == null ? "" : ",\"config_overrides\":" + nodeConfigOverridesJson;
         String snapshot = """
                 {"nodes":[{"template_node_id":"%s","label":"roadmap_human_gate","executor_type":"human","timeout_seconds":86400%s}],
-                 "edges":[{"source_node_id":"%s","target_node_id":"%s","condition":"rejected"}]}""".formatted(templateNodeId, configOverridesField, templateNodeId, UUID.randomUUID());
+                 "edges":[{"source_node_id":"%s","target_node_id":"%s","condition":"rejected"},
+                  {"source_node_id":"%s","target_node_id":"%s","condition":"approved","kind":"end"}]}""".formatted(
+                        templateNodeId,
+                        configOverridesField,
+                        templateNodeId,
+                        UUID.randomUUID(),
+                        templateNodeId,
+                        UUID.randomUUID());
         when(snapshotBuilder.buildSnapshotForRun(run)).thenReturn(snapshot);
         lenient()
                 .when(workflowClient.newUntypedWorkflowStub("test-workflow-id"))
@@ -193,8 +200,7 @@ class RunServiceRoadmapMaterializationTest {
         return run;
     }
 
-    private static final String MATERIALIZE_GATE_CONFIG =
-            "{\"terminal_decisions\":[\"approved\"],\"materialize\":\"roadmap_candidates\"}";
+    private static final String MATERIALIZE_GATE_CONFIG = "{\"materialize\":\"roadmap_candidates\"}";
 
     private static RoadmapCandidatesDocument sampleCandidates() {
         return new RoadmapCandidatesDocument(
@@ -354,10 +360,10 @@ class RunServiceRoadmapMaterializationTest {
     @Test
     void approvedDecisionOnNodeWithoutMaterializeMarker_neverMaterializes() {
         stubExec();
-        // terminal_decisions present (so "approved" validates) but no "materialize" key —
+        // an approved edge (so "approved" validates) but no "materialize" key —
         // cross-template leakage regression: a shared decision string must not trigger
         // materialization on a node that isn't configured for it.
-        stubRun("{\"terminal_decisions\":[\"approved\"]}");
+        stubRun("{}");
 
         service.signalHumanDecision(runId, nodeExecId, new SignalRequest("approved", null, null, sampleCandidates()));
 

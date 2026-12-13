@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.choruskube.core.SharedContextTest;
+import com.choruskube.core.TemplateEnds;
 import com.choruskube.core.model.GitRepo;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.NodeDefinition;
@@ -126,7 +127,8 @@ public class RunControllerTest extends SharedContextTest {
         tn.setLabel("Test Node");
         tn.setConfigOverrides("{}");
         tn.setEntrypoint(true);
-        templateNodeRepo.save(tn);
+        tn = templateNodeRepo.save(tn);
+        TemplateEnds.endAfter(templateNodeRepo, templateEdgeRepo, template, tn, null);
 
         Map<String, Object> body = Map.of("graphTemplateId", template.getId());
 
@@ -187,7 +189,8 @@ public class RunControllerTest extends SharedContextTest {
         tn.setLabel("Test Node");
         tn.setConfigOverrides("{}");
         tn.setEntrypoint(true);
-        templateNodeRepo.save(tn);
+        tn = templateNodeRepo.save(tn);
+        TemplateEnds.endAfter(templateNodeRepo, templateEdgeRepo, template, tn, null);
 
         Map<String, Object> body = Map.of("graphTemplateId", template.getId(), "name", "Add dark mode");
 
@@ -447,6 +450,7 @@ public class RunControllerTest extends SharedContextTest {
         edge.setSourceNodeId(source.getId());
         edge.setTargetNodeId(target.getId());
         edge.setCondition(condition);
+        edge.setKind(com.choruskube.core.model.enums.EdgeKind.forward);
         return templateEdgeRepo.save(edge);
     }
 
@@ -525,12 +529,12 @@ public class RunControllerTest extends SharedContextTest {
         GraphTemplate template = createTemplate("Terminal Decision Gate Template", "terminal-decision-gate-template");
         NodeDefinition nodeDef = createHumanGateNodeDefinition("terminal-decision-gate");
 
-        // Mirrors the Roadmap Provisioner's human gate: "approved" ends the run via
-        // terminal_decisions with no corresponding graph edge, only "rejected" is a real edge.
-        TemplateNode gate = createTemplateNode(
-                template, nodeDef, "Roadmap Human Gate", "{\"terminal_decisions\":[\"approved\"]}", true);
+        // Mirrors the Roadmap Provisioner's human gate: "approved" is an end edge to End, and
+        // "rejected" is the forward edge.
+        TemplateNode gate = createTemplateNode(template, nodeDef, "Roadmap Human Gate", "{}", true);
         TemplateNode rejectedNext = createTemplateNode(template, nodeDef, "After Reject", "{}", false);
         createTemplateEdge(template, gate, rejectedNext, "rejected");
+        TemplateEnds.endAfter(templateNodeRepo, templateEdgeRepo, template, gate, "approved");
 
         WorkflowRun run = new WorkflowRun();
         run.setGraphTemplateId(template.getId());
@@ -554,9 +558,7 @@ public class RunControllerTest extends SharedContextTest {
         List<String> fromRunDetail = decisionOptionsFromRunDetail(runDetail, gate.getId());
         List<String> fromPendingGates = decisionOptionsFromPendingGates(pendingGates, exec.getId());
 
-        // This is the exact shape that was silently broken on the run-detail side before this
-        // fix (edge-less "approved", only "rejected" as a real edge) while already working on
-        // the pending-gates side.
+        // Both views read the same edge conditions, in edge order.
         assertEquals(List.of("rejected", "approved"), fromRunDetail);
         assertEquals(fromPendingGates, fromRunDetail);
     }

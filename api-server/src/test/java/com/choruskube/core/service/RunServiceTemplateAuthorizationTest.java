@@ -130,4 +130,35 @@ class RunServiceTemplateAuthorizationTest {
 
         verify(authService).checkTemplateReadAccess(true, templateId);
     }
+
+    @Test
+    void startRunRefusesATemplateVersionWithUndeclaredEdges() {
+        UUID templateId = UUID.randomUUID();
+        GraphTemplate template = new GraphTemplate();
+        template.setId(templateId);
+        template.setSystem(true);
+        when(graphTemplateRepo.findById(templateId)).thenReturn(Optional.of(template));
+        var a = new com.choruskube.core.model.TemplateNode();
+        a.setId(UUID.randomUUID());
+        a.setLabel("a");
+        a.setEntrypoint(true);
+        var b = new com.choruskube.core.model.TemplateNode();
+        b.setId(UUID.randomUUID());
+        b.setLabel("b");
+        var undeclared = new com.choruskube.core.model.TemplateEdge();
+        undeclared.setSourceNodeId(a.getId());
+        undeclared.setTargetNodeId(b.getId());
+        when(templateNodeRepo.findByGraphTemplateId(templateId)).thenReturn(List.of(a, b));
+        when(edgeRepo.findByGraphTemplateId(templateId)).thenReturn(List.of(undeclared));
+        var realValidation = new GraphValidationService(objectMapper, mock(NodeDefinitionRepository.class));
+        when(validationService.validate(any(), any()))
+                .thenAnswer(
+                        invocation -> realValidation.validate(invocation.getArgument(0), invocation.getArgument(1)));
+
+        var thrown = assertThrows(
+                ValidationException.class,
+                () -> service.startRun(new CreateRunRequest(templateId, Map.of(), "n", null)));
+
+        assertTrue(thrown.getErrors().contains(GraphValidationService.UNDECLARED_KIND));
+    }
 }

@@ -15,8 +15,10 @@ import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.NodeDefinition;
 import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.Story;
+import com.choruskube.core.model.TemplateEdge;
 import com.choruskube.core.model.TemplateNode;
 import com.choruskube.core.model.WorkflowRun;
+import com.choruskube.core.model.enums.EdgeKind;
 import com.choruskube.core.model.enums.ExecutorType;
 import com.choruskube.core.repository.EpicRepository;
 import com.choruskube.core.repository.GitRepoRepository;
@@ -24,6 +26,7 @@ import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.NodeDefinitionRepository;
 import com.choruskube.core.repository.NodeExecutionRepository;
 import com.choruskube.core.repository.StoryRepository;
+import com.choruskube.core.repository.TemplateEdgeRepository;
 import com.choruskube.core.repository.TemplateNodeRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import java.util.UUID;
@@ -67,6 +70,9 @@ class InternalRoadmapProposalControllerTest extends SharedContextTest {
 
     @Autowired
     private TemplateNodeRepository templateNodeRepo;
+
+    @Autowired
+    private TemplateEdgeRepository edgeRepo;
 
     @Autowired
     private GitRepoRepository gitRepoRepo;
@@ -119,6 +125,15 @@ class InternalRoadmapProposalControllerTest extends SharedContextTest {
         return templateNodeRepo.save(tn);
     }
 
+    private void link(GraphTemplate template, TemplateNode from, TemplateNode to) {
+        TemplateEdge edge = new TemplateEdge();
+        edge.setGraphTemplateId(template.getId());
+        edge.setSourceNodeId(from.getId());
+        edge.setTargetNodeId(to.getId());
+        edge.setKind(EdgeKind.forward);
+        edgeRepo.save(edge);
+    }
+
     private GraphTemplate makeTemplate(String graphId) {
         GraphTemplate t = new GraphTemplate();
         t.setGraphId(graphId);
@@ -154,13 +169,14 @@ class InternalRoadmapProposalControllerTest extends SharedContextTest {
         NodeDefinition analyzerDef = makeNodeDef("analyzer", ExecutorType.ai);
         NodeDefinition gateDef = makeNodeDef("gate", ExecutorType.human);
         TemplateNode analyzer = makeNode(template, analyzerDef, "analyzer", true, "{}", null);
-        makeNode(
+        TemplateNode gate = makeNode(
                 template,
                 gateDef,
                 "gate",
                 false,
-                "{\"terminal_decisions\":[\"approved\"],\"materialize\":\"roadmap_candidates\"}",
+                "{\"materialize\":\"roadmap_candidates\"}",
                 "[{\"template_node_label\":\"analyzer\",\"artifacts\":[{\"name\":\"roadmap_candidates.json\"}]}]");
+        link(template, analyzer, gate);
         WorkflowRun run = makeRun(template);
         NodeExecution exec = makeExec(run, analyzer, JOB_SECRET);
 
@@ -183,13 +199,14 @@ class InternalRoadmapProposalControllerTest extends SharedContextTest {
         NodeDefinition analyzerDef = makeNodeDef("analyzer", ExecutorType.ai);
         NodeDefinition gateDef = makeNodeDef("gate", ExecutorType.human);
         TemplateNode analyzer = makeNode(template, analyzerDef, "analyzer", true, "{}", null);
-        makeNode(
+        TemplateNode gate = makeNode(
                 template,
                 gateDef,
                 "gate",
                 false,
-                "{\"terminal_decisions\":[\"approved\"],\"materialize\":\"roadmap_candidates\"}",
+                "{\"materialize\":\"roadmap_candidates\"}",
                 "[{\"template_node_label\":\"analyzer\",\"artifacts\":[{\"name\":\"roadmap_candidates.json\"}]}]");
+        link(template, analyzer, gate);
         WorkflowRun run = makeRun(template);
         NodeExecution exec = makeExec(run, analyzer, JOB_SECRET);
 
@@ -212,13 +229,14 @@ class InternalRoadmapProposalControllerTest extends SharedContextTest {
         NodeDefinition analyzerDef = makeNodeDef("analyzer", ExecutorType.ai);
         NodeDefinition gateDef = makeNodeDef("gate", ExecutorType.human);
         TemplateNode analyzer = makeNode(template, analyzerDef, "analyzer", true, "{}", null);
-        makeNode(
+        TemplateNode gate = makeNode(
                 template,
                 gateDef,
                 "gate",
                 false,
-                "{\"terminal_decisions\":[\"approved\"],\"materialize\":\"roadmap_candidates\"}",
+                "{\"materialize\":\"roadmap_candidates\"}",
                 "[{\"template_node_label\":\"analyzer\",\"artifacts\":[{\"name\":\"roadmap_candidates.json\"}]}]");
+        link(template, analyzer, gate);
         WorkflowRun run = makeRun(template);
         NodeExecution exec = makeExec(run, analyzer, JOB_SECRET);
 

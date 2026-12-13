@@ -191,15 +191,13 @@ public class GraphSnapshotBuilder {
             edgesArray.add(edge);
         }
 
-        // Attach each node's server-resolved decision options — the union of its outgoing edge
-        // conditions and its terminal_decisions config (DecisionOptionsResolver). This is the same
-        // resolver the Approvals/pending-gates endpoint uses, so the run-detail sidebar can render
-        // gates (like the Roadmap Provisioner's edge-less "approved" path) without re-deriving the
-        // rule itself and drifting from the server's answer.
+        // Attach each node's server-resolved decision options: the conditions of its outgoing
+        // edges (DecisionOptionsResolver). The Approvals/pending-gates endpoint uses the same
+        // resolver, so the run-detail sidebar renders gates without re-deriving the rule and
+        // drifting from the server's answer.
         //
-        // resolve() reads the whole snapshot (it must see every node to answer the Supervisor
-        // rules), but we are still building it — so hand it a wrapper over the arrays as they
-        // stand. Both are fully populated by this point, including executor_type and
+        // resolve() reads the snapshot, but we are still building it — so hand it a wrapper over
+        // the arrays as they stand. Both are fully populated by this point, including executor_type and
         // config_overrides, so the wrapper is a faithful stand-in. Built once, not per node.
         ObjectNode resolverView = objectMapper.createObjectNode();
         resolverView.set("nodes", nodesArray);
