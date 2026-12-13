@@ -7,6 +7,7 @@ import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.NodeDefinition;
 import com.choruskube.core.model.TemplateNode;
+import com.choruskube.core.model.enums.EdgeKind;
 import com.choruskube.core.model.enums.ExecutorType;
 import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.NodeDefinitionRepository;
@@ -72,11 +73,11 @@ class BaseTaskDeliverySeederTest extends SharedContextTest {
         return nodeDefRepo.findById(node.getNodeDefinitionId()).orElseThrow();
     }
 
-    // What VERSION 6 seeds: its prompts (shared DeliveryPrompts text included), node configs,
+    // What VERSION 8 seeds: its prompts (shared DeliveryPrompts text included), node configs,
     // input specs and graph. A stored version is never re-seeded, so a change here without a bump
     // leaves existing databases on the old template: bump VERSION and update both pins together.
-    private static final int PINNED_VERSION = 7;
-    private static final String PINNED_SHA256 = "dbde5c79fc515eb2cfc9ef55c102b97c01cacabf102c32c937d17147044e0669";
+    private static final int PINNED_VERSION = 8;
+    private static final String PINNED_SHA256 = "6995ab2efdd2c04a0b6d8ef9cede043d36cd91d966721be7ebac6d4a268cc1ba";
 
     @Test
     void versionTripwire() throws Exception {
@@ -114,8 +115,8 @@ class BaseTaskDeliverySeederTest extends SharedContextTest {
     void wiring() {
         var nodes = templateNodeRepo.findByGraphTemplateId(template().getId());
         var edges = edgeRepo.findByGraphTemplateId(template().getId());
-        assertThat(nodes).hasSize(9);
-        assertThat(edges).hasSize(15);
+        assertThat(nodes).hasSize(10);
+        assertThat(edges).hasSize(28);
 
         assertThat(nodes.stream().filter(TemplateNode::isEntrypoint))
                 .extracting(TemplateNode::getLabel)
@@ -127,23 +128,37 @@ class BaseTaskDeliverySeederTest extends SharedContextTest {
                 .extracting(
                         e -> labelById.get(e.getSourceNodeId()),
                         e -> labelById.get(e.getTargetNodeId()),
-                        e -> e.getCondition())
+                        e -> e.getCondition(),
+                        e -> e.getKind())
                 .containsExactlyInAnyOrder(
-                        tuple("analyze", "implement", "planned"),
-                        tuple("analyze", "task_spec_review", "needs_spec"),
-                        tuple("analyze", "await_story_revision", "story_conflict"),
-                        tuple("await_story_revision", "analyze", "resume"),
-                        tuple("task_spec_review", "approve_task_spec", "approved"),
-                        tuple("task_spec_review", "task_spec_review", "revised"),
-                        tuple("approve_task_spec", "implement", "approved"),
-                        tuple("approve_task_spec", "task_spec_review", "rereview"),
-                        tuple("approve_task_spec", "analyze", "redraft"),
-                        tuple("implement", "code_review", null),
-                        tuple("code_review", "code_review", "revised"),
-                        tuple("code_review", "test", "approved"),
-                        tuple("test", "final_approval", "passed"),
-                        tuple("test", "implement", "failed"),
-                        tuple("final_approval", "code_review", "rereview"));
+                        tuple("analyze", "implement", "planned", EdgeKind.forward),
+                        tuple("analyze", "task_spec_review", "needs_spec", EdgeKind.forward),
+                        tuple("analyze", "await_story_revision", "story_conflict", EdgeKind.forward),
+                        tuple("await_story_revision", "analyze", "resume", EdgeKind.send_back),
+                        tuple("task_spec_review", "approve_task_spec", "approved", EdgeKind.forward),
+                        tuple("task_spec_review", "task_spec_review", "revised", EdgeKind.send_back),
+                        tuple("approve_task_spec", "implement", "approved", EdgeKind.forward),
+                        tuple("approve_task_spec", "task_spec_review", "rereview", EdgeKind.send_back),
+                        tuple("approve_task_spec", "analyze", "redraft", EdgeKind.send_back),
+                        tuple("implement", "code_review", null, EdgeKind.forward),
+                        tuple("code_review", "code_review", "revised", EdgeKind.send_back),
+                        tuple("code_review", "test", "approved", EdgeKind.forward),
+                        tuple("test", "final_approval", "passed", EdgeKind.forward),
+                        tuple("test", "implement", "failed", EdgeKind.send_back),
+                        tuple("final_approval", "code_review", "rereview", EdgeKind.send_back),
+                        tuple("final_approval", "end", "approved", EdgeKind.end),
+                        tuple("analyze", "supervisor", "escalate", EdgeKind.escalate),
+                        tuple("task_spec_review", "supervisor", "escalate", EdgeKind.escalate),
+                        tuple("implement", "supervisor", "escalate", EdgeKind.escalate),
+                        tuple("code_review", "supervisor", "escalate", EdgeKind.escalate),
+                        tuple("supervisor", "analyze", "route:analyze", EdgeKind.re_route),
+                        tuple("supervisor", "task_spec_review", "route:task_spec_review", EdgeKind.re_route),
+                        tuple("supervisor", "approve_task_spec", "route:approve_task_spec", EdgeKind.re_route),
+                        tuple("supervisor", "await_story_revision", "route:await_story_revision", EdgeKind.re_route),
+                        tuple("supervisor", "implement", "route:implement", EdgeKind.re_route),
+                        tuple("supervisor", "code_review", "route:code_review", EdgeKind.re_route),
+                        tuple("supervisor", "test", "route:test", EdgeKind.re_route),
+                        tuple("supervisor", "final_approval", "route:final_approval", EdgeKind.re_route));
     }
 
     @Test
@@ -175,10 +190,12 @@ class BaseTaskDeliverySeederTest extends SharedContextTest {
                 nodes.get(TaskDeliveryGraph.FINAL_APPROVAL).getConfigOverrides());
         assertThat(finalApproval.get("story_version_recheck")).isEqualTo(recheck);
         finalApproval.remove("story_version_recheck");
+        ObjectNode featureDevelopmentFinal = (ObjectNode) objectMapper.readTree(
+                nodesByLabel(featureDevelopment()).get("final_approval").getConfigOverrides());
+        featureDevelopmentFinal.remove("terminal_decisions");
         assertThat(finalApproval)
-                .as("Feature Development's terminal_decisions, materialize, merge_pull_requests and drift_recheck")
-                .isEqualTo(objectMapper.readTree(
-                        nodesByLabel(featureDevelopment()).get("final_approval").getConfigOverrides()));
+                .as("Feature Development's materialize, merge_pull_requests and drift_recheck")
+                .isEqualTo(featureDevelopmentFinal);
     }
 
     @Test

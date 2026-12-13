@@ -28,6 +28,7 @@ public class DecisionOptionsResolver {
 
     static final String TERMINAL_DECISIONS_KEY = "terminal_decisions";
     static final String ROUTING_HUB_KEY = "routing_hub";
+    static final String END_KEY = "end";
 
     /** Implicit decision offered to every AI node in a template that declares a Supervisor. */
     public static final String ESCALATE_DECISION = "escalate";
@@ -143,6 +144,18 @@ public class DecisionOptionsResolver {
         }
         try {
             return isStrictlyTrue(mapper.readTree(configOverridesJson).path(ROUTING_HUB_KEY));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Whether a {@code config_overrides} JSON string declares {@code end: true}; strict boolean, like {@link #isRoutingHub}. */
+    public static boolean isEnd(String configOverridesJson, ObjectMapper mapper) {
+        if (configOverridesJson == null || configOverridesJson.isBlank()) {
+            return false;
+        }
+        try {
+            return isStrictlyTrue(mapper.readTree(configOverridesJson).path(END_KEY));
         } catch (Exception e) {
             return false;
         }

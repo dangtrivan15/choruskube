@@ -36,6 +36,11 @@ final class InMemoryGraph {
             definitions.add(nd);
             return nd;
         });
+        when(nodeDefRepo.findFirstByNameAndExecutorTypeOrderByIdAsc(any(), any()))
+                .thenAnswer(inv -> definitions.stream()
+                        .filter(d ->
+                                d.getName().equals(inv.getArgument(0)) && d.getExecutorType() == inv.getArgument(1))
+                        .findFirst());
         when(templateNodeRepo.save(any(TemplateNode.class))).thenAnswer(inv -> {
             TemplateNode tn = inv.getArgument(0);
             tn.setId(UUID.randomUUID());

@@ -27,7 +27,7 @@ public class BaseTaskDeliverySeeder implements ApplicationRunner {
     // A stored version is never re-seeded: a change to TaskDeliveryGraph, TaskDeliveryPrompts, the
     // shared DeliveryPrompts or the schema below reaches a database only with a bump here, so without
     // one, existing databases silently keep the old template while fresh ones get the new.
-    static final int VERSION = 7;
+    static final int VERSION = 8;
 
     static final String TEMPLATE_NAME = "Task Delivery";
 
@@ -86,5 +86,6 @@ public class BaseTaskDeliverySeeder implements ApplicationRunner {
         template = writer.template(template);
 
         TaskDeliveryGraph.seed(writer, template, Map.of());
+        writer.finish();
     }
 }

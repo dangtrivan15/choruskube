@@ -138,7 +138,7 @@ final class SeededTemplateDigest {
         List<String> edgeEntries = new ArrayList<>();
         for (TemplateEdge edge : edges) {
             edgeEntries.add(labelById.get(edge.getSourceNodeId()) + " -> " + labelById.get(edge.getTargetNodeId())
-                    + " [" + edge.getCondition() + "]");
+                    + " [" + edge.getCondition() + "] {" + edge.getKind() + "}");
         }
         edgeEntries.sort(Comparator.naturalOrder());
         out.put("edges", edgeEntries);

@@ -1192,6 +1192,12 @@ public class InternalRunService {
         return null;
     }
 
+    /** A Supervisor's generated edges are not a decision the node must make: they are taken only by escalating or routing. */
+    private static boolean isSupervisorEdge(com.fasterxml.jackson.databind.JsonNode edge) {
+        String kind = edge.path("kind").asText("");
+        return EdgeKind.escalate.name().equals(kind) || EdgeKind.re_route.name().equals(kind);
+    }
+
     private boolean hasConditionalEdges(UUID runId, UUID templateNodeId) {
         try {
             WorkflowRun run =
@@ -1202,7 +1208,8 @@ public class InternalRunService {
             for (var edge : edges) {
                 if (edge.get("source_node_id").asText().equals(templateNodeId.toString())
                         && edge.has("condition")
-                        && !edge.get("condition").isNull()) {
+                        && !edge.get("condition").isNull()
+                        && !isSupervisorEdge(edge)) {
                     return true;
                 }
             }

@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.tuple;
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.TemplateNode;
+import com.choruskube.core.model.enums.EdgeKind;
 import com.choruskube.core.model.enums.ExecutorType;
 import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.NodeDefinitionRepository;
@@ -59,11 +60,11 @@ class BaseStoryDesignSeederTest extends SharedContextTest {
                 .collect(Collectors.toMap(TemplateNode::getLabel, Function.identity()));
     }
 
-    // What VERSION 6 seeds: its prompts, node configs, input specs and graph. A stored version is
+    // What VERSION 8 seeds: its prompts, node configs, input specs and graph. A stored version is
     // never re-seeded, so a change here without a bump leaves existing databases on the old
     // template: bump VERSION and update both pins together.
-    private static final int PINNED_VERSION = 7;
-    private static final String PINNED_SHA256 = "79de9c78bc4056b0208a74f6b0e330d08cc305d75b39c100d36856b9bb469d32";
+    private static final int PINNED_VERSION = 8;
+    private static final String PINNED_SHA256 = "d845208f15dcbb4347a307b259452dbd97a547e6f8d6d177d211af064402b4b1";
 
     @Test
     void versionTripwire() throws Exception {
@@ -99,8 +100,8 @@ class BaseStoryDesignSeederTest extends SharedContextTest {
     void wiring() {
         var nodes = templateNodeRepo.findByGraphTemplateId(template().getId());
         var edges = edgeRepo.findByGraphTemplateId(template().getId());
-        assertThat(nodes).hasSize(4);
-        assertThat(edges).hasSize(5);
+        assertThat(nodes).hasSize(5);
+        assertThat(edges).hasSize(11);
 
         assertThat(nodes.stream().filter(TemplateNode::isEntrypoint))
                 .extracting(TemplateNode::getLabel)
@@ -112,20 +113,27 @@ class BaseStoryDesignSeederTest extends SharedContextTest {
                 .extracting(
                         e -> labelById.get(e.getSourceNodeId()),
                         e -> labelById.get(e.getTargetNodeId()),
-                        e -> e.getCondition())
+                        e -> e.getCondition(),
+                        e -> e.getKind())
                 .containsExactlyInAnyOrder(
-                        tuple("draft_story_spec", "story_spec_review", null),
-                        tuple("story_spec_review", "approve_story_spec", "approved"),
-                        tuple("story_spec_review", "story_spec_review", "revised"),
-                        tuple("approve_story_spec", "story_spec_review", "rereview"),
-                        tuple("approve_story_spec", "draft_story_spec", "redraft"));
+                        tuple("draft_story_spec", "story_spec_review", null, EdgeKind.forward),
+                        tuple("story_spec_review", "approve_story_spec", "approved", EdgeKind.forward),
+                        tuple("story_spec_review", "story_spec_review", "revised", EdgeKind.send_back),
+                        tuple("approve_story_spec", "story_spec_review", "rereview", EdgeKind.send_back),
+                        tuple("approve_story_spec", "draft_story_spec", "redraft", EdgeKind.send_back),
+                        tuple("approve_story_spec", "end", "approved", EdgeKind.end),
+                        tuple("draft_story_spec", "supervisor", "escalate", EdgeKind.escalate),
+                        tuple("story_spec_review", "supervisor", "escalate", EdgeKind.escalate),
+                        tuple("supervisor", "draft_story_spec", "route:draft_story_spec", EdgeKind.re_route),
+                        tuple("supervisor", "story_spec_review", "route:story_spec_review", EdgeKind.re_route),
+                        tuple("supervisor", "approve_story_spec", "route:approve_story_spec", EdgeKind.re_route));
     }
 
     @Test
     void approveGateConfig() throws Exception {
         TemplateNode approve = nodesByLabel().get(StoryDesignGraph.APPROVE);
         assertThat(approve.getConfigOverrides())
-                .contains("\"terminal_decisions\": [\"approved\"]")
+                .doesNotContain("terminal_decisions")
                 .contains("\"materialize\": \"roadmap_extension\"")
                 .contains("\"loop_group\": \"story-spec\"")
                 .as("the spec is design-level; each Task re-plans against current main")

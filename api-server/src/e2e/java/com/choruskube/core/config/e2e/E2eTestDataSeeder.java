@@ -127,7 +127,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     // run() early-returns when a template at the current VERSION already exists, so an edit
     // without a bump is a no-op against any environment whose database survived the
     // previous boot.
-    static final int VERSION = 16;
+    static final int VERSION = 17;
 
     private static final String E2E_REPO_URL = "https://github.com/e2e-test/mock-repo";
     private static final String E2E_SECONDARY_REPO_URL = "https://github.com/e2e-test/mock-frontend";
@@ -242,6 +242,8 @@ public class E2eTestDataSeeder implements ApplicationRunner {
 
         seedStoryDesignCopy();
         seedTaskDeliveryCopy();
+
+        writer.finish();
 
         log.info("E2eTestDataSeeder: seeded 3 git repos, 1 repo group, 24 node definitions, and 24 E2E templates");
     }

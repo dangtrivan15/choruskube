@@ -4,6 +4,7 @@ import com.choruskube.core.config.DeliveryPrompts.SpecSource;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.NodeDefinition;
 import com.choruskube.core.model.TemplateNode;
+import com.choruskube.core.model.enums.EdgeKind;
 import com.choruskube.core.model.enums.ExecutorType;
 import java.util.Map;
 import java.util.Set;
@@ -89,7 +90,7 @@ public final class TaskDeliveryGraph {
                     + "\"repo_sessions\": \"true\"}";
 
     private static final String FINAL_APPROVAL_CONFIG = "{\"loop_group\": \"impl-review\", "
-            + "\"terminal_decisions\": [\"approved\"], \"materialize\": \"roadmap_extension\", "
+            + "\"materialize\": \"roadmap_extension\", "
             + "\"merge_pull_requests\": \"squash\", "
             + "\"drift_recheck\": {\"route\": \"rereview\", \"stamp\": \"always\"}, "
             + "\"story_version_recheck\": {\"route\": \"rereview\"}}";
@@ -245,21 +246,24 @@ public final class TaskDeliveryGraph {
                 FINAL_APPROVAL_INPUTS);
         w.node(t, supervisorDef, SUPERVISOR, false, config(SUPERVISOR, SUPERVISOR_CONFIG, extraConfigByLabel), null);
 
-        w.edge(t, analyze, implement, PLANNED);
-        w.edge(t, analyze, taskSpecReview, NEEDS_SPEC);
-        w.edge(t, analyze, awaitStoryRevision, STORY_CONFLICT);
-        w.edge(t, awaitStoryRevision, analyze, RESUME);
-        w.edge(t, taskSpecReview, approveTaskSpec, "approved");
-        w.edge(t, taskSpecReview, taskSpecReview, "revised");
-        w.edge(t, approveTaskSpec, implement, "approved");
-        w.edge(t, approveTaskSpec, taskSpecReview, "rereview");
-        w.edge(t, approveTaskSpec, analyze, "redraft");
-        w.edge(t, implement, codeReview, null);
-        w.edge(t, codeReview, codeReview, "revised");
-        w.edge(t, codeReview, test, "approved");
-        w.edge(t, test, finalApproval, "passed");
-        w.edge(t, test, implement, "failed");
-        w.edge(t, finalApproval, codeReview, "rereview");
+        TemplateNode end = w.end(t);
+
+        w.edge(t, analyze, implement, PLANNED, EdgeKind.forward);
+        w.edge(t, analyze, taskSpecReview, NEEDS_SPEC, EdgeKind.forward);
+        w.edge(t, analyze, awaitStoryRevision, STORY_CONFLICT, EdgeKind.forward);
+        w.edge(t, awaitStoryRevision, analyze, RESUME, EdgeKind.send_back);
+        w.edge(t, taskSpecReview, approveTaskSpec, "approved", EdgeKind.forward);
+        w.edge(t, taskSpecReview, taskSpecReview, "revised", EdgeKind.send_back);
+        w.edge(t, approveTaskSpec, implement, "approved", EdgeKind.forward);
+        w.edge(t, approveTaskSpec, taskSpecReview, "rereview", EdgeKind.send_back);
+        w.edge(t, approveTaskSpec, analyze, "redraft", EdgeKind.send_back);
+        w.edge(t, implement, codeReview, null, EdgeKind.forward);
+        w.edge(t, codeReview, codeReview, "revised", EdgeKind.send_back);
+        w.edge(t, codeReview, test, "approved", EdgeKind.forward);
+        w.edge(t, test, finalApproval, "passed", EdgeKind.forward);
+        w.edge(t, test, implement, "failed", EdgeKind.send_back);
+        w.edge(t, finalApproval, codeReview, "rereview", EdgeKind.send_back);
+        w.edge(t, finalApproval, end, "approved", EdgeKind.end);
     }
 
     private static String config(String label, String base, Map<String, String> extraConfigByLabel) {

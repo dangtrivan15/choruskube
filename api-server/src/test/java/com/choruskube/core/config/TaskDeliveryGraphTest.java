@@ -28,7 +28,6 @@ class TaskDeliveryGraphTest {
         assertThat(finalApproval.get("command").asText()).isEqualTo("mock final");
         assertThat(finalApproval.get("story_version_recheck")).isEqualTo(JSON.readTree("{\"route\": \"redraft\"}"));
         assertThat(finalApproval.get("merge_pull_requests").asText()).isEqualTo("squash");
-        assertThat(finalApproval.get("terminal_decisions")).isEqualTo(JSON.readTree("[\"approved\"]"));
 
         for (String other : new String[] {
             TaskDeliveryGraph.ANALYZE,

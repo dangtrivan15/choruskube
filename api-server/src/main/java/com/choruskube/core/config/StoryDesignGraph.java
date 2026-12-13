@@ -3,6 +3,7 @@ package com.choruskube.core.config;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.NodeDefinition;
 import com.choruskube.core.model.TemplateNode;
+import com.choruskube.core.model.enums.EdgeKind;
 import com.choruskube.core.model.enums.ExecutorType;
 import java.util.Map;
 import java.util.Set;
@@ -40,8 +41,8 @@ public final class StoryDesignGraph {
             + "\"effort_subsequent_iteration\": \"high\", "
             + "\"repo_sessions\": \"true\"}";
 
-    private static final String APPROVE_CONFIG = "{\"loop_group\": \"story-spec\", "
-            + "\"terminal_decisions\": [\"approved\"], \"materialize\": \"roadmap_extension\"}";
+    private static final String APPROVE_CONFIG =
+            "{\"loop_group\": \"story-spec\", \"materialize\": \"roadmap_extension\"}";
 
     private static final String SUPERVISOR_CONFIG = "{\"routing_hub\": true}";
 
@@ -101,12 +102,14 @@ public final class StoryDesignGraph {
         TemplateNode approve = w.node(
                 t, approveDef, APPROVE, false, config(APPROVE, APPROVE_CONFIG, extraConfigByLabel), APPROVE_INPUTS);
         w.node(t, supervisorDef, SUPERVISOR, false, config(SUPERVISOR, SUPERVISOR_CONFIG, extraConfigByLabel), null);
+        TemplateNode end = w.end(t);
 
-        w.edge(t, draft, review, null);
-        w.edge(t, review, approve, "approved");
-        w.edge(t, review, review, "revised");
-        w.edge(t, approve, review, "rereview");
-        w.edge(t, approve, draft, "redraft");
+        w.edge(t, draft, review, null, EdgeKind.forward);
+        w.edge(t, review, approve, "approved", EdgeKind.forward);
+        w.edge(t, review, review, "revised", EdgeKind.send_back);
+        w.edge(t, approve, review, "rereview", EdgeKind.send_back);
+        w.edge(t, approve, draft, "redraft", EdgeKind.send_back);
+        w.edge(t, approve, end, "approved", EdgeKind.end);
     }
 
     private static String config(String label, String base, Map<String, String> extraConfigByLabel) {
