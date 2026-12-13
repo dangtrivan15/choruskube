@@ -1,9 +1,7 @@
 package com.choruskube.core.service;
 
 import static org.assertj.core.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 import com.choruskube.core.dto.ValidationResponse;
 import com.choruskube.core.model.NodeDefinition;
@@ -81,39 +79,41 @@ class GraphValidationServiceTest {
     }
 
     @Test
-    void cycleWithTerminalDecisionsIsValid() {
-        // Mirrors the Roadmap Provisioner v13 shape: analyzer -> gate,
-        // gate --rejected--> analyzer (back-edge), gate has no outgoing "approved" edge —
-        // instead config_overrides.terminal_decisions declares "approved" ends the run
-        // right there. Without Rule 3 recognizing terminal_decisions, this graph has zero
-        // nodes with no outgoing edges and fails "No terminal node found" even though the
-        // graph is a legitimate, completable pipeline.
-        UUID analyzer = UUID.randomUUID();
-        UUID gate = UUID.randomUUID();
+    void aNodeOnlyASelfLoopLeavesIsNotReachableAndCannotReachEnd() {
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        UUID c = UUID.randomUUID();
 
-        var gateNode = makeNode(gate, "gate", false);
-        gateNode.setConfigOverrides("{\"terminal_decisions\":[\"approved\"]}");
-        var nodes = List.of(makeNode(analyzer, "analyzer", true), gateNode);
-        var edges = List.of(makeEdge(analyzer, gate, null), makeEdge(gate, analyzer, "rejected", EdgeKind.send_back));
+        var result = validate(
+                List.of(makeNode(a, "A", true), makeNode(b, "B", false), makeNode(c, "C", false)),
+                List.of(makeEdge(a, b, null), makeEdge(c, c, "retry", EdgeKind.send_back)));
 
-        var result = validate(nodes, edges);
-        assertThat(result.valid()).isTrue();
-        assertThat(result.errors()).isEmpty();
+        assertThat(result.errors())
+                .anyMatch(e -> e.contains("'C'") && e.contains("not reachable from entrypoint"))
+                .anyMatch(e -> e.contains("'C'") && e.contains("cannot reach End"));
     }
 
     @Test
-    void emptyTerminalDecisionsDoesNotCountAsTerminal() {
-        UUID analyzer = UUID.randomUUID();
-        UUID gate = UUID.randomUUID();
+    void aForwardSelfLoopIsACycle() {
+        UUID a = UUID.randomUUID();
 
-        var gateNode = makeNode(gate, "gate", false);
-        gateNode.setConfigOverrides("{\"terminal_decisions\":[]}");
-        var nodes = List.of(makeNode(analyzer, "analyzer", true), gateNode);
-        var edges = List.of(makeEdge(analyzer, gate, null), makeEdge(gate, analyzer, "rejected", EdgeKind.send_back));
+        var result = validate(List.of(makeNode(a, "a", true)), List.of(makeEdge(a, a, "again")));
 
-        var result = validate(nodes, edges);
-        assertThat(result.valid()).isFalse();
-        assertThat(result.errors()).anyMatch(e -> e.contains("cannot reach End"));
+        assertThat(result.errors())
+                .contains("Forward edges form a cycle through 'a'; declare the edge that goes back as send_back");
+    }
+
+    @Test
+    void aSendBackLoopWithNoEndEdgeCannotReachEnd() {
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        UUID end = UUID.randomUUID();
+
+        var result = service.validate(
+                List.of(makeNode(a, "a", true), makeNode(b, "b", false), endNode(end)),
+                List.of(makeEdge(a, b, null), makeEdge(b, a, null, EdgeKind.send_back)));
+
+        assertThat(result.errors()).contains("Node 'a' cannot reach End").contains("Node 'b' cannot reach End");
     }
 
     @Test
@@ -255,14 +255,13 @@ class GraphValidationServiceTest {
         def.setId(UUID.randomUUID());
         def.setExecutorType(type);
         def.setTimeoutSeconds(definitionTimeout);
-        when(nodeDefRepo.findAllById(any())).thenReturn(List.of(def));
 
         var a = makeNode(nodeA, "A", true);
         a.setNodeDefinitionId(def.getId());
         a.setConfigOverrides(overrides);
         var nodes = List.of(a, makeNode(nodeB, "B", false));
         var edges = List.of(makeEdge(nodeA, nodeB, null));
-        return validate(nodes, edges);
+        return validate(nodes, edges, defs(def));
     }
 
     @Test
@@ -363,11 +362,14 @@ class GraphValidationServiceTest {
         UUID gate = UUID.randomUUID();
 
         var gateNode = makeNode(gate, "gate", false);
-        gateNode.setConfigOverrides("{\"terminal_decisions\":[\"approved\"],\"materialize\":\"bogus_mode\"}");
+        gateNode.setConfigOverrides("{\"materialize\":\"bogus_mode\"}");
         gateNode.setRequiredInputArtifacts(
                 "[{\"template_node_label\":\"analyzer\",\"artifacts\":[{\"name\":\"roadmap_candidates.json\"}]}]");
         var nodes = List.of(makeNode(analyzer, "analyzer", true), gateNode);
-        var edges = List.of(makeEdge(analyzer, gate, null), makeEdge(gate, analyzer, "rejected", EdgeKind.send_back));
+        var edges = List.of(
+                endEdge(gate, "approved"),
+                makeEdge(analyzer, gate, null),
+                makeEdge(gate, analyzer, "rejected", EdgeKind.send_back));
 
         var result = validate(nodes, edges);
         assertThat(result.valid()).isFalse();
@@ -380,9 +382,12 @@ class GraphValidationServiceTest {
         UUID gate = UUID.randomUUID();
 
         var gateNode = makeNode(gate, "gate", false);
-        gateNode.setConfigOverrides("{\"terminal_decisions\":[\"approved\"],\"materialize\":\"roadmap_candidates\"}");
+        gateNode.setConfigOverrides("{\"materialize\":\"roadmap_candidates\"}");
         var nodes = List.of(makeNode(analyzer, "analyzer", true), gateNode);
-        var edges = List.of(makeEdge(analyzer, gate, null), makeEdge(gate, analyzer, "rejected", EdgeKind.send_back));
+        var edges = List.of(
+                endEdge(gate, "approved"),
+                makeEdge(analyzer, gate, null),
+                makeEdge(gate, analyzer, "rejected", EdgeKind.send_back));
 
         var result = validate(nodes, edges);
         assertThat(result.valid()).isFalse();
@@ -396,11 +401,14 @@ class GraphValidationServiceTest {
         UUID gate = UUID.randomUUID();
 
         var gateNode = makeNode(gate, "gate", false);
-        gateNode.setConfigOverrides("{\"terminal_decisions\":[\"approved\"],\"materialize\":\"roadmap_extension\"}");
+        gateNode.setConfigOverrides("{\"materialize\":\"roadmap_extension\"}");
         gateNode.setRequiredInputArtifacts(
                 "[{\"template_node_label\":\"analyzer\",\"artifacts\":[{\"name\":\"summary.md\"},{\"name\":\"roadmap_candidates.json\"}]}]");
         var nodes = List.of(makeNode(analyzer, "analyzer", true), gateNode);
-        var edges = List.of(makeEdge(analyzer, gate, null), makeEdge(gate, analyzer, "rejected", EdgeKind.send_back));
+        var edges = List.of(
+                endEdge(gate, "approved"),
+                makeEdge(analyzer, gate, null),
+                makeEdge(gate, analyzer, "rejected", EdgeKind.send_back));
 
         var result = validate(nodes, edges);
         assertThat(result.valid()).isTrue();
@@ -413,11 +421,14 @@ class GraphValidationServiceTest {
         UUID gate = UUID.randomUUID();
 
         var gateNode = makeNode(gate, "gate", false);
-        gateNode.setConfigOverrides("{\"terminal_decisions\":[\"approved\"],\"materialize\":\"roadmap_extension\"}");
+        gateNode.setConfigOverrides("{\"materialize\":\"roadmap_extension\"}");
         gateNode.setRequiredInputArtifacts("[{\"newest_of\":[\"analyzer\"],\"alias\":\"candidates\","
                 + "\"artifacts\":[{\"name\":\"roadmap_candidates.json\"}]}]");
         var nodes = List.of(makeNode(analyzer, "analyzer", true), gateNode);
-        var edges = List.of(makeEdge(analyzer, gate, null), makeEdge(gate, analyzer, "rejected", EdgeKind.send_back));
+        var edges = List.of(
+                endEdge(gate, "approved"),
+                makeEdge(analyzer, gate, null),
+                makeEdge(gate, analyzer, "rejected", EdgeKind.send_back));
 
         var result = validate(nodes, edges);
         assertThat(result.valid()).isTrue();
@@ -428,10 +439,9 @@ class GraphValidationServiceTest {
     void aSingleGateThatVerifiesAndApprovesOnArrivalIsValid() {
         UUID gate = UUID.randomUUID();
         var gateNode = makeNode(gate, "gate", true);
-        gateNode.setConfigOverrides(
-                "{\"terminal_decisions\":[\"approved\"],\"verify_pull_requests_merged\":true,\"approve_on_arrival\":true}");
+        gateNode.setConfigOverrides("{\"verify_pull_requests_merged\":true,\"approve_on_arrival\":true}");
 
-        var result = validate(List.of(gateNode), List.of());
+        var result = validate(List.of(gateNode), List.of(endEdge(gate, "approved")));
         assertThat(result.errors()).isEmpty();
         assertThat(result.valid()).isTrue();
     }
@@ -440,9 +450,9 @@ class GraphValidationServiceTest {
     void verifyPullRequestsMergedMustBeTrue() {
         UUID gate = UUID.randomUUID();
         var gateNode = makeNode(gate, "gate", true);
-        gateNode.setConfigOverrides("{\"terminal_decisions\":[\"approved\"],\"verify_pull_requests_merged\":\"yes\"}");
+        gateNode.setConfigOverrides("{\"verify_pull_requests_merged\":\"yes\"}");
 
-        var result = validate(List.of(gateNode), List.of());
+        var result = validate(List.of(gateNode), List.of(endEdge(gate, "approved")));
         assertThat(result.valid()).isFalse();
         assertThat(result.errors())
                 .anyMatch(e ->
@@ -453,10 +463,9 @@ class GraphValidationServiceTest {
     void aGateThatBothMergesAndVerifiesIsRejected() {
         UUID gate = UUID.randomUUID();
         var gateNode = makeNode(gate, "gate", true);
-        gateNode.setConfigOverrides(
-                "{\"terminal_decisions\":[\"approved\"],\"merge_pull_requests\":\"squash\",\"verify_pull_requests_merged\":true}");
+        gateNode.setConfigOverrides("{\"merge_pull_requests\":\"squash\",\"verify_pull_requests_merged\":true}");
 
-        var result = validate(List.of(gateNode), List.of());
+        var result = validate(List.of(gateNode), List.of(endEdge(gate, "approved")));
         assertThat(result.valid()).isFalse();
         assertThat(result.errors()).anyMatch(e -> e.contains("gate") && e.contains("either merges or verifies"));
     }
@@ -465,9 +474,9 @@ class GraphValidationServiceTest {
     void aVerifyingGateWithoutApprovedDecisionIsRejected() {
         UUID gate = UUID.randomUUID();
         var gateNode = makeNode(gate, "gate", true);
-        gateNode.setConfigOverrides("{\"terminal_decisions\":[\"rejected\"],\"verify_pull_requests_merged\":true}");
+        gateNode.setConfigOverrides("{\"verify_pull_requests_merged\":true}");
 
-        var result = validate(List.of(gateNode), List.of());
+        var result = validate(List.of(gateNode), List.of(endEdge(gate, "rejected")));
         assertThat(result.valid()).isFalse();
         assertThat(result.errors()).anyMatch(e -> e.contains("gate") && e.contains("no 'approved' decision"));
     }
@@ -476,9 +485,9 @@ class GraphValidationServiceTest {
     void approveOnArrivalWithoutVerificationIsRejected() {
         UUID gate = UUID.randomUUID();
         var gateNode = makeNode(gate, "gate", true);
-        gateNode.setConfigOverrides("{\"terminal_decisions\":[\"approved\"],\"approve_on_arrival\":true}");
+        gateNode.setConfigOverrides("{\"approve_on_arrival\":true}");
 
-        var result = validate(List.of(gateNode), List.of());
+        var result = validate(List.of(gateNode), List.of(endEdge(gate, "approved")));
         assertThat(result.valid()).isFalse();
         assertThat(result.errors())
                 .anyMatch(e ->
@@ -489,10 +498,9 @@ class GraphValidationServiceTest {
     void approveOnArrivalMustBeTrue() {
         UUID gate = UUID.randomUUID();
         var gateNode = makeNode(gate, "gate", true);
-        gateNode.setConfigOverrides(
-                "{\"terminal_decisions\":[\"approved\"],\"verify_pull_requests_merged\":true,\"approve_on_arrival\":1}");
+        gateNode.setConfigOverrides("{\"verify_pull_requests_merged\":true,\"approve_on_arrival\":1}");
 
-        var result = validate(List.of(gateNode), List.of());
+        var result = validate(List.of(gateNode), List.of(endEdge(gate, "approved")));
         assertThat(result.valid()).isFalse();
         assertThat(result.errors())
                 .anyMatch(e -> e.contains("gate") && e.contains("approve_on_arrival to something other than true"));
@@ -503,9 +511,9 @@ class GraphValidationServiceTest {
         UUID gate = UUID.randomUUID();
         var gateNode = makeNode(gate, "gate", true);
         gateNode.setConfigOverrides(
-                "{\"terminal_decisions\":[\"approved\"],\"verify_pull_requests_merged\":true,\"approve_on_arrival\":true,\"merge_pull_requests\":\"squash\"}");
+                "{\"verify_pull_requests_merged\":true,\"approve_on_arrival\":true,\"merge_pull_requests\":\"squash\"}");
 
-        var result = validate(List.of(gateNode), List.of());
+        var result = validate(List.of(gateNode), List.of(endEdge(gate, "approved")));
         assertThat(result.valid()).isFalse();
         assertThat(result.errors()).anyMatch(e -> e.contains("gate") && e.contains("may only verify"));
     }
@@ -515,9 +523,9 @@ class GraphValidationServiceTest {
         UUID gate = UUID.randomUUID();
         var gateNode = makeNode(gate, "gate", true);
         gateNode.setConfigOverrides(
-                "{\"terminal_decisions\":[\"approved\"],\"verify_pull_requests_merged\":true,\"approve_on_arrival\":true,\"materialize\":\"roadmap_extension\"}");
+                "{\"verify_pull_requests_merged\":true,\"approve_on_arrival\":true,\"materialize\":\"roadmap_extension\"}");
 
-        var result = validate(List.of(gateNode), List.of());
+        var result = validate(List.of(gateNode), List.of(endEdge(gate, "approved")));
         assertThat(result.valid()).isFalse();
         assertThat(result.errors()).anyMatch(e -> e.contains("gate") && e.contains("may only verify"));
     }
@@ -528,9 +536,9 @@ class GraphValidationServiceTest {
         UUID gate = UUID.randomUUID();
 
         var gateNode = makeNode(gate, "gate", false);
-        gateNode.setConfigOverrides("{\"terminal_decisions\":[\"approved\"],\"merge_pull_requests\":\"bogus\"}");
+        gateNode.setConfigOverrides("{\"merge_pull_requests\":\"bogus\"}");
         var nodes = List.of(makeNode(entry, "entry", true), gateNode);
-        var edges = List.of(makeEdge(entry, gate, null));
+        var edges = List.of(endEdge(gate, "approved"), makeEdge(entry, gate, null));
 
         var result = validate(nodes, edges);
         assertThat(result.valid()).isFalse();
@@ -544,9 +552,9 @@ class GraphValidationServiceTest {
         UUID gate = UUID.randomUUID();
 
         var gateNode = makeNode(gate, "gate", false);
-        gateNode.setConfigOverrides("{\"terminal_decisions\":[\"rejected\"],\"merge_pull_requests\":\"squash\"}");
+        gateNode.setConfigOverrides("{\"merge_pull_requests\":\"squash\"}");
         var nodes = List.of(makeNode(entry, "entry", true), gateNode);
-        var edges = List.of(makeEdge(entry, gate, null));
+        var edges = List.of(endEdge(gate, "rejected"), makeEdge(entry, gate, null));
 
         var result = validate(nodes, edges);
         assertThat(result.valid()).isFalse();
@@ -554,14 +562,14 @@ class GraphValidationServiceTest {
     }
 
     @Test
-    void mergeGateWithSquashAndApprovedTerminalDecisionIsValid() {
+    void mergeGateWithSquashAndAnApprovedEndEdgeIsValid() {
         UUID entry = UUID.randomUUID();
         UUID gate = UUID.randomUUID();
 
         var gateNode = makeNode(gate, "gate", false);
-        gateNode.setConfigOverrides("{\"terminal_decisions\":[\"approved\"],\"merge_pull_requests\":\"squash\"}");
+        gateNode.setConfigOverrides("{\"merge_pull_requests\":\"squash\"}");
         var nodes = List.of(makeNode(entry, "entry", true), gateNode);
-        var edges = List.of(makeEdge(entry, gate, null));
+        var edges = List.of(endEdge(gate, "approved"), makeEdge(entry, gate, null));
 
         var result = validate(nodes, edges);
         assertThat(result.valid()).isTrue();
@@ -584,8 +592,7 @@ class GraphValidationServiceTest {
         assertThat(result.errors()).isEmpty();
     }
 
-    private static final String RECHECK_ALWAYS =
-            "{\"terminal_decisions\":[\"approved\"],\"drift_recheck\":{\"route\":\"rereview\",\"stamp\":\"always\"}}";
+    private static final String RECHECK_ALWAYS = "{\"drift_recheck\":{\"route\":\"rereview\",\"stamp\":\"always\"}}";
 
     @Test
     void driftRecheckWithRouteEdgeAndApprovedIsValid() {
@@ -595,7 +602,10 @@ class GraphValidationServiceTest {
         var gateNode = makeNode(gate, "gate", false);
         gateNode.setConfigOverrides(RECHECK_ALWAYS);
         var nodes = List.of(makeNode(entry, "entry", true), gateNode);
-        var edges = List.of(makeEdge(entry, gate, null), makeEdge(gate, entry, "rereview", EdgeKind.send_back));
+        var edges = List.of(
+                endEdge(gate, "approved"),
+                makeEdge(entry, gate, null),
+                makeEdge(gate, entry, "rereview", EdgeKind.send_back));
 
         var result = validate(nodes, edges);
         assertThat(result.errors()).isEmpty();
@@ -610,7 +620,7 @@ class GraphValidationServiceTest {
         var gateNode = makeNode(gate, "gate", false);
         gateNode.setConfigOverrides(RECHECK_ALWAYS);
         var nodes = List.of(makeNode(entry, "entry", true), gateNode);
-        var edges = List.of(makeEdge(entry, gate, null));
+        var edges = List.of(endEdge(gate, "approved"), makeEdge(entry, gate, null));
 
         var result = validate(nodes, edges);
         assertThat(result.valid()).isFalse();
@@ -623,10 +633,12 @@ class GraphValidationServiceTest {
         UUID gate = UUID.randomUUID();
 
         var gateNode = makeNode(gate, "gate", false);
-        gateNode.setConfigOverrides(
-                "{\"terminal_decisions\":[\"approved\"],\"drift_recheck\":{\"route\":\"rereview\",\"stamp\":\"sometimes\"}}");
+        gateNode.setConfigOverrides("{\"drift_recheck\":{\"route\":\"rereview\",\"stamp\":\"sometimes\"}}");
         var nodes = List.of(makeNode(entry, "entry", true), gateNode);
-        var edges = List.of(makeEdge(entry, gate, null), makeEdge(gate, entry, "rereview", EdgeKind.send_back));
+        var edges = List.of(
+                endEdge(gate, "approved"),
+                makeEdge(entry, gate, null),
+                makeEdge(gate, entry, "rereview", EdgeKind.send_back));
 
         var result = validate(nodes, edges);
         assertThat(result.valid()).isFalse();
@@ -648,8 +660,7 @@ class GraphValidationServiceTest {
         assertThat(result.errors()).anyMatch(e -> e.contains("declares drift_recheck but has no 'approved' decision"));
     }
 
-    private static final String STORY_RECHECK =
-            "{\"terminal_decisions\":[\"approved\"],\"story_version_recheck\":{\"route\":\"rereview\"}}";
+    private static final String STORY_RECHECK = "{\"story_version_recheck\":{\"route\":\"rereview\"}}";
 
     @Test
     void storyVersionRecheck_withRouteEdgeAndApproved_isValid() {
@@ -659,7 +670,10 @@ class GraphValidationServiceTest {
         var gateNode = makeNode(gate, "gate", false);
         gateNode.setConfigOverrides(STORY_RECHECK);
         var nodes = List.of(makeNode(entry, "entry", true), gateNode);
-        var edges = List.of(makeEdge(entry, gate, null), makeEdge(gate, entry, "rereview", EdgeKind.send_back));
+        var edges = List.of(
+                endEdge(gate, "approved"),
+                makeEdge(entry, gate, null),
+                makeEdge(gate, entry, "rereview", EdgeKind.send_back));
 
         var result = validate(nodes, edges);
         assertThat(result.errors()).isEmpty();
@@ -674,7 +688,7 @@ class GraphValidationServiceTest {
         var gateNode = makeNode(gate, "gate", false);
         gateNode.setConfigOverrides(STORY_RECHECK);
         var nodes = List.of(makeNode(entry, "entry", true), gateNode);
-        var edges = List.of(makeEdge(entry, gate, null));
+        var edges = List.of(endEdge(gate, "approved"), makeEdge(entry, gate, null));
 
         var result = validate(nodes, edges);
         assertThat(result.valid()).isFalse();
@@ -686,9 +700,9 @@ class GraphValidationServiceTest {
     @ParameterizedTest
     @ValueSource(
             strings = {
-                "{\"terminal_decisions\":[\"approved\"],\"story_version_recheck\":{}}",
-                "{\"terminal_decisions\":[\"approved\"],\"story_version_recheck\":{\"route\":\"\"}}",
-                "{\"terminal_decisions\":[\"approved\"],\"story_version_recheck\":{\"route\":\"  \"}}"
+                "{\"story_version_recheck\":{}}",
+                "{\"story_version_recheck\":{\"route\":\"\"}}",
+                "{\"story_version_recheck\":{\"route\":\"  \"}}"
             })
     void storyVersionRecheck_blankRoute_isRejected(String configOverrides) {
         UUID entry = UUID.randomUUID();
@@ -697,7 +711,10 @@ class GraphValidationServiceTest {
         var gateNode = makeNode(gate, "gate", false);
         gateNode.setConfigOverrides(configOverrides);
         var nodes = List.of(makeNode(entry, "entry", true), gateNode);
-        var edges = List.of(makeEdge(entry, gate, null), makeEdge(gate, entry, "rereview", EdgeKind.send_back));
+        var edges = List.of(
+                endEdge(gate, "approved"),
+                makeEdge(entry, gate, null),
+                makeEdge(gate, entry, "rereview", EdgeKind.send_back));
 
         var result = validate(nodes, edges);
         assertThat(result.valid()).isFalse();
@@ -713,7 +730,7 @@ class GraphValidationServiceTest {
         var gateNode = makeNode(gate, "gate", false);
         gateNode.setConfigOverrides("{\"story_version_recheck\":{\"route\":\"approved\"}}");
         var nodes = List.of(makeNode(entry, "entry", true), gateNode, makeNode(done, "done", false));
-        var edges = List.of(makeEdge(entry, gate, null), makeEdge(gate, done, "approved"));
+        var edges = List.of(endEdge(gate, "approved"), makeEdge(entry, gate, null), makeEdge(gate, done, "approved"));
 
         var result = validate(nodes, edges);
         assertThat(result.valid()).isFalse();
@@ -814,15 +831,16 @@ class GraphValidationServiceTest {
         UUID a = UUID.randomUUID();
         UUID b = UUID.randomUUID();
         UUID hub = UUID.randomUUID();
-        var agent = makeNode(a, "A", true);
-        agent.setConfigOverrides("{\"executor_type\":\"ai\"}");
+        var ai = definition(ExecutorType.ai);
+        var agent = makeNode(a, "A", true, ai);
 
         var result = validate(
                 List.of(agent, makeNode(b, "B", false), supervisor(hub)),
                 List.of(
                         makeEdge(a, b, null),
                         makeEdge(a, hub, "escalate", EdgeKind.escalate),
-                        makeEdge(hub, a, "route:A", EdgeKind.re_route)));
+                        makeEdge(hub, a, "route:A", EdgeKind.re_route)),
+                defs(ai));
 
         assertThat(result.errors()).isEmpty();
     }
@@ -833,17 +851,20 @@ class GraphValidationServiceTest {
         UUID agent = UUID.randomUUID();
         UUID b = UUID.randomUUID();
         UUID hub = UUID.randomUUID();
-        var h = makeNode(human, "H", true);
-        h.setConfigOverrides("{\"executor_type\":\"human\"}");
-        var ag = makeNode(agent, "Agent", false);
-        ag.setConfigOverrides("{\"executor_type\":\"ai\"}");
+        var humanDef = definition(ExecutorType.human);
+        var aiDef = definition(ExecutorType.ai);
+        var definitions = defs(humanDef, aiDef);
+        var h = makeNode(human, "H", true, humanDef);
+        var ag = makeNode(agent, "Agent", false, aiDef);
 
         var fromHuman = validate(
                 List.of(h, makeNode(b, "B", false), supervisor(hub)),
-                List.of(makeEdge(human, b, null), makeEdge(human, hub, "escalate", EdgeKind.escalate)));
+                List.of(makeEdge(human, b, null), makeEdge(human, hub, "escalate", EdgeKind.escalate)),
+                definitions);
         var intoNonHub = validate(
                 List.of(ag, makeNode(b, "B", false)),
-                List.of(makeEdge(agent, b, null), makeEdge(agent, b, "escalate", EdgeKind.escalate)));
+                List.of(makeEdge(agent, b, null), makeEdge(agent, b, "escalate", EdgeKind.escalate)),
+                definitions);
 
         assertThat(fromHuman.errors()).anyMatch(e -> e.contains("Escalate edge from 'H'"));
         assertThat(intoNonHub.errors()).anyMatch(e -> e.contains("Escalate edge from 'Agent' to 'B'"));
@@ -1033,32 +1054,26 @@ class GraphValidationServiceTest {
         assertThat(result.errors()).anyMatch(e -> e.contains("may only have re_route edges out"));
     }
 
+    private static final UUID END = UUID.randomUUID();
+
+    private TemplateEdge endEdge(UUID from, String condition) {
+        return makeEdge(from, END, condition, EdgeKind.end);
+    }
+
     /**
-     * Validates the fixture as a finished template: a decision a node ends the run with
-     * ({@code terminal_decisions}) becomes an end edge, and every node left without a way out gets
-     * an unconditional end edge to an End node, so each test names only the rule it exercises.
+     * Validates the fixture as a finished template: an End node is added, and every node left
+     * without a way out gets an unconditional end edge to it, so each test names only the rule it
+     * exercises. A fixture that ends the run on a decision declares its own {@link #endEdge}.
      */
     private ValidationResponse validate(List<TemplateNode> nodes, List<TemplateEdge> edges) {
-        UUID endId = UUID.randomUUID();
+        return validate(nodes, edges, new java.util.HashMap<>());
+    }
+
+    private ValidationResponse validate(
+            List<TemplateNode> nodes, List<TemplateEdge> edges, java.util.Map<UUID, NodeDefinition> definitions) {
         List<TemplateNode> allNodes = new java.util.ArrayList<>(nodes);
         List<TemplateEdge> allEdges = new java.util.ArrayList<>(edges);
-        allNodes.add(endNode(endId));
-        var mapper = new ObjectMapper();
-        for (TemplateNode node : nodes) {
-            if (node.getConfigOverrides() == null || !node.getConfigOverrides().contains("terminal_decisions")) {
-                continue;
-            }
-            try {
-                var overrides =
-                        (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(node.getConfigOverrides());
-                for (var decision : overrides.remove("terminal_decisions")) {
-                    allEdges.add(makeEdge(node.getId(), endId, decision.asText(), EdgeKind.end));
-                }
-                node.setConfigOverrides(mapper.writeValueAsString(overrides));
-            } catch (Exception e) {
-                throw new IllegalStateException(e);
-            }
-        }
+        allNodes.add(endNode(END));
         for (TemplateNode node : nodes) {
             boolean hub = node.getConfigOverrides() != null
                     && node.getConfigOverrides().contains("routing_hub");
@@ -1067,10 +1082,32 @@ class GraphValidationServiceTest {
                             && e.getKind() != EdgeKind.escalate
                             && e.getKind() != EdgeKind.re_route);
             if (!hub && !wayOut) {
-                allEdges.add(makeEdge(node.getId(), endId, null, EdgeKind.end));
+                allEdges.add(endEdge(node.getId(), null));
             }
         }
-        return service.validate(allNodes, allEdges);
+        return service.validate(allNodes, allEdges, definitions);
+    }
+
+    private java.util.Map<UUID, NodeDefinition> defs(NodeDefinition... definitions) {
+        var map = new java.util.HashMap<UUID, NodeDefinition>();
+        for (NodeDefinition d : definitions) {
+            map.put(d.getId(), d);
+        }
+        return map;
+    }
+
+    private NodeDefinition definition(ExecutorType type) {
+        var def = new NodeDefinition();
+        def.setId(UUID.randomUUID());
+        def.setExecutorType(type);
+        def.setTimeoutSeconds(1800);
+        return def;
+    }
+
+    private TemplateNode makeNode(UUID id, String label, boolean entrypoint, NodeDefinition definition) {
+        var node = makeNode(id, label, entrypoint);
+        node.setNodeDefinitionId(definition.getId());
+        return node;
     }
 
     private TemplateNode makeNode(UUID id, String label, boolean entrypoint) {
