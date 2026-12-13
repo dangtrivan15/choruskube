@@ -2,8 +2,10 @@ package workflow
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -26,14 +28,31 @@ type simSweep struct {
 	maxPasses int
 	// maxStates bounds the states explored per template; a template that needs more is reported.
 	maxStates int
+	// supervisor adds a Supervisor to every template: any node may escalate to it, and it routes to any node.
+	supervisor bool
+	// pendingOwnerDecision bounds, in a strict sweep, the templates in each class an owner decision leaves
+	// open: more fails the test, fewer is logged so the bound can come down.
+	pendingOwnerDecision map[string]int
 }
 
-var ciSweep = simSweep{minNodes: 3, maxNodes: 5, maxBack: 1, maxPasses: 2, maxStates: 20000}
+// The Supervisor's CI sweep stops at 4 nodes, as at 5 it takes minutes; the large sweeps cover 5.
+var ciSweeps = []simSweep{
+	{minNodes: 3, maxNodes: 5, maxBack: 1, maxPasses: 2, maxStates: 20000,
+		pendingOwnerDecision: map[string]int{classMissedMultiEntry: 0, classJoinRedelivered: 3232}},
+	{minNodes: 3, maxNodes: 4, maxBack: 1, maxPasses: 2, maxStates: 20000, supervisor: true,
+		pendingOwnerDecision: map[string]int{classMissedMultiEntry: 0, classJoinRedelivered: 403,
+			classRoutePastJoin: 0, classStaleEscalation: 0}},
+}
 
-// largeSweeps run with CHORUSKUBE_JOIN_SWEEP=large; they take minutes, not seconds.
+// largeSweeps run with CHORUSKUBE_JOIN_SWEEP=large; they take minutes, not seconds. One step past the
+// Supervisor's bounds takes over an hour (5 nodes at 3 passes, or with 2 back-edges) or outgrows
+// maxStates (4 nodes, 2 back-edges, 3 passes).
 var largeSweeps = []simSweep{
 	{minNodes: 3, maxNodes: 6, maxBack: 1, maxPasses: 3, maxStates: 200000},
 	{minNodes: 3, maxNodes: 5, maxBack: 2, maxPasses: 2, maxStates: 200000},
+	{minNodes: 3, maxNodes: 4, maxBack: 1, maxPasses: 3, maxStates: 200000, supervisor: true},
+	{minNodes: 3, maxNodes: 5, maxBack: 1, maxPasses: 2, maxStates: 200000, supervisor: true},
+	{minNodes: 3, maxNodes: 4, maxBack: 2, maxPasses: 2, maxStates: 200000, supervisor: true},
 }
 
 type simBack struct {
@@ -43,11 +62,12 @@ type simBack struct {
 
 // simShape is one template of the grammar.
 type simShape struct {
-	n       int
-	entries int
-	preds   [][]int
-	branch  []bool
-	back    []simBack
+	n          int
+	entries    int
+	preds      [][]int
+	branch     []bool
+	back       []simBack
+	supervisor bool
 }
 
 func (sh simShape) String() string {
@@ -70,16 +90,29 @@ func (sh simShape) String() string {
 			branches = append(branches, fmt.Sprintf("n%d", i))
 		}
 	}
-	return fmt.Sprintf("entries=%d edges=[%s] choosing=[%s]", sh.entries, strings.Join(parts, " "),
-		strings.Join(branches, " "))
+	supervisor := ""
+	if sh.supervisor {
+		supervisor = " supervisor"
+	}
+	return fmt.Sprintf("entries=%d edges=[%s] choosing=[%s]%s", sh.entries, strings.Join(parts, " "),
+		strings.Join(branches, " "), supervisor)
 }
 
 func simID(i int) uuid.UUID {
 	return uuid.UUID{0xc0, 0xde, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, byte(i + 1)}
 }
 
+// hub is the Supervisor's index, or -1 without one.
+func (sh simShape) hub() int {
+	if sh.supervisor {
+		return sh.n + 1
+	}
+	return -1
+}
+
 // snapshot builds the template, with each node's decisions. A node's "done" decision ends its path
-// at End, simID(n), which is never tracked.
+// at End, simID(n), which is never tracked. The Supervisor, simID(n+1), is paged by an `escalate`
+// edge from every node and decides a `re_route` edge to any of them, as the seeders store it.
 func (sh simShape) snapshot() (*state.GraphRuntimeSnapshot, [][]string) {
 	snap := &state.GraphRuntimeSnapshot{}
 	succ := make([][]int, sh.n)
@@ -94,7 +127,7 @@ func (sh simShape) snapshot() (*state.GraphRuntimeSnapshot, [][]string) {
 			condBack[b.from] = true
 		}
 	}
-	decisions := make([][]string, sh.n)
+	decisions := make([][]string, sh.n+2)
 	for i := 0; i < sh.n; i++ {
 		node := state.SnapshotNode{TemplateNodeID: simID(i), Label: fmt.Sprintf("n%d", i), ExecutorType: "ai",
 			IsEntrypoint: i < sh.entries}
@@ -147,6 +180,21 @@ func (sh simShape) snapshot() (*state.GraphRuntimeSnapshot, [][]string) {
 		if edge.Kind == state.EdgeSendBack && !walk([]uuid.UUID{edge.TargetNodeID}, snap.Edges, nil)[edge.SourceNodeID] {
 			snap.Edges[k].Kind = state.EdgeForward
 		}
+	}
+	if !sh.supervisor {
+		return snap, decisions
+	}
+	hub := simID(sh.hub())
+	snap.Nodes = append(snap.Nodes, state.SnapshotNode{TemplateNodeID: hub, Label: "supervisor", ExecutorType: "human",
+		ConfigOverrides: map[string]interface{}{RoutingHubKey: true}})
+	escalate := EscalateDecision
+	for i := 0; i < sh.n; i++ {
+		route := fmt.Sprintf("route:n%d", i)
+		snap.Edges = append(snap.Edges,
+			state.SnapshotEdge{SourceNodeID: simID(i), TargetNodeID: hub, Condition: &escalate, Kind: state.EdgeEscalate},
+			state.SnapshotEdge{SourceNodeID: hub, TargetNodeID: simID(i), Condition: &route, Kind: state.EdgeReRoute})
+		decisions[i] = append(decisions[i], escalate)
+		decisions[sh.hub()] = append(decisions[sh.hub()], route)
 	}
 	return snap, decisions
 }
@@ -269,12 +317,19 @@ const (
 	classJoinRedelivered  = "a join ran again because a predecessor that had completed into it ran again"
 	// Not a broken promise: a node with one input runs again when its input does.
 	classInputRedelivered = "a one-input node ran again because its input ran again"
-	// Counted apart: an arrival into a running node, which replaces the running pass.
-	classCollision = "collision: work reached a node still running"
+	// Counted apart, not broken promises: an arrival into a running node replaces the running pass, and
+	// the rule waits for no route, so a node a route ran again, directly or through the work of a route
+	// its pass could not foresee, breaks none.
+	classCollision = "replaced: work reached a node still running"
+	classRouted    = "routed: the Supervisor's route, or work it caused, ran a node again"
+	// A route started a join or a node past it, and the rule took a node past the join for one of the
+	// join's own passes, so the join ran without the input that node then fed back. Only a route
+	// meeting a join fed by a loop.
+	classRoutePastJoin = "a route started a join or a node past it; the join ran without what a node past it fed back"
+	// A node escalated, then ran again; the rule stopped holding for it, and the Supervisor's route on
+	// the old escalation fed a join back through a loop. Only a route meeting a join fed by a loop.
+	classStaleEscalation = "a join ran while a node's earlier escalation was undecided, whose route then fed it"
 )
-
-// pendingOwnerDecision bounds the CI sweep's templates in each class an owner decision leaves open.
-var pendingOwnerDecision = map[string]int{classMissedMultiEntry: 0, classJoinRedelivered: 3232}
 
 // simExample is one broken invariant, with the events that led to it.
 type simExample struct {
@@ -287,8 +342,11 @@ type simRun struct {
 	snap       *state.GraphRuntimeSnapshot
 	decisions  [][]string
 	multiEntry bool
-	// reaches is, per node, the nodes a path of template edges leads to from it.
+	// tracked is every node that runs, by index: the template's nodes, then the Supervisor.
+	tracked []int
+	// reaches is, per node, the nodes a path of readiness edges leads to from it; after, of forward edges.
 	reaches []uint64
+	after   []uint64
 	sweep   simSweep
 	seen    map[string]bool
 	states  int
@@ -299,45 +357,74 @@ type simRun struct {
 // simState is the workflow's bookkeeping for one path: trackers, the completion count, and per node
 // the nodes whose latest pass its current pass follows from, the predecessors that had completed
 // into its pass when it started, and the nodes whose completions fired into its current pass.
+//
+// A pass foresees only a route back to a node whose escalation was undecided when it started: that is
+// escalation liveness. So the state also keeps the nodes a route activated or whose work follows from
+// a route, the undecided escalations, and per node what its latest pass foresaw and what it did not.
 type simState struct {
 	nodes       map[uuid.UUID]*nodeTracker
 	follows     []uint64
 	startedWith []uint64
 	arrived     []uint64
+	routed      uint64
+	viaRoute    uint64
+	escalated   uint64
+	// foresaw are the undecided escalations the rule held for at the node's latest start, and staleSeen
+	// those of nodes that had run again since. unforeseen, stale and pastJoin are the nodes whose work
+	// follows from a route it did not foresee, from a stale one, or from a node past it it did not cause.
+	foresaw     []uint64
+	staleSeen   []uint64
+	unforeseen  []uint64
+	stale       []uint64
+	pastJoin    []uint64
 	completions int
-	events      []string
+	events      *simEvent
 }
 
+// simEvent is one step of a path, linked to the step before it, so states share their history.
+type simEvent struct {
+	prev *simEvent
+	text string
+}
+
+func (s *simState) log(text string) {
+	s.events = &simEvent{prev: s.events, text: text}
+}
+
+// clone shares the trackers, so a state replaces a tracker it changes instead of writing to it.
 func (s *simState) clone() *simState {
-	c := &simState{nodes: make(map[uuid.UUID]*nodeTracker, len(s.nodes)),
-		follows: append([]uint64(nil), s.follows...), startedWith: append([]uint64(nil), s.startedWith...),
-		arrived: append([]uint64(nil), s.arrived...), completions: s.completions,
-		events: append([]string(nil), s.events...)}
-	for id, t := range s.nodes {
-		copied := *t
-		copied.firedTo = append([]uuid.UUID(nil), t.firedTo...)
-		c.nodes[id] = &copied
-	}
-	return c
+	return &simState{nodes: maps.Clone(s.nodes), follows: slices.Clone(s.follows),
+		startedWith: slices.Clone(s.startedWith), arrived: slices.Clone(s.arrived), routed: s.routed,
+		viaRoute: s.viaRoute, escalated: s.escalated, foresaw: slices.Clone(s.foresaw),
+		staleSeen: slices.Clone(s.staleSeen), unforeseen: slices.Clone(s.unforeseen), stale: slices.Clone(s.stale),
+		pastJoin: slices.Clone(s.pastJoin), completions: s.completions, events: s.events}
 }
 
 func (r *simRun) record(class string, s *simState) {
-	if _, ok := r.found[class]; !ok {
-		r.found[class] = simExample{shape: r.shape, events: append([]string(nil), s.events...)}
+	if _, ok := r.found[class]; ok {
+		return
 	}
+	var events []string
+	for e := s.events; e != nil; e = e.prev {
+		events = append(events, e.text)
+	}
+	slices.Reverse(events)
+	r.found[class] = simExample{shape: r.shape, events: events}
 }
 
 // key is everything the rule and the invariants read from a state, so equal keys explore alike.
 func (r *simRun) key(s *simState) string {
 	var b strings.Builder
-	for i := 0; i < r.shape.n; i++ {
+	fmt.Fprintf(&b, "%x:%x:%x|", s.routed, s.viaRoute, s.escalated)
+	for _, i := range r.tracked {
 		t, ok := s.nodes[simID(i)]
 		if !ok {
 			b.WriteString("-|")
 			continue
 		}
-		fmt.Fprintf(&b, "%s%d:%x:%x:%x:", t.status, t.iteration, s.follows[i], s.startedWith[i], s.arrived[i])
-		for j := 0; j < r.shape.n; j++ {
+		fmt.Fprintf(&b, "%s%d:%x:%x:%x:%x:%x:%x:%x:%x:", t.status, t.iteration, s.follows[i], s.startedWith[i],
+			s.arrived[i], s.foresaw[i], s.staleSeen[i], s.unforeseen[i], s.stale[i], s.pastJoin[i])
+		for _, j := range r.tracked {
 			if target, ok := s.nodes[simID(j)]; ok && completedInto(t, simID(j), target.activatedAt) {
 				fmt.Fprintf(&b, "%d,", j)
 			}
@@ -352,29 +439,47 @@ func (r *simRun) explore(s *simState) {
 		return
 	}
 	var ready []int
+	var readyBits uint64
 	for _, node := range FindReadyNodes(r.snap, s.nodes) {
 		ready = append(ready, nodeIndex(node.TemplateNodeID))
+		readyBits |= 1 << nodeIndex(node.TemplateNodeID)
 	}
 	for _, i := range ready {
-		t := s.nodes[simID(i)]
+		t := new(nodeTracker)
+		*t = *s.nodes[simID(i)]
+		s.nodes[simID(i)] = t
 		// A node may have waited on any node that reaches it, so it follows from the latest completion
 		// of each. A run that missed a predecessor still shows as a replaced pass in some order.
-		for a := 0; a < r.shape.n; a++ {
+		for _, a := range r.tracked {
 			if at, ok := s.nodes[simID(a)]; ok && a != i && at.status == "completed" && r.reaches[a]&(1<<i) != 0 {
 				s.follows[i] |= s.follows[a] | 1<<a
 			}
 		}
-		s.events = append(s.events, fmt.Sprintf("start n%d", i))
-		if i >= r.shape.entries && t.iteration > 1 && s.follows[i]&(1<<i) == 0 {
-			s.events[len(s.events)-1] += fmt.Sprintf(" (pass %d)", t.iteration)
-			class := r.lateClass(s.arrived[i]&^s.startedWith[i] == 0, i)
-			r.record(class, s)
-			if class != classInputRedelivered {
-				return
+		s.log("start " + r.label(i))
+		if r.held(i) && t.iteration > 1 && s.follows[i]&(1<<i) == 0 {
+			s.events.text += fmt.Sprintf(" (pass %d)", t.iteration)
+			late := s.arrived[i] &^ s.startedWith[i] &^ r.hubBit()
+			gap := late &^ s.unforeseen[i]
+			if s.routed&(1<<i) != 0 || late != 0 && gap == 0 {
+				r.record(classRouted, s)
+			} else {
+				class := r.lateClass(late == 0, i)
+				switch {
+				case late == 0 || gap&^(s.pastJoin[i]|s.stale[i]) != 0:
+				case gap&s.pastJoin[i] != 0:
+					class = classRoutePastJoin
+				default:
+					class = classStaleEscalation
+				}
+				r.record(class, s)
+				if class != classInputRedelivered {
+					return
+				}
 			}
 		}
+		r.started(s, i, readyBits)
 		var with uint64
-		for p := 0; p < r.shape.n; p++ {
+		for _, p := range r.tracked {
 			if pt, ok := s.nodes[simID(p)]; ok && completedInto(pt, simID(i), t.activatedAt) {
 				with |= 1 << p
 			}
@@ -384,7 +489,7 @@ func (r *simRun) explore(s *simState) {
 	}
 	var running []int
 	pending := false
-	for i := 0; i < r.shape.n; i++ {
+	for _, i := range r.tracked {
 		if t, ok := s.nodes[simID(i)]; ok {
 			if t.status == "running" {
 				running = append(running, i)
@@ -432,8 +537,66 @@ func (r *simRun) lateClass(redelivered bool, i int) string {
 	return classMissed
 }
 
+// held reports whether the rule can hold node i: an entrypoint, and the Supervisor, which waits on no
+// readiness edge, are ready whatever it says.
+func (r *simRun) held(i int) bool {
+	return i >= r.shape.entries && i != r.shape.hub()
+}
+
+// hubBit is the Supervisor's bit, or none without one.
+func (r *simRun) hubBit() uint64 {
+	if hub := r.shape.hub(); hub >= 0 {
+		return 1 << hub
+	}
+	return 0
+}
+
+func (r *simRun) label(i int) string {
+	switch i {
+	case r.shape.n:
+		return "end"
+	case r.shape.hub():
+		return "sup"
+	}
+	return fmt.Sprintf("n%d", i)
+}
+
+func boolBit(b bool) uint64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// started notes what node i's new pass foresaw. The rule holds it for an undecided escalation only while
+// the escalated node's latest pass escalated, and takes a node past it that runs, or starts with it, for
+// one of its own passes, which is false of one its work does not cause once a route started either.
+func (r *simRun) started(s *simState, i int, ready uint64) {
+	s.foresaw[i], s.staleSeen[i], s.unforeseen[i], s.stale[i], s.pastJoin[i] = 0, 0, 0, 0, 0
+	hub := simID(r.shape.hub())
+	for _, x := range r.tracked {
+		t, ok := s.nodes[simID(x)]
+		if !ok || x == i {
+			continue
+		}
+		escalating := t.status == "completed" && slices.Contains(t.firedTo, hub)
+		if s.escalated&(1<<x) != 0 {
+			if escalating {
+				s.foresaw[i] |= 1 << x
+			} else {
+				s.staleSeen[i] |= 1 << x
+			}
+		}
+		live := t.status == "running" || escalating && s.escalated&(1<<x) != 0 ||
+			t.status == "pending" && ready&(1<<x) != 0
+		if live && r.after[i]&(1<<x) != 0 && s.viaRoute&(1<<x|1<<i) != 0 && s.follows[x]&(1<<i) == 0 {
+			s.pastJoin[i] |= 1 << x
+		}
+	}
+}
+
 // complete applies the workflow's completion and activation to node i deciding decision. It reports
-// false when the path ends: cut at the pass bound.
+// false when the path ends: cut at the pass bound, or at an arrival the rule should have waited for.
 func (r *simRun) complete(s *simState, i int, decision string) bool {
 	id := simID(i)
 	targets, _, err := EvaluateEdges(r.snap, id, decision)
@@ -441,17 +604,15 @@ func (r *simRun) complete(s *simState, i int, decision string) bool {
 		return false
 	}
 	s.completions++
-	t := s.nodes[id]
+	t := new(nodeTracker)
+	*t = *s.nodes[id]
 	t.status, t.completedAt, t.firedTo = "completed", s.completions, targets
+	s.nodes[id] = t
 	var labels []string
 	for _, target := range targets {
-		if target == simID(r.shape.n) {
-			labels = append(labels, "end")
-		} else {
-			labels = append(labels, nodeLabel(target))
-		}
+		labels = append(labels, r.label(nodeIndex(target)))
 	}
-	s.events = append(s.events, fmt.Sprintf("n%d %q → [%s]", i, decision, strings.Join(labels, " ")))
+	s.log(fmt.Sprintf("%s %q → [%s]", r.label(i), decision, strings.Join(labels, " ")))
 	for k := range s.follows {
 		s.follows[k] &^= 1 << i
 	}
@@ -463,17 +624,57 @@ func (r *simRun) complete(s *simState, i int, decision string) bool {
 		j := nodeIndex(target)
 		existing, exists := s.nodes[target]
 		activatedAt := s.completions
+		// Each has node k when this arrival carries work from a route k's pass could not foresee, from a
+		// stale escalation's route, or from a node past k that k did not cause.
+		var unforeseen, stale, pastJoin uint64
+		for _, k := range r.tracked {
+			fromHub := i == r.shape.hub() && s.foresaw[k]&(1<<j) == 0
+			if s.unforeseen[k]&(1<<i) != 0 || fromHub && s.staleSeen[k]&(1<<j) == 0 {
+				unforeseen |= 1 << k
+			}
+			if s.stale[k]&(1<<i) != 0 || fromHub && s.staleSeen[k]&(1<<j) != 0 {
+				stale |= 1 << k
+			}
+			if s.pastJoin[k]&(1<<i) != 0 {
+				pastJoin |= 1 << k
+			}
+		}
+		viaRoute := (s.viaRoute>>i&1 | boolBit(i == r.shape.hub())) << j
 		switch {
 		case exists && existing.status == "pending":
 			s.follows[j] |= caused
 			s.arrived[j] |= 1 << i
+			s.viaRoute |= viaRoute
+			for _, k := range r.tracked {
+				s.unforeseen[k] |= (unforeseen >> k & 1) << j
+				s.stale[k] |= (stale >> k & 1) << j
+				s.pastJoin[k] |= (pastJoin >> k & 1) << j
+			}
 			continue
 		case exists && existing.status == "running":
 			// An entrypoint is ready whatever the rule says, so only another node's arrival counts.
 			if j >= r.shape.entries {
-				s.events = append(s.events, fmt.Sprintf("n%d replaces n%d's running pass", i, j))
+				s.log(fmt.Sprintf("%s replaces %s's running pass", r.label(i), r.label(j)))
+				// The Supervisor's edges are outside the rule: its route and an escalation are waited for by no one.
+				// Work that follows from j's own latest pass is j's loop, as the start of a pass judges it.
+				bit := uint64(1) << i
+				switch {
+				case !r.held(j) || i == r.shape.hub() || caused&(1<<j) != 0:
+				case s.startedWith[j]&bit != 0:
+					r.record(r.lateClass(true, j), s)
+				case s.unforeseen[j]&bit != 0:
+					r.record(classRouted, s)
+				case s.pastJoin[j]&bit != 0:
+					r.record(classRoutePastJoin, s)
+					return false
+				case s.stale[j]&bit != 0:
+					r.record(classStaleEscalation, s)
+					return false
+				default:
+					r.record(r.lateClass(false, j), s)
+					return false
+				}
 				r.record(classCollision, s)
-				r.record(r.lateClass(s.startedWith[j]&(1<<i) != 0, j), s)
 			}
 			activatedAt = existing.activatedAt
 		}
@@ -487,22 +688,40 @@ func (r *simRun) complete(s *simState, i int, decision string) bool {
 		s.nodes[target] = &nodeTracker{status: "pending", iteration: pass, activatedAt: activatedAt}
 		s.follows[j] = caused
 		s.arrived[j] = 1 << i
+		s.routed = s.routed&^(1<<j) | boolBit(i == r.shape.hub())<<j
+		s.viaRoute = s.viaRoute&^(1<<j) | viaRoute
+		for _, k := range r.tracked {
+			s.unforeseen[k] = s.unforeseen[k]&^(1<<j) | (unforeseen>>k&1)<<j
+			s.stale[k] = s.stale[k]&^(1<<j) | (stale>>k&1)<<j
+			s.pastJoin[k] = s.pastJoin[k]&^(1<<j) | (pastJoin>>k&1)<<j
+		}
+	}
+	switch {
+	case i == r.shape.hub():
+		s.escalated = 0
+		for k := range s.foresaw {
+			s.foresaw[k], s.staleSeen[k] = 0, 0
+		}
+	case strings.EqualFold(decision, EscalateDecision):
+		s.escalated |= 1 << i
 	}
 	return true
 }
 
 // multiEntryLoop reports whether some loop, at any depth, is entered at more than one node, where its
 // structure alone does not name its send-back. A loop with one entry has that entry as its head, so
-// the loops nested inside it are those left once its edges into that entry are gone.
+// the loops nested inside it are those left once its edges into that entry are gone. The Supervisor's
+// edges, which the rule never walks, are no loop.
 func multiEntryLoop(snap *state.GraphRuntimeSnapshot) bool {
-	back := make([]bool, len(snap.Edges))
+	edges := readinessEdges(snap)
+	back := make([]bool, len(edges))
 	var ids []uuid.UUID
 	for _, node := range snap.Nodes {
 		ids = append(ids, node.TemplateNodeID)
 	}
 	var ambiguous func(members []uuid.UUID) bool
 	ambiguous = func(members []uuid.UUID) bool {
-		for _, loop := range loopsAmong(snap.Edges, back, members) {
+		for _, loop := range loopsAmong(edges, back, members) {
 			inLoop := map[uuid.UUID]bool{}
 			for _, id := range loop {
 				inLoop[id] = true
@@ -513,7 +732,7 @@ func multiEntryLoop(snap *state.GraphRuntimeSnapshot) bool {
 					entries[node.TemplateNodeID] = true
 				}
 			}
-			for i, edge := range snap.Edges {
+			for i, edge := range edges {
 				if !back[i] && inLoop[edge.TargetNodeID] && !inLoop[edge.SourceNodeID] {
 					entries[edge.TargetNodeID] = true
 				}
@@ -521,7 +740,7 @@ func multiEntryLoop(snap *state.GraphRuntimeSnapshot) bool {
 			if len(entries) > 1 {
 				return true
 			}
-			for i, edge := range snap.Edges {
+			for i, edge := range edges {
 				if !back[i] && inLoop[edge.SourceNodeID] && entries[edge.TargetNodeID] {
 					back[i] = true
 				}
@@ -535,7 +754,7 @@ func multiEntryLoop(snap *state.GraphRuntimeSnapshot) bool {
 	return ambiguous(ids)
 }
 
-// predCount is how many other nodes have a template edge into node k.
+// predCount is how many other nodes have a readiness edge into node k.
 func (r *simRun) predCount(k int) int {
 	count := 0
 	for p := 0; p < r.shape.n; p++ {
@@ -546,9 +765,9 @@ func (r *simRun) predCount(k int) int {
 	return count
 }
 
-// hasPred reports whether some template edge runs from node p into node k.
+// hasPred reports whether some readiness edge runs from node p into node k.
 func (r *simRun) hasPred(k, p int) bool {
-	for _, edge := range r.snap.Edges {
+	for _, edge := range readinessEdges(r.snap) {
 		if edge.SourceNodeID == simID(p) && edge.TargetNodeID == simID(k) {
 			return true
 		}
@@ -558,17 +777,27 @@ func (r *simRun) hasPred(k, p int) bool {
 
 func nodeIndex(id uuid.UUID) int { return int(id[15]) - 1 }
 
-func nodeLabel(id uuid.UUID) string { return fmt.Sprintf("n%d", nodeIndex(id)) }
-
 func (r *simRun) run() {
-	r.reaches = make([]uint64, r.shape.n)
-	for a := 0; a < r.shape.n; a++ {
-		for id := range walk([]uuid.UUID{simID(a)}, r.snap.Edges, nil) {
+	size := r.shape.n + 2
+	for i := 0; i < r.shape.n; i++ {
+		r.tracked = append(r.tracked, i)
+	}
+	if r.shape.supervisor {
+		r.tracked = append(r.tracked, r.shape.hub())
+	}
+	r.reaches, r.after = make([]uint64, size), make([]uint64, size)
+	for _, a := range r.tracked {
+		for id := range walk([]uuid.UUID{simID(a)}, readinessEdges(r.snap), nil) {
 			r.reaches[a] |= 1 << nodeIndex(id)
 		}
+		for id := range walk([]uuid.UUID{simID(a)}, forwardEdges(r.snap), nil) {
+			r.after[a] |= 1 << nodeIndex(id)
+		}
 	}
-	s := &simState{nodes: map[uuid.UUID]*nodeTracker{}, follows: make([]uint64, r.shape.n),
-		startedWith: make([]uint64, r.shape.n), arrived: make([]uint64, r.shape.n)}
+	s := &simState{nodes: map[uuid.UUID]*nodeTracker{}, follows: make([]uint64, size),
+		startedWith: make([]uint64, size), arrived: make([]uint64, size), foresaw: make([]uint64, size),
+		staleSeen: make([]uint64, size), unforeseen: make([]uint64, size), stale: make([]uint64, size),
+		pastJoin: make([]uint64, size)}
 	for i := 0; i < r.shape.entries; i++ {
 		s.nodes[simID(i)] = &nodeTracker{status: "pending", iteration: 1}
 	}
@@ -599,6 +828,7 @@ func runSweep(sweep simSweep) sweepResult {
 		go func() {
 			defer wg.Done()
 			for sh := range shapes {
+				sh.supervisor = sweep.supervisor
 				snap, decisions := sh.snapshot()
 				r := &simRun{shape: sh, snap: snap, decisions: decisions,
 					multiEntry: multiEntryLoop(snap), sweep: sweep, seen: map[string]bool{},
@@ -651,8 +881,8 @@ func edgeCount(sh simShape) int {
 }
 
 // TestJoinRuleHoldsOnEverySmallTemplate runs the join rule over every template of a small grammar,
-// in every completion order, and checks that no run gets stuck and no node runs again unless it, or
-// work it caused, sent work back. See join_property_test.go's grammar and classes for what it covers.
+// without and with a Supervisor, in every completion order, and checks that no run gets stuck and no
+// node runs again unless it, or work it caused, sent work back; the classes above say what it allows.
 func TestJoinRuleHoldsOnEverySmallTemplate(t *testing.T) {
 	if os.Getenv("CHORUSKUBE_JOIN_SWEEP") == "large" {
 		for _, sweep := range largeSweeps {
@@ -660,16 +890,22 @@ func TestJoinRuleHoldsOnEverySmallTemplate(t *testing.T) {
 		}
 		return
 	}
-	checkSweep(t, ciSweep, true)
+	for _, sweep := range ciSweeps {
+		checkSweep(t, sweep, true)
+	}
 }
 
 // checkSweep logs what a sweep found and, when strict, fails on what the rule promises never to do.
 // The larger sweeps also reach overlapping loops the decision record leaves open, so they only report.
 func checkSweep(t *testing.T, sweep simSweep, strict bool) {
 	result := runSweep(sweep)
-	t.Logf("nodes %d-%d, %d back-edges, %d passes: %d templates, %d states, %d capped, in %s",
-		sweep.minNodes, sweep.maxNodes, sweep.maxBack, sweep.maxPasses, result.shapes, result.states, result.capped,
-		result.elapsed.Round(time.Millisecond))
+	variant := "without a Supervisor"
+	if sweep.supervisor {
+		variant = "with a Supervisor"
+	}
+	t.Logf("nodes %d-%d %s, %d back-edges, %d passes: %d templates, %d states, %d capped, in %s",
+		sweep.minNodes, sweep.maxNodes, variant, sweep.maxBack, sweep.maxPasses, result.shapes, result.states,
+		result.capped, result.elapsed.Round(time.Millisecond))
 	classes := make([]string, 0, len(result.smallest))
 	for class := range result.smallest {
 		classes = append(classes, class)
@@ -691,9 +927,12 @@ func checkSweep(t *testing.T, sweep simSweep, strict bool) {
 			t.Errorf("%d templates: %s", result.counts[class], class)
 		}
 	}
-	for class, bound := range pendingOwnerDecision {
-		if result.counts[class] > bound {
-			t.Errorf("%d templates, more than the %d known: %s", result.counts[class], bound, class)
+	for class, bound := range sweep.pendingOwnerDecision {
+		switch count := result.counts[class]; {
+		case count > bound:
+			t.Errorf("%d templates, more than the %d known: %s", count, bound, class)
+		case count < bound:
+			t.Logf("%d templates, fewer than the %d known; lower the bound: %s", count, bound, class)
 		}
 	}
 }
