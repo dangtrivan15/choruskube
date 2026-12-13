@@ -1,6 +1,6 @@
 # Deferred work reaches the roadmap only as a human-approved proposal, materialized at an approval gate
 
-**Status:** current
+**Status:** current; its one-roadmap-gate-per-graph rule is superseded by [2026-12-13---01-edges-declare-their-kind-and-a-node-waits-for-every-input-that-can-still-arrive](2026-12-13---01-edges-declare-their-kind-and-a-node-waits-for-every-input-that-can-still-arrive.md)
 
 ## Context
 

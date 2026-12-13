@@ -60,9 +60,9 @@ func FindReadyNodes(snap *state.GraphRuntimeSnapshot, nodeStates map[uuid.UUID]*
 	return ready
 }
 
-// joinRule is the all-of readiness of one evaluation of a run's trackers; see the graph-model
-// decision record under docs/decisions/. A node waits for each forward predecessor that has not
-// completed into its current pass and can still run.
+// joinRule is the all-of readiness of one evaluation of a run's trackers: a node waits for each forward
+// predecessor that has not completed into its current pass and can still run. See
+// docs/decisions/2026-12-13---01-edges-declare-their-kind-and-a-node-waits-for-every-input-that-can-still-arrive.md.
 type joinRule struct {
 	snap      *state.GraphRuntimeSnapshot
 	nodes     map[uuid.UUID]*nodeTracker

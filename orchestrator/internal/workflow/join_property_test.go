@@ -17,8 +17,8 @@ import (
 	"github.com/dangtrivan15/choruskube/orchestrator/internal/state"
 )
 
-// The join rule's property sweep: its grammar, invariants and pending classes are described in the
-// graph-model decision record under docs/decisions/.
+// The join rule's property sweep: its grammar, invariants and pending classes are described in
+// docs/decisions/2026-12-13---01-edges-declare-their-kind-and-a-node-waits-for-every-input-that-can-still-arrive.md.
 
 // simSweep is one sweep's bounds.
 type simSweep struct {
