@@ -1258,7 +1258,7 @@ public class InternalRunService {
                 runRepo.findById(runId).orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId));
         List<EdgeStateEntry> edges = req.edges() == null ? List.of() : req.edges();
         for (EdgeStateEntry e : edges) {
-            if (e == null || e.templateEdgeId() == null || !EDGE_STATES.contains(e.state())) {
+            if (e == null || e.templateEdgeId() == null || e.state() == null || !EDGE_STATES.contains(e.state())) {
                 throw new BadRequestException("Edge state must be one of arrived, wont_come, not_yet");
             }
         }

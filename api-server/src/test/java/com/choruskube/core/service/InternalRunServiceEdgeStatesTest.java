@@ -99,6 +99,15 @@ class InternalRunServiceEdgeStatesTest extends SharedContextTest {
     }
 
     @Test
+    void aMissingStateIsRefused() {
+        var req = new InternalEdgeStatesRequest(List.of(new EdgeStateEntry(UUID.randomUUID(), null)));
+
+        assertThatThrownBy(() -> internalRunService.updateEdgeStates(run.getId(), req))
+                .isInstanceOf(BadRequestException.class);
+        verifyNoInteractions(runEventPublisher);
+    }
+
+    @Test
     void aRunWithoutReportsHasNoEdgeStates() {
         assertThat(runService.getRun(run.getId()).edgeStates()).isEmpty();
     }
