@@ -138,7 +138,7 @@ public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, UUID>,
     @Query(
             value = "SELECT count(*) FROM workflow_run "
                     + "WHERE deleted_at IS NULL "
-                    + "  AND status NOT IN ('completed', 'failed', 'cancelled') "
+                    + "  AND status NOT IN ('completed', 'failed', 'cancelled', 'blocked') "
                     + "  AND inputs ->> 'software_project_id' = CAST(:id AS text)",
             nativeQuery = true)
     long countNonTerminalBySoftwareProjectId(@Param("id") UUID id);

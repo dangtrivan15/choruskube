@@ -32,11 +32,14 @@ public class RunEventPublisher {
             RunEvent event = new RunEvent("run_status_changed", runId, null, status);
             messagingTemplate.convertAndSend("/topic/runs/" + runId, event);
 
-            if ("cancelled".equals(status) || "failed".equals(status)) {
+            if ("cancelled".equals(status) || "failed".equals(status) || "blocked".equals(status)) {
                 feedPublisher.pendingGatesChanged(runId, event);
             }
 
-            if ("completed".equals(status) || "failed".equals(status) || "cancelled".equals(status)) {
+            if ("completed".equals(status)
+                    || "failed".equals(status)
+                    || "cancelled".equals(status)
+                    || "blocked".equals(status)) {
                 RoadmapItemEvent bridgeEvent = new RoadmapItemEvent("run_status_changed", null, status);
                 feedPublisher.roadmapItemChanged("workflow_run", runId, bridgeEvent);
             }

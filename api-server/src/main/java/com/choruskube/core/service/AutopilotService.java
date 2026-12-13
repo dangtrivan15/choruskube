@@ -238,7 +238,7 @@ public class AutopilotService {
             case awaiting_retry -> new RunClass(false, Settle.FAILURE, Bucket.NEEDS_ATTENTION);
             case completed -> new RunClass(false, Settle.SUCCESS, Bucket.NONE);
             case failed -> new RunClass(false, Settle.FAILURE, Bucket.NONE);
-            case cancelled -> new RunClass(false, Settle.NEUTRAL, Bucket.NONE);
+            case cancelled, blocked -> new RunClass(false, Settle.NEUTRAL, Bucket.NONE);
         };
     }
 

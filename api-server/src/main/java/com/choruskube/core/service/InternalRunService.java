@@ -345,12 +345,12 @@ public class InternalRunService {
         Instant now = Instant.now();
         String status = req.status();
         if ("running".equals(status) && run.getStartedAt() == null) run.setStartedAt(now);
-        if ("completed".equals(status) || "failed".equals(status) || "cancelled".equals(status)) {
+        if (WorkflowRunStatusGroups.TERMINAL.contains(requested)) {
             run.setCompletedAt(now);
         }
 
         runRepo.save(run);
-        if ("completed".equals(status) || "failed".equals(status) || "cancelled".equals(status)) {
+        if (WorkflowRunStatusGroups.TERMINAL.contains(requested)) {
             gateRecheck.voidLiveForRun(runId, GateRecheckService.RUN_ENDED);
         }
         taskSettlement.closeIfSettledBy(run);

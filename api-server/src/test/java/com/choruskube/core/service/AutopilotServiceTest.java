@@ -488,6 +488,19 @@ class AutopilotServiceTest {
     }
 
     @Test
+    void tick_blockedRun_settlesWithoutTouchingTheCounter() {
+        autopilot.setConsecutiveFailures(1);
+        WorkflowRun blocked = settling(WorkflowRunStatus.blocked);
+
+        newService().tick();
+
+        assertThat(autopilot.getConsecutiveFailures()).isEqualTo(1);
+        assertThat(blocked.getAutopilotSettledAt()).isNotNull();
+        verify(autopilotRepo, never()).addFailures(any(), anyInt(), any());
+        verify(autopilotRepo, never()).resetFailures(any(), any());
+    }
+
+    @Test
     void tick_mixedSettleBatch_anyFailureWins() {
         // Otherwise the outcome depends on the order the query happened to return rows in.
         autopilot.setConsecutiveFailures(1);

@@ -15,6 +15,7 @@ import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.model.enums.PullRequestMergeMethod;
 import com.choruskube.core.model.enums.RoadmapMaterializeMode;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
+import com.choruskube.core.model.enums.WorkflowRunStatusGroups;
 import com.choruskube.core.observability.AuditSink;
 import com.choruskube.core.observability.UsageSink;
 import com.choruskube.core.repository.*;
@@ -533,9 +534,7 @@ public class RunService {
     }
 
     private void rejectIfTerminal(WorkflowRun run, String action) {
-        if (run.getStatus() == WorkflowRunStatus.completed
-                || run.getStatus() == WorkflowRunStatus.failed
-                || run.getStatus() == WorkflowRunStatus.cancelled) {
+        if (WorkflowRunStatusGroups.TERMINAL.contains(run.getStatus())) {
             throw new ValidationException(List.of("Cannot " + action + " a run that is already " + run.getStatus()));
         }
     }

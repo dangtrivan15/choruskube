@@ -55,6 +55,14 @@ class RunEventPublisherTest {
     }
 
     @Test
+    void blockedRunRefreshesPendingGatesAndTheRoadmapBridge() {
+        publisher.publishRunStatusChanged(RUN_ID, "blocked");
+
+        verify(feedPublisher).pendingGatesChanged(eq(RUN_ID), any(RunEvent.class));
+        verify(feedPublisher).roadmapItemChanged(eq("workflow_run"), eq(RUN_ID), any(RoadmapItemEvent.class));
+    }
+
+    @Test
     void publishRunStatusChanged_completed_sendsToRunAndRoadmapItems_notPendingGates() {
         publisher.publishRunStatusChanged(RUN_ID, "completed");
 
