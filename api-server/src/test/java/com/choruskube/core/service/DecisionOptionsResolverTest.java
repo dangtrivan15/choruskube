@@ -118,4 +118,18 @@ class DecisionOptionsResolverTest {
         assertThat(resolver.findRoutingHub(snapshot)).isNull();
         assertThat(resolver.resolve(snapshot, AI)).doesNotContain("escalate");
     }
+
+    @Test
+    void supervisorIsNotOfferedRouteToEnd() throws Exception {
+        UUID end = UUID.randomUUID();
+        JsonNode snapshot = mapper.readTree("{\"nodes\":["
+                + "{\"template_node_id\":\"" + AI + "\",\"label\":\"code_review\",\"executor_type\":\"ai\"},"
+                + "{\"template_node_id\":\"" + end + "\",\"label\":\"end\",\"executor_type\":\"human\","
+                + "\"config_overrides\":{\"end\":true}},"
+                + "{\"template_node_id\":\"" + HUB + "\",\"label\":\"supervisor\",\"executor_type\":\"human\","
+                + "\"config_overrides\":{\"routing_hub\":true}}"
+                + "],\"edges\":[]}");
+
+        assertThat(resolver.resolve(snapshot, HUB)).containsExactly("route:code_review");
+    }
 }

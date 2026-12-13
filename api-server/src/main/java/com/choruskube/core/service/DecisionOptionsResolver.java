@@ -75,10 +75,11 @@ public class DecisionOptionsResolver {
             return options;
         }
         if (isRoutingHub(sourceNode)) {
-            // The Supervisor routes to any node but itself. Order follows the nodes array so the
+            // The Supervisor routes to any node of work: not itself, not End (no stored edge backs it). Order follows
+            // the nodes array so the
             // picker reads in template order.
             for (JsonNode node : nodesArr) {
-                if (isRoutingHub(node)) {
+                if (isRoutingHub(node) || isEnd(node)) {
                     continue;
                 }
                 addIfAbsent(options, ROUTE_PREFIX + node.path("label").asText());
@@ -164,6 +165,11 @@ public class DecisionOptionsResolver {
     private boolean isRoutingHub(JsonNode node) {
         JsonNode overrides = configOverridesOf(node);
         return overrides != null && isStrictlyTrue(overrides.path(ROUTING_HUB_KEY));
+    }
+
+    private boolean isEnd(JsonNode node) {
+        JsonNode overrides = configOverridesOf(node);
+        return overrides != null && isStrictlyTrue(overrides.path(END_KEY));
     }
 
     private static boolean isStrictlyTrue(JsonNode value) {
