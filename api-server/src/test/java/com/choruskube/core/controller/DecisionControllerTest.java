@@ -134,7 +134,7 @@ public class DecisionControllerTest extends SharedContextTest {
 
     @Test
     void getDecision_returnsDecision() throws Exception {
-        when(service.getDecision(runId, nodeExecId)).thenReturn("approve");
+        when(service.getDecision(runId, nodeExecId, false)).thenReturn("approve");
 
         mockMvc.perform(get("/internal/runs/" + runId + "/node-executions/" + nodeExecId + "/decision"))
                 .andExpect(status().isOk())
@@ -143,7 +143,7 @@ public class DecisionControllerTest extends SharedContextTest {
 
     @Test
     void getDecision_returnsNullWhenNotSet() throws Exception {
-        when(service.getDecision(runId, nodeExecId)).thenReturn(null);
+        when(service.getDecision(runId, nodeExecId, false)).thenReturn(null);
 
         mockMvc.perform(get("/internal/runs/" + runId + "/node-executions/" + nodeExecId + "/decision"))
                 .andExpect(status().isOk())

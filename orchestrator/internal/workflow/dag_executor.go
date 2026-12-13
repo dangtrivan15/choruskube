@@ -1377,7 +1377,10 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 				).Get(ctx, &decision); err != nil || decision == "" {
 					tracker.status = "failed"
 					errMsg := "node completed without a decision in DB"
-					if err != nil {
+					var appErr *temporal.ApplicationError
+					if errors.As(err, &appErr) && appErr.Type() == activity.DecisionRefusedType {
+						errMsg = appErr.Message()
+					} else if err != nil {
 						errMsg = fmt.Sprintf("failed to read decision: %v", err)
 					}
 					workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,

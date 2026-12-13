@@ -148,8 +148,11 @@ public class InternalRunController {
     }
 
     @GetMapping("/{runId}/node-executions/{nodeExecId}/decision")
-    public DecisionResponse getDecision(@PathVariable UUID runId, @PathVariable UUID nodeExecId) {
-        return new DecisionResponse(service.getDecision(runId, nodeExecId));
+    public DecisionResponse getDecision(
+            @PathVariable UUID runId,
+            @PathVariable UUID nodeExecId,
+            @RequestParam(defaultValue = "false") boolean enforce) {
+        return new DecisionResponse(service.getDecision(runId, nodeExecId, enforce));
     }
 
     /**

@@ -163,6 +163,7 @@ class InternalRunScopingTest {
                 null, // taskSettlement
                 null, // gateRecheck
                 mock(StoryConflictRecorder.class),
-                runStorageScope);
+                runStorageScope,
+                mock(StoryRunTaskService.class));
     }
 }

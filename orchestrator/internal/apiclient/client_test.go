@@ -1113,3 +1113,20 @@ func TestGateFinalize_TheContextStillBoundsTheCall(t *testing.T) {
 		}
 	})
 }
+
+func TestGetNodeDecision_ConflictIsNonRetryableWithTheBody(t *testing.T) {
+	refusal := "Cannot finish with 'built': x"
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "true", r.URL.Query().Get("enforce"))
+		w.WriteHeader(http.StatusConflict)
+		w.Write([]byte(refusal))
+	})
+
+	_, err := client.GetNodeDecision(context.Background(), uuid.New(), uuid.New())
+
+	appErr, ok := err.(*temporal.ApplicationError)
+	require.Truef(t, ok, "want the *ApplicationError itself, got %T: %v", err, err)
+	assert.True(t, appErr.NonRetryable())
+	assert.Equal(t, DecisionRefusedType, appErr.Type())
+	assert.Equal(t, refusal, appErr.Message())
+}

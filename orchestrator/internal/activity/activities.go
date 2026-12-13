@@ -443,6 +443,9 @@ func (a *Activities) FetchPodLogs(_ context.Context, _ FetchPodLogsParams) (stri
 
 // --- Activity: GetNodeDecision ---
 
+// DecisionRefusedType types the error of a stored decision the API refuses to release.
+const DecisionRefusedType = apiclient.DecisionRefusedType
+
 type GetNodeDecisionParams struct {
 	RunID           uuid.UUID
 	NodeExecutionID uuid.UUID

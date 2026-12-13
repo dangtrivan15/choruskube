@@ -59,7 +59,8 @@ class TransitivePredecessorTest {
                 null,
                 null,
                 mock(StoryConflictRecorder.class),
-                mock(RunStorageScope.class));
+                mock(RunStorageScope.class),
+                mock(StoryRunTaskService.class));
     }
 
     // --- helpers ---

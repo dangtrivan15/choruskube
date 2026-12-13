@@ -8,14 +8,18 @@ import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.ForbiddenException;
 import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.model.NodeExecution;
+import com.choruskube.core.model.Story;
 import com.choruskube.core.model.StoryRunTask;
 import com.choruskube.core.model.Task;
 import com.choruskube.core.model.WorkflowRun;
+import com.choruskube.core.model.enums.BlockableItemType;
 import com.choruskube.core.model.enums.ExecutorType;
 import com.choruskube.core.model.enums.StoryTaskState;
 import com.choruskube.core.model.enums.WorkItemStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatusGroups;
+import com.choruskube.core.repository.EpicRepository;
 import com.choruskube.core.repository.NodeExecutionRepository;
+import com.choruskube.core.repository.StoryRepository;
 import com.choruskube.core.repository.StoryRunTaskRepository;
 import com.choruskube.core.repository.TaskRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
@@ -29,6 +33,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -63,6 +68,9 @@ public class StoryRunTaskService {
     private final RunEventPublisher eventPublisher;
     private final ObjectMapper objectMapper;
     private final EntityManager entityManager;
+    private final EpicReadinessAssembler readinessAssembler;
+    private final StoryRepository storyRepo;
+    private final EpicRepository epicRepo;
 
     public StoryRunTaskService(
             StoryRunTaskRepository rowRepo,
@@ -73,7 +81,10 @@ public class StoryRunTaskService {
             AuthorizationService authService,
             RunEventPublisher eventPublisher,
             ObjectMapper objectMapper,
-            EntityManager entityManager) {
+            EntityManager entityManager,
+            EpicReadinessAssembler readinessAssembler,
+            StoryRepository storyRepo,
+            EpicRepository epicRepo) {
         this.rowRepo = rowRepo;
         this.taskRepo = taskRepo;
         this.runRepo = runRepo;
@@ -83,6 +94,9 @@ public class StoryRunTaskService {
         this.eventPublisher = eventPublisher;
         this.objectMapper = objectMapper;
         this.entityManager = entityManager;
+        this.readinessAssembler = readinessAssembler;
+        this.storyRepo = storyRepo;
+        this.epicRepo = epicRepo;
     }
 
     @Transactional(readOnly = true)
@@ -166,6 +180,68 @@ public class StoryRunTaskService {
                     "task", taskId, task.getStatus().name());
         }
         return toResponse(row, task);
+    }
+
+    /** Unfinished work outside the Story that holds back the Story, its Epic or a Task of the run's set. */
+    @Transactional(readOnly = true)
+    public List<StoryBlockers.OutsideBlocker> outsideBlockers(UUID runId) {
+        WorkflowRun run =
+                runRepo.findById(runId).orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId));
+        Story story = storyRepo
+                .findById(run.getStoryId())
+                .orElseThrow(() -> new NotFoundException("Story not found: " + run.getStoryId()));
+        Set<UUID> taskIds =
+                rowRepo.findByRunId(runId).stream().map(StoryRunTask::getTaskId).collect(Collectors.toSet());
+        var candidates = readinessAssembler.loadEpicCandidates(story.getEpicId());
+        var assembly = readinessAssembler.assemble(candidates, ReadinessAuthMode.INTERNAL_RUN, runId);
+        return StoryBlockers.of(story, taskIds, candidates, assembly);
+    }
+
+    /** Why the run's Task set does not allow {@code decision} yet; empty when it does or the decision is not checked. */
+    @Transactional(readOnly = true)
+    public Optional<String> refusalOf(UUID runId, String decision) {
+        if ("blocked".equals(decision)) {
+            return outsideBlockers(runId).isEmpty()
+                    ? Optional.of("Cannot finish with 'blocked': no Task of this run waits on unfinished work"
+                            + " outside the Story")
+                    : Optional.empty();
+        }
+        if (!"built".equals(decision)) {
+            return Optional.empty();
+        }
+        List<StoryRunTaskResponse> tasks = list(runId);
+        if (tasks.isEmpty()) {
+            return Optional.of(
+                    "Cannot finish with 'built': this run's Task set is empty," + " so nothing approved is built");
+        }
+        List<String> items = new java.util.ArrayList<>();
+        for (StoryRunTaskResponse t : tasks) {
+            if (!StoryTaskState.merged.name().equals(t.state())) {
+                items.add("Task '" + t.title() + "' (" + t.taskId() + ") is " + t.state() + ", not merged");
+            }
+        }
+        Map<UUID, String> titles =
+                tasks.stream().collect(Collectors.toMap(StoryRunTaskResponse::taskId, StoryRunTaskResponse::title));
+        for (StoryBlockers.OutsideBlocker b : outsideBlockers(runId)) {
+            String blocker =
+                    b.blockingType() + " '" + titleOf(b.blockingType(), b.blockingId()) + "' (" + b.blockingId() + ")";
+            items.add(
+                    b.blockedTaskId() == null
+                            ? "This Story waits on " + blocker + " outside it"
+                            : "Task '" + titles.get(b.blockedTaskId()) + "' (" + b.blockedTaskId() + ") waits on "
+                                    + blocker + " outside this Story");
+        }
+        return items.isEmpty()
+                ? Optional.empty()
+                : Optional.of("Cannot finish with 'built': " + String.join("; ", items));
+    }
+
+    private String titleOf(BlockableItemType type, UUID id) {
+        return switch (type) {
+            case task -> taskRepo.findById(id).map(Task::getTitle).orElse("?");
+            case story -> storyRepo.findById(id).map(Story::getTitle).orElse("?");
+            case epic -> epicRepo.findById(id).map(e -> e.getTitle()).orElse("?");
+        };
     }
 
     private List<StoryRunTaskResponse> list(UUID runId) {

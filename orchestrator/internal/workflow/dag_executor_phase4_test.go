@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"go.temporal.io/sdk/temporal"
 
 	"github.com/dangtrivan15/choruskube/orchestrator/internal/activity"
 	"github.com/dangtrivan15/choruskube/orchestrator/internal/state"
@@ -123,4 +124,58 @@ func (s *DAGExecutorTestSuite) TestReposCarryTestAffectedOnly() {
 
 	s.Require().Len(repos.List, 1)
 	s.True(repos.TestAffectedOnly)
+}
+
+// TestDecisionRefusal_FailsTheNodeWithTheRefusalText: a stored decision the API refuses to
+// release fails the node with the refusal text itself, not a wrapped "failed to read decision".
+func (s *DAGExecutorTestSuite) TestDecisionRefusal_FailsTheNodeWithTheRefusalText() {
+	nodeA := uuid.New()
+	execA := uuid.New()
+	runID := s.dagRunID()
+	refusal := "Cannot finish with 'built': Task 'x' is built, not merged"
+	snapshot := `{
+		"nodes": [
+			{"templateNodeId": "` + nodeA.String() + `", "label": "build", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true}
+		],
+		"edges": []
+	}`
+
+	s.env.OnActivity("UpdateWorkflowRunStatus", mock.Anything, mock.Anything).Return(nil)
+	s.env.OnActivity("GetGraphRuntime", mock.Anything, runID).Return(snapshot, nil)
+	s.env.OnActivity("WriteExecutionLog", mock.Anything, mock.Anything).Return(nil).Maybe()
+	s.env.OnActivity("InitRunLog", mock.Anything, mock.Anything).Return(nil).Maybe()
+	s.env.OnActivity("AppendRunLog", mock.Anything, mock.Anything).Return(nil).Maybe()
+	s.env.OnActivity("CreateNodeExecution", mock.Anything, mock.Anything).Return(execA, nil).Once()
+	s.env.OnActivity("LoadPredecessorInputs", mock.Anything, mock.Anything).Return(map[string]string{}, nil).Maybe()
+	s.env.OnActivity("LoadRequiredInputArtifacts", mock.Anything, mock.Anything).
+		Return(activity.LoadRequiredInputArtifactsResult{}, nil).Maybe()
+	s.env.OnActivity("LoadReviewHistoryJSON", mock.Anything, mock.Anything).Return("[]", nil).Maybe()
+	s.env.OnActivity("SetTraversedEdges", mock.Anything, mock.Anything).Return(nil).Maybe()
+	s.env.OnActivity("ExecuteAINodeFromSnapshot", mock.Anything, mock.Anything).
+		Return(activity.CallbackResult{}, nil).Once()
+	s.env.OnActivity("GetNodeDecision", mock.Anything, mock.Anything).
+		Return("", temporal.NewNonRetryableApplicationError(refusal, activity.DecisionRefusedType, nil))
+
+	var mu sync.Mutex
+	var failed []activity.UpdateNodeExecStatusParams
+	s.env.OnActivity("UpdateNodeExecutionStatus", mock.Anything, mock.Anything).
+		Run(func(args mock.Arguments) {
+			mu.Lock()
+			defer mu.Unlock()
+			p := args.Get(1).(activity.UpdateNodeExecStatusParams)
+			if p.Status == "failed" {
+				failed = append(failed, p)
+			}
+		}).Return(nil).Maybe()
+
+	s.env.ExecuteWorkflow(DAGExecutorWorkflow, DAGExecutorParams{
+		RunID: runID, GraphVersion: 1, WorkerTaskQueue: testWorkerQueue,
+	})
+	s.True(s.env.IsWorkflowCompleted())
+
+	mu.Lock()
+	defer mu.Unlock()
+	s.Require().Len(failed, 1)
+	s.Require().NotNil(failed[0].ErrorMessage)
+	s.Equal(refusal, *failed[0].ErrorMessage)
 }

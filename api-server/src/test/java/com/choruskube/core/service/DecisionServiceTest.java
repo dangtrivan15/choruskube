@@ -80,7 +80,8 @@ class DecisionServiceTest {
                 null,
                 null,
                 mock(StoryConflictRecorder.class),
-                mock(RunStorageScope.class));
+                mock(RunStorageScope.class),
+                mock(StoryRunTaskService.class));
     }
 
     private NodeExecution stubExec() {
@@ -163,7 +164,7 @@ class DecisionServiceTest {
         exec.setDecision("rejected");
         when(execRepo.findById(nodeExecId)).thenReturn(Optional.of(exec));
 
-        String result = service.getDecision(runId, nodeExecId);
+        String result = service.getDecision(runId, nodeExecId, false);
 
         assertThat(result).isEqualTo("rejected");
     }
@@ -175,7 +176,7 @@ class DecisionServiceTest {
         exec.setTemplateNodeId(templateNodeId);
         when(execRepo.findById(nodeExecId)).thenReturn(Optional.of(exec));
 
-        String result = service.getDecision(runId, nodeExecId);
+        String result = service.getDecision(runId, nodeExecId, false);
 
         assertThat(result).isNull();
     }

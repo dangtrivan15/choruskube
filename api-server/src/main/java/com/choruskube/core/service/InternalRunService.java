@@ -63,6 +63,7 @@ public class InternalRunService {
     private final GateRecheckService gateRecheck;
     private final StoryConflictRecorder storyConflictRecorder;
     private final RunStorageScope runStorageScope;
+    private final StoryRunTaskService storyRunTasks;
 
     @Value("${artifact.enforcement.mode:warn}")
     private String artifactEnforcementMode;
@@ -98,7 +99,8 @@ public class InternalRunService {
             TaskSettlementService taskSettlement,
             GateRecheckService gateRecheck,
             StoryConflictRecorder storyConflictRecorder,
-            RunStorageScope runStorageScope) {
+            RunStorageScope runStorageScope,
+            StoryRunTaskService storyRunTasks) {
         this.runRepo = runRepo;
         this.execRepo = execRepo;
         this.logRepo = logRepo;
@@ -130,6 +132,7 @@ public class InternalRunService {
         this.gateRecheck = gateRecheck;
         this.storyConflictRecorder = storyConflictRecorder;
         this.runStorageScope = runStorageScope;
+        this.storyRunTasks = storyRunTasks;
     }
 
     public NodeExecutionResponse createNodeExecution(UUID runId, InternalCreateNodeExecutionRequest req) {
@@ -747,6 +750,7 @@ public class InternalRunService {
                 .findFirst()
                 .orElse(decision);
 
+        refuseIfTaskCheckFails(runId, exec, dws.snapshot(), canonical);
         exec.setDecision(canonical);
         execRepo.save(exec);
 
@@ -816,10 +820,30 @@ public class InternalRunService {
         }
     }
 
-    public String getDecision(UUID runId, UUID nodeExecId) {
+    /**
+     * The stored decision. With {@code enforce}, a stored decision the run's Task set no longer
+     * allows is refused: a blocker can appear between the write and the orchestrator's read, and
+     * only the orchestrator's read may fail the node on it.
+     */
+    public String getDecision(UUID runId, UUID nodeExecId, boolean enforce) {
         NodeExecution exec = execRepo.findById(nodeExecId)
                 .orElseThrow(() -> new NotFoundException("Node execution not found: " + nodeExecId));
-        return exec.getDecision();
+        String decision = exec.getDecision();
+        if (enforce && decision != null) {
+            refuseIfTaskCheckFails(
+                    runId, exec, buildValidDecisionsWithSnapshot(runId, exec).snapshot(), decision);
+        }
+        return decision;
+    }
+
+    private void refuseIfTaskCheckFails(UUID runId, NodeExecution exec, JsonNode snapshot, String decision) {
+        JsonNode config =
+                decisionOptionsResolver.findNodeConfigOverrides(snapshot.get("nodes"), exec.getTemplateNodeId());
+        if (StoryRunConfig.checksTasks(config)) {
+            storyRunTasks.refusalOf(runId, decision).ifPresent(refusal -> {
+                throw new ConflictException(refusal);
+            });
+        }
     }
 
     /**

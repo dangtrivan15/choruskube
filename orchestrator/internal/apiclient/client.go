@@ -490,12 +490,22 @@ func (c *Client) GetJobSecretHash(ctx context.Context, runID, nodeExecID uuid.UU
 
 // --- Node Decision ---
 
+// DecisionRefusedType is the application error type of a stored decision the API refuses to
+// release: its message is the refusal text.
+const DecisionRefusedType = "DecisionRefused"
+
 // GetNodeDecision reads the validated decision for a node execution.
-// Returns empty string if no decision has been submitted yet.
+// Returns empty string if no decision has been submitted yet. A 409 is the API refusing a
+// decision the run's Task set no longer allows, so a retry gets the same answer: it comes back
+// as the *ApplicationError itself, since the SDK reads the retry class from the concrete type.
 func (c *Client) GetNodeDecision(ctx context.Context, runID, nodeExecID uuid.UUID) (string, error) {
-	path := fmt.Sprintf("/internal/runs/%s/node-executions/%s/decision", runID, nodeExecID)
+	path := fmt.Sprintf("/internal/runs/%s/node-executions/%s/decision?enforce=true", runID, nodeExecID)
 	body, err := c.doJSON(ctx, http.MethodGet, path, nil)
 	if err != nil {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusConflict {
+			return "", temporal.NewNonRetryableApplicationError(apiErr.Body, DecisionRefusedType, nil)
+		}
 		return "", fmt.Errorf("get node decision: %w", err)
 	}
 	var resp struct {

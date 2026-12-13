@@ -97,7 +97,8 @@ class InternalRunServiceMilestoneTest {
                 null,
                 null,
                 mock(StoryConflictRecorder.class),
-                mock(RunStorageScope.class));
+                mock(RunStorageScope.class),
+                mock(StoryRunTaskService.class));
     }
 
     @Test
