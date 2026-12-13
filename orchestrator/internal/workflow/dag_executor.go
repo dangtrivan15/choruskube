@@ -46,7 +46,10 @@ type SingleNodeParams struct {
 
 // nodeCompletion is sent on the completion channel when a node finishes
 type nodeCompletion struct {
-	nodeID       uuid.UUID
+	nodeID uuid.UUID
+	// execID is the pass that finished. Newer input can replace a busy pass, and a completion
+	// handled for its successor would complete that one with the stale pass's result.
+	execID       uuid.UUID
 	result       string
 	err          error
 	artifactRefs string // AI nodes: artifact refs from callback
@@ -91,6 +94,9 @@ type nodeTracker struct {
 	// tracker except the one created by the rate-limited re-queue path.
 	sessionID           string
 	sessionArtifactPath string
+	// stopWait ends a human gate's open wait for its decision; nil when no wait is open, as for an
+	// agent pass or a pre-decided gate.
+	stopWait workflow.CancelFunc
 }
 
 // failNodeAndRun stamps the node and its run terminal with one reason. Returning an error
@@ -624,9 +630,11 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 
 					preResult := tracker.preFeedback
 					preNodeID := node.TemplateNodeID
+					preExecID := tracker.execID
 					workflow.Go(ctx, func(gCtx workflow.Context) {
 						completionCh.Send(gCtx, nodeCompletion{
 							nodeID:       preNodeID,
+							execID:       preExecID,
 							result:       preResult,
 							artifactRefs: "{}",
 						})
@@ -670,7 +678,9 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 						timeoutSecs = 604800 // default 7 days
 					}
 					humanCh := workflow.GetSignalChannel(ctx, SignalHumanDecisionPrefix+execID.String())
-					workflow.Go(ctx, func(gCtx workflow.Context) {
+					waitCtx, stopWait := workflow.WithCancel(ctx)
+					tracker.stopWait = stopWait
+					workflow.Go(waitCtx, func(gCtx workflow.Context) {
 						waitForHumanDecision(gCtx, dbCtx, humanCh, completionCh, activities, params.RunID, execID, nodeID, timeoutSecs,
 							params.WorkerTaskQueue)
 					})
@@ -944,6 +954,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					}
 					completionCh.Send(gCtx, nodeCompletion{
 						nodeID:              nodeID,
+						execID:              execID,
 						result:              result,
 						err:                 err,
 						artifactRefs:        artifactRefs,
@@ -967,6 +978,10 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 				ch.Receive(ctx, &completion)
 
 				tracker := nodes[completion.nodeID]
+				if completion.execID != tracker.execID {
+					logger.Info("Ignoring the completion of a replaced pass", "execID", completion.execID)
+					return
+				}
 				snapshotNode, _ := GetNodeByID(snap, completion.nodeID)
 
 				// Quota exhaustion: sleep until the reset, then re-queue as a fresh
@@ -1005,6 +1020,11 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 								logger.Error("Sleep interrupted while parked on quota", "err", err)
 							}
 						}
+						// Newer input replaced the parked pass while it slept; resuming it would run a
+						// stale pass beside its replacement.
+						if nodes[parkedNodeID].execID != parkedExecID {
+							return
+						}
 
 						if invErr := workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
 							activity.UpdateNodeExecStatusParams{
@@ -1038,6 +1058,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 							delete(pauseInterrupted, parkedExecID)
 							completionCh.Send(gCtx, nodeCompletion{
 								nodeID: parkedNodeID,
+								execID: parkedExecID,
 								err:    fmt.Errorf("invalidate parked execution after quota reset: %w", invErr),
 							})
 							return
@@ -1063,6 +1084,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 							delete(pauseInterrupted, parkedExecID)
 							completionCh.Send(gCtx, nodeCompletion{
 								nodeID: parkedNodeID,
+								execID: parkedExecID,
 								err:    fmt.Errorf("create resumed execution after quota reset: %w", createErr),
 							})
 							return
@@ -1454,11 +1476,18 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					existingTracker, exists := nodes[targetID]
 					iteration := 1
 					reviewPass := 1
+					var stale *nodeTracker
 					// Re-creating a pending or failed target collides on (run, node, iteration).
 					switch {
 					case exists && existingTracker.status == "pending":
 						// Readiness runs it once nothing it waits for can still arrive.
 						continue
+					case exists && (existingTracker.status == "running" || existingTracker.status == "awaiting_human"):
+						// Newest input wins: the busy pass works from older input. It is not a review
+						// decision, so the review count carries over.
+						stale = existingTracker
+						iteration = existingTracker.iteration + 1
+						reviewPass = existingTracker.reviewPass
 					case exists && existingTracker.status == "failed":
 						// Its operator retries a failed target; only the Supervisor's route runs it
 						// again here, as a retry does.
@@ -1529,6 +1558,12 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 						iteration:   iteration,
 						reviewPass:  reviewPass,
 						activatedAt: completions,
+					}
+					// After the create, not before: a refused create must leave the busy pass running.
+					// Stopped first, a gate would wait on nothing and its node would never finish.
+					if stale != nil {
+						delete(pauseInterrupted, stale.execID)
+						replaceStalePass(ctx, dbCtx, workloadCtx, params, snap, stale, targetID, snapshotNode.Label)
 					}
 				}
 			})
@@ -1661,6 +1696,43 @@ func failStuckNode(
 	).Get(ctx, nil)
 }
 
+// replaceStalePass stops nodeID's running or waiting pass, which newer input from cause replaced,
+// and invalidates it.
+func replaceStalePass(
+	ctx, dbCtx, workloadCtx workflow.Context, params DAGExecutorParams, snap *state.GraphRuntimeSnapshot,
+	stale *nodeTracker, nodeID uuid.UUID, cause string,
+) {
+	var activities *activity.Activities
+	logger := workflow.GetLogger(ctx)
+	// Stopped before the status write yields: a decision received meanwhile would start finalizing
+	// the replaced gate's approval.
+	if stale.stopWait != nil {
+		stale.stopWait()
+	}
+	// Stamped before the workload is deleted, as a pause does, so a callback still in flight meets an
+	// invalidated execution rather than a running one.
+	if err := workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
+		activity.UpdateNodeExecStatusParams{RunID: params.RunID, NodeExecutionID: stale.execID, Status: "invalidated"},
+	).Get(ctx, nil); err != nil {
+		logger.Warn("UpdateNodeExecutionStatus(invalidated) on replacement failed (non-fatal)",
+			"nodeID", nodeID, "execID", stale.execID, "err", err)
+	}
+	if node, ok := GetNodeByID(snap, nodeID); ok && node.ExecutorType != "human" {
+		if err := workflow.ExecuteActivity(workloadCtx, activities.DeleteAgentJob,
+			activity.DeleteAgentJobParams{RunID: params.RunID, NodeExecutionID: stale.execID},
+		).Get(ctx, nil); err != nil {
+			logger.Warn("DeleteAgentJob on replacement failed (non-fatal)",
+				"nodeID", nodeID, "execID", stale.execID, "err", err)
+		}
+	}
+	workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
+		activity.WriteExecutionLogParams{
+			RunID: params.RunID, NodeExecutionID: stale.execID, Level: "warn",
+			Message: fmt.Sprintf("Replaced by newer input from %s; this pass is invalidated", cause),
+		},
+	).Get(ctx, nil)
+}
+
 // cleanupRunBranches has the API plan which repos' run branches to clean up and the Worker that
 // served the run delete them, with that Worker's own credential.
 func cleanupRunBranches(
@@ -1754,6 +1826,7 @@ func waitForHumanDecision(
 			if timedOut {
 				completionCh.Send(ctx, nodeCompletion{
 					nodeID: nodeID,
+					execID: execID,
 					err:    fmt.Errorf("human gate timed out after %ds", timeoutSecs),
 				})
 			}
@@ -1779,6 +1852,7 @@ func waitForHumanDecision(
 		).Get(ctx, nil); err != nil {
 			completionCh.Send(ctx, nodeCompletion{
 				nodeID: nodeID,
+				execID: execID,
 				err:    fmt.Errorf("failed to persist decision: %w", err),
 			})
 			return
@@ -1790,6 +1864,7 @@ func waitForHumanDecision(
 		}
 		completionCh.Send(ctx, nodeCompletion{
 			nodeID:       nodeID,
+			execID:       execID,
 			result:       signal.Feedback,
 			artifactRefs: attachmentRefs,
 		})
@@ -1942,7 +2017,7 @@ func (f *gateFinalizer) finalize(approvalID string) (nodeCompletion, finalizeOut
 			MergeMethod: plan.MergeMethod, VerifyOnly: plan.VerifyOnly,
 		}).Get(f.ctx, &gh); err != nil {
 			if f.ctx.Err() != nil {
-				return nodeCompletion{}, finalizeAbandoned
+				return nodeCompletion{execID: f.execID}, finalizeAbandoned
 			}
 			workflow.GetLogger(f.ctx).Warn("GitHub step failed; refusing the approval",
 				"execID", f.execID, "approvalID", approvalID, "err", err)
@@ -1997,7 +2072,7 @@ func (f *gateFinalizer) writeFileComplete(ref activity.GateApprovalRef, merges [
 			RunID: f.runID, NodeExecutionID: f.execID, Since: m.Since, Issues: m.Issues,
 		}).Get(f.ctx, &filed); err != nil {
 			if f.ctx.Err() != nil {
-				return nodeCompletion{}, finalizeAbandoned
+				return nodeCompletion{execID: f.execID}, finalizeAbandoned
 			}
 			workflow.GetLogger(f.ctx).Warn("Issue step failed; completing with every task unfiled",
 				"execID", f.execID, "approvalID", ref.ApprovalID, "err", err)
@@ -2034,7 +2109,7 @@ func (f *gateFinalizer) hold(ref activity.GateApprovalRef, compares []activity.G
 		return f.ended(held), finalizeEnded
 	case activity.GateStepRefused:
 		// Past the re-check cap the API refused the approval itself and reopened the gate.
-		return nodeCompletion{}, finalizeRefused
+		return nodeCompletion{execID: f.execID}, finalizeRefused
 	default:
 		return f.stepFailed(fmt.Errorf("hold answered %q", held.Outcome))
 	}
@@ -2046,15 +2121,15 @@ func (f *gateFinalizer) refuse(ref activity.GateApprovalRef, reason string, merg
 	).Get(f.ctx, nil); err != nil {
 		return f.stepFailed(err)
 	}
-	return nodeCompletion{}, finalizeRefused
+	return nodeCompletion{execID: f.execID}, finalizeRefused
 }
 
 // stepFailed fails the node: the gate is left finalizing on the API, where no reviewer can decide it.
 func (f *gateFinalizer) stepFailed(err error) (nodeCompletion, finalizeOutcome) {
 	if f.ctx.Err() != nil {
-		return nodeCompletion{}, finalizeAbandoned
+		return nodeCompletion{execID: f.execID}, finalizeAbandoned
 	}
-	return nodeCompletion{nodeID: f.nodeID, err: fmt.Errorf("finalize approval: %w", err)}, finalizeEnded
+	return nodeCompletion{nodeID: f.nodeID, execID: f.execID, err: fmt.Errorf("finalize approval: %w", err)}, finalizeEnded
 }
 
 func (f *gateFinalizer) ended(r activity.GateStepResult) nodeCompletion {
@@ -2062,7 +2137,7 @@ func (f *gateFinalizer) ended(r activity.GateStepResult) nodeCompletion {
 	if refs == "" {
 		refs = "{}"
 	}
-	return nodeCompletion{nodeID: f.nodeID, result: r.Result, artifactRefs: refs}
+	return nodeCompletion{nodeID: f.nodeID, execID: f.execID, result: r.Result, artifactRefs: refs}
 }
 
 // gitHubStepRefusal is the reason the reviewer reads on the gate. It names only the failure's

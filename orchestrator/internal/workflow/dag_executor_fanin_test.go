@@ -36,6 +36,12 @@ type nodeRows struct {
 	statuses    []activity.UpdateNodeExecStatusParams
 	runStatuses []string
 	decisions   map[rowKey]string
+	// decisionReads and decisionWrites are the executions whose decision was read or set, in order.
+	decisionReads  []uuid.UUID
+	decisionWrites []uuid.UUID
+	// jobsDeleted is every execution whose workload was deleted, in order.
+	jobsDeleted []uuid.UUID
+	logs        []activity.WriteExecutionLogParams
 	runLog      []activity.AppendRunLogParams
 	// failing names the executions whose agent step fails.
 	failing map[rowKey]bool
@@ -111,6 +117,7 @@ func (r *nodeRows) runLogOf(label string) []string {
 func (r *nodeRows) decision(_ context.Context, p activity.GetNodeDecisionParams) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.decisionReads = append(r.decisionReads, p.NodeExecutionID)
 	key, ok := r.keyOf[p.NodeExecutionID]
 	if !ok {
 		return "", fmt.Errorf("node execution not found: %s", p.NodeExecutionID)
@@ -119,6 +126,27 @@ func (r *nodeRows) decision(_ context.Context, p activity.GetNodeDecisionParams)
 		return d, nil
 	}
 	return "no_decision", nil
+}
+
+func (r *nodeRows) setDecision(_ context.Context, p activity.SetNodeDecisionParams) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.decisionWrites = append(r.decisionWrites, p.NodeExecutionID)
+	return nil
+}
+
+func (r *nodeRows) deleteJob(_ context.Context, p activity.DeleteAgentJobParams) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.jobsDeleted = append(r.jobsDeleted, p.NodeExecutionID)
+	return nil
+}
+
+func (r *nodeRows) writeLog(_ context.Context, p activity.WriteExecutionLogParams) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.logs = append(r.logs, p)
+	return nil
 }
 
 func (r *nodeRows) updateStatus(_ context.Context, p activity.UpdateNodeExecStatusParams) error {
@@ -167,6 +195,57 @@ func (r *nodeRows) finishOrder() []uuid.UUID {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]uuid.UUID(nil), r.finished...)
+}
+
+// statusesOf is every status written for exec, in order.
+func (r *nodeRows) statusesOf(exec uuid.UUID) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var statuses []string
+	for _, p := range r.statuses {
+		if p.NodeExecutionID == exec {
+			statuses = append(statuses, p.Status)
+		}
+	}
+	return statuses
+}
+
+// decisionReadsOf is every execution of node whose decision was read, in order.
+func (r *nodeRows) decisionReadsOf(node uuid.UUID) []uuid.UUID {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var execs []uuid.UUID
+	for _, exec := range r.decisionReads {
+		if r.keyOf[exec].node == node {
+			execs = append(execs, exec)
+		}
+	}
+	return execs
+}
+
+func (r *nodeRows) writtenDecisions() []uuid.UUID {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]uuid.UUID(nil), r.decisionWrites...)
+}
+
+func (r *nodeRows) deletedJobs() []uuid.UUID {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]uuid.UUID(nil), r.jobsDeleted...)
+}
+
+// logsOf is exec's execution log, as "level: message" in the order it was written.
+func (r *nodeRows) logsOf(exec uuid.UUID) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var lines []string
+	for _, p := range r.logs {
+		if p.NodeExecutionID == exec {
+			lines = append(lines, p.Level+": "+p.Message)
+		}
+	}
+	return lines
 }
 
 func (r *nodeRows) failures(exec uuid.UUID) []string {
@@ -219,14 +298,14 @@ func (s *DAGExecutorTestSuite) fakeNodeRows(runID uuid.UUID, snapshot string, he
 
 	s.env.OnActivity("InitRunLog", mock.Anything, mock.Anything).Return(nil).Maybe()
 	s.env.OnActivity("AppendRunLog", mock.Anything, mock.Anything).Return(r.appendRunLog).Maybe()
-	s.env.OnActivity("WriteExecutionLog", mock.Anything, mock.Anything).Return(nil).Maybe()
+	s.env.OnActivity("WriteExecutionLog", mock.Anything, mock.Anything).Return(r.writeLog).Maybe()
 	s.env.OnActivity("SetTraversedEdges", mock.Anything, mock.Anything).Return(nil).Maybe()
-	s.env.OnActivity("SetNodeDecision", mock.Anything, mock.Anything).Return(nil).Maybe()
+	s.env.OnActivity("SetNodeDecision", mock.Anything, mock.Anything).Return(r.setDecision).Maybe()
 	s.env.OnActivity("LoadPredecessorInputs", mock.Anything, mock.Anything).Return(map[string]string{}, nil).Maybe()
 	s.env.OnActivity("LoadRequiredInputArtifacts", mock.Anything, mock.Anything).Return(activity.LoadRequiredInputArtifactsResult{}, nil).Maybe()
 	s.env.OnActivity("LoadReviewHistoryJSON", mock.Anything, mock.Anything).Return("[]", nil).Maybe()
 	s.env.OnActivity("FetchPodLogs", mock.Anything, mock.Anything).Return("", nil).Maybe()
-	s.env.OnActivity("DeleteAgentJob", mock.Anything, mock.Anything).Return(nil).Maybe()
+	s.env.OnActivity("DeleteAgentJob", mock.Anything, mock.Anything).Return(r.deleteJob).Maybe()
 	s.env.OnActivity("CleanupRunBranches", mock.Anything, mock.Anything).Return(activity.BranchCleanupResult{}, nil).Maybe()
 	return r
 }

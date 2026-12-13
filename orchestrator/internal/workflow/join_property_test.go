@@ -260,7 +260,7 @@ func clonePreds(preds [][]int) [][]int {
 }
 
 // Why a run broke an invariant. A late arrival either starts the node again or, while it still runs,
-// is refused and fails its sender; both count. A path ends where the workflow would stop.
+// replaces its running pass; both count. A path ends where the workflow would stop.
 const (
 	classStuck  = "stuck: a node pending, none ready, none running"
 	classMissed = "a node ran without a predecessor that could still reach it, which then arrived"
@@ -269,7 +269,7 @@ const (
 	classJoinRedelivered  = "a join ran again because a predecessor that had completed into it ran again"
 	// Not a broken promise: a node with one input runs again when its input does.
 	classInputRedelivered = "a one-input node ran again because its input ran again"
-	// Counted apart: an arrival into a running node, refused, which fails its sender.
+	// Counted apart: an arrival into a running node, which replaces the running pass.
 	classCollision = "collision: work reached a node still running"
 )
 
@@ -358,7 +358,7 @@ func (r *simRun) explore(s *simState) {
 	for _, i := range ready {
 		t := s.nodes[simID(i)]
 		// A node may have waited on any node that reaches it, so it follows from the latest completion
-		// of each. A run that missed a predecessor still shows as a refused arrival in some order.
+		// of each. A run that missed a predecessor still shows as a replaced pass in some order.
 		for a := 0; a < r.shape.n; a++ {
 			if at, ok := s.nodes[simID(a)]; ok && a != i && at.status == "completed" && r.reaches[a]&(1<<i) != 0 {
 				s.follows[i] |= s.follows[a] | 1<<a
@@ -433,7 +433,7 @@ func (r *simRun) lateClass(redelivered bool, i int) string {
 }
 
 // complete applies the workflow's completion and activation to node i deciding decision. It reports
-// false when the path ends: cut at the pass bound, or at an arrival into a running node.
+// false when the path ends: cut at the pass bound.
 func (r *simRun) complete(s *simState, i int, decision string) bool {
 	id := simID(i)
 	targets, _, err := EvaluateEdges(r.snap, id, decision)
@@ -470,11 +470,10 @@ func (r *simRun) complete(s *simState, i int, decision string) bool {
 		case exists && existing.status == "running":
 			// An entrypoint is ready whatever the rule says, so only another node's arrival counts.
 			if j >= r.shape.entries {
-				s.events = append(s.events, fmt.Sprintf("n%d refused: n%d still running", i, j))
+				s.events = append(s.events, fmt.Sprintf("n%d replaces n%d's running pass", i, j))
 				r.record(classCollision, s)
 				r.record(r.lateClass(s.startedWith[j]&(1<<i) != 0, j), s)
 			}
-			return false
 		}
 		pass := 1
 		if exists {
