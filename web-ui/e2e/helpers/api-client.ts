@@ -98,6 +98,12 @@ export interface WorkflowRun {
   // The backend's RunResponse carries this as a JSON-encoded string column (jsonb, not a nested
   // object) — JSON.parse it to read a name → run-scoped-key entry.
   inputArtifactRefs?: string;
+  // The graph as it stood when the run started; edges carry the snake_case keys the orchestrator reads.
+  graphSnapshot?: {
+    edges: { template_edge_id: string; condition: string | null; kind: string | null }[];
+  };
+  // Where each declared edge stands: arrived, wont_come or not_yet. Empty until the run reports any.
+  edgeStates: { templateEdgeId: string; state: "arrived" | "wont_come" | "not_yet" }[];
 }
 
 export interface NodeExecution {
