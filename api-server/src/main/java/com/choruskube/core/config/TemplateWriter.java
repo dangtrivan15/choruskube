@@ -167,7 +167,11 @@ public final class TemplateWriter {
         return written.computeIfAbsent(t.getId(), id -> new Written(t, new ArrayList<>(), new ArrayList<>()));
     }
 
-    private static ExecutorType effectiveType(TemplateNode n, NodeDefinition def) {
+    private static ExecutorType effectiveType(TemplateNode n, @Nullable NodeDefinition def) {
+        if (def == null) {
+            throw new IllegalStateException("Node '" + n.getLabel()
+                    + "' uses a node definition this writer did not create; create it with nodeDef()");
+        }
         try {
             JsonNode override = JSON.readTree(n.getConfigOverrides() == null ? "{}" : n.getConfigOverrides())
                     .path("executor_type");

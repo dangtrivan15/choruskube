@@ -120,4 +120,19 @@ class TemplateWriterTest {
                 .hasMessageContaining("Seeded template demo v3 is invalid")
                 .hasMessageContaining("No entrypoint");
     }
+
+    @Test
+    void finishNamesANodeWhoseDefinitionTheWriterDidNotCreate() {
+        InMemoryGraph graph = new InMemoryGraph();
+        GraphTemplate t = named(graph);
+        NodeDefinition foreign = new NodeDefinition();
+        foreign.setId(java.util.UUID.randomUUID());
+        foreign.setExecutorType(ExecutorType.ai);
+        TemplateNode stranger = graph.writer.node(t, foreign, "stranger", true, "{}", null);
+        graph.writer.edge(t, stranger, graph.writer.end(t), null, EdgeKind.end);
+
+        assertThatThrownBy(graph.writer::finish)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("'stranger'");
+    }
 }

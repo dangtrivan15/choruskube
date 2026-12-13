@@ -772,6 +772,22 @@ class GraphValidationServiceTest {
     }
 
     @Test
+    void aTemplateFromBeforeEdgeKindsIsRefusedWithOnlyTheUndeclaredMessage() {
+        // Its gate still declares terminal_decisions, as every gate did before End edges.
+        UUID a = UUID.randomUUID();
+        UUID gate = UUID.randomUUID();
+        var gateNode = makeNode(gate, "gate", false);
+        gateNode.setConfigOverrides("{\"terminal_decisions\":[\"approved\"]}");
+        var undeclared = makeEdge(a, gate, null);
+        undeclared.setKind(null);
+
+        var result = service.validate(List.of(makeNode(a, "A", true), gateNode), List.of(undeclared));
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.errors()).containsExactly(GraphValidationService.UNDECLARED_KIND);
+    }
+
+    @Test
     void forwardEdgesMustNotFormACycle() {
         UUID a = UUID.randomUUID();
         UUID b = UUID.randomUUID();

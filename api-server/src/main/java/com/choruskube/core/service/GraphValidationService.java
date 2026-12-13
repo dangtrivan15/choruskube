@@ -45,6 +45,12 @@ public class GraphValidationService {
             return new ValidationResponse(false, errors);
         }
 
+        // A template from before edge kinds also breaks every rule that replaced its old shape; only
+        // re-seeding or re-saving it helps, so that is all the refusal says.
+        if (edges.stream().anyMatch(e -> e.getKind() == null)) {
+            return new ValidationResponse(false, List.of(UNDECLARED_KIND));
+        }
+
         Map<UUID, String> nodeLabels = new HashMap<>();
         Map<UUID, TemplateNode> nodesById = new HashMap<>();
 
@@ -126,13 +132,8 @@ public class GraphValidationService {
             errors.add("Multiple entrypoint nodes defined (" + names + "); exactly one is allowed");
         }
 
-        boolean undeclared = edges.stream().anyMatch(e -> e.getKind() == null);
-        if (undeclared) {
-            errors.add(UNDECLARED_KIND);
-        } else {
-            validateEdgeKinds(nodes, edges, definitions, nodeLabels, nodesById, routingHubs, ends, errors);
-            validateWorkGraph(nodes, edges, entrypoints, nodeLabels, routingHubs, ends, errors);
-        }
+        validateEdgeKinds(nodes, edges, definitions, nodeLabels, nodesById, routingHubs, ends, errors);
+        validateWorkGraph(nodes, edges, entrypoints, nodeLabels, routingHubs, ends, errors);
 
         for (TemplateNode node : nodes) {
             if (hasTerminalDecisions(node)) {
