@@ -993,3 +993,199 @@ func (s *DAGExecutorTestSuite) TestRevisionWaitsForATestThatCanReplan() {
 	s.Less(indexOf(order, test), lastIndexOf(order, impl), "impl's second pass waits for test")
 	s.Equal("completed", rows.finalRunStatus())
 }
+
+// routeAt has the Supervisor's pass decide decision at, signalled on that pass's execution as of then.
+func (s *DAGExecutorTestSuite) routeAt(rows *nodeRows, hub uuid.UUID, iteration int, decision string, at time.Duration) {
+	rows.decisions[rowKey{hub, iteration}] = decision
+	s.env.RegisterDelayedCallback(func() {
+		exec := rows.row(hub, iteration)
+		s.env.SignalWorkflow(SignalHumanDecisionPrefix+exec.String(), HumanDecisionSignal{
+			NodeExecutionID: exec.String(), Decision: decision,
+		})
+	}, at)
+}
+
+// routedPastJoin is n0 → n2 → n3 → n4 beside a second entrypoint n1; n4 sends the work back to backTo
+// on its first pass and ends the run on its second. n0 and n1 escalate, so the Supervisor routes n3 a
+// minute in, then decides second three minutes in, while n3, held ten minutes, still runs.
+type routedPastJoin struct {
+	runID, n0, n1, n2, n3, n4, hub uuid.UUID
+	rows                           *nodeRows
+}
+
+func (s *DAGExecutorTestSuite) newRoutedPastJoin(backTo, second string) routedPastJoin {
+	g := &graphSpec{}
+	p := routedPastJoin{runID: s.dagRunID()}
+	p.n0 = g.node("n0", entrypoint)
+	p.n1 = g.node("n1", entrypoint)
+	p.n2 = g.node("n2", "")
+	p.n3 = g.node("n3", "")
+	p.n4 = g.node("n4", "")
+	p.hub = g.supervisor()
+	g.edge(p.n0, p.n2)
+	g.edge(p.n2, p.n3)
+	g.edge(p.n3, p.n4)
+	g.sendBack(p.n4, map[string]uuid.UUID{"n0": p.n0, "n2": p.n2}[backTo], "back")
+	g.endOn(p.n4, "done")
+	p.rows = s.fakeNodeRows(p.runID, g.json(),
+		map[uuid.UUID]time.Duration{p.n1: 2 * time.Minute, p.n3: 10 * time.Minute})
+	p.rows.decisions[rowKey{p.n0, 1}] = "escalate"
+	p.rows.decisions[rowKey{p.n1, 1}] = "escalate"
+	p.rows.decisions[rowKey{p.n4, 1}] = "back"
+	p.rows.decisions[rowKey{p.n4, 2}] = "done"
+	s.routeAt(p.rows, p.hub, 1, "route:n3", time.Minute)
+	s.routeAt(p.rows, p.hub, 2, second, 3*time.Minute)
+	return p
+}
+
+// TestRouteDoesNotStartANodeWhileRoutedWorkPastItCanStillFeedIt: n3, routed, still runs when the
+// Supervisor routes n2, and n3's work can come back to n2's input n0 through n4. n2 waits for it and
+// runs once, on n0's second pass, rather than start and be replaced by it.
+func (s *DAGExecutorTestSuite) TestRouteDoesNotStartANodeWhileRoutedWorkPastItCanStillFeedIt() {
+	p := s.newRoutedPastJoin("n0", "route:n2")
+
+	s.runDAG(p.runID)
+
+	s.Equal([]int{1}, p.rows.createAttempts(p.n2), "n2 is created once")
+	s.Equal([]uuid.UUID{p.rows.row(p.n2, 1)}, p.rows.ranWith(p.n2))
+	order := p.rows.finishOrder()
+	s.Less(lastIndexOf(order, p.n0), indexOf(order, p.n2), "n2 waits for n0's second pass")
+	s.Equal("completed", p.rows.finalRunStatus())
+}
+
+// TestRouteDoesNotStartANodeWhileRoutedWorkPastItCanStillSendItWorkBack: the Supervisor routes n0,
+// whose new pass reaches n2 while routed n3 still runs, and n3's work can come back to n2 through n4's
+// send-back. n2 waits for n4 and runs once, after it, rather than start and be replaced by it.
+func (s *DAGExecutorTestSuite) TestRouteDoesNotStartANodeWhileRoutedWorkPastItCanStillSendItWorkBack() {
+	p := s.newRoutedPastJoin("n2", "route:n0")
+
+	s.runDAG(p.runID)
+
+	s.Equal([]int{1, 2}, p.rows.createAttempts(p.n0), "the route runs n0 again")
+	s.Equal([]int{1}, p.rows.createAttempts(p.n2), "n2 is created once")
+	s.Equal([]uuid.UUID{p.rows.row(p.n2, 1)}, p.rows.ranWith(p.n2))
+	order := p.rows.finishOrder()
+	s.Less(indexOf(order, p.n4), indexOf(order, p.n2), "n2 waits for n4's send-back")
+	s.Equal("completed", p.rows.finalRunStatus())
+}
+
+// TestRoutedNodeWaitsForANodePastItReadyInTheSameInstant: routed p completes into x, which by then waits
+// on routed e's escalation. The Supervisor decides it by routing n2, which makes x ready as n2 is routed,
+// and x can send work back to n2's input n0: n2 waits for it and runs once, on n0's second pass. e is
+// routed only once p runs: live work reaching x as p is routed would hold p, through x's way back.
+func (s *DAGExecutorTestSuite) TestRoutedNodeWaitsForANodePastItReadyInTheSameInstant() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	n0 := g.node("n0", entrypoint)
+	triage := g.node("triage", entrypoint)
+	n2 := g.node("n2", "")
+	p := g.node("p", "")
+	e := g.node("e", "")
+	x := g.node("x", "")
+	hub := g.supervisor()
+	g.edge(n0, n2)
+	g.edge(n2, p)
+	g.edge(p, x)
+	g.edge(e, x)
+	g.sendBack(x, n0, "back")
+	g.endOn(x, "done")
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{
+		triage: 2 * time.Minute, p: 10 * time.Minute, n2: 10 * time.Minute})
+	rows.decisions[rowKey{n0, 1}] = "escalate"
+	rows.decisions[rowKey{triage, 1}] = "escalate"
+	rows.decisions[rowKey{e, 1}] = "escalate"
+	rows.decisions[rowKey{x, 1}] = "back"
+	rows.decisions[rowKey{x, 2}] = "done"
+	s.routeAt(rows, hub, 1, "route:p", time.Minute)
+	s.routeAt(rows, hub, 2, "route:e", 3*time.Minute)
+	s.routeAt(rows, hub, 3, "route:n2", 15*time.Minute)
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1}, rows.createAttempts(n2), "n2 is created once")
+	s.Equal([]uuid.UUID{rows.row(n2, 1)}, rows.ranWith(n2))
+	order := rows.finishOrder()
+	s.Less(indexOf(order, x), indexOf(order, n2), "n2 waits for x")
+	s.Less(lastIndexOf(order, n0), indexOf(order, n2), "n2 waits for n0's second pass")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestFailedNodePastAJoinHoldsItUntilItsRetry: n0 → n2 → n3 → n4 → n5, n5 sending the work back to
+// n0. Routed n3 completes into n4, which fails; the Supervisor then routes n2. n4's retry can still send
+// work back to n0 through n5, so n2 waits while the run awaits it, then runs once, on n0's second pass.
+func (s *DAGExecutorTestSuite) TestFailedNodePastAJoinHoldsItUntilItsRetry() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	n0 := g.node("n0", entrypoint)
+	n1 := g.node("n1", entrypoint)
+	n2 := g.node("n2", "")
+	n3 := g.node("n3", "")
+	n4 := g.node("n4", "")
+	n5 := g.node("n5", "")
+	hub := g.supervisor()
+	g.edge(n0, n2)
+	g.edge(n2, n3)
+	g.edge(n3, n4)
+	g.edge(n4, n5)
+	g.sendBack(n5, n0, "back")
+	g.endOn(n5, "done")
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{n1: 2 * time.Minute})
+	rows.decisions[rowKey{n0, 1}] = "escalate"
+	rows.decisions[rowKey{n1, 1}] = "escalate"
+	rows.failing[rowKey{n4, 1}] = true
+	rows.decisions[rowKey{n5, 1}] = "back"
+	rows.decisions[rowKey{n5, 2}] = "done"
+	s.routeAt(rows, hub, 1, "route:n3", time.Minute)
+	s.routeAt(rows, hub, 2, "route:n2", 3*time.Minute)
+	var ranBeforeRetry []uuid.UUID
+	s.env.RegisterDelayedCallback(func() { ranBeforeRetry = rows.ranWith(n2) }, 30*time.Minute)
+	s.env.RegisterDelayedCallback(func() {
+		s.env.SignalWorkflow(SignalRetryNode, RetryNodeSignal{TemplateNodeID: n4.String()})
+	}, time.Hour)
+
+	s.runDAG(runID)
+
+	s.Empty(ranBeforeRetry, "n2 waits while n4 awaits its retry")
+	s.Contains(rows.runStatuses, "awaiting_retry")
+	s.Equal([]int{1}, rows.createAttempts(n2), "n2 is created once")
+	s.Equal([]uuid.UUID{rows.row(n2, 1)}, rows.ranWith(n2))
+	order := rows.finishOrder()
+	s.Less(lastIndexOf(order, n0), indexOf(order, n2), "n2 waits for n0's second pass")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestJoinWaitsForRoutedWorkWhoseWayBackPassesThroughANodeWaitingOnIt: routed d still runs when the
+// Supervisor routes n2, and d's work can come back to n0 through w, which also waits on n2. n2 waits
+// for d; once d completes, w waits on n2 and nothing else can come back, so n2 runs, once.
+func (s *DAGExecutorTestSuite) TestJoinWaitsForRoutedWorkWhoseWayBackPassesThroughANodeWaitingOnIt() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	n0 := g.node("n0", entrypoint)
+	n1 := g.node("n1", entrypoint)
+	n2 := g.node("n2", "")
+	d := g.node("d", "")
+	w := g.node("w", "")
+	hub := g.supervisor()
+	g.edge(n0, n2)
+	g.edge(n2, d)
+	g.edge(n2, w)
+	g.edge(d, w)
+	g.sendBack(w, n0, "back")
+	g.endOn(w, "done")
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{n1: 2 * time.Minute, d: 10 * time.Minute})
+	rows.decisions[rowKey{n0, 1}] = "escalate"
+	rows.decisions[rowKey{n1, 1}] = "escalate"
+	rows.decisions[rowKey{w, 1}] = "done"
+	s.routeAt(rows, hub, 1, "route:d", time.Minute)
+	s.routeAt(rows, hub, 2, "route:n2", 3*time.Minute)
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1}, rows.createAttempts(n2), "n2 is created once")
+	s.Equal([]uuid.UUID{rows.row(n2, 1)}, rows.ranWith(n2))
+	s.Equal([]int{1}, rows.createAttempts(w))
+	s.Len(rows.ranWith(w), 1, "w runs once")
+	order := rows.finishOrder()
+	s.Less(indexOf(order, d), indexOf(order, n2), "n2 waits for d's routed pass")
+	s.Equal("completed", rows.finalRunStatus())
+}

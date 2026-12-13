@@ -55,7 +55,7 @@ var largeSweeps = []simSweep{
 	{minNodes: 3, maxNodes: 4, maxBack: 1, maxPasses: 3, maxStates: 200000, supervisor: true,
 		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 55}},
 	{minNodes: 3, maxNodes: 5, maxBack: 1, maxPasses: 2, maxStates: 200000, supervisor: true,
-		pendingOwnerDecision: map[string]int{classRoutePastJoin: 68, classStaleEscalation: 0}},
+		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 0}},
 	{minNodes: 3, maxNodes: 4, maxBack: 2, maxPasses: 2, maxStates: 200000, supervisor: true,
 		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 0}},
 }

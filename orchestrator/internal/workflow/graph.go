@@ -3,6 +3,7 @@ package workflow
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -70,7 +71,7 @@ type joinRule struct {
 	readiness []state.SnapshotEdge
 	// reached is every node a live node reaches over forward edges.
 	reached map[uuid.UUID]bool
-	// unheld lists the live nodes nothing can hold, in snapshot order.
+	// unheld lists the live nodes cannotBeHeld accepts, in snapshot order.
 	unheld []uuid.UUID
 	hub    *nodeTracker
 	hubID  uuid.UUID
@@ -111,9 +112,9 @@ func (r *joinRule) live(id uuid.UUID) bool {
 		slices.Contains(t.firedTo, r.hubID)
 }
 
-// cannotBeHeld reports whether a live node is past readiness, or ready whatever the rule decides
-// for any other node: nothing else live can reach an input it still lacks without passing through it
-// or a node after it. Following send-backs from such a node therefore cannot make two nodes wait on each other.
+// cannotBeHeld reports whether a live node is past readiness, or pending while nothing else live can
+// reach an input it still lacks without passing through it or a node after it. Only work waiting on no
+// node, or a ready node after it, can then hold it, so walks from it never close a cycle of waits.
 func (r *joinRule) cannotBeHeld(node state.SnapshotNode, live []uuid.UUID) bool {
 	id := node.TemplateNodeID
 	t := r.nodes[id]
@@ -153,9 +154,9 @@ func (r *joinRule) waits(join uuid.UUID) bool {
 	return len(r.blockers(join)) > 0
 }
 
-// blockers lists, in edge order, the forward predecessors join waits for: those not completed into
-// its current pass that a live node reaches over forward edges, or that a node nothing can hold
-// reaches over readiness edges without passing through join or a node after it.
+// blockers lists the predecessors join waits for, none completed into its current pass: a forward one
+// that a live node reaches over forward edges, or that revisitedFrom reaches; a send-back one past
+// readiness, or reached by work no pass of join holds back, which sends into join's current pass.
 func (r *joinRule) blockers(join uuid.UUID) []uuid.UUID {
 	target, ok := r.nodes[join]
 	if !ok {
@@ -169,25 +170,50 @@ func (r *joinRule) blockers(join uuid.UUID) []uuid.UUID {
 		}
 	}
 	blockers := r.backEdgeBlockers(join, target)
-	if len(open) == 0 {
-		return blockers
-	}
-	// A path into join or past it reaches a predecessor only on join's own next pass; a node after it
-	// that is already past readiness belongs to an earlier pass, and may still send work back.
-	after := walk([]uuid.UUID{join}, r.forward, nil)
-	var seeds []uuid.UUID
-	for _, id := range r.unheld {
-		if id != join && !(after[id] && r.nodes[id].status == "pending") {
-			seeds = append(seeds, id)
+	var sendBacks []uuid.UUID
+	for _, edge := range r.readiness {
+		pred := edge.SourceNodeID
+		if edge.Kind == state.EdgeSendBack && edge.TargetNodeID == join && pred != join &&
+			!slices.Contains(blockers, pred) && !slices.Contains(sendBacks, pred) &&
+			!completedInto(r.nodes[pred], join, target.activatedAt) {
+			sendBacks = append(sendBacks, pred)
 		}
 	}
-	revisited := walk(seeds, r.readiness, after)
+	if len(open) == 0 && len(sendBacks) == 0 {
+		return blockers
+	}
+	revisited, free := r.revisitedFrom(join, walk([]uuid.UUID{join}, r.forward, nil))
 	for _, pred := range open {
 		if r.reached[pred] || revisited[pred] {
 			blockers = append(blockers, pred)
 		}
 	}
+	for _, pred := range sendBacks {
+		if free[pred] {
+			blockers = append(blockers, pred)
+		}
+	}
 	return blockers
+}
+
+// revisitedFrom is what the unheld nodes reach over readiness edges without entering join, and free, what
+// those no pass of join holds back reach: past readiness, or ready after join. Only they walk through the
+// nodes after join, so a node holding another that way waits on no node or lies after it.
+func (r *joinRule) revisitedFrom(join uuid.UUID, after map[uuid.UUID]bool) (revisited, free map[uuid.UUID]bool) {
+	var pending, unbound []uuid.UUID
+	for _, id := range r.unheld {
+		switch {
+		case id == join:
+		case r.nodes[id].status != "pending" || after[id]:
+			unbound = append(unbound, id)
+		default:
+			pending = append(pending, id)
+		}
+	}
+	revisited = walk(pending, r.readiness, after)
+	free = walk(unbound, r.readiness, map[uuid.UUID]bool{join: true})
+	maps.Copy(revisited, free)
+	return revisited, free
 }
 
 // backEdgeBlockers lists, in edge order, the predecessors that feed join a send-back, have not
