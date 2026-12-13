@@ -343,18 +343,18 @@ public class ArtifactResolutionService {
     /**
      * Passthrough arm: attachments from the human gate whose decision routed back to this node.
      *
-     * <p>Two ways a human gate can have routed work here, and the two arms below are genuinely
-     * alternative — neither shares a precondition with the other:
+     * <p>Two arms find that gate, and either alone admits it:
      *
      * <ul>
-     *   <li>An ordinary gate fires an edge, which the orchestrator records in {@code
-     *       traversed_edge_ids}, so that case is an exact lookup rather than a re-evaluation of
-     *       edge conditions, gated on the deciding node being human (see {@link #isHumanGate}) to
-     *       exclude AI nodes that happen to share a traversed edge id space.
-     *   <li>The Supervisor fires no edge at all, so it is matched instead on its {@code
-     *       route:<label>} decision string, structurally confirmed by requiring the deciding
-     *       execution's template node id to actually be the template's routing hub — not merely
-     *       inferred from the decision string shape.
+     *   <li>A human gate's fired edges, which the orchestrator records in {@code
+     *       traversed_edge_ids}: an exact lookup rather than a re-evaluation of edge conditions,
+     *       gated on the deciding node being human (see {@link #isHumanGate}) to exclude AI nodes
+     *       that happen to share a traversed edge id space. The Supervisor's {@code re_route} edge
+     *       is one of these.
+     *   <li>The Supervisor's {@code route:<label>} decision, confirmed by requiring the deciding
+     *       execution's template node id to be the template's routing hub. The orchestrator records
+     *       fired edges best-effort, so without this arm a failed record would drop the Supervisor's
+     *       guidance for the node it routed to.
      * </ul>
      */
     private void collectRoutingGateArtifacts(UUID runId, NodeExecution exec, Map<String, String> artifacts) {
@@ -380,9 +380,6 @@ public class ArtifactResolutionService {
             }
 
             // This node's own label, needed to recognise the Supervisor's route:<label> decision.
-            // The Supervisor fires no edge, so a node it routed to — including one with no inbound
-            // edges at all, e.g. the template's entrypoint — has nothing in traversed_edge_ids to
-            // match; the decision string is the only record of where it sent the run.
             String myLabel = null;
             Set<UUID> humanNodeIds = new HashSet<>();
             JsonNode nodes = snapshot.get("nodes");

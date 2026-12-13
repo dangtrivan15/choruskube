@@ -861,8 +861,7 @@ public class RunService {
     }
 
     /**
-     * Validates a decision against the union of a node's outgoing edge conditions and its
-     * configured {@code terminal_decisions}, via {@link DecisionOptionsResolver}.
+     * Validates a decision against a node's outgoing edge conditions, via {@link DecisionOptionsResolver}.
      * Returns the canonical (case-matched) decision string.
      */
     String validateDecisionAgainstEdges(JsonNode snapshot, UUID templateNodeId, String decision) {

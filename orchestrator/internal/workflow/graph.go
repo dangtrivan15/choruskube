@@ -348,7 +348,7 @@ func edgesOfKind(snap *state.GraphRuntimeSnapshot, kinds ...state.EdgeKind) []st
 }
 
 // RoutingHubKey marks the template's Supervisor: every AI node reaches it by an `escalate` edge,
-// and it leaves by a `re_route` edge to each other node.
+// and it leaves by a `re_route` edge to each other node except End.
 const RoutingHubKey = "routing_hub"
 
 // EscalateDecision fires only the completing node's `escalate` edges.

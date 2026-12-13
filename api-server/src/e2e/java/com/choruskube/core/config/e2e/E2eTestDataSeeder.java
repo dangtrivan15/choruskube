@@ -70,8 +70,8 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     // iterations) and human escalation gate with rereview back-edge
     // (self-detected-review-conflict feature).
     private static final String GRAPH_ID_REVIEW_CONFLICT_GATE = "e2e-review-conflict-gate";
-    // roadmap_candidate_gate: mirrors BaseRoadmapProvisionerSeeder's v13 production shape
-    // (analyzer -> human gate with terminal_decisions + materialize) using a script node
+    // roadmap_candidate_gate: mirrors BaseRoadmapProvisionerSeeder's production shape
+    // (analyzer -> materializing human gate whose approval ends the run) using a script node
     // in place of the real AI analyzer, so roadmap-candidate-gate.spec.ts can exercise the
     // structured candidate-breakdown gate without a live Claude call.
     private static final String GRAPH_ID_ROADMAP_CANDIDATE_GATE = "e2e-roadmap-candidate-gate";
@@ -79,11 +79,10 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     // via mock-agent.sh's "many_artifacts" scenario, for artifact-viewer-layout.spec.ts's
     // "content pane collapses when a node has many files" regression coverage.
     private static final String GRAPH_ID_MANY_ARTIFACTS = "e2e-many-artifacts";
-    // supervisor_node: a single entrypoint plus an edgeless human node declaring
-    // config_overrides.routing_hub — the Supervisor. It has no incoming or outgoing edges, so it
-    // is never dispatched by this template's own run; it exists purely so supervisor-node.spec.ts
-    // can assert the DAG renders it (pending, pinned outside the laid-out flow) from the graph
-    // snapshot alone, before any NodeExecution for it has ever been created.
+    // supervisor_node: a single script entrypoint plus a human node declaring
+    // config_overrides.routing_hub — the Supervisor. No AI node escalates to it, so this template's
+    // own run never dispatches it; supervisor-node.spec.ts asserts the DAG renders it (pending,
+    // pinned outside the laid-out flow) from the graph snapshot alone, before it has ever run.
     private static final String GRAPH_ID_SUPERVISOR = "e2e-supervisor-node";
     // check_prs_gate: a multi-repo template whose entrypoint runs mock-agent.sh's
     // "check_prs_gate" scenario (Part 2's E2E coverage note) — one repo is left unchanged but
@@ -729,14 +728,14 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     }
 
     // --- Roadmap Candidate Gate: draft_candidates -> review_candidates
-    //       --(approved)--> [terminal_decisions, no downstream node]
-    //       --(rejected)--> draft_candidates (back-edge)
+    //       --(approved)--> end
+    //       --(rejected)--> draft_candidates (send_back)
     //
     // Mirrors BaseRoadmapProvisionerSeeder's real "roadmap_analyzer" / "roadmap_human_gate"
     // v13 shape: the analyzer node uploads roadmap_analysis.md + the structured
     // roadmap_candidates.json that the human gate declares as required input
-    // artifacts; the gate's config_overrides carry the same "terminal_decisions": ["approved"]
-    // and "materialize": "roadmap_candidates" pair RunService.signalHumanDecision keys off of,
+    // artifacts; the gate carries the same "materialize": "roadmap_candidates" config
+    // RunService.signalHumanDecision keys off of on approval,
     // so approving here drives the SAME deterministic materialization path a
     // real Roadmap Provisioner run does — just with a script-node analyzer stand-in
     // (mock-agent.sh's "roadmap_candidates" scenario) instead of a live Claude call.
@@ -917,24 +916,21 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         endAfter(t, createNode(t, mockSuccess, "produce_files", true, cmd("many_artifacts --count 40")));
     }
 
-    // --- Supervisor Node: start -> (no edges) <- supervisor (routing_hub) ---
+    // --- Supervisor Node: start -> end, supervisor (routing_hub) --route:start--> start ---
     //
     // Mirrors the production Feature Development template's Supervisor shape: a human node
     // labelled "supervisor" whose config_overrides is exactly {"routing_hub": true}, with no
-    // loop_group, no requiredInputArtifacts, and zero edges — GraphValidationService rejects any
-    // edge touching a routing_hub node. "start" is a normal mock-success entrypoint so the
-    // template is otherwise a valid, completable graph; the Supervisor is reachable only via the
-    // implicit `escalate` decision (AI-executor nodes only), which this all-script/human template
-    // never exercises. That keeps this template's coverage to what the harness can actually
-    // drive deterministically: the Supervisor rendering in the DAG, in "pending", pinned outside
-    // the laid-out flow, before it has ever run.
+    // loop_group and no requiredInputArtifacts. The writer gives it a re_route edge to "start";
+    // "start" is a script node, so nothing escalates to it and the Supervisor never runs here.
+    // That keeps this template's coverage to the Supervisor rendering in the DAG, in "pending",
+    // pinned outside the laid-out flow, before it has ever run.
 
     private void seedSupervisorTemplate(NodeDefinition mockSuccess, NodeDefinition mockGate) {
         GraphTemplate t = createTemplate(
                 GRAPH_ID_SUPERVISOR,
                 "e2e-supervisor-node",
-                "E2E test: a template declaring an edgeless Supervisor (routing_hub) so the DAG can "
-                        + "be asserted to render it before it has ever run");
+                "E2E test: a template declaring a Supervisor (routing_hub) that never runs, so the DAG "
+                        + "can be asserted to render it before it has ever run");
 
         endAfter(t, createNode(t, mockSuccess, "start", true, cmd("success --artifact start-done")));
         createNode(t, mockGate, "supervisor", false, "{\"routing_hub\": true}");

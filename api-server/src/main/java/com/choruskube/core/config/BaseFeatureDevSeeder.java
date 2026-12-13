@@ -842,9 +842,9 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
         template = templateRepo.save(template);
 
         // v37 layout. The graph is the happy path and nothing else; every exception route left
-        // the topology and is handled by the edgeless [Supervisor] node (config_overrides
-        // routing_hub), which any AI node pages with `escalate` and which leaves via
-        // `route:<label>` to any node.
+        // the topology and is handled by the [Supervisor] node (config_overrides routing_hub),
+        // which any AI node pages with `escalate` and which leaves via `route:<label>` to any
+        // node but End.
         //
         //   [Draft S&P] → [Spec Review] ⇄ revised → [Approve S&P] ─approved→ [Implement]
         //                                             ├─rereview→ [Spec Review]
@@ -945,15 +945,9 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
                 "[{\"template_node_label\":\"implement\",\"artifacts\":[{\"name\":\"summary.md\",\"description\":\"Implementation summary describing changes made\",\"required\":true},{\"name\":\"roadmap_candidates.json\",\"description\":\"Proposed roadmap extension (optional)\",\"required\":false}]},"
                         + "{\"template_node_label\":\"code_review\",\"artifacts\":[{\"name\":\"review.md\",\"description\":\"Code review findings and approve/reject recommendation\",\"required\":true},{\"name\":\"roadmap_candidates.json\",\"description\":\"Reviewed roadmap proposal (optional; the newer of this and Implement's copy is used)\",\"required\":false}]}]");
 
-        // Create edges. v37: the graph is happy-path-only. Review nodes still self-loop on
-        // `revised` (find AND fix in one session), but every human-escalation edge is gone —
-        // escalation now leaves the topology entirely via the Supervisor's implicit
-        // `escalate`/`route:<label>` decisions (see the [Supervisor] comment above), so the
-        // Supervisor itself gets no createEdge calls at all. Approve Spec & Plan still splits
-        // its rejection action into `rereview` (re-run Spec Review with human guidance) and
-        // `redraft` (full re-author). Final Approval gets only `rereview` — once a spec is
-        // approved, discarding the implementation entirely is rare enough not to be a
-        // routable action.
+        // The Supervisor's escalate and re_route edges are not written here: writer.finish()
+        // generates them. Final Approval sends back only on `rereview`: once a spec is approved,
+        // discarding the implementation is not a routable action.
         // Spec-review loop
         createEdge(template, tnDraftSpecAndPlan, tnSpecReview, null, EdgeKind.forward);
         createEdge(template, tnSpecReview, tnApproveSpecAndPlan, "approved", EdgeKind.forward);

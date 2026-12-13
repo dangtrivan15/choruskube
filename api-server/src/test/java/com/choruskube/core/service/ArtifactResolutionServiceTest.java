@@ -415,8 +415,8 @@ class ArtifactResolutionServiceTest {
         implementExec.setTemplateNodeId(implementNodeId);
         implementExec.setStatus(NodeExecutionStatus.running);
 
-        // Supervisor completed with decision route:implement — it fires no edge, so this must be
-        // matched by decision string, not traversed_edge_ids.
+        // Supervisor completed with decision route:implement and no fired edge recorded, so this
+        // must be matched by decision string, not traversed_edge_ids.
         NodeExecution supervisorExec = new NodeExecution();
         supervisorExec.setId(UUID.randomUUID());
         supervisorExec.setWorkflowRunId(runId);
