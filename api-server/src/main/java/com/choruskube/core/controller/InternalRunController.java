@@ -8,6 +8,7 @@ import com.choruskube.core.service.InternalRunService;
 import com.choruskube.core.service.NodeExecutionRepoBaseService;
 import com.choruskube.core.service.NodePlacementChecker;
 import com.choruskube.core.service.RunPullRequestService;
+import com.choruskube.core.service.StoryRunTaskService;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -27,6 +28,7 @@ public class InternalRunController {
     private final Optional<NodePlacementChecker> placementChecker;
     private final InternalRoadmapProposalService roadmapProposalService;
     private final NodeExecutionRepoBaseService repoBaseService;
+    private final StoryRunTaskService storyRunTaskService;
 
     public InternalRunController(
             InternalRunService service,
@@ -35,7 +37,8 @@ public class InternalRunController {
             BranchCleanupService branchCleanupService,
             Optional<NodePlacementChecker> placementChecker,
             InternalRoadmapProposalService roadmapProposalService,
-            NodeExecutionRepoBaseService repoBaseService) {
+            NodeExecutionRepoBaseService repoBaseService,
+            StoryRunTaskService storyRunTaskService) {
         this.service = service;
         this.runPullRequestService = runPullRequestService;
         this.artifactResolutionService = artifactResolutionService;
@@ -43,6 +46,7 @@ public class InternalRunController {
         this.placementChecker = placementChecker;
         this.roadmapProposalService = roadmapProposalService;
         this.repoBaseService = repoBaseService;
+        this.storyRunTaskService = storyRunTaskService;
     }
 
     @PostMapping("/{runId}/node-executions")
@@ -291,6 +295,20 @@ public class InternalRunController {
             @PathVariable UUID taskId,
             @Valid @RequestBody TaskStatusUpdateRequest request) {
         return service.updateTaskStatus(runId, nodeExecId, taskId, request);
+    }
+
+    @GetMapping("/{runId}/node-executions/{nodeExecId}/story-tasks")
+    public List<StoryRunTaskResponse> listStoryTasks(@PathVariable UUID runId, @PathVariable UUID nodeExecId) {
+        return storyRunTaskService.listForAgent(runId, nodeExecId);
+    }
+
+    @PutMapping("/{runId}/node-executions/{nodeExecId}/story-tasks/{taskId}")
+    public StoryRunTaskResponse moveStoryTask(
+            @PathVariable UUID runId,
+            @PathVariable UUID nodeExecId,
+            @PathVariable UUID taskId,
+            @Valid @RequestBody StoryRunTaskUpdateRequest request) {
+        return storyRunTaskService.move(runId, nodeExecId, taskId, request);
     }
 
     @PostMapping("/{runId}/node-executions/{nodeExecId}/pull-requests")

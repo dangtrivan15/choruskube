@@ -3,6 +3,7 @@ package com.choruskube.core.controller;
 import com.choruskube.core.dto.*;
 import com.choruskube.core.service.RoadmapOnlyTemplates;
 import com.choruskube.core.service.RunService;
+import com.choruskube.core.service.StoryRunTaskService;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.UUID;
@@ -21,10 +22,13 @@ public class RunController {
 
     private final RunService runService;
     private final RoadmapOnlyTemplates roadmapOnlyTemplates;
+    private final StoryRunTaskService storyRunTaskService;
 
-    public RunController(RunService runService, RoadmapOnlyTemplates roadmapOnlyTemplates) {
+    public RunController(
+            RunService runService, RoadmapOnlyTemplates roadmapOnlyTemplates, StoryRunTaskService storyRunTaskService) {
         this.runService = runService;
         this.roadmapOnlyTemplates = roadmapOnlyTemplates;
+        this.storyRunTaskService = storyRunTaskService;
     }
 
     @PreAuthorize("@orgSecurity.canOperate()")
@@ -110,5 +114,11 @@ public class RunController {
     @GetMapping("/{id}/pull-requests")
     public List<RunPullRequestResponse> getPullRequests(@PathVariable UUID id) {
         return runService.getPullRequests(id);
+    }
+
+    @PreAuthorize("@orgSecurity.canRead()")
+    @GetMapping("/{id}/story-tasks")
+    public List<StoryRunTaskResponse> getStoryTasks(@PathVariable UUID id) {
+        return storyRunTaskService.listForRun(id);
     }
 }
