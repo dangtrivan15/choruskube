@@ -20,6 +20,9 @@ import (
 
 const TaskQueue = "choruskube"
 
+// runStatusBlocked is the run status written when a `blocked` end edge fired and nothing failed.
+const runStatusBlocked = "blocked"
+
 // DAGExecutorParams contains everything needed to execute a workflow run.
 // Phase 2: SingleNode is kept for backwards compatibility but ignored when nil.
 type DAGExecutorParams struct {
@@ -168,6 +171,12 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 	if err != nil {
 		return err
 	}
+	// The failed status is written here because returning early skips every later status write.
+	if HasUndeclaredEdges(snap) {
+		workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
+			activity.UpdateRunStatusParams{RunID: params.RunID, Status: "failed"}).Get(ctx, nil)
+		return temporal.NewNonRetryableApplicationError(UndeclaredKindMessage, "UndeclaredEdgeKind", nil)
+	}
 
 	// Parse run-level input artifact refs for injection into every AI node's config.json
 	runInputArtifacts := map[string]string{}
@@ -212,6 +221,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 	// Pause/resume/cancel handling
 	paused := false
 	cancelled := false
+	blockedEnd := false
 	pauseInterrupted := make(map[uuid.UUID]struct{})
 	pauseCh := workflow.GetSignalChannel(ctx, SignalPause)
 	resumeCh := workflow.GetSignalChannel(ctx, SignalResume)
@@ -1376,6 +1386,9 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					).Get(ctx, nil)
 					return
 				}
+				if firesBlockedEnd(snap, firedEdgeIDs) {
+					blockedEnd = true
+				}
 
 				// Persist which edges fired so the web UI doesn't re-derive the rule.
 				// Best-effort: a failure here only affects edge highlighting, not routing.
@@ -1441,6 +1454,11 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 				routedBySupervisor := hasHub && hubNode.TemplateNodeID == completion.nodeID
 
 				for _, targetID := range targets {
+					targetNode, _ := GetNodeByID(snap, targetID)
+					// End never runs: the edge into it only finishes its path.
+					if IsEndNode(targetNode) {
+						continue
+					}
 					existingTracker, exists := nodes[targetID]
 					iteration := 1
 					reviewPass := 1
@@ -1468,7 +1486,6 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 						reviewPass = existingTracker.reviewPass + 1
 					}
 
-					targetNode, _ := GetNodeByID(snap, targetID)
 					var execID uuid.UUID
 					createErr := workflow.ExecuteActivity(dbCtx, activities.CreateNodeExecution,
 						activity.CreateNodeExecParams{
@@ -1581,7 +1598,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 		}
 	}
 
-	// Step 6: Mark workflow as completed/cancelled/failed
+	// Step 6: Mark workflow as cancelled/failed/blocked/completed, in that precedence
 	finalStatus := "completed"
 	if cancelled {
 		finalStatus = "cancelled"
@@ -1593,16 +1610,19 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 			}
 		}
 	}
+	if finalStatus == "completed" && blockedEnd {
+		finalStatus = runStatusBlocked
+	}
 
 	workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
 		activity.UpdateRunStatusParams{RunID: params.RunID, Status: finalStatus},
 	).Get(ctx, nil)
 
-	// Best-effort, fail-safe: once the run has genuinely completed (never on failed/cancelled),
-	// delete each repo's run branch if it is not ahead of that repo's default branch. Any
-	// failure here must never change finalStatus or fail the workflow — the same
+	// Best-effort, fail-safe: once the run has completed or ended blocked (never on
+	// failed/cancelled), delete each repo's run branch if it is not ahead of that repo's default
+	// branch. Any failure here must never change finalStatus or fail the workflow — the same
 	// tolerate-and-log shape as DeleteAgentJob above.
-	if finalStatus == "completed" {
+	if finalStatus == "completed" || finalStatus == runStatusBlocked {
 		cleanupRunBranches(ctx, dbCtx, logger, activities, params)
 	}
 

@@ -30,11 +30,16 @@ func FindEntryNodes(snap *state.GraphRuntimeSnapshot) []state.SnapshotNode {
 	return entries
 }
 
-// GetPredecessorNodeIDs returns source node IDs of all edges pointing to the given node
+// GetPredecessorNodeIDs returns source node IDs of all edges pointing to the given node, except
+// the Supervisor's: they reach every node, so gating on them would hold every node on a paged
+// Supervisor and the Supervisor on every agent.
 func GetPredecessorNodeIDs(snap *state.GraphRuntimeSnapshot, nodeID uuid.UUID) []uuid.UUID {
 	var preds []uuid.UUID
 	seen := make(map[uuid.UUID]bool)
 	for _, edge := range snap.Edges {
+		if edge.Kind == state.EdgeEscalate || edge.Kind == state.EdgeReRoute {
+			continue
+		}
 		if edge.TargetNodeID == nodeID && !seen[edge.SourceNodeID] {
 			preds = append(preds, edge.SourceNodeID)
 			seen[edge.SourceNodeID] = true
@@ -89,16 +94,12 @@ func FindReadyNodes(
 	return ready
 }
 
-// RoutingHubKey marks the single out-of-graph human node (the Supervisor) a template may
-// declare. It carries no edges: any AI node reaches it with the `escalate` decision, and it
-// leaves via `route:<label>`. See the Supervisor design spec.
+// RoutingHubKey marks the template's Supervisor: every AI node reaches it by an `escalate` edge,
+// and it leaves by a `re_route` edge to each other node.
 const RoutingHubKey = "routing_hub"
 
-// EscalateDecision is the implicit decision any AI node may submit to page the Supervisor.
+// EscalateDecision fires only the completing node's `escalate` edges.
 const EscalateDecision = "escalate"
-
-// RoutePrefix prefixes the Supervisor's implicit routing decisions.
-const RoutePrefix = "route:"
 
 // FindRoutingHub returns the template's Supervisor node, if it declares one.
 func FindRoutingHub(snap *state.GraphRuntimeSnapshot) (state.SnapshotNode, bool) {
@@ -113,130 +114,100 @@ func FindRoutingHub(snap *state.GraphRuntimeSnapshot) (state.SnapshotNode, bool)
 	return state.SnapshotNode{}, false
 }
 
-// RouteTargetLabel returns the label named by a `route:<label>` decision, or "" for any other
-// decision. Matching is case-insensitive on the prefix, mirroring edge-condition matching.
-func RouteTargetLabel(decision string) string {
-	if len(decision) <= len(RoutePrefix) {
-		return ""
-	}
-	if !strings.EqualFold(decision[:len(RoutePrefix)], RoutePrefix) {
-		return ""
-	}
-	return decision[len(RoutePrefix):]
-}
-
-// findNodeByLabel returns the node with the given label.
-func findNodeByLabel(snap *state.GraphRuntimeSnapshot, label string) (state.SnapshotNode, bool) {
-	for _, node := range snap.Nodes {
-		if node.Label == label {
-			return node, true
-		}
-	}
-	return state.SnapshotNode{}, false
-}
-
 // EvaluateEdges evaluates outgoing edges for a completed node.
 // Returns target node IDs to activate AND the template_edge IDs that fired —
 // the latter is the source of truth the web UI uses to highlight traversed
 // edges, so the rule lives here instead of being re-derived client-side.
 // Rules:
-//   - Unconditional edges (condition == nil) always fire
-//   - Conditional edges fire if condition matches result (case-insensitive)
-//   - If node has ONLY conditional edges and none match, but the node's
-//     ConfigOverrides["terminal_decisions"] contains result (case-insensitive),
-//     it is treated like a terminal node with no outgoing edges: empty lists,
-//     no error. This lets a node declare that certain decisions are legitimate
-//     run-branch endpoints even though the node also has other conditional
-//     edges for its remaining decisions.
-//   - Otherwise, if node has ONLY conditional edges and none match → error
-//   - If node has no outgoing edges (terminal) → empty lists, no error
+//   - Decision `escalate` fires the node's `escalate` edges and nothing else; none is an error
+//   - Otherwise only `forward`, `send_back`, `end` and `re_route` edges are considered:
+//     unconditional ones always fire, conditional ones when the condition matches the
+//     result (case-insensitive)
+//   - Conditional edges present and none matched → error
+//   - No such edges → empty lists, no error
+//
+// An End target is returned like any other; the caller never runs it.
 func EvaluateEdges(
 	snap *state.GraphRuntimeSnapshot,
 	completedNodeID uuid.UUID,
 	result string,
 ) (targets []uuid.UUID, firedEdgeIDs []uuid.UUID, err error) {
-	// Supervisor routing is resolved before any edge inspection, for two reasons: an `escalate`
-	// decision has no matching edge and would fall through to the "no matching edge" error, and
-	// the Supervisor itself has zero outgoing edges and would be mistaken for a run terminus by
-	// the len(outgoing)==0 early return below.
 	if strings.EqualFold(result, EscalateDecision) {
-		hub, ok := FindRoutingHub(snap)
-		if !ok {
-			return nil, nil, fmt.Errorf("decision %q requires a routing_hub node, but this template declares none", result)
-		}
-		return []uuid.UUID{hub.TemplateNodeID}, []uuid.UUID{}, nil
-	}
-	if hub, ok := FindRoutingHub(snap); ok && hub.TemplateNodeID == completedNodeID {
-		label := RouteTargetLabel(result)
-		if label == "" {
-			return nil, nil, fmt.Errorf("routing_hub node emitted non-routing decision: %s", result)
-		}
-		target, found := findNodeByLabel(snap, label)
-		if !found {
-			return nil, nil, fmt.Errorf("routing_hub target label not found in template: %s", label)
-		}
-		return []uuid.UUID{target.TemplateNodeID}, []uuid.UUID{}, nil
-	}
-
-	var outgoing []state.SnapshotEdge
-	for _, edge := range snap.Edges {
-		if edge.SourceNodeID == completedNodeID {
-			outgoing = append(outgoing, edge)
-		}
-	}
-
-	if len(outgoing) == 0 {
-		return nil, nil, nil
-	}
-
-	hasConditional := false
-	resultLower := strings.ToLower(result)
-
-	for _, edge := range outgoing {
-		if edge.Condition == nil {
-			targets = append(targets, edge.TargetNodeID)
-			firedEdgeIDs = append(firedEdgeIDs, edge.TemplateEdgeID)
-		} else {
-			hasConditional = true
-			if strings.ToLower(*edge.Condition) == resultLower {
+		for _, edge := range snap.Edges {
+			if edge.SourceNodeID == completedNodeID && edge.Kind == state.EdgeEscalate {
 				targets = append(targets, edge.TargetNodeID)
 				firedEdgeIDs = append(firedEdgeIDs, edge.TemplateEdgeID)
 			}
 		}
+		if len(targets) == 0 {
+			return nil, nil, fmt.Errorf("decision %q needs an escalate edge; this template declares no Supervisor", EscalateDecision)
+		}
+		return targets, firedEdgeIDs, nil
+	}
+
+	hasConditional := false
+	for _, edge := range snap.Edges {
+		if edge.SourceNodeID != completedNodeID {
+			continue
+		}
+		switch edge.Kind {
+		case state.EdgeForward, state.EdgeSendBack, state.EdgeEnd, state.EdgeReRoute:
+		default:
+			continue
+		}
+		if edge.Condition == nil {
+			targets = append(targets, edge.TargetNodeID)
+			firedEdgeIDs = append(firedEdgeIDs, edge.TemplateEdgeID)
+			continue
+		}
+		hasConditional = true
+		if strings.EqualFold(*edge.Condition, result) {
+			targets = append(targets, edge.TargetNodeID)
+			firedEdgeIDs = append(firedEdgeIDs, edge.TemplateEdgeID)
+		}
 	}
 
 	if hasConditional && len(targets) == 0 {
-		if node, ok := GetNodeByID(snap, completedNodeID); ok && isTerminalDecision(node, resultLower) {
-			return nil, nil, nil
-		}
 		return nil, nil, fmt.Errorf("no matching edge for result: %s", result)
 	}
 
 	return targets, firedEdgeIDs, nil
 }
 
-// isTerminalDecision reports whether resultLower (already lowercased) matches
-// one of the node's ConfigOverrides["terminal_decisions"] entries
-// (case-insensitive). terminal_decisions round-trips through encoding/json,
-// so it arrives as a []interface{} of strings rather than a []string.
-func isTerminalDecision(node state.SnapshotNode, resultLower string) bool {
-	if node.ConfigOverrides == nil {
-		return false
-	}
-	raw, ok := node.ConfigOverrides["terminal_decisions"]
-	if !ok {
-		return false
-	}
-	decisions, ok := raw.([]interface{})
-	if !ok {
-		return false
-	}
-	for _, d := range decisions {
-		s, ok := d.(string)
-		if !ok {
-			continue
+// firesBlockedEnd reports whether a fired edge is an `end` edge on decision `blocked`, which ends
+// the run blocked instead of completed. Edges are matched by id, so ids must be unique.
+func firesBlockedEnd(snap *state.GraphRuntimeSnapshot, firedEdgeIDs []uuid.UUID) bool {
+	for _, id := range firedEdgeIDs {
+		for _, edge := range snap.Edges {
+			if edge.TemplateEdgeID == id && edge.Kind == state.EdgeEnd &&
+				edge.Condition != nil && strings.EqualFold(*edge.Condition, BlockedDecision) {
+				return true
+			}
 		}
-		if strings.ToLower(s) == resultLower {
+	}
+	return false
+}
+
+// EndKey marks a template's End node: an edge into it finishes that path, and it never runs.
+const EndKey = "end"
+
+// IsEndNode reports whether node is End; only a JSON boolean true marks it.
+func IsEndNode(node state.SnapshotNode) bool {
+	end, ok := node.ConfigOverrides[EndKey].(bool)
+	return ok && end
+}
+
+// BlockedDecision is the condition of the `end` edge that ends a run blocked.
+const BlockedDecision = "blocked"
+
+// UndeclaredKindMessage is the api-server's message for the same refusal, verbatim.
+const UndeclaredKindMessage = "template version has edges without a declared kind; re-seed or re-save the template"
+
+// HasUndeclaredEdges reports whether any edge has no kind. Such a snapshot cannot be routed:
+// escalate, route and end decisions would all go unmatched.
+func HasUndeclaredEdges(snap *state.GraphRuntimeSnapshot) bool {
+	for _, edge := range snap.Edges {
+		if edge.Kind == "" {
 			return true
 		}
 	}
@@ -253,10 +224,16 @@ func GetNodeByID(snap *state.GraphRuntimeSnapshot, nodeID uuid.UUID) (state.Snap
 	return state.SnapshotNode{}, false
 }
 
-// HasConditionalEdges returns true if the node has any outgoing edge with a non-nil condition.
+// HasConditionalEdges reports whether the node has a conditional `forward`, `send_back` or `end`
+// edge, i.e. whether its agent must decide. The Supervisor's edges are left out, or every AI node
+// with a Supervisor would have to decide even with only unconditional edges.
 func HasConditionalEdges(snap *state.GraphRuntimeSnapshot, nodeID uuid.UUID) bool {
 	for _, edge := range snap.Edges {
-		if edge.SourceNodeID == nodeID && edge.Condition != nil {
+		if edge.SourceNodeID != nodeID || edge.Condition == nil {
+			continue
+		}
+		switch edge.Kind {
+		case state.EdgeForward, state.EdgeSendBack, state.EdgeEnd:
 			return true
 		}
 	}

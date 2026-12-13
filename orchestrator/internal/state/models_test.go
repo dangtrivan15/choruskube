@@ -22,7 +22,8 @@ func TestGraphRuntimeSnapshot_Deserialize(t *testing.T) {
 			"templateEdgeId": "22222222-2222-2222-2222-222222222222",
 			"sourceNodeId": "11111111-1111-1111-1111-111111111111",
 			"targetNodeId": "33333333-3333-3333-3333-333333333333",
-			"condition": "approved"
+			"condition": "approved",
+			"kind": "send_back"
 		}],
 		"inputs": {"repo_url": "https://github.com/test/repo"}
 	}`
@@ -36,6 +37,15 @@ func TestGraphRuntimeSnapshot_Deserialize(t *testing.T) {
 	assert.Equal(t, "review", snap.Nodes[0].ConfigOverrides["loop_group"])
 	assert.Len(t, snap.Edges, 1)
 	assert.Equal(t, "approved", *snap.Edges[0].Condition)
+	assert.Equal(t, EdgeSendBack, snap.Edges[0].Kind)
+}
+
+// The api-server sends a null kind for an edge stored before kinds existed; the executor reads
+// the empty kind as undeclared and refuses the run.
+func TestSnapshotEdge_NullKindIsEmpty(t *testing.T) {
+	var edge SnapshotEdge
+	require.NoError(t, json.Unmarshal([]byte(`{"kind": null}`), &edge))
+	assert.Equal(t, EdgeKind(""), edge.Kind)
 }
 
 func TestSnapshotNode_OutputSpec_RoundTrip(t *testing.T) {

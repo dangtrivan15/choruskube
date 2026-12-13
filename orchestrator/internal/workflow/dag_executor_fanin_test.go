@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -231,6 +232,47 @@ func (s *DAGExecutorTestSuite) fakeNodeRows(runID uuid.UUID, snapshot string, he
 	return r
 }
 
+// withSupervisorEdges adds the edges a template's Supervisor is given when the template is saved:
+// an `escalate` edge from every agent node to it, and a `route:<label>` edge from it to every
+// other node but End.
+func (s *DAGExecutorTestSuite) withSupervisorEdges(snapshot string) string {
+	var doc map[string]interface{}
+	s.Require().NoError(json.Unmarshal([]byte(snapshot), &doc))
+	nodes, _ := doc["nodes"].([]interface{})
+	edges, _ := doc["edges"].([]interface{})
+	marked := func(n map[string]interface{}, key string) bool {
+		co, _ := n["configOverrides"].(map[string]interface{})
+		return co[key] == true
+	}
+
+	hub := ""
+	for _, raw := range nodes {
+		if n := raw.(map[string]interface{}); marked(n, RoutingHubKey) {
+			hub = n["templateNodeId"].(string)
+		}
+	}
+	s.Require().NotEmpty(hub, "the snapshot declares no Supervisor")
+	for _, raw := range nodes {
+		n := raw.(map[string]interface{})
+		id := n["templateNodeId"].(string)
+		if id == hub {
+			continue
+		}
+		if t := n["executorType"]; t == "ai" || t == "both" {
+			edges = append(edges, map[string]interface{}{
+				"sourceNodeId": id, "targetNodeId": hub, "condition": EscalateDecision, "kind": "escalate"})
+		}
+		if !marked(n, EndKey) {
+			edges = append(edges, map[string]interface{}{
+				"sourceNodeId": hub, "targetNodeId": id, "condition": "route:" + n["label"].(string), "kind": "re_route"})
+		}
+	}
+	doc["edges"] = edges
+	out, err := json.Marshal(doc)
+	s.Require().NoError(err)
+	return string(out)
+}
+
 // diamond is start → {a, b} → join, every edge unconditional and every node an AI node.
 type diamond struct {
 	runID, start, a, b, join uuid.UUID
@@ -247,10 +289,10 @@ func (s *DAGExecutorTestSuite) newDiamond() diamond {
 			{"templateNodeId": "` + d.join.String() + `", "label": "join", "executorType": "ai", "timeoutSeconds": 1800}
 		],
 		"edges": [
-			{"sourceNodeId": "` + d.start.String() + `", "targetNodeId": "` + d.a.String() + `"},
-			{"sourceNodeId": "` + d.start.String() + `", "targetNodeId": "` + d.b.String() + `"},
-			{"sourceNodeId": "` + d.a.String() + `", "targetNodeId": "` + d.join.String() + `"},
-			{"sourceNodeId": "` + d.b.String() + `", "targetNodeId": "` + d.join.String() + `"}
+			{"sourceNodeId": "` + d.start.String() + `", "targetNodeId": "` + d.a.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + d.start.String() + `", "targetNodeId": "` + d.b.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + d.a.String() + `", "targetNodeId": "` + d.join.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + d.b.String() + `", "targetNodeId": "` + d.join.String() + `", "kind": "forward"}
 		]
 	}`
 	d.rows = s.fakeNodeRows(d.runID, snapshot, nil)
@@ -284,21 +326,23 @@ func (s *DAGExecutorTestSuite) TestFanInJoinIsCreatedAndRunOnce() {
 // would otherwise create iteration 1 again, a row the first pass already holds.
 func (s *DAGExecutorTestSuite) TestFanInJoinInsideALoopIsCreatedOncePerPass() {
 	runID := s.dagRunID()
-	start, a, b, join := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	start, a, b, join, end := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	snapshot := `{
 		"nodes": [
 			{"templateNodeId": "` + start.String() + `", "label": "start", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true},
 			{"templateNodeId": "` + a.String() + `", "label": "a", "executorType": "ai", "timeoutSeconds": 1800},
 			{"templateNodeId": "` + b.String() + `", "label": "b", "executorType": "ai", "timeoutSeconds": 1800},
-			{"templateNodeId": "` + join.String() + `", "label": "join", "executorType": "ai", "timeoutSeconds": 1800, "configOverrides": {"terminal_decisions": ["approved"]}}
+			{"templateNodeId": "` + join.String() + `", "label": "join", "executorType": "ai", "timeoutSeconds": 1800},
+			` + endNodeJSON(end) + `
 		],
 		"edges": [
-			{"sourceNodeId": "` + start.String() + `", "targetNodeId": "` + a.String() + `"},
-			{"sourceNodeId": "` + start.String() + `", "targetNodeId": "` + b.String() + `"},
-			{"sourceNodeId": "` + a.String() + `", "targetNodeId": "` + join.String() + `"},
-			{"sourceNodeId": "` + b.String() + `", "targetNodeId": "` + join.String() + `"},
-			{"sourceNodeId": "` + join.String() + `", "targetNodeId": "` + a.String() + `", "condition": "rejected"},
-			{"sourceNodeId": "` + join.String() + `", "targetNodeId": "` + b.String() + `", "condition": "rejected"}
+			{"sourceNodeId": "` + start.String() + `", "targetNodeId": "` + a.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + start.String() + `", "targetNodeId": "` + b.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + a.String() + `", "targetNodeId": "` + join.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + b.String() + `", "targetNodeId": "` + join.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + join.String() + `", "targetNodeId": "` + a.String() + `", "condition": "rejected", "kind": "send_back"},
+			{"sourceNodeId": "` + join.String() + `", "targetNodeId": "` + b.String() + `", "condition": "rejected", "kind": "send_back"},
+			{"sourceNodeId": "` + join.String() + `", "targetNodeId": "` + end.String() + `", "condition": "approved", "kind": "end"}
 		]
 	}`
 	rows := s.fakeNodeRows(runID, snapshot, nil)
@@ -321,25 +365,28 @@ func (s *DAGExecutorTestSuite) TestFanInJoinInsideALoopIsCreatedOncePerPass() {
 func (s *DAGExecutorTestSuite) TestSupervisorRouteToAPendingTargetStillBypassesItsPredecessors() {
 	runID := s.dagRunID()
 	implement, codeReview, test, triage := uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	finalApproval, supervisor := uuid.New(), uuid.New()
+	finalApproval, supervisor, end := uuid.New(), uuid.New(), uuid.New()
 	execSupervisor := uuid.New()
 	snapshot := `{
 		"nodes": [
 			{"templateNodeId": "` + implement.String() + `", "label": "implement", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true},
 			{"templateNodeId": "` + codeReview.String() + `", "label": "code_review", "executorType": "ai", "timeoutSeconds": 1800},
-			{"templateNodeId": "` + test.String() + `", "label": "test", "executorType": "ai", "timeoutSeconds": 7200, "configOverrides": {"terminal_decisions": ["no_decision"]}},
+			{"templateNodeId": "` + test.String() + `", "label": "test", "executorType": "ai", "timeoutSeconds": 7200},
 			{"templateNodeId": "` + triage.String() + `", "label": "triage", "executorType": "ai", "timeoutSeconds": 1800},
 			{"templateNodeId": "` + finalApproval.String() + `", "label": "final_approval", "executorType": "ai", "timeoutSeconds": 1800},
-			{"templateNodeId": "` + supervisor.String() + `", "label": "supervisor", "executorType": "human", "timeoutSeconds": 3600, "configOverrides": {"routing_hub": true}}
+			{"templateNodeId": "` + supervisor.String() + `", "label": "supervisor", "executorType": "human", "timeoutSeconds": 3600, "configOverrides": {"routing_hub": true}},
+			` + endNodeJSON(end) + `
 		],
 		"edges": [
-			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + codeReview.String() + `"},
-			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + test.String() + `"},
-			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + triage.String() + `"},
-			{"sourceNodeId": "` + codeReview.String() + `", "targetNodeId": "` + finalApproval.String() + `"},
-			{"sourceNodeId": "` + test.String() + `", "targetNodeId": "` + finalApproval.String() + `", "condition": "approved"}
+			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + codeReview.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + test.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + triage.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + codeReview.String() + `", "targetNodeId": "` + finalApproval.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + test.String() + `", "targetNodeId": "` + finalApproval.String() + `", "condition": "approved", "kind": "forward"},
+			{"sourceNodeId": "` + test.String() + `", "targetNodeId": "` + end.String() + `", "condition": "no_decision", "kind": "end"}
 		]
 	}`
+	snapshot = s.withSupervisorEdges(snapshot)
 	// Workflow-clock order: code_review activates final_approval at once; triage escalates a
 	// minute later; test finishes an hour in.
 	rows := s.fakeNodeRows(runID, snapshot, map[uuid.UUID]time.Duration{
@@ -385,7 +432,7 @@ func (s *DAGExecutorTestSuite) refusedTargetRun() (runID, nodeA, nodeB uuid.UUID
 			{"templateNodeId": "` + nodeB.String() + `", "label": "B", "executorType": "ai", "timeoutSeconds": 1800}
 		],
 		"edges": [
-			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `"}
+			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `", "kind": "forward"}
 		]
 	}`
 	rows = s.fakeNodeRows(runID, snapshot, nil)
@@ -451,24 +498,29 @@ type failedTarget struct {
 func (s *DAGExecutorTestSuite) newFailedTarget(handHold time.Duration) failedTarget {
 	f := failedTarget{runID: s.dagRunID(), entry: uuid.New(), target: uuid.New(), side: uuid.New(),
 		hand: uuid.New(), triage: uuid.New(), supervisor: uuid.New()}
+	end := uuid.New()
 	snapshot := `{
 		"nodes": [
 			{"templateNodeId": "` + f.entry.String() + `", "label": "entry", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true},
-			{"templateNodeId": "` + f.target.String() + `", "label": "target", "executorType": "ai", "timeoutSeconds": 1800, "model": "static-model", "configOverrides": {"model_first_iteration": "first-pass-model", "model_subsequent_iteration": "later-pass-model", "terminal_decisions": ["no_decision"]}},
+			{"templateNodeId": "` + f.target.String() + `", "label": "target", "executorType": "ai", "timeoutSeconds": 1800, "model": "static-model", "configOverrides": {"model_first_iteration": "first-pass-model", "model_subsequent_iteration": "later-pass-model"}},
 			{"templateNodeId": "` + f.side.String() + `", "label": "side", "executorType": "ai", "timeoutSeconds": 1800},
-			{"templateNodeId": "` + f.hand.String() + `", "label": "hand", "executorType": "ai", "timeoutSeconds": 7200, "configOverrides": {"terminal_decisions": ["no_decision"]}},
+			{"templateNodeId": "` + f.hand.String() + `", "label": "hand", "executorType": "ai", "timeoutSeconds": 7200},
 			{"templateNodeId": "` + f.triage.String() + `", "label": "triage", "executorType": "ai", "timeoutSeconds": 1800},
-			{"templateNodeId": "` + f.supervisor.String() + `", "label": "supervisor", "executorType": "human", "timeoutSeconds": 3600, "configOverrides": {"routing_hub": true}}
+			{"templateNodeId": "` + f.supervisor.String() + `", "label": "supervisor", "executorType": "human", "timeoutSeconds": 3600, "configOverrides": {"routing_hub": true}},
+			` + endNodeJSON(end) + `
 		],
 		"edges": [
-			{"sourceNodeId": "` + f.entry.String() + `", "targetNodeId": "` + f.target.String() + `"},
-			{"sourceNodeId": "` + f.entry.String() + `", "targetNodeId": "` + f.side.String() + `"},
-			{"sourceNodeId": "` + f.entry.String() + `", "targetNodeId": "` + f.triage.String() + `"},
-			{"sourceNodeId": "` + f.side.String() + `", "targetNodeId": "` + f.hand.String() + `"},
-			{"sourceNodeId": "` + f.hand.String() + `", "targetNodeId": "` + f.target.String() + `", "condition": "approved"},
-			{"sourceNodeId": "` + f.target.String() + `", "targetNodeId": "` + f.target.String() + `", "condition": "rejected"}
+			{"sourceNodeId": "` + f.entry.String() + `", "targetNodeId": "` + f.target.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + f.entry.String() + `", "targetNodeId": "` + f.side.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + f.entry.String() + `", "targetNodeId": "` + f.triage.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + f.side.String() + `", "targetNodeId": "` + f.hand.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + f.hand.String() + `", "targetNodeId": "` + f.target.String() + `", "condition": "approved", "kind": "forward"},
+			{"sourceNodeId": "` + f.target.String() + `", "targetNodeId": "` + f.target.String() + `", "condition": "rejected", "kind": "send_back"},
+			{"sourceNodeId": "` + f.target.String() + `", "targetNodeId": "` + end.String() + `", "condition": "no_decision", "kind": "end"},
+			{"sourceNodeId": "` + f.hand.String() + `", "targetNodeId": "` + end.String() + `", "condition": "no_decision", "kind": "end"}
 		]
 	}`
+	snapshot = s.withSupervisorEdges(snapshot)
 	held := map[uuid.UUID]time.Duration{f.side: time.Minute, f.triage: 2 * time.Minute}
 	if handHold > 0 {
 		held[f.hand] = handHold

@@ -13,6 +13,7 @@ import (
 	temporalactivity "go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 
 	"github.com/dangtrivan15/choruskube/orchestrator/internal/activity"
@@ -143,7 +144,7 @@ func (s *DAGExecutorTestSuite) TestLinearTwoNodeGraph() {
 			{"templateNodeId": "` + nodeB.String() + `", "label": "B", "executorType": "ai", "timeoutSeconds": 1800}
 		],
 		"edges": [
-			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `"}
+			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `", "kind": "forward"}
 		]
 	}`
 
@@ -270,7 +271,7 @@ func (s *DAGExecutorTestSuite) TestLinearTwoNodeGraph_TaskContextPropagatesToAll
 			{"templateNodeId": "` + nodeB.String() + `", "label": "B", "executorType": "ai", "timeoutSeconds": 1800}
 		],
 		"edges": [
-			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `"}
+			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `", "kind": "forward"}
 		],
 		"taskContext": {
 			"taskId": "` + taskID.String() + `",
@@ -359,8 +360,8 @@ func (s *DAGExecutorTestSuite) TestFanOutGraph() {
 			{"templateNodeId": "` + nodeC.String() + `", "label": "C", "executorType": "ai", "timeoutSeconds": 1800}
 		],
 		"edges": [
-			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `"},
-			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeC.String() + `"}
+			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeC.String() + `", "kind": "forward"}
 		]
 	}`
 
@@ -552,10 +553,10 @@ func (s *DAGExecutorTestSuite) TestGraphWithLoopBackEdge() {
 			{"templateNodeId": "` + nodeD.String() + `", "label": "Final", "executorType": "ai", "timeoutSeconds": 1800}
 		],
 		"edges": [
-			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `"},
-			{"sourceNodeId": "` + nodeB.String() + `", "targetNodeId": "` + nodeC.String() + `"},
-			{"sourceNodeId": "` + nodeC.String() + `", "targetNodeId": "` + nodeD.String() + `", "condition": "approved"},
-			{"sourceNodeId": "` + nodeC.String() + `", "targetNodeId": "` + nodeB.String() + `", "condition": "rejected"}
+			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + nodeB.String() + `", "targetNodeId": "` + nodeC.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + nodeC.String() + `", "targetNodeId": "` + nodeD.String() + `", "condition": "approved", "kind": "forward"},
+			{"sourceNodeId": "` + nodeC.String() + `", "targetNodeId": "` + nodeB.String() + `", "condition": "rejected", "kind": "send_back"}
 		]
 	}`
 
@@ -751,26 +752,25 @@ func (s *DAGExecutorTestSuite) TestHumanGateSignal_EmptyAttachmentRefs() {
 	s.NoError(s.env.GetWorkflowError())
 }
 
-// TestHumanGateTerminalDecisionCompletesRun verifies the "roadmap_feature_creator
-// removal" scenario: a human gate node has only a "rejected" conditional outgoing
-// edge, plus "terminal_decisions": ["approved"] in its snapshot configOverrides.
-// When the human approves, EvaluateEdges must treat "approved" as a legitimate
-// end of this run branch (no matching edge, but a declared terminal decision) —
-// not as a routing error. The downstream node must never be created, and the
-// workflow (and run) must finish as "completed", not "failed".
-func (s *DAGExecutorTestSuite) TestHumanGateTerminalDecisionCompletesRun() {
+// TestHumanGateEndEdgeCompletesRun: a human gate whose "approved" edge goes to End and whose
+// "rejected" edge goes to an agent. Approving it ends the run's only path: neither the agent nor
+// End gets an execution, and the run finishes "completed".
+func (s *DAGExecutorTestSuite) TestHumanGateEndEdgeCompletesRun() {
 	nodeA := uuid.New()
 	nodeB := uuid.New()
+	end := uuid.New()
 	execA := uuid.New()
 	runID := s.dagRunID()
 
 	snapshot := `{
 		"nodes": [
-			{"templateNodeId": "` + nodeA.String() + `", "label": "roadmap_human_gate", "executorType": "human", "timeoutSeconds": 3600, "isEntrypoint": true, "configOverrides": {"terminal_decisions": ["approved"]}},
-			{"templateNodeId": "` + nodeB.String() + `", "label": "roadmap_feature_creator", "executorType": "ai", "timeoutSeconds": 1800}
+			{"templateNodeId": "` + nodeA.String() + `", "label": "roadmap_human_gate", "executorType": "human", "timeoutSeconds": 3600, "isEntrypoint": true},
+			{"templateNodeId": "` + nodeB.String() + `", "label": "roadmap_feature_creator", "executorType": "ai", "timeoutSeconds": 1800},
+			{"templateNodeId": "` + end.String() + `", "label": "end", "executorType": "human", "timeoutSeconds": 0, "configOverrides": {"end": true}}
 		],
 		"edges": [
-			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `", "condition": "rejected"}
+			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `", "condition": "rejected", "kind": "forward"},
+			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + end.String() + `", "condition": "approved", "kind": "end"}
 		]
 	}`
 
@@ -796,8 +796,6 @@ func (s *DAGExecutorTestSuite) TestHumanGateTerminalDecisionCompletesRun() {
 		return p.NodeExecutionID == execA && p.Decision == "approved"
 	})).Return(nil).Once()
 
-	// Human approves the gate — with only a "rejected" conditional edge, this
-	// result would previously fail EvaluateEdges outright.
 	s.env.RegisterDelayedCallback(func() {
 		s.env.SignalWorkflow(SignalHumanDecisionPrefix+execA.String(), HumanDecisionSignal{
 			NodeExecutionID: execA.String(),
@@ -816,6 +814,150 @@ func (s *DAGExecutorTestSuite) TestHumanGateTerminalDecisionCompletesRun() {
 
 	s.True(s.env.IsWorkflowCompleted())
 	s.NoError(s.env.GetWorkflowError())
+}
+
+// TestUndeclaredEdgeKindFailsTheRunAtStart: a snapshot with an edge of no kind cannot be routed,
+// so the run is failed before any node is created and the workflow ends non-retryable.
+func (s *DAGExecutorTestSuite) TestUndeclaredEdgeKindFailsTheRunAtStart() {
+	nodeA, nodeB := uuid.New(), uuid.New()
+	runID := s.dagRunID()
+	snapshot := `{
+		"nodes": [
+			{"templateNodeId": "` + nodeA.String() + `", "label": "A", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true},
+			{"templateNodeId": "` + nodeB.String() + `", "label": "B", "executorType": "ai", "timeoutSeconds": 1800}
+		],
+		"edges": [
+			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `", "kind": null}
+		]
+	}`
+
+	var mu sync.Mutex
+	var statuses []string
+	s.env.OnActivity("UpdateWorkflowRunStatus", mock.Anything, mock.Anything).
+		Run(func(args mock.Arguments) {
+			mu.Lock()
+			defer mu.Unlock()
+			statuses = append(statuses, args.Get(1).(activity.UpdateRunStatusParams).Status)
+		}).Return(nil)
+	s.env.OnActivity("InitRunLog", mock.Anything, mock.Anything).Return(nil).Maybe()
+	s.env.OnActivity("GetGraphRuntime", mock.Anything, runID).Return(snapshot, nil)
+	s.env.OnActivity("CreateNodeExecution", mock.Anything, mock.Anything).Return(uuid.New(), nil).Never()
+
+	s.env.ExecuteWorkflow(DAGExecutorWorkflow, DAGExecutorParams{
+		RunID: runID, GraphVersion: 1, WorkerTaskQueue: testWorkerQueue,
+	})
+
+	s.True(s.env.IsWorkflowCompleted())
+	err := s.env.GetWorkflowError()
+	s.Require().Error(err)
+	s.ErrorContains(err, UndeclaredKindMessage)
+	var appErr *temporal.ApplicationError
+	s.Require().ErrorAs(err, &appErr)
+	s.True(appErr.NonRetryable())
+	s.Equal("UndeclaredEdgeKind", appErr.Type())
+	mu.Lock()
+	defer mu.Unlock()
+	s.Equal([]string{"running", "failed"}, statuses)
+}
+
+// endNodeJSON is the snapshot entry of a template's End node.
+func endNodeJSON(id uuid.UUID) string {
+	return `{"templateNodeId": "` + id.String() + `", "label": "end", "executorType": "human", "timeoutSeconds": 0, "configOverrides": {"end": true}}`
+}
+
+// TestEndEdgeFinishesItsPathWithoutAnExecution: a --> b --approved--> End. The end edge fires and
+// is recorded as traversed, End never gets an execution, and the run completes.
+func (s *DAGExecutorTestSuite) TestEndEdgeFinishesItsPathWithoutAnExecution() {
+	runID := s.dagRunID()
+	a, b, end := uuid.New(), uuid.New(), uuid.New()
+	toEnd := uuid.New()
+	execB := uuid.New()
+	snapshot := `{
+		"nodes": [
+			{"templateNodeId": "` + a.String() + `", "label": "a", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true},
+			{"templateNodeId": "` + b.String() + `", "label": "b", "executorType": "ai", "timeoutSeconds": 1800},
+			` + endNodeJSON(end) + `
+		],
+		"edges": [
+			{"templateEdgeId": "` + uuid.New().String() + `", "sourceNodeId": "` + a.String() + `", "targetNodeId": "` + b.String() + `", "kind": "forward"},
+			{"templateEdgeId": "` + toEnd.String() + `", "sourceNodeId": "` + b.String() + `", "targetNodeId": "` + end.String() + `", "condition": "approved", "kind": "end"}
+		]
+	}`
+	// Registered before fakeNodeRows' catch-all: testify takes the first matching expectation.
+	s.env.OnActivity("SetTraversedEdges", mock.Anything, mock.MatchedBy(func(p activity.SetTraversedEdgesParams) bool {
+		return p.NodeExecutionID == execB
+	})).Return(func(_ context.Context, p activity.SetTraversedEdgesParams) error {
+		s.Equal([]uuid.UUID{toEnd}, p.EdgeIDs)
+		return nil
+	}).Once()
+	rows := s.fakeNodeRows(runID, snapshot, nil)
+	rows.preset[b] = execB
+	rows.decisions[rowKey{b, 1}] = "approved"
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1}, rows.createAttempts(b))
+	s.Empty(rows.createAttempts(end), "End never gets an execution")
+	s.Empty(rows.ranWith(end))
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// blockedEndRun is start --> {decide, side}, decide --approved--> End and decide --blocked--> End,
+// with decide deciding decision. side has no way out; when failingSide is set, it fails.
+func (s *DAGExecutorTestSuite) blockedEndRun(decision string, failingSide bool) (uuid.UUID, uuid.UUID, *nodeRows) {
+	runID := s.dagRunID()
+	start, decide, side, end := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	snapshot := `{
+		"nodes": [
+			{"templateNodeId": "` + start.String() + `", "label": "start", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true},
+			{"templateNodeId": "` + decide.String() + `", "label": "decide", "executorType": "ai", "timeoutSeconds": 1800},
+			{"templateNodeId": "` + side.String() + `", "label": "side", "executorType": "ai", "timeoutSeconds": 1800},
+			` + endNodeJSON(end) + `
+		],
+		"edges": [
+			{"templateEdgeId": "` + uuid.New().String() + `", "sourceNodeId": "` + start.String() + `", "targetNodeId": "` + decide.String() + `", "kind": "forward"},
+			{"templateEdgeId": "` + uuid.New().String() + `", "sourceNodeId": "` + start.String() + `", "targetNodeId": "` + side.String() + `", "kind": "forward"},
+			{"templateEdgeId": "` + uuid.New().String() + `", "sourceNodeId": "` + decide.String() + `", "targetNodeId": "` + end.String() + `", "condition": "approved", "kind": "end"},
+			{"templateEdgeId": "` + uuid.New().String() + `", "sourceNodeId": "` + decide.String() + `", "targetNodeId": "` + end.String() + `", "condition": "blocked", "kind": "end"}
+		]
+	}`
+	rows := s.fakeNodeRows(runID, snapshot, nil)
+	rows.decisions[rowKey{decide, 1}] = decision
+	rows.failing[rowKey{side, 1}] = failingSide
+	return runID, end, rows
+}
+
+// TestBlockedEndEdgeEndsTheRunBlocked: decide's "blocked" end edge fires, so the run ends
+// "blocked" rather than "completed"; End gets no execution and branch cleanup still runs.
+func (s *DAGExecutorTestSuite) TestBlockedEndEdgeEndsTheRunBlocked() {
+	runID, end, rows := s.blockedEndRun("blocked", false)
+
+	s.runDAG(runID)
+
+	s.Empty(rows.createAttempts(end), "End never gets an execution")
+	s.Equal("blocked", rows.finalRunStatus())
+	s.assertCleanupPlanned(runID)
+}
+
+// TestOtherEndEdgeBesideABlockedOneCompletesTheRun: only the blocked end edge ends a run blocked.
+func (s *DAGExecutorTestSuite) TestOtherEndEdgeBesideABlockedOneCompletesTheRun() {
+	runID, end, rows := s.blockedEndRun("approved", false)
+
+	s.runDAG(runID)
+
+	s.Empty(rows.createAttempts(end))
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestAFailedNodeOutranksABlockedEnd: the blocked end edge fired, but side failed and nobody
+// retried it, so the run ends "failed" once the retry window closes.
+func (s *DAGExecutorTestSuite) TestAFailedNodeOutranksABlockedEnd() {
+	runID, _, rows := s.blockedEndRun("blocked", true)
+
+	s.runDAG(runID)
+
+	s.Contains(rows.runStatuses, "awaiting_retry")
+	s.Equal("failed", rows.finalRunStatus())
 }
 
 // TestRunInputArtifactRefs_PassedToAINode verifies that when RunInputArtifactRefs is
@@ -949,7 +1091,7 @@ func (s *DAGExecutorTestSuite) TestNeedsPR_ExtractedFromConfigOverrides() {
 			{"templateNodeId": "` + nodeB.String() + `", "label": "spec_review", "executorType": "ai", "timeoutSeconds": 1800}
 		],
 		"edges": [
-			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `"}
+			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `", "kind": "forward"}
 		]
 	}`
 
@@ -1238,7 +1380,7 @@ func (s *DAGExecutorTestSuite) TestTwoNodeGraphOnlyBPaused() {
 			{"templateNodeId": "` + nodeB.String() + `", "label": "B", "executorType": "ai", "timeoutSeconds": 1800}
 		],
 		"edges": [
-			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `"}
+			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `", "kind": "forward"}
 		]
 	}`
 
@@ -1620,8 +1762,8 @@ func (s *DAGExecutorTestSuite) TestRateLimitedNodeParkDoesNotBlockConcurrentSibl
 			{"templateNodeId": "` + nodeC.String() + `", "label": "C", "executorType": "ai", "timeoutSeconds": 1800}
 		],
 		"edges": [
-			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `"},
-			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeC.String() + `"}
+			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeC.String() + `", "kind": "forward"}
 		]
 	}`
 
@@ -1768,11 +1910,12 @@ func (s *DAGExecutorTestSuite) TestRateLimitedNodeCarriesForceReadyThroughRequeu
 			{"templateNodeId": "` + supervisor.String() + `", "label": "supervisor", "executorType": "human", "timeoutSeconds": 3600, "configOverrides": {"routing_hub": true}}
 		],
 		"edges": [
-			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + codeReview.String() + `"},
-			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + test.String() + `"},
-			{"sourceNodeId": "` + test.String() + `", "targetNodeId": "` + finalApproval.String() + `", "condition": "approved"}
+			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + codeReview.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + test.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + test.String() + `", "targetNodeId": "` + finalApproval.String() + `", "condition": "approved", "kind": "forward"}
 		]
 	}`
+	snapshot = s.withSupervisorEdges(snapshot)
 
 	s.env.OnActivity("UpdateWorkflowRunStatus", mock.Anything, mock.Anything).Return(nil)
 	s.env.OnActivity("GetGraphRuntime", mock.Anything, runID).Return(snapshot, nil)
@@ -1998,10 +2141,10 @@ func (s *DAGExecutorTestSuite) TestGraphWithLoopBackEdge_Rejected() {
 			{"templateNodeId": "` + nodeD.String() + `", "label": "Final", "executorType": "ai", "timeoutSeconds": 1800}
 		],
 		"edges": [
-			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `"},
-			{"sourceNodeId": "` + nodeB.String() + `", "targetNodeId": "` + nodeC.String() + `"},
-			{"sourceNodeId": "` + nodeC.String() + `", "targetNodeId": "` + nodeD.String() + `", "condition": "approved"},
-			{"sourceNodeId": "` + nodeC.String() + `", "targetNodeId": "` + nodeB.String() + `", "condition": "rejected"}
+			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + nodeB.String() + `", "targetNodeId": "` + nodeC.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + nodeC.String() + `", "targetNodeId": "` + nodeD.String() + `", "condition": "approved", "kind": "forward"},
+			{"sourceNodeId": "` + nodeC.String() + `", "targetNodeId": "` + nodeB.String() + `", "condition": "rejected", "kind": "send_back"}
 		]
 	}`
 
@@ -2120,9 +2263,9 @@ func (s *DAGExecutorTestSuite) TestSelfLoopingAIReviewerIteratesThenAdvances() {
 			{"templateNodeId": "` + gate.String() + `", "label": "gate", "executorType": "ai", "timeoutSeconds": 1800}
 		],
 		"edges": [
-			{"sourceNodeId": "` + draft.String() + `", "targetNodeId": "` + review.String() + `"},
-			{"sourceNodeId": "` + review.String() + `", "targetNodeId": "` + review.String() + `", "condition": "revised"},
-			{"sourceNodeId": "` + review.String() + `", "targetNodeId": "` + gate.String() + `", "condition": "approved"}
+			{"sourceNodeId": "` + draft.String() + `", "targetNodeId": "` + review.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + review.String() + `", "targetNodeId": "` + review.String() + `", "condition": "revised", "kind": "send_back"},
+			{"sourceNodeId": "` + review.String() + `", "targetNodeId": "` + gate.String() + `", "condition": "approved", "kind": "forward"}
 		]
 	}`
 
@@ -2208,9 +2351,9 @@ func (s *DAGExecutorTestSuite) TestModelEffortResolution_SelfLoopingReviewNode_F
 			{"templateNodeId": "` + gate.String() + `", "label": "gate", "executorType": "ai", "timeoutSeconds": 1800}
 		],
 		"edges": [
-			{"sourceNodeId": "` + draft.String() + `", "targetNodeId": "` + review.String() + `"},
-			{"sourceNodeId": "` + review.String() + `", "targetNodeId": "` + review.String() + `", "condition": "revised"},
-			{"sourceNodeId": "` + review.String() + `", "targetNodeId": "` + gate.String() + `", "condition": "approved"}
+			{"sourceNodeId": "` + draft.String() + `", "targetNodeId": "` + review.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + review.String() + `", "targetNodeId": "` + review.String() + `", "condition": "revised", "kind": "send_back"},
+			{"sourceNodeId": "` + review.String() + `", "targetNodeId": "` + gate.String() + `", "condition": "approved", "kind": "forward"}
 		]
 	}`
 
@@ -2389,7 +2532,7 @@ func (s *DAGExecutorTestSuite) TestModelEffortResolution_PartialIterationKeys_Fa
 			{"templateNodeId": "` + review.String() + `", "label": "review", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true, "model": "static-fallback-model", "configOverrides": {"loop_group": "review", "effort": "static-fallback-effort", "model_first_iteration": "opus-x", "effort_first_iteration": "xhigh"}}
 		],
 		"edges": [
-			{"sourceNodeId": "` + review.String() + `", "targetNodeId": "` + review.String() + `", "condition": "revised"}
+			{"sourceNodeId": "` + review.String() + `", "targetNodeId": "` + review.String() + `", "condition": "revised", "kind": "send_back"}
 		]
 	}`
 
@@ -2484,8 +2627,8 @@ func (s *DAGExecutorTestSuite) TestOpenBlockerFields_TaskContextWithNoOpenBlocke
 // makes those functions meaningful).
 //
 // Graph: implement fans out to code_review and test in parallel. code_review
-// escalates instead of taking a normal edge, so the Supervisor (an edgeless
-// human "routing_hub" node) receives control and routes straight to
+// escalates through its escalate edge, so the Supervisor (the human
+// "routing_hub" node) receives control and routes through its re_route edge to
 // final_approval — final_approval's ordinary predecessor is test, but test is
 // deliberately routed around, mirroring a wedged test environment that a
 // reviewer chooses to skip.
@@ -2507,6 +2650,7 @@ func (s *DAGExecutorTestSuite) TestSupervisorRoutesPastAnUnrunPredecessor() {
 	test := uuid.New()
 	finalApproval := uuid.New()
 	supervisor := uuid.New()
+	end := uuid.New()
 
 	execImplement := uuid.New()
 	execCodeReview := uuid.New()
@@ -2520,16 +2664,19 @@ func (s *DAGExecutorTestSuite) TestSupervisorRoutesPastAnUnrunPredecessor() {
 		"nodes": [
 			{"templateNodeId": "` + implement.String() + `", "label": "implement", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true},
 			{"templateNodeId": "` + codeReview.String() + `", "label": "code_review", "executorType": "ai", "timeoutSeconds": 1800},
-			{"templateNodeId": "` + test.String() + `", "label": "test", "executorType": "ai", "timeoutSeconds": 1800, "configOverrides": {"terminal_decisions": ["no_decision"]}},
+			{"templateNodeId": "` + test.String() + `", "label": "test", "executorType": "ai", "timeoutSeconds": 1800},
 			{"templateNodeId": "` + finalApproval.String() + `", "label": "final_approval", "executorType": "ai", "timeoutSeconds": 1800},
-			{"templateNodeId": "` + supervisor.String() + `", "label": "supervisor", "executorType": "human", "timeoutSeconds": 3600, "configOverrides": {"routing_hub": true}}
+			{"templateNodeId": "` + supervisor.String() + `", "label": "supervisor", "executorType": "human", "timeoutSeconds": 3600, "configOverrides": {"routing_hub": true}},
+			` + endNodeJSON(end) + `
 		],
 		"edges": [
-			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + codeReview.String() + `"},
-			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + test.String() + `"},
-			{"sourceNodeId": "` + test.String() + `", "targetNodeId": "` + finalApproval.String() + `", "condition": "approved"}
+			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + codeReview.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + test.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + test.String() + `", "targetNodeId": "` + finalApproval.String() + `", "condition": "approved", "kind": "forward"},
+			{"sourceNodeId": "` + test.String() + `", "targetNodeId": "` + end.String() + `", "condition": "no_decision", "kind": "end"}
 		]
 	}`
+	snapshot = s.withSupervisorEdges(snapshot)
 
 	s.env.OnActivity("UpdateWorkflowRunStatus", mock.Anything, mock.Anything).Return(nil)
 	s.env.OnActivity("GetGraphRuntime", mock.Anything, runID).Return(snapshot, nil)
@@ -2680,11 +2827,12 @@ func (s *DAGExecutorTestSuite) TestForceReadyCarriesForwardThroughLateHumanDecis
 			{"templateNodeId": "` + supervisor.String() + `", "label": "supervisor", "executorType": "human", "timeoutSeconds": 3600, "configOverrides": {"routing_hub": true}}
 		],
 		"edges": [
-			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + codeReview.String() + `"},
-			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + test.String() + `"},
-			{"sourceNodeId": "` + test.String() + `", "targetNodeId": "` + finalApproval.String() + `", "condition": "approved"}
+			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + codeReview.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + test.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + test.String() + `", "targetNodeId": "` + finalApproval.String() + `", "condition": "approved", "kind": "forward"}
 		]
 	}`
+	snapshot = s.withSupervisorEdges(snapshot)
 
 	s.env.OnActivity("UpdateWorkflowRunStatus", mock.Anything, mock.Anything).Return(nil)
 	s.env.OnActivity("GetGraphRuntime", mock.Anything, runID).Return(snapshot, nil)
