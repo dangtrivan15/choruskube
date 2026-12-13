@@ -125,139 +125,80 @@ func TestGetPredecessorNodeIDs(t *testing.T) {
 	assert.Contains(t, preds, nodeB)
 }
 
-func TestFindReadyNodes_AllPredecessorsCompleted(t *testing.T) {
-	nodeA := makeNodeID()
-	nodeB := makeNodeID()
-	nodeC := makeNodeID()
-
-	snap := &state.GraphRuntimeSnapshot{
-		Nodes: []state.SnapshotNode{
-			{TemplateNodeID: nodeA, Label: "A"},
-			{TemplateNodeID: nodeB, Label: "B"},
-			{TemplateNodeID: nodeC, Label: "C"},
-		},
-		Edges: []state.SnapshotEdge{
-			{SourceNodeID: nodeA, TargetNodeID: nodeC, Kind: state.EdgeForward},
-			{SourceNodeID: nodeB, TargetNodeID: nodeC, Kind: state.EdgeForward},
-		},
+func readyIDs(ready []state.SnapshotNode) []uuid.UUID {
+	var ids []uuid.UUID
+	for _, node := range ready {
+		ids = append(ids, node.TemplateNodeID)
 	}
-
-	nodeStates := map[uuid.UUID]string{
-		nodeA: "completed",
-		nodeB: "completed",
-		nodeC: "pending",
-	}
-
-	ready := FindReadyNodes(snap, nodeStates, nil)
-	assert.Len(t, ready, 1)
-	assert.Equal(t, nodeC, ready[0].TemplateNodeID)
+	return ids
 }
 
-func TestFindReadyNodes_NotAllPredecessorsCompleted(t *testing.T) {
-	nodeA := makeNodeID()
-	nodeB := makeNodeID()
-	nodeC := makeNodeID()
-
+// An uneven join, start → a → join beside start → b → c → join: join waits while running b can still
+// reach c, and runs once c completes into it.
+func TestFindReadyNodesWaitsForAForwardInputThatCanStillArrive(t *testing.T) {
+	start, a, b, c, join := makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID()
 	snap := &state.GraphRuntimeSnapshot{
 		Nodes: []state.SnapshotNode{
-			{TemplateNodeID: nodeA, Label: "A"},
-			{TemplateNodeID: nodeB, Label: "B"},
-			{TemplateNodeID: nodeC, Label: "C"},
+			{TemplateNodeID: start, Label: "start", IsEntrypoint: true},
+			{TemplateNodeID: a, Label: "a"},
+			{TemplateNodeID: b, Label: "b"},
+			{TemplateNodeID: c, Label: "c"},
+			{TemplateNodeID: join, Label: "join"},
 		},
 		Edges: []state.SnapshotEdge{
-			{SourceNodeID: nodeA, TargetNodeID: nodeC, Kind: state.EdgeForward},
-			{SourceNodeID: nodeB, TargetNodeID: nodeC, Kind: state.EdgeForward},
+			{SourceNodeID: start, TargetNodeID: a, Kind: state.EdgeForward},
+			{SourceNodeID: start, TargetNodeID: b, Kind: state.EdgeForward},
+			{SourceNodeID: a, TargetNodeID: join, Kind: state.EdgeForward},
+			{SourceNodeID: b, TargetNodeID: c, Kind: state.EdgeForward},
+			{SourceNodeID: c, TargetNodeID: join, Kind: state.EdgeForward},
 		},
 	}
-
-	nodeStates := map[uuid.UUID]string{
-		nodeA: "completed",
-		nodeB: "running",
-		nodeC: "pending",
+	nodes := map[uuid.UUID]*nodeTracker{
+		start: {status: "completed", completedAt: 1, firedTo: []uuid.UUID{a, b}},
+		a:     {status: "completed", activatedAt: 1, completedAt: 2, firedTo: []uuid.UUID{join}},
+		b:     {status: "running", activatedAt: 1},
+		join:  {status: "pending", activatedAt: 2},
 	}
 
-	ready := FindReadyNodes(snap, nodeStates, nil)
-	assert.Len(t, ready, 0)
+	assert.Empty(t, FindReadyNodes(snap, nodes), "b can still reach c, join's other input")
+
+	nodes[b] = &nodeTracker{status: "completed", activatedAt: 1, completedAt: 3, firedTo: []uuid.UUID{c}}
+	nodes[c] = &nodeTracker{status: "completed", activatedAt: 3, completedAt: 4, firedTo: []uuid.UUID{join}}
+	assert.Equal(t, []uuid.UUID{join}, readyIDs(FindReadyNodes(snap, nodes)))
 }
 
-func TestFindReadyNodes_OnlyPendingNodesReturned(t *testing.T) {
-	nodeA := makeNodeID()
-	nodeB := makeNodeID()
-
+// join's forward inputs are a, which completed into it, and b, which completed elsewhere. x, which
+// can send work back into join, is pending, and the Supervisor, pending, could route to b: neither
+// holds join, nor anything else pending.
+func TestFindReadyNodesIgnoresSendBackAndSupervisorEdges(t *testing.T) {
+	a, b, join, x, hub := makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID()
 	snap := &state.GraphRuntimeSnapshot{
 		Nodes: []state.SnapshotNode{
-			{TemplateNodeID: nodeA, Label: "A"},
-			{TemplateNodeID: nodeB, Label: "B"},
+			{TemplateNodeID: a, Label: "a", ExecutorType: "ai"},
+			{TemplateNodeID: b, Label: "b", ExecutorType: "ai"},
+			{TemplateNodeID: join, Label: "join", ExecutorType: "ai"},
+			{TemplateNodeID: x, Label: "x", ExecutorType: "ai"},
+			{TemplateNodeID: hub, Label: "supervisor", ExecutorType: "human",
+				ConfigOverrides: map[string]interface{}{"routing_hub": true}},
 		},
 		Edges: []state.SnapshotEdge{
-			{SourceNodeID: nodeA, TargetNodeID: nodeB, Kind: state.EdgeForward},
+			{SourceNodeID: a, TargetNodeID: join, Kind: state.EdgeForward},
+			{SourceNodeID: b, TargetNodeID: join, Condition: strPtr("yes"), Kind: state.EdgeForward},
+			{SourceNodeID: x, TargetNodeID: join, Condition: strPtr("revise"), Kind: state.EdgeSendBack},
+			{SourceNodeID: hub, TargetNodeID: b, Condition: strPtr("route:b"), Kind: state.EdgeReRoute},
+			{SourceNodeID: hub, TargetNodeID: join, Condition: strPtr("route:join"), Kind: state.EdgeReRoute},
+			{SourceNodeID: b, TargetNodeID: hub, Condition: strPtr("escalate"), Kind: state.EdgeEscalate},
 		},
 	}
-
-	nodeStates := map[uuid.UUID]string{
-		nodeA: "running",
-		nodeB: "pending",
+	nodes := map[uuid.UUID]*nodeTracker{
+		a:    {status: "completed", completedAt: 1, firedTo: []uuid.UUID{join}},
+		b:    {status: "completed", completedAt: 2},
+		join: {status: "pending", activatedAt: 1},
+		x:    {status: "pending"},
+		hub:  {status: "pending"},
 	}
 
-	ready := FindReadyNodes(snap, nodeStates, nil)
-	assert.Len(t, ready, 0)
-}
-
-func TestFindReadyNodes_SelfLoopDoesNotBlock(t *testing.T) {
-	// Regression: v23 self-iterating reviews (spec_review / code_review) have a
-	// `revised` self-loop. When the node is freshly activated as pending, it must
-	// not gate on its own pending status.
-	pred := makeNodeID()
-	node := makeNodeID()
-
-	snap := &state.GraphRuntimeSnapshot{
-		Nodes: []state.SnapshotNode{
-			{TemplateNodeID: pred, Label: "pred"},
-			{TemplateNodeID: node, Label: "loopy"},
-		},
-		Edges: []state.SnapshotEdge{
-			{SourceNodeID: pred, TargetNodeID: node, Kind: state.EdgeForward},
-			{SourceNodeID: node, TargetNodeID: node, Condition: strPtr("revised"), Kind: state.EdgeSendBack},
-		},
-	}
-
-	nodeStates := map[uuid.UUID]string{
-		pred: "completed",
-		node: "pending",
-	}
-
-	ready := FindReadyNodes(snap, nodeStates, nil)
-	assert.Len(t, ready, 1)
-	assert.Equal(t, node, ready[0].TemplateNodeID)
-}
-
-func TestFindReadyNodes_SelfLoopStillGatedByOtherPredecessor(t *testing.T) {
-	// Self-edges are ignored but real predecessors still gate readiness.
-	predA := makeNodeID()
-	predB := makeNodeID()
-	node := makeNodeID()
-
-	snap := &state.GraphRuntimeSnapshot{
-		Nodes: []state.SnapshotNode{
-			{TemplateNodeID: predA, Label: "A"},
-			{TemplateNodeID: predB, Label: "B"},
-			{TemplateNodeID: node, Label: "loopy"},
-		},
-		Edges: []state.SnapshotEdge{
-			{SourceNodeID: predA, TargetNodeID: node, Kind: state.EdgeForward},
-			{SourceNodeID: predB, TargetNodeID: node, Kind: state.EdgeForward},
-			{SourceNodeID: node, TargetNodeID: node, Condition: strPtr("revised"), Kind: state.EdgeSendBack},
-		},
-	}
-
-	nodeStates := map[uuid.UUID]string{
-		predA: "completed",
-		predB: "running",
-		node:  "pending",
-	}
-
-	ready := FindReadyNodes(snap, nodeStates, nil)
-	assert.Len(t, ready, 0)
+	assert.Equal(t, []uuid.UUID{join, x, hub}, readyIDs(FindReadyNodes(snap, nodes)))
 }
 
 // --- EvaluateEdges ---
@@ -511,19 +452,6 @@ func hubSnapshot(t *testing.T) (*state.GraphRuntimeSnapshot, uuid.UUID, uuid.UUI
 	return snap, ai, target, hub
 }
 
-func TestFindReadyNodes_ForceReadySkipsPredecessorGating(t *testing.T) {
-	snap, ai, target, _ := hubSnapshot(t)
-	states := map[uuid.UUID]string{
-		ai:     "running", // would normally block `target`
-		target: "pending",
-	}
-
-	assert.Empty(t, FindReadyNodes(snap, states, nil))
-	ready := FindReadyNodes(snap, states, map[uuid.UUID]bool{target: true})
-	require.Len(t, ready, 1)
-	assert.Equal(t, target, ready[0].TemplateNodeID)
-}
-
 // The Supervisor's edges reach every node; letting them gate would hold every node on a paged
 // Supervisor, and the Supervisor on every agent.
 func TestFindReadyNodesIsNotGatedBySupervisorEdges(t *testing.T) {
@@ -532,9 +460,8 @@ func TestFindReadyNodesIsNotGatedBySupervisorEdges(t *testing.T) {
 	assert.Equal(t, []uuid.UUID{ai}, GetPredecessorNodeIDs(snap, target))
 	assert.Empty(t, GetPredecessorNodeIDs(snap, hub))
 
-	ready := FindReadyNodes(snap, map[uuid.UUID]string{ai: "running", hub: "pending"}, nil)
-	require.Len(t, ready, 1)
-	assert.Equal(t, hub, ready[0].TemplateNodeID)
+	ready := FindReadyNodes(snap, map[uuid.UUID]*nodeTracker{ai: {status: "running"}, hub: {status: "pending"}})
+	assert.Equal(t, []uuid.UUID{hub}, readyIDs(ready))
 }
 
 func TestEscalateFiresOnlyTheEscalateEdges(t *testing.T) {

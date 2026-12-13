@@ -3,6 +3,7 @@ package workflow
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -30,16 +31,13 @@ func FindEntryNodes(snap *state.GraphRuntimeSnapshot) []state.SnapshotNode {
 	return entries
 }
 
-// GetPredecessorNodeIDs returns source node IDs of all edges pointing to the given node, except
-// the Supervisor's: they reach every node, so gating on them would hold every node on a paged
-// Supervisor and the Supervisor on every agent.
+// GetPredecessorNodeIDs returns, in edge order, the distinct sources of nodeID's readiness edges.
+// The Supervisor's escalate and re_route edges are left out: they reach every node, so gating on
+// them would hold every node on a paged Supervisor and the Supervisor on every agent.
 func GetPredecessorNodeIDs(snap *state.GraphRuntimeSnapshot, nodeID uuid.UUID) []uuid.UUID {
 	var preds []uuid.UUID
 	seen := make(map[uuid.UUID]bool)
-	for _, edge := range snap.Edges {
-		if edge.Kind == state.EdgeEscalate || edge.Kind == state.EdgeReRoute {
-			continue
-		}
+	for _, edge := range readinessEdges(snap) {
 		if edge.TargetNodeID == nodeID && !seen[edge.SourceNodeID] {
 			preds = append(preds, edge.SourceNodeID)
 			seen[edge.SourceNodeID] = true
@@ -48,50 +46,243 @@ func GetPredecessorNodeIDs(snap *state.GraphRuntimeSnapshot, nodeID uuid.UUID) [
 	return preds
 }
 
-// FindReadyNodes returns nodes that are pending and have all predecessors completed.
-// nodeStates maps template_node_id -> status for all activated nodes in this run.
-// forceReady names nodes activated by a Supervisor routing decision: they bypass the
-// predecessor check entirely, because the human deliberately chose a target whose ordinary
-// upstream may never have run (e.g. routing to Final Approval to skip a wedged Test node).
-func FindReadyNodes(
-	snap *state.GraphRuntimeSnapshot,
-	nodeStates map[uuid.UUID]string,
-	forceReady map[uuid.UUID]bool,
-) []state.SnapshotNode {
+// FindReadyNodes returns, in snapshot order, the pending nodes of nodeStates that may start: an
+// entrypoint always, any other node once joinRule has it wait for no predecessor.
+func FindReadyNodes(snap *state.GraphRuntimeSnapshot, nodeStates map[uuid.UUID]*nodeTracker) []state.SnapshotNode {
+	rule := newJoinRule(snap, nodeStates)
 	var ready []state.SnapshotNode
 	for _, node := range snap.Nodes {
-		status, exists := nodeStates[node.TemplateNodeID]
-		if !exists || status != "pending" {
-			continue
-		}
-
-		// Entrypoint nodes are always ready when pending (no predecessor check).
-		// Force-ready nodes (Supervisor routing targets) skip the check for the same reason.
-		if node.IsEntrypoint || forceReady[node.TemplateNodeID] {
-			ready = append(ready, node)
-			continue
-		}
-
-		preds := GetPredecessorNodeIDs(snap, node.TemplateNodeID)
-		allCompleted := true
-		for _, predID := range preds {
-			// Self-edges are re-entry back-edges (e.g. spec_review --revised--> spec_review),
-			// not gating dependencies. A node's own pending status must not block its own readiness.
-			if predID == node.TemplateNodeID {
-				continue
-			}
-			predStatus, predExists := nodeStates[predID]
-			if predExists && predStatus != "completed" {
-				allCompleted = false
-				break
-			}
-		}
-
-		if allCompleted {
+		t, ok := nodeStates[node.TemplateNodeID]
+		if ok && t.status == "pending" && (node.IsEntrypoint || !rule.waits(node.TemplateNodeID)) {
 			ready = append(ready, node)
 		}
 	}
 	return ready
+}
+
+// joinRule is the all-of readiness of one evaluation of a run's trackers; see the graph-model
+// decision record under docs/decisions/. A node waits for each forward predecessor that has not
+// completed into its current pass and can still run.
+type joinRule struct {
+	snap      *state.GraphRuntimeSnapshot
+	nodes     map[uuid.UUID]*nodeTracker
+	forward   []state.SnapshotEdge
+	readiness []state.SnapshotEdge
+	// reached is every node a live node reaches over forward edges.
+	reached map[uuid.UUID]bool
+	// unheld lists the live nodes nothing can hold, in snapshot order.
+	unheld []uuid.UUID
+	hub    *nodeTracker
+	hubID  uuid.UUID
+}
+
+func newJoinRule(snap *state.GraphRuntimeSnapshot, nodes map[uuid.UUID]*nodeTracker) *joinRule {
+	r := &joinRule{snap: snap, nodes: nodes, forward: forwardEdges(snap), readiness: readinessEdges(snap)}
+	if hub, ok := FindRoutingHub(snap); ok {
+		r.hubID, r.hub = hub.TemplateNodeID, nodes[hub.TemplateNodeID]
+	}
+	var live []uuid.UUID
+	for _, node := range snap.Nodes {
+		if r.live(node.TemplateNodeID) {
+			live = append(live, node.TemplateNodeID)
+		}
+	}
+	for _, node := range snap.Nodes {
+		if r.live(node.TemplateNodeID) && r.cannotBeHeld(node, live) {
+			r.unheld = append(r.unheld, node.TemplateNodeID)
+		}
+	}
+	r.reached = walk(live, r.forward, nil)
+	return r
+}
+
+// live reports whether id can still run: activated and not completed, where a failed node awaits
+// its retry and a quota-parked one stays running, or completed into an escalation the Supervisor
+// has not decided yet, since its route may run the node again.
+func (r *joinRule) live(id uuid.UUID) bool {
+	t, ok := r.nodes[id]
+	if !ok {
+		return false
+	}
+	if t.status != "completed" {
+		return true
+	}
+	return r.hub != nil && r.hub.status != "completed" && t.completedAt >= r.hub.activatedAt &&
+		slices.Contains(t.firedTo, r.hubID)
+}
+
+// cannotBeHeld reports whether a live node is past readiness, or ready whatever the rule decides
+// for any other node: nothing else live can reach an input it still lacks without passing through it
+// or a node after it. Following send-backs from such a node therefore cannot make two nodes wait on each other.
+func (r *joinRule) cannotBeHeld(node state.SnapshotNode, live []uuid.UUID) bool {
+	id := node.TemplateNodeID
+	t := r.nodes[id]
+	if t.status != "pending" || node.IsEntrypoint {
+		return true
+	}
+	var open []uuid.UUID
+	for _, edge := range r.forward {
+		if edge.TargetNodeID == id && !completedInto(r.nodes[edge.SourceNodeID], id, t.activatedAt) {
+			open = append(open, edge.SourceNodeID)
+		}
+	}
+	if len(r.backEdgeBlockers(id, t)) > 0 {
+		return false
+	}
+	if len(open) == 0 {
+		return true
+	}
+	after := walk([]uuid.UUID{id}, r.forward, nil)
+	var others []uuid.UUID
+	for _, other := range live {
+		if other != id && !(after[other] && r.nodes[other].status == "pending") {
+			others = append(others, other)
+		}
+	}
+	reach := walk(others, r.readiness, after)
+	for _, pred := range open {
+		if reach[pred] {
+			return false
+		}
+	}
+	return true
+}
+
+// waits reports whether join must still wait for one of its predecessors.
+func (r *joinRule) waits(join uuid.UUID) bool {
+	return len(r.blockers(join)) > 0
+}
+
+// blockers lists, in edge order, the forward predecessors join waits for: those not completed into
+// its current pass that a live node reaches over forward edges, or that a node nothing can hold
+// reaches over readiness edges without passing through join or a node after it.
+func (r *joinRule) blockers(join uuid.UUID) []uuid.UUID {
+	target, ok := r.nodes[join]
+	if !ok {
+		return nil
+	}
+	var open []uuid.UUID
+	for _, edge := range r.forward {
+		pred := edge.SourceNodeID
+		if edge.TargetNodeID == join && !slices.Contains(open, pred) && !completedInto(r.nodes[pred], join, target.activatedAt) {
+			open = append(open, pred)
+		}
+	}
+	blockers := r.backEdgeBlockers(join, target)
+	if len(open) == 0 {
+		return blockers
+	}
+	// A path into join or past it reaches a predecessor only on join's own next pass; a node after it
+	// that is already past readiness belongs to an earlier pass, and may still send work back.
+	after := walk([]uuid.UUID{join}, r.forward, nil)
+	var seeds []uuid.UUID
+	for _, id := range r.unheld {
+		if id != join && !(after[id] && r.nodes[id].status == "pending") {
+			seeds = append(seeds, id)
+		}
+	}
+	revisited := walk(seeds, r.readiness, after)
+	for _, pred := range open {
+		if r.reached[pred] || revisited[pred] {
+			blockers = append(blockers, pred)
+		}
+	}
+	return blockers
+}
+
+// backEdgeBlockers lists, in edge order, the predecessors that feed join a send-back, have not
+// completed into its current pass, and are past readiness: such a predecessor waits on nothing, so
+// waiting on it cannot deadlock, while a pending one might be waiting on join.
+func (r *joinRule) backEdgeBlockers(join uuid.UUID, target *nodeTracker) []uuid.UUID {
+	var blockers []uuid.UUID
+	for _, edge := range r.readiness {
+		pred := edge.SourceNodeID
+		if edge.Kind != state.EdgeSendBack || edge.TargetNodeID != join || pred == join || slices.Contains(blockers, pred) {
+			continue
+		}
+		if t, ok := r.nodes[pred]; ok && t.status != "pending" && r.live(pred) &&
+			!completedInto(t, join, target.activatedAt) {
+			blockers = append(blockers, pred)
+		}
+	}
+	return blockers
+}
+
+// stuckOn lists, in edge order, the predecessors a pending node waits on: one activated but not
+// completed, or one blockers names.
+func (r *joinRule) stuckOn(id uuid.UUID) []uuid.UUID {
+	blockers := r.blockers(id)
+	var preds []uuid.UUID
+	for _, pred := range GetPredecessorNodeIDs(r.snap, id) {
+		t, activated := r.nodes[pred]
+		if pred != id && (activated && t.status != "completed" || slices.Contains(blockers, pred)) {
+			preds = append(preds, pred)
+		}
+	}
+	return preds
+}
+
+// pendingNodes lists, in snapshot order, every activated node still pending.
+func pendingNodes(snap *state.GraphRuntimeSnapshot, nodes map[uuid.UUID]*nodeTracker) []uuid.UUID {
+	var pending []uuid.UUID
+	for _, node := range snap.Nodes {
+		if t, ok := nodes[node.TemplateNodeID]; ok && t.status == "pending" {
+			pending = append(pending, node.TemplateNodeID)
+		}
+	}
+	return pending
+}
+
+// completedInto reports whether t completed with a decision that fired an edge into target, at or
+// after target's pass was activated. A pass that routed elsewhere, such as a review sending its
+// work back for revision, does not count.
+func completedInto(t *nodeTracker, target uuid.UUID, activatedAt int) bool {
+	if t == nil || t.status != "completed" || t.completedAt < activatedAt {
+		return false
+	}
+	return slices.Contains(t.firedTo, target)
+}
+
+// walk marks seeds and every node they reach over edges, never entering a node in avoid.
+func walk(seeds []uuid.UUID, edges []state.SnapshotEdge, avoid map[uuid.UUID]bool) map[uuid.UUID]bool {
+	reached := make(map[uuid.UUID]bool)
+	queue := append([]uuid.UUID(nil), seeds...)
+	for _, id := range seeds {
+		reached[id] = true
+	}
+	for len(queue) > 0 {
+		from := queue[0]
+		queue = queue[1:]
+		for _, edge := range edges {
+			if edge.SourceNodeID == from && !reached[edge.TargetNodeID] && !avoid[edge.TargetNodeID] {
+				reached[edge.TargetNodeID] = true
+				queue = append(queue, edge.TargetNodeID)
+			}
+		}
+	}
+	return reached
+}
+
+// forwardEdges is snap's `forward` and `end` edges, the ones that carry work on. Template checks
+// keep them acyclic; a cycle among them leaves its nodes waiting on each other.
+func forwardEdges(snap *state.GraphRuntimeSnapshot) []state.SnapshotEdge {
+	return edgesOfKind(snap, state.EdgeForward, state.EdgeEnd)
+}
+
+// readinessEdges is snap's `forward`, `send_back` and `end` edges. The Supervisor's `escalate` and
+// `re_route` edges reach every node, so a walk over them would hold every node.
+func readinessEdges(snap *state.GraphRuntimeSnapshot) []state.SnapshotEdge {
+	return edgesOfKind(snap, state.EdgeForward, state.EdgeSendBack, state.EdgeEnd)
+}
+
+func edgesOfKind(snap *state.GraphRuntimeSnapshot, kinds ...state.EdgeKind) []state.SnapshotEdge {
+	edges := make([]state.SnapshotEdge, 0, len(snap.Edges))
+	for _, edge := range snap.Edges {
+		if slices.Contains(kinds, edge.Kind) {
+			edges = append(edges, edge)
+		}
+	}
+	return edges
 }
 
 // RoutingHubKey marks the template's Supervisor: every AI node reaches it by an `escalate` edge,
@@ -183,6 +374,18 @@ func firesBlockedEnd(snap *state.GraphRuntimeSnapshot, firedEdgeIDs []uuid.UUID)
 				edge.Condition != nil && strings.EqualFold(*edge.Condition, BlockedDecision) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// firesReRouteInto reports whether a fired edge is a `re_route` edge from source into target: the
+// Supervisor's route, the one arrival that runs a failed node again.
+func firesReRouteInto(snap *state.GraphRuntimeSnapshot, source, target uuid.UUID, firedEdgeIDs []uuid.UUID) bool {
+	for _, edge := range snap.Edges {
+		if edge.Kind == state.EdgeReRoute && edge.SourceNodeID == source && edge.TargetNodeID == target &&
+			slices.Contains(firedEdgeIDs, edge.TemplateEdgeID) {
+			return true
 		}
 	}
 	return false

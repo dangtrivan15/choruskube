@@ -1,0 +1,877 @@
+package workflow
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// graphSpec builds a run's graph snapshot. Every node is an AI node unless built otherwise.
+type graphSpec struct {
+	nodes []string
+	edges []string
+	// agents are the AI nodes in the order they were added, and labels their labels.
+	agents []uuid.UUID
+	labels map[uuid.UUID]string
+	// hub and end are the Supervisor and End, uuid.Nil until added.
+	hub, end uuid.UUID
+}
+
+// node adds an AI node; fields is further JSON for the node object, each entry led by a comma.
+func (g *graphSpec) node(label, fields string) uuid.UUID {
+	id := uuid.New()
+	g.nodes = append(g.nodes, fmt.Sprintf(
+		`{"templateNodeId": "%s", "label": "%s", "executorType": "ai", "timeoutSeconds": 1800%s}`, id, label, fields))
+	if g.labels == nil {
+		g.labels = map[uuid.UUID]string{}
+	}
+	g.agents = append(g.agents, id)
+	g.labels[id] = label
+	return id
+}
+
+// supervisor adds the template's routing hub; json() gives it its generated edges.
+func (g *graphSpec) supervisor() uuid.UUID {
+	g.hub = uuid.New()
+	g.nodes = append(g.nodes, fmt.Sprintf(
+		`{"templateNodeId": "%s", "label": "supervisor", "executorType": "human", "timeoutSeconds": 3600, "configOverrides": {"routing_hub": true}}`, g.hub))
+	return g.hub
+}
+
+// add adds an edge of kind; an empty condition fires on every decision.
+func (g *graphSpec) add(from, to uuid.UUID, kind, condition string) {
+	cond := ""
+	if condition != "" {
+		cond = fmt.Sprintf(`, "condition": "%s"`, condition)
+	}
+	g.edges = append(g.edges, fmt.Sprintf(
+		`{"templateEdgeId": "%s", "sourceNodeId": "%s", "targetNodeId": "%s", "kind": "%s"%s}`,
+		uuid.New(), from, to, kind, cond))
+}
+
+func (g *graphSpec) edge(from, to uuid.UUID) { g.add(from, to, "forward", "") }
+
+func (g *graphSpec) edgeOn(from, to uuid.UUID, condition string) {
+	g.add(from, to, "forward", condition)
+}
+
+// sendBack adds an edge declared as sending work back; an empty condition fires on every decision.
+func (g *graphSpec) sendBack(from, to uuid.UUID, condition string) {
+	g.add(from, to, "send_back", condition)
+}
+
+// endOn ends from's path on decision, through the template's one End node.
+func (g *graphSpec) endOn(from uuid.UUID, decision string) {
+	if g.end == uuid.Nil {
+		g.end = uuid.New()
+		g.nodes = append(g.nodes, endNodeJSON(g.end))
+	}
+	g.add(from, g.end, "end", decision)
+}
+
+func (g *graphSpec) json() string {
+	edges := append([]string(nil), g.edges...)
+	if g.hub != uuid.Nil {
+		for _, id := range g.agents {
+			edges = append(edges, fmt.Sprintf(
+				`{"templateEdgeId": "%s", "sourceNodeId": "%s", "targetNodeId": "%s", "condition": "%s", "kind": "escalate"}`,
+				uuid.New(), id, g.hub, EscalateDecision))
+			edges = append(edges, fmt.Sprintf(
+				`{"templateEdgeId": "%s", "sourceNodeId": "%s", "targetNodeId": "%s", "condition": "route:%s", "kind": "re_route"}`,
+				uuid.New(), g.hub, id, g.labels[id]))
+		}
+	}
+	return `{"nodes": [` + strings.Join(g.nodes, ",") + `], "edges": [` + strings.Join(edges, ",") + `]}`
+}
+
+const entrypoint = `, "isEntrypoint": true`
+
+func lastIndexOf(ids []uuid.UUID, id uuid.UUID) int {
+	last := -1
+	for i, v := range ids {
+		if v == id {
+			last = i
+		}
+	}
+	return last
+}
+
+// unevenJoin is start → a → join beside start → b → c → join. b holds for a minute, so a
+// completes and activates join while c, join's other predecessor, is not activated yet.
+type unevenJoin struct {
+	runID, start, a, b, c, join uuid.UUID
+	rows                        *nodeRows
+}
+
+func (s *DAGExecutorTestSuite) newUnevenJoin() unevenJoin {
+	g := &graphSpec{}
+	u := unevenJoin{runID: s.dagRunID()}
+	u.start = g.node("start", entrypoint)
+	u.a = g.node("a", "")
+	u.b = g.node("b", "")
+	u.c = g.node("c", "")
+	u.join = g.node("join", "")
+	g.edge(u.start, u.a)
+	g.edge(u.start, u.b)
+	g.edge(u.a, u.join)
+	g.edge(u.b, u.c)
+	g.edge(u.c, u.join)
+	u.rows = s.fakeNodeRows(u.runID, g.json(), map[uuid.UUID]time.Duration{u.b: time.Minute})
+	return u
+}
+
+// TestUnevenJoinWaitsForTheLongBranch: join must not run on a alone, while b can still reach c.
+// Run early, it runs a second time when c completes.
+func (s *DAGExecutorTestSuite) TestUnevenJoinWaitsForTheLongBranch() {
+	u := s.newUnevenJoin()
+
+	s.runDAG(u.runID)
+
+	s.Equal([]int{1}, u.rows.createAttempts(u.join), "join is activated once")
+	s.Equal([]uuid.UUID{u.rows.row(u.join, 1)}, u.rows.ranWith(u.join), "join runs once")
+	order := u.rows.finishOrder()
+	s.Less(indexOf(order, u.c), indexOf(order, u.join), "join runs after c")
+	s.Equal("completed", u.rows.finalRunStatus())
+}
+
+// TestJoinWaitsForADecisionThenSkipsTheUntakenBranch: decide picks between a and b, both join's
+// predecessors. While decide runs it can reach either, so join waits; once it picks a, nothing
+// can reach b any more, so join runs after a without waiting for b.
+func (s *DAGExecutorTestSuite) TestJoinWaitsForADecisionThenSkipsTheUntakenBranch() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("start", entrypoint)
+	x := g.node("x", "")
+	decide := g.node("decide", "")
+	a := g.node("a", "")
+	b := g.node("b", "")
+	join := g.node("join", "")
+	g.edge(start, x)
+	g.edge(start, decide)
+	g.edge(x, join)
+	g.edgeOn(decide, a, "left")
+	g.edgeOn(decide, b, "right")
+	g.edge(a, join)
+	g.edge(b, join)
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{decide: time.Minute})
+	rows.decisions[rowKey{decide, 1}] = "left"
+
+	s.runDAG(runID)
+
+	s.Empty(rows.createAttempts(b), "the untaken branch never runs")
+	s.Equal([]int{1}, rows.createAttempts(join))
+	s.Equal([]uuid.UUID{rows.row(join, 1)}, rows.ranWith(join))
+	order := rows.finishOrder()
+	s.Less(indexOf(order, a), indexOf(order, join), "join runs after the taken branch")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestReviewLoopUpstreamHoldsTheJoin: review is join's predecessor. Its first pass sends impl
+// back for revision, which completes review without reaching join; join waits until the pass
+// that approves.
+func (s *DAGExecutorTestSuite) TestReviewLoopUpstreamHoldsTheJoin() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("start", entrypoint)
+	x := g.node("x", "")
+	impl := g.node("impl", "")
+	review := g.node("review", "")
+	join := g.node("join", "")
+	g.edge(start, x)
+	g.edge(start, impl)
+	g.edge(x, join)
+	g.edge(impl, review)
+	g.edgeOn(review, join, "approved")
+	g.sendBack(review, impl, "revised")
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{impl: time.Minute})
+	rows.decisions[rowKey{review, 1}] = "revised"
+	rows.decisions[rowKey{review, 2}] = "approved"
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1, 2}, rows.createAttempts(review), "review loops once")
+	s.Equal([]int{1}, rows.createAttempts(join))
+	s.Equal([]uuid.UUID{rows.row(join, 1)}, rows.ranWith(join))
+	order := rows.finishOrder()
+	s.Less(lastIndexOf(order, review), indexOf(order, join), "join runs after the approving review")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestLoopBackIntoTheJoinDoesNotHoldIt: check, downstream of join, can send it back for
+// revision, so check is also join's predecessor. Only join can activate check, so join must not
+// wait for it: waiting would deadlock the run.
+func (s *DAGExecutorTestSuite) TestLoopBackIntoTheJoinDoesNotHoldIt() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("start", entrypoint)
+	a := g.node("a", "")
+	b := g.node("b", "")
+	c := g.node("c", "")
+	join := g.node("join", "")
+	check := g.node("check", "")
+	g.edge(start, a)
+	g.edge(start, b)
+	g.edge(a, join)
+	g.edge(b, c)
+	g.edge(c, join)
+	g.edge(join, check)
+	g.sendBack(check, join, "revised")
+	g.endOn(check, "approved")
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{b: time.Minute})
+	rows.decisions[rowKey{check, 1}] = "revised"
+	rows.decisions[rowKey{check, 2}] = "approved"
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1, 2}, rows.createAttempts(join), "once on its branches, once on check's revision")
+	s.Equal([]uuid.UUID{rows.row(join, 1), rows.row(join, 2)}, rows.ranWith(join))
+	s.Equal([]int{1, 2}, rows.createAttempts(check))
+	order := rows.finishOrder()
+	s.Less(indexOf(order, c), indexOf(order, join), "join's first pass waits for c")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestSupervisorRouteToAPendingJoinLeavesItWaitingOnALiveBranch: join waits for c, which b holds
+// back for an hour. triage escalates two minutes in and the Supervisor routes to join, which is
+// already pending: the route creates nothing, and join still waits while b can reach c.
+func (s *DAGExecutorTestSuite) TestSupervisorRouteToAPendingJoinLeavesItWaitingOnALiveBranch() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("start", entrypoint)
+	a := g.node("a", "")
+	b := g.node("b", "")
+	c := g.node("c", "")
+	triage := g.node("triage", "")
+	join := g.node("join", "")
+	supervisor := g.supervisor()
+	g.edge(start, a)
+	g.edge(start, b)
+	g.edge(start, triage)
+	g.edge(a, join)
+	g.edge(b, c)
+	g.edgeOn(c, join, "approved")
+	g.endOn(c, "no_decision")
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{b: time.Hour, triage: 2 * time.Minute})
+	execSupervisor := uuid.New()
+	rows.preset[supervisor] = execSupervisor
+	rows.decisions[rowKey{triage, 1}] = "escalate"
+	rows.decisions[rowKey{supervisor, 1}] = "route:join"
+	s.env.RegisterDelayedCallback(func() {
+		s.env.SignalWorkflow(SignalHumanDecisionPrefix+execSupervisor.String(), HumanDecisionSignal{
+			NodeExecutionID: execSupervisor.String(),
+			Decision:        "route:join",
+		})
+	}, 0)
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1}, rows.createAttempts(join), "the route reuses the pending join")
+	s.Equal([]uuid.UUID{rows.row(join, 1)}, rows.ranWith(join))
+	order := rows.finishOrder()
+	s.Less(indexOf(order, triage), indexOf(order, c), "the route comes before c")
+	s.Less(indexOf(order, c), indexOf(order, join), "join still waits for c")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestSupervisorRouteReleasesATargetNothingLiveFeeds: review escalates instead of approving, so
+// test, final's only predecessor, never runs. The Supervisor routes to final, which nothing live can
+// still feed: it runs once without test.
+func (s *DAGExecutorTestSuite) TestSupervisorRouteReleasesATargetNothingLiveFeeds() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	impl := g.node("impl", entrypoint)
+	review := g.node("review", "")
+	test := g.node("test", "")
+	final := g.node("final", "")
+	supervisor := g.supervisor()
+	g.edge(impl, review)
+	g.edgeOn(review, test, "approved")
+	g.edgeOn(test, final, "passed")
+	rows := s.fakeNodeRows(runID, g.json(), nil)
+	execSupervisor := uuid.New()
+	rows.preset[supervisor] = execSupervisor
+	rows.decisions[rowKey{review, 1}] = "escalate"
+	rows.decisions[rowKey{supervisor, 1}] = "route:final"
+	s.env.RegisterDelayedCallback(func() {
+		s.env.SignalWorkflow(SignalHumanDecisionPrefix+execSupervisor.String(), HumanDecisionSignal{
+			NodeExecutionID: execSupervisor.String(),
+			Decision:        "route:final",
+		})
+	}, 0)
+
+	s.runDAG(runID)
+
+	s.Empty(rows.createAttempts(test), "test never runs")
+	s.Equal([]int{1}, rows.createAttempts(final))
+	s.Equal([]uuid.UUID{rows.row(final, 1)}, rows.ranWith(final), "final runs once")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestJoinReactivatedByALoopWaitsForTheBranchAgain: join sends the run back to start once. On
+// that pass a reaches join first again, and c's completion from the first pass must not count
+// for it: b's new pass can still reach c.
+func (s *DAGExecutorTestSuite) TestJoinReactivatedByALoopWaitsForTheBranchAgain() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("start", entrypoint)
+	a := g.node("a", "")
+	b := g.node("b", "")
+	c := g.node("c", "")
+	join := g.node("join", "")
+	g.edge(start, a)
+	g.edge(start, b)
+	g.edge(a, join)
+	g.edge(b, c)
+	g.edge(c, join)
+	g.sendBack(join, start, "revised")
+	g.endOn(join, "approved")
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{b: time.Minute})
+	rows.decisions[rowKey{join, 1}] = "revised"
+	rows.decisions[rowKey{join, 2}] = "approved"
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1, 2}, rows.createAttempts(c), "the long branch runs once per pass")
+	s.Equal([]int{1, 2}, rows.createAttempts(join), "join runs once per pass")
+	s.Equal([]uuid.UUID{rows.row(join, 1), rows.row(join, 2)}, rows.ranWith(join))
+	order := rows.finishOrder()
+	s.Less(indexOf(order, c), indexOf(order, join), "the first pass waits for c")
+	s.Less(lastIndexOf(order, c), lastIndexOf(order, join), "the second pass waits for c's second run")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestUntakenBranchInsideALoopDoesNotHoldItsJoin: join --revised--> start could one day take b, but k
+// waiting on that would wait on join, which waits on k. Only forward edges hold a node, so k runs on a
+// alone, and join waits for c, which d holds back.
+func (s *DAGExecutorTestSuite) TestUntakenBranchInsideALoopDoesNotHoldItsJoin() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("start", entrypoint)
+	a := g.node("a", "")
+	b := g.node("b", "")
+	k := g.node("k", "")
+	d := g.node("d", "")
+	c := g.node("c", "")
+	join := g.node("join", "")
+	g.edgeOn(start, a, "left")
+	g.edgeOn(start, b, "right")
+	g.edge(start, d)
+	g.edge(a, k)
+	g.edge(b, k)
+	g.edge(k, join)
+	g.edge(d, c)
+	g.edge(c, join)
+	g.sendBack(join, start, "revised")
+	g.endOn(join, "approved")
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{d: time.Minute})
+	rows.decisions[rowKey{start, 1}] = "left"
+	rows.decisions[rowKey{join, 1}] = "approved"
+
+	s.runDAG(runID)
+
+	s.Empty(rows.createAttempts(b))
+	s.Equal([]uuid.UUID{rows.row(k, 1)}, rows.ranWith(k), "k runs once, on a alone")
+	s.Equal([]int{1}, rows.createAttempts(join))
+	s.Equal([]uuid.UUID{rows.row(join, 1)}, rows.ranWith(join))
+	order := rows.finishOrder()
+	s.Less(indexOf(order, k), indexOf(order, c), "k does not wait for d's branch")
+	s.Less(indexOf(order, c), indexOf(order, join), "join waits for c")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestFailedBranchHoldsTheJoinUntilItsRetry: b fails, so the run awaits b's retry and can still
+// reach c. join waits for that rather than running on a alone and again after the retry.
+func (s *DAGExecutorTestSuite) TestFailedBranchHoldsTheJoinUntilItsRetry() {
+	u := s.newUnevenJoin()
+	u.rows.failing[rowKey{u.b, 1}] = true
+	s.env.RegisterDelayedCallback(func() {
+		s.env.SignalWorkflow(SignalRetryNode, RetryNodeSignal{TemplateNodeID: u.b.String()})
+	}, time.Hour)
+
+	s.runDAG(u.runID)
+
+	s.Contains(u.rows.runStatuses, "awaiting_retry")
+	s.Equal([]int{1, 2}, u.rows.createAttempts(u.b), "b is retried")
+	s.Equal([]int{1}, u.rows.createAttempts(u.join), "join is activated once")
+	s.Equal([]uuid.UUID{u.rows.row(u.join, 1)}, u.rows.ranWith(u.join))
+	order := u.rows.finishOrder()
+	s.Less(indexOf(order, u.c), indexOf(order, u.join), "join runs after the retried branch")
+	s.Equal("completed", u.rows.finalRunStatus())
+}
+
+// TestRetriedJoinKeepsTheInputsThatCompletedIntoItsPass: join fails after a completed into it. side
+// then sends the run back to s, whose second pass fails, so s can still run a again. Retrying join
+// keeps its pass: a's completion still counts, and join runs without waiting on s.
+func (s *DAGExecutorTestSuite) TestRetriedJoinKeepsTheInputsThatCompletedIntoItsPass() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("s", entrypoint)
+	a := g.node("a", "")
+	side := g.node("side", "")
+	join := g.node("join", "")
+	g.edge(start, a)
+	g.edge(start, side)
+	g.edge(a, join)
+	g.sendBack(side, start, "again")
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{side: time.Minute})
+	rows.decisions[rowKey{side, 1}] = "again"
+	rows.failing[rowKey{join, 1}] = true
+	rows.failing[rowKey{start, 2}] = true
+	s.env.RegisterDelayedCallback(func() {
+		s.env.SignalWorkflow(SignalRetryNode, RetryNodeSignal{TemplateNodeID: join.String()})
+	}, time.Hour)
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1, 2}, rows.createAttempts(start), "side sends the run back to s once")
+	s.Equal([]int{1, 2}, rows.createAttempts(join))
+	s.Equal([]uuid.UUID{rows.row(join, 1), rows.row(join, 2)}, rows.ranWith(join), "the retried join runs")
+	s.Equal("failed", rows.finalRunStatus(), "s's failed pass is never retried")
+}
+
+// TestReviewedBranchAndAJoinThatSendsWorkBackBothRun: final waits on docs and review's approval, and
+// feeds impl a back-edge. impl re-runs on review's revision although final is pending, and final runs
+// once, after the approving review.
+func (s *DAGExecutorTestSuite) TestReviewedBranchAndAJoinThatSendsWorkBackBothRun() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("s", entrypoint)
+	impl := g.node("impl", "")
+	review := g.node("review", "")
+	docs := g.node("docs", "")
+	final := g.node("final", "")
+	g.edge(start, impl)
+	g.edge(start, docs)
+	g.edge(impl, review)
+	g.edgeOn(review, final, "approved")
+	g.sendBack(review, impl, "revise")
+	g.edge(docs, final)
+	g.sendBack(final, impl, "revised")
+	g.endOn(final, "approved")
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{impl: time.Minute})
+	rows.decisions[rowKey{review, 1}] = "revise"
+	rows.decisions[rowKey{review, 2}] = "approved"
+	rows.decisions[rowKey{final, 1}] = "approved"
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1, 2}, rows.createAttempts(impl), "review sends impl back once")
+	s.Equal([]uuid.UUID{rows.row(impl, 1), rows.row(impl, 2)}, rows.ranWith(impl))
+	s.Equal([]int{1}, rows.createAttempts(final))
+	s.Equal([]uuid.UUID{rows.row(final, 1)}, rows.ranWith(final), "final runs once")
+	order := rows.finishOrder()
+	s.Less(lastIndexOf(order, review), indexOf(order, final), "final waits for the approving review")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestNodesWaitingOnEachOtherFailTheRun: s → {a, b} with a → b and b → a, a forward cycle the
+// template checks refuse. a and b each wait on the other, so with nothing left to run, completing
+// the run would report them as done. Each fails instead, naming what it waits on, and the run awaits
+// a retry.
+func (s *DAGExecutorTestSuite) TestNodesWaitingOnEachOtherFailTheRun() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("s", entrypoint)
+	a := g.node("a", "")
+	b := g.node("b", "")
+	g.edge(start, a)
+	g.edge(start, b)
+	g.edge(a, b)
+	g.edge(b, a)
+	rows := s.fakeNodeRows(runID, g.json(), nil)
+
+	s.runDAG(runID)
+
+	s.Empty(rows.ranWith(a))
+	s.Empty(rows.ranWith(b))
+	s.Equal([]string{"waiting on b, which can no longer complete"}, rows.failures(rows.row(a, 1)))
+	s.Equal([]string{"waiting on a, which can no longer complete"}, rows.failures(rows.row(b, 1)))
+	s.Equal([]string{"failed: waiting on a, which can no longer complete"}, rows.runLogOf("b"))
+	s.Contains(rows.runStatuses, "awaiting_retry")
+	s.Equal("failed", rows.finalRunStatus())
+}
+
+// TestFixerLoopUpstreamHoldsTheJoin: review sends impl's work to fix, and fix back to review, while
+// join is pending on docs. Only fix is live then, and its way to merge runs through the edge that
+// closes the loop. join must still wait for the approving review and merge.
+func (s *DAGExecutorTestSuite) TestFixerLoopUpstreamHoldsTheJoin() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("s", entrypoint)
+	impl := g.node("impl", "")
+	review := g.node("review", "")
+	fix := g.node("fix", "")
+	merge := g.node("merge", "")
+	docs := g.node("docs", "")
+	join := g.node("join", "")
+	g.edge(start, impl)
+	g.edge(start, docs)
+	g.edge(impl, review)
+	g.edgeOn(review, merge, "approved")
+	g.edgeOn(review, fix, "changes")
+	g.sendBack(fix, review, "")
+	g.edge(merge, join)
+	g.edge(docs, join)
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{fix: time.Minute})
+	rows.decisions[rowKey{review, 1}] = "changes"
+	rows.decisions[rowKey{review, 2}] = "approved"
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1, 2}, rows.createAttempts(review), "fix sends the work back to review once")
+	s.Equal([]int{1}, rows.createAttempts(join))
+	s.Equal([]uuid.UUID{rows.row(join, 1)}, rows.ranWith(join), "join runs once")
+	order := rows.finishOrder()
+	s.Less(indexOf(order, merge), indexOf(order, join), "join waits for merge")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// sendBackJoin is s → plan → impl → review --approved--> final, review --revise--> impl and final
+// --revised--> impl. final's other predecessor is docs (s → docs → final), or s itself when direct;
+// either way final is no further from s than impl, and must still wait for review.
+func (s *DAGExecutorTestSuite) runSendBackJoin(direct bool) (impl, review, final uuid.UUID, rows *nodeRows) {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("s", entrypoint)
+	plan := g.node("plan", "")
+	impl = g.node("impl", "")
+	review = g.node("review", "")
+	final = g.node("final", "")
+	g.edge(start, plan)
+	g.edge(plan, impl)
+	g.edge(impl, review)
+	g.edgeOn(review, final, "approved")
+	g.sendBack(review, impl, "revise")
+	g.sendBack(final, impl, "revised")
+	g.endOn(final, "approved")
+	if direct {
+		g.edge(start, final)
+	} else {
+		docs := g.node("docs", "")
+		g.edge(start, docs)
+		g.edge(docs, final)
+	}
+	rows = s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{plan: time.Minute})
+	rows.decisions[rowKey{review, 1}] = "approved"
+	rows.decisions[rowKey{final, 1}] = "approved"
+
+	s.runDAG(runID)
+	return impl, review, final, rows
+}
+
+// TestJoinThatSendsWorkBackWaitsWhenItsShortBranchIsAsLong: docs reaches final as soon as plan
+// reaches impl.
+func (s *DAGExecutorTestSuite) TestJoinThatSendsWorkBackWaitsWhenItsShortBranchIsAsLong() {
+	impl, review, final, rows := s.runSendBackJoin(false)
+
+	s.Equal([]uuid.UUID{rows.row(impl, 1)}, rows.ranWith(impl))
+	s.Equal([]uuid.UUID{rows.row(final, 1)}, rows.ranWith(final), "final runs once")
+	order := rows.finishOrder()
+	s.Less(indexOf(order, review), indexOf(order, final), "final waits for the approving review")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestJoinThatSendsWorkBackWaitsWhenItsShortBranchIsShorter: s reaches final before plan reaches impl.
+func (s *DAGExecutorTestSuite) TestJoinThatSendsWorkBackWaitsWhenItsShortBranchIsShorter() {
+	impl, review, final, rows := s.runSendBackJoin(true)
+
+	s.Equal([]uuid.UUID{rows.row(impl, 1)}, rows.ranWith(impl))
+	s.Equal([]uuid.UUID{rows.row(final, 1)}, rows.ranWith(final), "final runs once")
+	order := rows.finishOrder()
+	s.Less(indexOf(order, review), indexOf(order, final), "final waits for the approving review")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestEscalatedBranchHoldsTheJoinUntilTheSupervisorDecides: c escalates instead of completing into
+// join, and the Supervisor routes back to c half an hour later. join waits for that decision rather
+// than running without c and again after it.
+func (s *DAGExecutorTestSuite) TestEscalatedBranchHoldsTheJoinUntilTheSupervisorDecides() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("start", entrypoint)
+	a := g.node("a", "")
+	b := g.node("b", "")
+	c := g.node("c", "")
+	join := g.node("join", "")
+	supervisor := g.supervisor()
+	g.edge(start, a)
+	g.edge(start, b)
+	g.edge(a, join)
+	g.edge(b, c)
+	g.edge(c, join)
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{b: time.Minute})
+	execSupervisor := uuid.New()
+	rows.preset[supervisor] = execSupervisor
+	rows.decisions[rowKey{c, 1}] = "escalate"
+	rows.decisions[rowKey{supervisor, 1}] = "route:c"
+	s.env.RegisterDelayedCallback(func() {
+		s.env.SignalWorkflow(SignalHumanDecisionPrefix+execSupervisor.String(), HumanDecisionSignal{
+			NodeExecutionID: execSupervisor.String(),
+			Decision:        "route:c",
+		})
+	}, 30*time.Minute)
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1, 2}, rows.createAttempts(c), "the route runs c again")
+	s.Equal([]int{1}, rows.createAttempts(join))
+	s.Equal([]uuid.UUID{rows.row(join, 1)}, rows.ranWith(join), "join runs once")
+	order := rows.finishOrder()
+	s.Less(lastIndexOf(order, c), indexOf(order, join), "join waits for c's routed run")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestLateArrivalLeavesAFailedJoinToItsOperator: join runs on a and c and fails. triage escalates,
+// and the Supervisor routes back to c, whose completion reaches the failed join. That arrival
+// creates nothing and fails nothing; retrying join runs it with both branches.
+func (s *DAGExecutorTestSuite) TestLateArrivalLeavesAFailedJoinToItsOperator() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("start", entrypoint)
+	a := g.node("a", "")
+	c := g.node("c", "")
+	triage := g.node("triage", "")
+	join := g.node("join", "")
+	supervisor := g.supervisor()
+	g.edge(start, a)
+	g.edge(start, c)
+	g.edge(start, triage)
+	g.edge(a, join)
+	g.edge(c, join)
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{triage: 2 * time.Minute})
+	rows.failing[rowKey{join, 1}] = true
+	execSupervisor := uuid.New()
+	rows.preset[supervisor] = execSupervisor
+	rows.decisions[rowKey{triage, 1}] = "escalate"
+	rows.decisions[rowKey{supervisor, 1}] = "route:c"
+	s.env.RegisterDelayedCallback(func() {
+		s.env.SignalWorkflow(SignalHumanDecisionPrefix+execSupervisor.String(), HumanDecisionSignal{
+			NodeExecutionID: execSupervisor.String(),
+			Decision:        "route:c",
+		})
+	}, 0)
+	s.env.RegisterDelayedCallback(func() {
+		s.env.SignalWorkflow(SignalRetryNode, RetryNodeSignal{TemplateNodeID: join.String()})
+	}, time.Hour)
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1, 2}, rows.createAttempts(c), "the route runs c again")
+	s.Empty(rows.failures(rows.row(c, 2)), "c is not failed for join's failure")
+	s.Equal([]int{1, 2}, rows.createAttempts(join), "only the operator's retry creates join again")
+	s.Equal([]uuid.UUID{rows.row(join, 1), rows.row(join, 2)}, rows.ranWith(join))
+	s.Contains(rows.runStatuses, "awaiting_retry")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestBranchesThatCanSendWorkBackToOneHeadComplete: x and y can each send h's work back to h, so
+// both closing edges are back-edges into one head. Following those from a node that could itself be
+// held would make nodes wait on each other; the run must still finish in order, every node once.
+func (s *DAGExecutorTestSuite) TestBranchesThatCanSendWorkBackToOneHeadComplete() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("s", entrypoint)
+	h := g.node("h", "")
+	x := g.node("x", "")
+	y := g.node("y", "")
+	j := g.node("j", "")
+	l := g.node("l", "")
+	g.edge(start, h)
+	g.edge(h, x)
+	g.edge(h, y)
+	g.sendBack(x, h, "redo")
+	g.edgeOn(x, j, "done")
+	g.sendBack(y, h, "redo")
+	g.edgeOn(y, j, "done")
+	g.edge(j, l)
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{y: time.Minute})
+	rows.decisions[rowKey{x, 1}] = "done"
+	rows.decisions[rowKey{y, 1}] = "done"
+
+	s.runDAG(runID)
+
+	for _, id := range []uuid.UUID{start, h, x, y, j, l} {
+		s.Equal([]int{1}, rows.createAttempts(id))
+	}
+	order := rows.finishOrder()
+	s.Less(indexOf(order, y), indexOf(order, j), "j waits for y")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestPendingJoinsThatCanSendWorkBackDoNotHoldEachOther: h takes x, so j1 runs on a and j2 on b,
+// leaving c1 and c2. Either join could send the work back to h and on to c1 or c2, but counting a
+// pending join as that way back would make each wait on the other.
+func (s *DAGExecutorTestSuite) TestPendingJoinsThatCanSendWorkBackDoNotHoldEachOther() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("s", entrypoint)
+	h := g.node("h", "")
+	a := g.node("a", "")
+	b := g.node("b", "")
+	c1 := g.node("c1", "")
+	c2 := g.node("c2", "")
+	j1 := g.node("j1", "")
+	j2 := g.node("j2", "")
+	g.edge(start, h)
+	g.edgeOn(h, a, "x")
+	g.edgeOn(h, b, "x")
+	g.edgeOn(h, c1, "y")
+	g.edgeOn(h, c2, "y")
+	g.edge(a, j1)
+	g.edge(c1, j1)
+	g.edge(b, j2)
+	g.edge(c2, j2)
+	g.sendBack(j1, h, "redo")
+	g.sendBack(j2, h, "redo")
+	g.endOn(j1, "no_decision")
+	g.endOn(j2, "no_decision")
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{b: time.Minute})
+	rows.decisions[rowKey{h, 1}] = "x"
+
+	s.runDAG(runID)
+
+	s.Empty(rows.createAttempts(c1))
+	s.Empty(rows.createAttempts(c2))
+	s.Equal([]uuid.UUID{rows.row(j1, 1)}, rows.ranWith(j1))
+	s.Equal([]uuid.UUID{rows.row(j2, 1)}, rows.ranWith(j2))
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestFixerFedByReviewAndTestsHoldsTheJoin: fix takes review's change requests and test's failures,
+// and returns to review. When review sends work to fix, fix still lacks test's input, yet nothing
+// but fix's own way back can run test: join, pending on docs, must wait for merge.
+func (s *DAGExecutorTestSuite) TestFixerFedByReviewAndTestsHoldsTheJoin() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("s", entrypoint)
+	impl := g.node("impl", "")
+	review := g.node("review", "")
+	fix := g.node("fix", "")
+	test := g.node("test", "")
+	merge := g.node("merge", "")
+	docs := g.node("docs", "")
+	join := g.node("join", "")
+	g.edge(start, impl)
+	g.edge(start, docs)
+	g.edge(impl, review)
+	g.edgeOn(review, test, "approved")
+	g.edgeOn(review, fix, "changes")
+	g.edgeOn(test, merge, "passed")
+	g.edgeOn(test, fix, "failed")
+	g.sendBack(fix, review, "")
+	g.edge(merge, join)
+	g.edge(docs, join)
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{fix: time.Minute})
+	rows.decisions[rowKey{review, 1}] = "changes"
+	rows.decisions[rowKey{review, 2}] = "approved"
+	rows.decisions[rowKey{test, 1}] = "passed"
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1}, rows.createAttempts(join))
+	s.Equal([]uuid.UUID{rows.row(join, 1)}, rows.ranWith(join), "join runs once")
+	order := rows.finishOrder()
+	s.Less(indexOf(order, merge), indexOf(order, join), "join waits for merge")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestJoinWhoseReviewOnlyApprovesWaitsForIt: final joins docs with review's approval and can send
+// impl back, and review has no way back of its own. impl and final each alone break that loop, and
+// final must still not be its head: it waits for review.
+func (s *DAGExecutorTestSuite) TestJoinWhoseReviewOnlyApprovesWaitsForIt() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("s", entrypoint)
+	plan := g.node("plan", "")
+	impl := g.node("impl", "")
+	review := g.node("review", "")
+	docs := g.node("docs", "")
+	final := g.node("final", "")
+	g.edge(start, plan)
+	g.edge(start, docs)
+	g.edge(plan, impl)
+	g.edge(impl, review)
+	g.edgeOn(review, final, "approved")
+	g.edge(docs, final)
+	g.sendBack(final, impl, "revised")
+	g.endOn(final, "approved")
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{plan: time.Minute})
+	rows.decisions[rowKey{review, 1}] = "approved"
+	rows.decisions[rowKey{final, 1}] = "approved"
+
+	s.runDAG(runID)
+
+	s.Equal([]uuid.UUID{rows.row(final, 1)}, rows.ranWith(final), "final runs once")
+	order := rows.finishOrder()
+	s.Less(indexOf(order, review), indexOf(order, final), "final waits for the approving review")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestRestartWaitsForTheOtherReviewersVerdict: review and monitor both check impl's work and can
+// each send it back. monitor restarts impl while review still runs, so impl's next pass waits for
+// review's verdict rather than start and then refuse review's revision.
+func (s *DAGExecutorTestSuite) TestRestartWaitsForTheOtherReviewersVerdict() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("s", entrypoint)
+	impl := g.node("impl", "")
+	review := g.node("review", "")
+	monitor := g.node("monitor", "")
+	g.edge(start, impl)
+	g.edge(impl, review)
+	g.edge(impl, monitor)
+	g.sendBack(review, impl, "revise")
+	g.sendBack(monitor, impl, "restart")
+	g.endOn(review, "ok")
+	g.endOn(monitor, "ok")
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{review: time.Minute})
+	rows.decisions[rowKey{monitor, 1}] = "restart"
+	rows.decisions[rowKey{review, 1}] = "revise"
+	rows.decisions[rowKey{review, 2}] = "ok"
+	rows.decisions[rowKey{monitor, 2}] = "ok"
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1, 2}, rows.createAttempts(impl), "impl runs once per round of verdicts")
+	s.Empty(rows.failures(rows.row(review, 1)), "review's revision is not refused")
+	order := rows.finishOrder()
+	s.Less(indexOf(order, review), lastIndexOf(order, impl), "impl's second pass waits for review")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestRevisionWaitsForATestThatCanReplan: review and test both check impl. review sends impl back
+// while test still runs, and test can send the work back to plan, ahead of impl. impl's next pass
+// waits for test's verdict rather than start and then refuse plan's new output.
+func (s *DAGExecutorTestSuite) TestRevisionWaitsForATestThatCanReplan() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("s", entrypoint)
+	plan := g.node("plan", "")
+	impl := g.node("impl", "")
+	review := g.node("review", "")
+	test := g.node("test", "")
+	g.edge(start, plan)
+	g.edge(plan, impl)
+	g.edge(impl, review)
+	g.edge(impl, test)
+	g.sendBack(review, impl, "revise")
+	g.sendBack(test, plan, "replan")
+	g.endOn(review, "ok")
+	g.endOn(test, "ok")
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{test: time.Minute})
+	rows.decisions[rowKey{review, 1}] = "revise"
+	rows.decisions[rowKey{test, 1}] = "replan"
+	rows.decisions[rowKey{review, 2}] = "ok"
+	rows.decisions[rowKey{test, 2}] = "ok"
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1, 2}, rows.createAttempts(plan), "test sends the work back to plan once")
+	s.Equal([]int{1, 2}, rows.createAttempts(impl), "impl's revision and replan run as one pass")
+	s.Empty(rows.failures(rows.row(plan, 2)), "plan's new output is not refused")
+	order := rows.finishOrder()
+	s.Less(indexOf(order, test), lastIndexOf(order, impl), "impl's second pass waits for test")
+	s.Equal("completed", rows.finalRunStatus())
+}

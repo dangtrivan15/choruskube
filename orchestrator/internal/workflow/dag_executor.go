@@ -78,11 +78,13 @@ type nodeTracker struct {
 	artifactRefs string  // from completion
 	preDecision  string  // pre-supplied decision from retry-with-approval (skip human wait)
 	preFeedback  string  // pre-supplied feedback from retry-with-approval
-	// forceReady marks a node activated by a Supervisor routing decision. Such a node
-	// bypasses the predecessor-completed check in FindReadyNodes: the reviewer
-	// deliberately chose a target whose ordinary upstream may never have run. Carried
-	// forward unchanged by every other nodeTracker construction site.
-	forceReady bool
+	// activatedAt is the run's completion count when an edge activated this pass. A retry or
+	// requeue of the pass keeps it: a fresh count would make the pass wait again on predecessors
+	// that already completed into it. The other three record this tracker's own completion.
+	activatedAt int
+	completedAt int
+	firedTo     []uuid.UUID
+	firedEdges  []uuid.UUID
 	// sessionID and sessionArtifactPath carry a session parked by a previous
 	// iteration into ExecuteAINodeFromSnapshotParams, so the next pod resumes
 	// the same agent session instead of starting over. Empty for every
@@ -194,6 +196,8 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 
 	// Initialize node tracking
 	nodes := make(map[uuid.UUID]*nodeTracker)
+	// completions orders activations against completions; see nodeTracker.activatedAt.
+	completions := 0
 
 	// Step 3: Create node_execution rows for entry nodes
 	entryNodes := FindEntryNodes(snap)
@@ -329,15 +333,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 		}
 
 		// 4b: Find ready nodes
-		nodeStates := make(map[uuid.UUID]string)
-		forceReady := make(map[uuid.UUID]bool)
-		for id, tracker := range nodes {
-			nodeStates[id] = tracker.status
-			if tracker.forceReady {
-				forceReady[id] = true
-			}
-		}
-		readyNodes := FindReadyNodes(snap, nodeStates, forceReady)
+		readyNodes := FindReadyNodes(snap, nodes)
 
 		// 4c: Check termination
 		runningCount := 0
@@ -352,6 +348,17 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 			for nodeID, tracker := range nodes {
 				if tracker.status == "failed" {
 					failedNodeIDs = append(failedNodeIDs, nodeID)
+				}
+			}
+
+			// A pending node left now never runs; completing the run would report it as done.
+			if len(failedNodeIDs) == 0 && !cancelled {
+				if stuck := pendingNodes(snap, nodes); len(stuck) > 0 {
+					rule := newJoinRule(snap, nodes)
+					for _, stuckID := range stuck {
+						failStuckNode(ctx, dbCtx, params, snap, rule, stuckID)
+						failedNodeIDs = append(failedNodeIDs, stuckID)
+					}
 				}
 			}
 
@@ -437,18 +444,17 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					return
 				}
 
-				// Reset tracker. reviewPass and forceReady carry forward unchanged — an
+				// Reset tracker. reviewPass and activatedAt carry forward unchanged — an
 				// operator retry of a failed execution is not a review decision, so it
 				// must not advance the counter that gates first-vs-subsequent-iteration
-				// model/effort resolution (see nodeTracker.reviewPass); and if this node
-				// was routed here by the Supervisor, a retry must still bypass predecessor
-				// gating exactly as the original activation did (see nodeTracker.forceReady).
+				// model/effort resolution (see nodeTracker.reviewPass), nor make the pass
+				// wait again on predecessors that completed into it (see nodeTracker.activatedAt).
 				nodes[templateNodeID] = &nodeTracker{
-					status:     "pending",
-					execID:     execID,
-					iteration:  newIteration,
-					reviewPass: tracker.reviewPass,
-					forceReady: tracker.forceReady,
+					status:      "pending",
+					execID:      execID,
+					iteration:   newIteration,
+					reviewPass:  tracker.reviewPass,
+					activatedAt: tracker.activatedAt,
 				}
 
 				// Restore run status
@@ -518,26 +524,13 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					// gated on ExecutorType == "human" above, so it never reaches an AI
 					// review node and reviewPass's own gating never actually applies here —
 					// but the invariant is kept uniform across every construction site
-					// regardless.
-					//
-					// forceReady is a different story: this site IS the reachable case.
-					// A Supervisor route:<label> decision can name a human node (e.g. a
-					// downstream approval gate). If that node then times out before anyone
-					// acts on it, it lands in failedNodeIDs via the normal failure path
-					// (which mutates tracker.status in place without touching forceReady,
-					// so the flag survives on the existing tracker), and a late decision
-					// arriving afterward rebuilds the tracker right here. Dropping
-					// forceReady at this specific line — e.g. as a "no AI review node ever
-					// reaches this" cleanup — reintroduces the exact hang this task exists
-					// to prevent: the retried node falls back into ordinary predecessor
-					// gating on an upstream node the reviewer deliberately routed past, and
-					// FindReadyNodes never admits it again.
+					// regardless. activatedAt carries forward too (see nodeTracker.activatedAt).
 					nodes[failedID] = &nodeTracker{
 						status:      "pending",
 						execID:      execID,
 						iteration:   newIteration,
 						reviewPass:  failedTracker.reviewPass,
-						forceReady:  failedTracker.forceReady,
+						activatedAt: failedTracker.activatedAt,
 						preDecision: signal.Decision,
 						preFeedback: signal.Feedback,
 					}
@@ -997,7 +990,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					parkedExecID := tracker.execID
 					parkedIteration := tracker.iteration
 					parkedReviewPass := tracker.reviewPass
-					parkedForceReady := tracker.forceReady
+					parkedActivatedAt := tracker.activatedAt
 					parkedLabel := snapshotNode.Label
 					resumeAt := completion.resumeAt
 					sessionID := completion.sessionID
@@ -1073,7 +1066,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 							return
 						}
 
-						// reviewPass and forceReady carry forward unchanged: this is
+						// reviewPass and activatedAt carry forward unchanged: this is
 						// an infra retry of the same attempt, not a review decision.
 						// Mutating nodes from this coroutine is safe: workflow
 						// coroutines are cooperatively scheduled and deterministic,
@@ -1085,7 +1078,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 							execID:              newExecID,
 							iteration:           newIteration,
 							reviewPass:          parkedReviewPass,
-							forceReady:          parkedForceReady,
+							activatedAt:         parkedActivatedAt,
 							sessionID:           sessionID,
 							sessionArtifactPath: sessionArtifactPath,
 						}
@@ -1135,18 +1128,18 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 									"nodeID", completion.nodeID, "err", createErr)
 								// fall through to normal failure path
 							} else {
-								// reviewPass and forceReady carry forward unchanged — a
+								// reviewPass and activatedAt carry forward unchanged — a
 								// pause/heartbeat-timeout recovery is an infra retry of the
 								// same attempt, not a review decision (see
-								// nodeTracker.reviewPass), and must not drop a Supervisor
-								// routing target back into normal predecessor gating (see
-								// nodeTracker.forceReady).
+								// nodeTracker.reviewPass), and must not make the pass wait
+								// again on predecessors that completed into it (see
+								// nodeTracker.activatedAt).
 								nodes[completion.nodeID] = &nodeTracker{
-									status:     "pending",
-									execID:     newExecID,
-									iteration:  newIteration,
-									reviewPass: tracker.reviewPass,
-									forceReady: tracker.forceReady,
+									status:      "pending",
+									execID:      newExecID,
+									iteration:   newIteration,
+									reviewPass:  tracker.reviewPass,
+									activatedAt: tracker.activatedAt,
 								}
 								return // skip normal failure path; ready-nodes evaluator will re-schedule
 							}
@@ -1445,13 +1438,10 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 				).Get(ctx, nil)
 
 				// 4g: Activate target nodes
-				// A target is force-ready when the node that just completed is the
-				// Supervisor itself: only its route:<label> decisions deliberately choose
-				// a target whose ordinary upstream may not have run (see
-				// nodeTracker.forceReady). Computed once per completion, outside the loop,
-				// since it depends on the completing node, not the target.
-				hubNode, hasHub := FindRoutingHub(snap)
-				routedBySupervisor := hasHub && hubNode.TemplateNodeID == completion.nodeID
+				completions++
+				tracker.completedAt = completions
+				tracker.firedTo = targets
+				tracker.firedEdges = firedEdgeIDs
 
 				for _, targetID := range targets {
 					targetNode, _ := GetNodeByID(snap, targetID)
@@ -1462,21 +1452,20 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					existingTracker, exists := nodes[targetID]
 					iteration := 1
 					reviewPass := 1
-					// Re-creating a pending or failed target collides on (run, node, iteration). Keep
-					// GetVersion behind the status check: evaluated on every activation, it pins an
-					// open run to the old path once replay passes any earlier activation.
-					if exists && (existingTracker.status == "pending" || existingTracker.status == "failed") &&
-						workflow.GetVersion(ctx, activateTargetOnceChange, workflow.DefaultVersion, 1) >= 1 {
-						// A pending target runs once its last predecessor completes, a failed one once
-						// its operator retries it. The Supervisor's route releases a pending target
-						// from predecessors it waits on, and re-runs a failed one as a retry does.
-						if existingTracker.status == "pending" || !routedBySupervisor {
-							existingTracker.forceReady = existingTracker.forceReady || routedBySupervisor
+					// Re-creating a pending or failed target collides on (run, node, iteration).
+					switch {
+					case exists && existingTracker.status == "pending":
+						// Readiness runs it once nothing it waits for can still arrive.
+						continue
+					case exists && existingTracker.status == "failed":
+						// Its operator retries a failed target; only the Supervisor's route runs it
+						// again here, as a retry does.
+						if !firesReRouteInto(snap, completion.nodeID, targetID, tracker.firedEdges) {
 							continue
 						}
 						iteration = existingTracker.iteration + 1
 						reviewPass = existingTracker.reviewPass
-					} else if exists && existingTracker.status == "completed" {
+					case exists && existingTracker.status == "completed":
 						// Back-edge / loop — increment iteration. This is the ONLY site
 						// that advances reviewPass (see nodeTracker.reviewPass): a
 						// previously-completed node being re-activated is a genuine
@@ -1498,9 +1487,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					).Get(ctx, &execID)
 					// Without its row the target would run under a nil execution id that every API
 					// call refuses. Failing the completing node instead leaves it retryable.
-					// Keep createErr first: GetVersion on every create pins open runs to the old path.
-					if createErr != nil &&
-						workflow.GetVersion(ctx, activateTargetOnceChange, workflow.DefaultVersion, 1) >= 1 {
+					if createErr != nil {
 						tracker.status = "failed"
 						errMsg := fmt.Sprintf("failed to activate %s: %v", targetNode.Label, createErr)
 						workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
@@ -1535,11 +1522,11 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					}
 
 					nodes[targetID] = &nodeTracker{
-						status:     "pending",
-						execID:     execID,
-						iteration:  iteration,
-						reviewPass: reviewPass,
-						forceReady: routedBySupervisor,
+						status:      "pending",
+						execID:      execID,
+						iteration:   iteration,
+						reviewPass:  reviewPass,
+						activatedAt: completions,
 					}
 				}
 			})
@@ -1628,6 +1615,48 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 
 	logger.Info("DAG executor finished", "runID", params.RunID, "status", finalStatus)
 	return nil
+}
+
+// failStuckNode fails a pending node that can no longer become ready, with the predecessors it
+// waits on, where an operator and the agents reading the run log both see it.
+func failStuckNode(
+	ctx, dbCtx workflow.Context, params DAGExecutorParams, snap *state.GraphRuntimeSnapshot,
+	rule *joinRule, nodeID uuid.UUID,
+) {
+	var activities *activity.Activities
+	tracker := rule.nodes[nodeID]
+	node, _ := GetNodeByID(snap, nodeID)
+	var labels []string
+	for _, pred := range rule.stuckOn(nodeID) {
+		if predNode, ok := GetNodeByID(snap, pred); ok {
+			labels = append(labels, predNode.Label)
+		}
+	}
+	errMsg := "can no longer become ready"
+	if len(labels) > 0 {
+		errMsg = fmt.Sprintf("waiting on %s, which can no longer complete", strings.Join(labels, ", "))
+	}
+	tracker.status = "failed"
+	workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
+		activity.UpdateNodeExecStatusParams{
+			RunID: params.RunID, NodeExecutionID: tracker.execID, Status: "failed", ErrorMessage: &errMsg,
+		},
+	).Get(ctx, nil)
+	workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
+		activity.WriteExecutionLogParams{
+			RunID: params.RunID, NodeExecutionID: tracker.execID, Level: "error", Message: errMsg,
+		},
+	).Get(ctx, nil)
+	workflow.ExecuteActivity(dbCtx, activities.AppendRunLog,
+		activity.AppendRunLogParams{
+			RunID:        params.RunID,
+			OrgSlug:      params.OrgSlug,
+			NodeLabel:    node.Label,
+			Status:       "failed",
+			Iteration:    tracker.iteration,
+			ErrorMessage: errMsg,
+		},
+	).Get(ctx, nil)
 }
 
 // cleanupRunBranches has the API plan which repos' run branches to clean up and the Worker that
@@ -1880,11 +1909,6 @@ func (f *gateFinalizer) settle(approvalID string, completionCh workflow.Channel)
 
 // gateIssuesOnWorkerChange is the version marker of the roadmap-write-then-issue-filing branch.
 const gateIssuesOnWorkerChange = "gate-issues-on-worker"
-
-// activateTargetOnceChange is the version marker of target activation that leaves a pending or
-// failed target alone (a Supervisor route re-runs a failed one) and fails the completing node when
-// a target's row cannot be created. Renaming it makes histories recorded with it non-deterministic.
-const activateTargetOnceChange = "activate-target-once"
 
 // asyncFinalizeMode is the finalize_mode a human gate is opened with; the API refuses to
 // finalize an approval on a gate it did not write this marker onto.
