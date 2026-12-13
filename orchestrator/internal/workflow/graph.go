@@ -279,18 +279,37 @@ const (
 func DeriveEdgeStates(snap *state.GraphRuntimeSnapshot, nodeStates map[uuid.UUID]*nodeTracker) map[uuid.UUID]EdgeState {
 	rule := newJoinRule(snap, nodeStates)
 	revisited := walk(rule.unheld, rule.readiness, nil)
+	canRun := func(id uuid.UUID) bool { return rule.reached[id] || revisited[id] }
 	states := make(map[uuid.UUID]EdgeState, len(snap.Edges))
+	escalationCanCome := false
 	for _, edge := range snap.Edges {
-		switch {
-		case arrived(edge, nodeStates):
-			states[edge.TemplateEdgeID] = EdgeArrived
-		case rule.reached[edge.SourceNodeID] || revisited[edge.SourceNodeID]:
-			states[edge.TemplateEdgeID] = EdgeNotYet
-		default:
-			states[edge.TemplateEdgeID] = EdgeWontCome
+		if edge.Kind == state.EdgeReRoute {
+			continue
+		}
+		states[edge.TemplateEdgeID] = edgeState(edge, nodeStates, canRun(edge.SourceNodeID))
+		if edge.Kind == state.EdgeEscalate && states[edge.TemplateEdgeID] == EdgeNotYet {
+			escalationCanCome = true
+		}
+	}
+	// The readiness walks leave the Supervisor's edges out, so they never reach the Supervisor: a route
+	// can still come while it runs, or while any escalation can still page it.
+	for _, edge := range snap.Edges {
+		if edge.Kind == state.EdgeReRoute {
+			states[edge.TemplateEdgeID] = edgeState(edge, nodeStates, canRun(edge.SourceNodeID) || escalationCanCome)
 		}
 	}
 	return states
+}
+
+func edgeState(edge state.SnapshotEdge, nodes map[uuid.UUID]*nodeTracker, canCome bool) EdgeState {
+	switch {
+	case arrived(edge, nodes):
+		return EdgeArrived
+	case canCome:
+		return EdgeNotYet
+	default:
+		return EdgeWontCome
+	}
 }
 
 // arrived reports whether edge's source completed firing it at or after its target's current pass

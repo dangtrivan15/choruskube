@@ -724,3 +724,95 @@ func TestDeriveEdgeStatesTreatsADroppedInputAsNotArrived(t *testing.T) {
 	nodes[g].dropped = []uuid.UUID{p}
 	assert.Equal(t, map[uuid.UUID]EdgeState{pg: EdgeWontCome, gNext: EdgeNotYet}, DeriveEdgeStates(snap, nodes))
 }
+
+// supervised is a --> b --> End with a Supervisor: a and b each escalate to it, and it routes to
+// either.
+type supervised struct {
+	snap                           *state.GraphRuntimeSnapshot
+	a, b, hub, end                 uuid.UUID
+	ab, bEnd, aEsc, bEsc, toA, toB uuid.UUID
+}
+
+func newSupervised() supervised {
+	s := supervised{a: makeNodeID(), b: makeNodeID(), hub: makeNodeID(), end: makeNodeID(),
+		ab: uuid.New(), bEnd: uuid.New(), aEsc: uuid.New(), bEsc: uuid.New(), toA: uuid.New(), toB: uuid.New()}
+	s.snap = &state.GraphRuntimeSnapshot{
+		Nodes: []state.SnapshotNode{
+			{TemplateNodeID: s.a, Label: "a", ExecutorType: "ai", IsEntrypoint: true},
+			{TemplateNodeID: s.b, Label: "b", ExecutorType: "ai"},
+			{TemplateNodeID: s.hub, Label: "supervisor", ExecutorType: "human",
+				ConfigOverrides: map[string]interface{}{RoutingHubKey: true}},
+			{TemplateNodeID: s.end, Label: "end", ConfigOverrides: map[string]interface{}{EndKey: true}},
+		},
+		Edges: []state.SnapshotEdge{
+			{TemplateEdgeID: s.ab, SourceNodeID: s.a, TargetNodeID: s.b, Kind: state.EdgeForward},
+			{TemplateEdgeID: s.bEnd, SourceNodeID: s.b, TargetNodeID: s.end, Kind: state.EdgeEnd},
+			{TemplateEdgeID: s.aEsc, SourceNodeID: s.a, TargetNodeID: s.hub, Condition: strPtr(EscalateDecision), Kind: state.EdgeEscalate},
+			{TemplateEdgeID: s.bEsc, SourceNodeID: s.b, TargetNodeID: s.hub, Condition: strPtr(EscalateDecision), Kind: state.EdgeEscalate},
+			{TemplateEdgeID: s.toA, SourceNodeID: s.hub, TargetNodeID: s.a, Condition: strPtr("route:a"), Kind: state.EdgeReRoute},
+			{TemplateEdgeID: s.toB, SourceNodeID: s.hub, TargetNodeID: s.b, Condition: strPtr("route:b"), Kind: state.EdgeReRoute},
+		},
+	}
+	return s
+}
+
+// a is running and the Supervisor was never paged: a can still escalate, so the Supervisor may still
+// route anywhere. b has yet to run, so its escalation can still come too.
+func TestDeriveEdgeStatesAnIdleSupervisorCanStillBePaged(t *testing.T) {
+	s := newSupervised()
+	nodes := map[uuid.UUID]*nodeTracker{s.a: {status: "running"}}
+
+	assert.Equal(t, map[uuid.UUID]EdgeState{
+		s.ab: EdgeNotYet, s.bEnd: EdgeNotYet, s.aEsc: EdgeNotYet, s.bEsc: EdgeNotYet, s.toA: EdgeNotYet, s.toB: EdgeNotYet,
+	}, DeriveEdgeStates(s.snap, nodes))
+}
+
+// Every AI node completed without escalating: nothing can page the Supervisor any more.
+func TestDeriveEdgeStatesNoEscalationLeftMeansNoRoute(t *testing.T) {
+	s := newSupervised()
+	nodes := map[uuid.UUID]*nodeTracker{
+		s.a: {status: "completed", completedAt: 1, firedTo: []uuid.UUID{s.b}, firedEdges: []uuid.UUID{s.ab}},
+		s.b: {status: "completed", activatedAt: 1, completedAt: 2, firedTo: []uuid.UUID{s.end}, firedEdges: []uuid.UUID{s.bEnd}},
+	}
+
+	assert.Equal(t, map[uuid.UUID]EdgeState{
+		s.ab: EdgeArrived, s.bEnd: EdgeArrived, s.aEsc: EdgeWontCome, s.bEsc: EdgeWontCome, s.toA: EdgeWontCome, s.toB: EdgeWontCome,
+	}, DeriveEdgeStates(s.snap, nodes))
+}
+
+// a escalated, and the Supervisor awaits its decision: the escalation arrived, and either route can
+// still come.
+func TestDeriveEdgeStatesAPagedSupervisorCanRouteAnywhere(t *testing.T) {
+	s := newSupervised()
+	nodes := map[uuid.UUID]*nodeTracker{
+		s.a:   {status: "completed", completedAt: 1, firedTo: []uuid.UUID{s.hub}, firedEdges: []uuid.UUID{s.aEsc}},
+		s.hub: {status: "awaiting_human", activatedAt: 1},
+	}
+
+	states := DeriveEdgeStates(s.snap, nodes)
+	assert.Equal(t, EdgeArrived, states[s.aEsc])
+	assert.Equal(t, EdgeNotYet, states[s.toA])
+	assert.Equal(t, EdgeNotYet, states[s.toB])
+}
+
+// The Supervisor routed a's escalation to b. While b runs it can escalate again, so the route not
+// taken can still come; once b completes without escalating, it can't.
+func TestDeriveEdgeStatesARouteTakenLeavesTheOthersOnlyWhileAnEscalationCanCome(t *testing.T) {
+	s := newSupervised()
+	nodes := map[uuid.UUID]*nodeTracker{
+		s.a:   {status: "completed", completedAt: 1, firedTo: []uuid.UUID{s.hub}, firedEdges: []uuid.UUID{s.aEsc}},
+		s.hub: {status: "completed", activatedAt: 1, completedAt: 2, firedTo: []uuid.UUID{s.b}, firedEdges: []uuid.UUID{s.toB}},
+		s.b:   {status: "running", activatedAt: 2},
+	}
+
+	states := DeriveEdgeStates(s.snap, nodes)
+	assert.Equal(t, EdgeArrived, states[s.toB])
+	assert.Equal(t, EdgeNotYet, states[s.bEsc])
+	assert.Equal(t, EdgeNotYet, states[s.toA], "b can still escalate")
+
+	nodes[s.b] = &nodeTracker{status: "completed", activatedAt: 2, completedAt: 3,
+		firedTo: []uuid.UUID{s.end}, firedEdges: []uuid.UUID{s.bEnd}}
+	assert.Equal(t, map[uuid.UUID]EdgeState{
+		s.ab: EdgeWontCome, s.bEnd: EdgeArrived, s.aEsc: EdgeArrived, s.bEsc: EdgeWontCome, s.toA: EdgeWontCome, s.toB: EdgeArrived,
+	}, DeriveEdgeStates(s.snap, nodes))
+}
