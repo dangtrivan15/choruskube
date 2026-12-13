@@ -81,9 +81,9 @@ type nodeTracker struct {
 	artifactRefs string  // from completion
 	preDecision  string  // pre-supplied decision from retry-with-approval (skip human wait)
 	preFeedback  string  // pre-supplied feedback from retry-with-approval
-	// activatedAt is the run's completion count when an edge activated this pass. A retry or
-	// requeue of the pass keeps it: a fresh count would make the pass wait again on predecessors
-	// that already completed into it. The other three record this tracker's own completion.
+	// activatedAt is the run's completion count when an edge activated this pass. A retry, requeue
+	// or replacement of the pass keeps it: a fresh count would make the pass wait again on
+	// predecessors that already completed into it. The other three record this tracker's own completion.
 	activatedAt int
 	completedAt int
 	firedTo     []uuid.UUID
@@ -97,6 +97,9 @@ type nodeTracker struct {
 	// stopWait ends a human gate's open wait for its decision; nil when no wait is open, as for an
 	// agent pass or a pre-decided gate.
 	stopWait workflow.CancelFunc
+	// finalizing is set by the gate's wait while an approval is applied. Such a gate is answered:
+	// replacing it would leave the approval's merges or roadmap applied under an invalidated pass.
+	finalizing bool
 }
 
 // failNodeAndRun stamps the node and its run terminal with one reason. Returning an error
@@ -680,9 +683,10 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					humanCh := workflow.GetSignalChannel(ctx, SignalHumanDecisionPrefix+execID.String())
 					waitCtx, stopWait := workflow.WithCancel(ctx)
 					tracker.stopWait = stopWait
+					finalizing := &tracker.finalizing
 					workflow.Go(waitCtx, func(gCtx workflow.Context) {
 						waitForHumanDecision(gCtx, dbCtx, humanCh, completionCh, activities, params.RunID, execID, nodeID, timeoutSecs,
-							params.WorkerTaskQueue)
+							params.WorkerTaskQueue, finalizing)
 					})
 				}
 
@@ -1476,18 +1480,31 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					existingTracker, exists := nodes[targetID]
 					iteration := 1
 					reviewPass := 1
+					activatedAt := completions
 					var stale *nodeTracker
 					// Re-creating a pending or failed target collides on (run, node, iteration).
 					switch {
 					case exists && existingTracker.status == "pending":
 						// Readiness runs it once nothing it waits for can still arrive.
 						continue
+					case exists && existingTracker.status == "awaiting_human" && existingTracker.finalizing:
+						// Answered: its approval is being applied, so the input is dropped, not the approval.
+						msg := fmt.Sprintf("Input from %s arrived while the approval of %s was being applied; the approval stands",
+							snapshotNode.Label, targetNode.Label)
+						for _, logged := range []uuid.UUID{tracker.execID, existingTracker.execID} {
+							workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
+								activity.WriteExecutionLogParams{RunID: params.RunID, NodeExecutionID: logged, Level: "warn", Message: msg},
+							).Get(ctx, nil)
+						}
+						continue
 					case exists && (existingTracker.status == "running" || existingTracker.status == "awaiting_human"):
-						// Newest input wins: the busy pass works from older input. It is not a review
-						// decision, so the review count carries over.
+						// Newest input wins: the busy pass works from older input. Its replacement keeps
+						// the review count and the activation: a fresh count on a replaced Supervisor drops
+						// the holds of escalations it has not decided yet, and their joins run early.
 						stale = existingTracker
 						iteration = existingTracker.iteration + 1
 						reviewPass = existingTracker.reviewPass
+						activatedAt = existingTracker.activatedAt
 					case exists && existingTracker.status == "failed":
 						// Its operator retries a failed target; only the Supervisor's route runs it
 						// again here, as a retry does.
@@ -1557,7 +1574,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 						execID:      execID,
 						iteration:   iteration,
 						reviewPass:  reviewPass,
-						activatedAt: completions,
+						activatedAt: activatedAt,
 					}
 					// After the create, not before: a refused create must leave the busy pass running.
 					// Stopped first, a gate would wait on nothing and its node would never finish.
@@ -1797,8 +1814,9 @@ func waitForHumanDecision(
 	nodeID uuid.UUID,
 	timeoutSecs int,
 	workerTaskQueue string,
+	finalizing *bool,
 ) {
-	finalizer := newGateFinalizer(ctx, acts, runID, execID, nodeID, workerTaskQueue)
+	finalizer := newGateFinalizer(ctx, acts, runID, execID, nodeID, workerTaskQueue, finalizing)
 	if held := finalizer.claimHeld(); held != "" && finalizer.settle(held, completionCh) {
 		return
 	}
@@ -1923,10 +1941,12 @@ type gateFinalizer struct {
 	runID       uuid.UUID
 	execID      uuid.UUID
 	nodeID      uuid.UUID
+	finalizing  *bool
 }
 
 func newGateFinalizer(
 	ctx workflow.Context, acts *activity.Activities, runID, execID, nodeID uuid.UUID, workerTaskQueue string,
+	finalizing *bool,
 ) *gateFinalizer {
 	return &gateFinalizer{
 		ctx:         ctx,
@@ -1937,6 +1957,7 @@ func newGateFinalizer(
 		runID:       runID,
 		execID:      execID,
 		nodeID:      nodeID,
+		finalizing:  finalizing,
 	}
 }
 
@@ -1972,6 +1993,10 @@ func (f *gateFinalizer) claimHeld() string {
 
 // settle finalizes one approval and reports whether the gate's wait is over.
 func (f *gateFinalizer) settle(approvalID string, completionCh workflow.Channel) bool {
+	// Cleared only once the run holds the completion: cleared before, newer input arriving in
+	// between would replace a gate whose approval is already applied.
+	*f.finalizing = true
+	defer func() { *f.finalizing = false }()
 	completion, outcome := f.finalize(approvalID)
 	switch outcome {
 	case finalizeEnded:

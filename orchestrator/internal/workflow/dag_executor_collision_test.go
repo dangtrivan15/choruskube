@@ -120,6 +120,49 @@ func (s *DAGExecutorTestSuite) TestRefusedReplacementLeavesTheBusyPassRunning() 
 	s.True(strings.HasPrefix(failures[0], "failed to activate t: "), failures[0])
 }
 
+// TestSecondEscalationKeepsTheFirstEscalationsJoinWaiting: a and b escalate one minute apart, so
+// b's escalation replaces the Supervisor's pass that a's opened. a's escalation is still undecided,
+// so joinA, which a feeds, waits for the Supervisor's route to a and runs once, after a's new pass.
+func (s *DAGExecutorTestSuite) TestSecondEscalationKeepsTheFirstEscalationsJoinWaiting() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("start", entrypoint)
+	a := g.node("a", "")
+	b := g.node("b", "")
+	x := g.node("x", "")
+	y := g.node("y", "")
+	joinA := g.node("joinA", "")
+	joinB := g.node("joinB", "")
+	supervisor := g.supervisor()
+	g.edge(start, a)
+	g.edge(start, b)
+	g.edge(start, x)
+	g.edge(start, y)
+	g.edge(a, joinA)
+	g.edge(x, joinA)
+	g.edge(b, joinB)
+	g.edge(y, joinB)
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{a: time.Minute, b: 2 * time.Minute})
+	rows.decisions[rowKey{a, 1}] = "escalate"
+	rows.decisions[rowKey{b, 1}] = "escalate"
+	rows.decisions[rowKey{supervisor, 2}] = "route:a"
+	s.env.RegisterDelayedCallback(func() {
+		pass2 := rows.row(supervisor, 2)
+		s.env.SignalWorkflow(SignalHumanDecisionPrefix+pass2.String(),
+			HumanDecisionSignal{NodeExecutionID: pass2.String(), Decision: "route:a"})
+	}, 10*time.Minute)
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1, 2}, rows.createAttempts(supervisor), "b's escalation replaces the Supervisor's pass")
+	s.Equal([]int{1, 2}, rows.createAttempts(a), "the route runs a again")
+	s.Equal([]int{1}, rows.createAttempts(joinA), "joinA runs once")
+	s.Equal([]uuid.UUID{rows.row(joinA, 1)}, rows.ranWith(joinA))
+	order := rows.finishOrder()
+	s.Less(lastIndexOf(order, a), indexOf(order, joinA), "joinA waits for a's routed pass")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
 // TestReplacedGateStopsWaitingAndOpensTheNewPass: p's second pass reaches gate g while its first
 // pass waits for a reviewer. That pass stops waiting, with no workload to delete, and the new pass
 // opens; a decision sent to the old pass is never applied, and one sent to the new pass ends the run.
@@ -153,6 +196,44 @@ func (s *DAGExecutorTestSuite) TestReplacedGateStopsWaitingAndOpensTheNewPass() 
 		s.claimedRefs(), "the new pass asks for its own held approval")
 	s.Equal([]uuid.UUID{g2}, rows.writtenDecisions(), "the old pass's decision is never applied")
 	s.Equal([]uuid.UUID{g2}, rows.decisionReadsOf(gate))
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestInputWhileAnApprovalIsAppliedLeavesTheApprovalStanding: g is approved a minute in and its
+// merge step runs for half an hour. p's second pass reaches g during it. g is answered, so it is
+// not replaced: the input is dropped, the merge finishes, and g routes on its approval.
+func (s *DAGExecutorTestSuite) TestInputWhileAnApprovalIsAppliedLeavesTheApprovalStanding() {
+	g := &graphSpec{}
+	gate := g.gate("g")
+	c := newResent(s.dagRunID(), g, gate)
+	next := g.node("next", "")
+	g.edgeOn(gate, next, "approved")
+	pr := activity.GatePR{RowID: uuid.New(), OwnerRepo: "acme/app", Number: 7, Label: "app", DefaultBranch: "main"}
+	s.env.OnActivity("PlanGateFinalize", mock.Anything, mock.Anything).
+		Return(activity.GatePlan{Outcome: activity.GatePlanProceed, PRs: []activity.GatePR{pr}, MergeMethod: "squash"}, nil).Once()
+	s.env.OnActivity("RunGateGitHubSteps", mock.Anything, mock.Anything).
+		After(30*time.Minute).Return(activity.GateGitHubResult{}, nil).Once()
+	s.env.OnActivity("CompleteGateFinalize", mock.Anything, mock.Anything).
+		Return(activity.GateStepResult{Outcome: activity.GateStepCompleted, Result: "merged", AttachmentRefs: "{}"}, nil).Once()
+	rows := s.fakeNodeRows(c.runID, g.json(), map[uuid.UUID]time.Duration{c.r: 10 * time.Minute})
+	c.decide(rows)
+	rows.decisions[rowKey{gate, 1}] = "approved"
+	g1 := uuid.New()
+	rows.preset[gate] = g1
+	s.env.RegisterDelayedCallback(func() {
+		s.env.SignalWorkflow(SignalHumanDecisionPrefix+g1.String(),
+			HumanDecisionSignal{NodeExecutionID: g1.String(), Decision: "approved", ApprovalID: "a1"})
+	}, time.Minute)
+
+	s.runDAG(c.runID)
+
+	s.Equal([]int{1}, rows.createAttempts(gate), "no second pass")
+	s.Equal([]string{"awaiting_human", "completed"}, rows.statusesOf(g1), "never invalidated")
+	s.Equal([]uuid.UUID{g1}, rows.decisionReadsOf(gate))
+	s.Equal([]uuid.UUID{rows.row(next, 1)}, rows.ranWith(next), "the approved edge fires")
+	warn := "warn: Input from p arrived while the approval of g was being applied; the approval stands"
+	s.Contains(rows.logsOf(g1), warn)
+	s.Contains(rows.logsOf(rows.row(c.p, 2)), warn)
 	s.Equal("completed", rows.finalRunStatus())
 }
 

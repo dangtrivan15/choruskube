@@ -462,6 +462,7 @@ func (r *simRun) complete(s *simState, i int, decision string) bool {
 		}
 		j := nodeIndex(target)
 		existing, exists := s.nodes[target]
+		activatedAt := s.completions
 		switch {
 		case exists && existing.status == "pending":
 			s.follows[j] |= caused
@@ -474,6 +475,7 @@ func (r *simRun) complete(s *simState, i int, decision string) bool {
 				r.record(classCollision, s)
 				r.record(r.lateClass(s.startedWith[j]&(1<<i) != 0, j), s)
 			}
+			activatedAt = existing.activatedAt
 		}
 		pass := 1
 		if exists {
@@ -482,7 +484,7 @@ func (r *simRun) complete(s *simState, i int, decision string) bool {
 		if pass > r.sweep.maxPasses {
 			return false
 		}
-		s.nodes[target] = &nodeTracker{status: "pending", iteration: pass, activatedAt: s.completions}
+		s.nodes[target] = &nodeTracker{status: "pending", iteration: pass, activatedAt: activatedAt}
 		s.follows[j] = caused
 		s.arrived[j] = 1 << i
 	}
