@@ -139,6 +139,13 @@ type SnapshotEdge struct {
 	Kind EdgeKind `json:"kind"`
 }
 
+// EdgeStateEntry is one template edge's derived state as the api-server stores it; field names
+// match its JSON, which no compile-time check spans.
+type EdgeStateEntry struct {
+	TemplateEdgeID uuid.UUID `json:"templateEdgeId"`
+	State          string    `json:"state"`
+}
+
 // --- Param types (used by apiclient and activities) ---
 
 type CreateNodeExecutionParams struct {

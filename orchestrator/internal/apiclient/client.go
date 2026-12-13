@@ -543,6 +543,21 @@ func (c *Client) SetTraversedEdges(ctx context.Context, runID, nodeExecID uuid.U
 	return nil
 }
 
+// PutEdgeStates replaces the run's derived edge states, which the web UI draws on the run's graph.
+func (c *Client) PutEdgeStates(ctx context.Context, runID uuid.UUID, edges []state.EdgeStateEntry) error {
+	path := fmt.Sprintf("/internal/runs/%s/edge-states", runID)
+	if edges == nil {
+		edges = []state.EdgeStateEntry{}
+	}
+	reqBody := struct {
+		Edges []state.EdgeStateEntry `json:"edges"`
+	}{Edges: edges}
+	if _, err := c.doJSON(ctx, http.MethodPut, path, reqBody); err != nil {
+		return fmt.Errorf("put edge states: %w", err)
+	}
+	return nil
+}
+
 // --- Placement ---
 
 // RunNamespace is where a run's workflow lives. Served by an orchestrator-tier

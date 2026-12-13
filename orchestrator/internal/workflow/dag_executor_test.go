@@ -43,6 +43,29 @@ type DAGExecutorTestSuite struct {
 	// completed run now reaches branch cleanup, so every such test needs the stub.
 	cleanupPlan    activity.BranchCleanupPlan
 	cleanupPlanErr error
+	// edgeReports records every ReportEdgeStates call in order, and edgeReportErr fails them, behind
+	// the one shared stub for the same registration-order reason as placementDecision.
+	edgeReportsMu sync.Mutex
+	edgeReports   []activity.ReportEdgeStatesParams
+	edgeReportErr error
+}
+
+// reportedEdgeStates returns every ReportEdgeStates call, in order.
+func (s *DAGExecutorTestSuite) reportedEdgeStates() []activity.ReportEdgeStatesParams {
+	s.edgeReportsMu.Lock()
+	defer s.edgeReportsMu.Unlock()
+	return append([]activity.ReportEdgeStatesParams(nil), s.edgeReports...)
+}
+
+// lastEdgeStates is the last reported state of each edge, by template edge id.
+func (s *DAGExecutorTestSuite) lastEdgeStates() map[uuid.UUID]string {
+	reports := s.reportedEdgeStates()
+	s.Require().NotEmpty(reports, "no edge states were reported")
+	states := map[uuid.UUID]string{}
+	for _, e := range reports[len(reports)-1].Edges {
+		states[e.TemplateEdgeID] = e.State
+	}
+	return states
 }
 
 // claimedRefs returns every gate ClaimHeldApproval was asked about, in order.
@@ -79,6 +102,16 @@ func (s *DAGExecutorTestSuite) SetupTest() {
 	s.env.OnActivity("PlanBranchCleanup", mock.Anything, mock.Anything).
 		Return(func(_ context.Context, _ activity.BranchCleanupPlanParams) (activity.BranchCleanupPlan, error) {
 			return s.cleanupPlan, s.cleanupPlanErr
+		}).Maybe()
+
+	s.edgeReports = nil
+	s.edgeReportErr = nil
+	s.env.OnActivity("ReportEdgeStates", mock.Anything, mock.Anything).
+		Return(func(_ context.Context, p activity.ReportEdgeStatesParams) error {
+			s.edgeReportsMu.Lock()
+			defer s.edgeReportsMu.Unlock()
+			s.edgeReports = append(s.edgeReports, p)
+			return s.edgeReportErr
 		}).Maybe()
 }
 

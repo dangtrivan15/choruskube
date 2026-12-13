@@ -21,6 +21,20 @@ func (g *graphSpec) gate(label string) uuid.UUID {
 	return id
 }
 
+// edgeID is the id of the one edge from → to.
+func (g *graphSpec) edgeID(from, to uuid.UUID) uuid.UUID {
+	snap, err := ParseSnapshot(g.json())
+	if err != nil {
+		panic(err)
+	}
+	for _, edge := range snap.Edges {
+		if edge.SourceNodeID == from && edge.TargetNodeID == to {
+			return edge.TemplateEdgeID
+		}
+	}
+	panic(fmt.Sprintf("no edge %s → %s", from, to))
+}
+
 // resent is p → busy beside p → r, where r sends the work back to p once: p's second pass reaches
 // busy again while busy's first pass is still running or waiting.
 type resent struct {
@@ -235,6 +249,7 @@ func (s *DAGExecutorTestSuite) TestInputWhileAnApprovalIsAppliedLeavesTheApprova
 	warn := "warn: Input from p arrived while the approval of g was being applied; the approval stands"
 	s.Contains(rows.logsOf(g1), warn)
 	s.Contains(rows.logsOf(rows.row(c.p, 2)), warn)
+	s.Equal("wont_come", s.lastEdgeStates()[g.edgeID(c.p, gate)], "g never took in p's dropped input")
 	s.Equal("completed", rows.finalRunStatus())
 }
 
@@ -297,6 +312,7 @@ func (s *DAGExecutorTestSuite) TestApprovalLandingDuringTheReplacementsCreateSta
 	warn := "warn: Input from p arrived while the approval of g was being applied; the approval stands"
 	s.Contains(rows.logsOf(a.g1), warn)
 	s.Contains(rows.logsOf(rows.row(a.p, 2)), warn)
+	s.Equal("wont_come", s.lastEdgeStates()[a.g.edgeID(a.p, a.gate)], "p's edge fed only the voided pass")
 	s.Equal("completed", rows.finalRunStatus())
 }
 

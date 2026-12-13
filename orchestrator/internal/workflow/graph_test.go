@@ -628,3 +628,99 @@ func TestIsEndNodeNeedsAJSONTrue(t *testing.T) {
 	assert.False(t, IsEndNode(state.SnapshotNode{ConfigOverrides: map[string]interface{}{"end": false}}))
 	assert.False(t, IsEndNode(state.SnapshotNode{Label: "end"}))
 }
+
+// --- DeriveEdgeStates ---
+
+// s fans out to a and b; a decided "left", so its edge to c fired and its edge to d never will. b is
+// still running, so its edge to End can still come, and arrives once b completes: End has no pass.
+func TestDeriveEdgeStatesArrivedNotYetWontCome(t *testing.T) {
+	s, a, b, c, d, end := makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID()
+	sa, sb, ac, ad, bEnd := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	snap := &state.GraphRuntimeSnapshot{
+		Nodes: []state.SnapshotNode{
+			{TemplateNodeID: s, Label: "s", IsEntrypoint: true},
+			{TemplateNodeID: a, Label: "a"},
+			{TemplateNodeID: b, Label: "b"},
+			{TemplateNodeID: c, Label: "c"},
+			{TemplateNodeID: d, Label: "d"},
+			{TemplateNodeID: end, Label: "end", ConfigOverrides: map[string]interface{}{EndKey: true}},
+		},
+		Edges: []state.SnapshotEdge{
+			{TemplateEdgeID: sa, SourceNodeID: s, TargetNodeID: a, Kind: state.EdgeForward},
+			{TemplateEdgeID: sb, SourceNodeID: s, TargetNodeID: b, Kind: state.EdgeForward},
+			{TemplateEdgeID: ac, SourceNodeID: a, TargetNodeID: c, Condition: strPtr("left"), Kind: state.EdgeForward},
+			{TemplateEdgeID: ad, SourceNodeID: a, TargetNodeID: d, Condition: strPtr("right"), Kind: state.EdgeForward},
+			{TemplateEdgeID: bEnd, SourceNodeID: b, TargetNodeID: end, Kind: state.EdgeEnd},
+		},
+	}
+	nodes := map[uuid.UUID]*nodeTracker{
+		s: {status: "completed", completedAt: 1, firedTo: []uuid.UUID{a, b}, firedEdges: []uuid.UUID{sa, sb}},
+		a: {status: "completed", activatedAt: 1, completedAt: 2, firedTo: []uuid.UUID{c}, firedEdges: []uuid.UUID{ac}},
+		b: {status: "running", activatedAt: 1},
+		c: {status: "pending", activatedAt: 2},
+	}
+
+	assert.Equal(t, map[uuid.UUID]EdgeState{
+		sa: EdgeArrived, sb: EdgeArrived, ac: EdgeArrived, ad: EdgeWontCome, bEnd: EdgeNotYet,
+	}, DeriveEdgeStates(snap, nodes))
+
+	nodes[b] = &nodeTracker{status: "completed", activatedAt: 1, completedAt: 3,
+		firedTo: []uuid.UUID{end}, firedEdges: []uuid.UUID{bEnd}}
+	assert.Equal(t, EdgeArrived, DeriveEdgeStates(snap, nodes)[bEnd])
+}
+
+// s completed into t's first pass; r then sent the work back, so t's current pass was activated after
+// s's completion. s's edge fed an earlier pass, and nothing live can run s again.
+func TestDeriveEdgeStatesTreatsAnEarlierPassAsNotArrived(t *testing.T) {
+	s, tt, r, end := makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID()
+	st, tr, rt, rEnd := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	snap := &state.GraphRuntimeSnapshot{
+		Nodes: []state.SnapshotNode{
+			{TemplateNodeID: s, Label: "s", IsEntrypoint: true},
+			{TemplateNodeID: tt, Label: "t"},
+			{TemplateNodeID: r, Label: "r"},
+			{TemplateNodeID: end, Label: "end", ConfigOverrides: map[string]interface{}{EndKey: true}},
+		},
+		Edges: []state.SnapshotEdge{
+			{TemplateEdgeID: st, SourceNodeID: s, TargetNodeID: tt, Kind: state.EdgeForward},
+			{TemplateEdgeID: tr, SourceNodeID: tt, TargetNodeID: r, Kind: state.EdgeForward},
+			{TemplateEdgeID: rt, SourceNodeID: r, TargetNodeID: tt, Condition: strPtr("revise"), Kind: state.EdgeSendBack},
+			{TemplateEdgeID: rEnd, SourceNodeID: r, TargetNodeID: end, Condition: strPtr("done"), Kind: state.EdgeEnd},
+		},
+	}
+	nodes := map[uuid.UUID]*nodeTracker{
+		s:  {status: "completed", completedAt: 1, firedTo: []uuid.UUID{tt}, firedEdges: []uuid.UUID{st}},
+		tt: {status: "pending", activatedAt: 3},
+		r:  {status: "completed", activatedAt: 2, completedAt: 3, firedTo: []uuid.UUID{tt}, firedEdges: []uuid.UUID{rt}},
+	}
+
+	assert.Equal(t, map[uuid.UUID]EdgeState{
+		st: EdgeWontCome, tr: EdgeNotYet, rt: EdgeArrived, rEnd: EdgeNotYet,
+	}, DeriveEdgeStates(snap, nodes))
+}
+
+// p's second pass reached gate g while g's approval was being applied, so g kept its pass and
+// dropped p's input: p's edge never arrived into the pass g decides on.
+func TestDeriveEdgeStatesTreatsADroppedInputAsNotArrived(t *testing.T) {
+	p, g, next := makeNodeID(), makeNodeID(), makeNodeID()
+	pg, gNext := uuid.New(), uuid.New()
+	snap := &state.GraphRuntimeSnapshot{
+		Nodes: []state.SnapshotNode{
+			{TemplateNodeID: p, Label: "p", IsEntrypoint: true},
+			{TemplateNodeID: g, Label: "g", ExecutorType: "human"},
+			{TemplateNodeID: next, Label: "next"},
+		},
+		Edges: []state.SnapshotEdge{
+			{TemplateEdgeID: pg, SourceNodeID: p, TargetNodeID: g, Kind: state.EdgeForward},
+			{TemplateEdgeID: gNext, SourceNodeID: g, TargetNodeID: next, Condition: strPtr("approved"), Kind: state.EdgeForward},
+		},
+	}
+	nodes := map[uuid.UUID]*nodeTracker{
+		p: {status: "completed", activatedAt: 1, completedAt: 2, firedTo: []uuid.UUID{g}, firedEdges: []uuid.UUID{pg}},
+		g: {status: "awaiting_human", activatedAt: 1},
+	}
+	assert.Equal(t, EdgeArrived, DeriveEdgeStates(snap, nodes)[pg], "taken in while g still waited")
+
+	nodes[g].dropped = []uuid.UUID{p}
+	assert.Equal(t, map[uuid.UUID]EdgeState{pg: EdgeWontCome, gNext: EdgeNotYet}, DeriveEdgeStates(snap, nodes))
+}

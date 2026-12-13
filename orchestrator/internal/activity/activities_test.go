@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/dangtrivan15/choruskube/orchestrator/internal/apiclient"
 	"github.com/dangtrivan15/choruskube/orchestrator/internal/prompt"
+	"github.com/dangtrivan15/choruskube/orchestrator/internal/state"
 )
 
 func TestCreateNodeExecution(t *testing.T) {
@@ -256,4 +258,22 @@ func TestLoadReviewHistoryJSON_PreservesFeedbackText(t *testing.T) {
 	require.Len(t, decoded, 2)
 	assert.Equal(t, "", decoded[1]["Result"])
 	assert.NotContains(t, jsonStr, `"Result":null`)
+}
+
+func TestReportEdgeStatesRefusesAnotherRun(t *testing.T) {
+	var hits atomic.Int32
+	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer apiServer.Close()
+	acts := NewActivities(apiclient.NewClient(apiServer.URL), prompt.NewResolver(), nil)
+
+	err := acts.ReportEdgeStates(withWorkflowRunID(t, uuid.New()), ReportEdgeStatesParams{
+		RunID: uuid.New(),
+		Edges: []state.EdgeStateEntry{{TemplateEdgeID: uuid.New(), State: "arrived"}},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "but was scheduled by run")
+	assert.Zero(t, hits.Load(), "a run's workflow must not report another run's edge states")
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -103,6 +104,9 @@ type nodeTracker struct {
 	// voidedIteration is the row a replacement created and voided because this pass's approval
 	// started applying meanwhile. It sits past iteration, so the node's next row must go past it.
 	voidedIteration int
+	// dropped lists the nodes whose input reached this pass while its approval was applied. The
+	// pass never takes it in, so their edges into it must not read as arrived.
+	dropped []uuid.UUID
 }
 
 // nextIteration is the iteration of the node's next row.
@@ -259,6 +263,8 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 	// through the same edge-evaluation/decision-reading logic real completions get.
 	requeueCh := workflow.NewChannel(ctx)
 
+	var reportedEdges map[uuid.UUID]EdgeState
+
 	// Step 4: Main execution loop
 	for {
 		// 4a: Check for cancel signal (non-blocking drain)
@@ -351,6 +357,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 
 		// 4b: Find ready nodes
 		readyNodes := FindReadyNodes(snap, nodes)
+		reportedEdges = reportEdgeStates(ctx, dbCtx, params.RunID, snap, nodes, reportedEdges)
 
 		// 4c: Check termination
 		runningCount := 0
@@ -1497,6 +1504,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 						continue
 					case exists && existingTracker.status == "awaiting_human" && existingTracker.finalizing:
 						// Answered: its approval is being applied, so the input is dropped, not the approval.
+						existingTracker.dropped = append(existingTracker.dropped, completion.nodeID)
 						keepAnsweredGate(ctx, dbCtx, params, tracker.execID, existingTracker.execID,
 							snapshotNode.Label, targetNode.Label)
 						continue
@@ -1582,6 +1590,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 								"nodeID", targetID, "execID", execID, "err", err)
 						}
 						stale.voidedIteration = iteration
+						stale.dropped = append(stale.dropped, completion.nodeID)
 						keepAnsweredGate(ctx, dbCtx, params, tracker.execID, stale.execID, snapshotNode.Label, targetNode.Label)
 						continue
 					}
@@ -1671,6 +1680,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 		finalStatus = runStatusBlocked
 	}
 
+	reportEdgeStates(ctx, dbCtx, params.RunID, snap, nodes, reportedEdges)
 	workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
 		activity.UpdateRunStatusParams{RunID: params.RunID, Status: finalStatus},
 	).Get(ctx, nil)
@@ -1685,6 +1695,30 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 
 	logger.Info("DAG executor finished", "runID", params.RunID, "status", finalStatus)
 	return nil
+}
+
+// reportEdgeStates sends the run's edge states, in snapshot edge order, when they differ from last,
+// and returns them. A failed report is only logged: nothing reads edge states back as run state.
+func reportEdgeStates(
+	ctx, dbCtx workflow.Context, runID uuid.UUID, snap *state.GraphRuntimeSnapshot,
+	nodes map[uuid.UUID]*nodeTracker, last map[uuid.UUID]EdgeState,
+) map[uuid.UUID]EdgeState {
+	states := DeriveEdgeStates(snap, nodes)
+	if maps.Equal(states, last) {
+		return last
+	}
+	entries := make([]state.EdgeStateEntry, 0, len(snap.Edges))
+	for _, edge := range snap.Edges {
+		entries = append(entries,
+			state.EdgeStateEntry{TemplateEdgeID: edge.TemplateEdgeID, State: string(states[edge.TemplateEdgeID])})
+	}
+	var activities *activity.Activities
+	if err := workflow.ExecuteActivity(dbCtx, activities.ReportEdgeStates,
+		activity.ReportEdgeStatesParams{RunID: runID, Edges: entries},
+	).Get(ctx, nil); err != nil {
+		workflow.GetLogger(ctx).Warn("ReportEdgeStates failed (non-fatal)", "runID", runID, "err", err)
+	}
+	return states
 }
 
 // failStuckNode fails a pending node that can no longer become ready, with the predecessors it

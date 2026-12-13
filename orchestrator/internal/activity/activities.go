@@ -484,3 +484,17 @@ func (a *Activities) SetTraversedEdges(ctx context.Context, params SetTraversedE
 	}
 	return a.client.SetTraversedEdges(ctx, params.RunID, params.NodeExecutionID, params.EdgeIDs)
 }
+
+// --- Activity: ReportEdgeStates ---
+
+type ReportEdgeStatesParams struct {
+	RunID uuid.UUID
+	Edges []state.EdgeStateEntry
+}
+
+func (a *Activities) ReportEdgeStates(ctx context.Context, params ReportEdgeStatesParams) error {
+	if err := guardRun(ctx, params.RunID); err != nil {
+		return err
+	}
+	return a.client.PutEdgeStates(ctx, params.RunID, params.Edges)
+}

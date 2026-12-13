@@ -13,6 +13,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 
 	"github.com/dangtrivan15/choruskube/orchestrator/internal/activity"
+	"github.com/dangtrivan15/choruskube/orchestrator/internal/state"
 )
 
 // nodeRows fakes the api-server's node_execution rows for one run. Like the real table it
@@ -354,11 +355,14 @@ func (s *DAGExecutorTestSuite) withSupervisorEdges(snapshot string) string {
 // diamond is start → {a, b} → join, every edge unconditional and every node an AI node.
 type diamond struct {
 	runID, start, a, b, join uuid.UUID
-	rows                     *nodeRows
+	// edges are start→a, start→b, a→join and b→join, in snapshot order.
+	edges [4]uuid.UUID
+	rows  *nodeRows
 }
 
 func (s *DAGExecutorTestSuite) newDiamond() diamond {
-	d := diamond{runID: s.dagRunID(), start: uuid.New(), a: uuid.New(), b: uuid.New(), join: uuid.New()}
+	d := diamond{runID: s.dagRunID(), start: uuid.New(), a: uuid.New(), b: uuid.New(), join: uuid.New(),
+		edges: [4]uuid.UUID{uuid.New(), uuid.New(), uuid.New(), uuid.New()}}
 	snapshot := `{
 		"nodes": [
 			{"templateNodeId": "` + d.start.String() + `", "label": "start", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true},
@@ -367,10 +371,10 @@ func (s *DAGExecutorTestSuite) newDiamond() diamond {
 			{"templateNodeId": "` + d.join.String() + `", "label": "join", "executorType": "ai", "timeoutSeconds": 1800}
 		],
 		"edges": [
-			{"sourceNodeId": "` + d.start.String() + `", "targetNodeId": "` + d.a.String() + `", "kind": "forward"},
-			{"sourceNodeId": "` + d.start.String() + `", "targetNodeId": "` + d.b.String() + `", "kind": "forward"},
-			{"sourceNodeId": "` + d.a.String() + `", "targetNodeId": "` + d.join.String() + `", "kind": "forward"},
-			{"sourceNodeId": "` + d.b.String() + `", "targetNodeId": "` + d.join.String() + `", "kind": "forward"}
+			{"templateEdgeId": "` + d.edges[0].String() + `", "sourceNodeId": "` + d.start.String() + `", "targetNodeId": "` + d.a.String() + `", "kind": "forward"},
+			{"templateEdgeId": "` + d.edges[1].String() + `", "sourceNodeId": "` + d.start.String() + `", "targetNodeId": "` + d.b.String() + `", "kind": "forward"},
+			{"templateEdgeId": "` + d.edges[2].String() + `", "sourceNodeId": "` + d.a.String() + `", "targetNodeId": "` + d.join.String() + `", "kind": "forward"},
+			{"templateEdgeId": "` + d.edges[3].String() + `", "sourceNodeId": "` + d.b.String() + `", "targetNodeId": "` + d.join.String() + `", "kind": "forward"}
 		]
 	}`
 	d.rows = s.fakeNodeRows(d.runID, snapshot, nil)
@@ -396,6 +400,42 @@ func (s *DAGExecutorTestSuite) TestFanInJoinIsCreatedAndRunOnce() {
 
 	s.Equal([]int{1}, d.rows.createAttempts(d.join), "the join's execution is created once")
 	s.Equal([]uuid.UUID{d.rows.row(d.join, 1)}, d.rows.ranWith(d.join), "the join runs once, as the row it was created with")
+	s.Equal("completed", d.rows.finalRunStatus())
+}
+
+// TestEdgeStatesAreReportedWhenTheyChange: the run reports its edge states each time a completion
+// changes them, and only then, ending with every edge of the finished diamond arrived.
+func (s *DAGExecutorTestSuite) TestEdgeStatesAreReportedWhenTheyChange() {
+	d := s.newDiamond()
+
+	s.runDAG(d.runID)
+
+	reports := s.reportedEdgeStates()
+	s.Require().NotEmpty(reports)
+	for i, report := range reports {
+		s.Equal(d.runID, report.RunID)
+		if i > 0 {
+			s.NotEqual(reports[i-1].Edges, report.Edges, "report %d repeats the one before it", i)
+		}
+	}
+	var allArrived []state.EdgeStateEntry
+	for _, id := range d.edges {
+		allArrived = append(allArrived, state.EdgeStateEntry{TemplateEdgeID: id, State: "arrived"})
+	}
+	s.Equal(allArrived, reports[len(reports)-1].Edges)
+	s.Equal("completed", d.rows.finalRunStatus())
+}
+
+// TestAFailedEdgeStateReportLeavesTheRunGoing: edge states are only displayed, so a report the API
+// refuses is logged and the run completes as it would have.
+func (s *DAGExecutorTestSuite) TestAFailedEdgeStateReportLeavesTheRunGoing() {
+	d := s.newDiamond()
+	s.edgeReportErr = temporal.NewNonRetryableApplicationError("api error 500", "APIError", nil)
+
+	s.runDAG(d.runID)
+
+	s.NotEmpty(s.reportedEdgeStates())
+	s.Equal([]uuid.UUID{d.rows.row(d.join, 1)}, d.rows.ranWith(d.join))
 	s.Equal("completed", d.rows.finalRunStatus())
 }
 

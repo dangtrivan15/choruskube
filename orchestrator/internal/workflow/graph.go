@@ -263,6 +263,49 @@ func walk(seeds []uuid.UUID, edges []state.SnapshotEdge, avoid map[uuid.UUID]boo
 	return reached
 }
 
+// EdgeState is what a run's trackers say of one template edge. It is reported for display only and
+// never read back as run state.
+type EdgeState string
+
+const (
+	EdgeArrived  EdgeState = "arrived"
+	EdgeWontCome EdgeState = "wont_come"
+	EdgeNotYet   EdgeState = "not_yet"
+)
+
+// DeriveEdgeStates gives every snapshot edge its state, by template edge id. An edge has arrived when
+// its source's last completion fired it into the target's current pass. Otherwise it is not there yet
+// while the readiness rule can still run its source, and won't come once nothing can.
+func DeriveEdgeStates(snap *state.GraphRuntimeSnapshot, nodeStates map[uuid.UUID]*nodeTracker) map[uuid.UUID]EdgeState {
+	rule := newJoinRule(snap, nodeStates)
+	revisited := walk(rule.unheld, rule.readiness, nil)
+	states := make(map[uuid.UUID]EdgeState, len(snap.Edges))
+	for _, edge := range snap.Edges {
+		switch {
+		case arrived(edge, nodeStates):
+			states[edge.TemplateEdgeID] = EdgeArrived
+		case rule.reached[edge.SourceNodeID] || revisited[edge.SourceNodeID]:
+			states[edge.TemplateEdgeID] = EdgeNotYet
+		default:
+			states[edge.TemplateEdgeID] = EdgeWontCome
+		}
+	}
+	return states
+}
+
+// arrived reports whether edge's source completed firing it at or after its target's current pass
+// was activated, and the target took that input in. End is never tracked, so an edge into it arrives
+// once fired.
+func arrived(edge state.SnapshotEdge, nodes map[uuid.UUID]*nodeTracker) bool {
+	source, ok := nodes[edge.SourceNodeID]
+	if !ok || source.status != "completed" || !slices.Contains(source.firedEdges, edge.TemplateEdgeID) {
+		return false
+	}
+	target, tracked := nodes[edge.TargetNodeID]
+	return !tracked ||
+		source.completedAt >= target.activatedAt && !slices.Contains(target.dropped, edge.SourceNodeID)
+}
+
 // forwardEdges is snap's `forward` and `end` edges, the ones that carry work on. Template checks
 // keep them acyclic; a cycle among them leaves its nodes waiting on each other.
 func forwardEdges(snap *state.GraphRuntimeSnapshot) []state.SnapshotEdge {

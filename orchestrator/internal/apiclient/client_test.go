@@ -108,6 +108,28 @@ func TestUpdateWorkflowRunStatus(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestPutEdgeStates(t *testing.T) {
+	runID, edgeA, edgeB := uuid.New(), uuid.New(), uuid.New()
+
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPut, r.Method)
+		assert.Equal(t, "/internal/runs/"+runID.String()+"/edge-states", r.URL.Path)
+		assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		assert.JSONEq(t, fmt.Sprintf(
+			`{"edges":[{"templateEdgeId":"%s","state":"arrived"},{"templateEdgeId":"%s","state":"not_yet"}]}`,
+			edgeA, edgeB), string(body))
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	err := client.PutEdgeStates(context.Background(), runID, []state.EdgeStateEntry{
+		{TemplateEdgeID: edgeA, State: "arrived"},
+		{TemplateEdgeID: edgeB, State: "not_yet"},
+	})
+	require.NoError(t, err)
+}
+
 func TestGetGraphRuntime(t *testing.T) {
 	runID := uuid.New()
 	snapshot := `{"nodes":[],"edges":[]}`
