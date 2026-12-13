@@ -8,13 +8,16 @@ import com.choruskube.core.dto.RepoGroupRequest;
 import com.choruskube.core.model.GitRepo;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.NodeDefinition;
+import com.choruskube.core.model.TemplateEdge;
 import com.choruskube.core.model.TemplateNode;
 import com.choruskube.core.model.WorkflowRun;
+import com.choruskube.core.model.enums.EdgeKind;
 import com.choruskube.core.model.enums.ExecutorType;
 import com.choruskube.core.repository.GitRepoRepository;
 import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.NodeDefinitionRepository;
 import com.choruskube.core.repository.RepoGroupRepository;
+import com.choruskube.core.repository.TemplateEdgeRepository;
 import com.choruskube.core.repository.TemplateNodeRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import com.choruskube.core.util.RepoNameUtil;
@@ -40,6 +43,9 @@ public class GraphSnapshotBuilderTest extends SharedContextTest {
 
     @Autowired
     private NodeDefinitionRepository nodeDefRepo;
+
+    @Autowired
+    private TemplateEdgeRepository templateEdgeRepo;
 
     @Autowired
     private WorkflowRunRepository runRepo;
@@ -479,6 +485,42 @@ public class GraphSnapshotBuilderTest extends SharedContextTest {
         addNode(templateId, ExecutorType.script, "{\"executor_type\":\"ai\"}");
 
         assertThat(snapshotBuilder.anyNodeLaunchesAgent(templateId)).isTrue();
+    }
+
+    @Test
+    void edgeCarriesItsKindAndNullWhenUndeclared() throws Exception {
+        UUID templateId = createTemplate();
+        UUID a = addNode(templateId, ExecutorType.script, null);
+        UUID b = addNode(templateId, ExecutorType.script, null);
+        saveEdge(templateId, a, b, "rereview", EdgeKind.send_back);
+        saveEdge(templateId, b, a, "approved", null);
+
+        WorkflowRun run = new WorkflowRun();
+        run.setGraphTemplateId(templateId);
+        run.setInputs("{}");
+        run = runRepo.save(run);
+        JsonNode edges =
+                objectMapper.readTree(snapshotBuilder.buildSnapshotForRun(run)).get("edges");
+
+        for (JsonNode edge : edges) {
+            if ("rereview".equals(edge.get("condition").asText())) {
+                assertThat(edge.get("kind").asText()).isEqualTo("send_back");
+            } else {
+                assertThat(edge.has("kind")).isTrue();
+                assertThat(edge.get("kind").isNull()).isTrue();
+            }
+        }
+        assertThat(edges).hasSize(2);
+    }
+
+    private void saveEdge(UUID templateId, UUID source, UUID target, String condition, EdgeKind kind) {
+        TemplateEdge edge = new TemplateEdge();
+        edge.setGraphTemplateId(templateId);
+        edge.setSourceNodeId(source);
+        edge.setTargetNodeId(target);
+        edge.setCondition(condition);
+        edge.setKind(kind);
+        templateEdgeRepo.save(edge);
     }
 
     private UUID createTemplate() {

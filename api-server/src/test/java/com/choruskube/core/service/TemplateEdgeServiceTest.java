@@ -7,6 +7,7 @@ import com.choruskube.core.dto.TemplateEdgeRequest;
 import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.TemplateEdge;
+import com.choruskube.core.model.enums.EdgeKind;
 import com.choruskube.core.repository.TemplateEdgeRepository;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,11 +54,30 @@ class TemplateEdgeServiceTest {
         GraphTemplate gt = systemTemplate();
         when(graphTemplateService.findOrThrow(gt.getId())).thenReturn(gt);
 
-        TemplateEdgeRequest req = new TemplateEdgeRequest(UUID.randomUUID(), UUID.randomUUID(), null);
+        TemplateEdgeRequest req = new TemplateEdgeRequest(UUID.randomUUID(), UUID.randomUUID(), null, null);
 
         assertThatThrownBy(() -> service.create(gt.getId(), req))
                 .isInstanceOf(ConflictException.class)
                 .hasMessageContaining("system template");
+    }
+
+    @Test
+    void createKeepsTheRequestedKind() {
+        GraphTemplate gt = new GraphTemplate();
+        gt.setId(UUID.randomUUID());
+        when(graphTemplateService.findOrThrow(gt.getId())).thenReturn(gt);
+        when(repo.save(any(TemplateEdge.class))).thenAnswer(inv -> {
+            TemplateEdge saved = inv.getArgument(0);
+            saved.setId(UUID.randomUUID());
+            return saved;
+        });
+
+        var response = service.create(
+                gt.getId(),
+                new TemplateEdgeRequest(UUID.randomUUID(), UUID.randomUUID(), "rereview", EdgeKind.send_back));
+
+        assertThat(response.kind()).isEqualTo(EdgeKind.send_back);
+        verify(repo).save(argThat(e -> e.getKind() == EdgeKind.send_back));
     }
 
     @Test
@@ -66,7 +86,7 @@ class TemplateEdgeServiceTest {
         TemplateEdge edge = makeEdge(gt.getId());
         when(graphTemplateService.findOrThrow(gt.getId())).thenReturn(gt);
 
-        TemplateEdgeRequest req = new TemplateEdgeRequest(UUID.randomUUID(), UUID.randomUUID(), "approved");
+        TemplateEdgeRequest req = new TemplateEdgeRequest(UUID.randomUUID(), UUID.randomUUID(), "approved", null);
 
         assertThatThrownBy(() -> service.update(gt.getId(), edge.getId(), req))
                 .isInstanceOf(ConflictException.class)

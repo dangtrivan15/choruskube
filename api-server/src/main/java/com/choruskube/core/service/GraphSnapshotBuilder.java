@@ -187,6 +187,7 @@ public class GraphSnapshotBuilder {
             edge.put("source_node_id", te.getSourceNodeId().toString());
             edge.put("target_node_id", te.getTargetNodeId().toString());
             edge.put("condition", te.getCondition());
+            edge.put("kind", te.getKind() == null ? null : te.getKind().name());
             edgesArray.add(edge);
         }
 

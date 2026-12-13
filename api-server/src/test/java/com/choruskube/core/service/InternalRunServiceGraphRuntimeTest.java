@@ -261,6 +261,29 @@ class InternalRunServiceGraphRuntimeTest {
     }
 
     @Test
+    void runtimeEdgeCarriesTheKind() throws Exception {
+        UUID runId = UUID.randomUUID();
+        WorkflowRun run = new WorkflowRun();
+        when(runRepo.findById(runId)).thenReturn(Optional.of(run));
+        when(snapshotBuilder.buildSnapshotForRun(run)).thenReturn("""
+                {"nodes": [], "edges": [
+                  {"template_edge_id": "22222222-2222-2222-2222-222222222222",
+                   "source_node_id": "11111111-1111-1111-1111-111111111111",
+                   "target_node_id": "33333333-3333-3333-3333-333333333333",
+                   "condition": "escalate", "kind": "escalate"},
+                  {"template_edge_id": "44444444-2222-2222-2222-222222222222",
+                   "source_node_id": "11111111-1111-1111-1111-111111111111",
+                   "target_node_id": "33333333-3333-3333-3333-333333333333",
+                   "condition": "approved", "kind": null}
+                ]}
+                """);
+
+        String json = objectMapper.writeValueAsString(service.getGraphRuntimeSnapshot(runId));
+
+        assertThat(json).contains("\"kind\":\"escalate\"").contains("\"kind\":null");
+    }
+
+    @Test
     void getGraphRuntimeSnapshot_projectsEdgeFields() throws Exception {
         UUID runId = UUID.randomUUID();
         WorkflowRun run = new WorkflowRun();

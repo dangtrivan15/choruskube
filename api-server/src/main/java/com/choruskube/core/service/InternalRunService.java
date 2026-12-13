@@ -447,7 +447,10 @@ public class InternalRunService {
                         UUID.fromString(e.get("template_edge_id").asText()),
                         UUID.fromString(e.get("source_node_id").asText()),
                         UUID.fromString(e.get("target_node_id").asText()),
-                        e.path("condition").asText(null)));
+                        e.path("condition").asText(null),
+                        e.path("kind").isNull() || e.path("kind").isMissingNode()
+                                ? null
+                                : EdgeKind.valueOf(e.get("kind").asText())));
             }
 
             Map<String, Object> inputs = Map.of();
