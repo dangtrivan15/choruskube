@@ -524,7 +524,9 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					// gated on ExecutorType == "human" above, so it never reaches an AI
 					// review node and reviewPass's own gating never actually applies here —
 					// but the invariant is kept uniform across every construction site
-					// regardless. activatedAt carries forward too (see nodeTracker.activatedAt).
+					// regardless. activatedAt must carry forward: a timed-out Supervisor is rebuilt
+					// here, and a fresh count stops the branches that escalated to it counting as
+					// live (joinRule.live), so their joins would run before its route.
 					nodes[failedID] = &nodeTracker{
 						status:      "pending",
 						execID:      execID,

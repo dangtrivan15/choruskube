@@ -623,6 +623,50 @@ func (s *DAGExecutorTestSuite) TestEscalatedBranchHoldsTheJoinUntilTheSupervisor
 	s.Equal("completed", rows.finalRunStatus())
 }
 
+// TestLateSupervisorDecisionStillHoldsTheJoin: c escalates, and the Supervisor times out unanswered
+// an hour later; a completes into join in between. A late decision then routes back to c. Rebuilt
+// from it, the Supervisor keeps its pass, so c's escalation stays undecided until the route and
+// join waits for c's routed run rather than running without c and again after it.
+func (s *DAGExecutorTestSuite) TestLateSupervisorDecisionStillHoldsTheJoin() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("start", entrypoint)
+	a := g.node("a", "")
+	b := g.node("b", "")
+	c := g.node("c", "")
+	join := g.node("join", "")
+	supervisor := g.supervisor()
+	g.edge(start, a)
+	g.edge(start, b)
+	g.edge(a, join)
+	g.edge(b, c)
+	g.edge(c, join)
+	// a completes after c's escalation activated the Supervisor, so the late decision's rebuild
+	// happens at a later completion count than the Supervisor's activation.
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{b: time.Minute, a: 10 * time.Minute})
+	execSupervisor := uuid.New()
+	rows.preset[supervisor] = execSupervisor
+	rows.decisions[rowKey{c, 1}] = "escalate"
+	rows.decisions[rowKey{supervisor, 2}] = "route:c"
+	s.env.RegisterDelayedCallback(func() {
+		s.env.SignalWorkflow(SignalHumanDecisionPrefix+execSupervisor.String(), HumanDecisionSignal{
+			NodeExecutionID: execSupervisor.String(),
+			Decision:        "route:c",
+		})
+	}, 2*time.Hour)
+
+	s.runDAG(runID)
+
+	s.Equal([]string{"human gate timed out after 3600s"}, rows.failures(rows.row(supervisor, 1)))
+	s.Equal([]int{1, 2}, rows.createAttempts(supervisor), "the late decision rebuilds the Supervisor")
+	s.Equal([]int{1, 2}, rows.createAttempts(c), "the route runs c again")
+	s.Equal([]int{1}, rows.createAttempts(join))
+	s.Equal([]uuid.UUID{rows.row(join, 1)}, rows.ranWith(join), "join runs once")
+	order := rows.finishOrder()
+	s.Less(lastIndexOf(order, c), indexOf(order, join), "join waits for c's routed run")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
 // TestLateArrivalLeavesAFailedJoinToItsOperator: join runs on a and c and fails. triage escalates,
 // and the Supervisor routes back to c, whose completion reaches the failed join. That arrival
 // creates nothing and fails nothing; retrying join runs it with both branches.
