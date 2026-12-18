@@ -843,7 +843,7 @@ public class RunService {
 
     /**
      * Whether approving this gate leaves work to finish after the click: merging or verifying pull
-     * requests, a roadmap write or a re-check.
+     * requests, a roadmap write, a re-check, or seeding a Story run's Task set.
      */
     boolean needsFinalizing(JsonNode snapshot, UUID templateNodeId) {
         JsonNode config = decisionOptionsResolver.findNodeConfigOverrides(snapshot.get("nodes"), templateNodeId);
@@ -851,7 +851,8 @@ public class RunService {
                 && (config.has(PullRequestMergeMethod.CONFIG_KEY)
                         || PullRequestVerificationConfig.verifiesMerged(config)
                         || config.has(RoadmapMaterializeMode.CONFIG_KEY)
-                        || config.has(DriftRecheckConfig.CONFIG_KEY));
+                        || config.has(DriftRecheckConfig.CONFIG_KEY)
+                        || StoryRunConfig.seedsTaskSet(config));
     }
 
     static String nodeLabel(JsonNode snapshot, UUID templateNodeId) {
@@ -970,8 +971,8 @@ public class RunService {
         }
     }
 
-    /** The write step's result: its note for the gate, plus the issues to hand the Worker. */
-    record MaterializationOutcome(String note, List<TaskIssueTarget> issueTargets) {}
+    /** The write step's result: its note for the gate, the issues to hand the Worker and the Tasks it created. */
+    record MaterializationOutcome(String note, List<TaskIssueTarget> issueTargets, List<UUID> createdTaskIds) {}
 
     /**
      * Performs a runnable plan's materialization and builds its result note. Not idempotent. No
@@ -979,7 +980,8 @@ public class RunService {
      */
     MaterializationOutcome materializeForWorker(UUID runId, MaterializationPlan plan) {
         MaterializationSummary summary = roadmapCandidateMaterializer.materialize(runId, plan.source(), plan.mode());
-        return new MaterializationOutcome(noteFor(plan.mode(), summary), summary.issueTargets());
+        return new MaterializationOutcome(
+                noteFor(plan.mode(), summary), summary.issueTargets(), summary.createdTaskIds());
     }
 
     private static String noteFor(RoadmapMaterializeMode mode, MaterializationSummary summary) {

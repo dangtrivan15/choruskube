@@ -71,12 +71,14 @@ type TaskIssueCloseResult struct {
 
 // CloseTaskIssueParams is CloseTaskIssueWorkflow's input. The api-server's
 // CloseTaskIssueWorkflowInput writes these keys, so a renamed tag blanks a field silently.
+// SkipRecord is set for a deleted Task, which has no linkage left to record closed.
 type CloseTaskIssueParams struct {
 	TaskID          uuid.UUID `json:"taskId"`
 	RunID           uuid.UUID `json:"runId"`
 	OwnerRepo       string    `json:"ownerRepo"`
 	IssueNumber     int       `json:"issueNumber"`
 	WorkerTaskQueue string    `json:"workerTaskQueue"`
+	SkipRecord      bool      `json:"skipRecord"`
 }
 
 // CloseTaskIssue is dispatched to the Worker's task queue and never runs here. The method exists

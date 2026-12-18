@@ -55,7 +55,25 @@ func taskIssueCloseInput() activity.CloseTaskIssueParams {
 		OwnerRepo:       "acme/api",
 		IssueNumber:     42,
 		WorkerTaskQueue: "fleet-acme",
+		SkipRecord:      false,
 	}
+}
+
+func TestCloseTaskIssueWorkflow_SkipRecord(t *testing.T) {
+	env := newTaskIssueCloseEnv(t)
+	p := taskIssueCloseInput()
+	p.SkipRecord = true
+
+	env.OnActivity("CloseTaskIssue", mock.Anything, activity.TaskIssueCloseParams{
+		TaskID: p.TaskID, RunID: p.RunID, OwnerRepo: p.OwnerRepo, IssueNumber: p.IssueNumber,
+	}).Return(activity.TaskIssueCloseResult{Outcome: activity.TaskIssueClosed}, nil).Once()
+
+	env.ExecuteWorkflow(CloseTaskIssueWorkflow, p)
+
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError())
+	assert.Equal(t, []string{"fleet-acme"}, env.started("CloseTaskIssue"))
+	assert.Empty(t, env.started("RecordTaskIssueClosed"), "a deleted Task has no linkage to record")
 }
 
 func TestCloseTaskIssueWorkflow_ClosesOnTheWorkerThenRecordsOnTheAPI(t *testing.T) {

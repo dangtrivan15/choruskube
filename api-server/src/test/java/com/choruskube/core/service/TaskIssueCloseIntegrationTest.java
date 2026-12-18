@@ -166,7 +166,8 @@ public class TaskIssueCloseIntegrationTest extends SharedContextTest {
         assertThat(options.getValue().getWorkflowExecutionTimeout()).isNull();
         assertThat(options.getValue().getWorkflowRunTimeout()).isNull();
         assertThat(startedInput())
-                .isEqualTo(new CloseTaskIssueWorkflowInput(taskId, run.getId(), repo.getName(), 42, workerQueue));
+                .isEqualTo(
+                        new CloseTaskIssueWorkflowInput(taskId, run.getId(), repo.getName(), 42, workerQueue, false));
         assertThat(statusOf(taskId)).isEqualTo(WorkItemStatus.done);
     }
 
@@ -328,7 +329,7 @@ public class TaskIssueCloseIntegrationTest extends SharedContextTest {
     @Test
     void workflowInput_serializesToTheGoJsonTags() throws Exception {
         CloseTaskIssueWorkflowInput input =
-                new CloseTaskIssueWorkflowInput(UUID.randomUUID(), UUID.randomUUID(), "acme/repo", 7, "worker-q");
+                new CloseTaskIssueWorkflowInput(UUID.randomUUID(), UUID.randomUUID(), "acme/repo", 7, "worker-q", true);
 
         Payload payload =
                 DefaultDataConverter.newDefaultInstance().toPayload(input).orElseThrow();
@@ -336,9 +337,12 @@ public class TaskIssueCloseIntegrationTest extends SharedContextTest {
 
         List<String> keys = new ArrayList<>();
         json.fieldNames().forEachRemaining(keys::add);
-        assertThat(keys).containsExactlyInAnyOrder("taskId", "runId", "ownerRepo", "issueNumber", "workerTaskQueue");
+        assertThat(keys)
+                .containsExactlyInAnyOrder(
+                        "taskId", "runId", "ownerRepo", "issueNumber", "workerTaskQueue", "skipRecord");
         assertThat(json.get("taskId").asText()).isEqualTo(input.taskId().toString());
         assertThat(json.get("issueNumber").asInt()).isEqualTo(7);
+        assertThat(json.get("skipRecord").asBoolean()).isTrue();
     }
 
     private CloseTaskIssueWorkflowInput startedInput() {

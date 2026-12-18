@@ -117,6 +117,9 @@ class GateFinalizeServiceTest {
     private RunService runService;
 
     @Mock
+    private StoryRunTaskService storyRunTasks;
+
+    @Mock
     private GateRecheckService gateRecheck;
 
     @Mock
@@ -175,6 +178,7 @@ class GateFinalizeServiceTest {
             + "\"verify_pull_requests_merged\":true,\"approve_on_arrival\":true}";
     private static final String VERIFY_ONLY_GATE =
             "{\"terminal_decisions\":[\"approved\"],\"verify_pull_requests_merged\":true}";
+    private static final String SEED_GATE = "{\"materialize\":\"roadmap_extension\",\"story_task_set\":\"seed\"}";
 
     @BeforeEach
     void setUp() {
@@ -185,7 +189,7 @@ class GateFinalizeServiceTest {
                 taskRepo,
                 taskGithubIssueRepo,
                 runService,
-                null, // storyRunTasks
+                storyRunTasks,
                 gateRecheck,
                 drift,
                 merge,
@@ -839,7 +843,8 @@ class GateFinalizeServiceTest {
         when(runService.materializeForWorker(eq(runId), any()))
                 .thenReturn(new RunService.MaterializationOutcome(
                         "Roadmap extension approved: created 1 Epics",
-                        List.of(new TaskIssueTarget(taskId, targetRepoId, "acme/app", "Task 1", "body"))));
+                        List.of(new TaskIssueTarget(taskId, targetRepoId, "acme/app", "Task 1", "body")),
+                        List.of()));
 
         MaterializeResponse response = service.materialize(runId, gateExecId, approvalId, mergedRow());
 
@@ -860,7 +865,8 @@ class GateFinalizeServiceTest {
                 .thenReturn(new RunService.MaterializationOutcome(
                         "note",
                         List.of(new TaskIssueTarget(
-                                UUID.randomUUID(), UUID.randomUUID(), "acme/app", "Task 1", "body"))));
+                                UUID.randomUUID(), UUID.randomUUID(), "acme/app", "Task 1", "body")),
+                        List.of()));
 
         MaterializeResponse first = service.materialize(runId, gateExecId, approvalId, mergedRow());
         MaterializeResponse second = service.materialize(runId, gateExecId, approvalId, mergedRow());
@@ -931,7 +937,8 @@ class GateFinalizeServiceTest {
             stamp.setIssueRequests(winnerJson);
             return new RunService.MaterializationOutcome(
                     "ignored",
-                    List.of(new TaskIssueTarget(UUID.randomUUID(), UUID.randomUUID(), "acme/app", "Mine", "b")));
+                    List.of(new TaskIssueTarget(UUID.randomUUID(), UUID.randomUUID(), "acme/app", "Mine", "b")),
+                    List.of());
         });
 
         MaterializeResponse response = service.materialize(runId, gateExecId, approvalId, mergedRow());
@@ -950,7 +957,9 @@ class GateFinalizeServiceTest {
         UUID targetRepoId = UUID.randomUUID();
         when(runService.materializeForWorker(eq(runId), any()))
                 .thenReturn(new RunService.MaterializationOutcome(
-                        "note", List.of(new TaskIssueTarget(taskId, targetRepoId, "acme/app", "Task 1", longBody))));
+                        "note",
+                        List.of(new TaskIssueTarget(taskId, targetRepoId, "acme/app", "Task 1", longBody)),
+                        List.of()));
 
         MaterializeResponse response = service.materialize(runId, gateExecId, approvalId, mergedRow());
 
@@ -970,7 +979,7 @@ class GateFinalizeServiceTest {
                     new TaskIssueTarget(UUID.randomUUID(), UUID.randomUUID(), "acme/app", "Task " + i, "x".repeat(50)));
         }
         when(runService.materializeForWorker(eq(runId), any()))
-                .thenReturn(new RunService.MaterializationOutcome("note", targets));
+                .thenReturn(new RunService.MaterializationOutcome("note", targets, List.of()));
 
         MaterializeResponse response = service.materialize(runId, gateExecId, approvalId, mergedRow());
 
@@ -1357,6 +1366,22 @@ class GateFinalizeServiceTest {
         assertThat(captor.getValue().getGitRepoId()).isEqualTo(splitRepoId);
         assertThat(captor.getValue().getIssueNumber()).isEqualTo(10);
         verify(runService, never()).prepareMaterialization(any(), any(), any());
+    }
+
+    /** The snapshot's only edge is {@code rereview}: with no {@code blocked} edge to End, nothing is recorded. */
+    @Test
+    void complete_split_aSeedGateWithABlockerButNoBlockedEdge_refuses() {
+        snapshot(SEED_GATE);
+        stamp.setIssueRequests("[]");
+        when(storyRunTasks.outsideBlockerItems(runId)).thenReturn(List.of("Task 'A' waits on task 'X' outside"));
+
+        assertThatThrownBy(() -> service.complete(runId, gateExecId, approvalId, List.of(), List.of()))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("no 'blocked' edge");
+
+        verify(execRepo, never()).save(any());
+        verify(gateRecheck, never()).consume(any());
+        verify(runService, never()).validateDecisionAgainstEdges(any(), any(), eq("blocked"));
     }
 
     @Test

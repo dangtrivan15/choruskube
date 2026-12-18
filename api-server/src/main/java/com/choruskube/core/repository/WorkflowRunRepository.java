@@ -79,6 +79,9 @@ public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, UUID>,
     List<WorkflowRun> findByStoryIdInAndStatusInAndDeletedAtIsNull(
             Collection<UUID> storyIds, Collection<WorkflowRunStatus> statuses);
 
+    List<WorkflowRun> findByTaskIdInAndStatusInAndDeletedAtIsNull(
+            Collection<UUID> taskIds, Collection<WorkflowRunStatus> statuses);
+
     /**
      * A design run stays open past {@code completed} until its spec version is recorded: until
      * then the Story shows no new version, and a start in that gap would revise a stale spec.

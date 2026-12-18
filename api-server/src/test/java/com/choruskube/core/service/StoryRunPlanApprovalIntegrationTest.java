@@ -3,9 +3,15 @@ package com.choruskube.core.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.choruskube.core.CommittedFixtureCleaner;
@@ -13,33 +19,50 @@ import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.config.StoryRunGraph;
 import com.choruskube.core.config.WorkflowClientRegistry;
+import com.choruskube.core.dto.CandidateEpicProposal;
+import com.choruskube.core.dto.CandidateStoryProposal;
+import com.choruskube.core.dto.CandidateTaskProposal;
+import com.choruskube.core.dto.CloseTaskIssueWorkflowInput;
+import com.choruskube.core.dto.GateFinalizeDtos.MaterializeResponse;
 import com.choruskube.core.dto.GateFinalizeDtos.PlanResponse;
 import com.choruskube.core.dto.NodeExecutionResponse;
 import com.choruskube.core.dto.PendingGateResponse;
+import com.choruskube.core.dto.RoadmapCandidatesDocument;
 import com.choruskube.core.dto.RunResponse;
 import com.choruskube.core.dto.SignalRequest;
 import com.choruskube.core.dto.StoryTaskDeletion;
 import com.choruskube.core.dto.StoryTaskPlan;
+import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.ValidationException;
 import com.choruskube.core.model.GitRepo;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.NodeExecution;
+import com.choruskube.core.model.TaskGithubIssue;
 import com.choruskube.core.model.TemplateNode;
 import com.choruskube.core.model.WorkflowRun;
+import com.choruskube.core.model.enums.GithubIssueState;
 import com.choruskube.core.model.enums.NodeExecutionStatus;
+import com.choruskube.core.model.enums.StoryTaskState;
+import com.choruskube.core.model.enums.WorkItemStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
+import com.choruskube.core.observability.AuditSink;
 import com.choruskube.core.repository.GateStampRepository;
 import com.choruskube.core.repository.GitRepoRepository;
 import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.NodeExecutionRepository;
+import com.choruskube.core.repository.TaskGithubIssueRepository;
 import com.choruskube.core.repository.TaskRepository;
 import com.choruskube.core.repository.TemplateNodeRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import com.choruskube.core.util.RepoNameUtil;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowStub;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -55,8 +78,10 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 /**
  * Approve Plan against a real database, with the plan's {@code story_tasks.json} stubbed: an invalid
  * plan refuses the approval at the click and again at the finalize plan step, and while the gate
- * waits, run reads and the pending-gates view list the Tasks approving it would delete. Fixtures
- * commit, since the finalize steps refuse to run inside a transaction, and {@link
+ * waits, run reads and the pending-gates view list the Tasks approving it would delete. Approving
+ * it seeds the run's Task set and deletes the Tasks the plan leaves out, and a kept Task waiting
+ * outside the Story ends the approval as blocked. Fixtures commit, since the finalize steps refuse
+ * to run inside a transaction, and {@link
  * CommittedFixtureCleaner} removes them.
  */
 class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
@@ -69,6 +94,9 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
 
     @MockitoBean
     private StoryTaskPlanResolver planResolver;
+
+    @MockitoBean
+    private AuditSink auditSink;
 
     @Autowired
     private RunService runService;
@@ -101,11 +129,17 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
     private TaskRepository taskRepo;
 
     @Autowired
+    private TaskGithubIssueRepository taskGithubIssueRepo;
+
+    @Autowired
     private JdbcTemplate jdbc;
 
     private CommittedFixtureCleaner cleaner;
+    private WorkflowStub issueCloseStub;
     private UUID projectId;
     private UUID epicId;
+    private UUID storyId;
+    private UUID storyRunTemplateId;
     private UUID runId;
     private UUID approvePlan;
     private UUID gateExec;
@@ -119,6 +153,9 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
         cleaner = new CommittedFixtureCleaner(jdbc);
         when(workflowClientRegistry.clientFor(any())).thenReturn(workflowClient);
         when(workflowClient.newUntypedWorkflowStub(anyString())).thenReturn(mock(WorkflowStub.class));
+        issueCloseStub = mock(WorkflowStub.class);
+        when(workflowClient.newUntypedWorkflowStub(eq("CloseTaskIssueWorkflow"), any(WorkflowOptions.class)))
+                .thenReturn(issueCloseStub);
 
         String url = "https://github.com/test/story-plan-" + UUID.randomUUID() + ".git";
         GitRepo repo = new GitRepo();
@@ -129,7 +166,7 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
                 "INSERT INTO epic (title, description, software_project_id) VALUES ('Epic', 'd', ?) RETURNING id",
                 UUID.class,
                 projectId));
-        UUID storyId = story("The Story");
+        storyId = story("The Story");
         Instant created = Instant.now().minus(1, ChronoUnit.HOURS);
         a = task(storyId, "A", created);
         b = task(storyId, "B", created.plusSeconds(1));
@@ -142,6 +179,7 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
         Map<String, UUID> nodes = templateNodeRepo.findByGraphTemplateId(template.getId()).stream()
                 .collect(Collectors.toMap(TemplateNode::getLabel, TemplateNode::getId));
         approvePlan = nodes.get(StoryRunGraph.APPROVE_PLAN);
+        storyRunTemplateId = template.getId();
 
         WorkflowRun run = new WorkflowRun();
         run.setGraphTemplateId(template.getId());
@@ -270,8 +308,261 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
                         + ", which is not an open Task of this Story");
     }
 
-    private void plan(List<UUID> keep, StoryTaskPlan.Drop... drop) {
-        when(planResolver.resolve(runId, approvePlan)).thenReturn(Optional.of(new StoryTaskPlan(keep, List.of(drop))));
+    @Test
+    void approvalSeedsTheSetAndDeletesTheLeftOutTasksInOneStep() {
+        approveWith(plan(keep(a, c), drop(b, "not needed")), proposalWithNewTask("N"));
+
+        UUID n = newTask("N");
+        assertThat(states(runId))
+                .containsOnly(
+                        entry(a, StoryTaskState.planned),
+                        entry(c, StoryTaskState.planned),
+                        entry(n, StoryTaskState.planned));
+        assertThat(taskRepo.existsById(b)).isFalse();
+        assertThat(gate().getDecision()).isEqualTo("approved");
+        assertThat(gate().getResult())
+                .contains("Plan approved: 3 Task(s) in this run's set; deleted 1 Task(s) the plan leaves out:"
+                        + " 'B' (not needed)");
+        verify(auditSink).record(eq(AuditSink.TASK_DELETED), eq("task"), eq(b), anyString());
+        verify(runEventPublisher).publishRoadmapItemChanged("task", b, "deleted");
+        verify(runEventPublisher).publishStoryTasksChanged(runId);
+    }
+
+    @Test
+    void aPlanWithoutAProposalStillSeeds() {
+        approveWith(plan(keep(a, b, c)), null);
+
+        assertThat(states(runId))
+                .containsOnly(
+                        entry(a, StoryTaskState.planned),
+                        entry(b, StoryTaskState.planned),
+                        entry(c, StoryTaskState.planned));
+        assertThat(gate().getDecision()).isEqualTo("approved");
+        assertThat(gate().getResult()).isEqualTo("Plan approved: 3 Task(s) in this run's set");
+    }
+
+    @Test
+    void reapprovalKeepsMergedTasksInTheSet() {
+        merged(a);
+
+        approveWith(plan(keep(b)), null);
+
+        assertThat(states(runId)).containsOnly(entry(a, StoryTaskState.merged), entry(b, StoryTaskState.planned));
+        assertThat(taskRepo.existsById(c)).isFalse();
+        assertThat(gate().getResult())
+                .contains("Plan approved: 2 Task(s) in this run's set; deleted 1 Task(s) the plan leaves out:"
+                        + " 'C' (not mentioned by the plan)");
+    }
+
+    @Test
+    void aKeptTaskWaitingOutsideTheStory_endsTheApprovalAsBlocked() {
+        dependency(taskOfAnotherStory, a);
+
+        approveWith(plan(keep(a)), null);
+
+        assertThat(gate().getDecision()).isEqualTo("blocked");
+        assertThat(gate().getResult()).contains("Ended as blocked", taskOfAnotherStory.toString());
+        assertThat(states(runId)).containsOnly(entry(a, StoryTaskState.planned));
+    }
+
+    @Test
+    void aRepeatedMaterializeWritesNothingTwice() {
+        plan(keep(a, c), drop(b, "not needed"));
+        UUID approvalId = click(proposalWithNewTask("N"));
+        assertThat(gateFinalizeService.plan(runId, gateExec, approvalId).writesRoadmap())
+                .isTrue();
+
+        MaterializeResponse first = gateFinalizeService.materialize(runId, gateExec, approvalId, List.of());
+        MaterializeResponse again = gateFinalizeService.materialize(runId, gateExec, approvalId, List.of());
+
+        assertThat(again).isEqualTo(first);
+        assertThat(tasksTitled("N")).isEqualTo(1);
+        assertThat(states(runId)).containsOnlyKeys(a, c, newTask("N"));
+        verify(auditSink, times(1)).record(eq(AuditSink.TASK_DELETED), eq("task"), eq(b), anyString());
+        verify(runEventPublisher, times(1)).publishRoadmapItemChanged("task", b, "deleted");
+    }
+
+    @Test
+    void deletedTaskIssueClosesWithoutRecording() {
+        linkIssue(b, 42);
+
+        approveWith(plan(keep(a)), null);
+
+        assertThat(taskRepo.existsById(b)).isFalse();
+        verify(issueCloseStub)
+                .start(argThat((CloseTaskIssueWorkflowInput in) ->
+                        in.taskId().equals(b) && in.issueNumber() == 42 && in.skipRecord()));
+    }
+
+    /** Without a roadmap to write, a seed gate still finalizes in steps, or nothing would seed its set. */
+    @Test
+    void aSeedGateNeedsFinalizingWithoutARoadmapWrite() {
+        ObjectNode snapshot = new ObjectMapper().createObjectNode();
+        UUID node = UUID.randomUUID();
+        snapshot.putArray("nodes")
+                .addObject()
+                .put("template_node_id", node.toString())
+                .putObject("config_overrides")
+                .put("story_task_set", "seed");
+
+        assertThat(runService.needsFinalizing(snapshot, node)).isTrue();
+    }
+
+    /** No one saw a Task added after the click in the deletion list, so it is never deleted. */
+    @Test
+    void aTaskAddedAfterTheClick_survivesTheSeed() {
+        plan(keep(a, b, c));
+        UUID approvalId = click(null);
+        UUID late = task(
+                storyId,
+                "Added meanwhile",
+                stampRepo.findById(approvalId).orElseThrow().getCreatedAt().plusMillis(1));
+
+        finalizeAfterTheClick(approvalId);
+
+        assertThat(taskRepo.findById(late).orElseThrow().getStatus()).isEqualTo(WorkItemStatus.backlog);
+        assertThat(states(runId)).containsOnlyKeys(a, b, c);
+        assertThat(gate().getResult()).isEqualTo("Plan approved: 3 Task(s) in this run's set");
+    }
+
+    @Test
+    void aTaskWithALiveRunOfItsOwn_isNeitherListedNorDeleted() {
+        liveRunOf(c);
+        plan(keep(a));
+
+        assertThat(gateOf(runService.getRun(runId)).storyTaskDeletions())
+                .containsExactly(new StoryTaskDeletion(b, "B", "not mentioned by the plan"));
+
+        approveWith(plan(keep(a)), null);
+
+        assertThat(taskRepo.existsById(b)).isFalse();
+        assertThat(taskRepo.existsById(c)).isTrue();
+        verify(auditSink, never()).record(eq(AuditSink.TASK_DELETED), eq("task"), eq(c), anyString());
+    }
+
+    /** The plan is read again at the seed: one that turned invalid deletes nothing. */
+    @Test
+    void aSeedThatFindsThePlanInvalid_deletesNothing() {
+        plan(keep(a), drop(b, "not needed"));
+        UUID approvalId = click(null);
+        assertThat(gateFinalizeService.plan(runId, gateExec, approvalId).outcome())
+                .isEqualTo(GateFinalizeService.PROCEED);
+        done(a);
+
+        gateFinalizeService.materialize(runId, gateExec, approvalId, List.of());
+        gateFinalizeService.complete(runId, gateExec, approvalId, List.of(), List.of());
+
+        assertThat(taskRepo.existsById(b)).isTrue();
+        assertThat(taskRepo.existsById(c)).isTrue();
+        assertThat(states(runId)).isEmpty();
+        assertThat(gate().getResult()).isEqualTo("Seeding this run's Task set failed");
+    }
+
+    /** Only the materialize step seeds; completing without it would drop the approved plan. */
+    @Test
+    void aCompletionThatSkipsTheSeed_isRefused() {
+        plan(keep(a));
+        UUID approvalId = click(null);
+        gateFinalizeService.plan(runId, gateExec, approvalId);
+
+        assertThatThrownBy(() -> gateFinalizeService.complete(runId, gateExec, approvalId, List.of(), List.of()))
+                .isInstanceOf(ConflictException.class);
+
+        assertThat(gate().getDecision()).isNull();
+        assertThat(taskRepo.existsById(b)).isTrue();
+        assertThat(states(runId)).isEmpty();
+    }
+
+    /** The click, then plan, materialize and complete, as the workflow drives them. */
+    private void approveWith(StoryTaskPlan plan, RoadmapCandidatesDocument proposal) {
+        when(planResolver.resolve(runId, approvePlan)).thenReturn(Optional.of(plan));
+        finalizeAfterTheClick(click(proposal));
+    }
+
+    private UUID click(RoadmapCandidatesDocument proposal) {
+        assertThat(runService
+                        .signalHumanDecision(runId, gateExec, new SignalRequest("approved", null, null, proposal))
+                        .outcome())
+                .isEqualTo("finalizing");
+        return stampRepo.findByWorkflowRunIdOrderByCreatedAtAsc(runId).get(0).getId();
+    }
+
+    private void finalizeAfterTheClick(UUID approvalId) {
+        PlanResponse planned = gateFinalizeService.plan(runId, gateExec, approvalId);
+        assertThat(planned.outcome()).isEqualTo(GateFinalizeService.PROCEED);
+        assertThat(planned.writesRoadmap()).isTrue();
+        gateFinalizeService.materialize(runId, gateExec, approvalId, List.of());
+        assertThat(gateFinalizeService
+                        .complete(runId, gateExec, approvalId, List.of(), List.of())
+                        .outcome())
+                .isEqualTo(GateFinalizeService.COMPLETED);
+    }
+
+    /** A new Task under this run's Story, as Plan's roadmap proposal would add it. */
+    private RoadmapCandidatesDocument proposalWithNewTask(String title) {
+        CandidateTaskProposal task = new CandidateTaskProposal(title, "d", null, null, null, null);
+        CandidateStoryProposal story = new CandidateStoryProposal(null, null, List.of(task), null, null, storyId);
+        CandidateEpicProposal epic =
+                new CandidateEpicProposal(null, null, null, null, null, List.of(story), null, null, epicId);
+        return new RoadmapCandidatesDocument(null, List.of(epic), null);
+    }
+
+    private Map<UUID, StoryTaskState> states(UUID run) {
+        Map<UUID, StoryTaskState> states = new HashMap<>();
+        jdbc.query(
+                "SELECT task_id, state::text AS state FROM story_run_task WHERE run_id = ?",
+                rs -> {
+                    states.put(rs.getObject("task_id", UUID.class), StoryTaskState.valueOf(rs.getString("state")));
+                },
+                run);
+        return states;
+    }
+
+    private UUID newTask(String title) {
+        return jdbc.queryForObject("SELECT id FROM task WHERE story_id = ? AND title = ?", UUID.class, storyId, title);
+    }
+
+    private int tasksTitled(String title) {
+        return jdbc.queryForObject(
+                "SELECT count(*) FROM task WHERE story_id = ? AND title = ?", Integer.class, storyId, title);
+    }
+
+    private NodeExecution gate() {
+        return execRepo.findById(gateExec).orElseThrow();
+    }
+
+    private void dependency(UUID blocking, UUID blocked) {
+        jdbc.update(
+                "INSERT INTO work_item_dependency"
+                        + " (blocking_item_type, blocking_item_id, blocked_item_type, blocked_item_id)"
+                        + " VALUES ('task', ?, 'task', ?)",
+                blocking,
+                blocked);
+    }
+
+    private void linkIssue(UUID task, int number) {
+        TaskGithubIssue issue = new TaskGithubIssue();
+        issue.setTaskId(task);
+        issue.setGitRepoId(projectId);
+        issue.setIssueNumber(number);
+        issue.setIssueUrl("https://github.com/test/story-plan/issues/" + number);
+        issue.setState(GithubIssueState.open);
+        taskGithubIssueRepo.save(issue);
+    }
+
+    private void liveRunOf(UUID task) {
+        WorkflowRun run = new WorkflowRun();
+        run.setGraphTemplateId(storyRunTemplateId);
+        run.setStatus(WorkflowRunStatus.running);
+        run.setTaskId(task);
+        run.setExternalRunId("task-run-it-" + UUID.randomUUID());
+        runRepo.save(run);
+    }
+
+    private StoryTaskPlan plan(List<UUID> keep, StoryTaskPlan.Drop... drop) {
+        StoryTaskPlan plan = new StoryTaskPlan(keep, List.of(drop));
+        when(planResolver.resolve(runId, approvePlan)).thenReturn(Optional.of(plan));
+        return plan;
     }
 
     private static List<UUID> keep(UUID... ids) {

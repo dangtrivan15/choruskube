@@ -32,8 +32,10 @@ public class DecisionOptionsResolver {
 
     /**
      * The ordered, case-insensitively de-duplicated conditions of the node's outgoing edges, without
-     * {@code blocked} for a human node: a person approves or sends back, and ends a run as blocked
-     * only through an agent's report.
+     * {@code blocked} for a human node: a person approves or sends back, never picks {@code blocked}.
+     * A run ends as blocked through an agent's report, or when finalizing an approval of a Story run's
+     * plan finds a Task of its set waiting outside the Story ({@code GateFinalizeService}, which reads
+     * the gate's {@code blocked} edge itself rather than through this).
      *
      * @param snapshot a full graph runtime snapshot as produced by {@code GraphSnapshotBuilder}
      *     (snake_case field names), or {@code null}

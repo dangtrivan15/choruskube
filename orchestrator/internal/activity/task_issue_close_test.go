@@ -159,7 +159,7 @@ func TestCloseTaskIssueStubAlwaysErrors(t *testing.T) {
 func TestCloseTaskIssueParamsDecodesTheAPIServersInput(t *testing.T) {
 	const literal = `{"taskId":"0b0e6f43-6b0a-4a8e-9f4e-2f6a1c9d1a01",` +
 		`"runId":"5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",` +
-		`"ownerRepo":"acme/api","issueNumber":42,"workerTaskQueue":"fleet-acme"}`
+		`"ownerRepo":"acme/api","issueNumber":42,"workerTaskQueue":"fleet-acme","skipRecord":true}`
 
 	var p CloseTaskIssueParams
 	require.NoError(t, json.Unmarshal([]byte(literal), &p))
@@ -170,6 +170,7 @@ func TestCloseTaskIssueParamsDecodesTheAPIServersInput(t *testing.T) {
 		OwnerRepo:       "acme/api",
 		IssueNumber:     42,
 		WorkerTaskQueue: "fleet-acme",
+		SkipRecord:      true,
 	}, p)
 }
 

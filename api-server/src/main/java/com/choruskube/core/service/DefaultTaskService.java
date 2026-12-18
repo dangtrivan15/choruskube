@@ -799,7 +799,8 @@ public class DefaultTaskService implements TaskService {
         return repo.findById(id).orElseThrow(() -> new NotFoundException("Task not found: " + id));
     }
 
-    private Map<String, Object> snapshot(Task t) {
+    /** A Task's audit detail; every Task audit row carries this shape, wherever the Task changed. */
+    static Map<String, Object> snapshot(Task t) {
         Map<String, Object> snap = new LinkedHashMap<>();
         snap.put("story_id", t.getStoryId() != null ? t.getStoryId().toString() : null);
         snap.put("title", t.getTitle());

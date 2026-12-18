@@ -1,7 +1,10 @@
 package com.choruskube.core.repository;
 
 import com.choruskube.core.model.TaskGithubIssue;
+import com.choruskube.core.model.enums.GithubIssueState;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -12,6 +15,8 @@ import org.springframework.data.repository.query.Param;
 public interface TaskGithubIssueRepository extends JpaRepository<TaskGithubIssue, UUID> {
 
     Optional<TaskGithubIssue> findByTaskId(UUID taskId);
+
+    List<TaskGithubIssue> findByTaskIdInAndState(Collection<UUID> taskIds, GithubIssueState state);
 
     /** @return 1 if the open linkage with this issue number was closed, 0 otherwise */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
