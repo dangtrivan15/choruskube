@@ -225,11 +225,38 @@ func (r *joinRule) revisitedFrom(join uuid.UUID) (revisited, free map[uuid.UUID]
 	return revisited, free
 }
 
-// downstream is id and every node after it reached over forward edges without passing through an entrypoint,
-// which starts whatever its inputs: one of these may wait on id's current pass, while work reaching an
-// entrypoint after id, or a node past it, can still come back to that pass.
+// downstream is id and every node after it that may wait on id's current pass: one with a forward input from
+// one of them, but an entrypoint, which starts on any input, only when every input it has comes from them.
+// Work reaching any other node after id, through an entrypoint fed from elsewhere, can come back to that pass.
 func (r *joinRule) downstream(id uuid.UUID) map[uuid.UUID]bool {
-	return walk([]uuid.UUID{id}, r.forward, r.entry)
+	down := map[uuid.UUID]bool{id: true}
+	for grown := true; grown; {
+		grown = false
+		for _, node := range r.snap.Nodes {
+			if m := node.TemplateNodeID; !down[m] && r.fedFrom(m, down) {
+				down[m], grown = true, true
+			}
+		}
+	}
+	return down
+}
+
+// fedFrom reports whether m has a forward input from set and, if m is an entrypoint, no input from elsewhere.
+func (r *joinRule) fedFrom(m uuid.UUID, set map[uuid.UUID]bool) bool {
+	fed := false
+	for _, edge := range r.readiness {
+		if edge.TargetNodeID != m {
+			continue
+		}
+		if !set[edge.SourceNodeID] {
+			if r.entry[m] {
+				return false
+			}
+			continue
+		}
+		fed = fed || edge.Kind != state.EdgeSendBack
+	}
+	return fed
 }
 
 // heldByPass is join and every node after it whose next run awaitsHeld finds needing one of them: none of them

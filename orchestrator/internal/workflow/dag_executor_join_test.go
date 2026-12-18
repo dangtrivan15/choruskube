@@ -1355,3 +1355,40 @@ func (s *DAGExecutorTestSuite) TestEntrypointPastAJoinThatWorkBesideItReachesHol
 	s.Less(lastIndexOf(order, n0), indexOf(order, n2), "n2 waits for n0's second pass")
 	s.Equal("completed", rows.finalRunStatus())
 }
+
+// TestRoutedNodeWaitsForWorkThroughAnEntrypointOnlyAnotherNodeFeeds: n3, the one entrypoint, is fed only by
+// n2, and n4 joins it with n0 and can send work back to n0. The Supervisor routes n1, then n2, both lacking
+// n0. n4 waits on n3, so it cannot hold n2, and n1 waits for n2's work to come back through n3 and n4.
+func (s *DAGExecutorTestSuite) TestRoutedNodeWaitsForWorkThroughAnEntrypointOnlyAnotherNodeFeeds() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	n0 := g.node("n0", "")
+	n1 := g.node("n1", "")
+	n2 := g.node("n2", "")
+	n3 := g.node("n3", entrypoint)
+	n4 := g.node("n4", "")
+	hub := g.supervisor()
+	g.edge(n0, n1)
+	g.edge(n0, n2)
+	g.edge(n2, n3)
+	g.edge(n0, n4)
+	g.edge(n3, n4)
+	g.sendBack(n4, n0, "back")
+	g.endOn(n4, "done")
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{n1: 10 * time.Minute, n2: 12 * time.Minute})
+	rows.decisions[rowKey{n1, 1}] = "escalate"
+	rows.decisions[rowKey{n2, 1}] = "escalate"
+	rows.decisions[rowKey{n4, 1}] = "back"
+	rows.decisions[rowKey{n4, 2}] = "back"
+	rows.decisions[rowKey{n4, 3}] = "done"
+	s.routeAt(rows, hub, 1, "route:n1", 11*time.Minute)
+	s.routeAt(rows, hub, 2, "route:n2", 13*time.Minute)
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1, 2}, rows.createAttempts(n1), "n1's routed pass is created once")
+	s.Len(rows.ranWith(n1), 2)
+	order := rows.finishOrder()
+	s.Less(lastIndexOf(order, n0), lastIndexOf(order, n1), "n1's routed pass waits for n0's second pass")
+	s.Equal("completed", rows.finalRunStatus())
+}
