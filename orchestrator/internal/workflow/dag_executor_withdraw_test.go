@@ -257,32 +257,93 @@ func (s *DAGExecutorTestSuite) TestPartialWithdrawalKeepsTheSupervisorOpenForThe
 	s.Equal("completed", e.rows.finalRunStatus())
 }
 
+// stubSupervisorApproval stubs the finalize of an approval whose merge step runs for half an hour, then is
+// refused with refused, or completes when refused is empty.
+func (s *DAGExecutorTestSuite) stubSupervisorApproval(refused string) {
+	pr := activity.GatePR{RowID: uuid.New(), OwnerRepo: "acme/app", Number: 7, Label: "app", DefaultBranch: "main"}
+	s.env.OnActivity("PlanGateFinalize", mock.Anything, mock.Anything).
+		Return(activity.GatePlan{Outcome: activity.GatePlanProceed, PRs: []activity.GatePR{pr}, MergeMethod: "squash"}, nil).Once()
+	s.env.OnActivity("RunGateGitHubSteps", mock.Anything, mock.Anything).
+		After(30*time.Minute).Return(activity.GateGitHubResult{Refused: refused}, nil).Once()
+	if refused != "" {
+		s.env.OnActivity("RefuseGateApproval", mock.Anything, mock.Anything).Return(nil).Once()
+		return
+	}
+	s.env.OnActivity("CompleteGateFinalize", mock.Anything, mock.Anything).
+		Return(activity.GateStepResult{Outcome: activity.GateStepCompleted, AttachmentRefs: "{}"}, nil).Once()
+}
+
+// approveAt approves decision on the Supervisor's pass iteration at, as a reviewer's approval does.
+func (s *DAGExecutorTestSuite) approveAt(e *escalationThenRevision, iteration int, decision string, at time.Duration) {
+	s.env.RegisterDelayedCallback(func() {
+		exec := e.rows.row(e.hub, iteration)
+		s.env.SignalWorkflow(SignalHumanDecisionPrefix+exec.String(),
+			HumanDecisionSignal{NodeExecutionID: exec.String(), Decision: decision, ApprovalID: "a1"})
+	}, at)
+}
+
+const standsWhileApplied = "warn: c runs again on newer input from a; the decision being applied stands"
+
 // TestSupervisorWhoseApprovalIsAppliedIsNotWithdrawn: the Supervisor's route on c is approved 50 seconds
 // in, and its merge step runs for half an hour. c runs again at one minute, which leaves the pass
 // answering nothing, but its approval is being applied: it stands, and its route runs c again.
 func (s *DAGExecutorTestSuite) TestSupervisorWhoseApprovalIsAppliedIsNotWithdrawn() {
 	e := s.newEscalationThenRevision(false)
-	pr := activity.GatePR{RowID: uuid.New(), OwnerRepo: "acme/app", Number: 7, Label: "app", DefaultBranch: "main"}
-	s.env.OnActivity("PlanGateFinalize", mock.Anything, mock.Anything).
-		Return(activity.GatePlan{Outcome: activity.GatePlanProceed, PRs: []activity.GatePR{pr}, MergeMethod: "squash"}, nil).Once()
-	s.env.OnActivity("RunGateGitHubSteps", mock.Anything, mock.Anything).
-		After(30*time.Minute).Return(activity.GateGitHubResult{}, nil).Once()
-	s.env.OnActivity("CompleteGateFinalize", mock.Anything, mock.Anything).
-		Return(activity.GateStepResult{Outcome: activity.GateStepCompleted, AttachmentRefs: "{}"}, nil).Once()
+	s.stubSupervisorApproval("")
 	e.stub(s, map[uuid.UUID]time.Duration{e.r: time.Minute})
 	e.rows.decisions[rowKey{e.hub, 1}] = "route:c"
-	s.env.RegisterDelayedCallback(func() {
-		hub1 := e.rows.row(e.hub, 1)
-		s.env.SignalWorkflow(SignalHumanDecisionPrefix+hub1.String(),
-			HumanDecisionSignal{NodeExecutionID: hub1.String(), Decision: "route:c", ApprovalID: "a1"})
-	}, 50*time.Second)
+	s.approveAt(e, 1, "route:c", 50*time.Second)
 
 	s.runDAG(e.runID)
 
 	hub1 := e.rows.row(e.hub, 1)
 	s.Equal([]string{"awaiting_human", "completed"}, e.rows.statusesOf(hub1), "never invalidated")
-	s.Contains(e.rows.logsOf(hub1), "warn: c runs again on newer input from a; the decision being applied stands")
+	s.Contains(e.rows.logsOf(hub1), standsWhileApplied)
 	s.Equal([]uuid.UUID{hub1}, e.rows.decisionReadsOf(e.hub))
 	s.Equal([]int{1, 2, 3}, e.rows.createAttempts(e.c), "the approved route runs c again")
+	s.Equal("completed", e.rows.finalRunStatus())
+}
+
+// TestRefusedApprovalWithdrawsTheSupervisorItKept: as above, but the merge step is refused. Waiting again,
+// the pass answers no escalation that still stands, so it is withdrawn, and the run completes without it.
+func (s *DAGExecutorTestSuite) TestRefusedApprovalWithdrawsTheSupervisorItKept() {
+	e := s.newEscalationThenRevision(false)
+	s.stubSupervisorApproval("a check failed")
+	e.stub(s, map[uuid.UUID]time.Duration{e.r: time.Minute})
+	s.approveAt(e, 1, "route:c", 50*time.Second)
+
+	s.runDAG(e.runID)
+
+	hub1 := e.rows.row(e.hub, 1)
+	s.Equal([]string{"awaiting_human", "invalidated"}, e.rows.statusesOf(hub1))
+	s.Contains(e.rows.logsOf(hub1), standsWhileApplied)
+	s.Contains(e.rows.logsOf(hub1), "warn: Withdrawn: c, whose escalation this pass answered, ran again while "+
+		"this pass's approval was being applied; no escalation is left to answer")
+	s.Empty(e.rows.decisionReadsOf(e.hub))
+	s.Equal([]int{1, 2}, e.rows.createAttempts(e.c))
+	s.Equal([]uuid.UUID{e.rows.row(e.j, 1)}, e.rows.ranWith(e.j), "j runs once")
+	s.Equal("completed", e.rows.finalRunStatus())
+}
+
+// TestRefusedApprovalLeavesTheSupervisorOpenForTheEscalationLeft: as above, with d's escalation still
+// standing when the approval is refused. c's is withdrawn, the pass stays open, and its route to d applies.
+func (s *DAGExecutorTestSuite) TestRefusedApprovalLeavesTheSupervisorOpenForTheEscalationLeft() {
+	e := s.newEscalationThenRevision(false)
+	e.withD(e.start)
+	s.stubSupervisorApproval("a check failed")
+	e.stub(s, map[uuid.UUID]time.Duration{e.r: time.Minute, e.d: 10 * time.Second})
+	s.approveAt(e, 2, "route:c", 50*time.Second)
+	s.routeAt(e.rows, e.hub, 2, "route:d", 40*time.Minute)
+
+	s.runDAG(e.runID)
+
+	hub2 := e.rows.row(e.hub, 2)
+	s.Equal([]string{"awaiting_human", "completed"}, e.rows.statusesOf(hub2), "the request stays open")
+	s.Contains(e.rows.logsOf(hub2), standsWhileApplied)
+	s.Contains(e.rows.logsOf(hub2),
+		"warn: Escalation from c withdrawn: it ran again while this pass's approval was being applied")
+	s.Equal([]uuid.UUID{hub2}, e.rows.decisionReadsOf(e.hub))
+	s.Equal([]int{1, 2}, e.rows.createAttempts(e.d), "the route runs d again")
+	s.Equal([]uuid.UUID{e.rows.row(e.j, 1)}, e.rows.ranWith(e.j), "j runs once")
 	s.Equal("completed", e.rows.finalRunStatus())
 }

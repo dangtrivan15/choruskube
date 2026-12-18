@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -108,6 +109,9 @@ type nodeTracker struct {
 	// dropped lists the nodes whose input reached this pass while its approval was applied. The
 	// pass never takes it in, so their edges into it must not read as arrived.
 	dropped []uuid.UUID
+	// supersededWhileApplying names, on the Supervisor's tracker, the nodes whose escalation it answered that ran
+	// again while its approval was applied. Refused, the approval leaves the pass waiting again; they are withdrawn then.
+	supersededWhileApplying []string
 }
 
 // nextIteration is the iteration of the node's next row.
@@ -263,6 +267,10 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 	// nodeCompletion: reusing completionCh here would run the freshly-requeued node
 	// through the same edge-evaluation/decision-reading logic real completions get.
 	requeueCh := workflow.NewChannel(ctx)
+
+	// reopenedCh carries the execution of a Supervisor pass waiting again after its approval was refused, so the
+	// main loop withdraws the escalations superseded while that approval was applied, between completions.
+	reopenedCh := workflow.NewChannel(ctx)
 
 	var reportedEdges map[uuid.UUID]EdgeState
 
@@ -700,9 +708,13 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					waitCtx, stopWait := workflow.WithCancel(ctx)
 					tracker.stopWait = stopWait
 					finalizing := &tracker.finalizing
+					var reopened workflow.Channel
+					if hubID, _ := supervisorOf(snap, nodes); hubID == nodeID {
+						reopened = reopenedCh
+					}
 					workflow.Go(waitCtx, func(gCtx workflow.Context) {
 						waitForHumanDecision(gCtx, dbCtx, humanCh, completionCh, activities, params.RunID, execID, nodeID, timeoutSecs,
-							params.WorkerTaskQueue, finalizing)
+							params.WorkerTaskQueue, finalizing, reopened)
 					})
 				}
 
@@ -1639,6 +1651,13 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 				ch.Receive(ctx, &sig)
 			})
 
+			// Also listen for the Supervisor's pass waiting again after a refused approval (see reopenedCh).
+			selector.AddReceive(reopenedCh, func(ch workflow.ReceiveChannel, more bool) {
+				var execID uuid.UUID
+				ch.Receive(ctx, &execID)
+				withdrawAfterRefusal(ctx, dbCtx, workloadCtx, params, snap, nodes, completions, execID)
+			})
+
 			// Also listen for pause
 			selector.AddReceive(pauseCh, func(ch workflow.ReceiveChannel, more bool) {
 				ch.Receive(ctx, nil)
@@ -1840,8 +1859,6 @@ func withdrawEscalations(
 	ctx, dbCtx, workloadCtx workflow.Context, params DAGExecutorParams, snap *state.GraphRuntimeSnapshot,
 	nodes map[uuid.UUID]*nodeTracker, completions int, superseded []string, cause string,
 ) uuid.UUID {
-	var activities *activity.Activities
-	logger := workflow.GetLogger(ctx)
 	hubID, hub := supervisorOf(snap, nodes)
 	if hub == nil || hub.status == "completed" {
 		return uuid.Nil
@@ -1850,22 +1867,72 @@ func withdrawEscalations(
 	if len(superseded) > 1 {
 		s, runs, it = "s", "run", "they"
 	}
-	warn := func(message string) {
-		workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog, activity.WriteExecutionLogParams{
-			RunID: params.RunID, NodeExecutionID: hub.execID, Level: "warn", Message: message,
-		}).Get(ctx, nil)
-	}
 	// Answered already: withdrawn, the pass would leave the approval's merges applied under an invalidated pass.
 	if hub.finalizing {
-		warn(fmt.Sprintf("%s %s again on newer input from %s; the decision being applied stands", names, runs, cause))
+		for _, label := range superseded {
+			if !slices.Contains(hub.supersededWhileApplying, label) {
+				hub.supersededWhileApplying = append(hub.supersededWhileApplying, label)
+			}
+		}
+		warnExecution(ctx, dbCtx, params.RunID, hub.execID,
+			fmt.Sprintf("%s %s again on newer input from %s; the decision being applied stands", names, runs, cause))
 		return uuid.Nil
 	}
+	if answersAny(snap, nodes, hubID, hub) {
+		warnExecution(ctx, dbCtx, params.RunID, hub.execID,
+			fmt.Sprintf("Escalation%s from %s withdrawn: %s %s again on newer input from %s", s, names, it, runs, cause))
+		return uuid.Nil
+	}
+	return withdrawPass(ctx, dbCtx, workloadCtx, params, snap, nodes, completions,
+		fmt.Sprintf("Withdrawn: %s, whose escalation%s this pass answered, %s again on newer input from %s; "+
+			"no escalation is left to answer", names, s, runs, cause))
+}
+
+// withdrawAfterRefusal withdraws, once the approval of the Supervisor's pass execID is refused and the pass waits
+// again, the escalations superseded while that approval was applied, and the pass with them if it answers none.
+func withdrawAfterRefusal(
+	ctx, dbCtx, workloadCtx workflow.Context, params DAGExecutorParams, snap *state.GraphRuntimeSnapshot,
+	nodes map[uuid.UUID]*nodeTracker, completions int, execID uuid.UUID,
+) {
+	hubID, hub := supervisorOf(snap, nodes)
+	if hub == nil || hub.execID != execID || len(hub.supersededWhileApplying) == 0 {
+		return
+	}
+	superseded := hub.supersededWhileApplying
+	hub.supersededWhileApplying = nil
+	names, s, it := joinLabels(superseded), "", "it"
+	if len(superseded) > 1 {
+		s, it = "s", "they"
+	}
+	if answersAny(snap, nodes, hubID, hub) {
+		warnExecution(ctx, dbCtx, params.RunID, hub.execID, fmt.Sprintf(
+			"Escalation%s from %s withdrawn: %s ran again while this pass's approval was being applied", s, names, it))
+		return
+	}
+	withdrawPass(ctx, dbCtx, workloadCtx, params, snap, nodes, completions, fmt.Sprintf(
+		"Withdrawn: %s, whose escalation%s this pass answered, ran again while this pass's approval was being applied; "+
+			"no escalation is left to answer", names, s))
+}
+
+// answersAny reports whether the Supervisor's pass, hub, still answers an escalation: one whose node has not run again.
+func answersAny(snap *state.GraphRuntimeSnapshot, nodes map[uuid.UUID]*nodeTracker, hubID uuid.UUID, hub *nodeTracker) bool {
 	for _, node := range snap.Nodes {
 		if t := nodes[node.TemplateNodeID]; t != nil && escalatesInto(t, hubID, hub) {
-			warn(fmt.Sprintf("Escalation%s from %s withdrawn: %s %s again on newer input from %s", s, names, it, runs, cause))
-			return uuid.Nil
+			return true
 		}
 	}
+	return false
+}
+
+// withdrawPass withdraws the Supervisor's open pass, which answers no escalation any more, logs message on it, and
+// returns its execution.
+func withdrawPass(
+	ctx, dbCtx, workloadCtx workflow.Context, params DAGExecutorParams, snap *state.GraphRuntimeSnapshot,
+	nodes map[uuid.UUID]*nodeTracker, completions int, message string,
+) uuid.UUID {
+	var activities *activity.Activities
+	logger := workflow.GetLogger(ctx)
+	hubID, hub := supervisorOf(snap, nodes)
 	// Stopped before any yield, as replaceStalePass does: an approval received meanwhile would start applying.
 	if hub.stopWait != nil {
 		hub.stopWait()
@@ -1889,9 +1956,16 @@ func withdrawEscalations(
 			logger.Warn("DeleteAgentJob on a withdrawn Supervisor pass failed (non-fatal)", "execID", hub.execID, "err", err)
 		}
 	}
-	warn(fmt.Sprintf("Withdrawn: %s, whose escalation%s this pass answered, %s again on newer input from %s; "+
-		"no escalation is left to answer", names, s, runs, cause))
+	warnExecution(ctx, dbCtx, params.RunID, hub.execID, message)
 	return hub.execID
+}
+
+// warnExecution writes message to execID's execution log as a warning.
+func warnExecution(ctx, dbCtx workflow.Context, runID, execID uuid.UUID, message string) {
+	var activities *activity.Activities
+	workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog, activity.WriteExecutionLogParams{
+		RunID: runID, NodeExecutionID: execID, Level: "warn", Message: message,
+	}).Get(ctx, nil)
 }
 
 // joinLabels names labels in a sentence: "a", "a and b", "a, b and c".
@@ -1982,10 +2056,20 @@ func waitForHumanDecision(
 	timeoutSecs int,
 	workerTaskQueue string,
 	finalizing *bool,
+	reopened workflow.Channel,
 ) {
 	finalizer := newGateFinalizer(ctx, acts, runID, execID, nodeID, workerTaskQueue, finalizing)
-	if held := finalizer.claimHeld(); held != "" && finalizer.settle(held, completionCh) {
-		return
+	// Sent before the gate waits again, so a decision received after the main loop withdraws the pass is dropped.
+	reopen := func() {
+		if reopened != nil {
+			reopened.Send(ctx, execID)
+		}
+	}
+	if held := finalizer.claimHeld(); held != "" {
+		if finalizer.settle(held, completionCh) {
+			return
+		}
+		reopen()
 	}
 
 	for {
@@ -2023,6 +2107,7 @@ func waitForHumanDecision(
 			if finalizer.settle(signal.ApprovalID, completionCh) {
 				return
 			}
+			reopen()
 			continue
 		}
 
