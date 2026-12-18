@@ -47,7 +47,7 @@ var ciSweeps = []simSweep{
 		pendingOwnerDecision: map[string]int{classMissedMultiEntry: 0, classJoinRedelivered: 3232,
 			classRoutePastJoin: 0, classStaleEscalation: 0, classRouted: 0}},
 	{minNodes: 3, maxNodes: 4, maxBack: 1, maxPasses: 2, maxStates: 20000, supervisor: true,
-		pendingOwnerDecision: map[string]int{classMissedMultiEntry: 0, classJoinRedelivered: 403,
+		pendingOwnerDecision: map[string]int{classMissedMultiEntry: 0, classJoinRedelivered: 390,
 			classRoutePastJoin: 0, classStaleEscalation: 0}},
 	{minNodes: 3, maxNodes: 5, maxBack: 1, maxPasses: 2, maxStates: 20000, fedEntry: true,
 		pendingOwnerDecision: map[string]int{classEntryPairStart: 2, classMissedMultiEntry: 0,
@@ -64,7 +64,7 @@ var largeSweeps = []simSweep{
 	{minNodes: 3, maxNodes: 6, maxBack: 1, maxPasses: 3, maxStates: 200000},
 	{minNodes: 3, maxNodes: 5, maxBack: 2, maxPasses: 2, maxStates: 200000},
 	{minNodes: 3, maxNodes: 4, maxBack: 1, maxPasses: 3, maxStates: 200000, supervisor: true,
-		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 55}},
+		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 0}},
 	{minNodes: 3, maxNodes: 5, maxBack: 1, maxPasses: 2, maxStates: 200000, supervisor: true,
 		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 0}},
 	{minNodes: 3, maxNodes: 4, maxBack: 2, maxPasses: 2, maxStates: 200000, supervisor: true,
@@ -389,9 +389,12 @@ const (
 	// the old escalation fed a join back through a loop. Only a route meeting a join fed by a loop.
 	classStaleEscalation = "a join ran while a node's earlier escalation was undecided, whose route then fed it"
 	// Two nodes before an entrypoint with two inputs, neither after the other, each lacked an input the other's work
-	// could bring back through it; the deadlock guard saw each could hold the other, held neither, and both started.
+	// could bring back through it; the deadlock guard saw each could hold the other, held neither, both started together.
 	// Older rules started both too, as seeds, missing that hold; an owner decision leaves it open.
 	classEntryPairStart = "two nodes feeding one entrypoint both started without an input either's work could bring back through it"
+	// Informational: the Supervisor's open pass still answered another escalation when this one was withdrawn,
+	// and then routed its node anyway.
+	classRoutedWithdrawn = "routed: the Supervisor routed a node whose escalation it answered had been withdrawn"
 )
 
 // simExample is one broken invariant, with the events that led to it.
@@ -405,7 +408,7 @@ type simRun struct {
 	snap       *state.GraphRuntimeSnapshot
 	decisions  [][]string
 	multiEntry bool
-	// entryPairs are the entrypoints with two or more forward inputs; inputs is, per node, its forward inputs.
+	// entryPairs is the sole entrypoint when it has two or more forward inputs; inputs is, per node, its forward inputs.
 	entryPairs uint64
 	inputs     []uint64
 	// tracked is every node that runs, by index: the template's nodes, then the Supervisor.
@@ -431,20 +434,25 @@ type simState struct {
 	nodes       map[uuid.UUID]*nodeTracker
 	follows     []uint64
 	startedWith []uint64
-	// firedWith is, per node, what its latest completed pass had started with.
-	firedWith []uint64
-	arrived   []uint64
-	routed    uint64
-	viaRoute  uint64
-	escalated uint64
+	// firedWith is, per node, what its latest completed pass had started with. startedAlong is, per node, the
+	// nodes started in the same step as its latest pass, and firedAlong those of its latest completed pass.
+	firedWith                []uint64
+	startedAlong, firedAlong []uint64
+	arrived                  []uint64
+	routed                   uint64
+	viaRoute                 uint64
+	escalated                uint64
 	// foresaw are the undecided escalations the rule held for at the node's latest start, and staleSeen
 	// those of nodes that had run again since. unforeseen, stale and pastJoin are the nodes whose work
 	// follows from a route it did not foresee, from a stale one, or from a node past it it did not cause.
-	foresaw     []uint64
-	staleSeen   []uint64
-	unforeseen  []uint64
-	stale       []uint64
-	pastJoin    []uint64
+	foresaw    []uint64
+	staleSeen  []uint64
+	unforeseen []uint64
+	stale      []uint64
+	pastJoin   []uint64
+	// withdrawn are the nodes whose escalation was withdrawn, as they ran again, while the Supervisor's open
+	// pass still answered another.
+	withdrawn   uint64
 	completions int
 	events      *simEvent
 }
@@ -462,10 +470,11 @@ func (s *simState) log(text string) {
 // clone shares the trackers, so a state replaces a tracker it changes instead of writing to it.
 func (s *simState) clone() *simState {
 	return &simState{nodes: maps.Clone(s.nodes), follows: slices.Clone(s.follows),
-		startedWith: slices.Clone(s.startedWith), firedWith: slices.Clone(s.firedWith), arrived: slices.Clone(s.arrived),
+		startedWith: slices.Clone(s.startedWith), firedWith: slices.Clone(s.firedWith),
+		startedAlong: slices.Clone(s.startedAlong), firedAlong: slices.Clone(s.firedAlong), arrived: slices.Clone(s.arrived),
 		routed: s.routed, viaRoute: s.viaRoute, escalated: s.escalated, foresaw: slices.Clone(s.foresaw),
 		staleSeen: slices.Clone(s.staleSeen), unforeseen: slices.Clone(s.unforeseen), stale: slices.Clone(s.stale),
-		pastJoin: slices.Clone(s.pastJoin), completions: s.completions, events: s.events}
+		pastJoin: slices.Clone(s.pastJoin), withdrawn: s.withdrawn, completions: s.completions, events: s.events}
 }
 
 func (r *simRun) record(class string, s *simState) {
@@ -483,7 +492,7 @@ func (r *simRun) record(class string, s *simState) {
 // key is everything the rule and the invariants read from a state, so equal keys explore alike.
 func (r *simRun) key(s *simState) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%x:%x:%x|", s.routed, s.viaRoute, s.escalated)
+	fmt.Fprintf(&b, "%x:%x:%x:%x|", s.routed, s.viaRoute, s.escalated, s.withdrawn)
 	for _, i := range r.tracked {
 		t, ok := s.nodes[simID(i)]
 		if !ok {
@@ -493,7 +502,7 @@ func (r *simRun) key(s *simState) string {
 		fmt.Fprintf(&b, "%s%d:%x:%x:%x:%x:%x:%x:%x:%x:", t.status, t.iteration, s.follows[i], s.startedWith[i],
 			s.arrived[i], s.foresaw[i], s.staleSeen[i], s.unforeseen[i], s.stale[i], s.pastJoin[i])
 		if r.entryPairs != 0 {
-			fmt.Fprintf(&b, "%x:", s.firedWith[i])
+			fmt.Fprintf(&b, "%x:%x:%x:", s.firedWith[i], s.startedAlong[i], s.firedAlong[i])
 		}
 		for _, j := range r.tracked {
 			if target, ok := s.nodes[simID(j)]; ok && completedInto(t, simID(j), target.activatedAt) {
@@ -561,7 +570,7 @@ func (r *simRun) explore(s *simState) {
 				with |= 1 << p
 			}
 		}
-		s.startedWith[i] = with
+		s.startedWith[i], s.startedAlong[i] = with, readyBits
 		t.status = "running"
 	}
 	var running []int
@@ -618,9 +627,9 @@ func (r *simRun) lateClass(redelivered bool, i int, s *simState, via uint64) str
 	return classMissed
 }
 
-// entryPairStart reports whether the late work reached i through an entrypoint e from the latest pass of k, i and
-// k both before e and neither after the other, where that pass had started without an input of k's: e's work
-// reaches every node, as validation requires of a sole entrypoint, so either could have held the other.
+// entryPairStart reports whether the late work reached i through the sole entrypoint e from the latest pass of k, i
+// and k both before e and neither after the other, where k's pass and i's started together, k's without an input of
+// its own: e's work reaches every node, as validation requires of a sole entrypoint, so either could hold the other.
 func (r *simRun) entryPairStart(i int, s *simState, via uint64) bool {
 	for _, e := range r.tracked {
 		if r.entryPairs&via&(1<<e) == 0 || r.after[i]&(1<<e) == 0 {
@@ -628,7 +637,8 @@ func (r *simRun) entryPairStart(i int, s *simState, via uint64) bool {
 		}
 		for _, k := range r.tracked {
 			sibling := k != i && r.after[k]&(1<<e) != 0 && r.after[i]&(1<<k) == 0 && r.after[k]&(1<<i) == 0
-			if sibling && via&(1<<k) != 0 && r.inputs[k]&^s.firedWith[k] != 0 {
+			together := s.startedAlong[i]&(1<<k) != 0 && s.firedAlong[k]&(1<<i) != 0
+			if sibling && together && via&(1<<k) != 0 && r.inputs[k]&^s.firedWith[k] != 0 {
 				return true
 			}
 		}
@@ -706,7 +716,7 @@ func (r *simRun) complete(s *simState, i int, decision string) bool {
 	t := new(nodeTracker)
 	*t = *s.nodes[id]
 	t.status, t.completedAt, t.firedTo = "completed", s.completions, targets
-	s.firedWith[i] = s.startedWith[i]
+	s.firedWith[i], s.firedAlong[i] = s.startedWith[i], s.startedAlong[i]
 	s.nodes[id] = t
 	var labels []string
 	for _, target := range targets {
@@ -717,6 +727,7 @@ func (r *simRun) complete(s *simState, i int, decision string) bool {
 		s.follows[k] &^= 1 << i
 	}
 	caused := s.follows[i] | 1<<i
+	withdrew := false
 	for _, target := range targets {
 		if target == simID(r.shape.n) {
 			continue
@@ -785,6 +796,13 @@ func (r *simRun) complete(s *simState, i int, decision string) bool {
 		if pass > r.sweep.maxPasses {
 			return false
 		}
+		// Its new pass supersedes an escalation it made that the Supervisor has not decided.
+		if exists && existing.status == "completed" && s.escalated&(1<<j) != 0 &&
+			s.nodes[simID(r.shape.hub())].status != "completed" {
+			s.escalated &^= 1 << j
+			s.withdrawn |= 1 << j
+			withdrew = true
+		}
 		s.nodes[target] = &nodeTracker{status: "pending", iteration: pass, activatedAt: activatedAt}
 		s.follows[j] = caused
 		s.arrived[j] = 1 << i
@@ -798,14 +816,37 @@ func (r *simRun) complete(s *simState, i int, decision string) bool {
 	}
 	switch {
 	case i == r.shape.hub():
-		s.escalated = 0
-		for k := range s.foresaw {
-			s.foresaw[k], s.staleSeen[k] = 0, 0
+		for _, target := range targets {
+			if j := nodeIndex(target); s.withdrawn&(1<<j) != 0 {
+				r.record(classRoutedWithdrawn, s)
+			}
 		}
+		r.decided(s)
 	case strings.EqualFold(decision, EscalateDecision):
 		s.escalated |= 1 << i
 	}
+	// A Supervisor pass that answers no escalation any more is withdrawn: it ends with no decision.
+	if hub := simID(r.shape.hub()); withdrew && s.escalated == 0 {
+		if t, ok := s.nodes[hub]; ok && t.status != "completed" {
+			s.log("sup withdrawn")
+			withdrawnHub := *t
+			withdrawnHub.status, withdrawnHub.completedAt, withdrawnHub.firedTo = "completed", s.completions, nil
+			s.nodes[hub] = &withdrawnHub
+			for k := range s.follows {
+				s.follows[k] &^= 1 << r.shape.hub()
+			}
+			r.decided(s)
+		}
+	}
 	return true
+}
+
+// decided clears what the Supervisor's open pass answered: it decided, or was withdrawn.
+func (r *simRun) decided(s *simState) {
+	s.escalated, s.withdrawn = 0, 0
+	for k := range s.foresaw {
+		s.foresaw[k], s.staleSeen[k] = 0, 0
+	}
 }
 
 // multiEntryLoop reports whether some loop, at any depth, is entered at more than one node, where its
@@ -889,10 +930,8 @@ func (r *simRun) run() {
 	for _, edge := range forwardEdges(r.snap) {
 		r.inputs[nodeIndex(edge.TargetNodeID)] |= 1 << nodeIndex(edge.SourceNodeID)
 	}
-	for i := 0; i < r.shape.n; i++ {
-		if r.shape.isEntry(i) && bits.OnesCount64(r.inputs[i]) >= 2 {
-			r.entryPairs |= 1 << i
-		}
+	if e := r.shape.fedEntry; e > 0 && bits.OnesCount64(r.inputs[e]) >= 2 {
+		r.entryPairs = 1 << e
 	}
 	for _, a := range r.tracked {
 		for id := range walk([]uuid.UUID{simID(a)}, readinessEdges(r.snap), nil) {
@@ -903,7 +942,8 @@ func (r *simRun) run() {
 		}
 	}
 	s := &simState{nodes: map[uuid.UUID]*nodeTracker{}, follows: make([]uint64, size),
-		startedWith: make([]uint64, size), firedWith: make([]uint64, size), arrived: make([]uint64, size),
+		startedWith: make([]uint64, size), firedWith: make([]uint64, size), startedAlong: make([]uint64, size),
+		firedAlong: make([]uint64, size), arrived: make([]uint64, size),
 		foresaw:   make([]uint64, size),
 		staleSeen: make([]uint64, size), unforeseen: make([]uint64, size), stale: make([]uint64, size),
 		pastJoin: make([]uint64, size)}
@@ -1003,6 +1043,26 @@ func TestJoinRuleHoldsOnEverySmallTemplate(t *testing.T) {
 	}
 	for _, sweep := range ciSweeps {
 		checkSweep(t, sweep, true)
+	}
+}
+
+// TestStaleEscalationIsWithdrawnInTheSmallestTemplate: the smallest template where a join ran while an
+// escalation whose node had run again was undecided, and that escalation's route then fed it, needs three
+// passes, which the CI sweeps stop short of. The escalation is withdrawn instead, in every completion order.
+func TestStaleEscalationIsWithdrawnInTheSmallestTemplate(t *testing.T) {
+	sh := simShape{n: 4, entries: 2, preds: [][]int{nil, nil, {0}, {0}}, branch: make([]bool, 4),
+		back: []simBack{{from: 3, to: 2, cond: true}}, supervisor: true}
+	snap, decisions := sh.snapshot()
+	r := &simRun{shape: sh, snap: snap, decisions: decisions, multiEntry: multiEntryLoop(snap),
+		sweep: simSweep{maxPasses: 3, maxStates: 200000}, seen: map[string]bool{}, found: map[string]simExample{}}
+	r.run()
+	if r.capped {
+		t.Fatalf("%s hit the state bound", sh)
+	}
+	for _, class := range []string{classStaleEscalation, classRoutePastJoin, classMissed, classStuck} {
+		if example, ok := r.found[class]; ok {
+			t.Errorf("%s: %s\n  events: %s", sh, class, strings.Join(example.events, "; "))
+		}
 	}
 }
 

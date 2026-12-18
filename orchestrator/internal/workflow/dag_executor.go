@@ -1490,6 +1490,8 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 				tracker.firedTo = targets
 				tracker.firedEdges = firedEdgeIDs
 
+				hubID, hub := supervisorOf(snap, nodes)
+				var superseded []string
 				for _, targetID := range targets {
 					targetNode, _ := GetNodeByID(snap, targetID)
 					// End never runs: the edge into it only finishes its path.
@@ -1551,6 +1553,11 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					// Without its row the target would run under a nil execution id that every API
 					// call refuses. Failing the completing node instead leaves it retryable.
 					if createErr != nil {
+						// A node this completion already ran again still supersedes its escalation.
+						if len(superseded) > 0 {
+							delete(pauseInterrupted, withdrawEscalations(ctx, dbCtx, workloadCtx, params, snap, nodes,
+								completions, superseded, snapshotNode.Label))
+						}
 						tracker.status = "failed"
 						errMsg := fmt.Sprintf("failed to activate %s: %v", targetNode.Label, createErr)
 						workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
@@ -1605,12 +1612,20 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 						reviewPass:  reviewPass,
 						activatedAt: activatedAt,
 					}
+					// Only once its pass exists: a node whose create is refused has not run again, so its escalation stands.
+					if exists && escalatesInto(existingTracker, hubID, hub) {
+						superseded = append(superseded, targetNode.Label)
+					}
 					// After the create, not before: a refused create must leave the busy pass running.
 					// Stopped first, a gate would wait on nothing and its node would never finish.
 					if stale != nil {
 						delete(pauseInterrupted, stale.execID)
 						replaceStalePass(ctx, dbCtx, workloadCtx, params, snap, stale, targetID, snapshotNode.Label)
 					}
+				}
+				if len(superseded) > 0 {
+					delete(pauseInterrupted, withdrawEscalations(ctx, dbCtx, workloadCtx, params, snap, nodes,
+						completions, superseded, snapshotNode.Label))
 				}
 			})
 
@@ -1807,6 +1822,84 @@ func replaceStalePass(
 			Message: fmt.Sprintf("Replaced by newer input from %s; this pass is invalidated", cause),
 		},
 	).Get(ctx, nil)
+}
+
+// supervisorOf returns the template's Supervisor and its tracker, nil until it is first activated.
+func supervisorOf(snap *state.GraphRuntimeSnapshot, nodes map[uuid.UUID]*nodeTracker) (uuid.UUID, *nodeTracker) {
+	hub, ok := FindRoutingHub(snap)
+	if !ok {
+		return uuid.Nil, nil
+	}
+	return hub.TemplateNodeID, nodes[hub.TemplateNodeID]
+}
+
+// withdrawEscalations says that the escalations of the nodes labelled superseded, which run again on newer
+// input from cause, are no longer the Supervisor's to answer, and withdraws its open pass once it answers
+// none. It returns the withdrawn pass's execution, or uuid.Nil.
+func withdrawEscalations(
+	ctx, dbCtx, workloadCtx workflow.Context, params DAGExecutorParams, snap *state.GraphRuntimeSnapshot,
+	nodes map[uuid.UUID]*nodeTracker, completions int, superseded []string, cause string,
+) uuid.UUID {
+	var activities *activity.Activities
+	logger := workflow.GetLogger(ctx)
+	hubID, hub := supervisorOf(snap, nodes)
+	if hub == nil || hub.status == "completed" {
+		return uuid.Nil
+	}
+	names, s, runs, it := joinLabels(superseded), "", "runs", "it"
+	if len(superseded) > 1 {
+		s, runs, it = "s", "run", "they"
+	}
+	warn := func(message string) {
+		workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog, activity.WriteExecutionLogParams{
+			RunID: params.RunID, NodeExecutionID: hub.execID, Level: "warn", Message: message,
+		}).Get(ctx, nil)
+	}
+	// Answered already: withdrawn, the pass would leave the approval's merges applied under an invalidated pass.
+	if hub.finalizing {
+		warn(fmt.Sprintf("%s %s again on newer input from %s; the decision being applied stands", names, runs, cause))
+		return uuid.Nil
+	}
+	for _, node := range snap.Nodes {
+		if t := nodes[node.TemplateNodeID]; t != nil && escalatesInto(t, hubID, hub) {
+			warn(fmt.Sprintf("Escalation%s from %s withdrawn: %s %s again on newer input from %s", s, names, it, runs, cause))
+			return uuid.Nil
+		}
+	}
+	// Stopped before any yield, as replaceStalePass does: an approval received meanwhile would start applying.
+	if hub.stopWait != nil {
+		hub.stopWait()
+	}
+	// The withdrawn pass keeps no execution, so a completion still in flight from it is ignored.
+	nodes[hubID] = &nodeTracker{
+		status: "completed", iteration: hub.iteration, reviewPass: hub.reviewPass, activatedAt: hub.activatedAt,
+		completedAt: completions, voidedIteration: hub.voidedIteration,
+	}
+	// Stamped before the workload is deleted, so a callback still in flight meets an invalidated execution.
+	if err := workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
+		activity.UpdateNodeExecStatusParams{RunID: params.RunID, NodeExecutionID: hub.execID, Status: "invalidated"},
+	).Get(ctx, nil); err != nil {
+		logger.Warn("UpdateNodeExecutionStatus(invalidated) on a withdrawn Supervisor pass failed (non-fatal)",
+			"execID", hub.execID, "err", err)
+	}
+	if node, ok := GetNodeByID(snap, hubID); ok && node.ExecutorType != "human" && hub.status == "running" {
+		if err := workflow.ExecuteActivity(workloadCtx, activities.DeleteAgentJob,
+			activity.DeleteAgentJobParams{RunID: params.RunID, NodeExecutionID: hub.execID},
+		).Get(ctx, nil); err != nil {
+			logger.Warn("DeleteAgentJob on a withdrawn Supervisor pass failed (non-fatal)", "execID", hub.execID, "err", err)
+		}
+	}
+	warn(fmt.Sprintf("Withdrawn: %s, whose escalation%s this pass answered, %s again on newer input from %s; "+
+		"no escalation is left to answer", names, s, runs, cause))
+	return hub.execID
+}
+
+// joinLabels names labels in a sentence: "a", "a and b", "a, b and c".
+func joinLabels(labels []string) string {
+	if len(labels) < 2 {
+		return strings.Join(labels, "")
+	}
+	return strings.Join(labels[:len(labels)-1], ", ") + " and " + labels[len(labels)-1]
 }
 
 // keepAnsweredGate drops input from sender to a gate whose approval is being applied, and says so in

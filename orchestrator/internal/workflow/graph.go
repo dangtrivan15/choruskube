@@ -109,11 +109,15 @@ func (r *joinRule) live(id uuid.UUID) bool {
 	if !ok {
 		return false
 	}
-	if t.status != "completed" {
-		return true
-	}
-	return r.hub != nil && r.hub.status != "completed" && t.completedAt >= r.hub.activatedAt &&
-		slices.Contains(t.firedTo, r.hubID)
+	return t.status != "completed" || escalatesInto(t, r.hubID, r.hub)
+}
+
+// escalatesInto reports whether t's latest pass completed into an escalation that hub, the Supervisor's
+// tracker, has not decided: its open pass began at or before that completion. A new pass of t replaces
+// its tracker, so the escalation stops counting once t runs again, and the executor withdraws it.
+func escalatesInto(t *nodeTracker, hubID uuid.UUID, hub *nodeTracker) bool {
+	return hub != nil && hub.status != "completed" && t.status == "completed" &&
+		t.completedAt >= hub.activatedAt && slices.Contains(t.firedTo, hubID)
 }
 
 // cannotBeHeld reports whether a live node is past readiness, or pending while nothing else live can
