@@ -823,7 +823,9 @@ func (r *simRun) complete(s *simState, i int, decision string) bool {
 		}
 		r.decided(s)
 	case strings.EqualFold(decision, EscalateDecision):
+		// A new escalation is no longer the withdrawn one, so a route answering it is not routed after withdrawal.
 		s.escalated |= 1 << i
+		s.withdrawn &^= 1 << i
 	}
 	// A Supervisor pass that answers no escalation any more is withdrawn: it ends with no decision.
 	if hub := simID(r.shape.hub()); withdrew && s.escalated == 0 {

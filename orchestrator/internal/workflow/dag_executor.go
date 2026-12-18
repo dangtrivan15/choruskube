@@ -109,9 +109,9 @@ type nodeTracker struct {
 	// dropped lists the nodes whose input reached this pass while its approval was applied. The
 	// pass never takes it in, so their edges into it must not read as arrived.
 	dropped []uuid.UUID
-	// supersededWhileApplying names, on the Supervisor's tracker, the nodes whose escalation it answered that ran
-	// again while its approval was applied. Refused, the approval leaves the pass waiting again; they are withdrawn then.
-	supersededWhileApplying []string
+	// supersededWhileApplying lists, on the Supervisor's tracker, the escalations it answered whose nodes ran again
+	// while its approval was applied. Once that approval is refused or fails, they are withdrawn.
+	supersededWhileApplying []supersession
 }
 
 // nextIteration is the iteration of the node's next row.
@@ -1266,6 +1266,9 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 								"err", cleanErr)
 						}
 					}
+					// After the failed write, which already voided the approval: a Supervisor pass whose finalize failed
+					// may answer only escalations superseded while it was applied. Any other node keeps none.
+					withdrawKept(ctx, dbCtx, workloadCtx, params, snap, nodes, completions, tracker.execID)
 					return
 				}
 
@@ -1503,7 +1506,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 				tracker.firedEdges = firedEdgeIDs
 
 				hubID, hub := supervisorOf(snap, nodes)
-				var superseded []string
+				var superseded []supersession
 				for _, targetID := range targets {
 					targetNode, _ := GetNodeByID(snap, targetID)
 					// End never runs: the edge into it only finishes its path.
@@ -1567,8 +1570,8 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					if createErr != nil {
 						// A node this completion already ran again still supersedes its escalation.
 						if len(superseded) > 0 {
-							delete(pauseInterrupted, withdrawEscalations(ctx, dbCtx, workloadCtx, params, snap, nodes,
-								completions, superseded, snapshotNode.Label))
+							delete(pauseInterrupted,
+								withdrawEscalations(ctx, dbCtx, workloadCtx, params, snap, nodes, completions, superseded))
 						}
 						tracker.status = "failed"
 						errMsg := fmt.Sprintf("failed to activate %s: %v", targetNode.Label, createErr)
@@ -1626,7 +1629,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					}
 					// Only once its pass exists: a node whose create is refused has not run again, so its escalation stands.
 					if exists && escalatesInto(existingTracker, hubID, hub) {
-						superseded = append(superseded, targetNode.Label)
+						superseded = append(superseded, supersession{node: targetNode.Label, sender: snapshotNode.Label})
 					}
 					// After the create, not before: a refused create must leave the busy pass running.
 					// Stopped first, a gate would wait on nothing and its node would never finish.
@@ -1636,8 +1639,8 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					}
 				}
 				if len(superseded) > 0 {
-					delete(pauseInterrupted, withdrawEscalations(ctx, dbCtx, workloadCtx, params, snap, nodes,
-						completions, superseded, snapshotNode.Label))
+					delete(pauseInterrupted,
+						withdrawEscalations(ctx, dbCtx, workloadCtx, params, snap, nodes, completions, superseded))
 				}
 			})
 
@@ -1655,7 +1658,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 			selector.AddReceive(reopenedCh, func(ch workflow.ReceiveChannel, more bool) {
 				var execID uuid.UUID
 				ch.Receive(ctx, &execID)
-				withdrawAfterRefusal(ctx, dbCtx, workloadCtx, params, snap, nodes, completions, execID)
+				withdrawKept(ctx, dbCtx, workloadCtx, params, snap, nodes, completions, execID)
 			})
 
 			// Also listen for pause
@@ -1812,35 +1815,38 @@ func replaceStalePass(
 	ctx, dbCtx, workloadCtx workflow.Context, params DAGExecutorParams, snap *state.GraphRuntimeSnapshot,
 	stale *nodeTracker, nodeID uuid.UUID, cause string,
 ) {
+	stopPass(ctx, dbCtx, workloadCtx, params, snap, stale, nodeID,
+		fmt.Sprintf("Replaced by newer input from %s; this pass is invalidated", cause))
+}
+
+// stopPass stops t's pass of nodeID, invalidates it, deletes its workload if it runs one, and logs message on it.
+func stopPass(
+	ctx, dbCtx, workloadCtx workflow.Context, params DAGExecutorParams, snap *state.GraphRuntimeSnapshot,
+	t *nodeTracker, nodeID uuid.UUID, message string,
+) {
 	var activities *activity.Activities
 	logger := workflow.GetLogger(ctx)
 	// Stopped before any yield here, as an approval received meanwhile would start applying on a gate
-	// being replaced. The caller's create yields earlier; the caller re-checks finalizing after it.
-	if stale.stopWait != nil {
-		stale.stopWait()
+	// being stopped. A caller that yields earlier re-checks finalizing after it.
+	if t.stopWait != nil {
+		t.stopWait()
 	}
 	// Stamped before the workload is deleted, as a pause does, so a callback still in flight meets an
 	// invalidated execution rather than a running one.
 	if err := workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
-		activity.UpdateNodeExecStatusParams{RunID: params.RunID, NodeExecutionID: stale.execID, Status: "invalidated"},
+		activity.UpdateNodeExecStatusParams{RunID: params.RunID, NodeExecutionID: t.execID, Status: "invalidated"},
 	).Get(ctx, nil); err != nil {
-		logger.Warn("UpdateNodeExecutionStatus(invalidated) on replacement failed (non-fatal)",
-			"nodeID", nodeID, "execID", stale.execID, "err", err)
+		logger.Warn("UpdateNodeExecutionStatus(invalidated) on a stopped pass failed (non-fatal)",
+			"nodeID", nodeID, "execID", t.execID, "err", err)
 	}
-	if node, ok := GetNodeByID(snap, nodeID); ok && node.ExecutorType != "human" {
+	if node, ok := GetNodeByID(snap, nodeID); ok && node.ExecutorType != "human" && t.status == "running" {
 		if err := workflow.ExecuteActivity(workloadCtx, activities.DeleteAgentJob,
-			activity.DeleteAgentJobParams{RunID: params.RunID, NodeExecutionID: stale.execID},
+			activity.DeleteAgentJobParams{RunID: params.RunID, NodeExecutionID: t.execID},
 		).Get(ctx, nil); err != nil {
-			logger.Warn("DeleteAgentJob on replacement failed (non-fatal)",
-				"nodeID", nodeID, "execID", stale.execID, "err", err)
+			logger.Warn("DeleteAgentJob on a stopped pass failed (non-fatal)", "nodeID", nodeID, "execID", t.execID, "err", err)
 		}
 	}
-	workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
-		activity.WriteExecutionLogParams{
-			RunID: params.RunID, NodeExecutionID: stale.execID, Level: "warn",
-			Message: fmt.Sprintf("Replaced by newer input from %s; this pass is invalidated", cause),
-		},
-	).Get(ctx, nil)
+	warnExecution(ctx, dbCtx, params.RunID, t.execID, message)
 }
 
 // supervisorOf returns the template's Supervisor and its tracker, nil until it is first activated.
@@ -1852,45 +1858,35 @@ func supervisorOf(snap *state.GraphRuntimeSnapshot, nodes map[uuid.UUID]*nodeTra
 	return hub.TemplateNodeID, nodes[hub.TemplateNodeID]
 }
 
-// withdrawEscalations says that the escalations of the nodes labelled superseded, which run again on newer
-// input from cause, are no longer the Supervisor's to answer, and withdraws its open pass once it answers
-// none. It returns the withdrawn pass's execution, or uuid.Nil.
+// withdrawEscalations says that the superseded escalations, whose nodes run again on newer input, are no longer
+// the Supervisor's to answer, and withdraws its open pass once it answers none. It returns the withdrawn pass's
+// execution, or uuid.Nil.
 func withdrawEscalations(
 	ctx, dbCtx, workloadCtx workflow.Context, params DAGExecutorParams, snap *state.GraphRuntimeSnapshot,
-	nodes map[uuid.UUID]*nodeTracker, completions int, superseded []string, cause string,
+	nodes map[uuid.UUID]*nodeTracker, completions int, superseded []supersession,
 ) uuid.UUID {
 	hubID, hub := supervisorOf(snap, nodes)
 	if hub == nil || hub.status == "completed" {
 		return uuid.Nil
 	}
-	names, s, runs, it := joinLabels(superseded), "", "runs", "it"
-	if len(superseded) > 1 {
-		s, runs, it = "s", "run", "they"
-	}
+	words := wordWithdrawal(superseded)
 	// Answered already: withdrawn, the pass would leave the approval's merges applied under an invalidated pass.
 	if hub.finalizing {
-		for _, label := range superseded {
-			if !slices.Contains(hub.supersededWhileApplying, label) {
-				hub.supersededWhileApplying = append(hub.supersededWhileApplying, label)
-			}
-		}
-		warnExecution(ctx, dbCtx, params.RunID, hub.execID,
-			fmt.Sprintf("%s %s again on newer input from %s; the decision being applied stands", names, runs, cause))
+		hub.supersededWhileApplying = append(hub.supersededWhileApplying, superseded...)
+		warnExecution(ctx, dbCtx, params.RunID, hub.execID, words.stands())
 		return uuid.Nil
 	}
 	if answersAny(snap, nodes, hubID, hub) {
-		warnExecution(ctx, dbCtx, params.RunID, hub.execID,
-			fmt.Sprintf("Escalation%s from %s withdrawn: %s %s again on newer input from %s", s, names, it, runs, cause))
+		warnExecution(ctx, dbCtx, params.RunID, hub.execID, words.partial())
 		return uuid.Nil
 	}
-	return withdrawPass(ctx, dbCtx, workloadCtx, params, snap, nodes, completions,
-		fmt.Sprintf("Withdrawn: %s, whose escalation%s this pass answered, %s again on newer input from %s; "+
-			"no escalation is left to answer", names, s, runs, cause))
+	return withdrawPass(ctx, dbCtx, workloadCtx, params, snap, nodes, completions, words.full())
 }
 
-// withdrawAfterRefusal withdraws, once the approval of the Supervisor's pass execID is refused and the pass waits
-// again, the escalations superseded while that approval was applied, and the pass with them if it answers none.
-func withdrawAfterRefusal(
+// withdrawKept withdraws the escalations superseded while the approval of the Supervisor's pass execID was applied,
+// once that approval no longer is: refused, so the pass waits again, or failed with the pass. The pass goes with
+// them if it answers none.
+func withdrawKept(
 	ctx, dbCtx, workloadCtx workflow.Context, params DAGExecutorParams, snap *state.GraphRuntimeSnapshot,
 	nodes map[uuid.UUID]*nodeTracker, completions int, execID uuid.UUID,
 ) {
@@ -1898,20 +1894,13 @@ func withdrawAfterRefusal(
 	if hub == nil || hub.execID != execID || len(hub.supersededWhileApplying) == 0 {
 		return
 	}
-	superseded := hub.supersededWhileApplying
+	words := wordWithdrawal(hub.supersededWhileApplying)
 	hub.supersededWhileApplying = nil
-	names, s, it := joinLabels(superseded), "", "it"
-	if len(superseded) > 1 {
-		s, it = "s", "they"
-	}
 	if answersAny(snap, nodes, hubID, hub) {
-		warnExecution(ctx, dbCtx, params.RunID, hub.execID, fmt.Sprintf(
-			"Escalation%s from %s withdrawn: %s ran again while this pass's approval was being applied", s, names, it))
+		warnExecution(ctx, dbCtx, params.RunID, hub.execID, words.partial())
 		return
 	}
-	withdrawPass(ctx, dbCtx, workloadCtx, params, snap, nodes, completions, fmt.Sprintf(
-		"Withdrawn: %s, whose escalation%s this pass answered, ran again while this pass's approval was being applied; "+
-			"no escalation is left to answer", names, s))
+	withdrawPass(ctx, dbCtx, workloadCtx, params, snap, nodes, completions, words.full())
 }
 
 // answersAny reports whether the Supervisor's pass, hub, still answers an escalation: one whose node has not run again.
@@ -1930,34 +1919,51 @@ func withdrawPass(
 	ctx, dbCtx, workloadCtx workflow.Context, params DAGExecutorParams, snap *state.GraphRuntimeSnapshot,
 	nodes map[uuid.UUID]*nodeTracker, completions int, message string,
 ) uuid.UUID {
-	var activities *activity.Activities
-	logger := workflow.GetLogger(ctx)
 	hubID, hub := supervisorOf(snap, nodes)
-	// Stopped before any yield, as replaceStalePass does: an approval received meanwhile would start applying.
-	if hub.stopWait != nil {
-		hub.stopWait()
-	}
 	// The withdrawn pass keeps no execution, so a completion still in flight from it is ignored.
 	nodes[hubID] = &nodeTracker{
 		status: "completed", iteration: hub.iteration, reviewPass: hub.reviewPass, activatedAt: hub.activatedAt,
 		completedAt: completions, voidedIteration: hub.voidedIteration,
 	}
-	// Stamped before the workload is deleted, so a callback still in flight meets an invalidated execution.
-	if err := workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
-		activity.UpdateNodeExecStatusParams{RunID: params.RunID, NodeExecutionID: hub.execID, Status: "invalidated"},
-	).Get(ctx, nil); err != nil {
-		logger.Warn("UpdateNodeExecutionStatus(invalidated) on a withdrawn Supervisor pass failed (non-fatal)",
-			"execID", hub.execID, "err", err)
-	}
-	if node, ok := GetNodeByID(snap, hubID); ok && node.ExecutorType != "human" && hub.status == "running" {
-		if err := workflow.ExecuteActivity(workloadCtx, activities.DeleteAgentJob,
-			activity.DeleteAgentJobParams{RunID: params.RunID, NodeExecutionID: hub.execID},
-		).Get(ctx, nil); err != nil {
-			logger.Warn("DeleteAgentJob on a withdrawn Supervisor pass failed (non-fatal)", "execID", hub.execID, "err", err)
+	stopPass(ctx, dbCtx, workloadCtx, params, snap, hub, hubID, message)
+	return hub.execID
+}
+
+// supersession is an escalation the Supervisor's pass answered whose node runs again on newer input from sender.
+type supersession struct{ node, sender string }
+
+// withdrawalWords words supersessions in the Supervisor's log: the nodes and senders in the order they came, each
+// named once, with the number the nodes take.
+type withdrawalWords struct{ names, s, runs, it, from string }
+
+func wordWithdrawal(superseded []supersession) withdrawalWords {
+	var nodes, senders []string
+	for _, sup := range superseded {
+		if !slices.Contains(nodes, sup.node) {
+			nodes = append(nodes, sup.node)
+		}
+		if !slices.Contains(senders, sup.sender) {
+			senders = append(senders, sup.sender)
 		}
 	}
-	warnExecution(ctx, dbCtx, params.RunID, hub.execID, message)
-	return hub.execID
+	w := withdrawalWords{names: joinLabels(nodes), runs: "runs", it: "it", from: joinLabels(senders)}
+	if len(nodes) > 1 {
+		w.s, w.runs, w.it = "s", "run", "they"
+	}
+	return w
+}
+
+func (w withdrawalWords) stands() string {
+	return fmt.Sprintf("%s %s again on newer input from %s; the decision being applied stands", w.names, w.runs, w.from)
+}
+
+func (w withdrawalWords) partial() string {
+	return fmt.Sprintf("Escalation%s from %s withdrawn: %s %s again on newer input from %s", w.s, w.names, w.it, w.runs, w.from)
+}
+
+func (w withdrawalWords) full() string {
+	return fmt.Sprintf("Withdrawn: %s, whose escalation%s this pass answered, %s again on newer input from %s; "+
+		"no escalation is left to answer", w.names, w.s, w.runs, w.from)
 }
 
 // warnExecution writes message to execID's execution log as a warning.
