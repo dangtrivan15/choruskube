@@ -76,7 +76,7 @@ loop activated again. An operator retry, a quota requeue, a pause recovery, a la
 quota stays running. A completed node is also live while the Supervisor has not decided the escalation it completed into
 (the Supervisor has not completed, and its current pass began at or before that completion): the route may run it again,
 and a join that ran without it would run twice. This is **escalation liveness**. It lasts only while the node's latest
-pass is the one that escalated: once the node runs again on newer input, its new pass replaces that one, and the
+pass is the one that escalated: once the node runs again on newer input, its new pass supersedes that one, and the
 escalation is withdrawn (below).
 
 **Still reached:** a live node reaches the predecessor over forward edges, or a live node that **cannot be held**
@@ -105,8 +105,10 @@ one needs them when a forward input from them has not completed into its pass. A
 needs them when it has any forward input from them, as its next pass is new. An entrypoint needs them only when it is
 completed or never activated and fed by them alone.
 
-**Cannot be held:** past readiness, an entrypoint, or pending without a send-back wait and lacking no forward input that
-another live node, bar a pending one downstream of it, reaches by the first walk. The rule cannot deadlock:
+**Cannot be held:** past readiness, an entrypoint, or pending, waiting on no send-back predecessor past readiness, and
+lacking no forward input that another live node, bar a pending one downstream of it, reaches by the first walk. This
+test is the rule's **deadlock guard**. It does not consult the second walk, which starts from the nodes it admits. The
+rule cannot deadlock:
 
 - neither forward reach nor the first walk holds such a node, so with one that nothing else holds the run progresses;
 - the second walk can hold one, but it starts only at a node past readiness, which progresses without the waiter, or at
@@ -115,9 +117,13 @@ another live node, bar a pending one downstream of it, reaches by the first walk
 - without such a node, only the acyclic forward edges hold, so every chain of waits ends at a node that runs;
 - a send-back wait is on a node past readiness, which progresses without the waiter, or comes from the second walk.
 
-The send-back edges are the template's own; nothing is inferred. Without a route the second walk changes little: the CI
-sweep without a Supervisor and the large one at 6 nodes count the same states and classes as the rule before it, and the
-large sweep with two edges back holds more, its multi-entry templates down from 6,285 to 6,179.
+The send-back edges are the template's own; nothing is inferred. Without a route, against the rule before the second
+walk and the downstream exception for an entrypoint:
+
+- the CI sweep with neither a Supervisor nor an entrypoint with inputs, and the large one at 6 nodes, count the same
+  states and classes;
+- the large sweep with two edges back holds more, its multi-entry templates down from 6,285 to 6,179;
+- the CI sweep without a Supervisor whose entrypoint has inputs goes from 141 missed templates to 0.
 
 ### Stuck nodes fail the run
 
@@ -305,17 +311,17 @@ one entrypoint has inputs.
 escalation it had dropped. It is reported, not bounded: the Supervisor may route any node.
 
 The CI sweeps take about 6 s together; with a Supervisor they stop at 4 nodes, as 5 take minutes. They fail on a stuck,
-missed or capped template, or on a class above its bound: multi-entry and both route classes at 0, join re-run at its
-count, entry pair at its count where the entrypoint has inputs, and `routed` at 0 without a Supervisor, which checks
-that these three need one. A class below its bound passes with a log line to lower it. CI also runs the smallest
-template that showed a stale escalation, which needs 3 passes, in every completion order
-(`TestStaleEscalationIsWithdrawnInTheSmallestTemplate`).
+missed or capped template, or on a class above its bound: multi-entry, route past a join and stale escalation at 0, join
+re-run at its count, entry pair at its count where the entrypoint has inputs, and routed at 0 without a Supervisor,
+which checks that routed, route past a join and stale escalation need one. A class below its bound passes with a log
+line to lower it. CI also runs the smallest template that showed a stale escalation, which needs 3 passes, in every
+completion order (`TestStaleEscalationIsWithdrawnInTheSmallestTemplate`).
 
 `CHORUSKUBE_JOIN_SWEEP=large` runs the large sweeps instead, in about 700 s. They fail only on a capped template and
-report the rest. Those with a Supervisor bound both route classes at 0, the one whose entrypoint has inputs also
-multi-entry at 0 and entry pair at 63, and each logs a rise. One step past their bounds does not fit a run of about 90
-minutes: with a Supervisor, 5 nodes at 3 passes is estimated at over 100 minutes alone and 5 nodes with 2 edges back at
-about 90, and 4 nodes with 2 edges back at 3 passes outgrows the per-template state bound.
+report the rest. Those with a Supervisor bound route past a join and stale escalation at 0, the one whose entrypoint has
+inputs also multi-entry at 0 and entry pair at 63, and each logs a rise. One step past their bounds does not fit a run
+of about 90 minutes: with a Supervisor, 5 nodes at 3 passes is estimated at over 100 minutes alone and 5 nodes with 2
+edges back at about 90, and 4 nodes with 2 edges back at 3 passes outgrows the per-template state bound.
 
 **Two mutants of rules above are plain misses** on the CI sweep with a Supervisor: a replaced pass taking a fresh
 activation, with 80 missed and 8 multi-entry templates, and escalation liveness switched off, with 642 and 113.
@@ -371,11 +377,11 @@ newest input wins.
 
 ### Two nodes before an entrypoint start together
 
-The class is `classEntryPairStart`. Two sibling nodes, neither after the other, lie before an entrypoint, and each
-lacks an input that the other's work can bring back through it. Each could hold the other only over a send-back, and
-the readiness walks start only at a node that cannot be held, which is what keeps the rule from deadlocking. Neither is
-one, so neither holds the other, and both start together. The first to finish comes back around through the
-entrypoint, which starts on any input, and replaces the other's pass.
+The class is `classEntryPairStart`. Two sibling nodes, neither after the other, lie before an entrypoint, and each lacks
+an input that the other's work can bring back through it. Each could hold the other only over a send-back, and the
+readiness walks start only at a node that cannot be held: the deadlock guard. As each could be held by the other, the
+guard admits neither, so neither holds the other, and both start together. The first to finish comes back around through
+the entrypoint, which starts on any input, and replaces the other's pass.
 
 Smallest: `entry=n4 edges=[n0>n1 n0>n2 n1>n2 n0>n3 n1>n3 n2>n4 n3>n4 n4>n0(always)] choosing=[n0]`, with the events
 `start n4; n4 "" → [n0]; start n0; n0 "f0" → [n1]; start n1; n1 "" → [n2 n3]; start n2; start n3; n2 "" → [n4]; start
@@ -385,13 +391,14 @@ without their input: `entry=n3 edges=[n0>n1 n0>n2 n1>n3 n2>n3 n3>n0(back)] super
 
 It is bounded at 2 templates in the CI sweep without a Supervisor, 1 with one, and 63 in the large sweep, all in the
 sweeps whose entrypoint has inputs. It predates the second walk: the rule before it started both as well, taking each as
-a node that cannot be held, since it took every node after a waiting one, an entrypoint included, to wait on it. The
-sweep files it only where the entrypoint has two or more forward inputs, and no template seeded for production has an
-entrypoint with a forward input.
+a node that cannot be held, since it took every node after a waiting one, an entrypoint included, to wait on it, and the
+CI sweep without a Supervisor whose entrypoint has inputs shows 2 such templates under it too. The sweep files it only
+where the entrypoint has two or more forward inputs, and no template seeded for production has an entrypoint with a
+forward input.
 
 A fix is open, pending an owner decision. A tie-break in the deadlock guard would let one of such nodes, first in
-snapshot order, hold the others. It needs a new argument that the rule cannot deadlock, and a tie-break between pairs
-only fails on a cycle of three. Starting an entrypoint unconditionally only on its first pass is rejected below.
+snapshot order, hold the others. It needs a new argument that the rule cannot deadlock, and a tie-break that looks only
+at pairs fails on a cycle of three. Starting an entrypoint unconditionally only on its first pass is rejected below.
 
 ## Consequences
 
@@ -400,6 +407,8 @@ only fails on a cycle of three. Starting an entrypoint unconditionally only on i
   as story runs will be, so a route releases its target at once (`TestSupervisorRouteReleasesATargetNothingLiveFeeds`).
 - **A node that a route starts, or that routed work reaches, waits for routed work downstream of it** that can still
   feed it, instead of starting and being replaced by that work's result.
+- **A node waits for work beside it that can run an entrypoint after it** and come back into its inputs, with or without
+  a route (`TestEntrypointPastAJoinThatWorkBesideItReachesHoldsTheJoin`).
 - **A Supervisor request whose every escalation has been superseded is withdrawn,** unless its approval is being
   applied: it leaves the Approvals dashboard, a decision sent on it gets 409, and the run goes on without it, where
   before the request waited until it timed out and the run then awaited a retry.
@@ -482,8 +491,8 @@ only fails on a cycle of three. Starting an entrypoint unconditionally only on i
   no agent to take a note.
 - **Holding an escalation open after its node runs again,** until the Supervisor decides it. It also brings stale
   escalations to 0, but needs state the trackers do not hold: which escalations a Supervisor pass answers. It leaves an
-  out-of-date request in front of a person, and more join re-runs than withdrawal: a join fed by the escalated node
-  waits for that decision even after the node ran again and finished.
+  out-of-date request in front of a person, and a join fed by the escalated node waits for that decision even after
+  the node ran again and finished. Measured, it also leaves more join re-runs than withdrawal.
 - **Refusing a route on a stale escalation.** With withdrawal, no stale escalation is left to route on, so there is
   nothing left to refuse.
 - **Leaving route past a join and stale escalation open and bounded,** at 68 and 55 templates of the large Supervisor
