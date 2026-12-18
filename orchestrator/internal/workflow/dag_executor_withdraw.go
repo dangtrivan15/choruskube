@@ -32,38 +32,17 @@ func withdrawEscalations(
 	if hub == nil || hub.status == "completed" {
 		return uuid.Nil
 	}
-	words := wordWithdrawal(superseded)
-	// Answered already: withdrawn, the pass would leave the approval's merges applied under an invalidated pass.
+	// Defensive: the Supervisor decides only by a route, never by an approval. Withdrawn while one is applied, the
+	// pass would leave its merges applied under an invalidated pass, so the request stays open instead.
 	if hub.finalizing {
-		hub.supersededWhileApplying = append(hub.supersededWhileApplying, superseded...)
-		warnExecution(ctx, dbCtx, params.RunID, hub.execID, words.stands())
 		return uuid.Nil
 	}
+	words := wordWithdrawal(superseded)
 	if answersAny(snap, nodes, hubID, hub) {
 		warnExecution(ctx, dbCtx, params.RunID, hub.execID, words.partial())
 		return uuid.Nil
 	}
 	return withdrawPass(ctx, dbCtx, workloadCtx, params, snap, nodes, completions, words.full())
-}
-
-// withdrawKept withdraws the escalations superseded while the approval of the Supervisor's pass execID was applied,
-// once that approval no longer is: refused, so the pass waits again, or failed with the pass. The pass goes with
-// them if it answers none.
-func withdrawKept(
-	ctx, dbCtx, workloadCtx workflow.Context, params DAGExecutorParams, snap *state.GraphRuntimeSnapshot,
-	nodes map[uuid.UUID]*nodeTracker, completions int, execID uuid.UUID,
-) {
-	hubID, hub := supervisorOf(snap, nodes)
-	if hub == nil || hub.execID != execID || len(hub.supersededWhileApplying) == 0 {
-		return
-	}
-	words := wordWithdrawal(hub.supersededWhileApplying)
-	hub.supersededWhileApplying = nil
-	if answersAny(snap, nodes, hubID, hub) {
-		warnExecution(ctx, dbCtx, params.RunID, hub.execID, words.partial())
-		return
-	}
-	withdrawPass(ctx, dbCtx, workloadCtx, params, snap, nodes, completions, words.full())
 }
 
 // answersAny reports whether the Supervisor's pass, hub, still answers an escalation: one whose node has not run again.
@@ -114,10 +93,6 @@ func wordWithdrawal(superseded []supersession) withdrawalWords {
 		w.s, w.runs, w.it = "s", "run", "they"
 	}
 	return w
-}
-
-func (w withdrawalWords) stands() string {
-	return fmt.Sprintf("%s %s again on newer input from %s; the decision being applied stands", w.names, w.runs, w.from)
 }
 
 func (w withdrawalWords) partial() string {

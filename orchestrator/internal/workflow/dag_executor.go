@@ -108,9 +108,6 @@ type nodeTracker struct {
 	// dropped lists the nodes whose input reached this pass while its approval was applied. The
 	// pass never takes it in, so their edges into it must not read as arrived.
 	dropped []uuid.UUID
-	// supersededWhileApplying lists, on the Supervisor's tracker, the escalations it answered whose nodes ran again
-	// while its approval was applied. Once that approval is refused or fails, they are withdrawn.
-	supersededWhileApplying []supersession
 }
 
 // nextIteration is the iteration of the node's next row.
@@ -266,10 +263,6 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 	// nodeCompletion: reusing completionCh here would run the freshly-requeued node
 	// through the same edge-evaluation/decision-reading logic real completions get.
 	requeueCh := workflow.NewChannel(ctx)
-
-	// reopenedCh carries the execution of a Supervisor pass waiting again after its approval was refused, so the
-	// main loop withdraws the escalations superseded while that approval was applied, between completions.
-	reopenedCh := workflow.NewChannel(ctx)
 
 	var reportedEdges map[uuid.UUID]EdgeState
 
@@ -707,13 +700,9 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					waitCtx, stopWait := workflow.WithCancel(ctx)
 					tracker.stopWait = stopWait
 					finalizing := &tracker.finalizing
-					var reopened workflow.Channel
-					if hubID, _ := supervisorOf(snap, nodes); hubID == nodeID {
-						reopened = reopenedCh
-					}
 					workflow.Go(waitCtx, func(gCtx workflow.Context) {
 						waitForHumanDecision(gCtx, dbCtx, humanCh, completionCh, activities, params.RunID, execID, nodeID, timeoutSecs,
-							params.WorkerTaskQueue, finalizing, reopened)
+							params.WorkerTaskQueue, finalizing)
 					})
 				}
 
@@ -1265,9 +1254,6 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 								"err", cleanErr)
 						}
 					}
-					// After the failed write, which already voided the approval: a Supervisor pass whose finalize failed
-					// may answer only escalations superseded while it was applied. Any other node keeps none.
-					withdrawKept(ctx, dbCtx, workloadCtx, params, snap, nodes, completions, tracker.execID)
 					return
 				}
 
@@ -1653,13 +1639,6 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 				ch.Receive(ctx, &sig)
 			})
 
-			// Also listen for the Supervisor's pass waiting again after a refused approval (see reopenedCh).
-			selector.AddReceive(reopenedCh, func(ch workflow.ReceiveChannel, more bool) {
-				var execID uuid.UUID
-				ch.Receive(ctx, &execID)
-				withdrawKept(ctx, dbCtx, workloadCtx, params, snap, nodes, completions, execID)
-			})
-
 			// Also listen for pause
 			selector.AddReceive(pauseCh, func(ch workflow.ReceiveChannel, more bool) {
 				ch.Receive(ctx, nil)
@@ -1928,20 +1907,10 @@ func waitForHumanDecision(
 	timeoutSecs int,
 	workerTaskQueue string,
 	finalizing *bool,
-	reopened workflow.Channel,
 ) {
 	finalizer := newGateFinalizer(ctx, acts, runID, execID, nodeID, workerTaskQueue, finalizing)
-	// Sent before the gate waits again, so a decision received after the main loop withdraws the pass is dropped.
-	reopen := func() {
-		if reopened != nil {
-			reopened.Send(ctx, execID)
-		}
-	}
-	if held := finalizer.claimHeld(); held != "" {
-		if finalizer.settle(held, completionCh) {
-			return
-		}
-		reopen()
+	if held := finalizer.claimHeld(); held != "" && finalizer.settle(held, completionCh) {
+		return
 	}
 
 	for {
@@ -1979,7 +1948,6 @@ func waitForHumanDecision(
 			if finalizer.settle(signal.ApprovalID, completionCh) {
 				return
 			}
-			reopen()
 			continue
 		}
 

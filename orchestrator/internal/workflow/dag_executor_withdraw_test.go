@@ -99,6 +99,27 @@ func (s *DAGExecutorTestSuite) TestEscalationWhoseNodeRunsAgainWithdrawsTheSuper
 	s.Equal("completed", e.rows.finalRunStatus())
 }
 
+// TestRunReadsRunningWhileTheNodeOfItsWithdrawnRequestRunsAgain: c's escalation opens the run's only request, and
+// the run awaits a person. The completion that runs c again writes the run back to running before it withdraws the
+// request, so c's new pass runs while the run reads running, not awaiting a request that is gone.
+func (s *DAGExecutorTestSuite) TestRunReadsRunningWhileTheNodeOfItsWithdrawnRequestRunsAgain() {
+	e := s.newEscalationThenRevision(false)
+	var runStatusAtDispatch []string
+	// Registered before fakeNodeRows' catch-alls: testify takes the first matching expectation.
+	s.env.OnActivity("ExecuteAINodeFromSnapshot", mock.Anything, mock.MatchedBy(func(p activity.ExecuteAINodeFromSnapshotParams) bool {
+		return p.Identity.TemplateNodeID == e.c
+	})).Return(func(ctx context.Context, p activity.ExecuteAINodeFromSnapshotParams) (activity.CallbackResult, error) {
+		runStatusAtDispatch = append(runStatusAtDispatch, e.rows.finalRunStatus()) // the latest written so far
+		return e.rows.execute(ctx, p)
+	})
+	e.stub(s, map[uuid.UUID]time.Duration{e.r: time.Minute})
+
+	s.runDAG(e.runID)
+
+	s.Equal([]string{"awaiting_human", "invalidated"}, e.rows.statusesOf(e.rows.row(e.hub, 1)))
+	s.Equal([]string{"running", "running"}, runStatusAtDispatch, "c's new pass runs while the run reads running")
+}
+
 // TestWithdrawnAISupervisorHasItsWorkloadDeleted: an AI Supervisor still runs when c runs again. Its
 // pass is invalidated and its workload deleted; its agent step returning later routes nowhere.
 func (s *DAGExecutorTestSuite) TestWithdrawnAISupervisorHasItsWorkloadDeleted() {
@@ -262,36 +283,15 @@ func (s *DAGExecutorTestSuite) TestPartialWithdrawalKeepsTheSupervisorOpenForThe
 	s.Equal("completed", e.rows.finalRunStatus())
 }
 
-// approvalEnd is how a stubbed approval's finalize ends, after its half-hour merge step.
-type approvalEnd int
-
-const (
-	approvalCompletes approvalEnd = iota
-	approvalRefused
-	approvalFails
-)
-
-// stubSupervisorApproval stubs the finalize of an approval whose merge step runs for half an hour, then ends as end
-// says. A failed end makes the SDK log "ERROR Activity error" for the completion: expected.
-func (s *DAGExecutorTestSuite) stubSupervisorApproval(end approvalEnd) {
+// stubSupervisorApproval stubs the finalize of an approval whose merge step runs for half an hour, then completes.
+func (s *DAGExecutorTestSuite) stubSupervisorApproval() {
 	pr := activity.GatePR{RowID: uuid.New(), OwnerRepo: "acme/app", Number: 7, Label: "app", DefaultBranch: "main"}
 	s.env.OnActivity("PlanGateFinalize", mock.Anything, mock.Anything).
 		Return(activity.GatePlan{Outcome: activity.GatePlanProceed, PRs: []activity.GatePR{pr}, MergeMethod: "squash"}, nil).Once()
-	merged := activity.GateGitHubResult{}
-	if end == approvalRefused {
-		merged.Refused = "a check failed"
-	}
-	s.env.OnActivity("RunGateGitHubSteps", mock.Anything, mock.Anything).After(30*time.Minute).Return(merged, nil).Once()
-	switch end {
-	case approvalRefused:
-		s.env.OnActivity("RefuseGateApproval", mock.Anything, mock.Anything).Return(nil).Once()
-	case approvalFails:
-		s.env.OnActivity("CompleteGateFinalize", mock.Anything, mock.Anything).Return(activity.GateStepResult{},
-			temporal.NewNonRetryableApplicationError("the roadmap could not be written", "CompleteFailed", nil)).Once()
-	default:
-		s.env.OnActivity("CompleteGateFinalize", mock.Anything, mock.Anything).
-			Return(activity.GateStepResult{Outcome: activity.GateStepCompleted, AttachmentRefs: "{}"}, nil).Once()
-	}
+	s.env.OnActivity("RunGateGitHubSteps", mock.Anything, mock.Anything).
+		After(30*time.Minute).Return(activity.GateGitHubResult{}, nil).Once()
+	s.env.OnActivity("CompleteGateFinalize", mock.Anything, mock.Anything).
+		Return(activity.GateStepResult{Outcome: activity.GateStepCompleted, AttachmentRefs: "{}"}, nil).Once()
 }
 
 // approveAt approves decision on the Supervisor's pass iteration at, as a reviewer's approval does.
@@ -303,17 +303,12 @@ func (s *DAGExecutorTestSuite) approveAt(e *escalationThenRevision, iteration in
 	}, at)
 }
 
-const (
-	standsWhileApplied = "warn: c runs again on newer input from a; the decision being applied stands"
-	partialByA         = "warn: Escalation from c withdrawn: it runs again on newer input from a"
-)
-
-// TestSupervisorWhoseApprovalIsAppliedIsNotWithdrawn: the Supervisor's route on c is approved 50 seconds
-// in, and its merge step runs for half an hour. c runs again at one minute, which leaves the pass
-// answering nothing, but its approval is being applied: it stands, and its route runs c again.
+// TestSupervisorWhoseApprovalIsAppliedIsNotWithdrawn pins a defensive guard: no template lets the Supervisor decide
+// by an approval, so this signals one directly. Approved 50 seconds in, its merge step runs for half an hour; c runs
+// again at one minute, leaving the pass answering nothing, yet the request stays open and its route runs c again.
 func (s *DAGExecutorTestSuite) TestSupervisorWhoseApprovalIsAppliedIsNotWithdrawn() {
 	e := s.newEscalationThenRevision(false)
-	s.stubSupervisorApproval(approvalCompletes)
+	s.stubSupervisorApproval()
 	e.stub(s, map[uuid.UUID]time.Duration{e.r: time.Minute})
 	e.rows.decisions[rowKey{e.hub, 1}] = "route:c"
 	s.approveAt(e, 1, "route:c", 50*time.Second)
@@ -322,132 +317,35 @@ func (s *DAGExecutorTestSuite) TestSupervisorWhoseApprovalIsAppliedIsNotWithdraw
 
 	hub1 := e.rows.row(e.hub, 1)
 	s.Equal([]string{"awaiting_human", "completed"}, e.rows.statusesOf(hub1), "never invalidated")
-	s.Contains(e.rows.logsOf(hub1), standsWhileApplied)
+	for _, line := range e.rows.logsOf(hub1) {
+		s.NotContains(line, "withdrawn")
+		s.NotContains(line, "Withdrawn")
+	}
 	s.Equal([]uuid.UUID{hub1}, e.rows.decisionReadsOf(e.hub))
 	s.Equal([]int{1, 2, 3}, e.rows.createAttempts(e.c), "the approved route runs c again")
-	s.Len(e.rows.ranWith(e.j), 2,
-		"a pass whose approval is being applied is never withdrawn, so its route on a superseded escalation runs j again")
+	s.Len(e.rows.ranWith(e.j), 2, "the route on a superseded escalation runs j again")
 	s.Equal("completed", e.rows.finalRunStatus())
-}
-
-// TestRefusedApprovalWithdrawsTheSupervisorItKept: as above, but the merge step is refused. Waiting again,
-// the pass answers no escalation that still stands, so it is withdrawn, and the run completes without it.
-func (s *DAGExecutorTestSuite) TestRefusedApprovalWithdrawsTheSupervisorItKept() {
-	e := s.newEscalationThenRevision(false)
-	s.stubSupervisorApproval(approvalRefused)
-	e.stub(s, map[uuid.UUID]time.Duration{e.r: time.Minute})
-	s.approveAt(e, 1, "route:c", 50*time.Second)
-
-	s.runDAG(e.runID)
-
-	s.assertKeptThenWithdrawn(e, []string{"awaiting_human", "invalidated"})
-}
-
-// TestRefusedHeldApprovalWithdrawsTheSupervisorItKept: as above, with the approval held for the Supervisor's
-// pass and claimed as its gate opens, the other point where a refused approval leaves the gate waiting again.
-func (s *DAGExecutorTestSuite) TestRefusedHeldApprovalWithdrawsTheSupervisorItKept() {
-	e := s.newEscalationThenRevision(false)
-	s.heldApproval = "a1"
-	s.stubSupervisorApproval(approvalRefused)
-	e.stub(s, map[uuid.UUID]time.Duration{e.r: time.Minute})
-
-	s.runDAG(e.runID)
-
-	s.assertKeptThenWithdrawn(e, []string{"awaiting_human", "invalidated"})
-}
-
-// TestFailedFinalizeWithdrawsTheSupervisorItKept: as above, but completing the approval fails, which fails the
-// Supervisor's pass. It answers no escalation that still stands, so it is withdrawn instead of awaiting a retry.
-func (s *DAGExecutorTestSuite) TestFailedFinalizeWithdrawsTheSupervisorItKept() {
-	e := s.newEscalationThenRevision(false)
-	s.stubSupervisorApproval(approvalFails)
-	e.stub(s, map[uuid.UUID]time.Duration{e.r: time.Minute})
-	s.approveAt(e, 1, "route:c", 50*time.Second)
-
-	s.runDAG(e.runID)
-
-	failures := e.rows.failures(e.rows.row(e.hub, 1))
-	s.Require().Len(failures, 1)
-	s.True(strings.HasPrefix(failures[0], "finalize approval: "), failures[0])
-	s.assertKeptThenWithdrawn(e, []string{"awaiting_human", "failed", "invalidated"})
-}
-
-// assertKeptThenWithdrawn: the Supervisor's first pass stood while c ran again, its approval being applied; it was
-// withdrawn later with the same line a withdrawal at the time writes, routed nowhere, and the run completed without it.
-func (s *DAGExecutorTestSuite) assertKeptThenWithdrawn(e *escalationThenRevision, statuses []string) {
-	hub1 := e.rows.row(e.hub, 1)
-	s.Equal(statuses, e.rows.statusesOf(hub1))
-	s.Contains(e.rows.logsOf(hub1), standsWhileApplied)
-	s.Contains(e.rows.logsOf(hub1), withdrawnByA)
-	s.Empty(e.rows.decisionReadsOf(e.hub))
-	s.Equal([]int{1, 2}, e.rows.createAttempts(e.c))
-	s.Equal([]uuid.UUID{e.rows.row(e.j, 1)}, e.rows.ranWith(e.j), "j runs once")
-	s.Equal("completed", e.rows.finalRunStatus())
-}
-
-// TestRefusedApprovalLeavesTheSupervisorOpenForTheEscalationLeft: as above, with d's escalation still
-// standing when the approval is refused. c's is withdrawn, the pass stays open, and its route to d applies.
-func (s *DAGExecutorTestSuite) TestRefusedApprovalLeavesTheSupervisorOpenForTheEscalationLeft() {
-	e := s.newEscalationThenRevision(false)
-	e.withD(e.start)
-	s.stubSupervisorApproval(approvalRefused)
-	e.stub(s, map[uuid.UUID]time.Duration{e.r: time.Minute, e.d: 10 * time.Second})
-	s.approveAt(e, 2, "route:c", 50*time.Second)
-	s.routeAt(e.rows, e.hub, 2, "route:d", 40*time.Minute)
-
-	s.runDAG(e.runID)
-
-	hub2 := e.rows.row(e.hub, 2)
-	s.Equal([]string{"awaiting_human", "completed"}, e.rows.statusesOf(hub2), "the request stays open")
-	s.Contains(e.rows.logsOf(hub2), standsWhileApplied)
-	s.Contains(e.rows.logsOf(hub2), partialByA)
-	s.Equal([]uuid.UUID{hub2}, e.rows.decisionReadsOf(e.hub))
-	s.Equal([]int{1, 2}, e.rows.createAttempts(e.d), "the route runs d again")
-	s.Equal([]uuid.UUID{e.rows.row(e.j, 1)}, e.rows.ranWith(e.j), "j runs once")
-	s.Equal("completed", e.rows.finalRunStatus())
-}
-
-// TestFailedFinalizeKeepsTheFailureForTheEscalationLeft: completing the approval fails while d's escalation
-// still stands. c's is withdrawn, and the failed pass is left for its retry, as any failed Supervisor is.
-func (s *DAGExecutorTestSuite) TestFailedFinalizeKeepsTheFailureForTheEscalationLeft() {
-	e := s.newEscalationThenRevision(false)
-	e.withD(e.start)
-	s.stubSupervisorApproval(approvalFails)
-	e.stub(s, map[uuid.UUID]time.Duration{e.r: time.Minute, e.d: 10 * time.Second})
-	s.approveAt(e, 2, "route:c", 50*time.Second)
-
-	s.runDAG(e.runID)
-
-	hub2 := e.rows.row(e.hub, 2)
-	s.Equal([]string{"awaiting_human", "failed"}, e.rows.statusesOf(hub2), "the failure stands")
-	s.Contains(e.rows.logsOf(hub2), standsWhileApplied)
-	s.Contains(e.rows.logsOf(hub2), partialByA)
-	s.Equal("failed", e.rows.finalRunStatus())
 }
 
 // TestWithdrawalWordsNameEachNodeAndSenderOnceInOrder: a single supersession reads exactly as the record's lines;
 // several name each node and each sender once, in the order they came, with the number the nodes take.
 func TestWithdrawalWordsNameEachNodeAndSenderOnceInOrder(t *testing.T) {
 	cases := []struct {
-		superseded            []supersession
-		stands, partial, full string
+		superseded    []supersession
+		partial, full string
 	}{
 		{[]supersession{{"c", "a"}},
-			"c runs again on newer input from a; the decision being applied stands",
 			"Escalation from c withdrawn: it runs again on newer input from a",
 			"Withdrawn: c, whose escalation this pass answered, runs again on newer input from a; no escalation is left to answer"},
 		{[]supersession{{"c", "a"}, {"d", "a"}, {"c", "a"}},
-			"c and d run again on newer input from a; the decision being applied stands",
 			"Escalations from c and d withdrawn: they run again on newer input from a",
 			"Withdrawn: c and d, whose escalations this pass answered, run again on newer input from a; no escalation is left to answer"},
 		{[]supersession{{"e", "b"}, {"c", "a"}, {"d", "b"}},
-			"e, c and d run again on newer input from b and a; the decision being applied stands",
 			"Escalations from e, c and d withdrawn: they run again on newer input from b and a",
 			"Withdrawn: e, c and d, whose escalations this pass answered, run again on newer input from b and a; no escalation is left to answer"},
 	}
 	for _, c := range cases {
 		words := wordWithdrawal(c.superseded)
-		assert.Equal(t, c.stands, words.stands())
 		assert.Equal(t, c.partial, words.partial())
 		assert.Equal(t, c.full, words.full())
 	}
