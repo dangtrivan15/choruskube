@@ -14,6 +14,7 @@ import com.choruskube.core.dto.StoryUpdateRequest;
 import com.choruskube.core.model.enums.Priority;
 import com.choruskube.core.model.enums.WorkItemStatus;
 import com.choruskube.core.service.StoryDesignService;
+import com.choruskube.core.service.StoryRunService;
 import com.choruskube.core.service.StoryService;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -40,10 +41,12 @@ public class StoryController {
 
     private final StoryService service;
     private final StoryDesignService designService;
+    private final StoryRunService runService;
 
-    public StoryController(StoryService service, StoryDesignService designService) {
+    public StoryController(StoryService service, StoryDesignService designService, StoryRunService runService) {
         this.service = service;
         this.designService = designService;
+        this.runService = runService;
     }
 
     @PreAuthorize("@orgSecurity.canOperate()")
@@ -133,6 +136,12 @@ public class StoryController {
     @PostMapping("/api/v1/stories/{id}/design")
     public ResponseEntity<RunResponse> design(@PathVariable UUID id) {
         return ResponseEntity.status(HttpStatus.CREATED).body(designService.startDesign(id));
+    }
+
+    @PreAuthorize("@orgSecurity.canOperate()")
+    @PostMapping("/api/v1/stories/{id}/run")
+    public ResponseEntity<RunResponse> run(@PathVariable UUID id) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(runService.start(id));
     }
 
     @PreAuthorize("@orgSecurity.canOperate()")

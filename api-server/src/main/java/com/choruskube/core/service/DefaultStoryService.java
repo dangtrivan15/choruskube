@@ -2,6 +2,7 @@ package com.choruskube.core.service;
 
 import com.choruskube.core.dto.EpicResponse;
 import com.choruskube.core.dto.StoryConflictResponse;
+import com.choruskube.core.dto.StoryLatestRun;
 import com.choruskube.core.dto.StoryRequest;
 import com.choruskube.core.dto.StoryResponse;
 import com.choruskube.core.dto.StorySpecResponse;
@@ -16,6 +17,7 @@ import com.choruskube.core.model.Epic;
 import com.choruskube.core.model.Story;
 import com.choruskube.core.model.StorySpecVersion;
 import com.choruskube.core.model.Task;
+import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.BlockableItemType;
 import com.choruskube.core.model.enums.Priority;
 import com.choruskube.core.model.enums.Readiness;
@@ -62,6 +64,7 @@ public class DefaultStoryService implements StoryService {
     private final EpicReadinessAssembler readinessAssembler;
     private final ScopeProvider scopeProvider;
     private final StorySpecService specService;
+    private final StoryRunService storyRunService;
 
     public DefaultStoryService(
             StoryRepository repo,
@@ -75,7 +78,8 @@ public class DefaultStoryService implements StoryService {
             WorkItemDependencyService workItemDependencyService,
             EpicReadinessAssembler readinessAssembler,
             ScopeProvider scopeProvider,
-            StorySpecService specService) {
+            StorySpecService specService,
+            StoryRunService storyRunService) {
         this.repo = repo;
         this.epicRepo = epicRepo;
         this.taskRepo = taskRepo;
@@ -88,6 +92,7 @@ public class DefaultStoryService implements StoryService {
         this.readinessAssembler = readinessAssembler;
         this.scopeProvider = scopeProvider;
         this.specService = specService;
+        this.storyRunService = storyRunService;
     }
 
     @Override
@@ -159,15 +164,17 @@ public class DefaultStoryService implements StoryService {
             spec = spec.and((root, query, cb) -> cb.equal(root.get("priority"), priority));
         }
         Page<Story> page = repo.findAll(spec, pageable);
-        Map<UUID, StorySpecService.DesignState> designStates = specService.designStates(
-                page.getContent().stream().map(Story::getId).toList());
+        List<UUID> storyIds = page.getContent().stream().map(Story::getId).toList();
+        Map<UUID, StorySpecService.DesignState> designStates = specService.designStates(storyIds);
+        Map<UUID, WorkflowRun> latestRuns = storyRunService.latestStoryRuns(storyIds);
         List<StoryResponse> content = page.getContent().stream()
                 .map(s -> toResponse(
                         s,
                         taskRepo.findByStoryIdOrderByCreatedAtDesc(s.getId()),
                         null,
                         null,
-                        designStates.get(s.getId())))
+                        designStates.get(s.getId()),
+                        latestRuns.get(s.getId())))
                 .toList();
         return new PageImpl<>(content, pageable, page.getTotalElements());
     }
@@ -182,8 +189,9 @@ public class DefaultStoryService implements StoryService {
     private List<StoryResponse> listWithReadiness(UUID epicId, ReadinessAuthMode mode, UUID contextId) {
         EpicReadinessAssembler.EpicCandidates candidates = readinessAssembler.loadEpicCandidates(epicId);
         EpicReadinessAssembler.Assembly assembly = readinessAssembler.assemble(candidates, mode, contextId);
-        Map<UUID, StorySpecService.DesignState> designStates = specService.designStates(
-                candidates.stories().stream().map(Story::getId).toList());
+        List<UUID> storyIds = candidates.stories().stream().map(Story::getId).toList();
+        Map<UUID, StorySpecService.DesignState> designStates = specService.designStates(storyIds);
+        Map<UUID, WorkflowRun> latestRuns = storyRunService.latestStoryRuns(storyIds);
         return candidates.stories().stream()
                 .map(s -> {
                     List<Task> tasks = candidates.tasksByStoryId().getOrDefault(s.getId(), List.of());
@@ -192,7 +200,8 @@ public class DefaultStoryService implements StoryService {
                             tasks,
                             assembly.readinessById().get(s.getId()),
                             EpicReadinessAssembler.startableCount(tasks, assembly),
-                            designStates.get(s.getId()));
+                            designStates.get(s.getId()),
+                            latestRuns.get(s.getId()));
                 })
                 .toList();
     }
@@ -363,11 +372,17 @@ public class DefaultStoryService implements StoryService {
                 tasks,
                 null,
                 null,
-                specService.designStates(List.of(s.getId())).get(s.getId()));
+                specService.designStates(List.of(s.getId())).get(s.getId()),
+                storyRunService.latestStoryRuns(List.of(s.getId())).get(s.getId()));
     }
 
     private StoryResponse toResponse(
-            Story s, List<Task> tasks, Readiness readiness, Long readyTaskCount, StorySpecService.DesignState design) {
+            Story s,
+            List<Task> tasks,
+            Readiness readiness,
+            Long readyTaskCount,
+            StorySpecService.DesignState design,
+            WorkflowRun latestRun) {
         RollupCalculator.Rollup rollup = RollupCalculator.compute(tasks);
         return new StoryResponse(
                 s.getId(),
@@ -384,7 +399,11 @@ public class DefaultStoryService implements StoryService {
                 s.getUpdatedAt(),
                 design.specVersion(),
                 design.underRevision(),
-                design.openDesignRunId());
+                design.openDesignRunId(),
+                latestRun == null
+                        ? null
+                        : new StoryLatestRun(
+                                latestRun.getId(), latestRun.getStatus().name()));
     }
 
     private Epic findEpicOrThrow(UUID epicId) {

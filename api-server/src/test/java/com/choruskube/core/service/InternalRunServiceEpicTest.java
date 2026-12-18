@@ -294,6 +294,7 @@ class InternalRunServiceEpicTest {
                 null,
                 null,
                 false,
+                null,
                 null);
         when(storyService.create(eq(epicId), any(), eq(runId), eq(PROJECT_ID))).thenReturn(expected);
 

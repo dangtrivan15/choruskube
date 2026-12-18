@@ -78,6 +78,7 @@ class DefaultRoadmapCandidateMaterializerTest {
                 Instant.now(),
                 null,
                 false,
+                null,
                 null);
     }
 

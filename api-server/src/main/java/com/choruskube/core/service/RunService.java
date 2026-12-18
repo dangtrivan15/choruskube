@@ -468,13 +468,15 @@ public class RunService {
     }
 
     /**
-     * A Story's pages read "Design in progress" off its open design run, and a design run that fails
-     * or is cancelled stops being open with no Story write to announce it. A completed one is
+     * A Story's pages read its open run and its newest story run's status, and a run that fails, is
+     * cancelled or ends blocked changes them with no Story write to announce it. A completed one is
      * announced when its version is recorded.
      */
     void announceEndedStoryDesign(WorkflowRun run) {
         if (run.getStoryId() == null
-                || (run.getStatus() != WorkflowRunStatus.failed && run.getStatus() != WorkflowRunStatus.cancelled)) {
+                || (run.getStatus() != WorkflowRunStatus.failed
+                        && run.getStatus() != WorkflowRunStatus.cancelled
+                        && run.getStatus() != WorkflowRunStatus.blocked)) {
             return;
         }
         storyRepo
@@ -1339,7 +1341,20 @@ public class RunService {
                 softwareProjectRef,
                 run.getStorySpecVersion(),
                 run.getArtifactsExpiredAt(),
-                parseEdgeStates(run));
+                parseEdgeStates(run),
+                buildStorySummary(run));
+    }
+
+    private @Nullable RunStorySummary buildStorySummary(WorkflowRun run) {
+        if (run.getStoryId() == null || run.getTaskId() != null) {
+            return null;
+        }
+        return storyRepo
+                .findById(run.getStoryId())
+                .flatMap(story -> epicRepo.findById(story.getEpicId())
+                        .map(epic ->
+                                new RunStorySummary(story.getId(), story.getTitle(), epic.getId(), epic.getTitle())))
+                .orElse(null);
     }
 
     private List<EdgeStateEntry> parseEdgeStates(WorkflowRun run) {

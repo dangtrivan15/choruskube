@@ -102,7 +102,7 @@ class StoryDesignRunEndedAnnouncementTest extends SharedContextTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"failed", "cancelled"})
+    @ValueSource(strings = {"failed", "cancelled", "blocked"})
     void designRunEndingWithoutAVersion_announcesTheStory(String ended) {
         WorkflowRun run = run(story.getId());
 

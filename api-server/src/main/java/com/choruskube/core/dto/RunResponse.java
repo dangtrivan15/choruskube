@@ -11,6 +11,7 @@ import java.util.UUID;
  * @param storySpecVersion the Story spec version a Task Delivery run planned against; null on other runs
  * @param artifactsExpiredAt when retention deleted the run's stored artifacts; null while they remain
  * @param edgeStates each template edge's derived state as the orchestrator last reported it; empty before any report
+ * @param story set when the run has a Story and no Task; null otherwise
  */
 public record RunResponse(
         UUID id,
@@ -33,4 +34,36 @@ public record RunResponse(
         @Nullable SoftwareProjectRef softwareProject,
         @Nullable Integer storySpecVersion,
         @Nullable Instant artifactsExpiredAt,
-        List<EdgeStateEntry> edgeStates) {}
+        List<EdgeStateEntry> edgeStates,
+        @Nullable RunStorySummary story) {
+
+    /**
+     * A Story's start stamps its Story and Autopilot on the run after {@code RunService#startRun}
+     * built this response, so without this copy the start's response names neither.
+     */
+    public RunResponse withStoryStart(@Nullable UUID autopilotId, RunStorySummary story) {
+        return new RunResponse(
+                id,
+                graphTemplateId,
+                templateName,
+                name,
+                status,
+                externalRunId,
+                graphVersion,
+                graphSnapshot,
+                startedAt,
+                completedAt,
+                createdAt,
+                nodeExecutions,
+                pullRequests,
+                inputArtifactRefs,
+                promptText,
+                task,
+                autopilotId,
+                softwareProject,
+                storySpecVersion,
+                artifactsExpiredAt,
+                edgeStates,
+                story);
+    }
+}

@@ -96,6 +96,23 @@ public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, UUID>,
             @Param("active") Collection<WorkflowRunStatus> active,
             @Param("completed") WorkflowRunStatus completed);
 
+    /**
+     * One row per Story that has one: its newest run of the template with {@code graphId}, any
+     * status. Native, so it filters soft-deleted runs itself.
+     */
+    @Query(value = """
+                    SELECT DISTINCT ON (r.story_id) r.*
+                    FROM workflow_run r
+                    JOIN graph_template g ON g.id = r.graph_template_id
+                    WHERE r.story_id IN (:storyIds)
+                      AND g.graph_id = :graphId
+                      AND r.task_id IS NULL
+                      AND r.deleted_at IS NULL
+                    ORDER BY r.story_id, r.created_at DESC, r.id DESC
+                    """, nativeQuery = true)
+    List<WorkflowRun> findNewestOfGraphPerStory(
+            @Param("storyIds") Collection<UUID> storyIds, @Param("graphId") String graphId);
+
     @Query("""
             select r from WorkflowRun r
             where r.storyId is not null

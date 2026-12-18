@@ -27,6 +27,9 @@ import java.util.UUID;
  * <p>{@code specVersion} is the current approved Story spec version, null before the first
  * approval. {@code specUnderRevision} is true only while a revision of an approved spec is open; an
  * initial design in progress shows as a null {@code specVersion} with an {@code openDesignRunId}.
+ *
+ * <p>{@code latestRun} is the Story's newest run of the Story Run template, any status, on every read
+ * path; null before its first. A run of any other template on the Story never shows here.
  */
 public record StoryResponse(
         UUID id,
@@ -43,4 +46,5 @@ public record StoryResponse(
         Instant updatedAt,
         @Nullable Integer specVersion,
         boolean specUnderRevision,
-        @Nullable UUID openDesignRunId) {}
+        @Nullable UUID openDesignRunId,
+        @Nullable StoryLatestRun latestRun) {}

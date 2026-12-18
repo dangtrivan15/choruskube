@@ -4,6 +4,7 @@ import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.config.TemplateGraphIdResolver;
 import com.choruskube.core.dto.CreateRunRequest;
 import com.choruskube.core.dto.RunResponse;
+import com.choruskube.core.dto.RunStorySummary;
 import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.model.Epic;
@@ -270,7 +271,9 @@ public class StoryDesignService {
         eventPublisher.publishRoadmapItemChanged(
                 "story", storyId, story.getStage().name());
         return Optional.of(new Started(
-                withAutopilotId(started, autopilotId),
+                started.withStoryStart(
+                        autopilotId,
+                        new RunStorySummary(story.getId(), story.getTitle(), epic.getId(), epic.getTitle())),
                 current.map(StorySpecVersion::getVersion).orElse(0),
                 conflicts));
     }
@@ -297,55 +300,10 @@ public class StoryDesignService {
         }
     }
 
-    /**
-     * The Story leads, so the agent cannot mistake the Epic's background for the unit of work. Each
-     * existing item carries its app link: the prompts take every id from a link's last segment.
-     */
     private String composeStoryRequest(Story story, Epic epic) {
-        String epicPath = "/roadmap/epics/" + epic.getId();
-        StringBuilder sb = new StringBuilder();
-        sb.append("## ").append(story.getTitle());
-        sb.append("\n\nLink: [")
-                .append(story.getTitle())
-                .append("](")
-                .append(epicPath)
-                .append("/stories/")
-                .append(story.getId())
-                .append(")");
-        appendParagraph(sb, story.getDescription());
-
-        sb.append("\n\n## Parent context");
-        sb.append("\n\n### Epic: ").append(epic.getTitle());
-        sb.append("\n\nLink: [")
-                .append(epic.getTitle())
-                .append("](")
-                .append(epicPath)
-                .append(")");
-        appendParagraph(sb, epic.getDescription());
-        if (isNotBlank(epic.getMotivation())) {
-            sb.append("\n\nMotivation: ").append(epic.getMotivation());
-        }
-
-        sb.append("\n\n## Existing Tasks");
         List<Task> tasks = new ArrayList<>(taskRepo.findByStoryIdOrderByCreatedAtDesc(story.getId()));
         Collections.reverse(tasks);
-        if (tasks.isEmpty()) {
-            sb.append("\n\nNone yet.");
-        } else {
-            sb.append("\n");
-            for (Task task : tasks) {
-                sb.append("\n- [")
-                        .append(task.getTitle())
-                        .append("](/tasks/")
-                        .append(task.getId())
-                        .append(") — status: ")
-                        .append(task.getStatus().name());
-                if (isNotBlank(task.getDescription())) {
-                    sb.append("\n  ").append(task.getDescription().strip().replace("\n", "\n  "));
-                }
-            }
-        }
-        return sb.toString();
+        return StoryRequests.compose(story, epic, tasks);
     }
 
     /** The draft prompt reads the version to write next from the first line's {@code v<N>}. */
@@ -374,10 +332,10 @@ public class StoryDesignService {
                             .append(task.getId())
                             .append(")");
                 }
-                appendParagraph(sb, conflict.getReport());
+                StoryRequests.appendParagraph(sb, conflict.getReport());
             }
         }
-        sb.append("\n\n## Human guidance\n\n").append(isNotBlank(guidance) ? guidance.strip() : "None.");
+        sb.append("\n\n## Human guidance\n\n").append(StoryRequests.isNotBlank(guidance) ? guidance.strip() : "None.");
         return sb.toString();
     }
 
@@ -416,36 +374,11 @@ public class StoryDesignService {
                 throw new ConflictException("Story spec v" + version.getVersion() + " (run " + version.getRunId()
                         + ") has not captured its final review yet; try again once it has");
             }
-            if (isNotBlank(version.getFinalReview())) {
+            if (StoryRequests.isNotBlank(version.getFinalReview())) {
                 files.put("prior_review_v" + version.getVersion() + ".md", version.getFinalReview());
             }
         }
         return files;
-    }
-
-    private static RunResponse withAutopilotId(RunResponse r, UUID autopilotId) {
-        return new RunResponse(
-                r.id(),
-                r.graphTemplateId(),
-                r.templateName(),
-                r.name(),
-                r.status(),
-                r.externalRunId(),
-                r.graphVersion(),
-                r.graphSnapshot(),
-                r.startedAt(),
-                r.completedAt(),
-                r.createdAt(),
-                r.nodeExecutions(),
-                r.pullRequests(),
-                r.inputArtifactRefs(),
-                r.promptText(),
-                r.task(),
-                autopilotId,
-                r.softwareProject(),
-                r.storySpecVersion(),
-                r.artifactsExpiredAt(),
-                r.edgeStates());
     }
 
     private static List<UUID> idsOf(List<StoryConflict> conflicts) {
@@ -456,15 +389,5 @@ public class StoryDesignService {
         if (!storyRepo.existsById(storyId)) {
             throw new NotFoundException("Story not found: " + storyId);
         }
-    }
-
-    private static void appendParagraph(StringBuilder sb, String text) {
-        if (isNotBlank(text)) {
-            sb.append("\n\n").append(text.strip());
-        }
-    }
-
-    private static boolean isNotBlank(String s) {
-        return s != null && !s.isBlank();
     }
 }

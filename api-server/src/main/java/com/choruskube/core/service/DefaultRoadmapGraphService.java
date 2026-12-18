@@ -5,10 +5,12 @@ import com.choruskube.core.dto.RepoRef;
 import com.choruskube.core.dto.RoadmapGraphSnapshot;
 import com.choruskube.core.dto.RunSummary;
 import com.choruskube.core.dto.SoftwareProjectRef;
+import com.choruskube.core.dto.StoryLatestRun;
 import com.choruskube.core.dto.StoryResponse;
 import com.choruskube.core.dto.TaskResponse;
 import com.choruskube.core.model.Story;
 import com.choruskube.core.model.Task;
+import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.Readiness;
 import java.util.List;
 import java.util.Map;
@@ -38,18 +40,21 @@ public class DefaultRoadmapGraphService implements RoadmapGraphService {
     // that scan N times over just to gather base data before this class's own single pass below.
     private final EpicReadinessAssembler readinessAssembler;
     private final StorySpecService specService;
+    private final StoryRunService storyRunService;
 
     public DefaultRoadmapGraphService(
             EpicService epicService,
             TaskService taskService,
             SoftwareProjectRefResolver softwareProjectRefResolver,
             EpicReadinessAssembler readinessAssembler,
-            StorySpecService specService) {
+            StorySpecService specService,
+            StoryRunService storyRunService) {
         this.epicService = epicService;
         this.taskService = taskService;
         this.softwareProjectRefResolver = softwareProjectRefResolver;
         this.readinessAssembler = readinessAssembler;
         this.specService = specService;
+        this.storyRunService = storyRunService;
     }
 
     @Override
@@ -88,8 +93,9 @@ public class DefaultRoadmapGraphService implements RoadmapGraphService {
         EpicReadinessAssembler.EpicCandidates candidates = readinessAssembler.loadEpicCandidates(epicId);
         EpicReadinessAssembler.Assembly assembly = readinessAssembler.assemble(candidates, mode, contextId);
 
-        Map<UUID, StorySpecService.DesignState> designStates = specService.designStates(
-                candidates.stories().stream().map(Story::getId).toList());
+        List<UUID> storyIds = candidates.stories().stream().map(Story::getId).toList();
+        Map<UUID, StorySpecService.DesignState> designStates = specService.designStates(storyIds);
+        Map<UUID, WorkflowRun> latestRuns = storyRunService.latestStoryRuns(storyIds);
         List<StoryResponse> stories = candidates.stories().stream()
                 .map(s -> {
                     List<Task> storyTasks = candidates.tasksByStoryId().getOrDefault(s.getId(), List.of());
@@ -98,7 +104,8 @@ public class DefaultRoadmapGraphService implements RoadmapGraphService {
                             storyTasks,
                             assembly.readinessById().get(s.getId()),
                             EpicReadinessAssembler.startableCount(storyTasks, assembly),
-                            designStates.get(s.getId()));
+                            designStates.get(s.getId()),
+                            latestRuns.get(s.getId()));
                 })
                 .toList();
         boolean useInternalRunListing = usesInternalRunListing(mode);
@@ -130,7 +137,12 @@ public class DefaultRoadmapGraphService implements RoadmapGraphService {
     }
 
     private static StoryResponse toStoryResponse(
-            Story s, List<Task> tasks, Readiness readiness, Long readyTaskCount, StorySpecService.DesignState design) {
+            Story s,
+            List<Task> tasks,
+            Readiness readiness,
+            Long readyTaskCount,
+            StorySpecService.DesignState design,
+            WorkflowRun latestRun) {
         RollupCalculator.Rollup rollup = RollupCalculator.compute(tasks);
         return new StoryResponse(
                 s.getId(),
@@ -147,7 +159,11 @@ public class DefaultRoadmapGraphService implements RoadmapGraphService {
                 s.getUpdatedAt(),
                 design.specVersion(),
                 design.underRevision(),
-                design.openDesignRunId());
+                design.openDesignRunId(),
+                latestRun == null
+                        ? null
+                        : new StoryLatestRun(
+                                latestRun.getId(), latestRun.getStatus().name()));
     }
 
     private TaskResponse toTaskResponse(Task t, Readiness readiness, boolean internal) {
