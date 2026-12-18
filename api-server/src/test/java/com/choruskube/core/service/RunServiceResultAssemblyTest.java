@@ -125,7 +125,8 @@ class RunServiceResultAssemblyTest {
                 org.mockito.Mockito.mock(GateFinalizeService.class),
                 null, // storySpecService
                 null, // runtimeCatalog
-                null // runtimeCapabilityPreflight
+                null, // runtimeCapabilityPreflight
+                null // storyRunTasks
                 );
     }
 

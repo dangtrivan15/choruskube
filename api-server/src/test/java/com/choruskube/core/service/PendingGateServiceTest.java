@@ -50,7 +50,8 @@ class PendingGateServiceTest {
                 new com.choruskube.core.scope.NoOpScopeProvider(),
                 new DecisionOptionsResolver(),
                 Mockito.mock(RoadmapCandidatesArtifactResolver.class),
-                new EscalationContextResolver(artifactResolutionService, artifactService));
+                new EscalationContextResolver(artifactResolutionService, artifactService),
+                null); // storyRunTasks
     }
 
     /** The two IDs a test needs to stub {@code artifactService.getArtifactContent(...)}. */
@@ -350,7 +351,8 @@ class PendingGateServiceTest {
                 new com.choruskube.core.scope.NoOpScopeProvider(),
                 new DecisionOptionsResolver(),
                 Mockito.mock(RoadmapCandidatesArtifactResolver.class),
-                new EscalationContextResolver(mockResolutionService, artifactService));
+                new EscalationContextResolver(mockResolutionService, artifactService),
+                null); // storyRunTasks
 
         String snapshot = """
                 {"nodes": [{"template_node_id": "%s", "label": "Gate"}], "edges": []}

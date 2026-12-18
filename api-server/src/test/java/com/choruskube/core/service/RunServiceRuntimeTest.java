@@ -151,7 +151,8 @@ class RunServiceRuntimeTest {
                 mock(GateFinalizeService.class),
                 null,
                 catalog,
-                new RuntimeCapabilityPreflight(snapshotBuilder));
+                new RuntimeCapabilityPreflight(snapshotBuilder),
+                null); // storyRunTasks
     }
 
     @AfterEach

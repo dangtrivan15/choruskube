@@ -149,7 +149,8 @@ class RunServiceStoryVersionRecheckTest {
                 gateFinalize,
                 storySpecService,
                 null, // runtimeCatalog
-                null // runtimeCapabilityPreflight
+                null, // runtimeCapabilityPreflight
+                null // storyRunTasks
                 );
 
         when(storagePrefixResolver.storagePrefixForRun(runId)).thenReturn("acme");

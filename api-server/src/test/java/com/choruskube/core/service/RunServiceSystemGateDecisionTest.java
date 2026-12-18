@@ -134,7 +134,8 @@ class RunServiceSystemGateDecisionTest {
                 null,
                 null, // storySpecService
                 null, // runtimeCatalog
-                null // runtimeCapabilityPreflight
+                null, // runtimeCapabilityPreflight
+                null // storyRunTasks
                 );
         lenient().when(workflowClients.clientFor(any())).thenReturn(workflowClient);
         lenient().when(workflowClient.newUntypedWorkflowStub("wf-1")).thenReturn(workflowStub);

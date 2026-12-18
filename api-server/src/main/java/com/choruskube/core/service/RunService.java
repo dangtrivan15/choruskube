@@ -110,6 +110,7 @@ public class RunService {
     private final StorySpecService storySpecService;
     private final AgentRuntimeCatalog runtimeCatalog;
     private final RuntimeCapabilityPreflight runtimeCapabilityPreflight;
+    private final StoryRunTaskService storyRunTasks;
 
     @Value("${temporal.task-queue}")
     private String taskQueue;
@@ -156,7 +157,8 @@ public class RunService {
             @Lazy GateFinalizeService gateFinalize,
             StorySpecService storySpecService,
             AgentRuntimeCatalog runtimeCatalog,
-            RuntimeCapabilityPreflight runtimeCapabilityPreflight) {
+            RuntimeCapabilityPreflight runtimeCapabilityPreflight,
+            StoryRunTaskService storyRunTasks) {
         this.runRepo = runRepo;
         this.execRepo = execRepo;
         this.edgeRepo = edgeRepo;
@@ -199,6 +201,7 @@ public class RunService {
         this.storySpecService = storySpecService;
         this.runtimeCatalog = runtimeCatalog;
         this.runtimeCapabilityPreflight = runtimeCapabilityPreflight;
+        this.storyRunTasks = storyRunTasks;
     }
 
     @Transactional
@@ -600,6 +603,12 @@ public class RunService {
             // the gate reopens with the server's document and the edits are lost.
             if (mode.isPresent()) {
                 requireValidRoadmap(runId, mode.get(), doc);
+            }
+            if (StoryRunConfig.seedsTaskSet(nodeConfig)) {
+                List<String> violations = storyRunTasks.planViolationsAt(runId, exec.getTemplateNodeId());
+                if (!violations.isEmpty()) {
+                    throw new ValidationException(violations);
+                }
             }
             return gateFinalize.requestApproval(
                     run,
@@ -1243,6 +1252,7 @@ public class RunService {
         // execution. `snapshotJson` is null when the snapshot build above failed; findRoutingHub
         // tolerates that and returns null.
         JsonNode routingHub = decisionOptionsResolver.findRoutingHub(snapshotJson);
+        JsonNode snapshotNodes = snapshotJson != null ? snapshotJson.get("nodes") : null;
 
         List<NodeExecutionResponse> execResponses = execs.stream()
                 .map(e -> {
@@ -1274,6 +1284,11 @@ public class RunService {
                                     .equals(e.getTemplateNodeId().toString());
                     EscalationContext escalation =
                             isRoutingHubExec ? escalationContextResolver.resolve(run.getId()) : null;
+                    List<StoryTaskDeletion> storyTaskDeletions = isGateStatus
+                                    && StoryRunConfig.seedsTaskSet(decisionOptionsResolver.findNodeConfigOverrides(
+                                            snapshotNodes, e.getTemplateNodeId()))
+                            ? storyRunTasks.plannedDeletionsAt(run.getId(), e.getTemplateNodeId())
+                            : null;
                     return new NodeExecutionResponse(
                             e.getId(),
                             e.getTemplateNodeId(),
@@ -1293,7 +1308,8 @@ public class RunService {
                             edgeList,
                             requiredArtifacts,
                             candidateBreakdown,
-                            escalation);
+                            escalation,
+                            storyTaskDeletions);
                 })
                 .toList();
         List<RunPullRequestResponse> pullRequests;

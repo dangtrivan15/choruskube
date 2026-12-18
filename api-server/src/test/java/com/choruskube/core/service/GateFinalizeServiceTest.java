@@ -185,6 +185,7 @@ class GateFinalizeServiceTest {
                 taskRepo,
                 taskGithubIssueRepo,
                 runService,
+                null, // storyRunTasks
                 gateRecheck,
                 drift,
                 merge,

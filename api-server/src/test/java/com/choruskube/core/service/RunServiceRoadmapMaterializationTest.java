@@ -156,7 +156,8 @@ class RunServiceRoadmapMaterializationTest {
                 gateFinalize,
                 null, // storySpecService
                 null, // runtimeCatalog
-                null // runtimeCapabilityPreflight
+                null, // runtimeCapabilityPreflight
+                null // storyRunTasks
                 );
     }
 

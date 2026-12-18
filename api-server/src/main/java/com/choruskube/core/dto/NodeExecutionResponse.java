@@ -28,4 +28,10 @@ public record NodeExecutionResponse(
          * for a gate execution that isn't the Supervisor's, or when it is the Supervisor but no
          * escalation still stands.
          */
-        EscalationContext escalation) {}
+        EscalationContext escalation,
+        /**
+         * The Tasks approving this gate would delete, oldest first, each with the plan's reason or
+         * {@code not mentioned by the plan}; {@code null} unless this execution awaits a person at
+         * a gate that seeds a Story run's Task set and its plan is valid.
+         */
+        List<StoryTaskDeletion> storyTaskDeletions) {}

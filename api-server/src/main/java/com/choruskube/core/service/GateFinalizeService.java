@@ -24,6 +24,7 @@ import com.choruskube.core.model.DriftRecheckConfig.StampMode;
 import com.choruskube.core.model.GateStamp;
 import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.PullRequestVerificationConfig;
+import com.choruskube.core.model.StoryRunConfig;
 import com.choruskube.core.model.TaskGithubIssue;
 import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.GateStampStatus;
@@ -113,6 +114,7 @@ public class GateFinalizeService {
     private final TaskRepository taskRepo;
     private final TaskGithubIssueRepository taskGithubIssueRepo;
     private final RunService runService;
+    private final StoryRunTaskService storyRunTasks;
     private final GateRecheckService gateRecheck;
     private final GateDriftCheckService drift;
     private final PullRequestMergeService merge;
@@ -134,6 +136,7 @@ public class GateFinalizeService {
             TaskRepository taskRepo,
             TaskGithubIssueRepository taskGithubIssueRepo,
             RunService runService,
+            StoryRunTaskService storyRunTasks,
             GateRecheckService gateRecheck,
             GateDriftCheckService drift,
             PullRequestMergeService merge,
@@ -153,6 +156,7 @@ public class GateFinalizeService {
         this.taskRepo = taskRepo;
         this.taskGithubIssueRepo = taskGithubIssueRepo;
         this.runService = runService;
+        this.storyRunTasks = storyRunTasks;
         this.gateRecheck = gateRecheck;
         this.drift = drift;
         this.merge = merge;
@@ -318,6 +322,12 @@ public class GateFinalizeService {
                         runService.prepareMaterialization(runId, mode.get(), gateRecheck.approvedCandidates(stamp));
             } catch (ValidationException e) {
                 return refusedPlan("The approved roadmap proposal is invalid: " + String.join("; ", e.getErrors()));
+            }
+        }
+        if (StoryRunConfig.seedsTaskSet(config)) {
+            List<String> violations = storyRunTasks.planViolationsAt(runId, gate.getTemplateNodeId());
+            if (!violations.isEmpty()) {
+                return refusedPlan("The approved Task plan is invalid: " + String.join("; ", violations));
             }
         }
 

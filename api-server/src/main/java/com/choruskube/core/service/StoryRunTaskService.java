@@ -3,6 +3,8 @@ package com.choruskube.core.service;
 import com.choruskube.core.dto.StoryRunTaskResponse;
 import com.choruskube.core.dto.StoryRunTaskUpdateRequest;
 import com.choruskube.core.dto.StoryTaskBranch;
+import com.choruskube.core.dto.StoryTaskDeletion;
+import com.choruskube.core.dto.StoryTaskPlan;
 import com.choruskube.core.exception.BadRequestException;
 import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.ForbiddenException;
@@ -28,9 +30,13 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.Nullable;
 import jakarta.persistence.EntityManager;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -39,20 +45,25 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * A Story run's Task set: the rows that say where each of the Story's Tasks stands in the run, and
- * the agent's moves of them. Reads the run snapshot itself rather than through {@code RunService},
- * which depends on this bean.
+ * A Story run's Task set: the rows that say where each of the Story's Tasks stands in the run, the
+ * agent's moves of them, and the checks on the plan an approval fixes the set from. Reads the run
+ * snapshot itself rather than through {@code RunService}, which depends on this bean.
  */
 @Service
 public class StoryRunTaskService {
 
+    private static final Logger log = LoggerFactory.getLogger(StoryRunTaskService.class);
     private static final Pattern SHA = Pattern.compile("^[0-9a-f]{40}([0-9a-f]{24})?$");
     private static final Pattern BRANCH = Pattern.compile("^\\S{1,255}$");
+    private static final String NOT_MENTIONED = "not mentioned by the plan";
+    private static final String UNREADABLE_PLAN = StoryTaskPlanResolver.FILENAME + " is missing or unreadable";
     private static final Map<StoryTaskState, Set<StoryTaskState>> MOVES = Map.of(
             StoryTaskState.planned, Set.of(StoryTaskState.started),
             StoryTaskState.started, Set.of(StoryTaskState.built),
@@ -71,6 +82,7 @@ public class StoryRunTaskService {
     private final EpicReadinessAssembler readinessAssembler;
     private final StoryRepository storyRepo;
     private final EpicRepository epicRepo;
+    private final StoryTaskPlanResolver planResolver;
 
     public StoryRunTaskService(
             StoryRunTaskRepository rowRepo,
@@ -84,7 +96,8 @@ public class StoryRunTaskService {
             EntityManager entityManager,
             EpicReadinessAssembler readinessAssembler,
             StoryRepository storyRepo,
-            EpicRepository epicRepo) {
+            EpicRepository epicRepo,
+            StoryTaskPlanResolver planResolver) {
         this.rowRepo = rowRepo;
         this.taskRepo = taskRepo;
         this.runRepo = runRepo;
@@ -97,6 +110,7 @@ public class StoryRunTaskService {
         this.readinessAssembler = readinessAssembler;
         this.storyRepo = storyRepo;
         this.epicRepo = epicRepo;
+        this.planResolver = planResolver;
     }
 
     @Transactional(readOnly = true)
@@ -214,7 +228,7 @@ public class StoryRunTaskService {
             return Optional.of(
                     "Cannot finish with 'built': this run's Task set is empty," + " so nothing approved is built");
         }
-        List<String> items = new java.util.ArrayList<>();
+        List<String> items = new ArrayList<>();
         for (StoryRunTaskResponse t : tasks) {
             if (!StoryTaskState.merged.name().equals(t.state())) {
                 items.add("Task '" + t.title() + "' (" + t.taskId() + ") is " + t.state() + ", not merged");
@@ -234,6 +248,101 @@ public class StoryRunTaskService {
         return items.isEmpty()
                 ? Optional.empty()
                 : Optional.of("Cannot finish with 'built': " + String.join("; ", items));
+    }
+
+    /** Why approving {@code plan} would be wrong; empty when it is valid. An empty plan is an unreadable file. */
+    @Transactional(readOnly = true)
+    public List<String> planViolations(UUID runId, Optional<StoryTaskPlan> plan) {
+        if (plan.isEmpty()) {
+            return List.of(UNREADABLE_PLAN);
+        }
+        Set<UUID> open = storyTasksOldestFirst(runId).stream()
+                .filter(t -> t.getStatus() != WorkItemStatus.done)
+                .map(Task::getId)
+                .collect(Collectors.toSet());
+        Set<UUID> merged = mergedIn(runId);
+        Set<UUID> keep = new LinkedHashSet<>(plan.get().keep());
+        List<String> violations = new ArrayList<>();
+        for (UUID id : keep) {
+            if (!open.contains(id)) {
+                violations.add("keep names " + id + ", which is not an open Task of this Story");
+            }
+        }
+        for (UUID id : dropReasons(plan.get()).keySet()) {
+            if (merged.contains(id)) {
+                violations.add("drop names " + id + ", which is merged in this run");
+            }
+            if (keep.contains(id)) {
+                violations.add(id + " is in both keep and drop");
+            }
+        }
+        return violations;
+    }
+
+    /**
+     * The Story's Tasks approving {@code plan} would delete, oldest first: every one not done, not
+     * merged in this run and not kept, with the plan's reason or {@link #NOT_MENTIONED}.
+     */
+    @Transactional(readOnly = true)
+    public List<StoryTaskDeletion> plannedDeletions(UUID runId, StoryTaskPlan plan) {
+        Set<UUID> merged = mergedIn(runId);
+        Set<UUID> keep = Set.copyOf(plan.keep());
+        Map<UUID, String> reasons = dropReasons(plan);
+        return storyTasksOldestFirst(runId).stream()
+                .filter(t -> t.getStatus() != WorkItemStatus.done)
+                .filter(t -> !merged.contains(t.getId()) && !keep.contains(t.getId()))
+                .map(t ->
+                        new StoryTaskDeletion(t.getId(), t.getTitle(), reasons.getOrDefault(t.getId(), NOT_MENTIONED)))
+                .toList();
+    }
+
+    /** {@link #planViolations} of the plan the gate would approve. */
+    public List<String> planViolationsAt(UUID runId, UUID gateTemplateNodeId) {
+        return planViolations(runId, planAt(runId, gateTemplateNodeId));
+    }
+
+    /** {@link #plannedDeletions} of the plan the gate would approve; null while that plan is invalid. */
+    public @Nullable List<StoryTaskDeletion> plannedDeletionsAt(UUID runId, UUID gateTemplateNodeId) {
+        Optional<StoryTaskPlan> plan = planAt(runId, gateTemplateNodeId);
+        return planViolations(runId, plan).isEmpty() ? plannedDeletions(runId, plan.orElseThrow()) : null;
+    }
+
+    private Optional<StoryTaskPlan> planAt(UUID runId, UUID gateTemplateNodeId) {
+        try {
+            return planResolver.resolve(runId, gateTemplateNodeId);
+        } catch (IllegalArgumentException e) {
+            // The refusal shown on the gate cannot say why; this is the only trace of it.
+            log.warn("Run {}: {} ({})", runId, e.getMessage(), String.valueOf(e.getCause()));
+            return Optional.empty();
+        }
+    }
+
+    private List<Task> storyTasksOldestFirst(UUID runId) {
+        UUID storyId = runRepo.findById(runId)
+                .orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId))
+                .getStoryId();
+        if (storyId == null) {
+            return List.of();
+        }
+        return taskRepo.findByStoryIdOrderByCreatedAtDesc(storyId).stream()
+                .sorted(Comparator.comparing(Task::getCreatedAt).thenComparing(Task::getId))
+                .toList();
+    }
+
+    private Set<UUID> mergedIn(UUID runId) {
+        return rowRepo.findByRunId(runId).stream()
+                .filter(r -> r.getState() == StoryTaskState.merged)
+                .map(StoryRunTask::getTaskId)
+                .collect(Collectors.toSet());
+    }
+
+    /** Each dropped id once, in the plan's order, with the reason it is first dropped for. */
+    private static Map<UUID, String> dropReasons(StoryTaskPlan plan) {
+        Map<UUID, String> reasons = new LinkedHashMap<>();
+        for (StoryTaskPlan.Drop drop : plan.drop()) {
+            reasons.putIfAbsent(drop.id(), drop.reason());
+        }
+        return reasons;
     }
 
     private String titleOf(BlockableItemType type, UUID id) {

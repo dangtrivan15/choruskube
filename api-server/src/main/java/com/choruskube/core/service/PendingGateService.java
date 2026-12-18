@@ -6,7 +6,9 @@ import com.choruskube.core.dto.PendingGateResponse;
 import com.choruskube.core.dto.PredecessorOutput;
 import com.choruskube.core.dto.ResolvedArtifactGroup;
 import com.choruskube.core.dto.RoadmapCandidatesDocument;
+import com.choruskube.core.dto.StoryTaskDeletion;
 import com.choruskube.core.model.NodeExecution;
+import com.choruskube.core.model.StoryRunConfig;
 import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.repository.NodeExecutionRepository;
@@ -40,6 +42,7 @@ public class PendingGateService {
     private final DecisionOptionsResolver decisionOptionsResolver;
     private final RoadmapCandidatesArtifactResolver candidatesArtifactResolver;
     private final EscalationContextResolver escalationContextResolver;
+    private final StoryRunTaskService storyRunTasks;
 
     public PendingGateService(
             NodeExecutionRepository execRepo,
@@ -51,7 +54,8 @@ public class PendingGateService {
             ScopeProvider scopeProvider,
             DecisionOptionsResolver decisionOptionsResolver,
             RoadmapCandidatesArtifactResolver candidatesArtifactResolver,
-            EscalationContextResolver escalationContextResolver) {
+            EscalationContextResolver escalationContextResolver,
+            StoryRunTaskService storyRunTasks) {
         this.execRepo = execRepo;
         this.runRepo = runRepo;
         this.snapshotBuilder = snapshotBuilder;
@@ -62,6 +66,7 @@ public class PendingGateService {
         this.decisionOptionsResolver = decisionOptionsResolver;
         this.candidatesArtifactResolver = candidatesArtifactResolver;
         this.escalationContextResolver = escalationContextResolver;
+        this.storyRunTasks = storyRunTasks;
     }
 
     private static final List<NodeExecutionStatus> GATE_STATUSES = List.of(NodeExecutionStatus.awaiting_human);
@@ -135,6 +140,7 @@ public class PendingGateService {
         List<PredecessorOutput> predecessorOutputs = List.of();
         List<String> decisionOptions = List.of();
         EscalationContext escalation = null;
+        boolean seedsTaskSet = false;
 
         {
             try {
@@ -166,6 +172,8 @@ public class PendingGateService {
                 // RunService's validator and the agent's list-decisions endpoint use, so the
                 // three cannot drift.
                 decisionOptions = decisionOptionsResolver.resolve(snapshot, exec.getTemplateNodeId());
+                seedsTaskSet = StoryRunConfig.seedsTaskSet(
+                        decisionOptionsResolver.findNodeConfigOverrides(nodesArr, exec.getTemplateNodeId()));
 
                 // The walk above skips escalate edges, the only ones into the Supervisor, so its
                 // predecessorOutputs is empty — this is the replacement context, built only when this
@@ -188,6 +196,11 @@ public class PendingGateService {
         RoadmapCandidatesDocument candidateBreakdown =
                 candidatesArtifactResolver.resolve(run.getId(), requiredArtifacts);
 
+        List<StoryTaskDeletion> storyTaskDeletions =
+                seedsTaskSet && exec.getStatus() == NodeExecutionStatus.awaiting_human
+                        ? storyRunTasks.plannedDeletionsAt(run.getId(), exec.getTemplateNodeId())
+                        : null;
+
         return new PendingGateResponse(
                 exec.getId(),
                 run.getId(),
@@ -202,7 +215,8 @@ public class PendingGateService {
                 requiredArtifacts,
                 decisionOptions,
                 candidateBreakdown,
-                escalation);
+                escalation,
+                storyTaskDeletions);
     }
 
     private List<PredecessorOutput> findPredecessorOutputs(

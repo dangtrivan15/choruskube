@@ -70,7 +70,8 @@ class PendingGateServiceCandidateBreakdownTest {
                 new com.choruskube.core.scope.NoOpScopeProvider(),
                 new DecisionOptionsResolver(),
                 candidatesArtifactResolver,
-                new EscalationContextResolver(artifactResolutionService, artifactService));
+                new EscalationContextResolver(artifactResolutionService, artifactService),
+                null); // storyRunTasks
     }
 
     private void stubGate(String snapshot, List<ResolvedArtifactGroup> requiredArtifacts) {

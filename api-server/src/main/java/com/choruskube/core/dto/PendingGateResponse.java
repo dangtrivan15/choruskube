@@ -30,4 +30,10 @@ public record PendingGateResponse(
          * this is the replacement. Also {@code null} when the gate IS the Supervisor but no
          * escalation still stands.
          */
-        EscalationContext escalation) {}
+        EscalationContext escalation,
+        /**
+         * The Tasks approving this gate would delete, oldest first, each with the plan's reason or
+         * {@code not mentioned by the plan}; {@code null} unless the gate awaits a person, seeds a
+         * Story run's Task set and its plan is valid.
+         */
+        List<StoryTaskDeletion> storyTaskDeletions) {}
