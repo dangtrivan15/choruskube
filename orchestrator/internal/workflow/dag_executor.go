@@ -1825,8 +1825,8 @@ func stopPass(
 ) {
 	var activities *activity.Activities
 	logger := workflow.GetLogger(ctx)
-	// Stopped before any yield here, as an approval received meanwhile would start applying on a gate
-	// being stopped. A caller that yields earlier re-checks finalizing after it.
+	// Stopped before any yield here, as an approval received meanwhile would start applying on a gate being
+	// stopped. A caller that yields first re-checks finalizing after its yield, or stops a pass whose wait has ended.
 	if t.stopWait != nil {
 		t.stopWait()
 	}

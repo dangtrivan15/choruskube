@@ -325,7 +325,8 @@ func (s *DAGExecutorTestSuite) TestSupervisorWhoseApprovalIsAppliedIsNotWithdraw
 	s.Contains(e.rows.logsOf(hub1), standsWhileApplied)
 	s.Equal([]uuid.UUID{hub1}, e.rows.decisionReadsOf(e.hub))
 	s.Equal([]int{1, 2, 3}, e.rows.createAttempts(e.c), "the approved route runs c again")
-	s.Len(e.rows.ranWith(e.j), 2, "the approval that stands on a superseded escalation runs j again (R5-4's cost)")
+	s.Len(e.rows.ranWith(e.j), 2,
+		"a pass whose approval is being applied is never withdrawn, so its route on a superseded escalation runs j again")
 	s.Equal("completed", e.rows.finalRunStatus())
 }
 
@@ -371,8 +372,8 @@ func (s *DAGExecutorTestSuite) TestFailedFinalizeWithdrawsTheSupervisorItKept() 
 	s.assertKeptThenWithdrawn(e, []string{"awaiting_human", "failed", "invalidated"})
 }
 
-// assertKeptThenWithdrawn: R5-4 kept the Supervisor's first pass while c ran again, the pass was withdrawn later
-// with the same line a withdrawal at the time writes, it routed nowhere, and the run completed without it.
+// assertKeptThenWithdrawn: the Supervisor's first pass stood while c ran again, its approval being applied; it was
+// withdrawn later with the same line a withdrawal at the time writes, routed nowhere, and the run completed without it.
 func (s *DAGExecutorTestSuite) assertKeptThenWithdrawn(e *escalationThenRevision, statuses []string) {
 	hub1 := e.rows.row(e.hub, 1)
 	s.Equal(statuses, e.rows.statusesOf(hub1))

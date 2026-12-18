@@ -191,6 +191,7 @@ func (s *DAGExecutorTestSuite) TestReplacedGateStopsWaitingAndOpensTheNewPass() 
 	rows.decisions[rowKey{gate, 2}] = "approved"
 	g1 := uuid.New()
 	rows.preset[gate] = g1
+	// Never received, so the SDK logs "WARN Workflow has unhandled signals" for it: expected.
 	s.env.RegisterDelayedCallback(func() {
 		s.env.SignalWorkflow(SignalHumanDecisionPrefix+g1.String(),
 			HumanDecisionSignal{NodeExecutionID: g1.String(), Decision: "approved"})
