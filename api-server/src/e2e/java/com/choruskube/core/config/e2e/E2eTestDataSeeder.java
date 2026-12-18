@@ -124,12 +124,13 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     private static final String GRAPH_ID_SESSION_UNEVEN = "e2e-session-uneven";
     private static final String GRAPH_ID_BLOCKED_END = "e2e-blocked-end";
     private static final String GRAPH_ID_SUPERVISOR_ROUTE = "e2e-supervisor-route";
+    private static final String GRAPH_ID_SUPERVISOR_WITHDRAWN = "e2e-supervisor-withdrawn";
     private static final String GRAPH_ID_SESSION_HOLD = "e2e-session-hold";
 
     // run() early-returns when a template at the current VERSION already exists, so an edit
     // without a bump is a no-op against any environment whose database survived the
     // previous boot.
-    static final int VERSION = 17;
+    static final int VERSION = 18;
 
     private static final String E2E_REPO_URL = "https://github.com/e2e-test/mock-repo";
     private static final String E2E_SECONDARY_REPO_URL = "https://github.com/e2e-test/mock-frontend";
@@ -238,6 +239,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
 
         seedBlockedEnd();
         seedSupervisorRoute(mockSuccess, mockGate);
+        seedSupervisorWithdrawn(mockSuccess, mockGate);
 
         seedRoadmapImperativeLinks(mockSuccess);
 
@@ -246,7 +248,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
 
         writer.finish();
 
-        log.info("E2eTestDataSeeder: seeded 3 git repos, 1 repo group, 24 node definitions, and 27 E2E templates");
+        log.info("E2eTestDataSeeder: seeded 3 git repos, 1 repo group, 25 node definitions, and 28 E2E templates");
     }
 
     private void seedDemoRepoGroup() {
@@ -968,6 +970,43 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         createNode(t, mockGate, "supervisor", false, "{\"routing_hub\": true}");
         createEdge(t, triage, done, "approved");
         endAfter(t, done);
+    }
+
+    // --- Supervisor Withdrawn: start -> draft -> {triage, review} -> finish, review sending draft back ---
+    //
+    // triage escalates on its first pass and approves from its second: gate_approve submits
+    // --escalate-decision from --escalate-after's iteration on. review is a human gate, so draft runs
+    // again only when the spec sends it back, after the Supervisor's request has opened; triage's second
+    // pass then withdraws that request.
+
+    private void seedSupervisorWithdrawn(NodeDefinition mockSuccess, NodeDefinition mockGate) {
+        NodeDefinition ai =
+                createNodeDef("supervisor-withdrawn-triage", ExecutorType.ai, "mock-runtime: gate_approve", 300);
+        GraphTemplate t = createTemplate(
+                GRAPH_ID_SUPERVISOR_WITHDRAWN,
+                GRAPH_ID_SUPERVISOR_WITHDRAWN,
+                "E2E test: an escalated node runs again on newer input, and the Supervisor's request is withdrawn");
+        t.setSystem(true);
+        t = writer.template(t);
+        TemplateNode start = createNode(t, mockSuccess, "start", true, cmd("success --artifact start-done"));
+        TemplateNode draft = createNode(t, mockSuccess, "draft", false, cmd("success --artifact draft.md"));
+        TemplateNode triage = createNode(
+                t,
+                ai,
+                "triage",
+                false,
+                mockAgentNode("gate_approve --decision escalate --escalate-after 2 --escalate-decision approved"
+                        + " --artifact escalation.md"));
+        TemplateNode review = createNode(t, mockGate, "review", false, "{}");
+        TemplateNode finish = createNode(t, mockSuccess, "finish", false, cmd("success --artifact done"));
+        createNode(t, mockGate, "supervisor", false, "{\"routing_hub\": true}");
+        createEdge(t, start, draft, null);
+        createEdge(t, draft, triage, null);
+        createEdge(t, draft, review, null);
+        createEdge(t, triage, finish, "approved");
+        createEdge(t, review, finish, "approved");
+        createSendBack(t, review, draft, "rejected");
+        endAfter(t, finish);
     }
 
     // --- Check-PRs Gate: verify_and_gate --(approved)--> run_complete

@@ -62,8 +62,8 @@ public class ArtifactResolutionService {
      * highest completed iteration) or several ({@code newest_of} + {@code alias}, resolved to
      * the most recently completed of them that recorded output, and exposed under the alias).
      *
-     * @return List of resolved artifact groups; {@code List.of()} for the Supervisor when nothing
-     *     has escalated yet; or {@code null} if no declarations exist (legacy mode).
+     * @return List of resolved artifact groups; {@code List.of()} for the Supervisor when no
+     *     escalation still stands; or {@code null} if no declarations exist (legacy mode).
      */
     public List<ResolvedArtifactGroup> resolveRequiredArtifacts(UUID templateNodeId, UUID runId) {
         List<DeclaredGroup> groups = resolveDeclaredGroups(templateNodeId, runId);
@@ -228,13 +228,26 @@ public class ArtifactResolutionService {
 
     /**
      * The execution that paged the Supervisor: the most recently completed execution whose
-     * decision is {@code escalate}. Selection is by {@code completed_at}, not iteration — the
-     * Supervisor is re-entered many times per run and the relevant escalation is the one that just
-     * happened, not the highest-numbered one.
+     * decision is {@code escalate} and that still stands. Selection is by {@code completed_at},
+     * not iteration — the Supervisor is re-entered many times per run and the relevant escalation
+     * is the one that just happened, not the highest-numbered one.
+     *
+     * <p>An escalation stops standing once its node has a later execution in the run, whatever
+     * that execution's status: the orchestrator withdraws an escalation when its node runs again on
+     * newer input.
      */
     NodeExecution resolveEscalatingExecution(UUID runId) {
-        return nodeExecutionRepo.findByWorkflowRunIdAndStatus(runId, NodeExecutionStatus.completed).stream()
+        List<NodeExecution> executions = nodeExecutionRepo.findByWorkflowRunId(runId);
+        // By iteration, not completed_at: a newer execution still pending or running has no
+        // completed_at, yet its escalation was already withdrawn when it was created.
+        Map<UUID, Integer> latestIteration = new HashMap<>();
+        for (NodeExecution e : executions) {
+            latestIteration.merge(e.getTemplateNodeId(), e.getIteration(), Math::max);
+        }
+        return executions.stream()
+                .filter(e -> e.getStatus() == NodeExecutionStatus.completed)
                 .filter(e -> DecisionOptionsResolver.ESCALATE_DECISION.equalsIgnoreCase(e.getDecision()))
+                .filter(e -> e.getIteration() == latestIteration.get(e.getTemplateNodeId()))
                 .max(Comparator.comparing(
                         NodeExecution::getCompletedAt, Comparator.nullsFirst(Comparator.naturalOrder())))
                 .orElse(null);

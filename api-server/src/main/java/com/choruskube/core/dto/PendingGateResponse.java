@@ -27,7 +27,7 @@ public record PendingGateResponse(
         /**
          * Why this run was escalated to the Supervisor, or {@code null} for an ordinary gate — the
          * Supervisor has no inbound edges, so {@code predecessorOutputs} carries no context for it;
-         * this is the replacement. Also {@code null} when the gate IS the Supervisor but nothing has
-         * escalated yet.
+         * this is the replacement. Also {@code null} when the gate IS the Supervisor but no
+         * escalation still stands.
          */
         EscalationContext escalation) {}

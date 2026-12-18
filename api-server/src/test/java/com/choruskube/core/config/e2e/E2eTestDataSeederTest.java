@@ -262,6 +262,47 @@ class E2eTestDataSeederTest extends SharedContextTest {
     }
 
     @Test
+    void supervisorWithdrawnRunsTheEscalatedNodeAgainWhenTheGateSendsItsFeederBack() throws Exception {
+        GraphTemplate t = copy("e2e-supervisor-withdrawn");
+        Map<String, TemplateNode> nodes = nodesByLabel(t);
+        TemplateNode triage = nodes.get("triage");
+
+        assertThat(nodeDefRepo
+                        .findById(triage.getNodeDefinitionId())
+                        .orElseThrow()
+                        .getExecutorType())
+                .isEqualTo(ExecutorType.ai);
+        assertThat(objectMapper
+                        .readTree(triage.getConfigOverrides())
+                        .path("prompt_template")
+                        .asText())
+                .as("escalates on its first pass only")
+                .isEqualTo(MOCK + " gate_approve --decision escalate --escalate-after 2 --escalate-decision approved"
+                        + " --artifact escalation.md");
+        assertThat(nodeDefRepo
+                        .findById(nodes.get("review").getNodeDefinitionId())
+                        .orElseThrow()
+                        .getExecutorType())
+                .as("the spec decides when draft runs again")
+                .isEqualTo(ExecutorType.human);
+        assertThat(edgesOf(t))
+                .isEqualTo(Set.of(
+                        List.of("start", "draft", "null", "forward"),
+                        List.of("draft", "triage", "null", "forward"),
+                        List.of("draft", "review", "null", "forward"),
+                        List.of("triage", "finish", "approved", "forward"),
+                        List.of("review", "finish", "approved", "forward"),
+                        List.of("review", "draft", "rejected", "send_back"),
+                        List.of("finish", "end", "null", "end"),
+                        List.of("triage", "supervisor", "escalate", "escalate"),
+                        List.of("supervisor", "start", "route:start", "re_route"),
+                        List.of("supervisor", "draft", "route:draft", "re_route"),
+                        List.of("supervisor", "triage", "route:triage", "re_route"),
+                        List.of("supervisor", "review", "route:review", "re_route"),
+                        List.of("supervisor", "finish", "route:finish", "re_route")));
+    }
+
+    @Test
     void multiRepoPipelineFansOutThroughOneNode() {
         Set<List<String>> edges = edgesOf(copy("e2e-multi-repo-pipeline"));
 
@@ -283,7 +324,7 @@ class E2eTestDataSeederTest extends SharedContextTest {
 
         assertThat(templates.size())
                 .as("the e2e templates at the current version")
-                .isGreaterThanOrEqualTo(27);
+                .isGreaterThanOrEqualTo(28);
         for (GraphTemplate t : templates) {
             List<TemplateEdge> edges = edgeRepo.findByGraphTemplateId(t.getId());
             assertThat(edges).as(t.getGraphId()).allSatisfy(e -> assertThat(e.getKind())
