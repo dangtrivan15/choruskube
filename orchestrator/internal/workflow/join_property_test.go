@@ -3,6 +3,7 @@ package workflow
 import (
 	"fmt"
 	"maps"
+	"math/bits"
 	"os"
 	"runtime"
 	"slices"
@@ -387,9 +388,9 @@ const (
 	// A node escalated, then ran again; the rule stopped holding for it, and the Supervisor's route on
 	// the old escalation fed a join back through a loop. Only a route meeting a join fed by a loop.
 	classStaleEscalation = "a join ran while a node's earlier escalation was undecided, whose route then fed it"
-	// Both feeders of an entrypoint with two inputs lacked an input either one's work could bring back through
-	// it; the deadlock guard started both, and the first to finish fed the other late. The rule had this before
-	// it followed routed work past a waiting node; an owner decision leaves it open.
+	// Two nodes before an entrypoint with two inputs, neither after the other, each lacked an input the other's work
+	// could bring back through it; the deadlock guard saw each could hold the other, held neither, and both started.
+	// Older rules started both too, as seeds, missing that hold; an owner decision leaves it open.
 	classEntryPairStart = "two nodes feeding one entrypoint both started without an input either's work could bring back through it"
 )
 
@@ -404,8 +405,9 @@ type simRun struct {
 	snap       *state.GraphRuntimeSnapshot
 	decisions  [][]string
 	multiEntry bool
-	// entryPairs are the entrypoints with two or more forward inputs.
+	// entryPairs are the entrypoints with two or more forward inputs; inputs is, per node, its forward inputs.
 	entryPairs uint64
+	inputs     []uint64
 	// tracked is every node that runs, by index: the template's nodes, then the Supervisor.
 	tracked []int
 	// reaches is, per node, the nodes a path of readiness edges leads to from it; after, of forward edges.
@@ -616,22 +618,18 @@ func (r *simRun) lateClass(redelivered bool, i int, s *simState, via uint64) str
 	return classMissed
 }
 
-// entryPairStart reports whether the late work reached i through an entrypoint e with two inputs that i
-// feeds, from the latest pass of another node feeding e, which had started without an input e's work reaches.
+// entryPairStart reports whether the late work reached i through an entrypoint e from the latest pass of k, i and
+// k both before e and neither after the other, where that pass had started without an input of k's: e's work
+// reaches every node, as validation requires of a sole entrypoint, so either could have held the other.
 func (r *simRun) entryPairStart(i int, s *simState, via uint64) bool {
-	entries := r.entryPairs & via & r.after[i] &^ (1 << i)
 	for _, e := range r.tracked {
-		if entries&(1<<e) == 0 {
+		if r.entryPairs&via&(1<<e) == 0 || r.after[i]&(1<<e) == 0 {
 			continue
 		}
 		for _, k := range r.tracked {
-			if k == i || k == e || via&(1<<k) == 0 || r.after[k]&(1<<e) == 0 {
-				continue
-			}
-			for _, q := range r.tracked {
-				if r.hasPred(k, q) && s.firedWith[k]&(1<<q) == 0 && r.reaches[e]&(1<<q) != 0 {
-					return true
-				}
+			sibling := k != i && r.after[k]&(1<<e) != 0 && r.after[i]&(1<<k) == 0 && r.after[k]&(1<<i) == 0
+			if sibling && via&(1<<k) != 0 && r.inputs[k]&^s.firedWith[k] != 0 {
+				return true
 			}
 		}
 	}
@@ -887,15 +885,12 @@ func (r *simRun) run() {
 	if r.shape.supervisor {
 		r.tracked = append(r.tracked, r.shape.hub())
 	}
-	r.reaches, r.after = make([]uint64, size), make([]uint64, size)
+	r.reaches, r.after, r.inputs = make([]uint64, size), make([]uint64, size), make([]uint64, size)
+	for _, edge := range forwardEdges(r.snap) {
+		r.inputs[nodeIndex(edge.TargetNodeID)] |= 1 << nodeIndex(edge.SourceNodeID)
+	}
 	for i := 0; i < r.shape.n; i++ {
-		inputs := 0
-		for _, edge := range r.snap.Edges {
-			if edge.Kind == state.EdgeForward && edge.TargetNodeID == simID(i) {
-				inputs++
-			}
-		}
-		if r.shape.isEntry(i) && inputs >= 2 {
+		if r.shape.isEntry(i) && bits.OnesCount64(r.inputs[i]) >= 2 {
 			r.entryPairs |= 1 << i
 		}
 	}
