@@ -31,6 +31,9 @@ type simSweep struct {
 	maxStates int
 	// supervisor adds a Supervisor to every template: any node may escalate to it, and it routes to any node.
 	supervisor bool
+	// fedEntry sweeps, instead, the templates in which a node with inputs is an entrypoint beside n0, as
+	// template validation allows: it starts with the run, and again whenever work reaches it.
+	fedEntry bool
 	// pendingOwnerDecision bounds the templates in each class an owner decision leaves open: more fails a
 	// strict sweep and is logged by any other, fewer is logged so the bound can come down.
 	pendingOwnerDecision map[string]int
@@ -43,6 +46,12 @@ var ciSweeps = []simSweep{
 			classRoutePastJoin: 0, classStaleEscalation: 0, classRouted: 0}},
 	{minNodes: 3, maxNodes: 4, maxBack: 1, maxPasses: 2, maxStates: 20000, supervisor: true,
 		pendingOwnerDecision: map[string]int{classMissedMultiEntry: 0, classJoinRedelivered: 403,
+			classRoutePastJoin: 0, classStaleEscalation: 0}},
+	{minNodes: 3, maxNodes: 5, maxBack: 1, maxPasses: 2, maxStates: 20000, fedEntry: true,
+		pendingOwnerDecision: map[string]int{classMissedMultiEntry: 141, classJoinRedelivered: 9205,
+			classRoutePastJoin: 0, classStaleEscalation: 0, classRouted: 0}},
+	{minNodes: 3, maxNodes: 4, maxBack: 1, maxPasses: 2, maxStates: 20000, supervisor: true, fedEntry: true,
+		pendingOwnerDecision: map[string]int{classMissedMultiEntry: 10, classJoinRedelivered: 971,
 			classRoutePastJoin: 0, classStaleEscalation: 0}},
 }
 
@@ -58,6 +67,8 @@ var largeSweeps = []simSweep{
 		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 0}},
 	{minNodes: 3, maxNodes: 4, maxBack: 2, maxPasses: 2, maxStates: 200000, supervisor: true,
 		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 0}},
+	{minNodes: 3, maxNodes: 5, maxBack: 1, maxPasses: 2, maxStates: 200000, supervisor: true, fedEntry: true,
+		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 5}},
 }
 
 type simBack struct {
@@ -67,8 +78,10 @@ type simBack struct {
 
 // simShape is one template of the grammar.
 type simShape struct {
-	n          int
-	entries    int
+	n       int
+	entries int
+	// fedEntry, when not 0, is a node with inputs that is an entrypoint too.
+	fedEntry   int
 	preds      [][]int
 	branch     []bool
 	back       []simBack
@@ -99,8 +112,17 @@ func (sh simShape) String() string {
 	if sh.supervisor {
 		supervisor = " supervisor"
 	}
-	return fmt.Sprintf("entries=%d edges=[%s] choosing=[%s]%s", sh.entries, strings.Join(parts, " "),
+	entries := fmt.Sprint(sh.entries)
+	if sh.fedEntry > 0 {
+		entries += fmt.Sprintf("+n%d", sh.fedEntry)
+	}
+	return fmt.Sprintf("entries=%s edges=[%s] choosing=[%s]%s", entries, strings.Join(parts, " "),
 		strings.Join(branches, " "), supervisor)
+}
+
+// isEntry reports whether node i is an entrypoint.
+func (sh simShape) isEntry(i int) bool {
+	return i < sh.entries || sh.fedEntry > 0 && i == sh.fedEntry
 }
 
 func simID(i int) uuid.UUID {
@@ -135,7 +157,7 @@ func (sh simShape) snapshot() (*state.GraphRuntimeSnapshot, [][]string) {
 	decisions := make([][]string, sh.n+2)
 	for i := 0; i < sh.n; i++ {
 		node := state.SnapshotNode{TemplateNodeID: simID(i), Label: fmt.Sprintf("n%d", i), ExecutorType: "ai",
-			IsEntrypoint: i < sh.entries}
+			IsEntrypoint: sh.isEntry(i)}
 		var labels []string
 		for k, s := range succ[i] {
 			edge := state.SnapshotEdge{SourceNodeID: simID(i), TargetNodeID: simID(s), Kind: state.EdgeForward}
@@ -204,14 +226,24 @@ func (sh simShape) snapshot() (*state.GraphRuntimeSnapshot, [][]string) {
 	return snap, decisions
 }
 
-// enumerateShapes calls emit with every template of n nodes.
-func enumerateShapes(n, maxBack int, emit func(simShape)) {
+// enumerateShapes calls emit with every template of n nodes; with fedEntry, with every one whose second
+// entrypoint has inputs instead.
+func enumerateShapes(n, maxBack int, fedEntry bool, emit func(simShape)) {
 	for entries := 1; entries <= 2 && entries < n; entries++ {
+		if fedEntry && entries > 1 {
+			break
+		}
 		preds := make([][]int, n)
 		var choosePreds func(j int)
 		choosePreds = func(j int) {
+			if j == n && fedEntry {
+				for k := 1; k < n; k++ {
+					enumerateBranchesAndBacks(n, entries, k, preds, maxBack, emit)
+				}
+				return
+			}
 			if j == n {
-				enumerateBranchesAndBacks(n, entries, preds, maxBack, emit)
+				enumerateBranchesAndBacks(n, entries, 0, preds, maxBack, emit)
 				return
 			}
 			if j < entries {
@@ -232,7 +264,7 @@ func enumerateShapes(n, maxBack int, emit func(simShape)) {
 	}
 }
 
-func enumerateBranchesAndBacks(n, entries int, preds [][]int, maxBack int, emit func(simShape)) {
+func enumerateBranchesAndBacks(n, entries, fedEntry int, preds [][]int, maxBack int, emit func(simShape)) {
 	outs := make([]int, n)
 	for i := 0; i < n; i++ {
 		for _, p := range preds[i] {
@@ -258,7 +290,7 @@ func enumerateBranchesAndBacks(n, entries int, preds [][]int, maxBack int, emit 
 		}
 		var chooseBacks func(start int, chosen []simBack)
 		chooseBacks = func(start int, chosen []simBack) {
-			sh := simShape{n: n, entries: entries, preds: clonePreds(preds), branch: branch,
+			sh := simShape{n: n, entries: entries, fedEntry: fedEntry, preds: clonePreds(preds), branch: branch,
 				back: append([]simBack(nil), chosen...)}
 			if !sh.loopsForever() {
 				emit(sh)
@@ -545,7 +577,7 @@ func (r *simRun) lateClass(redelivered bool, i int) string {
 // held reports whether the rule can hold node i: an entrypoint, and the Supervisor, which waits on no
 // readiness edge, are ready whatever it says.
 func (r *simRun) held(i int) bool {
-	return i >= r.shape.entries && i != r.shape.hub()
+	return !r.shape.isEntry(i) && i != r.shape.hub()
 }
 
 // hubBit is the Supervisor's bit, or none without one.
@@ -658,7 +690,7 @@ func (r *simRun) complete(s *simState, i int, decision string) bool {
 			continue
 		case exists && existing.status == "running":
 			// An entrypoint is ready whatever the rule says, so only another node's arrival counts.
-			if j >= r.shape.entries {
+			if !r.shape.isEntry(j) {
 				s.log(fmt.Sprintf("%s replaces %s's running pass", r.label(i), r.label(j)))
 				// The Supervisor's edges are outside the rule: its route and an escalation are waited for by no one.
 				// Work that follows from j's own latest pass is j's loop, as the start of a pass judges it.
@@ -803,8 +835,10 @@ func (r *simRun) run() {
 		startedWith: make([]uint64, size), arrived: make([]uint64, size), foresaw: make([]uint64, size),
 		staleSeen: make([]uint64, size), unforeseen: make([]uint64, size), stale: make([]uint64, size),
 		pastJoin: make([]uint64, size)}
-	for i := 0; i < r.shape.entries; i++ {
-		s.nodes[simID(i)] = &nodeTracker{status: "pending", iteration: 1}
+	for i := 0; i < r.shape.n; i++ {
+		if r.shape.isEntry(i) {
+			s.nodes[simID(i)] = &nodeTracker{status: "pending", iteration: 1}
+		}
 	}
 	r.explore(s)
 }
@@ -859,7 +893,7 @@ func runSweep(sweep simSweep) sweepResult {
 		}()
 	}
 	for n := sweep.minNodes; n <= sweep.maxNodes; n++ {
-		enumerateShapes(n, sweep.maxBack, func(sh simShape) { shapes <- sh })
+		enumerateShapes(n, sweep.maxBack, sweep.fedEntry, func(sh simShape) { shapes <- sh })
 	}
 	close(shapes)
 	wg.Wait()
@@ -907,6 +941,9 @@ func checkSweep(t *testing.T, sweep simSweep, strict bool) {
 	variant := "without a Supervisor"
 	if sweep.supervisor {
 		variant = "with a Supervisor"
+	}
+	if sweep.fedEntry {
+		variant += ", an entrypoint with inputs"
 	}
 	t.Logf("nodes %d-%d %s, %d back-edges, %d passes: %d templates, %d states, %d capped, in %s",
 		sweep.minNodes, sweep.maxNodes, variant, sweep.maxBack, sweep.maxPasses, result.shapes, result.states,

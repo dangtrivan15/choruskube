@@ -1277,3 +1277,39 @@ func (s *DAGExecutorTestSuite) TestFailedNodeWhoseInputIsTheJoinDoesNotHoldIt() 
 	s.Equal([]int{1, 2}, p.rows.createAttempts(p.n2))
 	s.Equal("completed", p.rows.finalRunStatus())
 }
+
+// TestRoutedEntrypointPastAJoinHoldsIt: j → e, where e is an entrypoint, and e → a, a able to send work
+// back to j. The Supervisor routes j while a runs, then e on a's escalation. e starts at once, as an
+// entrypoint does whatever its inputs, and its work can reach a, j's open send-back input: j waits and runs once.
+func (s *DAGExecutorTestSuite) TestRoutedEntrypointPastAJoinHoldsIt() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	e := g.node("e", entrypoint)
+	a := g.node("a", "")
+	b := g.node("b", "")
+	j := g.node("j", "")
+	hub := g.supervisor()
+	g.edge(e, a)
+	g.edge(e, b)
+	g.sendBack(a, j, "back")
+	g.endOn(a, "done")
+	g.endOn(b, "done")
+	g.edge(j, e)
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{a: 10 * time.Minute, j: 30 * time.Minute})
+	rows.decisions[rowKey{a, 1}] = "escalate"
+	rows.decisions[rowKey{a, 2}] = "back"
+	rows.decisions[rowKey{a, 3}] = "done"
+	rows.decisions[rowKey{b, 1}] = "escalate"
+	rows.decisions[rowKey{b, 2}] = "done"
+	rows.decisions[rowKey{b, 3}] = "done"
+	s.routeAt(rows, hub, 1, "route:j", time.Minute)
+	s.routeAt(rows, hub, 2, "route:e", 12*time.Minute)
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1}, rows.createAttempts(j), "j is created once")
+	s.Equal([]uuid.UUID{rows.row(j, 1)}, rows.ranWith(j))
+	order := rows.finishOrder()
+	s.Less(indexOf(order, a), indexOf(order, j), "j runs after a's send-back")
+	s.Equal("completed", rows.finalRunStatus())
+}

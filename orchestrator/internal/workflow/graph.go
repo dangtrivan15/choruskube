@@ -73,17 +73,21 @@ type joinRule struct {
 	reached map[uuid.UUID]bool
 	// unheld lists the live nodes cannotBeHeld accepts, in snapshot order.
 	unheld []uuid.UUID
-	hub    *nodeTracker
-	hubID  uuid.UUID
+	// entry marks the entrypoints, which start whatever their inputs.
+	entry map[uuid.UUID]bool
+	hub   *nodeTracker
+	hubID uuid.UUID
 }
 
 func newJoinRule(snap *state.GraphRuntimeSnapshot, nodes map[uuid.UUID]*nodeTracker) *joinRule {
-	r := &joinRule{snap: snap, nodes: nodes, forward: forwardEdges(snap), readiness: readinessEdges(snap)}
+	r := &joinRule{snap: snap, nodes: nodes, forward: forwardEdges(snap), readiness: readinessEdges(snap),
+		entry: map[uuid.UUID]bool{}}
 	if hub, ok := FindRoutingHub(snap); ok {
 		r.hubID, r.hub = hub.TemplateNodeID, nodes[hub.TemplateNodeID]
 	}
 	var live []uuid.UUID
 	for _, node := range snap.Nodes {
+		r.entry[node.TemplateNodeID] = node.IsEntrypoint
 		if r.live(node.TemplateNodeID) {
 			live = append(live, node.TemplateNodeID)
 		}
@@ -196,9 +200,9 @@ func (r *joinRule) blockers(join uuid.UUID) []uuid.UUID {
 	return blockers
 }
 
-// revisitedFrom is what the unheld nodes reach over readiness edges without entering join or a node after it,
-// and free: what those past readiness or ready after join reach, from and through only nodes that can run
-// before join's current pass completes. A node holding join through free waits on no node or lies after join.
+// revisitedFrom returns free, what the unheld nodes past readiness or ready after join reach from and through
+// only nodes heldByPass leaves out, and revisited: free plus what the unheld nodes but pending ones after join
+// reach without entering join or a node after it. Every free seed waits on no node or lies after join.
 func (r *joinRule) revisitedFrom(join uuid.UUID, after map[uuid.UUID]bool) (revisited, free map[uuid.UUID]bool) {
 	held := r.heldByPass(join, after)
 	var seeds, unbound []uuid.UUID
@@ -220,9 +224,9 @@ func (r *joinRule) revisitedFrom(join uuid.UUID, after map[uuid.UUID]bool) (revi
 	return revisited, free
 }
 
-// heldByPass is join and every node after it that cannot run again before join's current pass completes,
-// as its next run awaits a forward input from one of them: work passing through any of them reaches only
-// join's next pass.
+// heldByPass is join and every node after it whose next run awaits a forward input from one of them, as an
+// entrypoint's never does: none of them runs again before join's current pass completes, so work passing
+// through them reaches only join's next pass.
 func (r *joinRule) heldByPass(join uuid.UUID, after map[uuid.UUID]bool) map[uuid.UUID]bool {
 	held := map[uuid.UUID]bool{join: true}
 	for grown := true; grown; {
@@ -237,10 +241,13 @@ func (r *joinRule) heldByPass(join uuid.UUID, after map[uuid.UUID]bool) map[uuid
 	return held
 }
 
-// awaits reports whether id's next run needs pred to complete into it: a pending or failed pass keeps
-// what completed into it, a completed or never activated node runs next on a new pass, and a running
-// or human-awaited one needs nothing more.
+// awaits reports whether id's next run needs pred to complete into it: never for an entrypoint, which starts
+// whatever its inputs, nor a running or human-awaited node; for a pending or failed pass unless pred completed
+// into it; always for a completed or never activated node, which runs next on a new pass.
 func (r *joinRule) awaits(id, pred uuid.UUID) bool {
+	if r.entry[id] {
+		return false
+	}
 	t, ok := r.nodes[id]
 	if !ok {
 		return true
