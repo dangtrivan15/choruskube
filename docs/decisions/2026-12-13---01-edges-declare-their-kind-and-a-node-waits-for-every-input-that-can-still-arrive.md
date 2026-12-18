@@ -139,7 +139,7 @@ here; `TestNodesWaitingOnEachOtherFailTheRun` builds one that does not, with a f
 |---|---|
 | pending | adds nothing: the pass takes the input when it starts |
 | completed | starts a new pass at the next iteration, as a loop does |
-| completed into an escalation the Supervisor has not decided | starts a new pass, as above, and **withdraws** the escalation; the Supervisor's request goes once it answers none, except while its approval is being applied, and is checked again once that approval is refused or fails |
+| completed into an escalation the Supervisor has not decided | starts a new pass, as above, and **withdraws** the escalation; the Supervisor's request goes once it answers none |
 | failed | if it is a Supervisor route, runs the node again at the next iteration, as a retry does; any other arrival is left to the node's operator |
 | running, or awaiting a human | **replaces** the busy pass |
 | a gate whose approval is being applied | is **dropped**, and the gate keeps its pass |
@@ -180,17 +180,13 @@ create has not run the node again, and its escalation stands. Then:
    left to answer`. It leaves the Approvals dashboard, a completion still in flight from it is ignored, and the run goes
    on without it. A failed request, such as one that timed out, is withdrawn the same way, so the run does not await its
    retry.
-3. **A request whose approval is being applied is never withdrawn,** for the reason a gate being applied is never
-   replaced. Its log says `<node> runs again on newer input from <sender>; the decision being applied stands`. Its
-   approved route still runs, on the escalation just superseded, so the node runs again and a join it feeds can run
-   again (`TestSupervisorWhoseApprovalIsAppliedIsNotWithdrawn`, where the join runs twice).
-4. **Once that approval is refused, or its finalize fails,** the request is checked again. It is withdrawn if no
-   escalation still stands, with the same line, sender included. Otherwise it logs the line in 1, and stays open after a
-   refusal, or stays failed, awaiting its retry, after a failed finalize. A failed finalize that ends in withdrawal lets
-   the run go on without a retry; the `failed` write has already voided the approval.
 
 Several nodes or senders are named once each, in the order they came: `Withdrawn: c and d, whose escalations this pass
 answered, run again on newer input from a; no escalation is left to answer`.
+
+**The Supervisor decides only by a route, never by an approval.** It is left only by `re_route` edges, so `approved` is
+never one of its decisions, and no template configures it to approve on arrival. Its request is therefore never
+applying an approval when it is withdrawn; the executor would keep such a request open, as a defensive guard.
 
 **A decision on a withdrawn request is refused with 409.** A person deciding it through the public route gets
 `Cannot signal decision: node execution is not awaiting a human decision (already decided, or a concurrent request
@@ -257,10 +253,10 @@ The rules above replace the old ones outright, with no `GetVersion` gate. The `a
 guarded the old collision path, is removed, with its recorded replay history
 (`diamond-before-activate-target-once.json`) and replay test. A run open across the upgrade would replay against the new
 commands and fail, so open runs are finished or cancelled first: disengage the Autopilot, cancel open runs, deploy,
-re-engage. Every live template is re-seeded as a version that declares its kinds: Feature Development 59, Roadmap
-Provisioner 20, Story Design 8, Task Delivery 8, Delivery Check 3, the e2e templates 18. Older versions stay in the
-database, and a run start on one is refused; a snapshot that still has an undeclared edge fails its run at start,
-without retry, with the same message.
+re-engage. Every template live before this change is re-seeded as a version that declares its kinds: Feature
+Development 59, Roadmap Provisioner 20, Story Design 8, Task Delivery 8, Delivery Check 3, the e2e templates 18. Older
+versions stay in the database, and a run start on one is refused; a snapshot that still has an undeclared edge fails its
+run at start, without retry, with the same message.
 
 ## Checked by an exhaustive sweep
 
@@ -286,8 +282,8 @@ started. Only the first invariant applies to entrypoints, the Supervisor and `ro
 or re-ran with late input all following from a route the pass could not foresee. A pass foresees the escalations
 undecided at its start whose node's latest pass is still the escalating one, the promise escalation liveness makes. The
 sweep withdraws an escalation when its node runs again, and the Supervisor's open pass once it answers none, as the
-executor does. Not modelled: nodes never fail, so no route goes into a failed node, and the Supervisor decides by a
-plain decision, never an approval, so no gate is finalizing and no request stands through its approval.
+executor does. Not modelled: nodes never fail, so no route goes into a failed node, and no gate applies an approval,
+so none drops an input.
 
 ### The sweeps of record
 
@@ -342,10 +338,7 @@ node that sends its work to one of its successors rather than all, and `supervis
 Two classes the sweep found are fixed: work descended from a route reaching a join or a node past it
 (`classRoutePastJoin`), by the second walk, and the Supervisor acting on an escalation whose node has run again
 (`classStaleEscalation`), by withdrawal. Both stay as regression guards, bounded at 0 in the CI sweeps and the large
-Supervisor sweeps, and both are 0 in every sweep. That 0 holds for what the sweep models, which has no approval being
-applied. A Supervisor request whose approval is being applied is never withdrawn, so its approved route on a superseded
-escalation still runs, and a join fed by that node can run again (`TestSupervisorWhoseApprovalIsAppliedIsNotWithdrawn`,
-where the join runs twice).
+Supervisor sweeps, and both are 0 in every sweep.
 
 ### A delivered input runs again
 
@@ -409,9 +402,9 @@ at pairs fails on a cycle of three. Starting an entrypoint unconditionally only 
   feed it, instead of starting and being replaced by that work's result.
 - **A node waits for work beside it that can run an entrypoint after it** and come back into its inputs, with or without
   a route (`TestEntrypointPastAJoinThatWorkBesideItReachesHoldsTheJoin`).
-- **A Supervisor request whose every escalation has been superseded is withdrawn,** unless its approval is being
-  applied: it leaves the Approvals dashboard, a decision sent on it gets 409, and the run goes on without it, where
-  before the request waited until it timed out and the run then awaited a retry.
+- **A Supervisor request whose every escalation has been superseded is withdrawn:** it leaves the Approvals dashboard, a
+  decision sent on it gets 409, and the run goes on without it, where before the request waited until it timed out and
+  the run then awaited a retry.
 - **A template version that predates the kinds cannot start a run** until it is re-seeded, and **no history recorded
   before this change replays:** the replay fixture is gone, and the drain makes that safe.
 - **A later change to the rule needs a drain, or a marker.** That covers `joinRule`, the edge sets, liveness, the
