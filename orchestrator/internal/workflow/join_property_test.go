@@ -31,8 +31,9 @@ type simSweep struct {
 	maxStates int
 	// supervisor adds a Supervisor to every template: any node may escalate to it, and it routes to any node.
 	supervisor bool
-	// fedEntry sweeps, instead, the templates in which a node with inputs is an entrypoint beside n0, as
-	// template validation allows: it starts with the run, and again whenever work reaches it.
+	// fedEntry sweeps, instead, the templates whose one entrypoint is a node with inputs, every node reachable
+	// from it, as template validation allows: it starts with the run and whenever work reaches it, and n0 runs
+	// only on work sent back to it.
 	fedEntry bool
 	// pendingOwnerDecision bounds the templates in each class an owner decision leaves open: more fails a
 	// strict sweep and is logged by any other, fewer is logged so the bound can come down.
@@ -46,12 +47,6 @@ var ciSweeps = []simSweep{
 			classRoutePastJoin: 0, classStaleEscalation: 0, classRouted: 0}},
 	{minNodes: 3, maxNodes: 4, maxBack: 1, maxPasses: 2, maxStates: 20000, supervisor: true,
 		pendingOwnerDecision: map[string]int{classMissedMultiEntry: 0, classJoinRedelivered: 403,
-			classRoutePastJoin: 0, classStaleEscalation: 0}},
-	{minNodes: 3, maxNodes: 5, maxBack: 1, maxPasses: 2, maxStates: 20000, fedEntry: true,
-		pendingOwnerDecision: map[string]int{classMissedMultiEntry: 141, classJoinRedelivered: 9205,
-			classRoutePastJoin: 0, classStaleEscalation: 0, classRouted: 0}},
-	{minNodes: 3, maxNodes: 4, maxBack: 1, maxPasses: 2, maxStates: 20000, supervisor: true, fedEntry: true,
-		pendingOwnerDecision: map[string]int{classMissedMultiEntry: 10, classJoinRedelivered: 971,
 			classRoutePastJoin: 0, classStaleEscalation: 0}},
 }
 
@@ -67,8 +62,10 @@ var largeSweeps = []simSweep{
 		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 0}},
 	{minNodes: 3, maxNodes: 4, maxBack: 2, maxPasses: 2, maxStates: 200000, supervisor: true,
 		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 0}},
+	{minNodes: 3, maxNodes: 5, maxBack: 1, maxPasses: 2, maxStates: 200000, fedEntry: true,
+		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 0, classRouted: 0}},
 	{minNodes: 3, maxNodes: 5, maxBack: 1, maxPasses: 2, maxStates: 200000, supervisor: true, fedEntry: true,
-		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 5}},
+		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0}},
 }
 
 type simBack struct {
@@ -80,7 +77,7 @@ type simBack struct {
 type simShape struct {
 	n       int
 	entries int
-	// fedEntry, when not 0, is a node with inputs that is an entrypoint too.
+	// fedEntry, when not 0, is the one entrypoint, a node with inputs, in place of the first entries nodes.
 	fedEntry   int
 	preds      [][]int
 	branch     []bool
@@ -112,17 +109,36 @@ func (sh simShape) String() string {
 	if sh.supervisor {
 		supervisor = " supervisor"
 	}
-	entries := fmt.Sprint(sh.entries)
+	entries := fmt.Sprintf("entries=%d", sh.entries)
 	if sh.fedEntry > 0 {
-		entries += fmt.Sprintf("+n%d", sh.fedEntry)
+		entries = fmt.Sprintf("entry=n%d", sh.fedEntry)
 	}
-	return fmt.Sprintf("entries=%s edges=[%s] choosing=[%s]%s", entries, strings.Join(parts, " "),
+	return fmt.Sprintf("%s edges=[%s] choosing=[%s]%s", entries, strings.Join(parts, " "),
 		strings.Join(branches, " "), supervisor)
 }
 
 // isEntry reports whether node i is an entrypoint.
 func (sh simShape) isEntry(i int) bool {
-	return i < sh.entries || sh.fedEntry > 0 && i == sh.fedEntry
+	if sh.fedEntry > 0 {
+		return i == sh.fedEntry
+	}
+	return i < sh.entries
+}
+
+// reachable reports whether every node is reachable from an entrypoint, as validation requires of a template
+// with one entrypoint; the grammar's input-less nodes are entrypoints otherwise, so it holds of every other shape.
+func (sh simShape) reachable() bool {
+	if sh.fedEntry == 0 {
+		return true
+	}
+	snap, _ := sh.snapshot()
+	reached := walk([]uuid.UUID{simID(sh.fedEntry)}, readinessEdges(snap), nil)
+	for i := 0; i < sh.n; i++ {
+		if !reached[simID(i)] {
+			return false
+		}
+	}
+	return true
 }
 
 func simID(i int) uuid.UUID {
@@ -226,7 +242,7 @@ func (sh simShape) snapshot() (*state.GraphRuntimeSnapshot, [][]string) {
 	return snap, decisions
 }
 
-// enumerateShapes calls emit with every template of n nodes; with fedEntry, with every one whose second
+// enumerateShapes calls emit with every template of n nodes; with fedEntry, with every one whose one
 // entrypoint has inputs instead.
 func enumerateShapes(n, maxBack int, fedEntry bool, emit func(simShape)) {
 	for entries := 1; entries <= 2 && entries < n; entries++ {
@@ -292,7 +308,7 @@ func enumerateBranchesAndBacks(n, entries, fedEntry int, preds [][]int, maxBack 
 		chooseBacks = func(start int, chosen []simBack) {
 			sh := simShape{n: n, entries: entries, fedEntry: fedEntry, preds: clonePreds(preds), branch: branch,
 				back: append([]simBack(nil), chosen...)}
-			if !sh.loopsForever() {
+			if !sh.loopsForever() && sh.reachable() {
 				emit(sh)
 			}
 			if len(chosen) == maxBack {

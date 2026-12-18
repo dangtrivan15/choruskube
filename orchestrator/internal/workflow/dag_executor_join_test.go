@@ -1295,7 +1295,7 @@ func (s *DAGExecutorTestSuite) TestRoutedEntrypointPastAJoinHoldsIt() {
 	g.endOn(a, "done")
 	g.endOn(b, "done")
 	g.edge(j, e)
-	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{a: 10 * time.Minute, j: 30 * time.Minute})
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{a: 10 * time.Minute})
 	rows.decisions[rowKey{a, 1}] = "escalate"
 	rows.decisions[rowKey{a, 2}] = "back"
 	rows.decisions[rowKey{a, 3}] = "done"
@@ -1309,7 +1309,49 @@ func (s *DAGExecutorTestSuite) TestRoutedEntrypointPastAJoinHoldsIt() {
 
 	s.Equal([]int{1}, rows.createAttempts(j), "j is created once")
 	s.Equal([]uuid.UUID{rows.row(j, 1)}, rows.ranWith(j))
+	var aFinished []int
+	for i, id := range rows.finishOrder() {
+		if id == a {
+			aFinished = append(aFinished, i)
+		}
+	}
+	s.Require().GreaterOrEqual(len(aFinished), 2, "a escalates, then sends work back")
+	s.Less(aFinished[1], indexOf(rows.finishOrder(), j), "j runs after a's send-back")
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestEntrypointPastAJoinThatWorkBesideItReachesHoldsTheJoin: n4, the one entrypoint, lies past n2, and n3,
+// beside n2, feeds it too. n3's work reaches n4, which starts at once, as an entrypoint does whatever its
+// inputs, and sends work back to n0, n2's open input: n2 waits for it and runs once, on n0's second pass.
+func (s *DAGExecutorTestSuite) TestEntrypointPastAJoinThatWorkBesideItReachesHoldsTheJoin() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	n0 := g.node("n0", "")
+	n1 := g.node("n1", "")
+	n2 := g.node("n2", "")
+	n3 := g.node("n3", "")
+	n4 := g.node("n4", entrypoint)
+	g.edgeOn(n0, n1, "f0")
+	g.edgeOn(n0, n2, "f1")
+	g.edge(n1, n2)
+	g.edge(n1, n3)
+	g.edge(n2, n4)
+	g.edge(n3, n4)
+	g.sendBack(n4, n0, "back")
+	g.endOn(n4, "done")
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{n2: 10 * time.Minute})
+	rows.decisions[rowKey{n0, 1}] = "f0"
+	rows.decisions[rowKey{n0, 2}] = "f1"
+	rows.decisions[rowKey{n4, 1}] = "back"
+	rows.decisions[rowKey{n4, 2}] = "back"
+	rows.decisions[rowKey{n4, 3}] = "done"
+
+	s.runDAG(runID)
+
+	s.Equal([]int{1, 2}, rows.createAttempts(n0))
+	s.Equal([]int{1}, rows.createAttempts(n2), "n2 is created once")
+	s.Equal([]uuid.UUID{rows.row(n2, 1)}, rows.ranWith(n2))
 	order := rows.finishOrder()
-	s.Less(indexOf(order, a), indexOf(order, j), "j runs after a's send-back")
+	s.Less(lastIndexOf(order, n0), indexOf(order, n2), "n2 waits for n0's second pass")
 	s.Equal("completed", rows.finalRunStatus())
 }

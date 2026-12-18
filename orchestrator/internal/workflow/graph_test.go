@@ -201,6 +201,50 @@ func TestFindReadyNodesIgnoresSendBackAndSupervisorEdges(t *testing.T) {
 	assert.Equal(t, []uuid.UUID{join, x, hub}, readyIDs(FindReadyNodes(snap, nodes)))
 }
 
+// The first pass is done; the Supervisor has routed s, still running, then j, pending. s's work reaches x
+// only, whose next run needs a, whose next run needs e, an entrypoint whose one input is j: it can reach only
+// j's next pass, so j does not wait for p, which could send work back to it.
+func TestFindReadyNodesDoesNotWaitForWorkThroughAnEntrypointOnlyTheJoinFeeds(t *testing.T) {
+	e, a, s, b, x, p, j, hub := makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID(),
+		makeNodeID(), makeNodeID(), makeNodeID()
+	fwd := func(from, to uuid.UUID) state.SnapshotEdge {
+		return state.SnapshotEdge{SourceNodeID: from, TargetNodeID: to, Kind: state.EdgeForward}
+	}
+	snap := &state.GraphRuntimeSnapshot{
+		Nodes: []state.SnapshotNode{
+			{TemplateNodeID: e, Label: "e", ExecutorType: "ai", IsEntrypoint: true},
+			{TemplateNodeID: a, Label: "a", ExecutorType: "ai"},
+			{TemplateNodeID: s, Label: "s", ExecutorType: "ai"},
+			{TemplateNodeID: b, Label: "b", ExecutorType: "ai"},
+			{TemplateNodeID: x, Label: "x", ExecutorType: "ai"},
+			{TemplateNodeID: p, Label: "p", ExecutorType: "ai"},
+			{TemplateNodeID: j, Label: "j", ExecutorType: "ai"},
+			{TemplateNodeID: hub, Label: "supervisor", ExecutorType: "human",
+				ConfigOverrides: map[string]interface{}{"routing_hub": true}},
+		},
+		Edges: []state.SnapshotEdge{
+			fwd(e, a), fwd(e, s), fwd(e, b), fwd(a, x), fwd(s, x), fwd(x, p), fwd(j, e),
+			{SourceNodeID: p, TargetNodeID: j, Condition: strPtr("back"), Kind: state.EdgeSendBack},
+			{SourceNodeID: p, TargetNodeID: hub, Condition: strPtr("escalate"), Kind: state.EdgeEscalate},
+			{SourceNodeID: b, TargetNodeID: hub, Condition: strPtr("escalate"), Kind: state.EdgeEscalate},
+			{SourceNodeID: hub, TargetNodeID: s, Condition: strPtr("route:s"), Kind: state.EdgeReRoute},
+			{SourceNodeID: hub, TargetNodeID: j, Condition: strPtr("route:j"), Kind: state.EdgeReRoute},
+		},
+	}
+	nodes := map[uuid.UUID]*nodeTracker{
+		e:   {status: "completed", completedAt: 1, firedTo: []uuid.UUID{a, s, b}},
+		a:   {status: "completed", activatedAt: 1, completedAt: 2, firedTo: []uuid.UUID{x}},
+		x:   {status: "completed", activatedAt: 2, completedAt: 4, firedTo: []uuid.UUID{p}},
+		p:   {status: "completed", activatedAt: 4, completedAt: 5, firedTo: []uuid.UUID{hub}},
+		s:   {status: "running", activatedAt: 6},
+		b:   {status: "completed", activatedAt: 1, completedAt: 7, firedTo: []uuid.UUID{hub}},
+		hub: {status: "completed", activatedAt: 7, completedAt: 8, firedTo: []uuid.UUID{j}},
+		j:   {status: "pending", activatedAt: 8},
+	}
+
+	assert.Equal(t, []uuid.UUID{j}, readyIDs(FindReadyNodes(snap, nodes)))
+}
+
 // --- EvaluateEdges ---
 
 func TestEvaluateEdges_UnconditionalAlwaysFires(t *testing.T) {

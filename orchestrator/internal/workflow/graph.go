@@ -117,7 +117,7 @@ func (r *joinRule) live(id uuid.UUID) bool {
 }
 
 // cannotBeHeld reports whether a live node is past readiness, or pending while nothing else live can
-// reach an input it still lacks without passing through it or a node after it. Only work waiting on no
+// reach an input it still lacks without passing through a node downstream of it. Only work waiting on no
 // node, or a ready node after it, can then hold it, so walks from it never close a cycle of waits.
 func (r *joinRule) cannotBeHeld(node state.SnapshotNode, live []uuid.UUID) bool {
 	id := node.TemplateNodeID
@@ -137,7 +137,7 @@ func (r *joinRule) cannotBeHeld(node state.SnapshotNode, live []uuid.UUID) bool 
 	if len(open) == 0 {
 		return true
 	}
-	after := walk([]uuid.UUID{id}, r.forward, nil)
+	after := r.downstream(id)
 	var others []uuid.UUID
 	for _, other := range live {
 		if other != id && !(after[other] && r.nodes[other].status == "pending") {
@@ -186,7 +186,7 @@ func (r *joinRule) blockers(join uuid.UUID) []uuid.UUID {
 	if len(open) == 0 && len(sendBacks) == 0 {
 		return blockers
 	}
-	revisited, free := r.revisitedFrom(join, walk([]uuid.UUID{join}, r.forward, nil))
+	revisited, free := r.revisitedFrom(join)
 	for _, pred := range open {
 		if r.reached[pred] || revisited[pred] {
 			blockers = append(blockers, pred)
@@ -201,9 +201,10 @@ func (r *joinRule) blockers(join uuid.UUID) []uuid.UUID {
 }
 
 // revisitedFrom returns free, what the unheld nodes past readiness or ready after join reach from and through
-// only nodes heldByPass leaves out, and revisited: free plus what the unheld nodes but pending ones after join
-// reach without entering join or a node after it. Every free seed waits on no node or lies after join.
-func (r *joinRule) revisitedFrom(join uuid.UUID, after map[uuid.UUID]bool) (revisited, free map[uuid.UUID]bool) {
+// only nodes heldByPass leaves out, and revisited: free plus what the unheld nodes but pending ones downstream
+// of join reach without entering a node downstream of it. Every free seed waits on no node or lies after join.
+func (r *joinRule) revisitedFrom(join uuid.UUID) (revisited, free map[uuid.UUID]bool) {
+	after, downstream := walk([]uuid.UUID{join}, r.forward, nil), r.downstream(join)
 	held := r.heldByPass(join, after)
 	var seeds, unbound []uuid.UUID
 	for _, id := range r.unheld {
@@ -211,52 +212,70 @@ func (r *joinRule) revisitedFrom(join uuid.UUID, after map[uuid.UUID]bool) (revi
 			continue
 		}
 		pending := r.nodes[id].status == "pending"
-		if !after[id] || !pending {
+		if !downstream[id] || !pending {
 			seeds = append(seeds, id)
 		}
 		if (after[id] || !pending) && !held[id] {
 			unbound = append(unbound, id)
 		}
 	}
-	revisited = walk(seeds, r.readiness, after)
+	revisited = walk(seeds, r.readiness, downstream)
 	free = walk(unbound, r.readiness, held)
 	maps.Copy(revisited, free)
 	return revisited, free
 }
 
-// heldByPass is join and every node after it whose next run awaits a forward input from one of them, as an
-// entrypoint's never does: none of them runs again before join's current pass completes, so work passing
-// through them reaches only join's next pass.
+// downstream is id and every node after it reached over forward edges without passing through an entrypoint,
+// which starts whatever its inputs: one of these may wait on id's current pass, while work reaching an
+// entrypoint after id, or a node past it, can still come back to that pass.
+func (r *joinRule) downstream(id uuid.UUID) map[uuid.UUID]bool {
+	return walk([]uuid.UUID{id}, r.forward, r.entry)
+}
+
+// heldByPass is join and every node after it whose next run awaitsHeld finds needing one of them: none of them
+// runs again before join's current pass completes, so work passing through them reaches only join's next pass.
 func (r *joinRule) heldByPass(join uuid.UUID, after map[uuid.UUID]bool) map[uuid.UUID]bool {
 	held := map[uuid.UUID]bool{join: true}
 	for grown := true; grown; {
 		grown = false
-		for _, edge := range r.forward {
-			to := edge.TargetNodeID
-			if held[edge.SourceNodeID] && !held[to] && after[to] && r.awaits(to, edge.SourceNodeID) {
-				held[to], grown = true, true
+		for _, node := range r.snap.Nodes {
+			if id := node.TemplateNodeID; after[id] && !held[id] && r.awaitsHeld(id, held) {
+				held[id], grown = true, true
 			}
 		}
 	}
 	return held
 }
 
-// awaits reports whether id's next run needs pred to complete into it: never for an entrypoint, which starts
-// whatever its inputs, nor a running or human-awaited node; for a pending or failed pass unless pred completed
-// into it; always for a completed or never activated node, which runs next on a new pass.
-func (r *joinRule) awaits(id, pred uuid.UUID) bool {
-	if r.entry[id] {
+// awaitsHeld reports whether id's next run needs a node of held first: never while id runs or awaits a person;
+// for an entrypoint, which starts on any input, only when completed or never activated with every input held;
+// otherwise when a held forward input has not completed into its pending or failed pass, or its next, new pass.
+func (r *joinRule) awaitsHeld(id uuid.UUID, held map[uuid.UUID]bool) bool {
+	t, tracked := r.nodes[id]
+	if tracked && (t.status == "running" || t.status == "awaiting_human") {
 		return false
 	}
-	t, ok := r.nodes[id]
-	if !ok {
-		return true
+	fresh := !tracked || t.status == "completed"
+	if r.entry[id] {
+		if !fresh {
+			return false
+		}
+		fed := false
+		for _, edge := range r.readiness {
+			if edge.TargetNodeID == id {
+				if !held[edge.SourceNodeID] {
+					return false
+				}
+				fed = true
+			}
+		}
+		return fed
 	}
-	switch t.status {
-	case "pending", "failed":
-		return !completedInto(r.nodes[pred], id, t.activatedAt)
-	case "completed":
-		return true
+	for _, edge := range r.forward {
+		if edge.TargetNodeID == id && held[edge.SourceNodeID] &&
+			(fresh || !completedInto(r.nodes[edge.SourceNodeID], id, t.activatedAt)) {
+			return true
+		}
 	}
 	return false
 }
