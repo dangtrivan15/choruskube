@@ -176,7 +176,8 @@ public class InternalRunController {
      * images still running an older image during a rolling upgrade. {@code RunScopeInterceptor}
      * refuses a {@code nodeExecId} that does not belong to {@code runId} before any of these
      * handlers run; the six write routes below are additionally refused when that run's workflow
-     * reviews roadmap changes at a gate.
+     * reviews roadmap changes at a gate, except that a Story run's Build and Review may create a
+     * Task in the run's own Story.
      */
     @PostMapping("/{runId}/node-executions/{nodeExecId}/feature-proposals")
     @ResponseStatus(HttpStatus.CREATED)
@@ -223,8 +224,8 @@ public class InternalRunController {
             @PathVariable UUID epicId,
             @PathVariable UUID storyId,
             @Valid @RequestBody InternalCreateTaskRequest request) {
-        roadmapProposalService.assertAgentRoadmapWriteAllowed(runId, nodeExecId);
-        return service.createTask(runId, epicId, storyId, request);
+        boolean joinRunSet = roadmapProposalService.assertAgentTaskCreateAllowed(runId, nodeExecId, storyId);
+        return service.createTask(runId, epicId, storyId, request, joinRunSet);
     }
 
     /**
@@ -280,7 +281,8 @@ public class InternalRunController {
 
     /**
      * No Epic ID in the path; the Epic is derived server-side from the calling run's own
-     * triggering Task ({@code run.task_id -> Task -> Story -> Epic}), or a Story Design run's Story.
+     * triggering Task ({@code run.task_id -> Task -> Story -> Epic}), or a Story run's or Story
+     * Design run's Story.
      */
     @GetMapping("/{runId}/node-executions/{nodeExecId}/graph")
     public RoadmapGraphSnapshot getGraphForCurrentTask(@PathVariable UUID runId, @PathVariable UUID nodeExecId) {

@@ -938,6 +938,17 @@ public class InternalRunService {
      */
     @Transactional
     public TaskResponse createTask(UUID runId, UUID epicId, UUID storyId, InternalCreateTaskRequest req) {
+        return createTask(runId, epicId, storyId, req, false);
+    }
+
+    /**
+     * {@link #createTask(UUID, UUID, UUID, InternalCreateTaskRequest)}, with the new Task joining
+     * the calling Story run's set as {@code planned} when {@code joinRunSet}, in the same
+     * transaction.
+     */
+    @Transactional
+    public TaskResponse createTask(
+            UUID runId, UUID epicId, UUID storyId, InternalCreateTaskRequest req, boolean joinRunSet) {
         WorkflowRun run =
                 runRepo.findById(runId).orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId));
         Story story =
@@ -946,8 +957,15 @@ public class InternalRunService {
             throw new NotFoundException("Story " + storyId + " does not belong to epic " + epicId);
         }
         UUID softwareProjectId = resolveSoftwareProjectIdFromRun(run);
-        return taskService.create(
+        TaskResponse created = taskService.create(
                 storyId, new TaskRequest(req.title(), req.description(), req.priority()), runId, softwareProjectId);
+        if (!joinRunSet) {
+            return created;
+        }
+        storyRunTasks.join(runId, created.id());
+        eventPublisher.publishStoryTasksChanged(runId);
+        return created.withStoryRun(
+                storyRunTasks.liveRowsOf(List.of(created.id())).get(created.id()));
     }
 
     /**
@@ -970,8 +988,8 @@ public class InternalRunService {
 
     /**
      * Reads the Roadmap Graph View for the Epic that owns the calling run's own triggering Task
-     * (or a Story Design run's Story) — lets an agent fetch its dependency context with no Epic ID
-     * at all, resolving it through {@link #resolveTriggeringEpicId} at request time rather
+     * (or a Story run's or Story Design run's Story) — lets an agent fetch its dependency context
+     * with no Epic ID at all, resolving it through {@link #resolveTriggeringEpicId} at request time rather
      * than relying on a client-side default computed once at pod start. {@code nodeExecId} is the
      * authenticated identifier on this route — {@code InternalAuthFilter} matches the caller's
      * JOB_SECRET against it — and is verified against {@code runId} before any resolution
@@ -1000,7 +1018,7 @@ public class InternalRunService {
 
     /**
      * Resolves the Epic that owns the run's triggering Task ({@code run.task_id -> Task.story_id
-     * -> Story.epic_id}) or, for a Story Design run, its Story ({@code run.story_id ->
+     * -> Story.epic_id}) or, for a Story run or a Story Design run, its Story ({@code run.story_id ->
      * Story.epic_id}). Empty when the run was started from neither. Shared by {@link
      * #getGraphForTriggeringTask} and {@code RoadmapProposalValidator}'s scope rules, so both agree
      * on which Epic a roadmap extension may anchor into.

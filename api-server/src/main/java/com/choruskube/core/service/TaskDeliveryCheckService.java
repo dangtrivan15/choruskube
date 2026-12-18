@@ -68,6 +68,7 @@ public class TaskDeliveryCheckService {
     private final AuditSink auditSink;
     private final ObjectMapper objectMapper;
     private final EntityManager entityManager;
+    private final StoryRunTaskService storyRunTasks;
 
     public TaskDeliveryCheckService(
             TaskRepository taskRepo,
@@ -83,7 +84,8 @@ public class TaskDeliveryCheckService {
             ApplicationEventPublisher applicationEventPublisher,
             AuditSink auditSink,
             ObjectMapper objectMapper,
-            EntityManager entityManager) {
+            EntityManager entityManager,
+            StoryRunTaskService storyRunTasks) {
         this.taskRepo = taskRepo;
         this.runRepo = runRepo;
         this.softwareProjectRepo = softwareProjectRepo;
@@ -98,6 +100,7 @@ public class TaskDeliveryCheckService {
         this.auditSink = auditSink;
         this.objectMapper = objectMapper;
         this.entityManager = entityManager;
+        this.storyRunTasks = storyRunTasks;
     }
 
     /**
@@ -153,6 +156,11 @@ public class TaskDeliveryCheckService {
     private void requireClosable(Task task) {
         if (task.getStatus() == WorkItemStatus.done) {
             throw new ConflictException("This Task is already done");
+        }
+        // A planned Task is still backlog, so the status checks below would let it through.
+        if (storyRunTasks.inLiveRunSet(task.getId())) {
+            throw new ConflictException(
+                    "Cannot close as delivered while the Task is in a live story run; cancel the run first");
         }
         if (task.getStatus() == WorkItemStatus.in_progress) {
             Optional<WorkflowRun> latest =

@@ -349,7 +349,8 @@ class InternalRunServiceEpicTest {
                 0L,
                 null,
                 null,
-                "medium");
+                "medium",
+                null);
         when(taskService.create(eq(storyId), any(), eq(runId), eq(PROJECT_ID))).thenReturn(expected);
 
         TaskResponse result = service.createTask(runId, epicId, storyId, req);
@@ -593,7 +594,8 @@ class InternalRunServiceEpicTest {
                 0L,
                 null,
                 null,
-                "medium");
+                "medium",
+                null);
         when(taskService.updateStatusInternal(
                         taskId,
                         com.choruskube.core.model.enums.WorkItemStatus.done,

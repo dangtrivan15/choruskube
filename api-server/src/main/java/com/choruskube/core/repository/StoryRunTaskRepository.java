@@ -26,4 +26,14 @@ public interface StoryRunTaskRepository extends JpaRepository<StoryRunTask, Stor
     @Query("select count(s) > 0 from StoryRunTask s, WorkflowRun r"
             + " where s.taskId = :taskId and r.id = s.runId and r.deletedAt is null and r.status in :live")
     boolean existsInLiveRun(@Param("taskId") UUID taskId, @Param("live") Collection<WorkflowRunStatus> live);
+
+    /**
+     * The rows that runs in one of {@code live} statuses hold for the Tasks, newest run first; the
+     * explicit deletedAt test is load-bearing.
+     */
+    @Query("select s from StoryRunTask s, WorkflowRun r"
+            + " where s.taskId in :taskIds and r.id = s.runId and r.deletedAt is null and r.status in :live"
+            + " order by r.createdAt desc, r.id desc")
+    List<StoryRunTask> findInLiveRuns(
+            @Param("taskIds") Collection<UUID> taskIds, @Param("live") Collection<WorkflowRunStatus> live);
 }

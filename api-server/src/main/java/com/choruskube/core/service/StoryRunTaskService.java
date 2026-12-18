@@ -5,6 +5,7 @@ import com.choruskube.core.dto.StoryRunTaskUpdateRequest;
 import com.choruskube.core.dto.StoryTaskBranch;
 import com.choruskube.core.dto.StoryTaskDeletion;
 import com.choruskube.core.dto.StoryTaskPlan;
+import com.choruskube.core.dto.TaskStoryRun;
 import com.choruskube.core.exception.BadRequestException;
 import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.ForbiddenException;
@@ -37,6 +38,7 @@ import jakarta.persistence.EntityManager;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -153,6 +155,29 @@ public class StoryRunTaskService {
     public List<StoryRunTaskResponse> listForRun(UUID runId) {
         authService.checkOrgAccess("workflow_run", runId);
         return list(runId);
+    }
+
+    /**
+     * Each Task's row in the live run whose set holds it; a Task no live run holds is absent. One
+     * live run per Story makes that row unique; were there two, the newer run's wins.
+     */
+    @Transactional(readOnly = true)
+    public Map<UUID, TaskStoryRun> liveRowsOf(Collection<UUID> taskIds) {
+        if (taskIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, TaskStoryRun> rows = new HashMap<>();
+        for (StoryRunTask row : rowRepo.findInLiveRuns(Set.copyOf(taskIds), WorkflowRunStatusGroups.ACTIVE)) {
+            rows.putIfAbsent(
+                    row.getTaskId(),
+                    new TaskStoryRun(row.getRunId(), row.getState().name()));
+        }
+        return rows;
+    }
+
+    @Transactional(readOnly = true)
+    public boolean inLiveRunSet(UUID taskId) {
+        return rowRepo.existsInLiveRun(taskId, WorkflowRunStatusGroups.ACTIVE);
     }
 
     /** Adds the Task to the run's set as {@code planned}; the caller's transaction owns the row. */

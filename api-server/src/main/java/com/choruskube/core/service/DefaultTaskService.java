@@ -9,6 +9,7 @@ import com.choruskube.core.dto.RunSummary;
 import com.choruskube.core.dto.SoftwareProjectRef;
 import com.choruskube.core.dto.TaskRequest;
 import com.choruskube.core.dto.TaskResponse;
+import com.choruskube.core.dto.TaskStoryRun;
 import com.choruskube.core.event.MappableCreated;
 import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.ForbiddenException;
@@ -40,6 +41,7 @@ import com.choruskube.core.repository.TaskRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import com.choruskube.core.scope.ScopeProvider;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.Nullable;
 import jakarta.persistence.EntityManager;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -115,6 +117,7 @@ public class DefaultTaskService implements TaskService {
     private final StorySpecService specService;
     private final UploadService uploadService;
     private final TemplateGraphIdResolver graphIdResolver;
+    private final StoryRunTaskService storyRunTasks;
 
     public DefaultTaskService(
             TaskRepository repo,
@@ -138,7 +141,8 @@ public class DefaultTaskService implements TaskService {
             TaskGithubIssueCloser issueCloser,
             StorySpecService specService,
             UploadService uploadService,
-            TemplateGraphIdResolver graphIdResolver) {
+            TemplateGraphIdResolver graphIdResolver,
+            StoryRunTaskService storyRunTasks) {
         this.repo = repo;
         this.storyRepo = storyRepo;
         this.epicRepo = epicRepo;
@@ -161,6 +165,7 @@ public class DefaultTaskService implements TaskService {
         this.specService = specService;
         this.uploadService = uploadService;
         this.graphIdResolver = graphIdResolver;
+        this.storyRunTasks = storyRunTasks;
     }
 
     @Override
@@ -240,8 +245,9 @@ public class DefaultTaskService implements TaskService {
         EpicReadinessAssembler.EpicCandidates candidates = readinessAssembler.loadEpicCandidates(story.getEpicId());
         EpicReadinessAssembler.Assembly assembly = readinessAssembler.assemble(candidates, mode, contextId);
         List<Task> ownTasks = candidates.tasksByStoryId().getOrDefault(story.getId(), List.of());
+        Map<UUID, TaskStoryRun> storyRuns = storyRunTasks.liveRowsOf(idsOf(ownTasks));
         return ownTasks.stream()
-                .map(t -> toResponse(t, assembly.readinessById().get(t.getId())))
+                .map(t -> toResponse(t, assembly.readinessById().get(t.getId()), storyRuns.get(t.getId())))
                 .toList();
     }
 
@@ -253,8 +259,10 @@ public class DefaultTaskService implements TaskService {
             spec = spec.and((root, query, cb) -> cb.equal(root.get("status"), status));
         }
         Page<Task> page = repo.findAll(spec, pageable);
-        List<TaskResponse> content =
-                page.getContent().stream().map(this::toResponse).toList();
+        Map<UUID, TaskStoryRun> storyRuns = storyRunTasks.liveRowsOf(idsOf(page.getContent()));
+        List<TaskResponse> content = page.getContent().stream()
+                .map(t -> toResponse(t, null, storyRuns.get(t.getId())))
+                .toList();
         return new PageImpl<>(content, pageable, page.getTotalElements());
     }
 
@@ -716,7 +724,7 @@ public class DefaultTaskService implements TaskService {
 
     private Page<RunSummary> runsPage(Task task, Pageable pageable) {
         UUID id = task.getId();
-        Page<WorkflowRun> page = runRepo.findByTaskIdOrderByCreatedAtDesc(id, pageable);
+        Page<WorkflowRun> page = runRepo.findRunsOfTask(id, pageable);
 
         Set<UUID> templateIds =
                 page.stream().map(WorkflowRun::getGraphTemplateId).collect(Collectors.toSet());
@@ -742,9 +750,9 @@ public class DefaultTaskService implements TaskService {
                 run.getStorySpecVersion()));
     }
 
+    /** Story runs count: a live one holding the Task keeps it from being re-started, completed or reopened. */
     private Optional<WorkflowRun> mostRecentRun(UUID taskId) {
-        return runRepo.findByTaskIdOrderByCreatedAtDesc(taskId, PageRequest.of(0, 1)).stream()
-                .findFirst();
+        return runRepo.findRunsOfTask(taskId, PageRequest.of(0, 1)).stream().findFirst();
     }
 
     /** Single-item read paths (create/update/get/start/...) — readiness stays {@code null} here
@@ -752,10 +760,14 @@ public class DefaultTaskService implements TaskService {
      * only); {@code recentRuns}/{@code totalRunCount} stay empty/zero here too
      * (unrelated to this feature, only the Roadmap Graph View embeds run history). */
     private TaskResponse toResponse(Task t) {
-        return toResponse(t, null);
+        return toResponse(t, null, storyRunTasks.liveRowsOf(List.of(t.getId())).get(t.getId()));
     }
 
-    private TaskResponse toResponse(Task t, Readiness readiness) {
+    private static List<UUID> idsOf(List<Task> tasks) {
+        return tasks.stream().map(Task::getId).toList();
+    }
+
+    private TaskResponse toResponse(Task t, Readiness readiness, @Nullable TaskStoryRun storyRun) {
         // Tolerates a soft-deleted project: its row is kept so linked Tasks stay readable, so the
         // board/list must not 404 when the linked project has been soft-deleted.
         SoftwareProjectRefResolver.Resolved project = softwareProjectRefResolver.resolve(t.getSoftwareProjectId());
@@ -779,7 +791,8 @@ public class DefaultTaskService implements TaskService {
                 0L, // totalRunCount: ditto
                 t.getCreatedAt(),
                 t.getUpdatedAt(),
-                t.getPriority().name());
+                t.getPriority().name(),
+                storyRun);
     }
 
     private SoftwareProjectRef toProjectRef(SoftwareProject project) {
