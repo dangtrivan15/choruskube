@@ -1154,10 +1154,10 @@ func (s *DAGExecutorTestSuite) TestFailedNodePastAJoinHoldsItUntilItsRetry() {
 	s.Equal("completed", rows.finalRunStatus())
 }
 
-// TestJoinWaitsForRoutedWorkWhoseWayBackPassesThroughANodeWaitingOnIt: routed d still runs when the
-// Supervisor routes n2, and d's work can come back to n0 through w, which also waits on n2. n2 waits
-// for d; once d completes, w waits on n2 and nothing else can come back, so n2 runs, once.
-func (s *DAGExecutorTestSuite) TestJoinWaitsForRoutedWorkWhoseWayBackPassesThroughANodeWaitingOnIt() {
+// TestJoinDoesNotWaitForRoutedWorkWhoseWayBackPassesThroughANodeWaitingOnIt: routed d still runs when
+// the Supervisor routes n2, and d's work can come back to n0 only through w, which also waits on n2. That
+// work reaches n2's next pass at the earliest, so n2 runs at once; its output replaces d's routed pass.
+func (s *DAGExecutorTestSuite) TestJoinDoesNotWaitForRoutedWorkWhoseWayBackPassesThroughANodeWaitingOnIt() {
 	g := &graphSpec{}
 	runID := s.dagRunID()
 	n0 := g.node("n0", entrypoint)
@@ -1178,14 +1178,102 @@ func (s *DAGExecutorTestSuite) TestJoinWaitsForRoutedWorkWhoseWayBackPassesThrou
 	rows.decisions[rowKey{w, 1}] = "done"
 	s.routeAt(rows, hub, 1, "route:d", time.Minute)
 	s.routeAt(rows, hub, 2, "route:n2", 3*time.Minute)
+	var n2RanBy5m []uuid.UUID
+	s.env.RegisterDelayedCallback(func() { n2RanBy5m = rows.ranWith(n2) }, 5*time.Minute)
 
 	s.runDAG(runID)
 
+	s.Len(n2RanBy5m, 1, "n2 runs while routed d still runs")
 	s.Equal([]int{1}, rows.createAttempts(n2), "n2 is created once")
-	s.Equal([]uuid.UUID{rows.row(n2, 1)}, rows.ranWith(n2))
+	s.Equal([]int{1, 2}, rows.createAttempts(d), "n2's output replaces d's routed pass")
 	s.Equal([]int{1}, rows.createAttempts(w))
 	s.Len(rows.ranWith(w), 1, "w runs once")
-	order := rows.finishOrder()
-	s.Less(indexOf(order, d), indexOf(order, n2), "n2 waits for d's routed pass")
 	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestNodeDoesNotWaitForWorkThatCanReachOnlyItsNextPass: n1 → n3, and n3 can send work back to n2, but
+// n3 also waits on n2 through n2 → n3. n1's work can reach n2 only after n2's current pass, so n2 runs
+// while n1 is held, and every node runs once.
+func (s *DAGExecutorTestSuite) TestNodeDoesNotWaitForWorkThatCanReachOnlyItsNextPass() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	n0 := g.node("n0", entrypoint)
+	n1 := g.node("n1", entrypoint)
+	n2 := g.node("n2", "")
+	n3 := g.node("n3", "")
+	g.edge(n0, n2)
+	g.edge(n1, n3)
+	g.edge(n2, n3)
+	g.sendBack(n3, n2, "back")
+	g.endOn(n3, "done")
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{n1: 10 * time.Minute})
+	rows.decisions[rowKey{n3, 1}] = "done"
+	var n2RanBy5m []uuid.UUID
+	s.env.RegisterDelayedCallback(func() { n2RanBy5m = rows.ranWith(n2) }, 5*time.Minute)
+
+	s.runDAG(runID)
+
+	s.Len(n2RanBy5m, 1, "n2 runs while n1 is held")
+	for _, id := range []uuid.UUID{n0, n1, n2, n3} {
+		s.Equal([]int{1}, rows.createAttempts(id))
+	}
+	s.Equal([]uuid.UUID{n0, n2, n1, n3}, rows.finishOrder())
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestNodeDoesNotWaitForWorkThroughACompletedNodeThatWouldWaitOnIt: m has run on n2's and x's first
+// passes. The Supervisor runs x again, then n2 while x still runs; x's work can come back to n0 only
+// through m, whose next run waits on n2 again, so n2 runs at once.
+func (s *DAGExecutorTestSuite) TestNodeDoesNotWaitForWorkThroughACompletedNodeThatWouldWaitOnIt() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	n0 := g.node("n0", entrypoint)
+	x := g.node("x", entrypoint)
+	t1 := g.node("t1", entrypoint)
+	t2 := g.node("t2", entrypoint)
+	n2 := g.node("n2", "")
+	m := g.node("m", "")
+	hub := g.supervisor()
+	g.edge(n0, n2)
+	g.edge(n2, m)
+	g.edge(x, m)
+	g.sendBack(m, n0, "back")
+	g.endOn(m, "done")
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{
+		x: 10 * time.Minute, t1: 12 * time.Minute, t2: 14 * time.Minute})
+	rows.decisions[rowKey{t1, 1}] = "escalate"
+	rows.decisions[rowKey{t2, 1}] = "escalate"
+	rows.decisions[rowKey{m, 1}] = "done"
+	rows.decisions[rowKey{m, 2}] = "done"
+	s.routeAt(rows, hub, 1, "route:x", 13*time.Minute)
+	s.routeAt(rows, hub, 2, "route:n2", 15*time.Minute)
+	var n2RanBy17m []uuid.UUID
+	s.env.RegisterDelayedCallback(func() { n2RanBy17m = rows.ranWith(n2) }, 17*time.Minute)
+
+	s.runDAG(runID)
+
+	s.Len(n2RanBy17m, 2, "n2's routed pass runs while x still runs")
+	s.Equal([]int{1, 2}, rows.createAttempts(n2))
+	s.Equal([]int{1, 2}, rows.createAttempts(m))
+	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestFailedNodeWhoseInputIsTheJoinDoesNotHoldIt: routed n3 fails while the Supervisor's routed n2
+// waits for it. n3's retry would wait on n2, its input, so its work can reach only n2's next pass: n2
+// runs without waiting for the retry, and runs again on the work the retry sends back.
+func (s *DAGExecutorTestSuite) TestFailedNodeWhoseInputIsTheJoinDoesNotHoldIt() {
+	p := s.newRoutedPastJoin("n0", "route:n2")
+	p.rows.failing[rowKey{p.n3, 1}] = true
+	var ranBeforeRetry []uuid.UUID
+	s.env.RegisterDelayedCallback(func() { ranBeforeRetry = p.rows.ranWith(p.n2) }, 30*time.Minute)
+	s.env.RegisterDelayedCallback(func() {
+		s.env.SignalWorkflow(SignalRetryNode, RetryNodeSignal{TemplateNodeID: p.n3.String()})
+	}, time.Hour)
+
+	s.runDAG(p.runID)
+
+	s.Len(ranBeforeRetry, 1, "n2 runs once n3 has failed")
+	s.Contains(p.rows.runStatuses, "awaiting_retry")
+	s.Equal([]int{1, 2}, p.rows.createAttempts(p.n2))
+	s.Equal("completed", p.rows.finalRunStatus())
 }
