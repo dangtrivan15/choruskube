@@ -62,9 +62,9 @@ still feed an input it lacks, and nothing forces it past readiness.
 A pending node is ready when it is an entrypoint or waits on no predecessor. It waits on:
 
 1. each **forward predecessor** that has not completed into its current pass and can still be reached (below);
-2. each predecessor feeding it a `send_back` edge that has not completed into its current pass and is past readiness:
-   running, awaiting a human, failed, or completed into an undecided escalation. A pending one, which may be waiting on
-   this node, is never waited on.
+2. each predecessor feeding it a `send_back` edge that has not completed into its current pass, and is past readiness
+   (running, awaiting a human, failed, or completed into an undecided escalation) or is reached by the second walk
+   below. No other is waited on: a pending one may be waiting on this node.
 
 **Completed into the current pass:** the predecessor's last completion fired an edge into the node at or after the
 completion that activated its current pass, ordered by a run-wide count of completions. A pass that routed elsewhere,
@@ -75,19 +75,49 @@ loop activated again. An operator retry, a quota requeue, a pause recovery, a la
 **Live:** activated and not completed. A failed node is live, as the run awaits its retry, and a node parked on its
 quota stays running. A completed node is also live while the Supervisor has not decided the escalation it completed into
 (the Supervisor has not completed, and its current pass began at or before that completion): the route may run it again,
-and a join that ran without it would run twice. This is **escalation liveness**.
+and a join that ran without it would run twice. This is **escalation liveness**. It lasts only while the node's latest
+pass is the one that escalated: once the node runs again on newer input, its new pass replaces that one, and the
+escalation is withdrawn (below).
 
 **Still reached:** a live node reaches the predecessor over forward edges, or a live node that **cannot be held**
-reaches it over readiness edges without entering the waiting node or a node forward of it. That walk never starts at a
-pending node forward of the waiting node, which may wait on it, but may start at one past readiness, which belongs to an
-earlier pass and can send work back. It holds a join while a fixer loop upstream runs (`review → fix → review → merge →
-join`): the fixer's only way to `merge` closes the loop.
+reaches it over readiness edges by one of two walks:
+
+- **The first walk** enters neither the waiting node nor a node **downstream** of it, and never starts at a pending one
+  downstream, which may wait on it. It may start at one past readiness, which belongs to an earlier pass and can send
+  work back. It holds a join while a fixer loop upstream runs (`review → fix → review → merge → join`): the fixer's only
+  way to `merge` closes the loop.
+- **The second walk** passes through the nodes downstream. A Supervisor route can start work there that no pass of the
+  waiting node caused, and that work can come back into the node's forward or send-back inputs
+  (`TestRouteDoesNotStartANodeWhileRoutedWorkPastItCanStillFeedIt`, `…CanStillSendItWorkBack`). The walk starts only at
+  a node past readiness or a pending one after the waiting node. It never starts at or passes through a node that
+  cannot run again until the waiting node's current pass completes: work through such a node reaches only the waiting
+  node's next pass, and waiting for it would cost parallelism and save no run
+  (`TestNodeDoesNotWaitForWorkThatCanReachOnlyItsNextPass`).
+
+**Downstream** of a node are the nodes after it over forward edges that may wait on its current pass: each with a
+forward input from it or from another downstream node, except an entrypoint with an input from elsewhere. An entrypoint
+starts on any input, so work from beside the waiting node can reach one after it, run it, and come back into the
+waiting node's inputs (`TestEntrypointPastAJoinThatWorkBesideItReachesHoldsTheJoin`).
+
+**Cannot run again until the waiting node's current pass completes** (`heldByPass`): the waiting node, and each node
+after it whose next run needs one of these first. A node running or awaiting a person needs none. A pending or failed
+one needs them when a forward input from them has not completed into its pass. A completed or never-activated one
+needs them when it has any forward input from them, as its next pass is new. An entrypoint needs them only when it is
+completed or never activated and fed by them alone.
 
 **Cannot be held:** past readiness, an entrypoint, or pending without a send-back wait and lacking no forward input that
-another live node, bar a pending one forward of it, reaches by that second walk. Neither walk holds such a node, so the
-rule cannot deadlock: with one the run progresses; without one only the acyclic forward edges hold, so every chain of
-waits ends at a node that runs; and a send-back wait is on a node past readiness, which progresses without the waiter.
-The send-back edges are the template's own; nothing is inferred.
+another live node, bar a pending one downstream of it, reaches by the first walk. The rule cannot deadlock:
+
+- neither forward reach nor the first walk holds such a node, so with one that nothing else holds the run progresses;
+- the second walk can hold one, but it starts only at a node past readiness, which progresses without the waiter, or at
+  a pending node after the waiting one, so a chain of such holds runs forward over acyclic edges and ends at a node that
+  runs or progresses;
+- without such a node, only the acyclic forward edges hold, so every chain of waits ends at a node that runs;
+- a send-back wait is on a node past readiness, which progresses without the waiter, or comes from the second walk.
+
+The send-back edges are the template's own; nothing is inferred. Without a route the second walk changes little: the CI
+sweep without a Supervisor and the large one at 6 nodes count the same states and classes as the rule before it, and the
+large sweep with two edges back holds more, its multi-entry templates down from 6,285 to 6,179.
 
 ### Stuck nodes fail the run
 
@@ -103,6 +133,7 @@ here; `TestNodesWaitingOnEachOtherFailTheRun` builds one that does not, with a f
 |---|---|
 | pending | adds nothing: the pass takes the input when it starts |
 | completed | starts a new pass at the next iteration, as a loop does |
+| completed into an escalation the Supervisor has not decided | starts a new pass, as above, and **withdraws** the escalation; the Supervisor's request goes once it answers none, except while its approval is being applied, and is checked again once that approval is refused or fails |
 | failed | if it is a Supervisor route, runs the node again at the next iteration, as a retry does; any other arrival is left to the node's operator |
 | running, or awaiting a human | **replaces** the busy pass |
 | a gate whose approval is being applied | is **dropped**, and the gate keeps its pass |
@@ -130,6 +161,41 @@ status write for an `invalidated` execution, and refuses with 409 to record or w
 execution, and the gate's finalizing ones unless another execution of the gate is awaiting a human or finalizing. A
 replacement that won after a claim has abandoned that finalize, and a live claim would block approving the new pass;
 another pass awaiting or finalizing is the kept pass applying its own approval, which stands.
+
+**An escalation is withdrawn when its node runs again.** It asked the Supervisor about one pass of that node. Once
+newer input starts another, a route would act on work since redone, so the completion that starts the new pass
+withdraws the escalation (`dag_executor_withdraw.go`). It does so only once the new pass's create succeeds: a refused
+create has not run the node again, and its escalation stands. Then:
+
+1. **A request that still answers another escalation stays open,** and its execution log says
+   `Escalation from <node> withdrawn: it runs again on newer input from <sender>`.
+2. **A request that answers none is withdrawn,** stopped as a replaced pass is, with
+   `Withdrawn: <node>, whose escalation this pass answered, runs again on newer input from <sender>; no escalation is
+   left to answer`. It leaves the Approvals dashboard, a completion still in flight from it is ignored, and the run goes
+   on without it. A failed request, such as one that timed out, is withdrawn the same way, so the run does not await its
+   retry.
+3. **A request whose approval is being applied is never withdrawn,** for the reason a gate being applied is never
+   replaced. Its log says `<node> runs again on newer input from <sender>; the decision being applied stands`. Its
+   approved route still runs, on the escalation just superseded, so the node runs again and a join it feeds can run
+   again (`TestSupervisorWhoseApprovalIsAppliedIsNotWithdrawn`, where the join runs twice).
+4. **Once that approval is refused, or its finalize fails,** the request is checked again. It is withdrawn if no
+   escalation still stands, with the same line, sender included. Otherwise it logs the line in 1, and stays open after a
+   refusal, or stays failed, awaiting its retry, after a failed finalize. A failed finalize that ends in withdrawal lets
+   the run go on without a retry; the `failed` write has already voided the approval.
+
+Several nodes or senders are named once each, in the order they came: `Withdrawn: c and d, whose escalations this pass
+answered, run again on newer input from a; no escalation is left to answer`.
+
+**A decision on a withdrawn request is refused with 409.** A person deciding it through the public route gets
+`Cannot signal decision: node execution is not awaiting a human decision (already decided, or a concurrent request
+already claimed it)`, as for any gate no longer awaiting a decision. A decision the orchestrator received before the
+withdrawal and is still recording gets the internal route's
+`Node execution <id> was replaced by newer work; its decision is not recorded`, and is dropped.
+
+**The Supervisor is shown only escalations that still stand.** The banner on its request and the `escalation.md` it
+reads (`ArtifactResolutionService#resolveEscalatingExecution`) skip an escalation whose node has a later execution in
+the run, of any status, ordered by iteration: a later execution still pending has no completion time, yet its
+escalation is already withdrawn. Of those left, the most recently completed is shown, as before.
 
 ### Derived edge states
 
@@ -186,7 +252,7 @@ guarded the old collision path, is removed, with its recorded replay history
 (`diamond-before-activate-target-once.json`) and replay test. A run open across the upgrade would replay against the new
 commands and fail, so open runs are finished or cancelled first: disengage the Autopilot, cancel open runs, deploy,
 re-engage. Every live template is re-seeded as a version that declares its kinds: Feature Development 59, Roadmap
-Provisioner 20, Story Design 8, Task Delivery 8, Delivery Check 3, the e2e templates 17. Older versions stay in the
+Provisioner 20, Story Design 8, Task Delivery 8, Delivery Check 3, the e2e templates 18. Older versions stay in the
 database, and a run start on one is refused; a snapshot that still has an undeclared edge fails its run at start,
 without retry, with the same message.
 
@@ -203,6 +269,8 @@ earlier node, conditional (a review's revise) or not (a fixer returning to its r
 closes a cycle and a `forward` feed if not; a node with a conditional edge back and no successor decides `done` into
 End. A cycle with no decision on it is left out, as a run entering it never ends. A sweep runs without a Supervisor or
 with one, which every node may page and which may route to any node, through stored edges as the seeders write them.
+Some sweeps instead make the one entrypoint a node with inputs, every node reachable from it, as template validation
+requires; n0 then runs only on work sent back to it.
 
 **The invariants**, independent of how the rule classifies edges, are that **no run gets stuck**, and that **a node runs
 again only because it, or work that follows from its latest pass, sent work back**. A pass follows from the completions
@@ -210,49 +278,68 @@ that fired into it, and from the latest completion of every node that reaches it
 before it started. Replacing a running pass counts as running again, and the node is judged by what it had when it
 started. Only the first invariant applies to entrypoints, the Supervisor and `routed` passes: those a route activated,
 or re-ran with late input all following from a route the pass could not foresee. A pass foresees the escalations
-undecided at its start whose node's latest pass is still the escalating one, the promise escalation liveness makes. Not
-modelled: nodes never fail, so no route goes into a failed node, and the Supervisor decides by a plain decision, never
-an approval, so no gate is finalizing.
+undecided at its start whose node's latest pass is still the escalating one, the promise escalation liveness makes. The
+sweep withdraws an escalation when its node runs again, and the Supervisor's open pass once it answers none, as the
+executor does. Not modelled: nodes never fail, so no route goes into a failed node, and the Supervisor decides by a
+plain decision, never an approval, so no gate is finalizing and no request stands through its approval.
 
 ### The sweeps of record
 
-Class counts are templates; no sweep caps one.
+Measured on the committed tree. Class counts are templates; no sweep caps one. "Entry input" marks the sweeps whose
+one entrypoint has inputs.
 
-| Sweep: nodes, edges back, passes | Templates | States | Join re-run | One-input re-run | Replaced | Routed | Stuck | Missed | Multi-entry | Route past a join | Stale escalation |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| CI: 3–5, 1, 2 | 24,819 | 452,565 | 3232 | 3021 | 5516 | 0 | 0 | 0 | 0 | 0 | 0 |
-| CI, Supervisor: 3–4, 1, 2 | 1,121 | 1,240,069 | 403 | 496 | 685 | 609 | 0 | 0 | 0 | 0 | 0 |
-| Large: 3–6, 1, 3 | 757,301 | 36,332,847 | 147208 | 104783 | 209451 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Large: 3–5, 2, 2 | 264,070 | 8,276,625 | 55710 | 50025 | 91652 | 0 | 0 | 2506 | 6285 | 0 | 0 |
-| Large, Supervisor: 3–4, 1, 3 | 1,121 | 24,391,585 | 434 | 525 | 685 | 609 | 0 | 0 | 0 | 0 | 55 |
-| Large, Supervisor: 3–5, 1, 2 | 24,819 | 118,894,451 | 15787 | 13644 | 18392 | 17447 | 0 | 0 | 0 | 68 | 0 |
-| Large, Supervisor: 3–4, 2, 2 | 7,590 | 12,477,772 | 2799 | 3121 | 4667 | 4210 | 0 | 124 | 207 | 0 | 0 |
+| Sweep: nodes, edges back, passes | Templates | States | Join re-run | One-input re-run | Replaced | Routed | Routed after withdrawal | Stuck | Missed | Multi-entry | Entry pair | Route past a join | Stale escalation |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| CI: 3–5, 1, 2 | 24,819 | 452,565 | 3232 | 3021 | 5516 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| CI, Supervisor: 3–4, 1, 2 | 1,121 | 1,189,602 | 390 | 494 | 685 | 597 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| CI, entry input: 3–5, 1, 2 | 7,642 | 137,915 | 485 | 1722 | 1993 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 |
+| CI, Supervisor, entry input: 3–4, 1, 2 | 335 | 231,441 | 31 | 68 | 106 | 106 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
+| Large: 3–6, 1, 3 | 757,301 | 36,332,847 | 147208 | 104783 | 209451 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Large: 3–5, 2, 2 | 264,070 | 8,225,009 | 55367 | 49664 | 91113 | 0 | 0 | 0 | 2506 | 6179 | 0 | 0 | 0 |
+| Large, Supervisor: 3–4, 1, 3 | 1,121 | 21,046,513 | 395 | 505 | 685 | 597 | 56 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Large, Supervisor: 3–5, 1, 2 | 24,819 | 113,289,736 | 15462 | 13589 | 18392 | 17373 | 99 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Large, Supervisor: 3–4, 2, 2 | 7,590 | 11,805,816 | 2627 | 3106 | 4667 | 4050 | 12 | 0 | 124 | 207 | 0 | 0 | 0 |
+| Large, Supervisor, entry input: 3–5, 1, 2 | 7,642 | 20,870,984 | 2381 | 2542 | 3932 | 3916 | 38 | 0 | 0 | 0 | 63 | 0 | 0 |
 
-The CI sweep takes about 4 s; with a Supervisor it stops at 4 nodes, as 5 take minutes. It fails on a stuck, missed or
-capped template, or on a class above its bound: multi-entry and both route classes at 0 and join re-run at its count in
-both sweeps, and `routed` at 0 without a Supervisor, which checks that these three need one. A class below its bound
-passes with a log line to lower it.
+"Routed after withdrawal" counts a request still open for another escalation that then routed the node whose
+escalation it had dropped. It is reported, not bounded: the Supervisor may route any node.
 
-`CHORUSKUBE_JOIN_SWEEP=large` runs the large sweeps instead, in 677 s. They fail only on a capped template and report
-the rest; those with a Supervisor bound both route classes at their counts and log a rise. One step past their bounds
-does not fit a run of about 90 minutes: with a Supervisor, 5 nodes at 3 passes is estimated at over 100 minutes alone
-and 5 nodes with 2 edges back at about 90, and 4 nodes with 2 edges back at 3 passes outgrows the per-template state
-bound.
+The CI sweeps take about 6 s together; with a Supervisor they stop at 4 nodes, as 5 take minutes. They fail on a stuck,
+missed or capped template, or on a class above its bound: multi-entry and both route classes at 0, join re-run at its
+count, entry pair at its count where the entrypoint has inputs, and `routed` at 0 without a Supervisor, which checks
+that these three need one. A class below its bound passes with a log line to lower it. CI also runs the smallest
+template that showed a stale escalation, which needs 3 passes, in every completion order
+(`TestStaleEscalationIsWithdrawnInTheSmallestTemplate`).
+
+`CHORUSKUBE_JOIN_SWEEP=large` runs the large sweeps instead, in about 700 s. They fail only on a capped template and
+report the rest. Those with a Supervisor bound both route classes at 0, the one whose entrypoint has inputs also
+multi-entry at 0 and entry pair at 63, and each logs a rise. One step past their bounds does not fit a run of about 90
+minutes: with a Supervisor, 5 nodes at 3 passes is estimated at over 100 minutes alone and 5 nodes with 2 edges back at
+about 90, and 4 nodes with 2 edges back at 3 passes outgrows the per-template state bound.
 
 **Two mutants of rules above are plain misses** on the CI sweep with a Supervisor: a replaced pass taking a fresh
-activation, with 80 missed and 8 multi-entry templates, and escalation liveness switched off, with 644 and 115.
+activation, with 80 missed and 8 multi-entry templates, and escalation liveness switched off, with 642 and 113.
 Hand-written shapes run as workflow tests: `dag_executor_join_test.go` for readiness, `dag_executor_collision_test.go`
-for replacement. The e2e specs cover a run that ends `blocked` (`run-outcome.spec.ts`), an escalation and a route
-through the Supervisor's stored edges (`supervisor-node.spec.ts`), and an uneven join that runs once
-(`agent-session.spec.ts`).
+for replacement, `dag_executor_withdraw_test.go` for withdrawal. The e2e specs cover a run that ends `blocked`
+(`run-outcome.spec.ts`); an escalation and a route through the Supervisor's stored edges, and a request withdrawn when
+its escalated node runs again (`supervisor-node.spec.ts`); and an uneven join that runs once (`agent-session.spec.ts`).
 
 ## Open, measured and bounded
 
-The sweep finds four ways the rule still runs a node again for a reason the invariant does not allow, counted in the
-table's join re-run, missed with multi-entry, route-past-a-join and stale-escalation columns. None leaves a run stuck:
-in each a node runs again. CI bounds each at its CI count, so none grows unseen in the shapes CI reaches. The sweep logs
-each class's smallest template with its events; below, `entries=N` counts entrypoints, `nA>nB` is an edge, `(back)` a
-conditional edge back, `(always)` an unconditional one, and `supervisor` marks a Supervisor.
+The sweep finds three ways the rule still runs a node again for a reason the invariant does not allow, counted in the
+table's join re-run, missed with multi-entry, and entry-pair columns. None leaves a run stuck: in each a node runs
+again. CI bounds each at its CI count, so none grows unseen in the shapes CI reaches. The sweep logs each class's
+smallest template with its events; below, `entries=N` counts entrypoints, `entry=nK` names the one entrypoint when it
+has inputs, `nA>nB` is an edge, `(back)` a conditional edge back, `(always)` an unconditional one, `choosing=[nK]` a
+node that sends its work to one of its successors rather than all, and `supervisor` marks a Supervisor.
+
+Two classes the sweep found are fixed: work descended from a route reaching a join or a node past it
+(`classRoutePastJoin`), by the second walk, and the Supervisor acting on an escalation whose node has run again
+(`classStaleEscalation`), by withdrawal. Both stay as regression guards, bounded at 0 in the CI sweeps and the large
+Supervisor sweeps, and both are 0 in every sweep. That 0 holds for what the sweep models, which has no approval being
+applied. A Supervisor request whose approval is being applied is never withdrawn, so its approved route on a superseded
+escalation still runs, and a join fed by that node can run again (`TestSupervisorWhoseApprovalIsAppliedIsNotWithdrawn`,
+where the join runs twice).
 
 ### A delivered input runs again
 
@@ -267,8 +354,8 @@ way.
 This needs two edges back, which CI never has. It shows in two ways:
 
 - **The grammar declares a forward feed as a send-back.** With two candidates on one cycle it declares both, though an
-  author would draw one as a forward feed. A node does not wait on a pending send-back predecessor, so it runs without
-  that feed, which then arrives.
+  author would draw one as a forward feed. A node does not wait on a pending send-back predecessor the second walk does
+  not reach, so it runs without that feed, which then arrives.
 - **Two passes of one loop overlap.** A node restarts, mostly an entrypoint, which is ready regardless, while a node fed
   by its earlier pass still runs and then sends work back from the older pass. Holding the new pass would mean waiting
   on nodes that may be waiting on it: the rule would have to reason about two passes of one loop at once.
@@ -282,37 +369,45 @@ keeps a name from when send-backs were inferred. The first kind is most of it: d
 a cycle once the others are gone cut the family from 2,690 + 6,923 to 881 + 2,345 templates, measured on the rule before
 newest input wins.
 
-### Work descended from a route reaches a join or a node past it
+### Two nodes before an entrypoint start together
 
-The class is `classRoutePastJoin`. The rule takes any node past a join, over forward edges, for one of the join's own
-passes: one that runs belongs to an earlier pass, one still pending waits for the next. Work descended from a route
-breaks that: it starts work past the join that no pass of the join caused, or starts the join while such work is in
-flight. Smallest, at 5 nodes: `entries=2 edges=[n0>n2 n2>n3 n3>n4 n4>n0(back)] supervisor`. Routes place n3, then n2;
-n3's work goes back through n4 to n0, whose output then replaces n2's running pass.
+The class is `classEntryPairStart`. Two sibling nodes, neither after the other, lie before an entrypoint, and each
+lacks an input that the other's work can bring back through it. Each could hold the other only over a send-back, and
+the readiness walks start only at a node that cannot be held, which is what keeps the rule from deadlocking. Neither is
+one, so neither holds the other, and both start together. The first to finish comes back around through the
+entrypoint, which starts on any input, and replaces the other's pass.
 
-### The Supervisor acts on an escalation whose node has run again
+Smallest: `entry=n4 edges=[n0>n1 n0>n2 n1>n2 n0>n3 n1>n3 n2>n4 n3>n4 n4>n0(always)] choosing=[n0]`, with the events
+`start n4; n4 "" → [n0]; start n0; n0 "f0" → [n1]; start n1; n1 "" → [n2 n3]; start n2; start n3; n2 "" → [n4]; start
+n4; n4 "" → [n0]; start n0; n0 "f2" → [n3]; n0 replaces n3's running pass`. n1 feeds n2 and n3, both lacking n0; n2's
+work runs n4, which sends work to n0, whose output replaces n3's running pass. With a Supervisor, routes leave the pair
+without their input: `entry=n3 edges=[n0>n1 n0>n2 n1>n3 n2>n3 n3>n0(back)] supervisor`.
 
-The class is `classStaleEscalation`. Escalation liveness reads only a node's latest pass, so a node that escalated and
-then ran again, here into End, is no longer held; yet the Supervisor still decides the old escalation, and its route
-feeds a join back through a loop. The candidate fix is to withdraw an escalation when its node runs again. Smallest, at
-3 passes: `entries=2 edges=[n0>n2 n0>n3 n3>n2(back)] supervisor`. n3 escalates, then runs again into End; n2 runs; the
-Supervisor's route on n3's old escalation runs n3 a third time, which sends back to n2.
+It is bounded at 2 templates in the CI sweep without a Supervisor, 1 with one, and 63 in the large sweep, all in the
+sweeps whose entrypoint has inputs. It predates the second walk: the rule before it started both as well, taking each as
+a node that cannot be held, since it took every node after a waiting one, an entrypoint included, to wait on it. The
+sweep files it only where the entrypoint has two or more forward inputs, and no template seeded for production has an
+entrypoint with a forward input.
 
-These two arise only when a Supervisor route meets a join fed by a loop while a second branch is in flight, and their
-detection needs a route behind the work, so the sweep without a Supervisor never reports them. No seeded template has
-that shape: every one with a Supervisor has one entrypoint and no fork, so one node is active at a time and nothing else
-is live when a route lands. The consequence is a node running again, never a stuck run.
+A fix is open, pending an owner decision. A tie-break in the deadlock guard would let one of such nodes, first in
+snapshot order, hold the others. It needs a new argument that the rule cannot deadlock, and a tie-break between pairs
+only fails on a cycle of three. Starting an entrypoint unconditionally only on its first pass is rejected below.
 
 ## Consequences
 
 - **A Supervisor route no longer forces its target past a predecessor still running or awaiting its retry**
   (`TestSupervisorRouteToAPendingJoinLeavesItWaitingOnALiveBranch`). Every seeded template with a Supervisor is linear,
   as story runs will be, so a route releases its target at once (`TestSupervisorRouteReleasesATargetNothingLiveFeeds`).
+- **A node that a route starts, or that routed work reaches, waits for routed work downstream of it** that can still
+  feed it, instead of starting and being replaced by that work's result.
+- **A Supervisor request whose every escalation has been superseded is withdrawn,** unless its approval is being
+  applied: it leaves the Approvals dashboard, a decision sent on it gets 409, and the run goes on without it, where
+  before the request waited until it timed out and the run then awaited a retry.
 - **A template version that predates the kinds cannot start a run** until it is re-seeded, and **no history recorded
   before this change replays:** the replay fixture is gone, and the drain makes that safe.
 - **A later change to the rule needs a drain, or a marker.** That covers `joinRule`, the edge sets, liveness, the
-  activation bookkeeping and the collision table: each changes command sequences, so it needs another drain, or a marker
-  read only where the old and new rules disagree.
+  activation bookkeeping, the collision table and withdrawal: each changes command sequences, so it needs another drain,
+  or a marker read only where the old and new rules disagree.
 - **Each change of edge states is one more activity call in the executor's loop.** While the api-server is unreachable,
   the loop waits out that call's retries before it goes on.
 
@@ -372,11 +467,31 @@ is live when a route lands. The consequence is a node running again, never a stu
   back ran neither, and the run ended completed.
 - **Following send-backs from a pending node that could itself be held.** Two joins that can each send work back to a
   shared node, where the untaken branch of each feeds the other, then wait on each other. Neither runs.
+- **Following routed work downstream into forward inputs only.** It left 28 of the 68 templates of the large Supervisor
+  sweep at 5 nodes in which work descended from a route reached a join or a node past it. Routed work can also come
+  back through one of the waiting node's own send-back inputs, which that rule never waits on
+  (`TestRouteDoesNotStartANodeWhileRoutedWorkPastItCanStillSendItWorkBack`).
+- **A second walk through every node downstream.** Without the stop at a node that cannot run again until the waiting
+  node's pass completes, a fork into a loop loses its parallelism even without a Supervisor: the loop's head waits for a
+  branch whose work can reach only the head's next pass. It changed 192 of the 24,819 CI templates without a
+  Supervisor, and saved no run.
 - **Queueing a collision's input.** The node would run once more on input already superseded, and a human would answer
   a request already out of date.
 - **Failing the sender,** the behaviour this replaces. A collision nobody caused ends the run awaiting a retry.
 - **A live note into the running agent.** It is deferred, to be built later as a general inbox. A human gate also has
   no agent to take a note.
+- **Holding an escalation open after its node runs again,** until the Supervisor decides it. It also brings stale
+  escalations to 0, but needs state the trackers do not hold: which escalations a Supervisor pass answers. It leaves an
+  out-of-date request in front of a person, and more join re-runs than withdrawal: a join fed by the escalated node
+  waits for that decision even after the node ran again and finished.
+- **Refusing a route on a stale escalation.** With withdrawal, no stale escalation is left to route on, so there is
+  nothing left to refuse.
+- **Leaving route past a join and stale escalation open and bounded,** at 68 and 55 templates of the large Supervisor
+  sweeps. That was this record's earlier state; both are fixed instead.
+- **Starting an entrypoint unconditionally only on its first pass,** for two nodes before an entrypoint that start
+  together. Its later passes would obey the rule like any node's, so a pass that a send-back starts in an entrypoint
+  would wait for its other inputs: a product change. It surfaces 2,502 missed templates in the CI sweep without a
+  Supervisor, and 140 with one, and breaks two executor tests.
 - **Keeping the old rules for open runs, instead of a drain.** Open runs were few and stale when this was decided, so
   a drain costs less than any of the three ways to keep them:
   - version markers read only where the old and new rules disagree, as an earlier, unmerged rule did: every later
