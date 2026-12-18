@@ -120,9 +120,9 @@ func escalatesInto(t *nodeTracker, hubID uuid.UUID, hub *nodeTracker) bool {
 		t.completedAt >= hub.activatedAt && slices.Contains(t.firedTo, hubID)
 }
 
-// cannotBeHeld reports whether a live node is past readiness, or pending while nothing else live can
-// reach an input it still lacks without passing through a node downstream of it. Only work waiting on no
-// node, or a ready node after it, can then hold it, so walks from it never close a cycle of waits.
+// cannotBeHeld is the deadlock guard: a live node past readiness, an entrypoint, or a pending node waiting on no
+// send-back predecessor past readiness whose lacking forward inputs no other live node, bar a pending one downstream
+// of it, reaches without passing downstream. Readiness walks start only at these, so they never close a cycle of waits.
 func (r *joinRule) cannotBeHeld(node state.SnapshotNode, live []uuid.UUID) bool {
 	id := node.TemplateNodeID
 	t := r.nodes[id]

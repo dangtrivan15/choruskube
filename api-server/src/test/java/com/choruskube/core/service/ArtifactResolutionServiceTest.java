@@ -376,6 +376,8 @@ class ArtifactResolutionServiceTest {
     void resolveEscalatingExecution_selectsGreatestCompletedAtNotHighestIteration() {
         UUID runId = UUID.randomUUID();
 
+        // Each fixture is its own node: the resolver skips an escalation whose node has a later iteration, so with
+        // one templateNodeId shared, the iteration-5 row would supersede the other instead of competing on time.
         NodeExecution earlierButHigherIteration = new NodeExecution();
         earlierButHigherIteration.setId(UUID.randomUUID());
         earlierButHigherIteration.setTemplateNodeId(UUID.randomUUID());

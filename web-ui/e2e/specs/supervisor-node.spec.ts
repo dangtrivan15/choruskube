@@ -73,8 +73,9 @@ test.describe("Supervisor node", () => {
       // review holds draft's second pass until triage's escalation has opened the request.
       const supervisor = await api.waitForGate(run.id, "supervisor", 180_000);
       const review = await api.waitForGate(run.id, "review", 180_000);
-      // The Supervisor is never decided: a pass whose approval is being applied is not withdrawn.
-      // A rejection without feedback leaves review's completion refused, and draft never runs again.
+      // The Supervisor is left undecided: deciding it would complete it, and nothing would be left to
+      // withdraw. The rejection carries feedback, as completing a rejection without it is refused and
+      // draft would never run again.
       await api.signalNode(run.id, review.id, { decision: "rejected", feedback: "Draft it again" });
 
       // draft's second pass runs triage again, so triage's escalation no longer stands.
