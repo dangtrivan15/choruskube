@@ -179,7 +179,7 @@ class RunServiceAsyncGateTest {
         lenient()
                 .when(nodeExecutionClaimService.compareAndSetStatus(any(), any(), any()))
                 .thenReturn(1);
-        when(gateFinalize.requestApproval(any(), any(), any(), any(), any(), any()))
+        when(gateFinalize.requestApproval(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(SignalResponse.finalizing());
     }
 
@@ -218,7 +218,8 @@ class RunServiceAsyncGateTest {
                         any(SignalRequest.class),
                         any(),
                         eq(new DriftRecheckConfig("rereview", StampMode.if_unchanged)),
-                        eq(edited));
+                        eq(edited),
+                        isNull());
         verifyNoInteractions(nodeExecutionClaimService, workflowStub);
     }
 
@@ -230,7 +231,7 @@ class RunServiceAsyncGateTest {
 
         service.signalHumanDecision(runId, nodeExecId, new SignalRequest("approved", null, null, null));
 
-        verify(gateFinalize).requestApproval(any(), any(), any(), any(), any(), eq(analyzed));
+        verify(gateFinalize).requestApproval(any(), any(), any(), any(), any(), eq(analyzed), isNull());
     }
 
     @Test
@@ -260,7 +261,7 @@ class RunServiceAsyncGateTest {
                 service.signalHumanDecision(runId, nodeExecId, new SignalRequest("rereview", "redo it", null, null));
 
         assertThat(response.outcome()).isEqualTo(SignalResponse.SIGNALED);
-        verify(gateFinalize, never()).requestApproval(any(), any(), any(), any(), any(), any());
+        verify(gateFinalize, never()).requestApproval(any(), any(), any(), any(), any(), any(), any());
         verify(nodeExecutionClaimService)
                 .compareAndSetStatus(nodeExecId, NodeExecutionStatus.awaiting_human, NodeExecutionStatus.running);
         verify(gateRecheck).voidPendingFor(runId, templateNodeId, GateRecheckService.REVIEWER_DECIDED);
@@ -275,7 +276,7 @@ class RunServiceAsyncGateTest {
                 service.signalHumanDecision(runId, nodeExecId, new SignalRequest("approved", null, null, null));
 
         assertThat(response.outcome()).isEqualTo(SignalResponse.SIGNALED);
-        verify(gateFinalize, never()).requestApproval(any(), any(), any(), any(), any(), any());
+        verify(gateFinalize, never()).requestApproval(any(), any(), any(), any(), any(), any(), any());
         assertThat(signalled()).contains("approved");
     }
 
@@ -343,7 +344,7 @@ class RunServiceAsyncGateTest {
                 service.signalHumanDecision(runId, nodeExecId, new SignalRequest("rereview", "redo it", null, null));
 
         assertThat(response.outcome()).isEqualTo(SignalResponse.SIGNALED);
-        verify(gateFinalize, never()).requestApproval(any(), any(), any(), any(), any(), any());
+        verify(gateFinalize, never()).requestApproval(any(), any(), any(), any(), any(), any(), any());
         assertThat(signalled()).contains("rereview").contains("approvalId=null");
     }
 

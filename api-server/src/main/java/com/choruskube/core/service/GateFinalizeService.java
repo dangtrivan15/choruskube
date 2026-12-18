@@ -47,6 +47,7 @@ import com.choruskube.core.service.PullRequestMergeService.MergeOutcome;
 import com.choruskube.core.service.PullRequestMergeService.MergePlan;
 import com.choruskube.core.service.PullRequestMergeService.WorkerPrResult;
 import com.choruskube.core.util.NodeExecutionUtil;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -94,6 +95,10 @@ public class GateFinalizeService {
     static final String MATERIALIZATION_STOPPED =
             "Writing the approved roadmap stopped partway, so some items may be missing.";
     static final String SEED_FAILED = "Seeding this run's Task set failed";
+    static final String PLAN_NOT_APPLIED =
+            "The approved Task plan was not applied: this run's Task set is unchanged and no Task was deleted.";
+    static final String SEED_STOPPED = "Applying the approved plan stopped partway, so this run's Task set and"
+            + " the approved changes may be incomplete.";
     static final String ENDED_BLOCKED = "Ended as blocked: ";
 
     private static final String BLOCKED = "blocked";
@@ -177,14 +182,19 @@ public class GateFinalizeService {
         this.tx = new TransactionTemplate(transactionManager);
     }
 
-    /** The approve click on an async gate: claim, record, hand to the workflow, reply. */
+    /**
+     * The approve click on an async gate: claim, record, hand to the workflow, reply. {@code
+     * storyTaskDeletions} is the deletion list the gate showed for a Story run's plan, stored on the
+     * approval so the seed deletes only Tasks someone saw listed; null for any other gate.
+     */
     public SignalResponse requestApproval(
             WorkflowRun run,
             NodeExecution gate,
             SignalRequest request,
             JsonNode snapshot,
             DriftRecheckConfig recheckOrNull,
-            RoadmapCandidatesDocument approvedCandidates) {
+            RoadmapCandidatesDocument approvedCandidates,
+            List<UUID> storyTaskDeletions) {
         UUID runId = run.getId();
         String label = RunService.nodeLabel(snapshot, gate.getTemplateNodeId());
         StampMode mode = recheckOrNull == null ? StampMode.always : recheckOrNull.stamp();
@@ -199,8 +209,13 @@ public class GateFinalizeService {
             gateRecheck.voidLeftBehind(runId, gate.getTemplateNodeId(), gate.getId());
             // Hibernate flushes inserts before updates, and only one live approval per gate may exist.
             stampRepo.flush();
-            return gateRecheck.begin(
+            GateStamp begun = gateRecheck.begin(
                     runId, gate, label, mode, request.feedback(), request.attachmentRefs(), approvedCandidates);
+            if (storyTaskDeletions != null) {
+                begun.setStoryTaskDeletions(writeJson(storyTaskDeletions));
+                stampRepo.save(begun);
+            }
+            return begun;
         });
         try {
             runService.signalGate(
@@ -484,11 +499,12 @@ public class GateFinalizeService {
         if (mode.isEmpty() && !seeds) {
             return storeIssueRequestsOnce(approvalId, null, List.of());
         }
+        String stopped = seeds ? SEED_STOPPED : MATERIALIZATION_STOPPED;
         if (stamp.getMaterializedAt() != null) {
             // Claimed by an earlier attempt that never stored anything: a crash after the claim,
             // or this attempt losing a race to one still running. Either way, writing again would
             // duplicate the roadmap, so this is the same "stopped partway" outcome as a crash.
-            return storeIssueRequestsOnce(approvalId, MATERIALIZATION_STOPPED, List.of());
+            return storeIssueRequestsOnce(approvalId, stopped, List.of());
         }
 
         RunService.MaterializationPlan plan = mode.isPresent()
@@ -500,12 +516,13 @@ public class GateFinalizeService {
         }
         // A seed claims too, with or without a roadmap to write: a repeat must never delete again.
         if (!Boolean.TRUE.equals(tx.execute(s -> claimMaterialization(approvalId)))) {
-            return storeIssueRequestsOnce(approvalId, MATERIALIZATION_STOPPED, List.of());
+            return storeIssueRequestsOnce(approvalId, stopped, List.of());
         }
 
         String note = plan == null ? null : plan.fixedNote();
         List<TaskIssueTarget> targets = List.of();
         List<UUID> createdTaskIds = List.of();
+        boolean writeStopped = false;
         if (writes) {
             try {
                 RunService.MaterializationOutcome outcome = runService.materializeForWorker(runId, plan);
@@ -516,10 +533,13 @@ public class GateFinalizeService {
                 // Already claimed, so no retry writes it again; the note is the reviewer's only trace.
                 log.error("Writing the approved roadmap of run {} stopped partway: {}", runId, e.getMessage(), e);
                 note = MATERIALIZATION_STOPPED;
+                writeStopped = true;
             }
         }
         if (seeds) {
-            note = RunService.appendNote(note, seed(runId, gate, stamp, createdTaskIds));
+            // The plan's deletions can rest on Tasks the stopped write never created, so none of it applies.
+            note = RunService.appendNote(
+                    note, writeStopped ? PLAN_NOT_APPLIED : seed(runId, gate, stamp, createdTaskIds));
         }
         List<IssueRequest> requests = targets.stream()
                 .map(t -> new IssueRequest(
@@ -530,15 +550,17 @@ public class GateFinalizeService {
 
     /**
      * Seeds the run's Task set in a transaction of its own, after the roadmap write's per-item ones,
-     * and returns the gate's note. Tasks created after the approval's claim are spared: no one
-     * approving saw them in the deletion list.
+     * and returns the gate's note. Only the Tasks the click listed on the approval may be deleted.
      */
     private String seed(UUID runId, NodeExecution gate, GateStamp stamp, List<UUID> createdTaskIds) {
         try {
+            List<UUID> listed = stamp.getStoryTaskDeletions() == null
+                    ? null
+                    : objectMapper.readValue(stamp.getStoryTaskDeletions(), new TypeReference<List<UUID>>() {});
             return storyRunTasks
-                    .seedAtPlanApproval(runId, gate.getTemplateNodeId(), createdTaskIds, stamp.getCreatedAt())
+                    .seedAtPlanApproval(runId, gate.getTemplateNodeId(), createdTaskIds, listed)
                     .note();
-        } catch (RuntimeException e) {
+        } catch (JsonProcessingException | RuntimeException e) {
             // Already claimed, so no retry seeds again; the note is the reviewer's only trace.
             log.error("Seeding the Task set of run {} at approval {} failed", runId, stamp.getId(), e);
             return SEED_FAILED;
@@ -598,6 +620,15 @@ public class GateFinalizeService {
             return objectMapper.writeValueAsString(requests);
         } catch (Exception e) {
             throw new IllegalStateException("Could not serialize this approval's issue requests", e);
+        }
+    }
+
+    private String writeJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (Exception e) {
+            throw new IllegalStateException(
+                    "Could not serialize " + value.getClass().getSimpleName(), e);
         }
     }
 

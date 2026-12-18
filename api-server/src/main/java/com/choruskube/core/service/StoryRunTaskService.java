@@ -34,7 +34,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.Nullable;
 import jakarta.persistence.EntityManager;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -52,8 +51,10 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * A Story run's Task set: the rows that say where each of the Story's Tasks stands in the run, the
@@ -91,9 +92,15 @@ public class StoryRunTaskService {
     private final WorkItemDependencyService dependencies;
     private final TaskGithubIssueCloser issueCloser;
     private final AuditSink auditSink;
+    private final TransactionTemplate tx;
+    private final TransactionTemplate readOnlyTx;
 
     /** What approving the plan made of the run's set, and the open issues of the Tasks it deleted. */
     public record SeedOutcome(String note, List<TaskGithubIssueCloser.CapturedIssue> closing) {}
+
+    /** Why approving the gate's plan would be wrong, and the Tasks it would delete; null while it is wrong. */
+    public record PlanReview(
+            List<String> violations, @Nullable List<StoryTaskDeletion> deletions) {}
 
     public StoryRunTaskService(
             StoryRunTaskRepository rowRepo,
@@ -111,7 +118,8 @@ public class StoryRunTaskService {
             StoryTaskPlanResolver planResolver,
             WorkItemDependencyService dependencies,
             TaskGithubIssueCloser issueCloser,
-            AuditSink auditSink) {
+            AuditSink auditSink,
+            PlatformTransactionManager transactionManager) {
         this.rowRepo = rowRepo;
         this.taskRepo = taskRepo;
         this.runRepo = runRepo;
@@ -128,6 +136,9 @@ public class StoryRunTaskService {
         this.dependencies = dependencies;
         this.issueCloser = issueCloser;
         this.auditSink = auditSink;
+        this.tx = new TransactionTemplate(transactionManager);
+        this.readOnlyTx = new TransactionTemplate(transactionManager);
+        this.readOnlyTx.setReadOnly(true);
     }
 
     @Transactional(readOnly = true)
@@ -311,7 +322,8 @@ public class StoryRunTaskService {
     /**
      * The Story's Tasks approving {@code plan} would delete, oldest first, with the plan's reason or
      * {@link #NOT_MENTIONED}: every one {@link #leftOut}. Holds only before the approval creates any
-     * Task, since one it creates is left out of the plan too and is never deleted.
+     * Task, since one it creates is left out of the plan too; the click stores this list on the
+     * approval, and the seed deletes no Task off it.
      */
     private List<StoryTaskDeletion> plannedDeletions(UUID runId, StoryTaskPlan plan) {
         Map<UUID, String> reasons = dropReasons(plan);
@@ -322,44 +334,57 @@ public class StoryRunTaskService {
     }
 
     /** {@link #planViolations} of the plan the gate would approve. */
-    @Transactional(readOnly = true)
     public List<String> planViolationsAt(UUID runId, UUID gateTemplateNodeId) {
-        return planViolations(runId, planAt(runId, gateTemplateNodeId));
+        return reviewAt(runId, gateTemplateNodeId).violations();
     }
 
     /** {@link #plannedDeletions} of the plan the gate would approve; null while that plan is invalid. */
-    @Transactional(readOnly = true)
     public @Nullable List<StoryTaskDeletion> plannedDeletionsAt(UUID runId, UUID gateTemplateNodeId) {
+        return reviewAt(runId, gateTemplateNodeId).deletions();
+    }
+
+    /**
+     * The plan the gate would approve, checked, with the Tasks approving it would delete, all from
+     * one read of the database. The plan file is fetched first, so no connection waits on storage.
+     */
+    public PlanReview reviewAt(UUID runId, UUID gateTemplateNodeId) {
         Optional<StoryTaskPlan> plan = planAt(runId, gateTemplateNodeId);
-        return planViolations(runId, plan).isEmpty() ? plannedDeletions(runId, plan.orElseThrow()) : null;
+        return readOnlyTx.execute(status -> {
+            List<String> violations = planViolations(runId, plan);
+            return new PlanReview(
+                    violations, violations.isEmpty() ? plannedDeletions(runId, plan.orElseThrow()) : null);
+        });
     }
 
     /**
      * Fixes the run's Task set from the plan the gate approved, in one transaction. Each kept Task,
      * and each Task this approval created under the Story, joins as {@code planned}; a row already
-     * there stays as it is. Every Task {@link #plannedDeletions} lists is deleted with its dependency
-     * edges, except one created by this approval or after {@code claimedAt}: no one approving saw it
-     * listed. A deleted Task's open GitHub issue is closed after commit.
+     * there stays as it is. Of the Tasks the click listed for deletion, each one still deletable is
+     * deleted with its dependency edges; with no list ({@code null}), nothing is deleted. A deleted
+     * Task's open GitHub issue is closed after commit.
      *
      * @throws IllegalStateException when the plan is no longer valid; nothing is then written
      */
-    @Transactional
     public SeedOutcome seedAtPlanApproval(
-            UUID runId, UUID gateTemplateNodeId, List<UUID> createdTaskIds, Instant claimedAt) {
+            UUID runId, UUID gateTemplateNodeId, List<UUID> createdTaskIds, @Nullable List<UUID> listed) {
         Optional<StoryTaskPlan> approved = planAt(runId, gateTemplateNodeId);
+        return tx.execute(status -> seed(runId, approved, createdTaskIds, listed));
+    }
+
+    private SeedOutcome seed(
+            UUID runId, Optional<StoryTaskPlan> approved, List<UUID> createdTaskIds, @Nullable List<UUID> listed) {
         List<String> violations = planViolations(runId, approved);
         if (!violations.isEmpty()) {
             throw new IllegalStateException("The approved Task plan is invalid: " + String.join("; ", violations));
         }
         StoryTaskPlan plan = approved.orElseThrow();
         UUID storyId = storyOf(runId);
-        Set<UUID> created = Set.copyOf(createdTaskIds);
 
         Set<UUID> set = rowRepo.findByRunId(runId).stream()
                 .map(StoryRunTask::getTaskId)
                 .collect(Collectors.toCollection(HashSet::new));
         Set<UUID> joining = new LinkedHashSet<>(plan.keep());
-        taskRepo.findAllById(created).stream()
+        taskRepo.findAllById(Set.copyOf(createdTaskIds)).stream()
                 .filter(t -> storyId.equals(t.getStoryId()))
                 .map(Task::getId)
                 .forEach(joining::add);
@@ -369,12 +394,7 @@ public class StoryRunTaskService {
             }
         }
 
-        List<Task> deleting = lockedForDeletion(
-                storyId,
-                leftOut(runId, plan).stream()
-                        .filter(t -> !created.contains(t.getId()))
-                        .filter(t -> !t.getCreatedAt().isAfter(claimedAt))
-                        .toList());
+        List<Task> deleting = listed == null ? List.of() : stillDeletable(runId, storyId, plan, listed);
         List<TaskGithubIssueCloser.CapturedIssue> closing =
                 issueCloser.capture(deleting.stream().map(Task::getId).toList());
         Map<UUID, String> reasons = dropReasons(plan);
@@ -396,7 +416,9 @@ public class StoryRunTaskService {
         issueCloser.closeCapturedAfterCommit(closing, runId);
 
         String note = "Plan approved: " + set.size() + " Task(s) in this run's set";
-        if (!named.isEmpty()) {
+        if (listed == null) {
+            note += "; nothing deleted: this approval recorded no list of Tasks to delete";
+        } else if (!named.isEmpty()) {
             note += "; deleted " + named.size() + " Task(s) the plan leaves out: " + String.join(", ", named);
         }
         return new SeedOutcome(note, closing);
@@ -418,20 +440,24 @@ public class StoryRunTaskService {
     }
 
     /**
-     * Locks each candidate as a Task start does, then re-reads it: one that meanwhile got a live run
-     * of its own, closed or left the Story is kept.
+     * The listed Tasks that may still be deleted, each locked as a Task start locks it and re-read:
+     * one that meanwhile closed, left the Story, merged in this run, was kept or got a live run of
+     * its own stays.
      */
-    private List<Task> lockedForDeletion(UUID storyId, List<Task> candidates) {
+    private List<Task> stillDeletable(UUID runId, UUID storyId, StoryTaskPlan plan, List<UUID> listed) {
         List<Task> locked = new ArrayList<>();
-        for (Task candidate : candidates) {
-            taskRepo.findWithLockById(candidate.getId()).ifPresent(task -> {
+        for (UUID taskId : new LinkedHashSet<>(listed)) {
+            taskRepo.findWithLockById(taskId).ifPresent(task -> {
                 entityManager.refresh(task);
                 locked.add(task);
             });
         }
+        Set<UUID> merged = mergedIn(runId);
+        Set<UUID> keep = Set.copyOf(plan.keep());
         Set<UUID> busy = withLiveRunsOfTheirOwn(locked.stream().map(Task::getId).toList());
         return locked.stream()
                 .filter(t -> storyId.equals(t.getStoryId()) && t.getStatus() != WorkItemStatus.done)
+                .filter(t -> !merged.contains(t.getId()) && !keep.contains(t.getId()))
                 .filter(t -> !busy.contains(t.getId()))
                 .toList();
     }

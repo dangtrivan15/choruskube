@@ -307,6 +307,7 @@ class GateFinalizeServiceTest {
                 new SignalRequest("approved", "ship it", REFS, null),
                 runService.readSnapshot(run),
                 new DriftRecheckConfig("rereview", StampMode.if_unchanged),
+                null,
                 null);
 
         assertThat(response.outcome()).isEqualTo(SignalResponse.FINALIZING);
@@ -335,6 +336,7 @@ class GateFinalizeServiceTest {
                         new SignalRequest("approved", null, null, null),
                         runService.readSnapshot(run),
                         null,
+                        null,
                         null))
                 .hasMessageContaining("temporal unavailable");
 
@@ -360,6 +362,7 @@ class GateFinalizeServiceTest {
                         new SignalRequest("approved", null, null, null),
                         runService.readSnapshot(run),
                         null,
+                        null,
                         null))
                 .isInstanceOf(GateClaimConflictException.class)
                 .hasMessageContaining("already deciding");
@@ -376,7 +379,13 @@ class GateFinalizeServiceTest {
         when(gateRecheck.begin(any(), any(), any(), any(), any(), any(), any())).thenReturn(stamp);
 
         service.requestApproval(
-                run, gate, new SignalRequest("approved", null, null, null), runService.readSnapshot(run), null, null);
+                run,
+                gate,
+                new SignalRequest("approved", null, null, null),
+                runService.readSnapshot(run),
+                null,
+                null,
+                null);
 
         InOrder order = inOrder(gateRecheck, stampRepo);
         order.verify(gateRecheck).voidPendingFor(runId, templateNodeId, GateRecheckService.REVIEWER_DECIDED);
@@ -888,6 +897,25 @@ class GateFinalizeServiceTest {
         assertThat(stamp.getMaterializationNote())
                 .isEqualTo("Writing the approved roadmap stopped partway, so some items may be missing.");
         verify(runService, never()).materializeForWorker(any(), any());
+    }
+
+    /** The plan's deletions may rely on Tasks the stopped write never created, so none of the plan applies. */
+    @Test
+    void materialize_aSeedGateWhoseRoadmapWriteStopped_appliesNothingOfThePlan() {
+        snapshot(SEED_GATE);
+        RoadmapCandidatesDocument doc = new RoadmapCandidatesDocument(null, List.of(), null);
+        when(gateRecheck.approvedCandidates(stamp)).thenReturn(doc);
+        when(runService.prepareMaterialization(runId, RoadmapMaterializeMode.roadmap_extension, doc))
+                .thenReturn(RunService.MaterializationPlan.runnable(RoadmapMaterializeMode.roadmap_extension, doc));
+        when(runService.materializeForWorker(eq(runId), any())).thenThrow(new IllegalStateException("write failed"));
+
+        MaterializeResponse response = service.materialize(runId, gateExecId, approvalId, List.of());
+
+        assertThat(response.issues()).isEmpty();
+        verify(storyRunTasks, never()).seedAtPlanApproval(any(), any(), any(), any());
+        assertThat(stamp.getMaterializationNote())
+                .startsWith("Writing the approved roadmap stopped partway")
+                .contains("The approved Task plan was not applied");
     }
 
     @Test

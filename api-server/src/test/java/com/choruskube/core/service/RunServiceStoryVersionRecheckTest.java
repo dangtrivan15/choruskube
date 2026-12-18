@@ -463,7 +463,7 @@ class RunServiceStoryVersionRecheckTest {
 
         approve();
 
-        verify(gateFinalize, never()).requestApproval(any(), any(), any(), any(), any(), any());
+        verify(gateFinalize, never()).requestApproval(any(), any(), any(), any(), any(), any(), any());
         assertThat(signalled().path("decision").asText()).isEqualTo("rereview");
     }
 

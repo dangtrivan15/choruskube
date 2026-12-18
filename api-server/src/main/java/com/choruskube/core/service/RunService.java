@@ -604,11 +604,15 @@ public class RunService {
             if (mode.isPresent()) {
                 requireValidRoadmap(runId, mode.get(), doc);
             }
+            List<UUID> storyTaskDeletions = null;
             if (StoryRunConfig.seedsTaskSet(nodeConfig)) {
-                List<String> violations = storyRunTasks.planViolationsAt(runId, exec.getTemplateNodeId());
-                if (!violations.isEmpty()) {
-                    throw new ValidationException(violations);
+                StoryRunTaskService.PlanReview review = storyRunTasks.reviewAt(runId, exec.getTemplateNodeId());
+                if (!review.violations().isEmpty()) {
+                    throw new ValidationException(review.violations());
                 }
+                storyTaskDeletions = review.deletions().stream()
+                        .map(StoryTaskDeletion::taskId)
+                        .toList();
             }
             return gateFinalize.requestApproval(
                     run,
@@ -616,7 +620,8 @@ public class RunService {
                     request,
                     snapshot,
                     DriftRecheckConfig.fromConfigOverrides(nodeConfig).orElse(null),
-                    doc);
+                    doc,
+                    storyTaskDeletions);
         }
 
         // Of two concurrent submissions (double-click, two open tabs, a client retry), only the one

@@ -34,12 +34,15 @@ import com.choruskube.core.dto.StoryTaskDeletion;
 import com.choruskube.core.dto.StoryTaskPlan;
 import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.ValidationException;
+import com.choruskube.core.model.DriftRecheckConfig.StampMode;
+import com.choruskube.core.model.GateStamp;
 import com.choruskube.core.model.GitRepo;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.TaskGithubIssue;
 import com.choruskube.core.model.TemplateNode;
 import com.choruskube.core.model.WorkflowRun;
+import com.choruskube.core.model.enums.GateStampStatus;
 import com.choruskube.core.model.enums.GithubIssueState;
 import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.model.enums.StoryTaskState;
@@ -440,6 +443,56 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
         verify(auditSink, never()).record(eq(AuditSink.TASK_DELETED), eq("task"), eq(c), anyString());
     }
 
+    /** Only the Tasks the click listed are deleted; one its own live run hid stays after that run ends. */
+    @Test
+    void aTaskWhoseOwnRunEndsAfterTheClick_survivesTheSeed() {
+        UUID ownRun = liveRunOf(c);
+        plan(keep(a));
+        UUID approvalId = click(null);
+        jdbc.update("UPDATE workflow_run SET status = 'failed' WHERE id = ?", ownRun);
+
+        finalizeAfterTheClick(approvalId);
+
+        assertThat(taskRepo.existsById(c)).isTrue();
+        assertThat(taskRepo.existsById(b)).isFalse();
+        assertThat(gate().getResult())
+                .isEqualTo("Plan approved: 1 Task(s) in this run's set; deleted 1 Task(s) the plan leaves out:"
+                        + " 'B' (not mentioned by the plan)");
+    }
+
+    /** An approval recorded without a deletion list, such as one older than the list, deletes nothing. */
+    @Test
+    void anApprovalWithoutAStoredList_deletesNothing() {
+        plan(keep(a));
+
+        finalizeAfterTheClick(approvalRecordedWithoutAList());
+
+        assertThat(taskRepo.existsById(b)).isTrue();
+        assertThat(taskRepo.existsById(c)).isTrue();
+        assertThat(states(runId)).containsOnly(entry(a, StoryTaskState.planned));
+        assertThat(gate().getResult())
+                .isEqualTo("Plan approved: 1 Task(s) in this run's set; nothing deleted: this approval recorded"
+                        + " no list of Tasks to delete");
+    }
+
+    /** A retry after a claim that stored nothing must not seed or delete a second time. */
+    @Test
+    void aRetryAfterAClaimThatStoredNothing_appliesNothingOfThePlan() {
+        plan(keep(a), drop(b, "not needed"));
+        UUID approvalId = click(null);
+        gateFinalizeService.plan(runId, gateExec, approvalId);
+        jdbc.update("UPDATE gate_stamp SET materialized_at = now() WHERE id = ?", approvalId);
+
+        gateFinalizeService.materialize(runId, gateExec, approvalId, List.of());
+        gateFinalizeService.complete(runId, gateExec, approvalId, List.of(), List.of());
+
+        assertThat(states(runId)).isEmpty();
+        assertThat(taskRepo.existsById(b)).isTrue();
+        assertThat(gate().getResult())
+                .isEqualTo("Applying the approved plan stopped partway, so this run's Task set and the approved"
+                        + " changes may be incomplete.");
+    }
+
     /** The plan is read again at the seed: one that turned invalid deletes nothing. */
     @Test
     void aSeedThatFindsThePlanInvalid_deletesNothing() {
@@ -550,13 +603,27 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
         taskGithubIssueRepo.save(issue);
     }
 
-    private void liveRunOf(UUID task) {
+    private UUID liveRunOf(UUID task) {
         WorkflowRun run = new WorkflowRun();
         run.setGraphTemplateId(storyRunTemplateId);
         run.setStatus(WorkflowRunStatus.running);
         run.setTaskId(task);
         run.setExternalRunId("task-run-it-" + UUID.randomUUID());
-        runRepo.save(run);
+        return runRepo.save(run).getId();
+    }
+
+    /** Claims the gate with an approval record that carries no deletion list. */
+    private UUID approvalRecordedWithoutAList() {
+        jdbc.update("UPDATE node_execution SET status = 'finalizing' WHERE id = ?", gateExec);
+        GateStamp stamp = new GateStamp();
+        stamp.setWorkflowRunId(runId);
+        stamp.setGateTemplateNodeId(approvePlan);
+        stamp.setGateLabel(StoryRunGraph.APPROVE_PLAN);
+        stamp.setStampedNodeExecutionId(gateExec);
+        stamp.setStampMode(StampMode.always);
+        stamp.setRecheckRounds(0);
+        stamp.setStatus(GateStampStatus.finalizing);
+        return stampRepo.save(stamp).getId();
     }
 
     private StoryTaskPlan plan(List<UUID> keep, StoryTaskPlan.Drop... drop) {
