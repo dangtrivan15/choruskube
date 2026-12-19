@@ -78,6 +78,71 @@ export interface RunResponse {
   storySpecVersion: number | null;
   /** When retention deleted this run's stored artifacts; `null` while they are still kept. */
   artifactsExpiredAt: string | null;
+  /** Each template edge's derived state as the orchestrator last reported it; empty before any report. */
+  edgeStates?: EdgeStateEntry[];
+  /** Set when the run has a Story and no Task; `null` otherwise, or when that Story or its Epic is gone. */
+  story?: RunStorySummary | null;
+}
+
+export type EdgeKind = "forward" | "send_back" | "escalate" | "re_route" | "end";
+export type EdgeState = "arrived" | "wont_come" | "not_yet";
+export interface EdgeStateEntry {
+  templateEdgeId: string;
+  state: EdgeState;
+}
+
+export type StoryTaskState = "planned" | "started" | "built" | "merged";
+
+export interface StoryRunTaskBranch {
+  repo: string;
+  branch: string;
+  sha: string;
+}
+
+/** One Task's row in a Story run's set. */
+export interface StoryRunTaskResponse {
+  taskId: string;
+  title: string;
+  state: StoryTaskState;
+  branches: StoryRunTaskBranch[];
+  note: string | null;
+  updatedAt: string;
+}
+
+/** A Task approving a Story run's plan would delete. */
+export interface StoryTaskDeletion {
+  taskId: string;
+  title: string;
+  reason: string;
+}
+
+/** Unfinished work outside a Story that a Task, the Story or its Epic waits on; `taskId`/`title` are null when the Story or Epic waits. */
+export interface StoryTaskBlocker {
+  taskId: string | null;
+  title: string | null;
+  blockingType: "task" | "story" | "epic";
+  blockingId: string;
+  /** Null for an item deleted since it was read. */
+  blockingTitle: string | null;
+}
+
+export interface RunStorySummary {
+  id: string;
+  title: string;
+  epicId: string;
+  epicTitle: string;
+}
+
+/** A Task's row in the live Story run whose set holds it. */
+export interface TaskStoryRunRef {
+  runId: string;
+  state: StoryTaskState;
+}
+
+/** A Story's newest run of the Story Run template, any status. */
+export interface StoryRunRef {
+  id: string;
+  status: string;
 }
 
 export interface GraphSnapshot {
@@ -102,6 +167,8 @@ export interface SnapshotEdge {
   source_node_id: string;
   target_node_id: string;
   condition: string | null;
+  /** The edge's declared kind; `null` or absent on a template that declares none. */
+  kind?: EdgeKind | null;
 }
 
 export interface ResolvedArtifactEntry {
@@ -158,6 +225,10 @@ export interface NodeExecutionResponse {
    * an older API pod during a rolling deploy may omit it.
    */
   escalation?: EscalationContext | null;
+  /** Tasks approving this gate deletes; `null` unless it seeds a Story run's Task set. */
+  storyTaskDeletions?: StoryTaskDeletion[] | null;
+  /** What approving would leave waiting outside the Story; `null` exactly when `storyTaskDeletions` is. */
+  storyTaskBlockers?: StoryTaskBlocker[] | null;
 }
 
 export interface ExecutionLogResponse {
@@ -240,7 +311,9 @@ export interface RunEvent {
     | "node_status_changed"
     | "node_logs_updated"
     | "run_pull_request_created"
-    | "run_artifacts_expired";
+    | "run_artifacts_expired"
+    | "edge_states_changed"
+    | "story_tasks_changed";
   runId: string;
   nodeExecutionId: string | null;
   status: string | null;
@@ -425,10 +498,14 @@ export interface PendingGateResponse {
   candidateBreakdown: RoadmapCandidatesDocument | null;
   /**
    * Why this run was escalated to the Supervisor, or absent/`null` for an
-   * ordinary gate — the Supervisor has no inbound edges, so
-   * `predecessorOutputs` carries no context for it; this is the replacement.
+   * ordinary gate — the Supervisor is entered by escalate edges, which carry
+   * no predecessor output, so `predecessorOutputs` holds no context for it; this is the replacement.
    */
   escalation?: EscalationContext | null;
+  /** Tasks approving this gate deletes; `null` unless it seeds a Story run's Task set. */
+  storyTaskDeletions?: StoryTaskDeletion[] | null;
+  /** What approving would leave waiting outside the Story; `null` exactly when `storyTaskDeletions` is. */
+  storyTaskBlockers?: StoryTaskBlocker[] | null;
 }
 
 export interface PendingGateCountResponse {
@@ -720,6 +797,8 @@ export interface StoryResponse {
    * version it is a revision (`specUnderRevision`).
    */
   openDesignRunId: string | null;
+  /** The Story's newest Story Run, any status; `null` when it has none. */
+  latestRun?: StoryRunRef | null;
 }
 
 /** `GET /stories/{id}/spec` and `GET /stories/{id}/spec/versions/{v}`. */
@@ -823,6 +902,8 @@ export interface TaskResponse {
    * `PATCH /tasks/{id}/priority` yet — set only at create time.
    */
   priority: Priority;
+  /** The Task's row in the live Story run whose set holds it; `null` when no such run exists. */
+  storyRun?: TaskStoryRunRef | null;
 }
 
 /**
@@ -1050,6 +1131,8 @@ export interface BlockingChainResponse {
 
 /**
  * Matches the backend RoadmapItemEvent record.
+ * - `"task_story_run_changed"`: a Task's row in a Story run changed; `status` is the new
+ *   `StoryTaskState`, or `"removed"` when the row left the set.
  * - `itemType` is `"epic_changed"` / `"story_changed"` / `"task_changed"` for a
  *   lifecycle change on that item, `"run_status_changed"` for the bridge event
  *   published when a Task's linked run reaches a terminal status (`itemId` is
@@ -1073,7 +1156,8 @@ export interface RoadmapItemEvent {
     | "task_changed"
     | "run_status_changed"
     | "dependency_changed"
-    | "milestone_changed";
+    | "milestone_changed"
+    | "task_story_run_changed";
   itemId: string | null;
   status: string;
 }
@@ -1537,7 +1621,7 @@ export interface AutopilotTaskRef {
   storyId: string | null;
   /** The Story's Epic — the Story route needs it. `null` only when the Story could not be read. */
   epicId: string | null;
-  kind: "task" | "design_story";
+  kind: "task" | "story" | "design_story";
 }
 
 export interface AutopilotStatus {
