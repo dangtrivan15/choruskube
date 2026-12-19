@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.choruskube.core.SharedContextTest;
+import com.choruskube.core.model.enums.WorkflowRunStatus;
+import com.choruskube.core.model.enums.WorkflowRunStatusGroups;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
@@ -66,14 +68,14 @@ class V47StoryRunTaskMigrationTest extends SharedContextTest {
                 status);
     }
 
-    private UUID run(String status, UUID storyId, UUID taskId, String createdAt) {
+    private UUID run(String status, UUID story, UUID taskId, String createdAt) {
         return jdbc.queryForObject(
                 "INSERT INTO workflow_run (graph_template_id, status, story_id, task_id, created_at)"
                         + " VALUES (?, CAST(? AS workflow_run_status), ?, ?, CAST(? AS timestamptz)) RETURNING id",
                 UUID.class,
                 templateId,
                 status,
-                storyId,
+                story,
                 taskId,
                 createdAt);
     }
@@ -144,5 +146,37 @@ class V47StoryRunTaskMigrationTest extends SharedContextTest {
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM story_run_task WHERE run_id = ?", Integer.class, runId))
                 .isZero();
+    }
+
+    @Test
+    void aBacklogTaskWhoseLatestRunFinished_staysInTheBacklog() throws IOException {
+        UUID taskId = task("backlog");
+        run("completed", null, taskId, "2026-01-01T00:00:00Z");
+
+        runDataFix();
+
+        assertThat(taskStatus(taskId)).isEqualTo("backlog");
+    }
+
+    @Test
+    void anInProgressTaskWithoutARun_staysInProgress() throws IOException {
+        UUID taskId = task("in_progress");
+
+        runDataFix();
+
+        assertThat(taskStatus(taskId)).isEqualTo("in_progress");
+    }
+
+    /** The index lists the finished statuses by hand; a new status must land on the right side of it. */
+    @Test
+    void theOneLivePerStoryIndexTreatsExactlyTheTerminalStatusesAsFinished() {
+        String index = jdbc.queryForObject(
+                "SELECT indexdef FROM pg_indexes WHERE indexname = 'uq_workflow_run_one_live_per_story'", String.class);
+
+        for (WorkflowRunStatus status : WorkflowRunStatus.values()) {
+            assertThat(index.contains("'" + status.name() + "'"))
+                    .as(status.name())
+                    .isEqualTo(WorkflowRunStatusGroups.TERMINAL.contains(status));
+        }
     }
 }

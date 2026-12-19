@@ -164,6 +164,9 @@ public class StoryRunTaskService {
 
     @Transactional(readOnly = true)
     public List<StoryRunTaskResponse> listForRun(UUID runId) {
+        if (!runRepo.existsById(runId)) {
+            throw new NotFoundException("Workflow run not found: " + runId);
+        }
         authService.checkOrgAccess("workflow_run", runId);
         return list(runId);
     }
@@ -297,11 +300,13 @@ public class StoryRunTaskService {
             throw new ForbiddenException("Only an agent node moves a Task of the run's set");
         }
 
-        StoryRunTask row = rowRepo.findLocked(runId, taskId)
-                .orElseThrow(() -> new NotFoundException("Task " + taskId + " is not in run " + runId + "'s set"));
+        // Task before row, the order every Task deleter takes them in through the cascade: the
+        // reverse deadlocks a move against a delete.
         Task task =
                 taskRepo.findWithLockById(taskId).orElseThrow(() -> new NotFoundException("Task not found: " + taskId));
         entityManager.refresh(task);
+        StoryRunTask row = rowRepo.findLocked(runId, taskId)
+                .orElseThrow(() -> new NotFoundException("Task " + taskId + " is not in run " + runId + "'s set"));
         // A finish holds this lock until the run's end and its settlement commit; a move let through
         // after them would start a Task that no run settles any more.
         entityManager.refresh(run);

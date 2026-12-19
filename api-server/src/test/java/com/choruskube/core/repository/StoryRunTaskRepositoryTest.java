@@ -69,14 +69,13 @@ class StoryRunTaskRepositoryTest extends SharedContextTest {
     }
 
     private UUID run(String status, boolean deleted) {
-        UUID id = jdbc.queryForObject(
+        return jdbc.queryForObject(
                 "INSERT INTO workflow_run (graph_template_id, status, deleted_at)"
                         + " VALUES (?, CAST(? AS workflow_run_status), CASE WHEN ? THEN now() END) RETURNING id",
                 UUID.class,
                 templateId,
                 status,
                 deleted);
-        return id;
     }
 
     /** {@code now()} is one instant for the whole test transaction, so ordering needs explicit times. */

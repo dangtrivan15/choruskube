@@ -15,6 +15,7 @@ import com.choruskube.core.exception.BadRequestException;
 import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.ForbiddenException;
 import com.choruskube.core.exception.NotFoundException;
+import com.choruskube.core.model.Task;
 import com.choruskube.core.model.enums.StoryTaskState;
 import com.choruskube.core.model.enums.WorkItemStatus;
 import com.choruskube.core.repository.TaskRepository;
@@ -150,7 +151,7 @@ class StoryRunTaskServiceIntegrationTest extends SharedContextTest {
         jdbc.update("INSERT INTO story_run_task (run_id, task_id) VALUES (?, ?)", run, task);
     }
 
-    private com.choruskube.core.model.Task task(UUID id) {
+    private Task task(UUID id) {
         em.flush();
         em.clear();
         return taskRepo.findById(id).orElseThrow();
@@ -298,5 +299,14 @@ class StoryRunTaskServiceIntegrationTest extends SharedContextTest {
         assertThat(service.listForAgent(runId, buildExec))
                 .extracting(StoryRunTaskResponse::title)
                 .containsExactly("Task A", "Task B");
+    }
+
+    @Test
+    void theWebReadOfAnUnknownRun_is404() {
+        UUID unknown = UUID.randomUUID();
+
+        assertThatThrownBy(() -> service.listForRun(unknown))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessage("Workflow run not found: " + unknown);
     }
 }

@@ -27,6 +27,7 @@ import com.choruskube.core.dto.StoryRequest;
 import com.choruskube.core.dto.StoryResponse;
 import com.choruskube.core.dto.StoryRunTaskUpdateRequest;
 import com.choruskube.core.dto.TaskRequest;
+import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.ForbiddenException;
 import com.choruskube.core.model.GitRepo;
 import com.choruskube.core.model.GraphTemplate;
@@ -43,6 +44,7 @@ import com.choruskube.core.repository.GitRepoRepository;
 import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.NodeExecutionRepository;
 import com.choruskube.core.repository.RunPullRequestRepository;
+import com.choruskube.core.repository.StoryRunTaskRepository;
 import com.choruskube.core.repository.TaskGithubIssueRepository;
 import com.choruskube.core.repository.TaskRepository;
 import com.choruskube.core.repository.TemplateNodeRepository;
@@ -50,6 +52,7 @@ import com.choruskube.core.repository.WorkflowRunRepository;
 import com.choruskube.core.util.RepoNameUtil;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowStub;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -82,6 +85,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * CommittedFixtureCleaner} removes it afterwards.
  */
 public class TaskSettlementIntegrationTest extends SharedContextTest {
+
+    private static final String LOCK_NOT_AVAILABLE = "55P03";
 
     @Autowired
     private InternalRunService internalRunService;
@@ -127,6 +132,9 @@ public class TaskSettlementIntegrationTest extends SharedContextTest {
 
     @Autowired
     private NodeExecutionRepository execRepo;
+
+    @Autowired
+    private StoryRunTaskRepository storyRunTaskRepo;
 
     @Autowired
     private PlatformTransactionManager txManager;
@@ -565,6 +573,134 @@ public class TaskSettlementIntegrationTest extends SharedContextTest {
         }
         assertThat(statusOf(planned)).isEqualTo(WorkItemStatus.backlog);
         assertThat(statesOf(run)).containsOnly(entry(planned, StoryTaskState.planned));
+    }
+
+    /**
+     * Every Task deleter locks the Task and then, through the cascade, its set row. A move that took
+     * the row first and then waited on the Task would deadlock against such a delete.
+     */
+    @Test
+    void aMoveWaitingOnItsTaskHoldsNoLockOnTheSetRow() throws Exception {
+        UUID storyId = newStory();
+        UUID planned = taskIn(storyId, WorkItemStatus.backlog);
+        WorkflowRun run = storyRunFor(storyId);
+        inSet(run, planned, StoryTaskState.planned);
+        UUID build = buildExecution(run);
+
+        TransactionTemplate tx = new TransactionTemplate(txManager);
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> holder = pool.submit(() -> tx.executeWithoutResult(status -> {
+                taskRepo.findWithLockById(planned).orElseThrow();
+                locked.countDown();
+                awaitOrFail(release);
+            }));
+            assertThat(locked.await(30, TimeUnit.SECONDS)).isTrue();
+            Future<?> move = pool.submit(() -> storyRunTaskService.move(
+                    run.getId(), build, planned, new StoryRunTaskUpdateRequest(StoryTaskState.started, null, null)));
+            awaitALockWait();
+
+            assertThat(jdbc.queryForObject(
+                            "SELECT 1 FROM story_run_task WHERE run_id = ? AND task_id = ? FOR NO KEY UPDATE NOWAIT",
+                            Integer.class,
+                            run.getId(),
+                            planned))
+                    .isEqualTo(1);
+
+            release.countDown();
+            holder.get(30, TimeUnit.SECONDS);
+            move.get(30, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+        assertThat(statesOf(run)).containsOnly(entry(planned, StoryTaskState.started));
+    }
+
+    /** Two moves of one Task serialise: the second reads the first's committed state. */
+    @Test
+    void twoMovesOfOneTask_applyOneAfterTheOther() throws Exception {
+        UUID storyId = newStory();
+        UUID planned = taskIn(storyId, WorkItemStatus.backlog);
+        WorkflowRun run = storyRunFor(storyId);
+        inSet(run, planned, StoryTaskState.planned);
+        UUID build = buildExecution(run);
+        StoryRunTaskUpdateRequest start = new StoryRunTaskUpdateRequest(StoryTaskState.started, null, null);
+
+        TransactionTemplate tx = new TransactionTemplate(txManager);
+        CountDownLatch moved = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> first = pool.submit(() -> tx.executeWithoutResult(status -> {
+                storyRunTaskService.move(run.getId(), build, planned, start);
+                moved.countDown();
+                awaitOrFail(release);
+            }));
+            assertThat(moved.await(30, TimeUnit.SECONDS)).isTrue();
+            Future<Throwable> second = pool.submit(() -> {
+                try {
+                    storyRunTaskService.move(run.getId(), build, planned, start);
+                    return null;
+                } catch (Throwable t) {
+                    return t;
+                }
+            });
+            awaitALockWait();
+            release.countDown();
+            first.get(30, TimeUnit.SECONDS);
+
+            assertThat(second.get(30, TimeUnit.SECONDS))
+                    .isInstanceOf(ConflictException.class)
+                    .hasMessage("A Task cannot move from started to started");
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+        assertThat(statusOf(planned)).isEqualTo(WorkItemStatus.in_progress);
+    }
+
+    /**
+     * A move holds its row FOR NO KEY UPDATE: another writer of the row waits, while the KEY SHARE an
+     * insert's foreign-key check takes does not.
+     */
+    @Test
+    void theRowLockerHoldsTheRowForNoKeyUpdate() throws Exception {
+        UUID storyId = newStory();
+        UUID planned = taskIn(storyId, WorkItemStatus.backlog);
+        WorkflowRun run = storyRunFor(storyId);
+        inSet(run, planned, StoryTaskState.planned);
+        String probe = "SELECT 1 FROM story_run_task WHERE run_id = ? AND task_id = ? FOR %s NOWAIT";
+
+        TransactionTemplate tx = new TransactionTemplate(txManager);
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> holder = pool.submit(() -> tx.executeWithoutResult(status -> {
+                storyRunTaskRepo.findLocked(run.getId(), planned).orElseThrow();
+                locked.countDown();
+                awaitOrFail(release);
+            }));
+            assertThat(locked.await(30, TimeUnit.SECONDS)).isTrue();
+
+            assertThatThrownBy(() ->
+                            jdbc.queryForObject(probe.formatted("NO KEY UPDATE"), Integer.class, run.getId(), planned))
+                    .rootCause()
+                    .isInstanceOf(SQLException.class)
+                    .extracting(e -> ((SQLException) e).getSQLState())
+                    .isEqualTo(LOCK_NOT_AVAILABLE);
+            assertThat(jdbc.queryForObject(probe.formatted("KEY SHARE"), Integer.class, run.getId(), planned))
+                    .isEqualTo(1);
+
+            release.countDown();
+            holder.get(30, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
     }
 
     private void finish(WorkflowRun run, String status) {
