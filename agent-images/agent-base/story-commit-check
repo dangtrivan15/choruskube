@@ -5,14 +5,16 @@
 # Usage: story-commit-check
 #
 # A Task of the run's set (list-story-tasks) that is not merged fails: Build finishes only with
-# every Task merged, so this is one added or reworked after Build, and failing sends it back
-# there. For every merged Task and each {repo, sha} it recorded, in that repo's clone
+# every Task merged, so this one was added or reworked after Build, or a person routed the run
+# past Build, and failing sends it back there. A merged Task that recorded no commit fails too.
+# For every merged Task and each {repo, sha} it recorded, in that repo's clone
 # (config.json's repos[].local_path, else /workspace/repo), the Task passes when <sha> is an
 # ancestor of HEAD, or else when a commit between HEAD's merge base with origin/<default branch>
 # and HEAD carries the line "ChorusKube-Task: <task id>". The trailer stands in for the sha
 # because the driver rebases the run branch in every node, which can change shas but keeps messages.
 # Each miss prints one line:
 #   Task '<title>' (<id>): <state>, not merged into the story branch
+#   Task '<title>' (<id>): merged with no commit recorded, so none could be checked
 #   Task '<title>' (<id>): no commit for it on <repo>'s tested branch (neither <sha> nor a
 #   'ChorusKube-Task: <id>' trailer)
 #
@@ -21,6 +23,8 @@
 # Environment:
 #   CHORUSKUBE_CONFIG   — this node's config.json (default /workspace/config.json)
 #   API_SERVER_URL, RUN_ID, NODE_EXECUTION_ID, JOB_SECRET — for list-story-tasks
+#
+# A failed read of the Task set is retried twice, 2s then 4s apart, before it fails the check.
 #
 # Exit codes:
 #   0  Every Task is merged, with its commit on HEAD in each repo it names (an empty set passes)
@@ -39,18 +43,30 @@ if [ ! -f "$CONFIG_FILE" ]; then
     exit 1
 fi
 
-if ! TASKS=$(list-story-tasks); then
-    echo "ERROR: could not read the run's Task set, so no merged Task's commit was checked." >&2
+# A failed read sends Test back to Build for a whole pass, so a passing blip is retried first.
+LIST_RETRY_DELAYS=(2 4)
+read_tasks() {
+    local delay
+    for delay in "${LIST_RETRY_DELAYS[@]}" ""; do
+        TASKS=$(list-story-tasks) && return 0
+        [ -n "$delay" ] || return 1
+        sleep "$delay"
+    done
+}
+if ! read_tasks; then
+    echo "ERROR: could not read the run's Task set, so no Task was checked." >&2
     exit 1
 fi
 
-# One compact object per merged Task and repo. A malformed list must fail, not read as an empty set.
-if ! ROWS=$(jq -c 'if type == "array" then . else error("not a list of Tasks") end
-        | .[] | select(.state == "merged") | . as $task | (.branches // [])[]
-        | {id: $task.taskId, title: $task.title, repo, sha}' <<<"$TASKS"); then
+# A malformed or empty answer must fail, not read as an empty set.
+if ! jq -ne 'input | type == "array"' <<<"$TASKS" >/dev/null 2>&1; then
     echo "ERROR: list-story-tasks printed something other than a list of Tasks." >&2
     exit 1
 fi
+
+# One compact object per merged Task and repo.
+ROWS=$(jq -c '.[] | select(.state == "merged") | . as $task | (.branches // [])[]
+        | {id: $task.taskId, title: $task.title, repo, sha}' <<<"$TASKS")
 
 # clone_of <repo>: where that repo's clone is.
 clone_of() {
@@ -77,17 +93,20 @@ on_head() {
     [ -n "$(git -C "$clone" log --format=%H --grep="^ChorusKube-Task: $task_id\$" "$base..HEAD" 2>/dev/null)" ]
 }
 
-if ! UNMERGED=$(jq -r --arg q "'" '.[] | select(.state != "merged")
-        | "Task \($q)\(.title)\($q) (\(.taskId)): \(.state), not merged into the story branch"' <<<"$TASKS"); then
-    echo "ERROR: list-story-tasks printed something other than a list of Tasks." >&2
-    exit 1
-fi
+UNMERGED=$(jq -r --arg q "'" '.[] | select(.state != "merged")
+        | "Task \($q)\(.title)\($q) (\(.taskId)): \(.state), not merged into the story branch"' <<<"$TASKS")
+# No branch, no commit to look for: without this line such a Task would pass unchecked.
+UNRECORDED=$(jq -r --arg q "'" '.[] | select(.state == "merged" and ((.branches // []) | length) == 0)
+        | "Task \($q)\(.title)\($q) (\(.taskId)): merged with no commit recorded, so none could be checked"' \
+    <<<"$TASKS")
 
 MISSES=0
-if [ -n "$UNMERGED" ]; then
-    echo "$UNMERGED"
-    MISSES=$(grep -c '' <<<"$UNMERGED")
-fi
+for LINES in "$UNMERGED" "$UNRECORDED"; do
+    if [ -n "$LINES" ]; then
+        echo "$LINES"
+        MISSES=$((MISSES + $(grep -c '' <<<"$LINES")))
+    fi
+done
 while IFS= read -r ROW; do
     [ -n "$ROW" ] || continue
     TASK_ID=$(jq -r '.id' <<<"$ROW")

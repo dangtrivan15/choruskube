@@ -854,14 +854,16 @@ grep -qF 'RESULT="Read test_output.txt for full script output"' "$ENTRY" \
 # script relies on. /workspace/out is swapped for a temp dir via sed (that path isn't
 # writable outside a pod), mirroring Test 21e's swap of /workspace/repo.
 build_script_result_harness() {
-  # $1 = temp dir standing in for /workspace/out, $2 = COMMAND to eval, $3 = config.json (default {})
+  # $1 = temp dir standing in for /workspace/out, $2 = COMMAND to eval, $3 = config.json (default {}),
+  # $4 = API_SERVER_URL (default none: no decision is submitted)
   local config="$1.config.json" config_json='{}'
   [ $# -lt 3 ] || config_json="$3"
   printf '%s\n' "$config_json" > "$config"
   {
     echo 'set -euo pipefail'
-    echo 'API_SERVER_URL='
+    printf 'API_SERVER_URL=%q\n' "${4:-}"
     echo 'export API_SERVER_URL'
+    echo 'RUN_ID=r-1; NODE_EXECUTION_ID=e-1; JOB_SECRET=test-job-secret'
     printf 'CONFIG_FILE=%q\n' "$config"
     printf 'COMMAND=%q\n' "$2"
     awk '$0=="  set +e"{f=1} $0=="else"{f=0} f' "$ENTRY" | sed "s#/workspace/out#$1#g"
@@ -909,11 +911,27 @@ exit "${STUB_COMMIT_CHECK_EXIT:-1}"
 STUB
 chmod +x "$CC_BIN/story-commit-check"
 
+# A stub curl answers the decision submission with STUB_DECISION_BODY and STUB_DECISION_HTTP, and
+# keeps the body it was sent.
+export CC_SENT="$TESTDIR/commit_check_sent"
+cat > "$CC_BIN/curl" <<'STUB'
+#!/bin/bash
+while [ $# -gt 0 ]; do
+  [ "$1" != "-d" ] || printf '%s' "$2" > "$CC_SENT"
+  shift
+done
+BODY='{"decision":"ok"}'
+[ -z "${STUB_DECISION_BODY:-}" ] || BODY="$STUB_DECISION_BODY"
+printf '%s\n%s\n' "$BODY" "${STUB_DECISION_HTTP:-200}"
+STUB
+chmod +x "$CC_BIN/curl"
+
 run_commit_check_case() {
-  # $1 = case dir, $2 = COMMAND, $3 = config.json; sets CC_OUT and CC_DIR
+  # $1 = case dir, $2 = COMMAND, $3 = config.json, $4 = API_SERVER_URL; sets CC_OUT and CC_DIR
   CC_DIR="$TESTDIR/$1"
   : > "$CC_CALLS"
-  build_script_result_harness "$CC_DIR" "$2" "$3" > "$CC_DIR.sh"
+  : > "$CC_SENT"
+  build_script_result_harness "$CC_DIR" "$2" "$3" "${4:-}" > "$CC_DIR.sh"
   CC_OUT=$(PATH="$CC_BIN:$PATH" bash "$CC_DIR.sh")
 }
 
@@ -948,6 +966,31 @@ run_commit_check_case cc_script_failed "exit 3" '{"story_commit_check":true}'
 grep -qx 'DECISION_IS:failed' <<< "$CC_OUT" && [ ! -s "$CC_CALLS" ] \
   && ok "story_commit_check: a failing script is not checked" \
   || fail "story_commit_check: a failing script is not checked ($CC_OUT)"
+
+# The api-server refuses Test's passed without the check's pass, so the pass travels with the decision.
+STUB_COMMIT_CHECK_EXIT=0 run_commit_check_case cc_sends_pass "printf 'all tests passed'" \
+  '{"story_commit_check":true}' http://api.test
+[ "$(jq -c . "$CC_SENT")" = '{"decision":"passed","storyCommitCheck":"passed"}' ] \
+  && ok "story_commit_check: a passing check is reported with the decision" \
+  || fail "story_commit_check: a passing check is reported with the decision ($(cat "$CC_SENT"))"
+
+run_commit_check_case cc_sends_failure "printf 'all tests passed'" '{"story_commit_check":true}' http://api.test
+[ "$(jq -c . "$CC_SENT")" = '{"decision":"failed"}' ] \
+  && ok "story_commit_check: a failed check reports no pass" \
+  || fail "story_commit_check: a failed check reports no pass ($(cat "$CC_SENT"))"
+
+run_commit_check_case cc_sends_plain "printf 'all tests passed'" '{}' http://api.test
+[ "$(jq -c . "$CC_SENT")" = '{"decision":"passed"}' ] \
+  && ok "story_commit_check: a node without the check reports no pass of it" \
+  || fail "story_commit_check: a node without the check reports no pass of it ($(cat "$CC_SENT"))"
+
+# A refusal says why: an older api-server answer would otherwise leave only the status code.
+STUB_DECISION_HTTP=409 STUB_DECISION_BODY='{"message":"Cannot finish with passed: upgrade"}' \
+  run_commit_check_case cc_refused "printf 'all tests passed'" '{}' http://api.test
+grep -qF 'WARNING: Decision submission returned HTTP 409 (non-fatal): {"message":"Cannot finish with passed: upgrade"}' \
+  <<< "$CC_OUT" \
+  && ok "a refused decision prints the api-server's reason" \
+  || fail "a refused decision prints the api-server's reason ($CC_OUT)"
 
 # --- The AI path's result branches, run for real with run_agent stubbed ---
 # Attempt 1 through the result branches, with the real quota helper. Each run_agent call takes

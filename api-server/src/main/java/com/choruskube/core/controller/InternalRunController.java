@@ -144,7 +144,8 @@ public class InternalRunController {
     @PutMapping("/{runId}/node-executions/{nodeExecId}/decision")
     public DecisionResponse submitDecision(
             @PathVariable UUID runId, @PathVariable UUID nodeExecId, @RequestBody SubmitDecisionRequest request) {
-        return new DecisionResponse(service.submitDecision(runId, nodeExecId, request.decision()));
+        return new DecisionResponse(
+                service.submitDecision(runId, nodeExecId, request.decision(), request.storyCommitCheck()));
     }
 
     @GetMapping("/{runId}/node-executions/{nodeExecId}/decision")

@@ -728,6 +728,14 @@ public class InternalRunService {
     }
 
     public String submitDecision(UUID runId, UUID nodeExecId, String decision) {
+        return submitDecision(runId, nodeExecId, decision, null);
+    }
+
+    /**
+     * Stores the node's decision. {@code storyCommitCheck} is the driver's report that a Story run's
+     * commit check passed for this execution; a commit-check node's {@code passed} needs it.
+     */
+    public String submitDecision(UUID runId, UUID nodeExecId, String decision, @Nullable String storyCommitCheck) {
         NodeExecution exec = execRepo.findById(nodeExecId)
                 .orElseThrow(() -> new NotFoundException("Node execution not found: " + nodeExecId));
 
@@ -751,6 +759,7 @@ public class InternalRunService {
                 .orElse(decision);
 
         refuseIfTaskCheckFails(runId, exec, dws.snapshot(), canonical);
+        refuseUncheckedPass(runId, exec, dws.snapshot(), canonical, storyCommitCheck);
         exec.setDecision(canonical);
         execRepo.save(exec);
 
@@ -834,6 +843,30 @@ public class InternalRunService {
                     runId, exec, buildValidDecisionsWithSnapshot(runId, exec).snapshot(), decision);
         }
         return decision;
+    }
+
+    /**
+     * A driver or Worker older than the commit check reports {@code passed} without running it, so
+     * the pass is refused unless the check reported one. Logged on the node too: an older driver
+     * does not print the refusal.
+     */
+    private void refuseUncheckedPass(
+            UUID runId, NodeExecution exec, JsonNode snapshot, String decision, @Nullable String storyCommitCheck) {
+        JsonNode config =
+                decisionOptionsResolver.findNodeConfigOverrides(snapshot.get("nodes"), exec.getTemplateNodeId());
+        if (!StoryRunConfig.checksCommits(config) || !"passed".equals(decision) || "passed".equals(storyCommitCheck)) {
+            return;
+        }
+        String refusal = "Cannot finish with 'passed': the story commit check reported no pass for this execution,"
+                + " so the agent image or the Worker that ran it predates the check. Upgrade the agent image and the"
+                + " Worker, then retry this node.";
+        ExecutionLog log = new ExecutionLog();
+        log.setNodeExecutionId(exec.getId());
+        log.setLevel(LogLevel.error);
+        log.setMessage(refusal);
+        logRepo.save(log);
+        eventPublisher.publishNodeLogsUpdated(runId, exec.getId());
+        throw new ConflictException(refusal);
     }
 
     private void refuseIfTaskCheckFails(UUID runId, NodeExecution exec, JsonNode snapshot, String decision) {

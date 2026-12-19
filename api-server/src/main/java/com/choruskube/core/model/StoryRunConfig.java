@@ -23,6 +23,11 @@ public final class StoryRunConfig {
         return configOverrides != null && isTrue(configOverrides.get(TASK_CHECK_KEY));
     }
 
+    /** True when the node's pass stands only on Test's commit check having passed. */
+    public static boolean checksCommits(JsonNode configOverrides) {
+        return configOverrides != null && isTrue(configOverrides.get(COMMIT_CHECK_KEY));
+    }
+
     private static boolean isTrue(JsonNode value) {
         if (value == null) {
             return false;

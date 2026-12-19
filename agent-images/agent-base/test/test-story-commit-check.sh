@@ -25,11 +25,14 @@ export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test.com GIT_COMMITTER_NAME=te
 
 FAKE_BIN="$TESTDIR/bin"
 mkdir -p "$FAKE_BIN"
+# Fails its first STUB_LIST_FAILURES calls (all of them with STUB_LIST_EXIT), counting calls in LIST_CALLS.
+export LIST_CALLS="$TESTDIR/list_calls"
 cat >"$FAKE_BIN/list-story-tasks" <<'STUB'
 #!/bin/bash
-if [ "${STUB_LIST_EXIT:-0}" != 0 ]; then
+echo call >>"$LIST_CALLS"
+if [ "${STUB_LIST_EXIT:-0}" != 0 ] || [ "$(wc -l <"$LIST_CALLS")" -le "${STUB_LIST_FAILURES:-0}" ]; then
   echo "ERROR: Failed to list the run's Tasks (HTTP 500): boom" >&2
-  exit "$STUB_LIST_EXIT"
+  exit "${STUB_LIST_EXIT:-1}"
 fi
 printf '%s\n' "$STUB_TASKS"
 STUB
@@ -43,7 +46,9 @@ new_case() {
     WS="$CASE_DIR/workspace"
     mkdir -p "$WS/repo"
     COPY="$CASE_DIR/story-commit-check"
-    sed "s#/workspace#$WS#g" "$SRC" >"$COPY"
+    # No waits between retries of the Task-set read: the retries are what these cases count.
+    sed -e "s#/workspace#$WS#g" -e 's/^LIST_RETRY_DELAYS=(.*)$/LIST_RETRY_DELAYS=(0 0)/' "$SRC" >"$COPY"
+    : >"$LIST_CALLS"
 }
 
 # make_repo <repo>: a bare origin whose main has one commit, and Build's clone of it on the story branch.
@@ -102,6 +107,7 @@ tasks() { echo "[$(IFS=,; echo "$*")]"; }
 
 run_check() {
     set +e
+    : >"$LIST_CALLS"
     OUT=$(PATH="$FAKE_BIN:$PATH" STUB_TASKS="$1" bash "$COPY" 2>&1)
     RC=$?
     set -e
@@ -231,13 +237,38 @@ run_check "$(tasks "$(task t-1 "Add the model" merged "$(branch mock-repo "$SHA1
 [ "$RC" -eq 0 ] && ok "uses_the_workspace_repo_when_config_lists_no_repos" \
     || fail "uses_the_workspace_repo_when_config_lists_no_repos (got $RC: $OUT)"
 
-# --- a_failing_list_fails_the_check ---
+# --- a_failing_list_fails_the_check_after_its_retries ---
 set +e
+: >"$LIST_CALLS"
 OUT=$(PATH="$FAKE_BIN:$PATH" STUB_LIST_EXIT=1 bash "$COPY" 2>&1)
 RC=$?
 set -e
-[ "$RC" -eq 1 ] && grep -qF "HTTP 500" <<<"$OUT" && grep -qF "ERROR: could not read the run's Task set" <<<"$OUT" \
-    && ok "a_failing_list_fails_the_check" || fail "a_failing_list_fails_the_check (got $RC: $OUT)"
+[ "$RC" -eq 1 ] && grep -qF "HTTP 500" <<<"$OUT" \
+    && grep -qF "ERROR: could not read the run's Task set, so no Task was checked." <<<"$OUT" \
+    && [ "$(wc -l <"$LIST_CALLS" | tr -d ' ')" = 3 ] \
+    && ok "a_failing_list_fails_the_check_after_its_retries" \
+    || fail "a_failing_list_fails_the_check_after_its_retries (got $RC after $(wc -l <"$LIST_CALLS") reads: $OUT)"
+
+# --- a_read_that_fails_once_is_retried ---
+# A failed read sends Test back to Build for a whole pass, so a blip must not.
+set +e
+: >"$LIST_CALLS"
+OUT=$(PATH="$FAKE_BIN:$PATH" STUB_LIST_FAILURES=1 STUB_TASKS="[]" bash "$COPY" 2>&1)
+RC=$?
+set -e
+[ "$RC" -eq 0 ] && [ "$(wc -l <"$LIST_CALLS" | tr -d ' ')" = 2 ] \
+    && ok "a_read_that_fails_once_is_retried" || fail "a_read_that_fails_once_is_retried (got $RC: $OUT)"
+
+# --- an_empty_answer_fails_the_check ---
+run_check ""
+[ "$RC" -eq 1 ] && grep -qF "ERROR: list-story-tasks printed something other than a list of Tasks." <<<"$OUT" \
+    && ok "an_empty_answer_fails_the_check" || fail "an_empty_answer_fails_the_check (got $RC: $OUT)"
+
+# --- a_merged_task_without_a_recorded_commit_fails_the_check ---
+run_check "$(tasks "$(task t-1 "Add the model" merged)")"
+[ "$RC" -eq 1 ] && [ "$OUT" = "Task 'Add the model' (t-1): merged with no commit recorded, so none could be checked" ] \
+    && ok "a_merged_task_without_a_recorded_commit_fails_the_check" \
+    || fail "a_merged_task_without_a_recorded_commit_fails_the_check (got $RC: $OUT)"
 
 # --- a_list_that_is_not_an_array_fails_the_check ---
 run_check '{"message":"unexpected"}'
