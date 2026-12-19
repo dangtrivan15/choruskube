@@ -552,9 +552,8 @@ class V1TemplateSeederTest extends SharedContextTest {
 
     @Test
     void latestSeededVersionMatchesCurrentVersion() {
-        // TaskService.start() resolves the Feature Dev template via
-        // findFirstByGraphIdOrderByVersionDesc, so the highest-versioned seeded
-        // row IS the default new runs use.
+        // New runs resolve the Feature Dev template via findFirstByGraphIdOrderByVersionDesc,
+        // so the highest-versioned seeded row IS the default they use.
         var latest = templateRepo
                 .findFirstByGraphIdOrderByVersionDesc(GraphIds.FEATURE_DEVELOPMENT)
                 .orElseThrow();

@@ -39,4 +39,9 @@ class RetiredRoutesTest extends SharedContextTest {
         assertThat(routes())
                 .doesNotContain("PATCH /internal/runs/{runId}/node-executions/{nodeExecId}/tasks/{taskId}/status");
     }
+
+    @Test
+    void taskStartRouteIsGone() {
+        assertThat(routes()).doesNotContain("POST /api/v1/tasks/{id}/start");
+    }
 }

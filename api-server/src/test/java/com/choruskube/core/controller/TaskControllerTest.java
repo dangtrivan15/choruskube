@@ -1,5 +1,6 @@
 package com.choruskube.core.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -7,6 +8,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.StorySpecFixtures;
+import com.choruskube.core.TaskRunFixtures;
+import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.config.OrgSecurity;
 import com.choruskube.core.dto.CreateDependencyRequest;
 import com.choruskube.core.dto.EpicRequest;
@@ -16,10 +19,9 @@ import com.choruskube.core.dto.StoryResponse;
 import com.choruskube.core.dto.TaskRequest;
 import com.choruskube.core.dto.TaskResponse;
 import com.choruskube.core.model.GitRepo;
-import com.choruskube.core.model.WorkflowRun;
-import com.choruskube.core.model.enums.WorkflowRunStatus;
 import com.choruskube.core.repository.GitRepoRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
+import com.choruskube.core.service.DefaultTaskService;
 import com.choruskube.core.service.EpicService;
 import com.choruskube.core.service.RunEventPublisher;
 import com.choruskube.core.service.StoryService;
@@ -38,6 +40,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -187,7 +190,7 @@ public class TaskControllerTest extends SharedContextTest {
         StoryResponse story = makeStory("https://github.com/test/task-board-filter.git");
         TaskResponse backlogTask = taskService.create(story.id(), new TaskRequest("Still Backlog", "D"));
         TaskResponse startedTask = taskService.create(story.id(), new TaskRequest("Started", "D"));
-        taskService.start(startedTask.id());
+        linkRunOf(startedTask.id());
 
         mockMvc.perform(get("/api/v1/tasks").param("status", "backlog"))
                 .andExpect(status().isOk())
@@ -244,7 +247,7 @@ public class TaskControllerTest extends SharedContextTest {
     void updateTask_notInBacklog_returns409() throws Exception {
         StoryResponse story = makeStory("https://github.com/test/task-update-conflict.git");
         TaskResponse task = taskService.create(story.id(), new TaskRequest("T", "D"));
-        taskService.start(task.id());
+        linkRunOf(task.id());
 
         var body = Map.of("title", "New", "description", "New Desc");
 
@@ -286,39 +289,34 @@ public class TaskControllerTest extends SharedContextTest {
     void deleteTask_notInBacklog_returns409() throws Exception {
         StoryResponse story = makeStory("https://github.com/test/task-delete-conflict.git");
         TaskResponse task = taskService.create(story.id(), new TaskRequest("T", "D"));
-        taskService.start(task.id());
+        linkRunOf(task.id());
 
         mockMvc.perform(delete("/api/v1/tasks/" + task.id())).andExpect(status().isConflict());
     }
 
     @Test
-    void startTask_returns200_andCreatesRun() throws Exception {
-        StoryResponse story = makeStory("https://github.com/test/task-start.git");
+    void updateStatus_backlogToInProgress_isRefused() throws Exception {
+        StoryResponse story = makeStory("https://github.com/test/task-status-start.git");
         TaskResponse task = taskService.create(story.id(), new TaskRequest("T", "D"));
 
-        mockMvc.perform(post("/api/v1/tasks/" + task.id() + "/start"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("in_progress"))
-                .andExpect(jsonPath("$.latestRunId").isNotEmpty());
-    }
+        mockMvc.perform(patch("/api/v1/tasks/" + task.id() + "/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"in_progress\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(content().string(DefaultTaskService.START_THROUGH_STORY));
 
-    @Test
-    void startTask_withActiveRun_returns409() throws Exception {
-        StoryResponse story = makeStory("https://github.com/test/task-start-conflict.git");
-        TaskResponse task = taskService.create(story.id(), new TaskRequest("T", "D"));
-        taskService.start(task.id());
-
-        mockMvc.perform(post("/api/v1/tasks/" + task.id() + "/start")).andExpect(status().isConflict());
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(taskService.get(task.id()).status()).isEqualTo("backlog");
+        assertThat(runRepo.findRunsOfTask(task.id(), Pageable.unpaged()).getTotalElements())
+                .isZero();
     }
 
     @Test
     void completeTask_withTerminalRun_returns200() throws Exception {
         StoryResponse story = makeStory("https://github.com/test/task-complete.git");
         TaskResponse task = taskService.create(story.id(), new TaskRequest("T", "D"));
-        TaskResponse started = taskService.start(task.id());
-        WorkflowRun run = runRepo.findById(started.latestRunId()).orElseThrow();
-        run.setStatus(WorkflowRunStatus.completed);
-        runRepo.save(run);
+        linkRunOf(task.id(), "completed");
 
         mockMvc.perform(patch("/api/v1/tasks/" + task.id() + "/complete"))
                 .andExpect(status().isOk())
@@ -329,7 +327,7 @@ public class TaskControllerTest extends SharedContextTest {
     void completeTask_withActiveRun_returns409() throws Exception {
         StoryResponse story = makeStory("https://github.com/test/task-complete-conflict.git");
         TaskResponse task = taskService.create(story.id(), new TaskRequest("T", "D"));
-        taskService.start(task.id());
+        linkRunOf(task.id());
 
         mockMvc.perform(patch("/api/v1/tasks/" + task.id() + "/complete")).andExpect(status().isConflict());
     }
@@ -338,7 +336,7 @@ public class TaskControllerTest extends SharedContextTest {
     void listRuns_returnsHistory() throws Exception {
         StoryResponse story = makeStory("https://github.com/test/task-runs.git");
         TaskResponse task = taskService.create(story.id(), new TaskRequest("T", "D"));
-        taskService.start(task.id());
+        linkRunOf(task.id());
 
         mockMvc.perform(get("/api/v1/tasks/" + task.id() + "/runs"))
                 .andExpect(status().isOk())
@@ -346,6 +344,16 @@ public class TaskControllerTest extends SharedContextTest {
     }
 
     // --- helpers ---
+
+    private void linkRunOf(UUID taskId) {
+        linkRunOf(taskId, "running");
+    }
+
+    private void linkRunOf(UUID taskId, String runStatus) {
+        entityManager.flush();
+        TaskRunFixtures.linkRun(jdbc, taskId, TaskRunFixtures.templateId(jdbc, GraphIds.TASK_DELIVERY), runStatus);
+        entityManager.clear();
+    }
 
     private StoryResponse makeStory(String url) {
         GitRepo r = new GitRepo();

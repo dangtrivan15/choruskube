@@ -10,6 +10,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.choruskube.core.CommittedFixtureCleaner;
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.StorySpecFixtures;
+import com.choruskube.core.TaskRunFixtures;
+import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.dto.RepoGroupRequest;
 import com.choruskube.core.model.GitRepo;
 import com.choruskube.core.model.RepoGroup;
@@ -53,7 +55,7 @@ import software.amazon.awssdk.services.s3.S3Client;
  * <p>Sister tests {@code EpicControllerTest}/{@code StoryControllerTest}/{@code TaskControllerTest}
  * cover controller-level status codes and shape; this class covers the cross-cutting behaviors
  * that only manifest when the Epic/Story/Task/workflow_run rows round-trip through the database
- * together, including a Task restart producing two run-history rows.
+ * together.
  */
 public class Phase2WorkHierarchyIntegrationTest extends SharedContextTest {
 
@@ -157,7 +159,7 @@ public class Phase2WorkHierarchyIntegrationTest extends SharedContextTest {
     }
 
     @Test
-    void full_epic_story_task_chain_is_startable_and_completable() throws Exception {
+    void full_epic_story_task_chain_is_completable() throws Exception {
         GitRepo repo = createGitRepo("https://github.com/phase2-int/full-chain.git");
 
         UUID epicId = createEpic("Add a health check endpoint", "We need /healthz for the LB", repo.getId());
@@ -170,10 +172,7 @@ public class Phase2WorkHierarchyIntegrationTest extends SharedContextTest {
                 .isEqualTo(repo.getId());
         assertThat(persistedTask.getStatus()).isEqualTo(WorkItemStatus.backlog);
 
-        mockMvc.perform(post("/api/v1/tasks/" + taskId + "/start"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("in_progress"))
-                .andExpect(jsonPath("$.latestRunId").isNotEmpty());
+        TaskRunFixtures.linkRun(jdbc, taskId, TaskRunFixtures.templateId(jdbc, GraphIds.TASK_DELIVERY), "running");
 
         Task started = taskRepo.findById(taskId).orElseThrow();
         assertThat(started.getStatus()).isEqualTo(WorkItemStatus.in_progress);
@@ -201,15 +200,6 @@ public class Phase2WorkHierarchyIntegrationTest extends SharedContextTest {
         WorkflowRun run = runRepo.findById(runId).orElseThrow();
         assertThat(run.getTaskId()).isEqualTo(taskId);
 
-        // The composed feature_request reaches the persisted run through the same
-        // POST /tasks/{id}/start path exercised above, carrying the parent Story/Epic content
-        // deterministically rather than relying on the agent to discover it.
-        String featureRequest =
-                objectMapper.readTree(run.getInputs()).get("feature_request").asText();
-        assertThat(featureRequest).contains("Implement /healthz handler", "Task desc");
-        assertThat(featureRequest).contains("Add /healthz route", "Backend story");
-        assertThat(featureRequest).contains("Add a health check endpoint", "We need /healthz for the LB");
-
         run.setStatus(WorkflowRunStatus.completed);
         runRepo.save(run);
 
@@ -226,58 +216,6 @@ public class Phase2WorkHierarchyIntegrationTest extends SharedContextTest {
         mockMvc.perform(get("/api/v1/stories/" + storyId))
                 .andExpect(jsonPath("$.progress.doneTasks").value(1))
                 .andExpect(jsonPath("$.stage").value("backlog"));
-    }
-
-    @Test
-    void restarting_a_task_after_a_terminal_run_keeps_both_runs_in_history() throws Exception {
-        GitRepo repo = createGitRepo("https://github.com/phase2-int/restart-history.git");
-        UUID epicId = createEpic("Restart flow", "Verify run history is preserved", repo.getId());
-        UUID storyId = createStory(epicId, "Restart story", "desc");
-        UUID taskId = createTask(storyId, "Restart task", "desc");
-
-        mockMvc.perform(post("/api/v1/tasks/" + taskId + "/start")).andExpect(status().isOk());
-        Task afterFirstStart = taskRepo.findById(taskId).orElseThrow();
-
-        MvcResult firstHistory =
-                mockMvc.perform(get("/api/v1/tasks/" + taskId + "/runs")).andReturn();
-        UUID firstRunId = UUID.fromString(objectMapper
-                .readTree(firstHistory.getResponse().getContentAsString())
-                .get("content")
-                .get(0)
-                .get("id")
-                .asText());
-
-        WorkflowRun firstRun = runRepo.findById(firstRunId).orElseThrow();
-        firstRun.setStatus(WorkflowRunStatus.failed);
-        runRepo.save(firstRun);
-
-        // Restart: same task, terminal most-recent run — a new run row is created, the prior one
-        // is left untouched, and both remain queryable.
-        mockMvc.perform(post("/api/v1/tasks/" + taskId + "/start")).andExpect(status().isOk());
-
-        MvcResult secondHistory = mockMvc.perform(get("/api/v1/tasks/" + taskId + "/runs"))
-                .andExpect(status().isOk())
-                .andReturn();
-        JsonNode content = objectMapper
-                .readTree(secondHistory.getResponse().getContentAsString())
-                .get("content");
-        assertThat(content).hasSize(2);
-        // Newest first.
-        assertThat(content.get(0).get("id").asText()).isNotEqualTo(firstRunId.toString());
-        assertThat(content.get(1).get("id").asText()).isEqualTo(firstRunId.toString());
-    }
-
-    @Test
-    void starting_a_task_while_a_run_is_active_is_rejected() throws Exception {
-        GitRepo repo = createGitRepo("https://github.com/phase2-int/reject-active.git");
-        UUID epicId = createEpic("Active run", "desc", repo.getId());
-        UUID storyId = createStory(epicId, "S", "desc");
-        UUID taskId = createTask(storyId, "T", "desc");
-
-        mockMvc.perform(post("/api/v1/tasks/" + taskId + "/start")).andExpect(status().isOk());
-
-        // The most recent run is still pending (non-terminal) — re-triggering must be rejected.
-        mockMvc.perform(post("/api/v1/tasks/" + taskId + "/start")).andExpect(status().isConflict());
     }
 
     // --- Test helpers ---
