@@ -370,7 +370,7 @@ class StoryRunServiceTest extends SharedContextTest {
                 .isEqualTo(runId);
     }
 
-    /** A deleted run never counts: deleting a failed run is how a person releases its Story. */
+    /** A soft-deleted run never counts. */
     @Test
     void theLatestRunIsTheNewestUndeletedOne() {
         UUID first = service.start(storyId).id();

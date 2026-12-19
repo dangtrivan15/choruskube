@@ -8,9 +8,14 @@ import com.choruskube.core.StorySpecFixtures;
 import com.choruskube.core.model.Epic;
 import com.choruskube.core.model.GitRepo;
 import com.choruskube.core.model.GraphTemplate;
+import com.choruskube.core.model.NodeDefinition;
+import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.Story;
 import com.choruskube.core.model.StorySpecVersion;
+import com.choruskube.core.model.TemplateNode;
 import com.choruskube.core.model.WorkflowRun;
+import com.choruskube.core.model.enums.ExecutorType;
+import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
 import java.util.List;
 import java.util.Map;
@@ -33,7 +38,16 @@ class StorySpecVersionRepositoryTest extends SharedContextTest {
     private WorkflowRunRepository runRepo;
 
     @Autowired
+    private NodeExecutionRepository execRepo;
+
+    @Autowired
     private GraphTemplateRepository graphTemplateRepo;
+
+    @Autowired
+    private NodeDefinitionRepository nodeDefRepo;
+
+    @Autowired
+    private TemplateNodeRepository templateNodeRepo;
 
     @Autowired
     private GitRepoRepository gitRepoRepo;
@@ -50,9 +64,12 @@ class StorySpecVersionRepositoryTest extends SharedContextTest {
     private GitRepo project;
     private Epic epic;
     private GraphTemplate template;
+    private TemplateNode templateNode;
+    private int iteration;
 
     @BeforeEach
     void setUp() {
+        iteration = 1;
         project = new GitRepo();
         project.setName("story-spec-repo-test-" + UUID.randomUUID());
         project.setUrl("https://github.com/acme/story-spec-repo-test.git");
@@ -69,6 +86,23 @@ class StorySpecVersionRepositoryTest extends SharedContextTest {
         template.setGraphId("story-spec-repo-test-" + UUID.randomUUID());
         template.setVersion(1);
         template = graphTemplateRepo.save(template);
+
+        NodeDefinition nodeDef = new NodeDefinition();
+        nodeDef.setName("story-spec-repo-test-node-" + UUID.randomUUID());
+        nodeDef.setExecutorType(ExecutorType.human);
+        nodeDef.setSkills("[]");
+        nodeDef.setInputSpec("{}");
+        nodeDef.setOutputSpec("{}");
+        nodeDef.setSecrets("[]");
+        nodeDef = nodeDefRepo.save(nodeDef);
+
+        templateNode = new TemplateNode();
+        templateNode.setGraphTemplateId(template.getId());
+        templateNode.setNodeDefinitionId(nodeDef.getId());
+        templateNode.setLabel("analyze");
+        templateNode.setConfigOverrides("{}");
+        templateNode.setEntrypoint(true);
+        templateNode = templateNodeRepo.save(templateNode);
     }
 
     private Story newStory(String title) {
@@ -166,29 +200,45 @@ class StorySpecVersionRepositoryTest extends SharedContextTest {
     }
 
     @Test
-    void deletingStory_cascadesVersions_andNullsRunStoryId() {
+    void deletingStory_cascadesVersionsAndConflicts_andNullsRunStoryId() {
         Story story = newStory("cascade");
         WorkflowRun designRun = newRun(story.getId(), WorkflowRunStatus.completed);
+        WorkflowRun taskRun = newRun(null, WorkflowRunStatus.running);
         versionRepo.saveAndFlush(version(story.getId(), 1));
+        conflict(story, taskRun, taskRun, null);
 
         jdbc.update("DELETE FROM story WHERE id = ?", story.getId());
 
         assertThat(count("story_spec_version", story.getId())).isZero();
+        assertThat(count("story_conflict", story.getId())).isZero();
         assertThat(jdbc.queryForObject("SELECT story_id FROM workflow_run WHERE id = ?", UUID.class, designRun.getId()))
                 .isNull();
     }
 
-    /** Run deletes are hard deletes: a run takes only its versions' reference to it, never the versions. */
+    /** Run deletes are hard deletes: a Task run takes its conflicts with it, a revision run only its references. */
     @Test
-    void deletingARun_nullsItsVersionsReferenceToIt() {
+    void deletingRuns_cascadesTheirConflicts_andNullsTheReferencesToThem() {
         Story story = newStory("run-deletes");
-        WorkflowRun run = newRun(story.getId(), WorkflowRunStatus.completed);
+        WorkflowRun revision = newRun(story.getId(), WorkflowRunStatus.completed);
+        WorkflowRun endedTaskRun = newRun(null, WorkflowRunStatus.cancelled);
+        WorkflowRun survivingTaskRun = newRun(null, WorkflowRunStatus.running);
+        // The Analyze execution belongs to a third run, so only task_run_id can take the conflict away.
+        WorkflowRun analyzeHolder = newRun(null, WorkflowRunStatus.running);
         StorySpecVersion approved = version(story.getId(), 1);
-        approved.setRunId(run.getId());
+        approved.setRunId(revision.getId());
         versionRepo.saveAndFlush(approved);
+        conflict(story, analyzeHolder, endedTaskRun, revision);
+        UUID kept = conflict(story, survivingTaskRun, survivingTaskRun, revision);
 
-        jdbc.update("DELETE FROM workflow_run WHERE id = ?", run.getId());
+        jdbc.update("DELETE FROM workflow_run WHERE id = ?", endedTaskRun.getId());
 
+        assertThat(jdbc.queryForList("SELECT id FROM story_conflict WHERE story_id = ?", UUID.class, story.getId()))
+                .containsExactly(kept);
+
+        jdbc.update("DELETE FROM workflow_run WHERE id = ?", revision.getId());
+
+        assertThat(jdbc.queryForObject("SELECT revision_run_id FROM story_conflict WHERE id = ?", UUID.class, kept))
+                .isNull();
         assertThat(jdbc.queryForObject(
                         "SELECT run_id FROM story_spec_version WHERE id = ?", UUID.class, approved.getId()))
                 .isNull();
@@ -249,6 +299,25 @@ class StorySpecVersionRepositoryTest extends SharedContextTest {
         assertThat(indexDefs)
                 .anySatisfy(def -> assertThat(def).endsWith("(task_run_id)"))
                 .anySatisfy(def -> assertThat(def).endsWith("(revision_run_id)"));
+    }
+
+    /** Inserted by SQL: no entity maps the table, which an upgraded install still holds rows of. */
+    private UUID conflict(Story story, WorkflowRun analyzeRun, WorkflowRun taskRun, WorkflowRun revisionOrNull) {
+        NodeExecution analyze = new NodeExecution();
+        analyze.setWorkflowRunId(analyzeRun.getId());
+        analyze.setTemplateNodeId(templateNode.getId());
+        analyze.setGraphVersion(1);
+        analyze.setIteration(iteration++);
+        analyze.setStatus(NodeExecutionStatus.completed);
+        analyze = execRepo.saveAndFlush(analyze);
+        return jdbc.queryForObject(
+                "INSERT INTO story_conflict (story_id, task_run_id, analyze_node_execution_id, raised_against_version,"
+                        + " report, revision_run_id) VALUES (?, ?, ?, 1, 'report', ?) RETURNING id",
+                UUID.class,
+                story.getId(),
+                taskRun.getId(),
+                analyze.getId(),
+                revisionOrNull == null ? null : revisionOrNull.getId());
     }
 
     private long count(String table, UUID storyId) {

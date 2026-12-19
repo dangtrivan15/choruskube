@@ -111,7 +111,7 @@ public class StorySpecLifecycleService {
         if (plan.isEmpty()) {
             reportWithoutPlan(
                     runId,
-                    "Story run {} for Story {} completed with no {} pass that completed {}, so it has no approved"
+                    "Run {} for Story {} completed with no {} pass that completed {}, so it has no approved"
                             + " plan to record; the Story cannot start another run",
                     runId,
                     storyId,
@@ -125,7 +125,7 @@ public class StorySpecLifecycleService {
         } catch (NotFoundException e) {
             reportWithoutPlan(
                     runId,
-                    "Story run {} for Story {} completed but its final {} execution has no {}, so it has no approved"
+                    "Run {} for Story {} completed but its final {} execution has no {}, so it has no approved"
                             + " plan to record; the Story cannot start another run",
                     runId,
                     storyId,
