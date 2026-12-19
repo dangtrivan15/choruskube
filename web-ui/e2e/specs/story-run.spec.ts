@@ -123,11 +123,14 @@ test.describe("Story run", () => {
 
       // Cleanup runs after the run's completed status is written, so poll for its last deletes. A
       // merged Task's branch goes without a compare; the dropped Task's branch is compared and kept.
+      // A retried cleanup activity repeats its calls, so each is counted at least once, not exactly.
       await expect(async () => {
         for (const r of rows) {
-          expect(await findWireMockRequests({ method: "DELETE", url: taskDelete(r.taskId) })).toHaveLength(1);
+          const deletes = await findWireMockRequests({ method: "DELETE", url: taskDelete(r.taskId) });
+          expect(deletes.length).toBeGreaterThan(0);
         }
-        expect(await findWireMockRequests({ method: "GET", urlPattern: taskCompare(c.id) })).toHaveLength(1);
+        const compares = await findWireMockRequests({ method: "GET", urlPattern: taskCompare(c.id) });
+        expect(compares.length).toBeGreaterThan(0);
       }).toPass({ timeout: 60_000 });
       const cleanup = [];
       for (const r of rows) {
