@@ -13,10 +13,11 @@ export function settingsFor(repo, repos) {
   for (const other of repos) {
     if (other.name === repo.name) continue;
     const rule = `//${other.local_path.replace(/^\/+/, '')}/**`;
-    for (const tool of ['Edit', 'Write', 'NotebookEdit']) deny.push(`${tool}(${rule})`);
     // A Task worktree of another clone lives at /workspace/worktrees/<clone dir>/<taskId>.
     const worktrees = `//workspace/worktrees/${basename(other.local_path.replace(/\/+$/, ''))}/**`;
-    for (const tool of ['Edit', 'Write', 'NotebookEdit']) deny.push(`${tool}(${worktrees})`);
+    for (const path of [rule, worktrees]) {
+      for (const tool of ['Edit', 'Write', 'NotebookEdit']) deny.push(`${tool}(${path})`);
+    }
   }
   // A nested claude escapes the heartbeat, stop and cost tracking this server gives each session.
   deny.push('Bash(claude:*)');

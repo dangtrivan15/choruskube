@@ -569,7 +569,8 @@ check_subagent_worktree_cwd() {
   launch "$ws/repo/alpha" "$out" 8 AskUserQuestion "Use the Agent tool exactly once, passing cwd $wt, and ask the subagent to create the file marker.txt in its working directory containing x. Then reply DONE."
   await "$PID" 240
   expect_clean_exit "$out"
-  expect_allowed "$out" Agent '(.cwd // "" | endswith("worktrees/alpha/task1"))' "the Agent call with cwd in the worktree"
+  # The input field's name is unverified, so the pass condition is the subagent's effect; print the input to learn it.
+  echo "Agent tool-use input: $(jq -c 'select(.type == "assistant") | .message.content[]? | select(.type == "tool_use" and .name == "Agent") | .input' "$out" | head -1 | cut -c1-300)"
   [ -f "$wt/marker.txt" ] || problem "the subagent did not write marker.txt in the worktree"
   [ ! -e "$ws/repo/alpha/marker.txt" ] || problem "marker.txt landed in the session's own checkout"
   verdict "a subagent started with a cwd in a worktree outside the project directory works there"
