@@ -212,14 +212,6 @@ acting on it and routes to its own re-check; the workflow re-applies the held ap
 itself, inside its own event stream, the moment the gate reopens, so no reviewer click
 can race it.
 
-Task Delivery's Approve Task Spec and Final Approval also declare
-`story_version_recheck`. While the Task's Story spec is under revision an approval is
-refused; once the spec has moved past the version the run planned against, a click
-routes to the re-check with the current spec instead of finalizing, a held approval is
-voided rather than re-applied, and a plan is refused — so no Task merges against a
-Story spec it was not re-checked against. See
-[2026-11-01---01](docs/decisions/2026-11-01---01-design-per-story-deliver-per-task.md).
-
 Pull request rows, Task closure and run-branch cleanup are unchanged: a merge
 timestamp written by approval takes a row out of the reconciler's unmerged scan the
 same way a reconciler-observed merge would.

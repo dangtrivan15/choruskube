@@ -3,7 +3,9 @@
 **Status:** current; its three-template split and its rejection of moving the whole workflow to the Story are
 superseded by [2026-12-19---01](2026-12-19---01-story-runs.md), and its rule that existing Tasks are never edited or removed is
 superseded, for a Task an approved story plan leaves out, by
-[2026-12-19---02](2026-12-19---02-plan-approval-deletes-left-out-tasks.md). Builds on
+[2026-12-19---02](2026-12-19---02-plan-approval-deletes-left-out-tasks.md); and its story-version re-check at Task
+Delivery's gates is retired: those gates no longer re-check the spec version, which story runs
+([2026-12-19---01](2026-12-19---01-story-runs.md)) replace. Builds on
 [2026-10-11---01](2026-10-11---01-approval-rechecks-against-current-main.md),
 [2026-10-31---01](2026-10-31---01-spec-gate-reapplies-a-revised-approval.md) and
 [2026-10-31---02](2026-10-31---02-autopilot-finishes-an-epic-before-the-next.md) without amending them.
