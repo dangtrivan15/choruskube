@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import RoadmapGraphDetailPanel, {
@@ -184,6 +184,13 @@ describe("RoadmapGraphDetailPanel", () => {
     const blockedTask: TaskResponse = { ...task, readiness: "BLOCKED" };
     renderPanel({ detail: { itemType: "task", item: blockedTask } });
     expect(screen.getByTestId("roadmap-detail-readiness-badge")).toBeInTheDocument();
+  });
+
+  it("says a Task is in a live story run, unlinked", () => {
+    const inRun: TaskResponse = { ...task, status: "in_progress", storyRun: { runId: "1a2b3c4d-9", state: "built" } };
+    renderPanel({ detail: { itemType: "task", item: inRun } });
+    expect(screen.getByTestId("task-run-state")).toHaveTextContent("· built in run 1a2b3c4d");
+    expect(within(screen.getByTestId("roadmap-detail-status")).queryByRole("link", { name: "run 1a2b3c4d" })).toBeNull();
   });
 
   it("shows no readiness badge for a READY Story/Task", () => {

@@ -1,11 +1,11 @@
 import { useState } from "react";
+import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import { Link } from "react-router";
 import { formatDistanceToNow } from "date-fns";
 import { GitBranch, Layers } from "lucide-react";
 import { useAllTasks } from "@/hooks/useTasks";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import type { PaginationParams } from "@/lib/types";
-import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import TruncatedText from "@/components/ui/TruncatedText";
 import Pagination from "@/components/ui/Pagination";
@@ -14,23 +14,6 @@ import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
 import PageHeader from "@/components/layout/PageHeader";
 
 const PAGE_SIZE = 20;
-
-/**
- * A Task's own `status`, rendered the way every other Task row in the app renders it. Task has no
- * board `stage` distinct from its status (see TaskBoardPage), so this is deliberately not
- * `StageBadge`: that component's vocabulary is backlog/in progress/rolled out, and a Task's
- * terminal state is `done`.
- */
-function statusBadge(status: "backlog" | "in_progress" | "done") {
-  switch (status) {
-    case "backlog":
-      return <Badge variant="outline">backlog</Badge>;
-    case "in_progress":
-      return <Badge variant="secondary">in progress</Badge>;
-    case "done":
-      return <Badge variant="default">done</Badge>;
-  }
-}
 
 /**
  * Task list — every Task in the org, the Task-level counterpart of `RoadmapPage`'s Epic list and
@@ -76,7 +59,7 @@ export default function TaskListPage() {
                   {task.title}
                 </TruncatedText>
                 <div className="mt-1 flex flex-wrap items-center gap-2">
-                  {statusBadge(task.status)}
+                  <TaskStatusBadge status={task.status} storyRun={task.storyRun} />
                   {task.latestRunStatus && <RunStatusBadge status={task.latestRunStatus} />}
                   <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                     <Icon className="size-3" />

@@ -1,6 +1,6 @@
 import { useState } from "react";
+import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import { GitBranch, Info, Maximize2 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import TruncatedText from "@/components/ui/TruncatedText";
@@ -38,17 +38,6 @@ function writeStoredExpanded(expanded: boolean): void {
     localStorage.setItem(EXPANDED_STORAGE_KEY, expanded ? "true" : "false");
   } catch {
     // Storage full or unavailable — ignore, same as useResizable's width persistence.
-  }
-}
-
-function taskStatusChip(status: "backlog" | "in_progress" | "done") {
-  switch (status) {
-    case "backlog":
-      return <Badge variant="outline">backlog</Badge>;
-    case "in_progress":
-      return <Badge variant="secondary">in progress</Badge>;
-    case "done":
-      return <Badge variant="default">done</Badge>;
   }
 }
 
@@ -124,7 +113,7 @@ export function RunSummaryStrip({ run, attentionNode, onSelectNode, heldApproval
         {run.task && (
           <div className="flex min-w-0 max-w-full flex-1 items-center gap-2">
             <RoadmapBreadcrumb task={run.task} variant="inline" className="min-w-0 max-w-full flex-1" />
-            <span data-testid="run-summary-task-status">{taskStatusChip(run.task.status)}</span>
+            <span data-testid="run-summary-task-status"><TaskStatusBadge status={run.task.status} /></span>
           </div>
         )}
         {run.story && !run.task && (
@@ -296,7 +285,7 @@ export function RunSummaryDetails({ run }: RunSummaryDetailsProps) {
           <RoadmapBreadcrumb task={run.task} variant="stacked" />
           <div className="flex items-center gap-1.5">
             <span className="text-muted-foreground">Status:</span>
-            <span data-testid="run-summary-task-status">{taskStatusChip(run.task.status)}</span>
+            <span data-testid="run-summary-task-status"><TaskStatusBadge status={run.task.status} /></span>
           </div>
         </div>
       )}

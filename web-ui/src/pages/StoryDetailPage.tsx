@@ -1,4 +1,5 @@
 import { useState } from "react";
+import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import { Link, useNavigate, useParams } from "react-router";
 import { ArrowLeft, Trash2, Pencil, Plus } from "lucide-react";
 import Authorized from "@/components/Authorized";
@@ -11,7 +12,6 @@ import {
 } from "@/hooks/useStories";
 import { useTasks } from "@/hooks/useTasks";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
@@ -36,19 +36,6 @@ import StageBadge from "@/components/roadmap/StageBadge";
 import RollOutPrompt from "@/components/roadmap/RollOutPrompt";
 import StorySpecPanel from "@/components/roadmap/StorySpecPanel";
 import PageHeader from "@/components/layout/PageHeader";
-
-function statusBadge(status: string) {
-  switch (status) {
-    case "backlog":
-      return <Badge variant="outline">backlog</Badge>;
-    case "in_progress":
-      return <Badge variant="secondary">in progress</Badge>;
-    case "done":
-      return <Badge variant="default">done</Badge>;
-    default:
-      return <Badge variant="outline">{status}</Badge>;
-  }
-}
 
 /** Story detail — shows the Story itself plus the Task list underneath it. */
 export default function StoryDetailPage() {
@@ -208,7 +195,7 @@ export default function StoryDetailPage() {
                   {task.title}
                 </TruncatedText>
                 <div className="mt-1 flex flex-wrap items-center gap-2">
-                  {statusBadge(task.status)}
+                  <TaskStatusBadge status={task.status} storyRun={task.storyRun} />
                   <PriorityBadge priority={task.priority} data-testid="task-item-priority-badge" />
                   <ReadinessBadge readiness={task.readiness} data-testid="task-item-readiness-badge" />
                 </div>

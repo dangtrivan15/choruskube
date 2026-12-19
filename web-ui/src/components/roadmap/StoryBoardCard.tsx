@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { useDraggable } from "@dnd-kit/core";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { storyRunNote } from "@/lib/storyRuns";
 import { useTasks } from "@/hooks/useTasks";
 import type { StoryResponse } from "@/lib/types";
 import { Card, CardHeader, CardContent } from "@/components/ui/card";
@@ -125,6 +126,11 @@ export default function StoryBoardCard({ story }: Props) {
                 <span data-testid="story-board-card-task-status" className="text-muted-foreground">
                   {task.status}
                 </span>
+                {task.storyRun && (
+                  <span data-testid="story-board-card-task-run-state" className="text-muted-foreground">
+                    {storyRunNote(task.storyRun)}
+                  </span>
+                )}
               </div>
             </div>
           ))}

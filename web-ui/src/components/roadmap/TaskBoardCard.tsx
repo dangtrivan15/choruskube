@@ -1,8 +1,8 @@
 import { useDraggable } from "@dnd-kit/core";
+import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import { Link } from "react-router";
 import type { TaskResponse } from "@/lib/types";
 import { Card, CardHeader } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import RunStatusBadge from "@/components/runs/RunStatusBadge";
 import PriorityBadge from "@/components/roadmap/PriorityBadge";
 import { roadmapLevelMeta } from "@/lib/roadmapLevel";
@@ -13,17 +13,6 @@ const levelMeta = roadmapLevelMeta("task");
 
 interface Props {
   task: TaskResponse;
-}
-
-function statusBadge(status: "backlog" | "in_progress" | "done") {
-  switch (status) {
-    case "backlog":
-      return <Badge variant="outline">backlog</Badge>;
-    case "in_progress":
-      return <Badge variant="secondary">in progress</Badge>;
-    case "done":
-      return <Badge variant="default">done</Badge>;
-  }
 }
 
 /**
@@ -42,6 +31,7 @@ export default function TaskBoardCard({ task }: Props) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: task.id,
     data: { status: task.status },
+    disabled: task.storyRun != null,
   });
 
   const style = transform
@@ -80,7 +70,7 @@ export default function TaskBoardCard({ task }: Props) {
           </TruncatedText>
         </span>
         <span data-testid="task-board-card-status" className="flex flex-wrap items-center gap-1.5">
-          {statusBadge(task.status)}
+          <TaskStatusBadge status={task.status} storyRun={task.storyRun} />
           <PriorityBadge priority={task.priority} size="compact" data-testid="task-board-card-priority-badge" />
           {task.latestRunStatus && (
             <span data-testid="task-board-card-run-status">

@@ -80,4 +80,17 @@ describe("TaskBoardCard", () => {
       ).toBeGreaterThanOrEqual(2);
     });
   });
+
+  it("cannot be dragged while its Task is in a live run's set", () => {
+    renderWithProviders(
+      <TaskBoardCard task={makeTask({ status: "in_progress", storyRun: { runId: "r1", state: "started" } })} />
+    );
+    expect(screen.getByTestId("task-board-card")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByTestId("task-run-state")).toHaveTextContent("· started in run r1");
+  });
+
+  it("can be dragged when its Task is in no run", () => {
+    renderWithProviders(<TaskBoardCard task={makeTask()} />);
+    expect(screen.getByTestId("task-board-card")).toHaveAttribute("aria-disabled", "false");
+  });
 });

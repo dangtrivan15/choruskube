@@ -559,6 +559,16 @@ describe("TaskDetailPage", () => {
       expect(screen.getByTestId("task-close-delivered-button")).toBeEnabled();
     });
 
+    it("links the run and hides Close as delivered for a planned Task in a run", () => {
+      mockUseTask.mockReturnValue({
+        data: makeTask({ status: "backlog", storyRun: { runId: "r1234567-x", state: "planned" } }),
+        isLoading: false,
+      });
+      renderWithProviders(<TaskDetailPage />);
+      expect(screen.getByRole("link", { name: "run r1234567" })).toHaveAttribute("href", "/runs/r1234567-x");
+      expect(screen.queryByTestId("task-close-delivered-button")).not.toBeInTheDocument();
+    });
+
     it.each([
       ["a done Task", { status: "done" as const, latestRunStatus: "completed" }],
       ["an in-progress Task whose run is still running", { status: "in_progress" as const, latestRunStatus: "running" }],

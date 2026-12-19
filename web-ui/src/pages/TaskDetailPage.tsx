@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import { Link, useNavigate, useParams } from "react-router";
 import {
   ArrowLeft,
@@ -20,7 +21,6 @@ import { useDesignStory } from "@/hooks/useStorySpec";
 import { useTaskRuns } from "@/hooks/useTaskRuns";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import { useBlockingChain } from "@/hooks/useBlockingChain";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
@@ -50,19 +50,6 @@ function storySpecStartReason(story: StoryResponse | undefined): string | null {
   if (story.specVersion == null) return "Story spec not approved yet";
   if (story.specUnderRevision) return "Story spec under revision";
   return null;
-}
-
-function statusBadge(status: string) {
-  switch (status) {
-    case "backlog":
-      return <Badge variant="outline">backlog</Badge>;
-    case "in_progress":
-      return <Badge variant="secondary">in progress</Badge>;
-    case "done":
-      return <Badge variant="default">done</Badge>;
-    default:
-      return <Badge variant="outline">{status}</Badge>;
-  }
 }
 
 /**
@@ -142,10 +129,11 @@ export default function TaskDetailPage() {
   const canComplete = task.status === "in_progress" && task.latestRunStatus === "completed";
 
   const canCloseDelivered =
-    task.status === "backlog" ||
-    (task.status === "in_progress" &&
-      task.latestRunStatus != null &&
-      isTerminalRunStatus(task.latestRunStatus));
+    task.storyRun == null &&
+    (task.status === "backlog" ||
+      (task.status === "in_progress" &&
+        task.latestRunStatus != null &&
+        isTerminalRunStatus(task.latestRunStatus)));
 
   const sp = task.softwareProject;
   const Icon = sp.type === "repo_group" ? Layers : GitBranch;
@@ -227,7 +215,7 @@ export default function TaskDetailPage() {
             {task.title}
           </h2>
           <div className="flex flex-wrap items-center gap-2">
-            <span data-testid="task-detail-status">{statusBadge(task.status)}</span>
+            <span data-testid="task-detail-status"><TaskStatusBadge status={task.status} storyRun={task.storyRun} linkRun /></span>
             <span
               data-testid="task-software-project-chip"
               className="inline-flex items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-1 text-xs font-medium"

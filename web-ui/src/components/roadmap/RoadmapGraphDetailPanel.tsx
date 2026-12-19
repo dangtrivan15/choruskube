@@ -1,4 +1,5 @@
 import { useState } from "react";
+import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import { Link } from "react-router";
 import { ExternalLink, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -63,19 +64,6 @@ interface Props {
    * it sees every external blocker in the Epic as summary context.
    */
   externalBlockers: ExternalBlockerRef[];
-}
-
-function statusBadge(status: string) {
-  switch (status) {
-    case "backlog":
-      return <Badge variant="outline">backlog</Badge>;
-    case "in_progress":
-      return <Badge variant="secondary">in progress</Badge>;
-    case "done":
-      return <Badge variant="default">done</Badge>;
-    default:
-      return <Badge variant="outline">{status}</Badge>;
-  }
 }
 
 /**
@@ -301,7 +289,7 @@ export default function RoadmapGraphDetailPanel({
         </h2>
         <div data-testid="roadmap-detail-status" className="flex items-center gap-2">
           {detail.itemType === "task" ? (
-            statusBadge(detail.item.status)
+            <TaskStatusBadge status={detail.item.status} storyRun={detail.item.storyRun} />
           ) : (
             <StageBadge stage={detail.item.stage} />
           )}
