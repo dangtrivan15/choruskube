@@ -293,6 +293,33 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
         assertThat(gateOf(runService.getRun(runId)).storyTaskBlockers()).isEmpty();
     }
 
+    /** The seed deletes a set Task the re-approval drops, so its blocker cannot end the run blocked. */
+    @Test
+    void aSetTaskTheReapprovalDrops_isNotShownAsABlocker_andTheApprovalEndsApproved() {
+        jdbc.update("INSERT INTO story_run_task (run_id, task_id) VALUES (?, ?)", runId, b);
+        dependency(taskOfAnotherStory, b);
+        plan(keep(a, c), drop(b, "not needed after all"));
+
+        assertThat(gateOf(runService.getRun(runId)).storyTaskBlockers()).isEmpty();
+
+        approveWith(plan(keep(a, c), drop(b, "not needed after all")), null);
+        assertThat(gate().getDecision()).isEqualTo("approved");
+    }
+
+    /** A kept Task that is not in the backlog does not join the set, so its blocker cannot end the run blocked. */
+    @Test
+    void aKeptTaskThatWillNotJoin_isNotShownAsABlocker_andTheApprovalEndsApproved() {
+        jdbc.update("UPDATE task SET status = 'in_progress' WHERE id = ?", c);
+        dependency(taskOfAnotherStory, c);
+        plan(keep(a, b, c));
+
+        assertThat(gateOf(runService.getRun(runId)).storyTaskBlockers()).isEmpty();
+
+        approveWith(plan(keep(a, b, c)), null);
+        assertThat(gate().getDecision()).isEqualTo("approved");
+        assertThat(states(runId)).containsOnlyKeys(a, b);
+    }
+
     @Test
     void thePendingGatesViewCarriesTheSameBlockers_andReadsThePlanOnce() {
         dependency(taskOfAnotherStory, a);

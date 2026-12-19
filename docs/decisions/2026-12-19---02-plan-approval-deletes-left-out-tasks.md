@@ -33,10 +33,11 @@ A Task the plan names in neither `keep` nor `drop` of its `story_tasks.json` is 
   node execution carry `storyTaskDeletions`: `[{taskId, title, reason}]`, with the plan's reason or
   `not mentioned by the plan`. It is null while the plan is invalid, as approving it is then refused anyway.
 - **The gate also shows what approving would leave waiting.** Under the same condition the gate views carry
-  `storyTaskBlockers`: `[{taskId, title, blockingType, blockingId, blockingTitle}]`, the outside blockers of the Tasks
-  the plan keeps, of those already in the set, and of the Story and its Epic (`taskId` null). An approval with any
-  ends the run `blocked` and still deletes the listed Tasks, so the person sees that before the click. Dependencies a
-  person adds by editing the proposal are not counted.
+  `storyTaskBlockers`: `[{taskId, title, blockingType, blockingId, blockingTitle}]`, the outside blockers of the set
+  the approval would leave, and of the Story and its Epic (`taskId` null). That set is the run's rows the approval does
+  not delete, plus each kept Task that would join, as only a `backlog` Task does; the list and the seed read the same
+  rules. An approval with any blocker ends the run `blocked` and still deletes the listed Tasks, so the person sees
+  that before the click. Dependencies a person adds by editing the proposal are not counted.
 - **The click stores the list it approved.** It computes the same list from the state at the click and stores its Task
   ids on the approval (`gate_stamp.story_task_deletions`). The seed deletes no Task that is not on it.
 - **An approval with no stored list deletes nothing.**

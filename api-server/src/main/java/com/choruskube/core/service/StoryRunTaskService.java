@@ -500,16 +500,28 @@ public class StoryRunTaskService {
     }
 
     /**
-     * The outside blockers of the Tasks {@code plan} keeps and of those already in the set: what the
-     * seed's set would wait on. A Task the approval's proposal creates does not exist yet, so the
-     * dependencies it brings are not counted.
+     * The outside blockers of the set the seed would leave: each row it does not delete, and each kept
+     * Task that {@link #joinsTheSet} would join. A Task the approval's proposal creates does not exist
+     * yet, so the dependencies it brings are not counted.
      */
-    private List<StoryTaskBlocker> plannedBlockers(UUID runId, StorySet story, StoryTaskPlan plan) {
-        Set<UUID> kept = new HashSet<>(plan.keep());
-        story.rows().forEach(r -> kept.add(r.getTaskId()));
+    private List<StoryTaskBlocker> plannedBlockers(
+            UUID runId, StorySet story, StoryTaskPlan plan, List<StoryTaskDeletion> deletions) {
+        Set<UUID> deleted = deletions.stream().map(StoryTaskDeletion::taskId).collect(Collectors.toSet());
+        Set<UUID> left = story.rows().stream()
+                .map(StoryRunTask::getTaskId)
+                .filter(id -> !deleted.contains(id))
+                .collect(Collectors.toCollection(HashSet::new));
+        Map<UUID, Task> tasks =
+                story.tasksOldestFirst().stream().collect(Collectors.toMap(Task::getId, Function.identity()));
+        for (UUID id : plan.keep()) {
+            Task task = tasks.get(id);
+            if (task != null && joinsTheSet(task)) {
+                left.add(id);
+            }
+        }
         Map<UUID, String> titles =
                 story.tasksOldestFirst().stream().collect(Collectors.toMap(Task::getId, Task::getTitle));
-        return outsideBlockersOf(runId, story.storyId(), kept).stream()
+        return outsideBlockersOf(runId, story.storyId(), left).stream()
                 .map(b -> new StoryTaskBlocker(
                         b.blockedTaskId(),
                         b.blockedTaskId() == null ? null : titles.get(b.blockedTaskId()),
@@ -545,10 +557,8 @@ public class StoryRunTaskService {
             if (!violations.isEmpty()) {
                 return new PlanReview(violations, null, null);
             }
-            return new PlanReview(
-                    violations,
-                    plannedDeletions(story, plan.orElseThrow()),
-                    plannedBlockers(runId, story, plan.orElseThrow()));
+            List<StoryTaskDeletion> deletions = plannedDeletions(story, plan.orElseThrow());
+            return new PlanReview(violations, deletions, plannedBlockers(runId, story, plan.orElseThrow(), deletions));
         });
     }
 
@@ -601,9 +611,7 @@ public class StoryRunTaskService {
                 gone.add(taskId);
                 continue;
             }
-            // A run starts only a backlog Task, so one in progress (under a run of its own, or left so
-            // by one that ended) would sit planned until the run is cancelled.
-            if (task.getStatus() != WorkItemStatus.backlog) {
+            if (!joinsTheSet(task)) {
                 notJoined.add("'" + task.getTitle() + "' (" + task.getStatus() + ")");
                 continue;
             }
@@ -658,12 +666,34 @@ public class StoryRunTaskService {
     private List<Task> leftOut(StorySet story, StoryTaskPlan plan) {
         Set<UUID> merged = story.merged();
         Set<UUID> keep = Set.copyOf(plan.keep());
-        List<Task> open = story.tasksOldestFirst().stream()
-                .filter(t -> t.getStatus() != WorkItemStatus.done)
-                .filter(t -> !merged.contains(t.getId()) && !keep.contains(t.getId()))
+        List<Task> candidates = story.tasksOldestFirst().stream()
+                .filter(t -> isLeftOut(t, keep, merged, Set.of()))
                 .toList();
-        Set<UUID> busy = withLiveRunsOfTheirOwn(open.stream().map(Task::getId).toList());
-        return open.stream().filter(t -> !busy.contains(t.getId())).toList();
+        Set<UUID> busy =
+                withLiveRunsOfTheirOwn(candidates.stream().map(Task::getId).toList());
+        return candidates.stream().filter(t -> isLeftOut(t, keep, merged, busy)).toList();
+    }
+
+    /**
+     * Whether approving a plan that keeps {@code keep} deletes a Task of the Story: open, not merged
+     * in this run, not kept, and without a live run of its own. The gate's list and the seed's
+     * deletions both read it, so what a person saw listed is what the seed deletes.
+     */
+    private static boolean isLeftOut(Task task, Set<UUID> keep, Set<UUID> merged, Set<UUID> busy) {
+        UUID id = task.getId();
+        return task.getStatus() != WorkItemStatus.done
+                && !merged.contains(id)
+                && !keep.contains(id)
+                && !busy.contains(id);
+    }
+
+    /**
+     * Whether a kept Task joins the set: a run starts only a backlog Task, so one in progress (under a
+     * run of its own, or left so by one that ended) would sit planned until the run is cancelled.
+     * The seed and the gate's blocker list both read it.
+     */
+    private static boolean joinsTheSet(Task task) {
+        return task.getStatus() == WorkItemStatus.backlog;
     }
 
     /**
@@ -694,9 +724,7 @@ public class StoryRunTaskService {
                 .distinct()
                 .map(locked::get)
                 .filter(Objects::nonNull)
-                .filter(t -> storyId.equals(t.getStoryId()) && t.getStatus() != WorkItemStatus.done)
-                .filter(t -> !merged.contains(t.getId()) && !keep.contains(t.getId()))
-                .filter(t -> !busy.contains(t.getId()))
+                .filter(t -> storyId.equals(t.getStoryId()) && isLeftOut(t, keep, merged, busy))
                 .toList();
     }
 
