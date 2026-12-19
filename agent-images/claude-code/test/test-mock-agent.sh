@@ -508,7 +508,11 @@ case "$cli" in
   list-story-tasks) cat "$SR_ROWS" ;;
   get-roadmap-graph) cat "$SR_GRAPH" ;;
   propose-roadmap) cp "\$2" "$SR_PROPOSAL" ;;
-  git) [ "\$1" != rev-parse ] || echo "$SR_SHA"; [ "\$1" != push ] || echo "pushed from \$PWD" >> "$SR_LOG" ;;
+  git)
+    [ "\$1" != rev-parse ] || echo "$SR_SHA"
+    [ "\$1" != ls-remote ] || [ -z "\${SR_REMOTE_SHA:-}" ] || printf '%s\t%s\n' "\$SR_REMOTE_SHA" "\$3"
+    [ "\$1" != push ] || echo "pushed from \$PWD" >> "$SR_LOG"
+    ;;
   update-task-status) mkdir -p "$SR_STATE"; echo "\$4" > "$SR_STATE/\$2"; echo '{}' ;;
   report-result)
     [ -n "\${REPORT_RESULT_URL:-}" ] || { echo "ERROR: REPORT_RESULT_URL not set" >&2; exit 1; }
@@ -596,10 +600,10 @@ run_sr story_build --probe-check --expect-input plan/plan.md
 # Each state follows the push of the branch it names: a Task branch before built, the story
 # branch before any merged.
 SR_EXPECTED_MOVES="update-task-status --task-id t-1 --state started
-git push --force-with-lease origin $SR_SHA:refs/heads/$SR_BRANCH-task-t-1
+git push --force-with-lease=refs/heads/$SR_BRANCH-task-t-1: origin $SR_SHA:refs/heads/$SR_BRANCH-task-t-1
 update-task-status --task-id t-1 --state built --branch mock-repo=$SR_BRANCH-task-t-1@$SR_SHA
 update-task-status --task-id t-2 --state started
-git push --force-with-lease origin $SR_SHA:refs/heads/$SR_BRANCH-task-t-2
+git push --force-with-lease=refs/heads/$SR_BRANCH-task-t-2: origin $SR_SHA:refs/heads/$SR_BRANCH-task-t-2
 update-task-status --task-id t-2 --state built --branch mock-repo=$SR_BRANCH-task-t-2@$SR_SHA
 git add .story-build-marker
 git commit -q -m mock-agent: story_build marker --allow-empty
@@ -623,6 +627,13 @@ grep -qF "Cannot finish with 'built': Task 'T' (t-2) is built, not merged" "$SD_
   || fail "story_build's summary.md carries the refusal the probe saw ($(cat "$SD_OUT/summary.md" 2>/dev/null))"
 [ "$SD_RUN_DECISION" = "built" ] && ok "story_build submits built" \
   || fail "story_build submits built (got '$SD_RUN_DECISION')"
+
+# A retried Build finds its own earlier push on the remote and leases against exactly that.
+SR_REMOTE_SHA=fedcba9876543210fedcba9876543210fedcba98 run_sr story_build
+[ "$SD_RUN_RC" -eq 0 ] && [ "$(sr_calls git | grep '^push --force-with-lease=refs/heads/' | head -n 1)" \
+  = "push --force-with-lease=refs/heads/$SR_BRANCH-task-t-1:fedcba9876543210fedcba9876543210fedcba98 origin $SR_SHA:refs/heads/$SR_BRANCH-task-t-1" ] \
+  && ok "story_build leases a Task branch's push against what the remote holds" \
+  || fail "story_build leases a Task branch's push against what the remote holds (rc=$SD_RUN_RC $(sr_calls git))"
 
 run_sr story_build
 [ "$SD_RUN_RC" -eq 0 ] && [ "$(grep -c '^report-result ' "$SR_LOG")" -eq 1 ] && [ "$SD_RUN_DECISION" = "built" ] \

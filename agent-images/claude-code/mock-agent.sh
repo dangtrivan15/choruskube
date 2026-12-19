@@ -1464,7 +1464,11 @@ None: the mock agent changes no file."
       update-task-status --task-id "$id" --state started > /dev/null
       (
         cd "$REPO_DIR"
-        git push --force-with-lease origin "${BASE}:refs/heads/${STORY_BRANCH}-task-${id}"
+        TASK_REF="refs/heads/${STORY_BRANCH}-task-${id}"
+        # A retried Build re-pushes over its own earlier push, which a fresh clone has no tracking
+        # ref for: the lease names what the remote holds now (nothing on a first push).
+        EXPECTED=$(git ls-remote origin "$TASK_REF" | cut -f1)
+        git push --force-with-lease="${TASK_REF}:${EXPECTED}" origin "${BASE}:${TASK_REF}"
       ) || { echo "ERROR: story_build: pushing Task $id's branch failed for $REPO_NAME" >&2; exit 1; }
       update-task-status --task-id "$id" --state built --branch "${REPO_NAME}=${STORY_BRANCH}-task-${id}@${BASE}" \
         > /dev/null

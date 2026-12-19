@@ -44,6 +44,14 @@ async function liveAutopilotRuns(api: TestApiClient): Promise<WorkflowRun[]> {
 }
 
 /**
+ * A run that finished before the cleanup reached it refuses the cancel with a 400; any other failure
+ * leaves a live run behind that a later start refuses, so it fails the test here instead.
+ */
+function ignoreAFinishedRun(error: unknown): void {
+  if (!(error instanceof Error) || !/→ 400: .*Cannot cancel a run that is already/.test(error.message)) throw error;
+}
+
+/**
  * Ticks with one free slot until the Story has a story run, and returns that run. The slot can go to
  * another worker's Story first, so a bounded number of ticks absorbs it.
  */
@@ -102,11 +110,11 @@ test.describe("Autopilot", () => {
   // and refuse that spec's own start with a 409. A cancelled one refuses nothing.
   test.afterEach(async ({ api }) => {
     for (const run of await liveAutopilotRuns(api)) {
-      if (!liveBeforeTheTest.has(run.id)) await api.cancelRun(run.id).catch(() => {});
+      if (!liveBeforeTheTest.has(run.id)) await api.cancelRun(run.id).catch(ignoreAFinishedRun);
     }
     for (const storyId of storiesMade.splice(0)) {
       const latest = (await api.getStory(storyId).catch(() => null))?.latestRun;
-      if (latest) await api.cancelRun(latest.id).catch(() => {});
+      if (latest) await api.cancelRun(latest.id).catch(ignoreAFinishedRun);
     }
     for (const epicId of epicsMade.splice(0)) {
       await api.deleteEpic(epicId).catch(() => {});
