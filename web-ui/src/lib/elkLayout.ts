@@ -2,6 +2,7 @@ import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkLabel, ElkNode, ElkPort } from "elkjs/lib/elk-api";
 import type { GraphSnapshot } from "./types";
 import type { NodePosition } from "./dagLayout";
+import { declaresKinds, edgePorts, isRoutingHub } from "./edgeKinds";
 
 export interface ElkPoint {
   x: number;
@@ -24,6 +25,19 @@ export interface ElkLayoutResult {
 
 export const ELK_NODE_WIDTH = 160;
 export const ELK_NODE_HEIGHT = 64;
+
+/** Width the edge-state glyph adds to a label in a snapshot that declares kinds. */
+const STATE_GLYPH_RESERVE = 12;
+/** Width of the label slot a glyph-only (condition-less) edge reserves. */
+const GLYPH_LABEL_WIDTH = 14;
+/** Clear space between the rightmost drawn element and the Supervisor. */
+const HUB_GAP = 64;
+/** How far the escalate and re-route lanes sit left of the Supervisor. */
+const ESCALATE_LANE = 40;
+const RE_ROUTE_LANE = 20;
+/** Jog out of a node's right side, and offset into the gap above or below a layer. */
+const JOG = 8;
+const GAP_OFFSET = 8;
 
 /**
  * Conservative width estimate for an edge-condition label, in pixels.
@@ -110,10 +124,15 @@ function buildPortsFor(nodeId: string): ElkPort[] {
 export async function computeElkLayout(
   snapshot: GraphSnapshot,
 ): Promise<ElkLayoutResult> {
+  const declared = declaresKinds(snapshot);
+  const hubs = snapshot.nodes.filter(isRoutingHub);
+  const laid = snapshot.nodes.filter((n) => !isRoutingHub(n));
+  const laidIds = new Set(laid.map((n) => n.template_node_id));
+
   const elkGraph: ElkNode = {
     id: "root",
     layoutOptions: ELK_OPTIONS,
-    children: snapshot.nodes.map((n): ElkNode => ({
+    children: laid.map((n): ElkNode => ({
       id: n.template_node_id,
       width: ELK_NODE_WIDTH,
       height: ELK_NODE_HEIGHT,
@@ -122,30 +141,117 @@ export async function computeElkLayout(
       },
       ports: buildPortsFor(n.template_node_id),
     })),
-    edges: snapshot.edges.map((e): ElkExtendedEdge => {
-      const id = elkEdgeId(e.source_node_id, e.target_node_id, e.condition);
-      return {
-        id,
-        sources: [`${e.source_node_id}__source-bottom`],
-        targets: [`${e.target_node_id}__target-top`],
-        ...(e.condition
-          ? {
-              labels: [
-                {
-                  id: `${id}:label`,
-                  text: e.condition,
-                  width: estimateLabelWidth(e.condition),
-                  height: 18,
-                } satisfies ElkLabel,
-              ],
-            }
-          : {}),
-      };
-    }),
+    edges: snapshot.edges
+      .filter((e) => laidIds.has(e.source_node_id) && laidIds.has(e.target_node_id))
+      .map((e): ElkExtendedEdge => {
+        const id = elkEdgeId(e.source_node_id, e.target_node_id, e.condition);
+        const p = edgePorts(e, declared);
+        // A send-back fed forward lets cycle breaking choose the layer order instead of the forward edges.
+        const sources = p.elkReversed
+          ? [`${e.target_node_id}__${p.sourceHandle}`]
+          : [`${e.source_node_id}__${p.sourceHandle}`];
+        const targets = p.elkReversed
+          ? [`${e.source_node_id}__${p.targetHandle}`]
+          : [`${e.target_node_id}__${p.targetHandle}`];
+        const labelWidth = e.condition
+          ? estimateLabelWidth(e.condition) + (declared ? STATE_GLYPH_RESERVE : 0)
+          : declared
+            ? GLYPH_LABEL_WIDTH
+            : null;
+        return {
+          id,
+          sources,
+          targets,
+          ...(labelWidth !== null
+            ? {
+                labels: [
+                  {
+                    id: `${id}:label`,
+                    text: e.condition ?? "",
+                    width: labelWidth,
+                    height: 18,
+                  } satisfies ElkLabel,
+                ],
+              }
+            : {}),
+        };
+      }),
   };
 
   const laidOut = await elk.layout(elkGraph);
-  return extractLayoutResult(laidOut);
+  const result = extractLayoutResult(laidOut);
+
+  for (const e of snapshot.edges) {
+    if (!edgePorts(e, declared).elkReversed) continue;
+    const route = result.edges.get(elkEdgeId(e.source_node_id, e.target_node_id, e.condition));
+    if (route) route.points.reverse();
+  }
+
+  if (hubs.length > 0) placeHubs(snapshot, hubs.map((h) => h.template_node_id), result);
+  return result;
+}
+
+/** Position each Supervisor right of everything ELK drew, then route its escalate and re-route edges. */
+function placeHubs(snapshot: GraphSnapshot, hubIds: string[], result: ElkLayoutResult): void {
+  const laid = [...result.nodes.values()];
+  const routes = [...result.edges.values()];
+  const right = Math.max(
+    ...laid.map((p) => p.x + ELK_NODE_WIDTH),
+    ...routes.flatMap((r) => r.points.map((p) => p.x)),
+    ...routes.flatMap((r) => (r.label ? [r.label.x + r.label.width] : [])),
+  );
+  const ys = laid.map((p) => p.y);
+  const midY = laid.length > 0 ? Math.round((Math.min(...ys) + Math.max(...ys)) / 2) : 0;
+  hubIds.forEach((id, i) => {
+    result.nodes.set(id, { x: right + HUB_GAP, y: midY + i * (ELK_NODE_HEIGHT + 48) });
+  });
+
+  const hubSet = new Set(hubIds);
+  for (const e of snapshot.edges) {
+    const key = elkEdgeId(e.source_node_id, e.target_node_id, e.condition);
+    if (e.kind === "escalate" && hubSet.has(e.target_node_id) && !hubSet.has(e.source_node_id)) {
+      const node = result.nodes.get(e.source_node_id);
+      if (node) result.edges.set(key, routeHubEdge("escalate", node, result.nodes.get(e.target_node_id)!));
+    } else if (e.kind === "re_route" && hubSet.has(e.source_node_id) && !hubSet.has(e.target_node_id)) {
+      const node = result.nodes.get(e.target_node_id);
+      if (node) result.edges.set(key, routeHubEdge("re_route", node, result.nodes.get(e.source_node_id)!));
+    }
+  }
+}
+
+/** Route an escalate (node to Supervisor) or re-route (Supervisor to node) edge through the gaps between layers. */
+export function routeHubEdge(
+  kind: "escalate" | "re_route",
+  node: NodePosition,
+  hub: NodePosition,
+): ElkEdgeRoute {
+  const cy = node.y + ELK_NODE_HEIGHT / 2;
+  const hy = hub.y + ELK_NODE_HEIGHT / 2;
+  const right = node.x + ELK_NODE_WIDTH;
+  if (kind === "escalate") {
+    return {
+      points: [
+        { x: right, y: cy },
+        { x: right + JOG, y: cy },
+        { x: right + GAP_OFFSET, y: node.y - GAP_OFFSET },
+        { x: hub.x - ESCALATE_LANE, y: node.y - GAP_OFFSET },
+        { x: hub.x - ESCALATE_LANE, y: hy },
+        { x: hub.x, y: hy },
+      ],
+      label: { x: hub.x - 47, y: node.y - 17, width: GLYPH_LABEL_WIDTH, height: 18 },
+    };
+  }
+  return {
+    points: [
+      { x: hub.x, y: hy },
+      { x: hub.x - RE_ROUTE_LANE, y: hy },
+      { x: hub.x - RE_ROUTE_LANE, y: node.y + ELK_NODE_HEIGHT + GAP_OFFSET },
+      { x: right + GAP_OFFSET, y: node.y + ELK_NODE_HEIGHT + GAP_OFFSET },
+      { x: right + JOG, y: cy },
+      { x: right, y: cy },
+    ],
+    label: { x: hub.x - 27, y: node.y + ELK_NODE_HEIGHT - 1, width: GLYPH_LABEL_WIDTH, height: 18 },
+  };
 }
 
 /**

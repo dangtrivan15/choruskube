@@ -49,3 +49,33 @@ export function edgeStateLabel(state: EdgeState): "arrived" | "won't come" | "no
 export function endNodeStatus(runStatus: string): string {
   return runStatus === "completed" || runStatus === "blocked" ? runStatus : "pending";
 }
+
+export type HandleId =
+  | "source-bottom"
+  | "target-top"
+  | "source-left"
+  | "target-left"
+  | "source-right"
+  | "target-right";
+
+/**
+ * The one source of both ELK ports and React Flow handles for an edge. `elkReversed` means ELK
+ * is fed the edge target-to-source so a send-back never decides the layers.
+ */
+export function edgePorts(
+  edge: SnapshotEdge,
+  declared: boolean,
+): { sourceHandle: HandleId; targetHandle: HandleId; elkReversed: boolean } {
+  const down = { sourceHandle: "source-bottom", targetHandle: "target-top", elkReversed: false } as const;
+  if (!declared || edge.source_node_id === edge.target_node_id) return down;
+  switch (edge.kind) {
+    case "send_back":
+      return { sourceHandle: "source-left", targetHandle: "target-left", elkReversed: true };
+    case "escalate":
+      return { sourceHandle: "source-right", targetHandle: "target-left", elkReversed: false };
+    case "re_route":
+      return { sourceHandle: "source-left", targetHandle: "target-right", elkReversed: false };
+    default:
+      return down;
+  }
+}

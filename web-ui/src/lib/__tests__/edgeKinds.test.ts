@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   declaresKinds,
+  edgePorts,
   edgeStateGlyph,
   edgeStateLabel,
   endNodeStatus,
@@ -62,5 +63,22 @@ describe("edgeKinds", () => {
       "pending",
       "pending",
     ]);
+  });
+});
+
+describe("edgePorts", () => {
+  const e = (kind: EdgeKind, source: string, target: string): SnapshotEdge => ({
+    template_edge_id: "e",
+    source_node_id: source,
+    target_node_id: target,
+    condition: null,
+    kind,
+  });
+  it("gives each kind its ports", () => {
+    expect(edgePorts(e("send_back", "test", "build"), true)).toEqual({ sourceHandle: "source-left", targetHandle: "target-left", elkReversed: true });
+    expect(edgePorts(e("send_back", "review", "review"), true)).toEqual({ sourceHandle: "source-bottom", targetHandle: "target-top", elkReversed: false });
+    expect(edgePorts(e("escalate", "review", "sup"), true)).toMatchObject({ sourceHandle: "source-right", targetHandle: "target-left" });
+    expect(edgePorts(e("re_route", "sup", "build"), true)).toMatchObject({ sourceHandle: "source-left", targetHandle: "target-right" });
+    expect(edgePorts(e("send_back", "test", "build"), false)).toMatchObject({ sourceHandle: "source-bottom", elkReversed: false });
   });
 });
