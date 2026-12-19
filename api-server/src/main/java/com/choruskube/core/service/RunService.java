@@ -67,6 +67,8 @@ public class RunService {
             "attachmentRefs must be a JSON object of file names to object keys";
     private static final String ATTACHMENT_REFS_NOT_CONTAINED =
             "attachmentRefs must name objects inside this run's storage";
+    private static final String REJECTION_NEEDS_FEEDBACK =
+            "A rejection needs feedback: say what the next pass should change";
 
     private final WorkflowRunRepository runRepo;
     private final NodeExecutionRepository execRepo;
@@ -569,6 +571,12 @@ public class RunService {
 
         JsonNode snapshot = readSnapshot(run);
         String decision = validateDecisionAgainstEdges(snapshot, exec.getTemplateNodeId(), request.decision());
+        // The gate's completed write refuses a rejection without a reason; signalled anyway, the
+        // workflow gives up on the gate and the run stalls with it unfinished.
+        if (DecisionOptionsResolver.REJECTED_DECISION.equals(decision)
+                && (request.feedback() == null || request.feedback().isBlank())) {
+            throw new BadRequestException(REJECTION_NEEDS_FEEDBACK);
+        }
 
         if ("approved".equalsIgnoreCase(decision) && needsFinalizing(snapshot, exec.getTemplateNodeId())) {
             // A gate opened before the workflow always marked gates async has no finalizer to drive

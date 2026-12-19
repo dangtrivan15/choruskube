@@ -46,6 +46,8 @@ export class RunMonitorPage {
   readonly gateFeedbackInput: Locator;
   readonly gateApproveButton: Locator;
   readonly gateRejectButton: Locator;
+  /** Names the decisions that stay disabled until feedback is typed. */
+  readonly gateFeedbackHint: Locator;
   readonly gateRereviewButton: Locator;
   readonly gateRedraftButton: Locator;
   /** Pre-approval callout on a merge-configured gate, listing the PRs approval will merge. */
@@ -120,6 +122,7 @@ export class RunMonitorPage {
     this.storyTaskRows = page.getByTestId("story-task-row");
     this.endNode = page.locator('[data-testid="dag-node"][data-end="true"]');
     this.gateRejectButton = page.getByTestId("gate-reject-button");
+    this.gateFeedbackHint = page.getByTestId("gate-feedback-hint");
     // v23 spec gate actions — see DecisionButtons.tsx for the mapping
     this.gateRereviewButton = page.getByTestId("gate-rereview-button");
     this.gateRedraftButton = page.getByTestId("gate-redraft-button");

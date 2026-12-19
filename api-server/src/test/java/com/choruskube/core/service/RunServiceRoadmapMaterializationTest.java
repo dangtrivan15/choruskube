@@ -350,7 +350,8 @@ class RunServiceRoadmapMaterializationTest {
         stubExec();
         stubRun(MATERIALIZE_GATE_CONFIG);
 
-        service.signalHumanDecision(runId, nodeExecId, new SignalRequest("rejected", null, null, sampleCandidates()));
+        service.signalHumanDecision(
+                runId, nodeExecId, new SignalRequest("rejected", "Split the first Epic", null, sampleCandidates()));
 
         verifyNoInteractions(gateFinalize);
         verifyNoInteractions(roadmapCandidateMaterializer);

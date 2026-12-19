@@ -113,6 +113,17 @@ describe("HumanGatePanel", () => {
     renderWithProviders(<HumanGatePanel {...defaultProps} />);
 
     expect(screen.getByText("Reject").closest("button")).toBeDisabled();
+    expect(screen.getByTestId("gate-feedback-hint")).toHaveTextContent("Add feedback to enable Reject.");
+  });
+
+  it("keeps Reject disabled while the feedback is only whitespace", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<HumanGatePanel {...defaultProps} />);
+
+    await user.type(screen.getByTestId("gate-feedback-input"), "   ");
+
+    expect(screen.getByText("Reject").closest("button")).toBeDisabled();
+    expect(screen.getByTestId("gate-feedback-hint")).toBeInTheDocument();
   });
 
   it("enables Reject button when feedback is provided", async () => {
@@ -123,6 +134,7 @@ describe("HumanGatePanel", () => {
     await user.type(textarea, "feedback text");
 
     expect(screen.getByText("Reject").closest("button")).not.toBeDisabled();
+    expect(screen.queryByTestId("gate-feedback-hint")).not.toBeInTheDocument();
   });
 
   it("renders predecessor outputs when provided", () => {

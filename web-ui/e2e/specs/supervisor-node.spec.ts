@@ -71,8 +71,7 @@ test.describe("Supervisor node", () => {
       const supervisor = await api.waitForGate(run.id, "supervisor", 180_000);
       const review = await api.waitForGate(run.id, "review", 180_000);
       // The Supervisor is left undecided: deciding it would complete it, and nothing would be left to
-      // withdraw. The rejection carries feedback, as completing a rejection without it is refused and
-      // draft would never run again.
+      // withdraw. The rejection carries feedback, as the API refuses a rejection without it.
       await api.signalNode(run.id, review.id, { decision: "rejected", feedback: "Draft it again" });
 
       // draft's second pass runs triage again, so triage's escalation no longer stands.

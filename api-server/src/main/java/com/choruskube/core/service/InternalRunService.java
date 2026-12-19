@@ -179,7 +179,7 @@ public class InternalRunService {
         // where the AI node must provide a reason. Human nodes approved without feedback
         // legitimately have no result text.
         if ("completed".equals(req.status())
-                && "rejected".equals(exec.getDecision())
+                && DecisionOptionsResolver.REJECTED_DECISION.equals(exec.getDecision())
                 && (req.result() == null || req.result().isBlank())) {
             throw new IllegalArgumentException("Cannot mark rejected node completed with empty result");
         }

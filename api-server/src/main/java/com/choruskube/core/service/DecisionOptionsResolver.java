@@ -28,6 +28,9 @@ public class DecisionOptionsResolver {
     /** Prefix of the Supervisor's routing decisions: {@code route:<target label>}. */
     public static final String ROUTE_PREFIX = "route:";
 
+    /** The decision whose completion must carry a reason: the next pass reads it to know what to change. */
+    public static final String REJECTED_DECISION = "rejected";
+
     private static final String BLOCKED_DECISION = "blocked";
 
     /**

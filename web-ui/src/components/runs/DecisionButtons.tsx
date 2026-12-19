@@ -1,6 +1,6 @@
 import { CheckCircle, XCircle, Loader2, RotateCcw, FileEdit } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import type { GateTrigger } from "@/lib/decisions";
 
@@ -123,13 +123,17 @@ export default function DecisionButtons({
 }: DecisionButtonsProps) {
   const opts = options.length > 0 ? options : LEGACY_DECISION_OPTIONS;
   const isKnown = (o: string) => Object.prototype.hasOwnProperty.call(DECISION_META, o);
+  const hintId = useId();
+  const noFeedback = feedback.trim().length === 0;
+  const decisions = opts.map((option) => ({ option, meta: metaFor(option) }));
+  const waiting = noFeedback ? decisions.filter((d) => d.meta.requiresFeedback).map((d) => d.option) : [];
 
   return (
     <div className="@container">
       <div className="flex flex-col gap-2 @md:flex-row">
-        {opts.map((option) => {
-          const meta = metaFor(option);
-          const disabled = isPending || (meta.requiresFeedback && feedback.trim().length === 0);
+        {decisions.map(({ option, meta }) => {
+          const waitsForFeedback = meta.requiresFeedback && noFeedback;
+          const disabled = isPending || waitsForFeedback;
           const Icon = meta.icon;
           const testId = testIdPrefix
             ? `${testIdPrefix}-${slugForTestId(option)}-button`
@@ -150,6 +154,7 @@ export default function DecisionButtons({
               disabled={disabled}
               onClick={() => onSubmit(option)}
               title={meta.title}
+              aria-describedby={waitsForFeedback ? hintId : undefined}
             >
               {iconNode}
               {labelFor(option, trigger)}
@@ -157,8 +162,23 @@ export default function DecisionButtons({
           );
         })}
       </div>
+      {waiting.length > 0 && (
+        <p
+          id={hintId}
+          data-testid={testIdPrefix ? `${testIdPrefix}-feedback-hint` : undefined}
+          className="mt-1.5 text-xs text-muted-foreground"
+        >
+          Add feedback to enable {joinWithOr(waiting.map((o) => labelFor(o, trigger)))}.
+        </p>
+      )}
     </div>
   );
+}
+
+/** `["A"]` → `A`; `["A", "B", "C"]` → `A, B or C`. */
+function joinWithOr(labels: string[]): string {
+  if (labels.length <= 1) return labels.join("");
+  return `${labels.slice(0, -1).join(", ")} or ${labels[labels.length - 1]}`;
 }
 
 function slugForTestId(option: string): string {
