@@ -69,6 +69,7 @@ class StoryRunServiceTest extends SharedContextTest {
 
     private static final String STORY_TITLE = "Widget backend";
     private static final String EPIC_TITLE = "Ship the widget";
+    private static final String NO_LONGER_STARTABLE = "its blockers, runs or Tasks changed since the tick read them";
 
     @Autowired
     private StoryRunService service;
@@ -268,9 +269,10 @@ class StoryRunServiceTest extends SharedContextTest {
         UUID cancelled = service.start(storyId).id();
         setStatus(cancelled, WorkflowRunStatus.cancelled);
 
+        // Only the reason: the tick's note already opens with "Story '<title>' was no longer startable: ".
         assertThatThrownBy(() -> service.startForAutopilot(storyId, autopilotId))
                 .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("no longer startable");
+                .hasMessage(NO_LONGER_STARTABLE);
         assertThat(runsOf(storyId)).extracting(WorkflowRun::getId).containsExactly(cancelled);
 
         assertThat(service.start(storyId).id()).isNotNull();
@@ -288,7 +290,7 @@ class StoryRunServiceTest extends SharedContextTest {
 
         assertThatThrownBy(() -> service.startForAutopilot(storyId, autopilotId))
                 .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("no longer startable");
+                .hasMessage(NO_LONGER_STARTABLE);
 
         // A person's run plans anyway, and ends blocked naming what it waits on.
         assertThat(service.start(storyId).id()).isNotNull();

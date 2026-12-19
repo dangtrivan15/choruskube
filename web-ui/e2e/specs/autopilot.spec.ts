@@ -19,9 +19,9 @@ import { uniqueName, TestApiClient, type Epic, type Story, type WorkflowRun } fr
 //     they never race each other over the shared `maxParallel`/`engaged` state.
 //   - Every tick asks for one free slot at a time, retried a bounded number of times, never an
 //     unbounded ceiling; this file's Epics are high priority so a tick reaches them first.
-//   - `afterEach` cancels the newest story run of every Story this file made and deletes its Epics,
-//     so nothing it leaves is startable by a later tick or parked under this Autopilot; `afterAll`
-//     disengages.
+//   - `afterEach` cancels the newest story run of every Story this file made, and every run a tick
+//     here started on another spec's Story, then deletes its Epics, so nothing it leaves is
+//     startable by a later tick or parked under this Autopilot; `afterAll` disengages.
 // Slot counts (`inFlight`, `awaitingHuman`) are deployment-scoped: a multi-tenant overlay counts
 // every run in the tenant, so other workers' runs move them between a read and the tick that
 // follows it. No assertion here may rest on such a count holding still.
@@ -33,6 +33,15 @@ const AHEAD_OF_THE_BOARD = "high";
 
 // An agent's mock plan, from a cold pod to the Approve Plan gate.
 const PLAN_GATE_TIMEOUT_MS = 180_000;
+
+// Every status a run still counts as live in: a live run on a Story refuses another start on it.
+const LIVE_RUN_STATUSES = ["pending", "running", "awaiting_human", "paused", "awaiting_retry"];
+
+/** This Autopilot's live runs, newest first per status. The list carries no Story, only the attribution. */
+async function liveAutopilotRuns(api: TestApiClient): Promise<WorkflowRun[]> {
+  const pages = await Promise.all(LIVE_RUN_STATUSES.map((status) => api.listRuns(status)));
+  return pages.flatMap((page) => page.content).filter((run) => run.autopilotId);
+}
 
 /**
  * Ticks with one free slot until the Story has a story run, and returns that run. The slot can go to
@@ -55,6 +64,11 @@ async function tickUntilStarted(api: TestApiClient, storyId: string): Promise<Wo
 test.describe("Autopilot", () => {
   const epicsMade: string[] = [];
   const storiesMade: string[] = [];
+  let liveBeforeTheTest = new Set<string>();
+
+  test.beforeEach(async ({ api }) => {
+    liveBeforeTheTest = new Set((await liveAutopilotRuns(api)).map((run) => run.id));
+  });
 
   /** An Epic ahead of the board, deleted after the test. */
   async function epicFor(api: TestApiClient, projectId: string, label: string): Promise<Epic> {
@@ -83,7 +97,13 @@ test.describe("Autopilot", () => {
   // max_awaiting_human ceiling mid-measurement; cancelling settles it without touching the breaker.
   // A Story with no Tasks has no Task to name its run, so the run is read from the Story itself.
   // Its Tasks are still in backlog once the run is cancelled, so the Epic can go too.
+  // Only this file ticks (the 30s reconciler is off in this stack), so a live Autopilot run that
+  // appeared during the test was started here; on another spec's Story it would park at Approve Plan
+  // and refuse that spec's own start with a 409. A cancelled one refuses nothing.
   test.afterEach(async ({ api }) => {
+    for (const run of await liveAutopilotRuns(api)) {
+      if (!liveBeforeTheTest.has(run.id)) await api.cancelRun(run.id).catch(() => {});
+    }
     for (const storyId of storiesMade.splice(0)) {
       const latest = (await api.getStory(storyId).catch(() => null))?.latestRun;
       if (latest) await api.cancelRun(latest.id).catch(() => {});
@@ -233,6 +253,7 @@ test.describe("Autopilot", () => {
         if (latest) gatedRun = await api.getRun(latest.id);
       }
       expect(gatedRun?.story?.id).toBe(gated.id);
+      expect((await api.getStory(parkedStory.id)).latestRun?.id).toBe(parkedRun.id);
     } finally {
       // Never leaves a ceiling behind that would poison a sibling serial test in this file.
       await api.updateAutopilot({ maxAwaitingHuman: originalMaxAwaitingHuman });

@@ -194,8 +194,7 @@ public class StoryRunService {
         Set<UUID> thisStory = Set.of(story.getId());
         if (!StoryRunEligibility.isStartable(
                 story, candidates, assembly, storiesWithLiveRun(thisStory), latestStoryRuns(thisStory))) {
-            throw new ConflictException("Story is no longer startable by the Autopilot: its blockers, runs or"
-                    + " Tasks changed since the tick read them");
+            throw new ConflictException("its blockers, runs or Tasks changed since the tick read them");
         }
     }
 
