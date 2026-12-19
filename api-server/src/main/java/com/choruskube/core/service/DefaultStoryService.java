@@ -66,6 +66,7 @@ public class DefaultStoryService implements StoryService {
     private final ScopeProvider scopeProvider;
     private final StorySpecService specService;
     private final StoryRunService storyRunService;
+    private final StoryRunTaskService storyRunTasks;
     // The locking finder hands back the instance this persistence context already holds, read
     // before the lock was granted.
     private final EntityManager entityManager;
@@ -84,6 +85,7 @@ public class DefaultStoryService implements StoryService {
             ScopeProvider scopeProvider,
             StorySpecService specService,
             StoryRunService storyRunService,
+            StoryRunTaskService storyRunTasks,
             EntityManager entityManager) {
         this.repo = repo;
         this.epicRepo = epicRepo;
@@ -98,6 +100,7 @@ public class DefaultStoryService implements StoryService {
         this.scopeProvider = scopeProvider;
         this.specService = specService;
         this.storyRunService = storyRunService;
+        this.storyRunTasks = storyRunTasks;
         this.entityManager = entityManager;
     }
 
@@ -306,9 +309,11 @@ public class DefaultStoryService implements StoryService {
         // below removes descendant Tasks without going through DefaultTaskService#delete's own
         // work_item_dependency cleanup. Clean up dependency edges for each descendant Task here too,
         // otherwise they'd dangle referencing a Task id that no longer exists.
-        for (Task task : taskRepo.findByStoryIdOrderByCreatedAtDesc(id)) {
+        List<Task> tasks = taskRepo.findByStoryIdOrderByCreatedAtDesc(id);
+        for (Task task : tasks) {
             workItemDependencyService.deleteAllReferencing(BlockableItemType.task, task.getId());
         }
+        storyRunTasks.announceRemovalOf(tasks.stream().map(Task::getId).toList());
         repo.delete(story);
         eventPublisher.publishRoadmapItemChanged("story", id, "deleted");
     }

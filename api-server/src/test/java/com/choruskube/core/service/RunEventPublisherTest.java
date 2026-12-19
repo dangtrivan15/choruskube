@@ -165,6 +165,20 @@ class RunEventPublisherTest {
         verify(feedPublisher).roadmapItemChanged(eq("story"), eq(TASK_ID), any(RoadmapItemEvent.class));
     }
 
+    /** Its statuses are none a roadmap toast maps, so a board refetches on every move without a toast. */
+    @Test
+    void publishTaskStoryRunChanged_isATaskKeyedRoadmapEventSentAfterCommit() {
+        TransactionSynchronizationManager.initSynchronization();
+
+        publisher.publishTaskStoryRunChanged(TASK_ID, "built");
+        verify(feedPublisher, never()).roadmapItemChanged(any(), any(), any());
+
+        fireAfterCommit();
+        verify(feedPublisher)
+                .roadmapItemChanged("task", TASK_ID, new RoadmapItemEvent("task_story_run_changed", TASK_ID, "built"));
+        verifyNoInteractions(messagingTemplate);
+    }
+
     @Test
     void publishDependencyChanged_defersBroadcastUntilAfterCommit() {
         UUID blockedStoryId = UUID.randomUUID();

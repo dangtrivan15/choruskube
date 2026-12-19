@@ -78,6 +78,7 @@ public class StoryRunTaskService {
     private static final Pattern SHA = Pattern.compile("^[0-9a-f]{40}([0-9a-f]{24})?$");
     private static final Pattern BRANCH = Pattern.compile("^\\S{1,255}$");
     private static final String NOT_MENTIONED = "not mentioned by the plan";
+    private static final String REMOVED = "removed";
     private static final String UNREADABLE_PLAN = StoryTaskPlanResolver.FILENAME + " is missing or unreadable";
     private static final Map<StoryTaskState, Set<StoryTaskState>> MOVES = Map.of(
             StoryTaskState.planned, Set.of(StoryTaskState.started),
@@ -261,6 +262,23 @@ public class StoryRunTaskService {
         row.setRunId(runId);
         row.setTaskId(taskId);
         rowRepo.save(row);
+        eventPublisher.publishTaskStoryRunChanged(taskId, StoryTaskState.planned.name());
+    }
+
+    /**
+     * Announces, after commit, the set rows that deleting these Tasks removes with them: to each run
+     * that lists one, and to the roadmap for a Task a live run listed. Call before the delete.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void announceRemovalOf(Collection<UUID> taskIds) {
+        if (taskIds.isEmpty()) {
+            return;
+        }
+        List<StoryRunTask> rows = rowRepo.findByTaskIdIn(Set.copyOf(taskIds));
+        rows.stream().map(StoryRunTask::getRunId).distinct().forEach(eventPublisher::publishStoryTasksChanged);
+        liveRowsOf(rows.stream().map(StoryRunTask::getTaskId).distinct().toList())
+                .keySet()
+                .forEach(taskId -> eventPublisher.publishTaskStoryRunChanged(taskId, REMOVED));
     }
 
     @Transactional
@@ -318,6 +336,7 @@ public class StoryRunTaskService {
         rowRepo.save(row);
 
         eventPublisher.publishStoryTasksChanged(runId);
+        eventPublisher.publishTaskStoryRunChanged(taskId, to.name());
         if (statusChanged) {
             eventPublisher.publishRoadmapItemChanged(
                     "task", taskId, task.getStatus().name());
@@ -541,7 +560,9 @@ public class StoryRunTaskService {
             // work_item_dependency is polymorphic with no foreign key, so nothing cascades its edges.
             dependencies.deleteAllReferencing(BlockableItemType.task, task.getId());
             taskRepo.delete(task);
-            set.remove(task.getId());
+            if (set.remove(task.getId())) {
+                eventPublisher.publishTaskStoryRunChanged(task.getId(), REMOVED);
+            }
             eventPublisher.publishRoadmapItemChanged("task", task.getId(), "deleted");
             named.add("'" + task.getTitle() + "' (" + reasons.getOrDefault(task.getId(), NOT_MENTIONED) + ")");
         }

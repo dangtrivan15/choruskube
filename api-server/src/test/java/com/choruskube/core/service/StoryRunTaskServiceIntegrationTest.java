@@ -2,6 +2,9 @@ package com.choruskube.core.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import com.choruskube.core.SharedContextTest;
@@ -182,6 +185,19 @@ class StoryRunTaskServiceIntegrationTest extends SharedContextTest {
         assertThat(task(a).getStatus()).isEqualTo(WorkItemStatus.in_progress);
         verify(runEventPublisher).publishStoryTasksChanged(runId);
         verify(runEventPublisher).publishRoadmapItemChanged("task", a, "in_progress");
+        verify(runEventPublisher).publishTaskStoryRunChanged(a, "started");
+    }
+
+    /** The Task's status stays in progress, so only the run-state announcement tells the board. */
+    @Test
+    void aMoveThatLeavesTheStatus_stillAnnouncesTheTasksNewState() {
+        move(a, started());
+        clearInvocations(runEventPublisher);
+
+        move(a, built("mock-repo=br@" + SHA1));
+
+        verify(runEventPublisher).publishTaskStoryRunChanged(a, "built");
+        verify(runEventPublisher, never()).publishRoadmapItemChanged(any(), any(), any());
     }
 
     @Test

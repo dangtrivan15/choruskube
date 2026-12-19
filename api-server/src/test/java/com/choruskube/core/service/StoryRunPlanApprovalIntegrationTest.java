@@ -329,6 +329,22 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
         verify(auditSink).record(eq(AuditSink.TASK_DELETED), eq("task"), eq(b), anyString());
         verify(runEventPublisher).publishRoadmapItemChanged("task", b, "deleted");
         verify(runEventPublisher).publishStoryTasksChanged(runId);
+        verify(runEventPublisher).publishTaskStoryRunChanged(a, "planned");
+        verify(runEventPublisher).publishTaskStoryRunChanged(c, "planned");
+        verify(runEventPublisher).publishTaskStoryRunChanged(n, "planned");
+        verify(runEventPublisher, never()).publishTaskStoryRunChanged(eq(b), anyString());
+    }
+
+    /** A re-approval may delete a Task the previous approval put in the set: its row goes with it. */
+    @Test
+    void aReapprovalThatDeletesASetTask_announcesItsRowGone() {
+        jdbc.update("INSERT INTO story_run_task (run_id, task_id) VALUES (?, ?)", runId, b);
+
+        approveWith(plan(keep(a, c), drop(b, "not needed after all")), null);
+
+        assertThat(taskRepo.existsById(b)).isFalse();
+        verify(runEventPublisher).publishTaskStoryRunChanged(b, "removed");
+        verify(runEventPublisher, never()).publishTaskStoryRunChanged(c, "removed");
     }
 
     @Test

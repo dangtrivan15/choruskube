@@ -2,6 +2,8 @@ package com.choruskube.core.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import com.choruskube.core.CommittedFixtureCleaner;
@@ -200,6 +202,7 @@ class StoryRunSetSurfacesIntegrationTest extends SharedContextTest {
         assertThat(created.storyRun()).isEqualTo(new TaskStoryRun(runId, "planned"));
         assertThat(created.status()).isEqualTo("backlog");
         verify(runEventPublisher).publishStoryTasksChanged(runId);
+        verify(runEventPublisher).publishTaskStoryRunChanged(created.id(), "planned");
     }
 
     /** No test transaction: the create's own transaction must be the one the join runs in. */
@@ -351,5 +354,34 @@ class StoryRunSetSurfacesIntegrationTest extends SharedContextTest {
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM story WHERE id = ?", Long.class, storyId))
                 .isZero();
+    }
+
+    @Test
+    void deletingAPlannedTask_announcesItsRowGone() {
+        taskService.delete(planned);
+
+        verify(runEventPublisher).publishStoryTasksChanged(runId);
+        verify(runEventPublisher).publishTaskStoryRunChanged(planned, "removed");
+        verify(runEventPublisher).publishRoadmapItemChanged("task", planned, "deleted");
+    }
+
+    @Test
+    void deletingATaskNoRunHolds_announcesNoSetChange() {
+        taskService.delete(outsideSet);
+
+        verify(runEventPublisher, never()).publishStoryTasksChanged(any());
+        verify(runEventPublisher, never()).publishTaskStoryRunChanged(any(), any());
+    }
+
+    /** A finished run's page still lists its set, so the row going away is announced to it. */
+    @Test
+    void deletingAStory_announcesTheSetRowsOfItsFinishedRuns() {
+        jdbc.update("UPDATE task SET status = 'backlog' WHERE id = ?", a);
+        finishRun();
+
+        storyService.delete(storyId);
+
+        verify(runEventPublisher).publishStoryTasksChanged(runId);
+        verify(runEventPublisher, never()).publishTaskStoryRunChanged(any(), any());
     }
 }

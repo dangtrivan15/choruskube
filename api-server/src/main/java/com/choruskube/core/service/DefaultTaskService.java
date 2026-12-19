@@ -296,8 +296,12 @@ public class DefaultTaskService implements TaskService {
     @Override
     @Transactional
     public void delete(UUID id) {
-        Task task = findOrThrow(id);
+        findOrThrow(id);
         authService.checkOrgAccess("task", id);
+        // Locked as a story run's move locks it, Task before set row: a move cannot start the Task
+        // between the check below and the delete, and the two cannot deadlock.
+        Task task = repo.findWithLockById(id).orElseThrow(() -> new NotFoundException("Task not found: " + id));
+        entityManager.refresh(task);
         if (task.getStatus() != WorkItemStatus.backlog) {
             throw new ConflictException("Can only delete tasks in backlog status");
         }
@@ -305,6 +309,7 @@ public class DefaultTaskService implements TaskService {
         // work_item_dependency has no DB-level FK/ON DELETE CASCADE on this Task's id (it's a
         // polymorphic Story-or-Task reference), so any edge referencing it must be cleaned up here.
         workItemDependencyService.deleteAllReferencing(BlockableItemType.task, id);
+        storyRunTasks.announceRemovalOf(List.of(id));
         repo.delete(task);
         eventPublisher.publishRoadmapItemChanged("task", id, "deleted");
     }

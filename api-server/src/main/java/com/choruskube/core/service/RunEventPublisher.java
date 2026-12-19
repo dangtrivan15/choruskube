@@ -65,6 +65,16 @@ public class RunEventPublisher {
     }
 
     /**
+     * After commit, on the roadmap feed: a Task's row in a live story run moved to {@code state}, or
+     * is gone ({@code "removed"}). No toast maps this item type with these statuses, and none may:
+     * every move of every Task would raise one.
+     */
+    public void publishTaskStoryRunChanged(UUID taskId, String state) {
+        RoadmapItemEvent event = new RoadmapItemEvent("task_story_run_changed", taskId, state);
+        publishAfterCommit(() -> feedPublisher.roadmapItemChanged("task", taskId, event));
+    }
+
+    /**
      * Publishes a roadmap-item change for an Epic, Story, or Task. {@code itemType} is one of
      * "epic"/"story"/"task" and doubles as the resource-type key the feed is scoped
      * by; the payload's own {@code itemType} field is {@code itemType + "_changed"}.

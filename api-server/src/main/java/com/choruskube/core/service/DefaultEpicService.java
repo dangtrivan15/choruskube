@@ -65,6 +65,7 @@ public class DefaultEpicService implements EpicService {
     private final EpicReadinessAssembler readinessAssembler;
     private final SoftwareProjectRefResolver softwareProjectRefResolver;
     private final StoryRunService storyRunService;
+    private final StoryRunTaskService storyRunTasks;
 
     public DefaultEpicService(
             EpicRepository repo,
@@ -81,7 +82,8 @@ public class DefaultEpicService implements EpicService {
             WorkItemDependencyService workItemDependencyService,
             EpicReadinessAssembler readinessAssembler,
             SoftwareProjectRefResolver softwareProjectRefResolver,
-            StoryRunService storyRunService) {
+            StoryRunService storyRunService,
+            StoryRunTaskService storyRunTasks) {
         this.repo = repo;
         this.storyRepo = storyRepo;
         this.taskRepo = taskRepo;
@@ -97,6 +99,7 @@ public class DefaultEpicService implements EpicService {
         this.readinessAssembler = readinessAssembler;
         this.softwareProjectRefResolver = softwareProjectRefResolver;
         this.storyRunService = storyRunService;
+        this.storyRunTasks = storyRunTasks;
     }
 
     @Override
@@ -259,9 +262,11 @@ public class DefaultEpicService implements EpicService {
         }
         if (!stories.isEmpty()) {
             Set<UUID> storyIds = stories.stream().map(Story::getId).collect(Collectors.toSet());
-            for (Task task : taskRepo.findByStoryIdIn(storyIds)) {
+            List<Task> tasks = taskRepo.findByStoryIdIn(storyIds);
+            for (Task task : tasks) {
                 workItemDependencyService.deleteAllReferencing(BlockableItemType.task, task.getId());
             }
+            storyRunTasks.announceRemovalOf(tasks.stream().map(Task::getId).toList());
         }
         repo.delete(epic);
         eventPublisher.publishRoadmapItemChanged("epic", id, "deleted");
