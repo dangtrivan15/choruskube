@@ -148,9 +148,9 @@ final class StoryRunPrompts {
 
             A repo's story branch is this run's working branch, already checked out in its clone. A Task's
             branch is "<story branch>-task-<task id>" (<task branch> below); the system prompt's "Story runs:
-            Task worktrees and branches" section says where to build it. Merge a built Task into the story branch as ONE
-            commit: `git merge --squash <task branch>`, then commit with a message whose last line is the
-            trailer "ChorusKube-Task: <task id>". That commit's sha is what you report as merged. Resolve
+            Task worktrees and branches" section says where to build it. Merge a built Task into the story
+            branch as ONE commit: `git merge --squash <task branch>`, then commit with a message whose last line is
+            the trailer "ChorusKube-Task: <task id>". That commit's sha is what you report as merged. Resolve
             merge conflicts yourself, and push the story branch with `git push --force-with-lease origin HEAD`
             after every merge.
 
@@ -239,9 +239,9 @@ final class StoryRunPrompts {
             --branch per repo the Task touches; <repo> is the repo's "name" in /workspace/config.json "repos".
             A fix that reworks a Task follows Build's rules: report it started, then built with its Task
             branch, then merged. A Task's branch is `<story branch>-task-<task id>` (see the system
-            prompt's "Story runs: Task worktrees and branches" section): rework the Task there, push it and report it built, then land it on the story branch as one
-            squashed commit ending `ChorusKube-Task: <task id>` and report it merged. Finish every rework you start, built then
-            merged, before you report approved or revised.
+            prompt's "Story runs: Task worktrees and branches" section): rework the Task there, push it and report
+            it built, then land it on the story branch as one squashed commit ending `ChorusKube-Task: <task id>` and
+            report it merged. Finish every rework you start, built then merged, before you report approved or revised.
             If /workspace/in/build/roadmap_candidates.json exists, review that proposal and re-install it,
             amended as needed, with `propose-roadmap --file <path>`.
 
