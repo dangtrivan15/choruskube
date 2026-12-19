@@ -44,12 +44,15 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -383,10 +386,11 @@ public class StoryRunTaskService {
 
     /**
      * Fixes the run's Task set from the plan the gate approved, in one transaction. Each kept Task,
-     * and each Task this approval created under the Story, joins as {@code planned}; a row already
-     * there stays as it is. Of the Tasks the click listed for deletion, each one still deletable is
-     * deleted with its dependency edges; with no list ({@code null}), nothing is deleted. A deleted
-     * Task's open GitHub issue is closed after commit.
+     * and each Task this approval created under the Story, joins as {@code planned}, unless it has
+     * meanwhile got a live run of its own; a row already there stays as it is. Of the Tasks the
+     * click listed for deletion, each one still deletable is deleted with its dependency edges; with
+     * no list ({@code null}), nothing is deleted. A deleted Task's open GitHub issue is closed after
+     * commit.
      *
      * @throws IllegalStateException when the plan is no longer valid; nothing is then written
      */
@@ -413,13 +417,28 @@ public class StoryRunTaskService {
                 .filter(t -> storyId.equals(t.getStoryId()))
                 .map(Task::getId)
                 .forEach(joining::add);
+        joining.removeAll(set);
+        List<UUID> deletable = listed == null ? List.of() : listed;
+        Map<UUID, Task> locked = lockInIdOrder(
+                Stream.concat(joining.stream(), deletable.stream()).toList());
+        Set<UUID> busy = withLiveRunsOfTheirOwn(locked.keySet());
+        List<String> notJoined = new ArrayList<>();
         for (UUID taskId : joining) {
-            if (set.add(taskId)) {
-                join(runId, taskId);
+            Task task = locked.get(taskId);
+            if (task == null) {
+                continue;
             }
+            // A Delivery Check or Task start that got the lock first gave it a run of its own; joining
+            // it as well would put two runs on one Task.
+            if (busy.contains(taskId)) {
+                notJoined.add("'" + task.getTitle() + "'");
+                continue;
+            }
+            set.add(taskId);
+            join(runId, taskId);
         }
 
-        List<Task> deleting = listed == null ? List.of() : stillDeletable(runId, storyId, plan, listed);
+        List<Task> deleting = stillDeletable(runId, storyId, plan, deletable, locked, busy);
         List<TaskGithubIssueCloser.CapturedIssue> closing =
                 issueCloser.capture(deleting.stream().map(Task::getId).toList());
         Map<UUID, String> reasons = dropReasons(plan);
@@ -441,6 +460,10 @@ public class StoryRunTaskService {
         issueCloser.closeCapturedAfterCommit(closing, runId);
 
         String note = "Plan approved: " + set.size() + " Task(s) in this run's set";
+        if (!notJoined.isEmpty()) {
+            note += "; did not add " + notJoined.size() + " Task(s) that have a live run of their own: "
+                    + String.join(", ", notJoined);
+        }
         if (listed == null) {
             note += "; nothing deleted: this approval recorded no list of Tasks to delete";
         } else if (!named.isEmpty()) {
@@ -465,22 +488,33 @@ public class StoryRunTaskService {
     }
 
     /**
-     * The listed Tasks that may still be deleted, each locked as a Task start locks it and re-read:
-     * one that meanwhile closed, left the Story, merged in this run, was kept or got a live run of
-     * its own stays.
+     * Locks each Task as a Task start locks it and re-reads it; a Task already gone is absent. Every
+     * Task a seed locks is locked here, in one id order, so two seeds of one Story cannot deadlock.
      */
-    private List<Task> stillDeletable(UUID runId, UUID storyId, StoryTaskPlan plan, List<UUID> listed) {
-        List<Task> locked = new ArrayList<>();
-        for (UUID taskId : new LinkedHashSet<>(listed)) {
+    private Map<UUID, Task> lockInIdOrder(Collection<UUID> taskIds) {
+        Map<UUID, Task> locked = new HashMap<>();
+        for (UUID taskId : new TreeSet<>(taskIds)) {
             taskRepo.findWithLockById(taskId).ifPresent(task -> {
                 entityManager.refresh(task);
-                locked.add(task);
+                locked.put(taskId, task);
             });
         }
+        return locked;
+    }
+
+    /**
+     * The listed Tasks that may still be deleted, in the listed order, read under their lock: one
+     * that meanwhile closed, left the Story, merged in this run, was kept or got a live run of its
+     * own stays.
+     */
+    private List<Task> stillDeletable(
+            UUID runId, UUID storyId, StoryTaskPlan plan, List<UUID> listed, Map<UUID, Task> locked, Set<UUID> busy) {
         Set<UUID> merged = mergedIn(runId);
         Set<UUID> keep = Set.copyOf(plan.keep());
-        Set<UUID> busy = withLiveRunsOfTheirOwn(locked.stream().map(Task::getId).toList());
-        return locked.stream()
+        return listed.stream()
+                .distinct()
+                .map(locked::get)
+                .filter(Objects::nonNull)
                 .filter(t -> storyId.equals(t.getStoryId()) && t.getStatus() != WorkItemStatus.done)
                 .filter(t -> !merged.contains(t.getId()) && !keep.contains(t.getId()))
                 .filter(t -> !busy.contains(t.getId()))

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
 
+import com.choruskube.core.CommittedFixtureCleaner;
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.config.StoryRunGraph;
@@ -18,6 +19,7 @@ import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.ForbiddenException;
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +27,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Transactional
@@ -48,6 +51,7 @@ class StoryRunSetSurfacesIntegrationTest extends SharedContextTest {
     @Autowired
     private JdbcTemplate jdbc;
 
+    private CommittedFixtureCleaner cleaner;
     private UUID projectId;
     private UUID templateId;
     private UUID epicId;
@@ -63,7 +67,8 @@ class StoryRunSetSurfacesIntegrationTest extends SharedContextTest {
 
     @BeforeEach
     void seed() {
-        projectId = UUID.randomUUID();
+        cleaner = new CommittedFixtureCleaner(jdbc);
+        projectId = cleaner.trackSoftwareProject(UUID.randomUUID());
         jdbc.update(
                 "INSERT INTO public.software_project (id, name, type) VALUES (?, ?, 'git_repo')",
                 projectId,
@@ -71,10 +76,10 @@ class StoryRunSetSurfacesIntegrationTest extends SharedContextTest {
         jdbc.update(
                 "INSERT INTO public.git_repo (id, url) VALUES (?, 'https://example.test/org/mock-repo.git')",
                 projectId);
-        epicId = jdbc.queryForObject(
+        epicId = cleaner.trackEpic(jdbc.queryForObject(
                 "INSERT INTO epic (title, description, software_project_id) VALUES ('e', 'd', ?) RETURNING id",
                 UUID.class,
-                projectId);
+                projectId));
         storyId = newStory("The Story");
         otherStoryId = newStory("Another Story");
 
@@ -92,6 +97,12 @@ class StoryRunSetSurfacesIntegrationTest extends SharedContextTest {
         outsideSet = newTask("Not in the set", "backlog");
         row(a, "started");
         row(planned, "planned");
+    }
+
+    /** The test outside a test transaction commits its fixture, and the shared database is never reset. */
+    @AfterEach
+    void removeWhatATestCommitted() {
+        cleaner.deleteAll();
     }
 
     private UUID newStory(String title) {
@@ -179,6 +190,16 @@ class StoryRunSetSurfacesIntegrationTest extends SharedContextTest {
         assertThat(created.storyRun()).isEqualTo(new TaskStoryRun(runId, "planned"));
         assertThat(created.status()).isEqualTo("backlog");
         verify(runEventPublisher).publishStoryTasksChanged(runId);
+    }
+
+    /** No test transaction: the create's own transaction must be the one the join runs in. */
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void aCarveOutCreateCommitsTheTaskAndItsJoinTogether() {
+        TaskResponse created = create(buildExec, storyId, "Committed split");
+
+        assertThat(rowState(created.id())).isEqualTo("planned");
+        assertThat(created.storyRun()).isEqualTo(new TaskStoryRun(runId, "planned"));
     }
 
     @Test

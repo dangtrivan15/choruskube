@@ -69,18 +69,24 @@ public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, UUID>,
 
     Page<WorkflowRun> findByTaskIdOrderByCreatedAtDesc(UUID taskId, Pageable pageable);
 
-    /** The Task's own runs and the Story runs whose set holds it, newest first. */
+    /**
+     * The Task's own runs and the Story runs whose set holds it, newest first. One top-level
+     * {@code in} over a union keeps both arms on their task_id index; an {@code or} between them
+     * scans every run in the installation on each Task read.
+     */
     @Query(value = """
                     select r from WorkflowRun r
                     where r.deletedAt is null
-                      and (r.taskId = :taskId
-                           or r.id in (select s.runId from StoryRunTask s where s.taskId = :taskId))
+                      and r.id in (select w.id from WorkflowRun w where w.taskId = :taskId
+                                   union all
+                                   select s.runId from StoryRunTask s where s.taskId = :taskId)
                     order by r.createdAt desc
                     """, countQuery = """
                     select count(r) from WorkflowRun r
                     where r.deletedAt is null
-                      and (r.taskId = :taskId
-                           or r.id in (select s.runId from StoryRunTask s where s.taskId = :taskId))
+                      and r.id in (select w.id from WorkflowRun w where w.taskId = :taskId
+                                   union all
+                                   select s.runId from StoryRunTask s where s.taskId = :taskId)
                     """)
     Page<WorkflowRun> findRunsOfTask(@Param("taskId") UUID taskId, Pageable pageable);
 

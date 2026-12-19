@@ -428,6 +428,22 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
         assertThat(gate().getResult()).isEqualTo("Plan approved: 3 Task(s) in this run's set");
     }
 
+    /** A Delivery Check that took a kept Task between the click and the seed keeps it out of the set. */
+    @Test
+    void aKeptTaskThatGotARunOfItsOwnAfterTheClick_doesNotJoin() {
+        plan(keep(a, b, c));
+        UUID approvalId = click(null);
+        liveRunOf(c);
+        jdbc.update("UPDATE task SET status = 'in_progress' WHERE id = ?", c);
+
+        finalizeAfterTheClick(approvalId);
+
+        assertThat(states(runId)).containsOnlyKeys(a, b);
+        assertThat(gate().getResult())
+                .isEqualTo("Plan approved: 2 Task(s) in this run's set;"
+                        + " did not add 1 Task(s) that have a live run of their own: 'C'");
+    }
+
     @Test
     void aTaskWithALiveRunOfItsOwn_isNeitherListedNorDeleted() {
         liveRunOf(c);

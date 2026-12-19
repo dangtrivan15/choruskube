@@ -79,6 +79,16 @@ class StoryRunTaskRepositoryTest extends SharedContextTest {
         return id;
     }
 
+    /** {@code now()} is one instant for the whole test transaction, so ordering needs explicit times. */
+    private UUID runCreatedAt(String createdAt) {
+        return jdbc.queryForObject(
+                "INSERT INTO workflow_run (graph_template_id, status, created_at)"
+                        + " VALUES (?, 'running', CAST(? AS timestamptz)) RETURNING id",
+                UUID.class,
+                templateId,
+                createdAt);
+    }
+
     private StoryRunTask row(UUID runId, UUID taskId) {
         StoryRunTask row = new StoryRunTask();
         row.setRunId(runId);
@@ -108,6 +118,31 @@ class StoryRunTaskRepositoryTest extends SharedContextTest {
         row(run("running", true), taskId);
 
         assertThat(repo.existsInLiveRun(taskId, LIVE)).isFalse();
+    }
+
+    @Test
+    void findInLiveRuns_putsTheNewerRunsRowFirst() {
+        UUID taskId = task();
+        UUID older = runCreatedAt("2026-01-01T00:00:00Z");
+        UUID newer = runCreatedAt("2026-02-01T00:00:00Z");
+        row(older, taskId);
+        row(newer, taskId);
+
+        assertThat(repo.findInLiveRuns(List.of(taskId), LIVE))
+                .extracting(StoryRunTask::getRunId)
+                .containsExactly(newer, older);
+    }
+
+    @Test
+    void findInLiveRuns_leavesOutASoftDeletedRunsRow() {
+        UUID deletedRunsTask = task();
+        UUID liveRunsTask = task();
+        row(run("running", true), deletedRunsTask);
+        row(run("running", false), liveRunsTask);
+
+        assertThat(repo.findInLiveRuns(List.of(deletedRunsTask, liveRunsTask), LIVE))
+                .extracting(StoryRunTask::getTaskId)
+                .containsExactly(liveRunsTask);
     }
 
     @Test

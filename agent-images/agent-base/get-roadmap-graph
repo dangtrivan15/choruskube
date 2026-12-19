@@ -11,6 +11,11 @@
 # shape and data the web UI's Roadmap Graph View renders; agents get it
 # through this /internal/ mirror instead of the UI's /api/v1/ route.
 #
+# Each Task entry also carries "storyRun": {"runId", "state"}, the Task's
+# state (planned/started/built/merged) in the live Story run whose Task set
+# holds it, or null when no live Story run holds it. A Task's runs include
+# the Story runs that held it.
+#
 # Options:
 #   --epic-id UUID    Epic UUID to fetch the graph for. Optional — when
 #                      omitted, the server resolves it from this run's
@@ -37,6 +42,9 @@
 #
 #   # Show each Task's most recent run status
 #   get-roadmap-graph --epic-id <uuid> | jq '.tasks[] | {id, title, latestRunStatus}'
+#
+#   # Show each Task's state in this Story run
+#   get-roadmap-graph | jq '.tasks[] | select(.storyRun.runId == env.RUN_ID) | {id, title, state: .storyRun.state}'
 #
 #   # Task-triggered run: --epic-id omitted, server resolves it from this
 #   # run's triggering Task

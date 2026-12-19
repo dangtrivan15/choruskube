@@ -7,6 +7,12 @@
 # Epic -> Story -> Task work hierarchy — it is the only level that can be
 # started as a workflow run (via the public API's Start action).
 #
+# A workflow that reviews roadmap changes at a gate refuses this (HTTP 403);
+# describe the Task in a proposal for propose-roadmap instead. One exception:
+# in a Story run, Build and Review may create a Task in their own run's Story.
+# That Task joins the run's Task set as "planned", and the response's
+# "storyRun" field shows it ({"runId": ..., "state": "planned"}).
+#
 # Options:
 #   --epic-id UUID          Ancestor Epic UUID (required)
 #   --story-id UUID         Parent Story UUID (required)
