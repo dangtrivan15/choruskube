@@ -36,7 +36,7 @@ A Task the plan names in neither `keep` nor `drop` of its `story_tasks.json` is 
   ids on the approval (`gate_stamp.story_task_deletions`). The seed deletes no Task that is not on it.
 - **An approval with no stored list deletes nothing.**
 - **A page showing the list must keep it current.** The stored list is computed at the click, so it differs from what
-  the page showed if a Task of the Story changed after the page loaded. The page closes that gap only by refetching the
+  the page showed if a Task of the Story changed after the page loaded. The page narrows that gap only by refetching the
   list whenever it can change: on roadmap events, and on run events of the Story's Tasks, since a Task's own run
   starting or ending moves the Task off or onto the list.
 

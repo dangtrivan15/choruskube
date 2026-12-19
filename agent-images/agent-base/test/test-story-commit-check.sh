@@ -170,7 +170,22 @@ run_check "$(tasks "$(task t-1 "Add the view" merged "$(branch mock-repo "$ABSEN
     && ok "a_trailer_naming_another_task_does_not_count (t-10, or t-1 mid-line)" \
     || fail "a_trailer_naming_another_task_does_not_count (got $RC: $OUT)"
 
-# --- ignores_planned_started_and_built_rows ---
+# --- a_planned_task_in_the_set_fails_the_check ---
+# Review may add a Task after Build finished; Test failing is what sends it back to Build.
+new_case planned
+make_repo mock-repo
+SHA1=$(bcommit mock-repo a.txt "Add the model" "ChorusKube-Task: t-1")
+push_story mock-repo
+tested_clone mock-repo "$WS/repo/mock-repo"
+write_config "{\"repos\":[$(repo_entry mock-repo)]}"
+run_check "$(tasks "$(task t-1 "Add the model" merged "$(branch mock-repo "$SHA1")")" \
+    "$(task t-2 "Review's follow-up" planned)")"
+[ "$RC" -eq 1 ] && [ "$OUT" = "Task 'Review's follow-up' (t-2): planned, not merged into the story branch" ] \
+    && ok "a_planned_task_in_the_set_fails_the_check: one line naming the Task and its state" \
+    || fail "a_planned_task_in_the_set_fails_the_check (got $RC: $OUT)"
+
+# --- names_every_unmerged_task_with_its_state ---
+# A built Task's own branch is never what Test checks: only merged rows are looked up in git.
 new_case unmerged
 make_repo mock-repo
 push_story mock-repo
@@ -179,8 +194,11 @@ write_config "{\"repos\":[$(repo_entry mock-repo)]}"
 run_check "$(tasks "$(task t-1 "Add the model" planned)" \
     "$(task t-2 "Wire the API" started)" \
     "$(task t-3 "Add the view" built "$(branch mock-repo "$ABSENT")")")"
-[ "$RC" -eq 0 ] && [ -z "$OUT" ] && ok "ignores_planned_started_and_built_rows" \
-    || fail "ignores_planned_started_and_built_rows (got $RC: $OUT)"
+[ "$RC" -eq 1 ] && [ "$OUT" = "Task 'Add the model' (t-1): planned, not merged into the story branch
+Task 'Wire the API' (t-2): started, not merged into the story branch
+Task 'Add the view' (t-3): built, not merged into the story branch" ] \
+    && ok "names_every_unmerged_task_with_its_state" \
+    || fail "names_every_unmerged_task_with_its_state (got $RC: $OUT)"
 
 # --- passes_with_an_empty_set ---
 run_check "[]"

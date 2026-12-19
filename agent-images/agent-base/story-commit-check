@@ -1,15 +1,18 @@
 #!/bin/bash
-# story-commit-check — check that every Task this Story run reports merged has its commit on the
-# branch under test, in every repo it was merged into.
+# story-commit-check — check that every Task of this Story run's set is merged, with its commit on
+# the branch under test in every repo it was merged into.
 #
 # Usage: story-commit-check
 #
-# For every merged Task of the run's set (list-story-tasks) and each {repo, sha} it recorded, in
-# that repo's clone (config.json's repos[].local_path, else /workspace/repo), the Task passes when
-# <sha> is an ancestor of HEAD, or else when a commit between HEAD's merge base with
-# origin/<default branch> and HEAD carries the line "ChorusKube-Task: <task id>". The trailer
-# stands in for the sha because the driver rebases the run branch in every node, which changes
-# shas and keeps messages. Each miss prints one line:
+# A Task of the run's set (list-story-tasks) that is not merged fails: Build finishes only with
+# every Task merged, so this is one added or reworked after Build, and failing sends it back
+# there. For every merged Task and each {repo, sha} it recorded, in that repo's clone
+# (config.json's repos[].local_path, else /workspace/repo), the Task passes when <sha> is an
+# ancestor of HEAD, or else when a commit between HEAD's merge base with origin/<default branch>
+# and HEAD carries the line "ChorusKube-Task: <task id>". The trailer stands in for the sha
+# because the driver rebases the run branch in every node, which can change shas but keeps messages.
+# Each miss prints one line:
+#   Task '<title>' (<id>): <state>, not merged into the story branch
 #   Task '<title>' (<id>): no commit for it on <repo>'s tested branch (neither <sha> nor a
 #   'ChorusKube-Task: <id>' trailer)
 #
@@ -20,7 +23,7 @@
 #   API_SERVER_URL, RUN_ID, NODE_EXECUTION_ID, JOB_SECRET — for list-story-tasks
 #
 # Exit codes:
-#   0  Every merged Task's commit is on HEAD in each repo it names (an empty set passes)
+#   0  Every Task is merged, with its commit on HEAD in each repo it names (an empty set passes)
 #   1  A miss, or the Task set or config.json could not be read
 set -euo pipefail
 
@@ -74,7 +77,17 @@ on_head() {
     [ -n "$(git -C "$clone" log --format=%H --grep="^ChorusKube-Task: $task_id\$" "$base..HEAD" 2>/dev/null)" ]
 }
 
+if ! UNMERGED=$(jq -r --arg q "'" '.[] | select(.state != "merged")
+        | "Task \($q)\(.title)\($q) (\(.taskId)): \(.state), not merged into the story branch"' <<<"$TASKS"); then
+    echo "ERROR: list-story-tasks printed something other than a list of Tasks." >&2
+    exit 1
+fi
+
 MISSES=0
+if [ -n "$UNMERGED" ]; then
+    echo "$UNMERGED"
+    MISSES=$(grep -c '' <<<"$UNMERGED")
+fi
 while IFS= read -r ROW; do
     [ -n "$ROW" ] || continue
     TASK_ID=$(jq -r '.id' <<<"$ROW")

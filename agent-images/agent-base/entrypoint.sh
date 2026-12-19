@@ -848,8 +848,9 @@ elif [ "$EXECUTOR_TYPE" = "script" ]; then
     echo "Script failed (exit $SCRIPT_EXIT)"
   fi
 
-  # A merged Task whose commit is not on the tested branch was never tested, so the pass cannot
-  # stand. The script's own test_report.md says every test passed: the miss goes there too.
+  # A Task of the set that is unmerged, or merged without its commit on the tested branch, was
+  # never tested, so the pass cannot stand. The script's own test_report.md says every test
+  # passed: the miss goes there too.
   if [ "$SCRIPT_DECISION" = "passed" ] && [ "$(jq -r '.story_commit_check // false' "$CONFIG_FILE")" = "true" ]; then
     COMMIT_CHECK_EXIT=0
     COMMIT_CHECK_OUTPUT=$(story-commit-check 2>&1) || COMMIT_CHECK_EXIT=$?

@@ -1,6 +1,6 @@
 # Deferred work reaches the roadmap only as a human-approved proposal, materialized at an approval gate
 
-**Status:** current; its one-roadmap-gate-per-graph rule is superseded by [2026-12-13---01-edges-declare-their-kind-and-a-node-waits-for-every-input-that-can-still-arrive](2026-12-13---01-edges-declare-their-kind-and-a-node-waits-for-every-input-that-can-still-arrive.md)
+**Status:** current; its one-roadmap-gate-per-graph rule is superseded by [2026-12-13---01-edges-declare-their-kind-and-a-node-waits-for-every-input-that-can-still-arrive](2026-12-13---01-edges-declare-their-kind-and-a-node-waits-for-every-input-that-can-still-arrive.md), and its refusal of direct roadmap writes is superseded, for a Task a story run's Build or Review creates in its own Story, by [2026-12-19---01](2026-12-19---01-story-runs.md)
 
 ## Context
 

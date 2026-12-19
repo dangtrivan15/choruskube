@@ -127,8 +127,9 @@ final class StoryRunPrompts {
             ═══════════════════════════════════════════════════════════════════════
 
             `list-story-tasks` prints the Tasks you must deliver, each with its state in this run: planned,
-            started, built or merged. Only these count; a Task a human adds to the Story during this run waits
-            for the Story's next run. Report every move with `update-task-status --task-id <id> --state <state>`:
+            started, built or merged. Only these count: a Task a human added to the Story after the plan was
+            approved is not one of them, and waits for the Story's next run unless this run re-plans. Report
+            every move with `update-task-status --task-id <id> --state <state>`:
             - started — when you begin a Task, and when you rework one that was built or merged;
             - built — once its branch is pushed: one --branch <repo>=<task branch>@<sha> per repo it touches;
             - merged — once its commit is on the story branch and that branch is pushed: one
