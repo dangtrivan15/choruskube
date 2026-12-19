@@ -256,7 +256,7 @@ else
   ok "every mock push uses --force-with-lease"
 fi
 
-# --- Task Delivery scenarios ---
+# --- Script-node scenarios ---
 # Run as a real subprocess like drift_recheck above: config.json and /workspace/out are swapped
 # for fixture paths, $WORKSPACE_IN points at a fake input root, and report-result is a stub that
 # records the decision the scenario submitted. The environment is a script node's: the
@@ -300,117 +300,6 @@ reset_sd_inputs() {
   echo '{}' > "$SD_CONFIG"
 }
 
-# A spec as analyze reads it: plan.md's Realises line names the ### headings above "## Tasks".
-cat > "$TESTDIR/spec_v1.md" <<'EOF'
-## Architecture
-
-### Mock component
-
-### Runtime Flow
-
-## Technical Decisions
-
-### Which path does the mock take
-
-## Tasks
-
-None proposed.
-EOF
-
-# --- analyze: the Task title's marker picks the decision and the files that go with it ---
-run_analyze() {
-  # $1 = iteration, $2 = Task title, $3 = prompt
-  reset_sd_inputs
-  mkdir -p "$SD_IN/run_input"
-  cp "$TESTDIR/spec_v1.md" "$SD_IN/run_input/story_spec.md" 2>/dev/null || true
-  jq -n --argjson it "$1" --arg title "$2" --arg prompt "$3" \
-    '{iteration: $it, prompt: $prompt, task_context: {task_id: "task-1", task_title: $title}}' > "$SD_CONFIG"
-  run_sd analyze
-}
-
-assert_analyze() {
-  # $1 = case name, $2 = expected decision, $3 = expected extra file ("" for none)
-  [ "$SD_RUN_RC" -eq 0 ] && ok "analyze $1: exits 0" || fail "analyze $1: exits 0 ($SD_RUN_OUT)"
-  [ "$SD_RUN_DECISION" = "$2" ] && ok "analyze $1: submits $2" \
-    || fail "analyze $1: submits $2 (got '$SD_RUN_DECISION')"
-  [ "$(head -n 1 "$SD_OUT/plan.md" 2>/dev/null)" = "Realises: Mock component, Runtime Flow, Which path does the mock take" ] \
-    && ok "analyze $1: plan.md opens with the spec's Realises headings" \
-    || fail "analyze $1: plan.md opens with the spec's Realises headings ($(head -n 1 "$SD_OUT/plan.md" 2>/dev/null))"
-  local f
-  for f in task_spec.md story_conflict.md; do
-    if [ "$f" = "$3" ]; then
-      [ -s "$SD_OUT/$f" ] && ok "analyze $1: writes $f" || fail "analyze $1: writes $f"
-    else
-      [ ! -e "$SD_OUT/$f" ] && ok "analyze $1: writes no $f" || fail "analyze $1: writes no $f"
-    fi
-  done
-}
-
-run_analyze 1 "Plain Task" ""
-assert_analyze "with no marker" planned ""
-run_analyze 1 "Task [e2e-analyze:planned]" ""
-assert_analyze "with the planned marker" planned ""
-run_analyze 1 "Task [e2e-analyze:needs_spec]" ""
-assert_analyze "with the needs_spec marker" needs_spec task_spec.md
-run_analyze 1 "Task [e2e-analyze:story_conflict]" ""
-assert_analyze "with the story_conflict marker" story_conflict story_conflict.md
-run_analyze 1 "Plain Task" "## Task [e2e-analyze:needs_spec]"
-assert_analyze "with the marker in the prompt" needs_spec task_spec.md
-run_analyze 2 "Task [e2e-analyze:story_conflict]" ""
-mkdir -p "$SD_IN/await_story_revision"
-printf 'The Story spec moved from v1 to v2 while this Task waited.\n' > "$SD_IN/await_story_revision/human_guidance.md"
-run_sd analyze
-assert_analyze "on iteration 2" planned ""
-
-# A resume after a story conflict carries the reconciler's guidance; without it the server's
-# passthrough of the Await gate's attachments regressed.
-run_analyze 2 "Task [e2e-analyze:story_conflict]" ""
-[ "$SD_RUN_RC" -ne 0 ] && [ -z "$SD_RUN_DECISION" ] \
-  && ok "analyze resumed after a story conflict without the Await gate's guidance fails before deciding" \
-  || fail "analyze resumed after a story conflict without the Await gate's guidance fails before deciding (rc=$SD_RUN_RC decision='$SD_RUN_DECISION')"
-grep -q "await_story_revision/human_guidance.md" <<<"$SD_RUN_OUT" \
-  && ok "analyze names the missing Await gate guidance" \
-  || fail "analyze names the missing Await gate guidance ($SD_RUN_OUT)"
-
-run_analyze 1 "Task [e2e-analyze:replan]" ""
-[ "$SD_RUN_RC" -ne 0 ] && [ -z "$SD_RUN_DECISION" ] \
-  && ok "analyze with an unknown marker fails before deciding" \
-  || fail "analyze with an unknown marker fails before deciding (rc=$SD_RUN_RC decision='$SD_RUN_DECISION')"
-
-run_analyze 1 "Plain Task" ""
-rm -f "$SD_IN/run_input/story_spec.md"
-run_sd analyze
-[ "$SD_RUN_RC" -ne 0 ] && [ -z "$SD_RUN_DECISION" ] \
-  && ok "analyze without the story spec fails before deciding" \
-  || fail "analyze without the story spec fails before deciding (rc=$SD_RUN_RC decision='$SD_RUN_DECISION')"
-
-# --- task_spec_review: approves the plan and Task spec unchanged ---
-reset_sd_inputs
-mkdir -p "$SD_IN/plan"
-printf 'Realises: Mock component\n\n## Task ordering\n' > "$SD_IN/plan/plan.md"
-printf '## What this adds to the Story spec\n\nA mock gap.\n' > "$SD_IN/plan/task_spec.md"
-run_sd task_spec_review
-[ "$SD_RUN_RC" -eq 0 ] && ok "task_spec_review exits 0" \
-  || fail "task_spec_review exits 0 ($SD_RUN_OUT)"
-cmp -s "$SD_OUT/plan.md" "$SD_IN/plan/plan.md" && cmp -s "$SD_OUT/task_spec.md" "$SD_IN/plan/task_spec.md" \
-  && ok "task_spec_review writes the plan and Task spec it reviewed" \
-  || fail "task_spec_review writes the plan and Task spec it reviewed"
-[ -s "$SD_OUT/task_spec_review.md" ] && ok "task_spec_review writes review notes" \
-  || fail "task_spec_review writes review notes"
-[ "$SD_RUN_DECISION" = "approved" ] && ok "task_spec_review submits approved" \
-  || fail "task_spec_review submits approved (got '$SD_RUN_DECISION')"
-# A script node's environment has no REPORT_RESULT_URL; the decision must still reach this
-# execution's own endpoint.
-[ "$(cat "$SD_DECISION_URL" 2>/dev/null)" = "http://api.test/internal/runs/run-1/node-executions/exec-1/decision" ] \
-  && ok "a script node's decision goes to its own execution's decision endpoint" \
-  || fail "a script node's decision goes to its own execution's decision endpoint (got '$(cat "$SD_DECISION_URL" 2>/dev/null)')"
-
-rm "$SD_IN/plan/task_spec.md"
-run_sd task_spec_review
-[ "$SD_RUN_RC" -ne 0 ] && [ -z "$SD_RUN_DECISION" ] \
-  && ok "task_spec_review without a Task spec fails before deciding" \
-  || fail "task_spec_review without a Task spec fails before deciding (rc=$SD_RUN_RC decision='$SD_RUN_DECISION')"
-
 # --- gate_approve --artifact: Code Review's mock writes the file Final Approval requires ---
 reset_sd_inputs
 run_sd gate_approve --artifact review.md
@@ -420,6 +309,11 @@ run_sd gate_approve --artifact review.md
 run_sd gate_approve
 [ -s "$SD_OUT/result.txt" ] && ok "gate_approve still writes result.txt by default" \
   || fail "gate_approve still writes result.txt by default"
+# A script node's environment has no REPORT_RESULT_URL; the decision must still reach this
+# execution's own endpoint.
+[ "$(cat "$SD_DECISION_URL" 2>/dev/null)" = "http://api.test/internal/runs/run-1/node-executions/exec-1/decision" ] \
+  && ok "a script node's decision goes to its own execution's decision endpoint" \
+  || fail "a script node's decision goes to its own execution's decision endpoint (got '$(cat "$SD_DECISION_URL" 2>/dev/null)')"
 
 # --- Story Run scenarios ---
 # Run through run_sd with stubs for every CLI the scenarios call, each appending its argv to one

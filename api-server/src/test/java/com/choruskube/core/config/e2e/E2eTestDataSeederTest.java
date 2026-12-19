@@ -4,10 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.config.BaseStoryRunSeeder;
-import com.choruskube.core.config.BaseTaskDeliverySeeder;
 import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.config.StoryRunGraph;
-import com.choruskube.core.config.TaskDeliveryGraph;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.TemplateEdge;
 import com.choruskube.core.model.TemplateNode;
@@ -41,8 +39,6 @@ import org.springframework.transaction.annotation.Transactional;
 class E2eTestDataSeederTest extends SharedContextTest {
 
     private static final String MOCK = "mock-runtime:";
-
-    private static final Set<String> NO_PR_LABELS = Set.of(TaskDeliveryGraph.IMPLEMENT, TaskDeliveryGraph.CODE_REVIEW);
 
     @Autowired
     private GraphTemplateRepository templateRepo;
@@ -83,34 +79,11 @@ class E2eTestDataSeederTest extends SharedContextTest {
     @Test
     void serverStartedTemplatesResolveToSeededCopies() {
         E2eTemplateGraphIdResolver resolver = new E2eTemplateGraphIdResolver();
-        for (String graphId : List.of(GraphIds.TASK_DELIVERY, GraphIds.STORY_RUN)) {
+        for (String graphId : List.of(GraphIds.STORY_RUN)) {
             assertThat(templateRepo.findFirstByGraphIdOrderByVersionDesc(resolver.resolve(graphId)))
                     .as("the copy %s resolves to", graphId)
                     .isPresent();
         }
-    }
-
-    @Test
-    void taskDeliveryCopyIsTheProductionGraphWithTheMockAgent() throws Exception {
-        GraphTemplate copy = copy(E2eTemplateGraphIdResolver.TASK_DELIVERY_COPY);
-        GraphTemplate production = production(GraphIds.TASK_DELIVERY);
-
-        assertTemplateMatches(copy, production, BaseTaskDeliverySeeder.INPUT_SCHEMA);
-        // Test keeps production's command: the seeded repos declare no test command, which
-        // run-all-tests reports as a pass.
-        assertConfigsMatch(
-                copy,
-                production,
-                Map.of(
-                        TaskDeliveryGraph.ANALYZE, MOCK + " analyze --expect-input run_input/story_spec.md",
-                        TaskDeliveryGraph.TASK_SPEC_REVIEW,
-                                MOCK + " task_spec_review --expect-input plan/plan.md"
-                                        + " --expect-input plan/task_spec.md",
-                        TaskDeliveryGraph.IMPLEMENT,
-                                MOCK + " success --artifact summary.md --expect-input plan/plan.md",
-                        TaskDeliveryGraph.CODE_REVIEW,
-                                MOCK + " gate_approve --artifact review.md --expect-input plan/plan.md"));
-        assertRunsOnlyTheMockRuntimeAndValidates(copy);
     }
 
     @Test
@@ -328,7 +301,7 @@ class E2eTestDataSeederTest extends SharedContextTest {
 
         assertThat(templates.size())
                 .as("the e2e templates at the current version")
-                .isGreaterThanOrEqualTo(31);
+                .isGreaterThanOrEqualTo(30);
         for (GraphTemplate t : templates) {
             List<TemplateEdge> edges = edgeRepo.findByGraphTemplateId(t.getId());
             assertThat(edges).as(t.getGraphId()).allSatisfy(e -> assertThat(e.getKind())
@@ -437,11 +410,6 @@ class E2eTestDataSeederTest extends SharedContextTest {
                         .as(label)
                         .isEqualTo(command);
                 copyConfig.remove("prompt_template");
-                if (NO_PR_LABELS.contains(label)) {
-                    assertThat(copyConfig.path("needs_pr").asText()).as(label).isEqualTo("false");
-                    copyConfig.remove("needs_pr");
-                    productionConfig.remove("needs_pr");
-                }
             }
             assertThat(copyConfig).as(label).isEqualTo(productionConfig);
         }

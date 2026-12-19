@@ -697,7 +697,7 @@ class ArtifactResolutionServiceTest {
     @Test
     void resolveInputArtifactManifest_humanGateWithoutLoopGroup_passesItsAttachmentsOn() {
         // A gate outside any loop group never gets a review-history row, so production leaves its
-        // reviewerType null: Task Delivery's Await Story Revision resumes Analyze this way.
+        // reviewerType null: a human gate that resumes an earlier node passes its attachments on this way.
         ManifestFixture f = new ManifestFixture();
         f.gateWithoutReviewHistoryRoutedHere(
                 "await_story_revision",

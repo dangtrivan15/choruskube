@@ -69,15 +69,6 @@
 #   many_artifacts   Write --count small output files (default: 40), for E2E fixtures
 #                    exercising the artifact viewer's many-files layout (see
 #                    ArtifactViewerDialog.tsx)
-#   analyze          Task Delivery's Analyze: decides on the marker
-#                    [e2e-analyze:planned|needs_spec|story_conflict] in the prompt
-#                    (MOCK_PROMPT under the mock runtime, else config.json's) or the Task
-#                    title (TASK_TITLE, else config.json's) (default planned; always
-#                    planned on iteration 2+), writing plan.md plus the file that decision requires. With the
-#                    story_conflict marker, iteration 2+ is a resume from Await Story
-#                    Revision and requires await_story_revision/human_guidance.md
-#   task_spec_review  Task Spec Review: approves plan/plan.md and plan/task_spec.md
-#                    unchanged, writing them back with task_spec_review.md
 #   session_probe [marker]  A warm pod's node: writes to /workspace/out/result.txt its
 #                    hostname, its uid, whether it can read PID 1's environ, a /tmp listing,
 #                    and the markers of the traces earlier nodes
@@ -297,12 +288,6 @@ require_input() {
     echo "ERROR: $SCENARIO needs ${WORKSPACE_IN}/$1, which is missing or empty" >&2
     exit 1
   fi
-}
-
-# spec_headings <story_spec.md>
-#   The spec's ### headings above "## Tasks", comma-separated: what plan.md's Realises line names.
-spec_headings() {
-  awk '/^## Tasks$/ { exit } /^### / { sub(/^### /, ""); printf "%s%s", sep, $0; sep = ", " }' "$1"
 }
 
 # The entrypoint exports REPORT_RESULT_URL only for AI nodes; a script node's report-result needs it
@@ -1063,106 +1048,6 @@ JSON
     exit 0
     ;;
 
-  analyze)
-    ITERATION=$(get_iteration)
-    echo "Mock agent: analyze scenario — iteration=$ITERATION"
-    require_input run_input/story_spec.md
-    SPEC="${WORKSPACE_IN}/run_input/story_spec.md"
-    # A script node's config.json carries no prompt template, so there the Task title is where a
-    # marker reaches this scenario; the mock runtime passes MOCK_PROMPT and TASK_TITLE.
-    # Set-ness, not emptiness, picks the source: agent-runtime-mock exports both and must never reach config.json.
-    STEERING_PROMPT="${MOCK_PROMPT-}"
-    STEERING_TITLE="${TASK_TITLE-}"
-    if [ -z "${MOCK_PROMPT+x}" ]; then
-      STEERING_PROMPT=$(jq -r '.prompt // ""' "$MOCK_CONFIG" 2>/dev/null || true)
-    fi
-    if [ -z "${TASK_TITLE+x}" ]; then
-      STEERING_TITLE=$(jq -r '.task_context.task_title // ""' "$MOCK_CONFIG" 2>/dev/null || true)
-    fi
-    STEERING="${STEERING_PROMPT}"$'\n'"${STEERING_TITLE}"
-    MARKER_RE='\[e2e-analyze:([a-z_]+)\]'
-    DECISION="planned"
-    if [[ $STEERING =~ $MARKER_RE ]]; then
-      DECISION="${BASH_REMATCH[1]}"
-    fi
-    case "$DECISION" in
-      planned | needs_spec | story_conflict) ;;
-      *)
-        echo "ERROR: unknown analyze marker [e2e-analyze:$DECISION]" >&2
-        exit 1
-        ;;
-    esac
-    # The marker outlives a resume; deciding story_conflict again would loop the Task through
-    # Story revisions forever. The resume itself must deliver the Await gate's guidance, which
-    # is what the real prompt reads to re-plan.
-    if [ "$ITERATION" -ge 2 ]; then
-      if [ "$DECISION" = "story_conflict" ]; then
-        require_input await_story_revision/human_guidance.md
-      fi
-      DECISION="planned"
-    fi
-    REALISES=$(spec_headings "$SPEC")
-
-    write_artifact "plan.md" "Realises: ${REALISES}
-
-## Task ordering
-
-1. Make the mock change.
-
-## Cross-repo sync points
-
-None
-
-## Expected Changed Files
-
-None: the mock agent changes no file.
-
-## File-level test cases
-
-None.
-
-## Migrations
-
-None
-
-## Verification commands
-
-None."
-    if [ "$DECISION" = "needs_spec" ]; then
-      write_artifact "task_spec.md" "## What this adds to the Story spec
-
-A design choice the Story spec leaves open, settled for this Task by the mock agent."
-    elif [ "$DECISION" = "story_conflict" ]; then
-      write_artifact "story_conflict.md" "## What the spec says
-
-${REALISES}, as written in the Story spec.
-
-## What the code shows
-
-Nothing that contradicts it: the mock agent raises this conflict on request.
-
-## Proposed amendment
-
-A Revisions entry; no section needs to change."
-    fi
-    submit_decision "$DECISION"
-    exit 0
-    ;;
-
-  task_spec_review)
-    echo "Mock agent: task_spec_review scenario"
-    require_input plan/plan.md
-    require_input plan/task_spec.md
-    mkdir -p /workspace/out
-    cp "${WORKSPACE_IN}/plan/plan.md" /workspace/out/plan.md
-    cp "${WORKSPACE_IN}/plan/task_spec.md" /workspace/out/task_spec.md
-    write_artifact "task_spec_review.md" "# Task spec review
-
-No flaws found: the plan and Task spec are approved unchanged."
-    submit_decision "approved"
-    exit 0
-    ;;
-
   session_probe)
     echo "Mock agent: session_probe scenario (marker $PROBE_MARKER)"
     if ! [[ "$PROBE_MARKER" =~ ^[A-Za-z0-9_-]+$ ]] || ! [[ "$PROBE_HOLD" =~ ^([0-9]+|release)$ ]]; then
@@ -1332,13 +1217,13 @@ No flaws found: every Task of the set is merged, and the Story is approved uncha
   "")
     echo "ERROR: No scenario specified" >&2
     echo "Usage: mock-agent.sh <scenario> [options]" >&2
-    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, analyze, task_spec_review, session_probe, story_plan, story_build, story_review" >&2
+    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, session_probe, story_plan, story_build, story_review" >&2
     exit 1
     ;;
 
   *)
     echo "ERROR: Unknown scenario '$SCENARIO'" >&2
-    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, analyze, task_spec_review, session_probe, story_plan, story_build, story_review" >&2
+    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, session_probe, story_plan, story_build, story_review" >&2
     exit 1
     ;;
 esac

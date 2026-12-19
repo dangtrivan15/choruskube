@@ -104,10 +104,9 @@ mock_rt_run() {
   args=($args_line)
   set +f
   errfile=$(mktemp) || return 1
-  # Both variables are always set: mock-agent.sh reads config.json only when one is unset.
   # Its stdout joins stderr because the driver captures this adapter's stdout only.
   rc=0
-  MOCK_ITERATION="$iteration" MOCK_PROMPT="$prompt" TASK_TITLE="${TASK_TITLE-}" \
+  MOCK_ITERATION="$iteration" \
     bash "$MOCK_RT_DIR/mock-agent.sh" "$scenario" ${args[@]+"${args[@]}"} >&2 2>"$errfile" || rc=$?
   cat "$errfile" >&2
   mock_rt_progress done "$scenario"

@@ -29,6 +29,7 @@ import com.choruskube.core.repository.TaskRepository;
 import com.choruskube.core.repository.TemplateEdgeRepository;
 import com.choruskube.core.repository.TemplateNodeRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
+import com.choruskube.core.service.RoadmapOnlyTemplates;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.temporal.client.WorkflowOptions;
@@ -41,6 +42,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -142,12 +144,18 @@ public class RunControllerTest extends SharedContextTest {
     }
 
     @ParameterizedTest
-    @CsvSource({
-        "story-design, Retired:",
-        "task-delivery, Starts from a Task",
-        "story-run, Starts from a Story: use Start run"
-    })
+    @ValueSource(strings = {"story-design", "task-delivery"})
+    void startRun_retiredTemplate_isRefused(String graphId) throws Exception {
+        assertStartRefused(graphId, RoadmapOnlyTemplates.RETIRED_REASON);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"story-run, Starts from a Story: use Start run", "delivery-check, Starts from a Task: use Close"})
     void startRun_roadmapStartedTemplate_isRefused(String graphId, String reason) throws Exception {
+        assertStartRefused(graphId, reason);
+    }
+
+    private void assertStartRefused(String graphId, String reason) throws Exception {
         GraphTemplate template = graphTemplateRepo
                 .findFirstByGraphIdOrderByVersionDesc(graphId)
                 .orElseGet(() -> {

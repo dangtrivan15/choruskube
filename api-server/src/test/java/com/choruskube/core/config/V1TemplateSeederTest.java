@@ -67,7 +67,7 @@ class V1TemplateSeederTest extends SharedContextTest {
     }
 
     /**
-     * Rows with this name, minus those another template's nodes use: Task Delivery reuses Feature
+     * Rows with this name, minus those another template's nodes use: a template may reuse Feature
      * Development's node names. A row no template uses still counts, so a leaked re-seed is caught.
      */
     private long featureDevNodeDefsNamed(String name) {

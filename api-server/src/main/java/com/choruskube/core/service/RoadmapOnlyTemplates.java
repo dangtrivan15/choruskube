@@ -12,12 +12,11 @@ import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 /**
- * Templates the Runs page may not start. Task Delivery's Analyze escalates without the Story spec a
- * Task start stages, so a run started from the Runs page has none and is wasted. A Delivery Check
- * verifies the pull requests a Task's close names, and has none without one. A Story Run builds one
- * Story's Tasks, and only a start from that Story names it and its Epic. Story Design is retired: an
- * upgraded install keeps its rows, and none may start. The same sentence refuses such a start and
- * tells the Start Run dialog why it lists them disabled.
+ * Templates the Runs page may not start. A Delivery Check verifies the pull requests a Task's close
+ * names, and has none without one. A Story Run builds one Story's Tasks, and only a start from that
+ * Story names it and its Epic. Story Design and Task Delivery are retired: an upgraded install keeps
+ * their rows, which only a story run replaces, and none may start. The same sentence refuses such a
+ * start and tells the Start Run dialog why it lists them disabled.
  */
 @Component
 public class RoadmapOnlyTemplates {
@@ -25,13 +24,12 @@ public class RoadmapOnlyTemplates {
     public static final String RETIRED_REASON =
             "Retired: a Story's Tasks are delivered by its story run, started from the Story's page.";
     private static final String STORY_RUN_REASON = "Starts from a Story: use Start run on the Story's page.";
-    private static final String TASK_DELIVERY_REASON = "Starts from a Task: use Start on the Task's page.";
     private static final String DELIVERY_CHECK_REASON =
             "Starts from a Task: use Close as delivered on the Task's page.";
 
     private static final Map<String, String> REASON_BY_CANONICAL_GRAPH_ID = Map.of(
             GraphIds.STORY_DESIGN, RETIRED_REASON,
-            GraphIds.TASK_DELIVERY, TASK_DELIVERY_REASON,
+            GraphIds.TASK_DELIVERY, RETIRED_REASON,
             GraphIds.DELIVERY_CHECK, DELIVERY_CHECK_REASON,
             GraphIds.STORY_RUN, STORY_RUN_REASON);
 
@@ -52,7 +50,7 @@ public class RoadmapOnlyTemplates {
         return Optional.ofNullable(graphId).map(reasonByGraphId::get);
     }
 
-    /** For the public start only: the Story and Task starts call {@link RunService#startRun} directly. */
+    /** For the public start only: the Story, Task and Delivery Check starts call {@link RunService#startRun} directly. */
     public void refuseStandaloneStart(UUID graphTemplateId) {
         templateRepo
                 .findById(graphTemplateId)

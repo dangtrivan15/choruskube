@@ -1,9 +1,7 @@
 package com.choruskube.core.config.e2e;
 
 import com.choruskube.core.config.BaseStoryRunSeeder;
-import com.choruskube.core.config.BaseTaskDeliverySeeder;
 import com.choruskube.core.config.StoryRunGraph;
-import com.choruskube.core.config.TaskDeliveryGraph;
 import com.choruskube.core.config.TemplateWriter;
 import com.choruskube.core.dto.RepoGroupRequest;
 import com.choruskube.core.model.GitRepo;
@@ -244,12 +242,11 @@ public class E2eTestDataSeeder implements ApplicationRunner {
 
         seedRoadmapImperativeLinks(mockSuccess);
 
-        seedTaskDeliveryCopy();
         seedStoryRunCopy();
 
         writer.finish();
 
-        log.info("E2eTestDataSeeder: seeded 4 git repos, 1 repo group, and 31 E2E templates");
+        log.info("E2eTestDataSeeder: seeded 4 git repos, 1 repo group, and 30 E2E templates");
     }
 
     private void seedDemoRepoGroup() {
@@ -1056,33 +1053,10 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         endAfter(t, runComplete);
     }
 
-    // --- Task Delivery and Story Run: the production graphs, with the mock agent in each agent node ---
+    // --- Story Run: the production graph, with the mock agent in each agent node ---
     //
-    // Server-started runs use these copies (E2eTemplateGraphIdResolver). Each keeps production's
+    // Server-started runs use this copy (E2eTemplateGraphIdResolver). It keeps production's
     // graph, input schema and prompt key, so a run resolves its Story's repos as it does for users.
-
-    // Test keeps production's run-all-tests: the seeded repos declare no test command, which it
-    // reports as a pass.
-    private void seedTaskDeliveryCopy() {
-        GraphTemplate t = copyTemplate(
-                E2eTemplateGraphIdResolver.TASK_DELIVERY_COPY,
-                BaseTaskDeliverySeeder.INPUT_SCHEMA,
-                "feature_request",
-                "E2E test: Task Delivery with mock-agent.sh in every agent node; a Task title's"
-                        + " [e2e-analyze:<decision>] marker picks Analyze's decision");
-        TaskDeliveryGraph.seed(
-                writer,
-                t,
-                Map.of(
-                        TaskDeliveryGraph.ANALYZE, mockAgentNode("analyze --expect-input run_input/story_spec.md"),
-                        TaskDeliveryGraph.TASK_SPEC_REVIEW,
-                                mockAgentNode("task_spec_review --expect-input plan/plan.md"
-                                        + " --expect-input plan/task_spec.md"),
-                        TaskDeliveryGraph.IMPLEMENT,
-                                mockAgentNode("success --artifact summary.md --expect-input plan/plan.md", false),
-                        TaskDeliveryGraph.CODE_REVIEW,
-                                mockAgentNode("gate_approve --artifact review.md --expect-input plan/plan.md", false)));
-    }
 
     // Test keeps production's config, its commit check included: the mock Build records each Task's
     // commit as main's head, which every tested HEAD contains. Review keeps its PR check: Build has

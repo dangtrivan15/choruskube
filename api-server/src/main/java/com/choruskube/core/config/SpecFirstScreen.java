@@ -1,9 +1,8 @@
 package com.choruskube.core.config;
 
 /**
- * The first screen every spec opens with. Changing this text means bumping both templates that embed
- * it: Task Delivery (`BaseTaskDeliverySeeder.VERSION`) and Feature Development
- * (`BaseFeatureDevSeeder.CURRENT_VERSION`).
+ * The first screen every spec opens with. Changing this text means bumping the template that embeds
+ * it: Feature Development (`BaseFeatureDevSeeder.CURRENT_VERSION`).
  */
 final class SpecFirstScreen {
 

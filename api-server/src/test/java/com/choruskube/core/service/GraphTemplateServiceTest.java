@@ -153,7 +153,7 @@ class GraphTemplateServiceTest {
 
     @SuppressWarnings("unchecked")
     @Test
-    void list_marksTemplatesOnlyAStoryOrATaskStarts() {
+    void list_marksRetiredAndRoadmapStartedTemplates() {
         when(repo.findAll(any(Specification.class)))
                 .thenReturn(List.of(
                         makeTemplate("Feature Development", "feature-development", 53),
@@ -170,7 +170,7 @@ class GraphTemplateServiceTest {
                 .containsExactly(
                         tuple("feature-development", null),
                         tuple("story-design", RoadmapOnlyTemplates.RETIRED_REASON),
-                        tuple("task-delivery", "Starts from a Task: use Start on the Task's page."),
+                        tuple("task-delivery", RoadmapOnlyTemplates.RETIRED_REASON),
                         tuple("delivery-check", "Starts from a Task: use Close as delivered on the Task's page."),
                         tuple("story-run", "Starts from a Story: use Start run on the Story's page."),
                         tuple("story-design-copy", null));
@@ -194,7 +194,7 @@ class GraphTemplateServiceTest {
                 .containsExactly(
                         tuple("story-design", RoadmapOnlyTemplates.RETIRED_REASON),
                         tuple("story-design-copy", RoadmapOnlyTemplates.RETIRED_REASON),
-                        tuple("task-delivery", "Starts from a Task: use Start on the Task's page."));
+                        tuple("task-delivery", RoadmapOnlyTemplates.RETIRED_REASON));
     }
 
     // --- update ---

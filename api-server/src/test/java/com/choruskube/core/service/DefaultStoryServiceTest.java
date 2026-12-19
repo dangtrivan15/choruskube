@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.StorySpecFixtures;
+import com.choruskube.core.TaskRunFixtures;
 import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.dto.CreateDependencyRequest;
 import com.choruskube.core.dto.DependencyEdgeResponse;
@@ -32,7 +33,6 @@ import com.choruskube.core.model.enums.WorkItemStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
 import com.choruskube.core.observability.AuditSink;
 import com.choruskube.core.repository.GitRepoRepository;
-import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.TaskRepository;
 import com.choruskube.core.repository.WorkItemDependencyRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
@@ -74,9 +74,6 @@ public class DefaultStoryServiceTest extends SharedContextTest {
 
     @Autowired
     private WorkflowRunRepository runRepo;
-
-    @Autowired
-    private GraphTemplateRepository templateRepo;
 
     @Autowired
     private WorkItemDependencyService dependencyService;
@@ -771,10 +768,7 @@ public class DefaultStoryServiceTest extends SharedContextTest {
 
     private UUID finishedTaskRun(UUID taskId) {
         WorkflowRun run = new WorkflowRun();
-        run.setGraphTemplateId(templateRepo
-                .findFirstByGraphIdOrderByVersionDesc(GraphIds.TASK_DELIVERY)
-                .orElseThrow()
-                .getId());
+        run.setGraphTemplateId(TaskRunFixtures.templateId(jdbc, GraphIds.TASK_DELIVERY));
         run.setStatus(WorkflowRunStatus.failed);
         run.setTaskId(taskId);
         return runRepo.saveAndFlush(run).getId();

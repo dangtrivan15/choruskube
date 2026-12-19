@@ -2,7 +2,7 @@
 # Reason prefixes: data: a vendor id or image name as a value (permanent); vendor: the
 # vendor-adapter registration point (permanent).
 agent-images/agent-base/system_prompt\.md	CLAUDE\.md	data: the file name of the repo instruction file agents read
-api-server/src/main/java/com/choruskube/core/config/(DeliveryPrompts|TaskDeliveryPrompts)\.java	CLAUDE\.md	data: the file name of the repo instruction file agents read
+api-server/src/main/java/com/choruskube/core/config/DeliveryPrompts\.java	CLAUDE\.md	data: the file name of the repo instruction file agents read
 api-server/src/main/java/com/choruskube/core/model/CredentialKind\.java	ANTHROPIC\("anthropic"\)	data: the anthropic credential kind and its wire id
 api-server/src/main/java/com/choruskube/core/service/GateFinalizeService\.java	claude-code image	data: the claude-code image name in an operator-facing message
 worker/vendors\.go	anthropic	vendor: the anthropic adapter import and registration
