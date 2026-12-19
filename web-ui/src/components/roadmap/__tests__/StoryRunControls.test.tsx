@@ -60,9 +60,19 @@ describe("StoryRunControls", () => {
 
   it("shows the server's refusal and stays open", async () => {
     const refusal = new ApiError(409, "Story s1 already has a live run");
-    mutate.mockImplementation(() => {
-      startState = { isPending: false, isError: true, error: refusal };
-    });
+    mutate.mockImplementation(
+      (
+        _id: string,
+        opts?: {
+          onError?: (e: unknown, v: string, c: unknown) => void;
+          onSettled?: (d: unknown, e: unknown, v: string, c: unknown) => void;
+        },
+      ) => {
+        startState = { isPending: false, isError: true, error: refusal };
+        opts?.onError?.(refusal, "s1", undefined);
+        opts?.onSettled?.(undefined, refusal, "s1", undefined);
+      },
+    );
     const { rerender } = renderWithProviders(
       <StoryRunControls story={story()} />,
     );
