@@ -69,7 +69,8 @@ function buildSegments(task: BreadcrumbTask): Segment[] {
 /**
  * Epic › Story › Task chain, shared by the run summary strip/sheet and (via its
  * stacked variant) anywhere the full chain needs to wrap instead of truncate.
- * Given a Story instead (a run that has no Task) it ends at the Story. Missing levels degrade gracefully: no story renders Epic › Task, no epic
+ * Given a Story instead (a run that has no Task) it ends at the Story.
+ * Missing levels degrade gracefully: no story renders Epic › Task, no epic
  * renders Task alone.
  */
 export default function RoadmapBreadcrumb({ task, story, variant, className }: RoadmapBreadcrumbProps) {

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AlertCircle } from "lucide-react";
 import { Link } from "react-router";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,7 +18,19 @@ import { mergedCount, storyTaskStateTone } from "@/lib/storyRuns";
 
 /** The Story's Tasks as this run sees them: each one's state and the branches it built. */
 export default function StoryTaskChecklist({ runId }: { runId: string }) {
-  const { data, isLoading } = useRunStoryTasks(runId, true);
+  const { data, isLoading, isError } = useRunStoryTasks(runId, true);
+
+  if (isError && !data) {
+    return (
+      <div
+        data-testid="story-task-checklist-error"
+        className="flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive"
+      >
+        <AlertCircle className="h-3 w-3" />
+        Failed to load the Story&apos;s Tasks.
+      </div>
+    );
+  }
 
   if (isLoading || !data) {
     return (

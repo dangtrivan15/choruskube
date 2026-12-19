@@ -11,8 +11,8 @@ import { useRunStoryTasks } from "@/hooks/useStoryRuns";
 
 const mockUse = useRunStoryTasks as ReturnType<typeof vi.fn>;
 
-function mockTasks(data: StoryRunTaskResponse[] | undefined, isLoading = false) {
-  mockUse.mockReturnValue({ data, isLoading });
+function mockTasks(data: StoryRunTaskResponse[] | undefined, isLoading = false, isError = false) {
+  mockUse.mockReturnValue({ data, isLoading, isError });
 }
 
 function row(state: StoryTaskState, overrides: Partial<StoryRunTaskResponse> = {}): StoryRunTaskResponse {
@@ -51,6 +51,13 @@ describe("StoryTaskChecklist", () => {
     expect(screen.getByText("waiting on review")).toBeInTheDocument();
   });
 
+  it("shows an error line, not a skeleton, when the fetch failed", () => {
+    mockTasks(undefined, false, true);
+    renderWithProviders(<StoryTaskChecklist runId="r1" />);
+    expect(screen.getByTestId("story-task-checklist-error")).toHaveTextContent("Failed to load");
+    expect(screen.queryByTestId("story-task-checklist-loading")).toBeNull();
+  });
+
   it("explains an empty set", () => {
     mockTasks([]);
     renderWithProviders(<StoryTaskChecklist runId="r1" />);
@@ -77,6 +84,14 @@ describe("StoryTaskProgressChip", () => {
     await userEvent.click(screen.getByTestId("run-summary-story-tasks"));
     expect(await screen.findByTestId("story-task-checklist")).toBeInTheDocument();
     expect(screen.getByText("Story Tasks")).toBeInTheDocument();
+  });
+
+  it("stays a plain Tasks label, and the dialog shows the error, when the fetch failed", async () => {
+    mockTasks(undefined, false, true);
+    renderWithProviders(<StoryTaskProgressChip runId="r1" />);
+    expect(screen.getByTestId("run-summary-story-tasks")).toHaveTextContent(/^Tasks$/);
+    await userEvent.click(screen.getByTestId("run-summary-story-tasks"));
+    expect(await screen.findByTestId("story-task-checklist-error")).toBeInTheDocument();
   });
 
   it("reads as unset, not finished, while the set is empty", () => {

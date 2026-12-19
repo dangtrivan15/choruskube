@@ -13,7 +13,7 @@ vi.mock("@/hooks/useStoryRuns", () => ({
   })),
 }));
 
-const STORY = { id: "s1", title: "S", epicId: "e1", epicTitle: "E" };
+const STORY = { id: "s1", title: "Ship the billing story", epicId: "e1", epicTitle: "E" };
 const STORY_SNAPSHOT: GraphSnapshot = {
   edges: [],
   nodes: [
@@ -441,7 +441,7 @@ describe("story run", () => {
     renderWithProviders(
       <RunSummaryMobileBar run={makeRun({ story: STORY })} onOpenInfo={vi.fn()} onSelectNode={vi.fn()} />,
     );
-    expect(screen.getByTestId("run-summary-mobile-bar")).toHaveTextContent("S");
+    expect(screen.getByTestId("run-summary-mobile-bar")).toHaveTextContent("Ship the billing story");
   });
 
   it("details sheet shows the Story Tasks checklist on a story run", () => {
