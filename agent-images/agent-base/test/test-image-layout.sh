@@ -33,7 +33,16 @@ TOOLS="report-result fetch-github-token check-decision list-decisions send-heart
 
 if [ ! -f "$BASE_DF" ]; then
   fail "agent-base/Dockerfile exists ($BASE_DF)"
-  echo "Results: $PASS passed, $FAIL failed"
+  # Story-run prompts name a Task branch choruskube-run-<run id>-task-<task id>; the Worker's branch clean-up lists by that prefix.
+SP="$ROOT/agent-images/agent-base/system_prompt.md"
+if grep -q -F 'Story runs: Task worktrees and branches' "$SP" && grep -q -F -e '-b choruskube-run-<run id>-task-<task id> HEAD' "$SP" \
+  && grep -q -F '/workspace/worktrees/<clone dir>/<task id>' "$SP"; then
+  ok "system prompt fixes the Task branch and worktree names"
+else
+  fail "system prompt Task branch/worktree names"
+fi
+
+echo "Results: $PASS passed, $FAIL failed"
   exit 1
 fi
 
@@ -207,6 +216,15 @@ has "$WF" '          targets: choruskube-dev' && has "$WF" '            chorusku
 # The mock runtime is a test addition: only the e2e image may carry it.
 if ! grep -q 'agent-runtime-mock' "$ROOT/agent-images/claude-code/Dockerfile"; then ok "production claude-code Dockerfile does not install agent-runtime-mock"; else fail "production Dockerfile installs agent-runtime-mock"; fi
 if grep -q 'agent-runtime-mock' "$ROOT/agent-images/claude-code-e2e/Dockerfile"; then ok "e2e Dockerfile installs agent-runtime-mock"; else fail "e2e Dockerfile lacks agent-runtime-mock"; fi
+
+# Story-run prompts name a Task branch choruskube-run-<run id>-task-<task id>; the Worker's branch clean-up lists by that prefix.
+SP="$ROOT/agent-images/agent-base/system_prompt.md"
+if grep -q -F 'Story runs: Task worktrees and branches' "$SP" && grep -q -F -e '-b choruskube-run-<run id>-task-<task id> HEAD' "$SP" \
+  && grep -q -F '/workspace/worktrees/<clone dir>/<task id>' "$SP"; then
+  ok "system prompt fixes the Task branch and worktree names"
+else
+  fail "system prompt Task branch/worktree names"
+fi
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

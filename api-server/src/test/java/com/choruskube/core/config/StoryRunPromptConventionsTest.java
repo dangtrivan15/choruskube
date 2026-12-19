@@ -47,11 +47,16 @@ class StoryRunPromptConventionsTest {
                         "list-story-tasks",
                         "--state",
                         "ChorusKube-Task: <task id>",
-                        "Story runs: Task worktrees and branches",
+                        "-task-<task id>",
                         "report-result built",
                         "report-result replan",
                         "report-result blocked",
                         "Never report a Task done");
+    }
+
+    @Test
+    void buildPromptPointsAtTheSystemPromptsWorktreeSection() {
+        assertThat(collapsed(BUILD_PROMPT)).contains("\"Story runs: Task worktrees and branches\"");
     }
 
     @Test
@@ -95,8 +100,8 @@ class StoryRunPromptConventionsTest {
     void reviewPromptCarriesTheTaskBranchRuleItself() {
         assertThat(collapsed(REVIEW_PROMPT))
                 .as("Review never sees Build's prompt, and a guessed --branch is recorded without error")
-                .contains("A Task's branch is named by the system prompt's \"Story runs: Task worktrees and branches\""
-                        + " section: rework the Task there")
+                .contains("A Task's branch is `<story branch>-task-<task id>` (see the system prompt's"
+                        + " \"Story runs: Task worktrees and branches\" section): rework the Task there")
                 .contains("one squashed commit ending `ChorusKube-Task: <task id>` and report it merged")
                 .as("a Task left started reaches Final Approval without Test checking its commit")
                 .contains("Finish every rework you start, built then merged, before you report approved or revised");
