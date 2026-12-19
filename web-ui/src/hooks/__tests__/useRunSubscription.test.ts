@@ -95,4 +95,14 @@ describe("useRunSubscription", () => {
     );
   });
 
+  it("refreshes the story tasks on story_tasks_changed", () => {
+    const { wrapper, queryClient } = createTestHookWrapper();
+    queryClient.setQueryData(["runs", "run-123", "story-tasks"], []);
+    renderHook(() => useRunSubscription("run-123"), { wrapper });
+    mockSubscribe.mock.calls[0][1]({
+      body: JSON.stringify({ type: "story_tasks_changed", runId: "run-123", nodeExecutionId: null, status: null }),
+    });
+    expect(queryClient.getQueryState(["runs", "run-123", "story-tasks"])?.isInvalidated).toBe(true);
+  });
+
 });

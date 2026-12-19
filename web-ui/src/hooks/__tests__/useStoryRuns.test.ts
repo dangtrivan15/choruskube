@@ -1,0 +1,64 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { createTestHookWrapper } from "@/__tests__/test-utils";
+import type { StoryRunTaskResponse } from "@/lib/types";
+
+vi.mock("@/lib/api", () => ({
+  api: { get: vi.fn(), post: vi.fn() },
+}));
+
+const navigate = vi.fn();
+vi.mock("react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react-router")>()),
+  useNavigate: () => navigate,
+}));
+
+vi.mock("@/lib/toast-messages", () => ({
+  showMutationToast: vi.fn((message: string, variant: string, link?: string) => ({
+    id: "t",
+    timestamp: 0,
+    message,
+    variant,
+    link,
+  })),
+}));
+
+import { api } from "@/lib/api";
+import { showMutationToast } from "@/lib/toast-messages";
+import { storyTasksQueryKey, useRunStoryTasks, useStartStoryRun } from "@/hooks/useStoryRuns";
+
+const row = {
+  taskId: "t1",
+  title: "Task",
+  state: "pending",
+  branches: [],
+  note: null,
+  updatedAt: "2026-12-12T00:00:00Z",
+} as unknown as StoryRunTaskResponse;
+
+describe("useStoryRuns", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("reads the run's story tasks under the run's key, only when enabled", async () => {
+    const { wrapper } = createTestHookWrapper();
+    vi.mocked(api.get).mockResolvedValue([row]);
+    renderHook(() => useRunStoryTasks("r2", false), { wrapper });
+    const { result } = renderHook(() => useRunStoryTasks("r1", true), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual([row]));
+    expect(vi.mocked(api.get).mock.calls).toEqual([["/runs/r1/story-tasks"]]);
+    expect(storyTasksQueryKey("r1")).toEqual(["runs", "r1", "story-tasks"]);
+  });
+
+  it("starts a story run, refreshes the lists, toasts and opens it", async () => {
+    const { wrapper, queryClient } = createTestHookWrapper();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    vi.mocked(api.post).mockResolvedValue({ id: "r9" });
+    const { result } = renderHook(() => useStartStoryRun(), { wrapper });
+    await act(() => result.current.mutateAsync("s1"));
+    expect(api.post).toHaveBeenCalledWith("/stories/s1/run");
+    expect(navigate).toHaveBeenCalledWith("/runs/r9");
+    expect(showMutationToast).toHaveBeenCalledWith("Story run started", "success", "/runs/r9");
+    for (const key of ["stories", "tasks", "epics", "runs"])
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: [key] });
+  });
+});
