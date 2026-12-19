@@ -27,6 +27,8 @@ import type {
 // API_URL / AUTH_URL env vars if pointing Playwright at the local stack.
 const DEFAULT_API_URL = "http://localhost:28080";
 const DEFAULT_AUTH_URL = "http://localhost:28081";
+// Every status a run still counts as live in: a live story run on a Story holds its Epic.
+const LIVE_RUN_STATUSES = ["pending", "running", "awaiting_human", "paused", "awaiting_retry"];
 
 // Monotonic within-process counter. On top of the per-worker namespacing below,
 // this guarantees that two `uniqueName` calls made back-to-back from the *same*
@@ -620,7 +622,28 @@ export class TestApiClient {
     });
   }
 
+  /**
+   * Cleanup. An Autopilot tick from another spec can start a story run on one of the Epic's Stories, and
+   * the server refuses to delete an Epic a live story run holds: on that refusal alone, the Epic's live
+   * story runs are cancelled and the delete is tried once more.
+   */
   async deleteEpic(id: string): Promise<void> {
+    try {
+      return await this.delete(`/api/v1/epics/${id}`);
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.includes("a live story run holds")) throw error;
+    }
+    for (const story of await this.listStories(id)) {
+      const run = story.latestRun;
+      if (run && LIVE_RUN_STATUSES.includes(run.status)) {
+        await this.cancelRun(run.id).catch((error: unknown) => {
+          // Finished since it was read: the delete below no longer meets it.
+          if (!(error instanceof Error) || !/→ 400: .*Cannot cancel a run that is already/.test(error.message)) {
+            throw error;
+          }
+        });
+      }
+    }
     return this.delete(`/api/v1/epics/${id}`);
   }
 
