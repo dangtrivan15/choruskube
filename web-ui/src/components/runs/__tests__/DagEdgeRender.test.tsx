@@ -32,11 +32,18 @@ describe("DagEdge rendering", () => {
     expect([g.dataset.edgeKind, g.dataset.edgeState, g.dataset.condition]).toEqual(["send_back", "arrived", "failed"]);
     expect(screen.getByTestId("dag-edge-label")).toHaveTextContent("failed ✓");
     expect(screen.getByTestId("dag-edge-state")).toHaveAttribute("aria-label", "arrived");
+    expect(screen.getByTestId("dag-edge-state")).toHaveAttribute("title", "arrived");
   });
 
   it("shows a glyph-only label for an unconditional edge with a state", () => {
     renderEdge({ kind: "forward", state: "not_yet", condition: null });
     expect(screen.getByTestId("dag-edge-label")).toHaveTextContent(/^·$/);
+  });
+
+  it.each(["escalate", "re_route"] as const)("labels a %s edge with its glyph only", (kind) => {
+    renderEdge({ kind, state: "wont_come", condition: "route:build" });
+    expect(screen.getByTestId("dag-edge-label")).toHaveTextContent(/^✗$/);
+    expect(screen.getByTestId("dag-edge-state")).toHaveAttribute("title", "won't come");
   });
 
   it("renders an undeclared edge without a state as today", () => {

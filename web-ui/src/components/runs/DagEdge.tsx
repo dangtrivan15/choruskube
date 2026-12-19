@@ -6,7 +6,12 @@ import {
   type Edge,
 } from "@xyflow/react";
 import { getEdgeColor } from "@/lib/dagLayout";
-import { edgeLabelText, edgeStateGlyph, edgeStateLabel, edgeStrokeStyle } from "@/lib/edgeKinds";
+import {
+  edgeLabelText,
+  edgeStateGlyph,
+  edgeStateLabel,
+  edgeStrokeStyle,
+} from "@/lib/edgeKinds";
 import type { ElkPoint } from "@/lib/elkLayout";
 import type { EdgeKind, EdgeState } from "@/lib/types";
 

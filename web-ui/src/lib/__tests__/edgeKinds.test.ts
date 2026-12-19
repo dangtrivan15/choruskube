@@ -92,6 +92,8 @@ describe("edge drawing", () => {
     expect([edgeStrokeStyle("escalate", false), edgeStrokeStyle("re_route", false)].map((s) => s.strokeDasharray)).toEqual(["6 4", "6 4"]);
     expect(edgeStrokeStyle("end", false).strokeWidth).toBe(2.25);
     expect(edgeStrokeStyle("send_back", true)).toEqual({ strokeWidth: 2, strokeDasharray: "5 5" });
+    expect(edgeStrokeStyle("end", true)).toEqual({ strokeWidth: 2, strokeDasharray: "5 5" });
+    expect(edgeStrokeStyle("escalate", true)).toEqual({ strokeWidth: 2, strokeDasharray: "5 5" });
     expect(edgeStrokeStyle(null, false)).toEqual({ strokeWidth: 1.25, strokeDasharray: undefined });
   });
 

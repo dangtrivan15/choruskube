@@ -100,7 +100,10 @@ export function edgeStrokeStyle(
 }
 
 /** Hub edges say where they go by their lane, so their condition text is dropped. */
-export function edgeLabelText(condition: string | null, kind: EdgeKind | null): string | null {
+export function edgeLabelText(
+  condition: string | null,
+  kind: EdgeKind | null,
+): string | null {
   if (kind === "escalate" || kind === "re_route") return null;
   return condition;
 }
