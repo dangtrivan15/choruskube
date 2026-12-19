@@ -256,9 +256,10 @@ guarded the old collision path, is removed, with its recorded replay history
 (`diamond-before-activate-target-once.json`) and replay test. A run open across the upgrade would replay against the new
 commands and fail, so open runs are finished or cancelled first: disengage the Autopilot, cancel open runs, deploy,
 re-engage. Every template live before this change is re-seeded as a version that declares its kinds: Feature
-Development 59, Roadmap Provisioner 20, Story Design 8, Task Delivery 8, Delivery Check 3, the e2e templates 18. Older
-versions stay in the database, and a run start on one is refused; a snapshot that still has an undeclared edge fails its
-run at start, without retry, with the same message.
+Development 59, Roadmap Provisioner 20, Delivery Check 3, the e2e templates 18. Story Design and Task Delivery are not
+re-seeded: story runs replace them in the same release, and a start on their leftover rows is refused
+([2026-12-19---01](2026-12-19---01-story-runs.md)). Older versions stay in the database, and a run start on one is
+refused; a snapshot that still has an undeclared edge fails its run at start, without retry, with the same message.
 
 ## Checked by an exhaustive sweep
 
