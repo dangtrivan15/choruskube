@@ -21,7 +21,6 @@ class SeededTemplatesNameOnlyTiersTest extends SharedContextTest {
 
     private static final Map<String, Integer> LATEST_VERSION = Map.of(
             GraphIds.FEATURE_DEVELOPMENT, BaseFeatureDevSeeder.CURRENT_VERSION,
-            GraphIds.STORY_DESIGN, BaseStoryDesignSeeder.VERSION,
             GraphIds.TASK_DELIVERY, BaseTaskDeliverySeeder.VERSION,
             GraphIds.ROADMAP_PROVISIONER, BaseRoadmapProvisionerSeeder.VERSION,
             GraphIds.DELIVERY_CHECK, BaseDeliveryCheckSeeder.VERSION,

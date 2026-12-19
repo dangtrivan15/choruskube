@@ -1,6 +1,5 @@
 package com.choruskube.core.service;
 
-import com.choruskube.core.config.StoryDesignGraph;
 import com.choruskube.core.config.StoryRunGraph;
 import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.NotFoundException;
@@ -11,30 +10,29 @@ import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.repository.NodeExecutionRepository;
 import com.choruskube.core.repository.StoryRepository;
-import com.choruskube.core.repository.StorySpecVersionMetaView;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
- * Records each approved Story Design run's spec, and each completed story run's approved plan, as
- * its Story's next version. Logs ids only: specs and plans must never reach the logs.
+ * Records each completed story run's approved plan as its Story's next version. Logs ids only: plans
+ * must never reach the logs.
  */
 @Service
 public class StorySpecLifecycleService {
 
     private static final Logger log = LoggerFactory.getLogger(StorySpecLifecycleService.class);
 
-    static final String SPEC_FILE = "story_spec.md";
-    static final String REVIEW_FILE = "story_spec_review.md";
     static final String PLAN_FILE = "plan.md";
     static final String PLAN_REVIEW_FILE = "review.md";
 
@@ -45,6 +43,9 @@ public class StorySpecLifecycleService {
     private final RunScopeBinder runScopeBinder;
     private final RunEventPublisher eventPublisher;
     private final NodeExecutionRepository execRepo;
+    // Completed runs with no approved plan: no later pass gives one a plan, so each is reported once.
+    // A pass keeps only the runs it still finds, so the set never outgrows the unrecorded runs.
+    private final Set<UUID> reportedWithoutPlan = ConcurrentHashMap.newKeySet();
 
     public StorySpecLifecycleService(
             WorkflowRunRepository runRepo,
@@ -64,16 +65,17 @@ public class StorySpecLifecycleService {
     }
 
     /**
-     * Returns how many completed, unrecorded design and story runs it recorded, oldest first so
-     * versions follow run order; only {@code completed} means the approval has materialized the
-     * breakdown. Not transactional: each version commits on its own, so one unrecordable run never
-     * rolls back another's.
+     * Returns how many completed, unrecorded story runs it recorded, oldest first so versions follow
+     * run order; only {@code completed} means the approval has materialized the breakdown. Not
+     * transactional: each version commits on its own, so one unrecordable run never rolls back
+     * another's.
      */
     public int recordCompletedDesigns() {
         List<WorkflowRun> runs = runRepo.findCompletedDesignRunsWithoutVersion().stream()
                 .sorted(Comparator.comparing(
                         WorkflowRun::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
+        reportedWithoutPlan.retainAll(runs.stream().map(WorkflowRun::getId).collect(Collectors.toSet()));
         int recorded = 0;
         for (WorkflowRun run : runs) {
             AtomicBoolean done = new AtomicBoolean();
@@ -95,6 +97,10 @@ public class StorySpecLifecycleService {
         return recorded;
     }
 
+    /**
+     * A story run's version is the newest plan it completed ready, which its approval adopted, with
+     * its newest completed review's findings as the final review.
+     */
     private boolean record(WorkflowRun run) {
         UUID runId = run.getId();
         UUID storyId = run.getStoryId();
@@ -102,55 +108,25 @@ public class StorySpecLifecycleService {
         Optional<NodeExecution> plan =
                 execRepo.findFirstByWorkflowRunIdAndLabelAndStatusAndDecisionOrderByIterationDesc(
                         runId, StoryRunGraph.PLAN, NodeExecutionStatus.completed, StoryRunGraph.READY);
-        if (plan.isPresent()) {
-            return recordPlan(run, plan.get());
-        }
-        Optional<NodeExecution> review = specService.finalReview(runId);
-        if (review.isEmpty()) {
-            log.error(
-                    "Story Design run {} for Story {} completed with no completed {} execution, so it has no spec to"
-                            + " record; the Story stays blocked until the run is deleted",
+        if (plan.isEmpty()) {
+            reportWithoutPlan(
+                    runId,
+                    "Story run {} for Story {} completed with no {} pass that completed {}, so it has no approved"
+                            + " plan to record; the Story cannot start another run",
                     runId,
                     storyId,
-                    StoryDesignGraph.REVIEW);
+                    StoryRunGraph.PLAN,
+                    StoryRunGraph.READY);
             return false;
         }
         String content;
         try {
-            content = artifactService.getArtifactContent(runId, review.get().getId(), SPEC_FILE);
+            content = artifactService.getArtifactContent(runId, plan.get().getId(), PLAN_FILE);
         } catch (NotFoundException e) {
-            log.error(
-                    "Story Design run {} for Story {} completed but its final {} execution has no {}; the Story"
-                            + " stays blocked until the run is deleted",
+            reportWithoutPlan(
                     runId,
-                    storyId,
-                    StoryDesignGraph.REVIEW,
-                    SPEC_FILE);
-            return false;
-        }
-        String finalReview;
-        try {
-            finalReview = artifactService.getArtifactContent(runId, review.get().getId(), REVIEW_FILE);
-        } catch (NotFoundException e) {
-            finalReview = null; // the review step ran without recording one, which is a valid outcome
-        }
-        return recordVersion(storyId, runId, content, finalReview);
-    }
-
-    /**
-     * A story run's version is the newest plan it completed ready, which its approval adopted, with
-     * its newest completed review's findings as the final review.
-     */
-    private boolean recordPlan(WorkflowRun run, NodeExecution plan) {
-        UUID runId = run.getId();
-        UUID storyId = run.getStoryId();
-        String content;
-        try {
-            content = artifactService.getArtifactContent(runId, plan.getId(), PLAN_FILE);
-        } catch (NotFoundException e) {
-            log.error(
-                    "Story run {} for Story {} completed but its final {} execution has no {}; the Story stays"
-                            + " blocked until the run is deleted",
+                    "Story run {} for Story {} completed but its final {} execution has no {}, so it has no approved"
+                            + " plan to record; the Story cannot start another run",
                     runId,
                     storyId,
                     StoryRunGraph.PLAN,
@@ -171,6 +147,12 @@ public class StorySpecLifecycleService {
         return recordVersion(storyId, runId, content, finalReview);
     }
 
+    private void reportWithoutPlan(UUID runId, String message, Object... args) {
+        if (reportedWithoutPlan.add(runId)) {
+            log.error(message, args);
+        }
+    }
+
     private boolean recordVersion(UUID storyId, UUID runId, String content, String finalReview) {
         StorySpecVersion version = specService.recordApproved(storyId, runId, content, finalReview);
         // Past this point the version is committed: a failed announcement must not report it unrecorded.
@@ -185,52 +167,6 @@ public class StorySpecLifecycleService {
                     e);
         }
         return true;
-    }
-
-    /**
-     * Fills versions recorded before review capture existed, from their runs' storage, which still
-     * exists because retention skips a design run until its version's review is captured. Returns
-     * how many it captured. Not transactional: each capture commits on its own, so a storage failure
-     * on one version never rolls back another's, and a second pass over an already-captured version
-     * is a no-op.
-     */
-    public int backfillReviews() {
-        int captured = 0;
-        for (StorySpecVersionMetaView version : specService.uncapturedReviews()) {
-            UUID versionId = version.getId();
-            UUID runId = version.getRunId();
-            try {
-                String finalReview = runId == null ? null : reviewTextFromRun(runId);
-                if (specService.captureReview(versionId, finalReview)) {
-                    captured++;
-                }
-            } catch (Exception e) {
-                warn(
-                        "Could not backfill the final review of Story spec version {} of Story {}; will be retried",
-                        versionId,
-                        version.getStoryId(),
-                        e);
-            }
-        }
-        return captured;
-    }
-
-    /** Null when the run never completed a review, or its review file is gone: both mean "had none". */
-    private String reviewTextFromRun(UUID runId) {
-        AtomicReference<String> text = new AtomicReference<>();
-        // The read is org-checked, and nothing else binds an org on this thread.
-        runScopeBinder.runInScopeOf(runId, () -> {
-            Optional<NodeExecution> review = specService.finalReview(runId);
-            if (review.isEmpty()) {
-                return;
-            }
-            try {
-                text.set(artifactService.getArtifactContent(runId, review.get().getId(), REVIEW_FILE));
-            } catch (NotFoundException e) {
-                // the review step ran without recording one, which is a valid outcome
-            }
-        });
-        return text.get();
     }
 
     private void announce(UUID storyId) {

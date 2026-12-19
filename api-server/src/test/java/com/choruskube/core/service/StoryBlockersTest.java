@@ -54,7 +54,7 @@ class StoryBlockersTest {
                 Map.of(),
                 Map.of());
         EpicReadinessAssembler.Assembly a = new EpicReadinessAssembler.Assembly(
-                Map.of(), List.of(), List.of(), List.of(edge), Map.of(), new HashMap<>(status));
+                Map.of(), List.of(), List.of(), List.of(edge), new HashMap<>(status));
         return StoryBlockers.of(theStory, Set.of(setTask.getId()), c, a);
     }
 

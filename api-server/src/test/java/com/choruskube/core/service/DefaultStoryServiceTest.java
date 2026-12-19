@@ -275,26 +275,6 @@ public class DefaultStoryServiceTest extends SharedContextTest {
     }
 
     @Test
-    void list_readyTaskCount_isZeroUntilTheStorysSpecIsApproved() {
-        EpicResponse epic = makeEpic("https://github.com/test/story-ready-count-undesigned.git");
-        StoryResponse story = service.create(epic.id(), new StoryRequest("S", "D"));
-        taskService.create(story.id(), new TaskRequest("Waiting on design", "D"));
-
-        assertThat(service.list(epic.id()))
-                .singleElement()
-                .extracting(StoryResponse::readyTaskCount)
-                .isEqualTo(0L);
-
-        entityManager.flush();
-        StorySpecFixtures.approve(jdbc, story.id());
-
-        assertThat(service.list(epic.id()))
-                .singleElement()
-                .extracting(StoryResponse::readyTaskCount)
-                .isEqualTo(1L);
-    }
-
-    @Test
     void get_doesNotPopulateReadyTaskCount() {
         // Same scoping as readiness: single-item reads don't join dependency edges.
         EpicResponse epic = makeEpic("https://github.com/test/story-ready-count-get-null.git");

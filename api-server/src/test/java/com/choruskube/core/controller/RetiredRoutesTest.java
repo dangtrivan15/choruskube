@@ -49,4 +49,9 @@ class RetiredRoutesTest extends SharedContextTest {
     void storyConflictsRouteIsGone() {
         assertThat(routes()).doesNotContain("GET /api/v1/stories/{id}/conflicts");
     }
+
+    @Test
+    void storyDesignRoutesAreGone() {
+        assertThat(routes()).doesNotContain("POST /api/v1/stories/{id}/design", "POST /api/v1/stories/{id}/revise");
+    }
 }

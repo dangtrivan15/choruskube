@@ -794,7 +794,7 @@ public class AutopilotService {
         String reason() {
             String outcome = run.getStatus() == WorkflowRunStatus.failed ? "failed" : "was cancelled";
             return "Story run " + run.getId() + " for '" + story.getTitle() + "' " + outcome
-                    + " — start it again from the Story page or delete the run";
+                    + " — start it again from the Story page";
         }
     }
 

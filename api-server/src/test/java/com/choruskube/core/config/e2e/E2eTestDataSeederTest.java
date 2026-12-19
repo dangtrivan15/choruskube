@@ -3,11 +3,9 @@ package com.choruskube.core.config.e2e;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.choruskube.core.SharedContextTest;
-import com.choruskube.core.config.BaseStoryDesignSeeder;
 import com.choruskube.core.config.BaseStoryRunSeeder;
 import com.choruskube.core.config.BaseTaskDeliverySeeder;
 import com.choruskube.core.config.GraphIds;
-import com.choruskube.core.config.StoryDesignGraph;
 import com.choruskube.core.config.StoryRunGraph;
 import com.choruskube.core.config.TaskDeliveryGraph;
 import com.choruskube.core.model.GraphTemplate;
@@ -85,27 +83,11 @@ class E2eTestDataSeederTest extends SharedContextTest {
     @Test
     void serverStartedTemplatesResolveToSeededCopies() {
         E2eTemplateGraphIdResolver resolver = new E2eTemplateGraphIdResolver();
-        for (String graphId : List.of(GraphIds.STORY_DESIGN, GraphIds.TASK_DELIVERY, GraphIds.STORY_RUN)) {
+        for (String graphId : List.of(GraphIds.TASK_DELIVERY, GraphIds.STORY_RUN)) {
             assertThat(templateRepo.findFirstByGraphIdOrderByVersionDesc(resolver.resolve(graphId)))
                     .as("the copy %s resolves to", graphId)
                     .isPresent();
         }
-    }
-
-    @Test
-    void storyDesignCopyIsTheProductionGraphWithTheMockAgent() throws Exception {
-        GraphTemplate copy = copy(E2eTemplateGraphIdResolver.STORY_DESIGN_COPY);
-        GraphTemplate production = production(GraphIds.STORY_DESIGN);
-
-        assertTemplateMatches(copy, production, BaseStoryDesignSeeder.INPUT_SCHEMA);
-        assertConfigsMatch(
-                copy,
-                production,
-                Map.of(
-                        StoryDesignGraph.DRAFT, MOCK + " story_spec_draft",
-                        StoryDesignGraph.REVIEW,
-                                MOCK + " story_spec_review --expect-input draft_story_spec/story_spec.md"));
-        assertRunsOnlyTheMockRuntimeAndValidates(copy);
     }
 
     @Test
@@ -346,7 +328,7 @@ class E2eTestDataSeederTest extends SharedContextTest {
 
         assertThat(templates.size())
                 .as("the e2e templates at the current version")
-                .isGreaterThanOrEqualTo(32);
+                .isGreaterThanOrEqualTo(31);
         for (GraphTemplate t : templates) {
             List<TemplateEdge> edges = edgeRepo.findByGraphTemplateId(t.getId());
             assertThat(edges).as(t.getGraphId()).allSatisfy(e -> assertThat(e.getKind())

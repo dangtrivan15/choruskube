@@ -22,7 +22,6 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -42,21 +41,18 @@ class EpicReadinessAssembler {
     private final EpicRepository epicRepo;
     private final WorkItemDependencyRepository dependencyRepo;
     private final AuthorizationService authService;
-    private final StorySpecService specService;
 
     EpicReadinessAssembler(
             StoryRepository storyRepo,
             TaskRepository taskRepo,
             EpicRepository epicRepo,
             WorkItemDependencyRepository dependencyRepo,
-            AuthorizationService authService,
-            StorySpecService specService) {
+            AuthorizationService authService) {
         this.storyRepo = storyRepo;
         this.taskRepo = taskRepo;
         this.epicRepo = epicRepo;
         this.dependencyRepo = dependencyRepo;
         this.authService = authService;
-        this.specService = specService;
     }
 
     /**
@@ -65,10 +61,8 @@ class EpicReadinessAssembler {
      * a caller needing {@link TransitiveReadinessResolver#rootCauseBlockersOf} does not have to
      * re-query it.
      *
-     * <p>{@code readinessById} stays a statement about dependencies alone: the BLOCKED cascade and
-     * the blocker names a refused start reports are built on it. A Story whose design keeps its
-     * Tasks from starting is in {@code notDesignedReasonByStoryId} instead; a Story absent from it
-     * holds nothing back.
+     * <p>{@code readinessById} is a statement about dependencies alone: the BLOCKED cascade and the
+     * blocker names a refused start reports are built on it.
      *
      * <p>{@code effectiveStatusById} is the status the walk read for every candidate and for every
      * direct blocker outside this Epic, which no other field carries.
@@ -78,13 +72,11 @@ class EpicReadinessAssembler {
             List<DependencyEdgeResponse> dependencies,
             List<ExternalBlockerRef> externalBlockers,
             List<WorkItemDependency> edges,
-            Map<UUID, String> notDesignedReasonByStoryId,
             Map<UUID, String> effectiveStatusById) {}
 
     /**
-     * Whether {@code task} is work that can be picked up right now: still in {@code backlog},
-     * {@link Readiness#READY} in {@code assembly}, and on a Story whose design lets it start
-     * ({@link #notStartableReason}). The first two are both load-bearing — {@link
+     * Whether {@code task} is work that can be picked up right now: still in {@code backlog}, and
+     * {@link Readiness#READY} in {@code assembly}. Both are load-bearing — {@link
      * TransitiveReadinessResolver#computeReadiness} derives READY from "nothing upstream is still
      * open" and never consults the item's own status, so a {@code done} Task is READY too.
      *
@@ -99,13 +91,7 @@ class EpicReadinessAssembler {
      */
     static boolean isStartable(Task task, Assembly assembly) {
         return task.getStatus() == WorkItemStatus.backlog
-                && assembly.readinessById().get(task.getId()) == Readiness.READY
-                && notStartableReason(task, assembly).isEmpty();
-    }
-
-    /** The {@link StoryDesignReadiness} reason {@code task}'s Story holds it back for, if any. */
-    static Optional<String> notStartableReason(Task task, Assembly assembly) {
-        return Optional.ofNullable(assembly.notDesignedReasonByStoryId().get(task.getStoryId()));
+                && assembly.readinessById().get(task.getId()) == Readiness.READY;
     }
 
     /**
@@ -264,25 +250,7 @@ class EpicReadinessAssembler {
         applyContainmentCascade(readinessById, parentOf);
 
         return new Assembly(
-                readinessById,
-                dependencies,
-                externalBlockers,
-                rows,
-                notDesignedReasons(candidates.stories()),
-                Collections.unmodifiableMap(effectiveStatusById));
-    }
-
-    /** Every one of {@code stories} that may not start its Tasks, with the reason. */
-    private Map<UUID, String> notDesignedReasons(List<Story> stories) {
-        Set<UUID> storyIds = stories.stream().map(Story::getId).collect(Collectors.toSet());
-        Map<UUID, Integer> versions = specService.currentVersions(storyIds);
-        Set<UUID> revising = specService.storiesWithOpenDesignRun(versions.keySet());
-        Map<UUID, String> reasons = new HashMap<>();
-        for (UUID storyId : storyIds) {
-            StoryDesignReadiness.reason(versions.containsKey(storyId), revising.contains(storyId))
-                    .ifPresent(reason -> reasons.put(storyId, reason));
-        }
-        return reasons;
+                readinessById, dependencies, externalBlockers, rows, Collections.unmodifiableMap(effectiveStatusById));
     }
 
     /**

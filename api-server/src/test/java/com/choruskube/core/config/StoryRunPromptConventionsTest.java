@@ -78,10 +78,9 @@ class StoryRunPromptConventionsTest {
     }
 
     @Test
-    void planPromptExploresTheReposAsStoryDesignDoes() {
+    void planPromptExploresTheRepos() {
         assertThat(REPOSITORY_PARAGRAPH).contains("Repository workspace", "`ask_repos`");
         assertThat(PLAN_PROMPT).contains(REPOSITORY_PARAGRAPH);
-        assertThat(StoryDesignPrompts.DRAFT_STORY_SPEC_PROMPT).contains(REPOSITORY_PARAGRAPH);
     }
 
     @Test

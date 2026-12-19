@@ -169,7 +169,7 @@ class GraphTemplateServiceTest {
                 .extracting(GraphTemplateResponse::graphId, GraphTemplateResponse::standaloneStartRefusal)
                 .containsExactly(
                         tuple("feature-development", null),
-                        tuple("story-design", "Starts from a Story: use Design Story on the Story's page."),
+                        tuple("story-design", RoadmapOnlyTemplates.RETIRED_REASON),
                         tuple("task-delivery", "Starts from a Task: use Start on the Task's page."),
                         tuple("delivery-check", "Starts from a Task: use Close as delivered on the Task's page."),
                         tuple("story-run", "Starts from a Story: use Start run on the Story's page."),
@@ -192,8 +192,8 @@ class GraphTemplateServiceTest {
         assertThat(result)
                 .extracting(GraphTemplateResponse::graphId, GraphTemplateResponse::standaloneStartRefusal)
                 .containsExactly(
-                        tuple("story-design", "Starts from a Story: use Design Story on the Story's page."),
-                        tuple("story-design-copy", "Starts from a Story: use Design Story on the Story's page."),
+                        tuple("story-design", RoadmapOnlyTemplates.RETIRED_REASON),
+                        tuple("story-design-copy", RoadmapOnlyTemplates.RETIRED_REASON),
                         tuple("task-delivery", "Starts from a Task: use Start on the Task's page."));
     }
 

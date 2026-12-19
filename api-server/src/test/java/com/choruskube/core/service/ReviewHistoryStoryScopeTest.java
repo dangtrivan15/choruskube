@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.config.GraphIds;
-import com.choruskube.core.config.StoryDesignGraph;
+import com.choruskube.core.config.StoryRunGraph;
 import com.choruskube.core.dto.EpicRequest;
 import com.choruskube.core.dto.EpicResponse;
 import com.choruskube.core.dto.ReviewHistoryResponse;
@@ -127,7 +127,7 @@ class ReviewHistoryStoryScopeTest extends SharedContextTest {
     // ---- helpers ----
 
     private WorkflowRun storyRun(UUID storyId) {
-        WorkflowRun run = run(GraphIds.STORY_DESIGN);
+        WorkflowRun run = run(GraphIds.STORY_RUN);
         run.setStoryId(storyId);
         return runRepo.saveAndFlush(run);
     }
@@ -164,7 +164,7 @@ class ReviewHistoryStoryScopeTest extends SharedContextTest {
         NodeExecution exec = new NodeExecution();
         exec.setWorkflowRunId(run.getId());
         exec.setTemplateNodeId(templateNodeId);
-        exec.setLabel(StoryDesignGraph.REVIEW);
+        exec.setLabel(StoryRunGraph.REVIEW);
         exec.setLoopGroup(loopGroup);
         exec.setStatus(NodeExecutionStatus.completed);
         exec.setIteration(iteration);

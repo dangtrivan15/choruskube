@@ -324,7 +324,7 @@ public class AutopilotServiceIntegrationTest extends SharedContextTest {
         assertThat(status.whyIdle())
                 .as("naming the Story is the only thing that turns a silent stall into an action")
                 .contains("Story run " + cancelled.getId() + " for '" + story.title()
-                        + "' was cancelled — start it again from the Story page or delete the run");
+                        + "' was cancelled — start it again from the Story page");
     }
 
     @Test

@@ -336,7 +336,7 @@ class ArtifactRetentionServiceTest extends SharedContextTest {
     }
 
     private UUID designRun(UUID storyId, WorkflowRunStatus status, Instant completedAt) {
-        WorkflowRun run = run(GraphIds.STORY_DESIGN, status);
+        WorkflowRun run = run(GraphIds.STORY_RUN, status);
         run.setStoryId(storyId);
         run.setCompletedAt(completedAt);
         return runRepo.saveAndFlush(run).getId();

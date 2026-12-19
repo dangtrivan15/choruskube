@@ -51,7 +51,7 @@ final class StoryRunEligibility {
     /**
      * The finished run that keeps the Autopilot from starting {@code s}: its newest run of the Story
      * Run template, when that failed or was cancelled. A person releases it by starting the Story
-     * by hand or by deleting the run.
+     * by hand.
      *
      * @param latestRuns from {@link StoryRunService#latestStoryRuns}, so a run of any other template
      *     never holds

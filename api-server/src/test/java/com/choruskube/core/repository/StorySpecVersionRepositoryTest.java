@@ -8,17 +8,10 @@ import com.choruskube.core.StorySpecFixtures;
 import com.choruskube.core.model.Epic;
 import com.choruskube.core.model.GitRepo;
 import com.choruskube.core.model.GraphTemplate;
-import com.choruskube.core.model.NodeDefinition;
-import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.Story;
-import com.choruskube.core.model.StoryConflict;
 import com.choruskube.core.model.StorySpecVersion;
-import com.choruskube.core.model.TemplateNode;
 import com.choruskube.core.model.WorkflowRun;
-import com.choruskube.core.model.enums.ExecutorType;
-import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -37,22 +30,10 @@ class StorySpecVersionRepositoryTest extends SharedContextTest {
     private StorySpecVersionRepository versionRepo;
 
     @Autowired
-    private StoryConflictRepository conflictRepo;
-
-    @Autowired
     private WorkflowRunRepository runRepo;
 
     @Autowired
-    private NodeExecutionRepository execRepo;
-
-    @Autowired
     private GraphTemplateRepository graphTemplateRepo;
-
-    @Autowired
-    private NodeDefinitionRepository nodeDefRepo;
-
-    @Autowired
-    private TemplateNodeRepository templateNodeRepo;
 
     @Autowired
     private GitRepoRepository gitRepoRepo;
@@ -69,12 +50,9 @@ class StorySpecVersionRepositoryTest extends SharedContextTest {
     private GitRepo project;
     private Epic epic;
     private GraphTemplate template;
-    private TemplateNode templateNode;
-    private int iteration;
 
     @BeforeEach
     void setUp() {
-        iteration = 1;
         project = new GitRepo();
         project.setName("story-spec-repo-test-" + UUID.randomUUID());
         project.setUrl("https://github.com/acme/story-spec-repo-test.git");
@@ -91,23 +69,6 @@ class StorySpecVersionRepositoryTest extends SharedContextTest {
         template.setGraphId("story-spec-repo-test-" + UUID.randomUUID());
         template.setVersion(1);
         template = graphTemplateRepo.save(template);
-
-        NodeDefinition nodeDef = new NodeDefinition();
-        nodeDef.setName("story-spec-repo-test-node-" + UUID.randomUUID());
-        nodeDef.setExecutorType(ExecutorType.human);
-        nodeDef.setSkills("[]");
-        nodeDef.setInputSpec("{}");
-        nodeDef.setOutputSpec("{}");
-        nodeDef.setSecrets("[]");
-        nodeDef = nodeDefRepo.save(nodeDef);
-
-        templateNode = new TemplateNode();
-        templateNode.setGraphTemplateId(template.getId());
-        templateNode.setNodeDefinitionId(nodeDef.getId());
-        templateNode.setLabel("analyze");
-        templateNode.setConfigOverrides("{}");
-        templateNode.setEntrypoint(true);
-        templateNode = templateNodeRepo.save(templateNode);
     }
 
     private Story newStory(String title) {
@@ -194,28 +155,6 @@ class StorySpecVersionRepositoryTest extends SharedContextTest {
     }
 
     @Test
-    void captureReview_conditionalUpdate_affectsOneRowOnUncapturedVersionAndZeroOnCaptured() {
-        Story story = newStory("capture-review");
-        StorySpecVersion uncaptured = versionRepo.saveAndFlush(version(story.getId(), 1));
-        StorySpecVersion captured = version(story.getId(), 2);
-        captured.setFinalReview("Already captured");
-        captured.setReviewCapturedAt(Instant.now());
-        captured = versionRepo.saveAndFlush(captured);
-
-        int onUncaptured = versionRepo.captureReview(uncaptured.getId(), "New review", Instant.now());
-        int onCaptured = versionRepo.captureReview(captured.getId(), "Overwrite attempt", Instant.now());
-
-        assertThat(onUncaptured).isEqualTo(1);
-        assertThat(onCaptured).isEqualTo(0);
-        assertThat(jdbc.queryForObject(
-                        "SELECT final_review FROM story_spec_version WHERE id = ?", String.class, uncaptured.getId()))
-                .isEqualTo("New review");
-        assertThat(jdbc.queryForObject(
-                        "SELECT final_review FROM story_spec_version WHERE id = ?", String.class, captured.getId()))
-                .isEqualTo("Already captured");
-    }
-
-    @Test
     void reviewCapturedCheck_rejectsFinalReviewSetWhileCapturedAtIsNull() {
         Story story = newStory("review-check");
 
@@ -227,222 +166,33 @@ class StorySpecVersionRepositoryTest extends SharedContextTest {
     }
 
     @Test
-    void findReviews_returnsEachVersionsCapturedReviewOldestFirst() {
-        Story story = newStory("reviews-projection");
-        UUID runId = newRun(story.getId(), WorkflowRunStatus.completed).getId();
-        Instant capturedAt = Instant.now();
-        StorySpecVersion v1 = version(story.getId(), 1);
-        v1.setRunId(runId);
-        v1.setFinalReview("Review behind v1");
-        v1.setReviewCapturedAt(capturedAt);
-        versionRepo.saveAndFlush(v1);
-        versionRepo.saveAndFlush(version(story.getId(), 2));
-
-        assertThat(versionRepo.findReviewsByStoryIdOrderByVersionAsc(story.getId()))
-                .extracting(
-                        StorySpecVersionReviewView::getVersion,
-                        StorySpecVersionReviewView::getRunId,
-                        StorySpecVersionReviewView::getFinalReview,
-                        v -> v.getReviewCapturedAt() != null)
-                .containsExactly(
-                        org.assertj.core.groups.Tuple.tuple(1, runId, "Review behind v1", true),
-                        org.assertj.core.groups.Tuple.tuple(2, null, null, false));
-    }
-
-    @Test
-    void uncapturedReviews_listsOnlyRowsWithNoCapturedAt() {
-        Story captured = newStory("uncaptured-captured");
-        StorySpecVersion capturedVersion = version(captured.getId(), 1);
-        capturedVersion.setFinalReview("Reviewed");
-        capturedVersion.setReviewCapturedAt(Instant.now());
-        versionRepo.saveAndFlush(capturedVersion);
-        Story pending = newStory("uncaptured-pending");
-        StorySpecVersion pendingVersion = versionRepo.saveAndFlush(version(pending.getId(), 1));
-
-        assertThat(versionRepo.findMetaByReviewCapturedAtIsNullOrderByApprovedAtAsc())
-                .extracting(StorySpecVersionMetaView::getId)
-                .containsExactly(pendingVersion.getId());
-    }
-
-    @Test
-    void deletingStory_cascadesVersionsAndConflicts_andNullsRunStoryId() {
+    void deletingStory_cascadesVersions_andNullsRunStoryId() {
         Story story = newStory("cascade");
         WorkflowRun designRun = newRun(story.getId(), WorkflowRunStatus.completed);
-        WorkflowRun taskRun = newRun(null, WorkflowRunStatus.running);
         versionRepo.saveAndFlush(version(story.getId(), 1));
-        conflictRepo.saveAndFlush(conflict(story, taskRun, 1));
 
         jdbc.update("DELETE FROM story WHERE id = ?", story.getId());
 
         assertThat(count("story_spec_version", story.getId())).isZero();
-        assertThat(count("story_conflict", story.getId())).isZero();
         assertThat(jdbc.queryForObject("SELECT story_id FROM workflow_run WHERE id = ?", UUID.class, designRun.getId()))
                 .isNull();
     }
 
-    /** The revision agent answers conflicts in this order, so a Story's open ones must not come back newest first. */
+    /** Run deletes are hard deletes: a run takes only its versions' reference to it, never the versions. */
     @Test
-    void openConflicts_comeOldestFirstFromEveryFinder() {
-        Story story = newStory("oldest-first");
-        WorkflowRun taskRun = newRun(null, WorkflowRunStatus.running);
-        StoryConflict newer = conflict(story, taskRun, 1);
-        newer.setCreatedAt(Instant.parse("2026-01-02T00:00:00Z"));
-        newer = conflictRepo.saveAndFlush(newer);
-        StoryConflict older = conflict(story, taskRun, 1);
-        older.setCreatedAt(Instant.parse("2026-01-01T00:00:00Z"));
-        older = conflictRepo.saveAndFlush(older);
-        List<UUID> both = List.of(newer.getId(), older.getId());
-
-        assertThat(conflictRepo.findByStoryIdAndReleasedAtIsNullOrderByCreatedAtAsc(story.getId()))
-                .extracting(StoryConflict::getId)
-                .containsExactly(older.getId(), newer.getId());
-        assertThat(conflictRepo.lockOpenUnassignedRaisedAgainst(story.getId(), 1, both))
-                .extracting(StoryConflict::getId)
-                .containsExactly(older.getId(), newer.getId());
-    }
-
-    /** Run deletes are hard deletes: a Task run takes its conflicts with it, a revision run only its references. */
-    @Test
-    void deletingRuns_cascadesTheirConflicts_andNullsTheReferencesToThem() {
+    void deletingARun_nullsItsVersionsReferenceToIt() {
         Story story = newStory("run-deletes");
-        WorkflowRun revision = newRun(story.getId(), WorkflowRunStatus.completed);
-        WorkflowRun endedTaskRun = newRun(null, WorkflowRunStatus.cancelled);
-        WorkflowRun survivingTaskRun = newRun(null, WorkflowRunStatus.running);
-        // The Analyze execution belongs to a third run, so only task_run_id can take the conflict away.
-        WorkflowRun analyzeHolder = newRun(null, WorkflowRunStatus.running);
+        WorkflowRun run = newRun(story.getId(), WorkflowRunStatus.completed);
         StorySpecVersion approved = version(story.getId(), 1);
-        approved.setRunId(revision.getId());
+        approved.setRunId(run.getId());
         versionRepo.saveAndFlush(approved);
-        StoryConflict cascaded = conflict(story, analyzeHolder, 1);
-        cascaded.setTaskRunId(endedTaskRun.getId());
-        cascaded.setRevisionRunId(revision.getId());
-        conflictRepo.saveAndFlush(cascaded);
-        StoryConflict kept = conflict(story, survivingTaskRun, 1);
-        kept.setRevisionRunId(revision.getId());
-        kept = conflictRepo.saveAndFlush(kept);
 
-        jdbc.update("DELETE FROM workflow_run WHERE id = ?", endedTaskRun.getId());
+        jdbc.update("DELETE FROM workflow_run WHERE id = ?", run.getId());
 
-        assertThat(conflictIds(story.getId())).containsExactly(kept.getId());
-
-        jdbc.update("DELETE FROM workflow_run WHERE id = ?", revision.getId());
-
-        assertThat(jdbc.queryForObject(
-                        "SELECT revision_run_id FROM story_conflict WHERE id = ?", UUID.class, kept.getId()))
-                .isNull();
         assertThat(jdbc.queryForObject(
                         "SELECT run_id FROM story_spec_version WHERE id = ?", UUID.class, approved.getId()))
                 .isNull();
         assertThat(count("story_spec_version", story.getId())).isEqualTo(1);
-    }
-
-    @Test
-    void conflicts_openOnesAreFoundAndReleasedOnesAreNot() {
-        Story story = newStory("conflicts");
-        WorkflowRun taskRun = newRun(null, WorkflowRunStatus.running);
-        StoryConflict open = conflictRepo.saveAndFlush(conflict(story, taskRun, 1));
-        conflictRepo.saveAndFlush(conflict(story, taskRun, 1));
-        StoryConflict released = conflict(story, taskRun, 1);
-        released.setReleasedAt(Instant.now());
-        released = conflictRepo.saveAndFlush(released);
-        Story allReleased = newStory("conflicts-all-released");
-        StoryConflict releasedOnly = conflict(allReleased, taskRun, 1);
-        releasedOnly.setReleasedAt(Instant.now());
-        conflictRepo.saveAndFlush(releasedOnly);
-
-        assertThat(conflictRepo.findStoryIdsWithOpenConflicts()).containsOnlyOnce(story.getId());
-        assertThat(conflictRepo.findStoryIdsWithOpenConflicts()).doesNotContain(allReleased.getId());
-        assertThat(conflictRepo.findByStoryIdAndReleasedAtIsNullOrderByCreatedAtAsc(story.getId()))
-                .extracting(StoryConflict::getId)
-                .contains(open.getId())
-                .doesNotContain(released.getId());
-        assertThat(conflictRepo.existsByAnalyzeNodeExecutionId(open.getAnalyzeNodeExecutionId()))
-                .isTrue();
-        assertThat(conflictRepo.existsByAnalyzeNodeExecutionId(UUID.randomUUID()))
-                .isFalse();
-    }
-
-    @Test
-    void openRaisedAgainst_takesOnlyTheVersionsUnreleasedConflictsOldestFirst() {
-        Story story = newStory("open-raised-against");
-        WorkflowRun taskRun = newRun(null, WorkflowRunStatus.running);
-        WorkflowRun endedRevision = newRun(story.getId(), WorkflowRunStatus.cancelled);
-        StoryConflict older = conflict(story, taskRun, 2);
-        older.setCreatedAt(Instant.parse("2026-01-01T00:00:00Z"));
-        older = conflictRepo.saveAndFlush(older);
-        StoryConflict assigned = conflict(story, taskRun, 2);
-        assigned.setCreatedAt(Instant.parse("2026-01-02T00:00:00Z"));
-        assigned.setRevisionRunId(endedRevision.getId());
-        assigned = conflictRepo.saveAndFlush(assigned);
-        StoryConflict previousVersion = conflictRepo.saveAndFlush(conflict(story, taskRun, 1));
-        StoryConflict released = conflict(story, taskRun, 2);
-        released.setReleasedAt(Instant.now());
-        released = conflictRepo.saveAndFlush(released);
-
-        assertThat(conflictRepo.findOpenRaisedAgainst(story.getId(), 2))
-                .extracting(StoryConflict::getId)
-                .containsExactly(older.getId(), assigned.getId())
-                .doesNotContain(previousVersion.getId(), released.getId());
-    }
-
-    @Test
-    void lockOpenUnassignedRaisedAgainst_selectsOnlyRequestedOpenUnassignedConflictsOfTheVersion() {
-        Story story = newStory("lock-open-unassigned");
-        Story other = newStory("lock-open-unassigned-other");
-        WorkflowRun taskRun = newRun(null, WorkflowRunStatus.running);
-        WorkflowRun revision = newRun(story.getId(), WorkflowRunStatus.cancelled);
-        StoryConflict open = conflictRepo.saveAndFlush(conflict(story, taskRun, 2));
-        StoryConflict assigned = conflict(story, taskRun, 2);
-        assigned.setRevisionRunId(revision.getId());
-        assigned = conflictRepo.saveAndFlush(assigned);
-        StoryConflict released = conflict(story, taskRun, 2);
-        released.setReleasedAt(Instant.now());
-        released = conflictRepo.saveAndFlush(released);
-        StoryConflict previousVersion = conflictRepo.saveAndFlush(conflict(story, taskRun, 1));
-        StoryConflict otherStory = conflictRepo.saveAndFlush(conflict(other, taskRun, 2));
-        StoryConflict notRequested = conflictRepo.saveAndFlush(conflict(story, taskRun, 2));
-
-        List<StoryConflict> locked = conflictRepo.lockOpenUnassignedRaisedAgainst(
-                story.getId(),
-                2,
-                List.of(open.getId(), assigned.getId(), released.getId(), previousVersion.getId(), otherStory.getId()));
-
-        assertThat(locked).extracting(StoryConflict::getId).containsExactly(open.getId());
-        assertThat(conflictRepo.countByIdInAndRevisionRunId(
-                        List.of(open.getId(), assigned.getId(), notRequested.getId()), revision.getId()))
-                .isEqualTo(1);
-    }
-
-    @Test
-    void reassignToRevision_takesAssignedConflictsButNeverReleasedOrOtherVersionOnes() {
-        Story story = newStory("reassign");
-        WorkflowRun taskRun = newRun(null, WorkflowRunStatus.running);
-        WorkflowRun endedRevision = newRun(story.getId(), WorkflowRunStatus.failed);
-        WorkflowRun revision = newRun(story.getId(), WorkflowRunStatus.running);
-        StoryConflict waiting = conflictRepo.saveAndFlush(conflict(story, taskRun, 2));
-        StoryConflict stranded = conflict(story, taskRun, 2);
-        stranded.setRevisionRunId(endedRevision.getId());
-        stranded = conflictRepo.saveAndFlush(stranded);
-        StoryConflict previousVersion = conflictRepo.saveAndFlush(conflict(story, taskRun, 1));
-        StoryConflict released = conflict(story, taskRun, 2);
-        released.setReleasedAt(Instant.now());
-        released = conflictRepo.saveAndFlush(released);
-
-        int reassigned = conflictRepo.reassignToRevision(
-                List.of(waiting.getId(), stranded.getId(), previousVersion.getId(), released.getId()),
-                story.getId(),
-                2,
-                revision.getId());
-
-        assertThat(reassigned).isEqualTo(2);
-        assertThat(conflictRepo.findById(waiting.getId()).orElseThrow().getRevisionRunId())
-                .isEqualTo(revision.getId());
-        assertThat(conflictRepo.findById(stranded.getId()).orElseThrow().getRevisionRunId())
-                .isEqualTo(revision.getId());
-        assertThat(conflictRepo.findById(previousVersion.getId()).orElseThrow().getRevisionRunId())
-                .isNull();
-        assertThat(conflictRepo.findById(released.getId()).orElseThrow().getRevisionRunId())
-                .isNull();
     }
 
     @Test
@@ -499,27 +249,6 @@ class StorySpecVersionRepositoryTest extends SharedContextTest {
         assertThat(indexDefs)
                 .anySatisfy(def -> assertThat(def).endsWith("(task_run_id)"))
                 .anySatisfy(def -> assertThat(def).endsWith("(revision_run_id)"));
-    }
-
-    private StoryConflict conflict(Story story, WorkflowRun taskRun, int raisedAgainst) {
-        NodeExecution analyze = new NodeExecution();
-        analyze.setWorkflowRunId(taskRun.getId());
-        analyze.setTemplateNodeId(templateNode.getId());
-        analyze.setGraphVersion(1);
-        analyze.setIteration(iteration++);
-        analyze.setStatus(NodeExecutionStatus.completed);
-        analyze = execRepo.saveAndFlush(analyze);
-        StoryConflict conflict = new StoryConflict();
-        conflict.setStoryId(story.getId());
-        conflict.setTaskRunId(taskRun.getId());
-        conflict.setAnalyzeNodeExecutionId(analyze.getId());
-        conflict.setRaisedAgainstVersion(raisedAgainst);
-        conflict.setReport("report");
-        return conflict;
-    }
-
-    private List<UUID> conflictIds(UUID storyId) {
-        return jdbc.queryForList("SELECT id FROM story_conflict WHERE story_id = ?", UUID.class, storyId);
     }
 
     private long count(String table, UUID storyId) {

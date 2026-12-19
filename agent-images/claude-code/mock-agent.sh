@@ -69,12 +69,6 @@
 #   many_artifacts   Write --count small output files (default: 40), for E2E fixtures
 #                    exercising the artifact viewer's many-files layout (see
 #                    ArtifactViewerDialog.tsx)
-#   story_spec_draft  Story Design's drafter: writes story_spec.md in the nine-section
-#                    shape the real drafter uses. A revision run stages the current spec
-#                    as run_input/story_spec.md, and the scenario edits that copy instead,
-#                    appending one Revisions entry
-#   story_spec_review  Story Spec Review: approves draft_story_spec/story_spec.md
-#                    unchanged, writing it back with story_spec_review.md
 #   analyze          Task Delivery's Analyze: decides on the marker
 #                    [e2e-analyze:planned|needs_spec|story_conflict] in the prompt
 #                    (MOCK_PROMPT under the mock runtime, else config.json's) or the Task
@@ -1069,98 +1063,6 @@ JSON
     exit 0
     ;;
 
-  story_spec_draft)
-    echo "Mock agent: story_spec_draft scenario"
-    mkdir -p /workspace/out
-    CURRENT_SPEC="${WORKSPACE_IN}/run_input/story_spec.md"
-    # A script node's config.json carries no prompt, so a script node's revision context never reaches
-    # this scenario (the mock runtime passes it as MOCK_PROMPT); the current spec, which only a revision run stages, is what marks a revision.
-    if [ -s "$CURRENT_SPEC" ]; then
-      # A first approval leaves no entry, so its first revision is v2.
-      PRIOR_ENTRIES=$(grep -c '^### v[0-9]' "$CURRENT_SPEC" || true)
-      REVISION="v$((PRIOR_ENTRIES + 2))"
-      grep -vx 'No revisions yet.' "$CURRENT_SPEC" > /workspace/out/story_spec.md || true
-      if [ -n "$(tail -n 1 /workspace/out/story_spec.md)" ]; then
-        echo "" >> /workspace/out/story_spec.md
-      fi
-      cat >> /workspace/out/story_spec.md <<EOF
-### ${REVISION} — $(date -u +%F)
-- **Triggered by:** this run's revision context
-- **Guidance:** holds — the mock drafter changes no other section
-EOF
-      echo "Mock agent: revised the current spec with a ${REVISION} Revisions entry"
-    else
-      cat > /workspace/out/story_spec.md <<'EOF'
-## Context
-
-A mock Story spec, written by mock-agent.sh's story_spec_draft scenario.
-
-## Approach
-
-The mock design takes the one path it knows.
-
-## Architecture
-
-### Mock component
-
-The one seam this mock Story touches.
-
-### Runtime Flow
-
-The mock agent writes its files; nothing else runs.
-
-## Technical Decisions
-
-### Which path does the mock take
-
-| Option | Gives us | Costs us |
-|---|---|---|
-| ✅ The fixed path | A deterministic run | Nothing |
-| Any other path | Nothing | Determinism |
-
-Decided by: the mock agent.
-
-## Caveats
-
-None.
-
-## Testing Strategy
-
-The e2e suite drives this spec through Story Design and Task Delivery.
-
-## Manual Operations
-
-Checked, nothing needed: every environment.
-
-## Tasks
-
-None proposed: the Story's existing Tasks stand as they are.
-
-## Revisions
-
-No revisions yet.
-EOF
-      echo "Artifact written to /workspace/out/story_spec.md"
-    fi
-    exit 0
-    ;;
-
-  story_spec_review)
-    echo "Mock agent: story_spec_review scenario"
-    require_input draft_story_spec/story_spec.md
-    mkdir -p /workspace/out
-    cp "${WORKSPACE_IN}/draft_story_spec/story_spec.md" /workspace/out/story_spec.md
-    write_artifact "story_spec_review.md" "# Story spec review
-
-No flaws found: the drafted spec is approved unchanged.
-
-## Roadmap proposal
-
-None."
-    submit_decision "approved"
-    exit 0
-    ;;
-
   analyze)
     ITERATION=$(get_iteration)
     echo "Mock agent: analyze scenario — iteration=$ITERATION"
@@ -1430,13 +1332,13 @@ No flaws found: every Task of the set is merged, and the Story is approved uncha
   "")
     echo "ERROR: No scenario specified" >&2
     echo "Usage: mock-agent.sh <scenario> [options]" >&2
-    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, story_spec_draft, story_spec_review, analyze, task_spec_review, session_probe, story_plan, story_build, story_review" >&2
+    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, analyze, task_spec_review, session_probe, story_plan, story_build, story_review" >&2
     exit 1
     ;;
 
   *)
     echo "ERROR: Unknown scenario '$SCENARIO'" >&2
-    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, story_spec_draft, story_spec_review, analyze, task_spec_review, session_probe, story_plan, story_build, story_review" >&2
+    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, analyze, task_spec_review, session_probe, story_plan, story_build, story_review" >&2
     exit 1
     ;;
 esac

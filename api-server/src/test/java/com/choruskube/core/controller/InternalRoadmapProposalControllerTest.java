@@ -8,7 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.config.InternalAuthFilter;
-import com.choruskube.core.config.StoryDesignGraph;
+import com.choruskube.core.config.StoryRunGraph;
 import com.choruskube.core.model.Epic;
 import com.choruskube.core.model.GitRepo;
 import com.choruskube.core.model.GraphTemplate;
@@ -326,10 +326,10 @@ class InternalRoadmapProposalControllerTest extends SharedContextTest {
     }
 
     @Test
-    void validate_storyDesignRun_scopesNewItemsToTheStorysEpic() throws Exception {
+    void validate_storyRun_scopesNewItemsToTheStorysEpic() throws Exception {
         GitRepo project = new GitRepo();
-        project.setUrl("https://github.com/acme/story-design-proposal.git");
-        project.setName("acme/story-design-proposal");
+        project.setUrl("https://github.com/acme/story-run-proposal.git");
+        project.setName("acme/story-run-proposal");
         project.setSecrets("[]");
         project = gitRepoRepo.save(project);
         Epic epic = epicRepo.save(epic(project, "Story's Epic"));
@@ -337,18 +337,18 @@ class InternalRoadmapProposalControllerTest extends SharedContextTest {
         Epic otherEpic = epicRepo.save(epic(project, "Other Epic"));
         Story otherStory = storyRepo.save(story(otherEpic, "Other Story"));
 
-        GraphTemplate storyDesign = templateRepo
-                .findFirstByGraphIdOrderByVersionDesc(GraphIds.STORY_DESIGN)
+        GraphTemplate storyRun = templateRepo
+                .findFirstByGraphIdOrderByVersionDesc(GraphIds.STORY_RUN)
                 .orElseThrow();
-        TemplateNode draft = templateNodeRepo.findByGraphTemplateId(storyDesign.getId()).stream()
-                .filter(n -> StoryDesignGraph.DRAFT.equals(n.getLabel()))
+        TemplateNode plan = templateNodeRepo.findByGraphTemplateId(storyRun.getId()).stream()
+                .filter(n -> StoryRunGraph.PLAN.equals(n.getLabel()))
                 .findFirst()
                 .orElseThrow();
-        WorkflowRun run = makeRun(storyDesign);
+        WorkflowRun run = makeRun(storyRun);
         run.setStoryId(story.getId());
         run.setInputs("{\"software_project_id\":\"" + project.getId() + "\"}");
         run = runRepo.save(run);
-        NodeExecution exec = makeExec(run, draft, JOB_SECRET);
+        NodeExecution exec = makeExec(run, plan, JOB_SECRET);
         String route =
                 "/internal/runs/" + run.getId() + "/node-executions/" + exec.getId() + "/roadmap-proposal/validate";
 
@@ -358,7 +358,7 @@ class InternalRoadmapProposalControllerTest extends SharedContextTest {
                         .header("Authorization", "Bearer " + JOB_SECRET))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.mode").value("roadmap_extension"))
-                .andExpect(jsonPath("$.gateLabel").value(StoryDesignGraph.APPROVE))
+                .andExpect(jsonPath("$.gateLabel").value(StoryRunGraph.APPROVE_PLAN))
                 .andExpect(jsonPath("$.newTasks").value(2));
 
         mockMvc.perform(post(route)

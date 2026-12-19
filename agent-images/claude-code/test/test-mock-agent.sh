@@ -256,7 +256,7 @@ else
   ok "every mock push uses --force-with-lease"
 fi
 
-# --- Story Design / Task Delivery scenarios ---
+# --- Task Delivery scenarios ---
 # Run as a real subprocess like drift_recheck above: config.json and /workspace/out are swapped
 # for fixture paths, $WORKSPACE_IN points at a fake input root, and report-result is a stub that
 # records the decision the scenario submitted. The environment is a script node's: the
@@ -300,83 +300,22 @@ reset_sd_inputs() {
   echo '{}' > "$SD_CONFIG"
 }
 
-STORY_SECTIONS='## Context
-## Approach
+# A spec as analyze reads it: plan.md's Realises line names the ### headings above "## Tasks".
+cat > "$TESTDIR/spec_v1.md" <<'EOF'
 ## Architecture
+
+### Mock component
+
+### Runtime Flow
+
 ## Technical Decisions
-## Caveats
-## Testing Strategy
-## Manual Operations
+
+### Which path does the mock take
+
 ## Tasks
-## Revisions'
 
-# --- story_spec_draft: a first design writes the full spec with an empty Revisions log ---
-reset_sd_inputs
-run_sd story_spec_draft
-[ "$SD_RUN_RC" -eq 0 ] && ok "story_spec_draft exits 0 on a first design" \
-  || fail "story_spec_draft exits 0 on a first design ($SD_RUN_OUT)"
-[ "$(grep '^## ' "$SD_OUT/story_spec.md" 2>/dev/null)" = "$STORY_SECTIONS" ] \
-  && ok "story_spec_draft writes the nine spec sections in order" \
-  || fail "story_spec_draft writes the nine spec sections in order ($(grep '^## ' "$SD_OUT/story_spec.md" 2>/dev/null))"
-[ "$(tail -n 1 "$SD_OUT/story_spec.md" 2>/dev/null)" = "No revisions yet." ] \
-  && ok "a first design's Revisions section reads 'No revisions yet.'" \
-  || fail "a first design's Revisions section reads 'No revisions yet.'"
-[ -z "$SD_RUN_DECISION" ] && ok "story_spec_draft submits no decision (its edge is unconditional)" \
-  || fail "story_spec_draft submits no decision (got '$SD_RUN_DECISION')"
-cp "$SD_OUT/story_spec.md" "$TESTDIR/spec_v1.md" 2>/dev/null || true
-
-# --- story_spec_draft: a revision edits the staged spec and appends one Revisions entry ---
-reset_sd_inputs
-mkdir -p "$SD_IN/run_input"
-cp "$TESTDIR/spec_v1.md" "$SD_IN/run_input/story_spec.md" 2>/dev/null || true
-run_sd story_spec_draft
-TODAY=$(date -u +%F)
-[ "$SD_RUN_RC" -eq 0 ] && ok "story_spec_draft exits 0 on a revision" \
-  || fail "story_spec_draft exits 0 on a revision ($SD_RUN_OUT)"
-grep -qx "### v2 — $TODAY" "$SD_OUT/story_spec.md" 2>/dev/null \
-  && ok "the first revision adds a v2 entry dated today" \
-  || fail "the first revision adds a v2 entry dated today ($(tail -n 5 "$SD_OUT/story_spec.md" 2>/dev/null))"
-grep -qx "No revisions yet." "$SD_OUT/story_spec.md" 2>/dev/null \
-  && fail "the first revision replaces 'No revisions yet.'" \
-  || ok "the first revision replaces 'No revisions yet.'"
-V1_KEPT=$(grep -vx 'No revisions yet.' "$TESTDIR/spec_v1.md" || true)
-V1_KEPT_LINES=$(printf '%s\n' "$V1_KEPT" | wc -l | tr -d ' ')
-[ -n "$V1_KEPT" ] && [ "$(head -n "$V1_KEPT_LINES" "$SD_OUT/story_spec.md" 2>/dev/null)" = "$V1_KEPT" ] \
-  && ok "the first revision keeps every other line of the current spec, in place" \
-  || fail "the first revision keeps every other line of the current spec, in place"
-[ "$(grep '^## ' "$SD_OUT/story_spec.md" 2>/dev/null)" = "$STORY_SECTIONS" ] \
-  && ok "a revision keeps the nine spec sections in order" \
-  || fail "a revision keeps the nine spec sections in order"
-cp "$SD_OUT/story_spec.md" "$TESTDIR/spec_v2.md" 2>/dev/null || true
-
-cp "$TESTDIR/spec_v2.md" "$SD_IN/run_input/story_spec.md" 2>/dev/null || true
-run_sd story_spec_draft
-[ "$(grep '^### v[0-9]' "$SD_OUT/story_spec.md" 2>/dev/null)" = "### v2 — $TODAY
-### v3 — $TODAY" ] \
-  && ok "a second revision appends v3 after the v2 entry" \
-  || fail "a second revision appends v3 after the v2 entry ($(grep '^### v' "$SD_OUT/story_spec.md" 2>/dev/null))"
-
-# --- story_spec_review: approves the drafter's spec unchanged ---
-reset_sd_inputs
-mkdir -p "$SD_IN/draft_story_spec"
-cp "$TESTDIR/spec_v1.md" "$SD_IN/draft_story_spec/story_spec.md" 2>/dev/null || true
-run_sd story_spec_review
-[ "$SD_RUN_RC" -eq 0 ] && ok "story_spec_review exits 0" \
-  || fail "story_spec_review exits 0 ($SD_RUN_OUT)"
-cmp -s "$SD_OUT/story_spec.md" "$TESTDIR/spec_v1.md" \
-  && ok "story_spec_review writes the drafter's spec as the reviewed copy" \
-  || fail "story_spec_review writes the drafter's spec as the reviewed copy"
-grep -qx "## Roadmap proposal" "$SD_OUT/story_spec_review.md" 2>/dev/null \
-  && ok "story_spec_review writes review notes with a Roadmap proposal section" \
-  || fail "story_spec_review writes review notes with a Roadmap proposal section"
-[ "$SD_RUN_DECISION" = "approved" ] && ok "story_spec_review submits approved" \
-  || fail "story_spec_review submits approved (got '$SD_RUN_DECISION')"
-
-reset_sd_inputs
-run_sd story_spec_review
-[ "$SD_RUN_RC" -ne 0 ] && [ -z "$SD_RUN_DECISION" ] \
-  && ok "story_spec_review without a drafted spec fails before deciding" \
-  || fail "story_spec_review without a drafted spec fails before deciding (rc=$SD_RUN_RC decision='$SD_RUN_DECISION')"
+None proposed.
+EOF
 
 # --- analyze: the Task title's marker picks the decision and the files that go with it ---
 run_analyze() {

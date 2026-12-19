@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.StorySpecFixtures;
+import com.choruskube.core.TaskRunFixtures;
 import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.dto.CreateDependencyRequest;
 import com.choruskube.core.dto.EpicRequest;
@@ -415,10 +416,7 @@ class StoryRunServiceTest extends SharedContextTest {
     }
 
     private UUID storyDesignTemplateId() {
-        return templateRepo
-                .findFirstByGraphIdOrderByVersionDesc(GraphIds.STORY_DESIGN)
-                .orElseThrow()
-                .getId();
+        return TaskRunFixtures.templateId(jdbc, GraphIds.STORY_DESIGN);
     }
 
     private UUID insertRun(UUID templateId, String status, Instant createdAt) {

@@ -143,7 +143,7 @@ public class RunControllerTest extends SharedContextTest {
 
     @ParameterizedTest
     @CsvSource({
-        "story-design, Starts from a Story",
+        "story-design, Retired:",
         "task-delivery, Starts from a Task",
         "story-run, Starts from a Story: use Start run"
     })

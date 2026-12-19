@@ -1,9 +1,7 @@
 package com.choruskube.core.config.e2e;
 
-import com.choruskube.core.config.BaseStoryDesignSeeder;
 import com.choruskube.core.config.BaseStoryRunSeeder;
 import com.choruskube.core.config.BaseTaskDeliverySeeder;
-import com.choruskube.core.config.StoryDesignGraph;
 import com.choruskube.core.config.StoryRunGraph;
 import com.choruskube.core.config.TaskDeliveryGraph;
 import com.choruskube.core.config.TemplateWriter;
@@ -246,13 +244,12 @@ public class E2eTestDataSeeder implements ApplicationRunner {
 
         seedRoadmapImperativeLinks(mockSuccess);
 
-        seedStoryDesignCopy();
         seedTaskDeliveryCopy();
         seedStoryRunCopy();
 
         writer.finish();
 
-        log.info("E2eTestDataSeeder: seeded 4 git repos, 1 repo group, and 32 E2E templates");
+        log.info("E2eTestDataSeeder: seeded 4 git repos, 1 repo group, and 31 E2E templates");
     }
 
     private void seedDemoRepoGroup() {
@@ -1059,25 +1056,10 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         endAfter(t, runComplete);
     }
 
-    // --- Story Design and Task Delivery: the production graphs, with the mock agent in each agent node ---
+    // --- Task Delivery and Story Run: the production graphs, with the mock agent in each agent node ---
     //
     // Server-started runs use these copies (E2eTemplateGraphIdResolver). Each keeps production's
     // graph, input schema and prompt key, so a run resolves its Story's repos as it does for users.
-
-    private void seedStoryDesignCopy() {
-        GraphTemplate t = copyTemplate(
-                E2eTemplateGraphIdResolver.STORY_DESIGN_COPY,
-                BaseStoryDesignSeeder.INPUT_SCHEMA,
-                "story_request",
-                "E2E test: Story Design with mock-agent.sh drafting and reviewing the Story spec");
-        StoryDesignGraph.seed(
-                writer,
-                t,
-                Map.of(
-                        StoryDesignGraph.DRAFT, mockAgentNode("story_spec_draft"),
-                        StoryDesignGraph.REVIEW,
-                                mockAgentNode("story_spec_review --expect-input draft_story_spec/story_spec.md")));
-    }
 
     // Test keeps production's run-all-tests: the seeded repos declare no test command, which it
     // reports as a pass.

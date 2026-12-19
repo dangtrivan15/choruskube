@@ -8,10 +8,9 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Records approved Story Design and story runs as spec versions, and backfills any version recorded
- * before review capture existed. Polling rather than hooking the gate's finalize paths also covers
- * a crash between completion and the write; every step is idempotent, so a concurrent pass or
- * replica repeats them harmlessly.
+ * Records completed story runs as spec versions. Polling rather than hooking the gate's finalize
+ * paths also covers a crash between completion and the write; recording is idempotent, so a
+ * concurrent pass or replica repeats it harmlessly.
  */
 @Component
 @ConditionalOnProperty(name = "choruskube.story-spec.enabled", havingValue = "true", matchIfMissing = true)
@@ -34,14 +33,6 @@ public class StorySpecReconciler {
             }
         } catch (Exception e) {
             log.error("StorySpecReconciler could not record approved Story specs: {}", e.getMessage(), e);
-        }
-        try {
-            int backfilled = lifecycle.backfillReviews();
-            if (backfilled > 0) {
-                log.info("StorySpecReconciler backfilled {} Story spec version review(s)", backfilled);
-            }
-        } catch (Exception e) {
-            log.error("StorySpecReconciler could not backfill Story spec version reviews: {}", e.getMessage(), e);
         }
     }
 }

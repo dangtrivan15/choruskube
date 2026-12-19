@@ -10,7 +10,6 @@ import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.model.Epic;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.Story;
-import com.choruskube.core.model.Task;
 import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatusGroups;
@@ -20,11 +19,8 @@ import com.choruskube.core.repository.StoryRepository;
 import com.choruskube.core.repository.TaskRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import jakarta.persistence.EntityManager;
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -116,7 +112,7 @@ public class StoryRunService {
 
     /**
      * Each Story's newest run of the Story Run template, any status, for the Stories that have one. A
-     * soft-deleted run never counts: deleting a failed run is how a person releases its Story.
+     * soft-deleted run never counts.
      */
     @Transactional(readOnly = true)
     public Map<UUID, WorkflowRun> latestStoryRuns(Collection<UUID> storyIds) {
@@ -152,7 +148,9 @@ public class StoryRunService {
 
         Map<String, Object> inputs = new LinkedHashMap<>();
         inputs.put("software_project_id", epic.getSoftwareProjectId().toString());
-        inputs.put("story_request", StoryRequests.compose(story, epic, tasksOldestFirst(storyId)));
+        inputs.put(
+                "story_request",
+                StoryRequests.compose(story, epic, taskRepo.findByStoryIdOrderByCreatedAtAsc(storyId)));
         inputs.put("story_id", storyId.toString());
         inputs.put("epic_id", epic.getId().toString());
         String stagingRefs = specService
@@ -203,12 +201,6 @@ public class StoryRunService {
                 run.getStatus() == WorkflowRunStatus.completed
                         ? "Story's run " + run.getId() + " completed but its spec version is not recorded yet"
                         : "Story already has a live run: " + run.getId());
-    }
-
-    private List<Task> tasksOldestFirst(UUID storyId) {
-        List<Task> tasks = new ArrayList<>(taskRepo.findByStoryIdOrderByCreatedAtDesc(storyId));
-        Collections.reverse(tasks);
-        return tasks;
     }
 
     private void requireStory(UUID storyId) {

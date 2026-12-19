@@ -3,6 +3,7 @@ package com.choruskube.core.service;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.choruskube.core.SharedContextTest;
+import com.choruskube.core.TaskRunFixtures;
 import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.dto.EpicRequest;
 import com.choruskube.core.dto.StoryRequest;
@@ -16,7 +17,6 @@ import com.choruskube.core.model.enums.BlockableItemType;
 import com.choruskube.core.model.enums.WorkItemStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
 import com.choruskube.core.repository.GitRepoRepository;
-import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.util.RepoNameUtil;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -57,9 +57,6 @@ class StoryRunEligibilityTest extends SharedContextTest {
 
     @Autowired
     private GitRepoRepository gitRepoRepo;
-
-    @Autowired
-    private GraphTemplateRepository templateRepo;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -245,7 +242,7 @@ class StoryRunEligibilityTest extends SharedContextTest {
         Map<UUID, String> effective = new HashMap<>(candidateStatuses);
         effective.putAll(externalStatuses);
         EpicReadinessAssembler.Assembly assembly =
-                new EpicReadinessAssembler.Assembly(Map.of(), List.of(), List.of(), edges, Map.of(), effective);
+                new EpicReadinessAssembler.Assembly(Map.of(), List.of(), List.of(), edges, effective);
         return StoryRunEligibility.isStartable(story, candidates, assembly, storiesWithLiveRun, latestRuns);
     }
 
@@ -316,10 +313,7 @@ class StoryRunEligibilityTest extends SharedContextTest {
 
     private UUID insertRun(UUID storyId, String graphId, String status, Instant createdAt) {
         entityManager.flush();
-        UUID templateId = templateRepo
-                .findFirstByGraphIdOrderByVersionDesc(graphId)
-                .orElseThrow()
-                .getId();
+        UUID templateId = TaskRunFixtures.templateId(jdbc, graphId);
         return jdbc.queryForObject(
                 "INSERT INTO workflow_run (graph_template_id, status, story_id, created_at)"
                         + " VALUES (?, CAST(? AS workflow_run_status), ?, CAST(? AS timestamptz)) RETURNING id",

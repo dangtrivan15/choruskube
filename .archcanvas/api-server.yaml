@@ -97,7 +97,7 @@ nodes:
       - api-server/src/main/java/com/choruskube/core/service/DefaultEpicService.java
       - api-server/src/main/java/com/choruskube/core/service/DefaultStoryService.java
       - api-server/src/main/java/com/choruskube/core/service/DefaultTaskService.java
-      - api-server/src/main/java/com/choruskube/core/service/StoryDesignService.java
+      - api-server/src/main/java/com/choruskube/core/service/StoryRunService.java
       - api-server/src/main/java/com/choruskube/core/service/RoadmapProposalValidator.java
       - api-server/src/main/java/com/choruskube/core/service/DefaultRoadmapCandidateMaterializer.java
   - id: autopilot

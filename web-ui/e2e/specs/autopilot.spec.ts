@@ -307,7 +307,7 @@ test.describe("Autopilot", () => {
     });
     expect(status.nextUp.some((ref) => ref.storyId === story.id)).toBe(false);
     expect(status.whyIdle).toContain(
-      `Story run ${run.id} for '${story.title}' was cancelled — start it again from the Story page or delete the run`,
+      `Story run ${run.id} for '${story.title}' was cancelled — start it again from the Story page`,
     );
 
     await autopilotPage.goto();

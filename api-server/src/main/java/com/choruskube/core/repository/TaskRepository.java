@@ -16,6 +16,8 @@ import org.springframework.data.repository.query.Param;
 public interface TaskRepository extends JpaRepository<Task, UUID>, JpaSpecificationExecutor<Task> {
     List<Task> findByStoryIdOrderByCreatedAtDesc(UUID storyId);
 
+    List<Task> findByStoryIdOrderByCreatedAtAsc(UUID storyId);
+
     /**
      * {@code SELECT ... FOR UPDATE} on one Task, held until the surrounding transaction ends. Used
      * by every path that starts a workflow run for a Task, so the manual Start button and the

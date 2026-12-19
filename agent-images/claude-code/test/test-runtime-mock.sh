@@ -79,14 +79,14 @@ run_rt env
   && [ "$(r .error)" = "mock runtime: the prompt names no scenario (a line 'mock-runtime: <scenario> [args]')" ] \
   && ok "run without a directive writes an error result" || fail "run without a directive ($(cat "$RESULT" 2>/dev/null))"
 
-# story_spec_draft
+# success
 rm -rf "$WS/out"/*
-write_req $'Some preamble\nmock-runtime: story_spec_draft\nmore'
+write_req $'Some preamble\nmock-runtime: success\nmore'
 run_rt env
-[ "$(r .outcome)" = completed ] && [ "$(r .final_text)" = "mock story_spec_draft done" ] \
+[ "$(r .outcome)" = completed ] && [ "$(r .final_text)" = "mock success done" ] \
   && [ "$(r .session_id)" = "mock-session-exec-1" ] && [ "$(r .turns)" = 1 ] && [ "$(r .cost_usd)" = 0 ] \
-  && [ "$(r .error)" = null ] && [ -s "$WS/out/story_spec.md" ] \
-  && ok "run story_spec_draft writes out/story_spec.md and completes" || fail "story_spec_draft ($(cat "$RESULT" 2>/dev/null) $(cat "$TESTDIR/stderr"))"
+  && [ "$(r .error)" = null ] && [ -s "$WS/out/result.txt" ] \
+  && ok "run success writes out/result.txt and completes" || fail "success ($(cat "$RESULT" 2>/dev/null) $(cat "$TESTDIR/stderr"))"
 
 # analyze, iteration 2
 mkdir -p "$WS/in/run_input"

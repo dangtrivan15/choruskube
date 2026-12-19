@@ -1942,7 +1942,7 @@ class AutopilotServiceTest {
                 .containsExactly(tuple(cancelled.id(), run.getId(), "story"));
         assertThat(published.whyIdle())
                 .contains("Story run " + run.getId()
-                        + " for 'Checkout' was cancelled — start it again from the Story page or delete the run");
+                        + " for 'Checkout' was cancelled — start it again from the Story page");
     }
 
     @Test
@@ -2096,8 +2096,8 @@ class AutopilotServiceTest {
                 .containsExactly(
                         tuple(null, "Run: Checkout", failed.getId(), "failed", held.id(), held.epicId(), "story"));
         assertThat(status.whyIdle())
-                .contains("Story run " + failed.getId()
-                        + " for 'Checkout' failed — start it again from the Story page or delete the run");
+                .contains(
+                        "Story run " + failed.getId() + " for 'Checkout' failed — start it again from the Story page");
     }
 
     @Test
@@ -2428,8 +2428,7 @@ class AutopilotServiceTest {
                             any()))
                     // The readiness map and the edge list are shared across Epics on purpose: the
                     // service merges them anyway, and a superset changes no assertion here.
-                    .thenReturn(new EpicReadinessAssembler.Assembly(
-                            readiness, List.of(), List.of(), edges, Map.of(), statuses));
+                    .thenReturn(new EpicReadinessAssembler.Assembly(readiness, List.of(), List.of(), edges, statuses));
         }
         return new AutopilotService(
                 autopilotRepo,

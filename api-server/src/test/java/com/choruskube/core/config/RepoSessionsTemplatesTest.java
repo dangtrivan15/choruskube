@@ -21,7 +21,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 class RepoSessionsTemplatesTest extends SharedContextTest {
 
     private static final Map<String, Integer> LATEST_VERSION = Map.of(
-            GraphIds.STORY_DESIGN, BaseStoryDesignSeeder.VERSION,
             GraphIds.TASK_DELIVERY, BaseTaskDeliverySeeder.VERSION,
             GraphIds.FEATURE_DEVELOPMENT, BaseFeatureDevSeeder.CURRENT_VERSION,
             GraphIds.ROADMAP_PROVISIONER, BaseRoadmapProvisionerSeeder.VERSION,
@@ -29,7 +28,6 @@ class RepoSessionsTemplatesTest extends SharedContextTest {
 
     /** The node in each template that explores the repos before writing. */
     private static final Map<String, String> EXPLORING_NODE = Map.ofEntries(
-            entry(GraphIds.STORY_DESIGN, StoryDesignGraph.DRAFT),
             entry(GraphIds.TASK_DELIVERY, TaskDeliveryGraph.ANALYZE),
             entry(GraphIds.FEATURE_DEVELOPMENT, "draft_spec_and_plan"),
             entry(GraphIds.ROADMAP_PROVISIONER, "roadmap_analyzer"),
@@ -154,7 +152,7 @@ class RepoSessionsTemplatesTest extends SharedContextTest {
         latestNodes().stream()
                 .filter(n -> n.label().equals(TaskDeliveryGraph.IMPLEMENT))
                 .forEach(nodes::add);
-        assertThat(nodes).as("five exploring nodes and two Implement nodes").hasSize(7);
+        assertThat(nodes).as("four exploring nodes and two Implement nodes").hasSize(6);
         assertThat(nodes).allSatisfy(n -> assertThat(n.collapsedPrompt())
                 .as("%s: the root loads a deferred tool only by searching for its name", n.name())
                 .contains("`ask_repos`"));

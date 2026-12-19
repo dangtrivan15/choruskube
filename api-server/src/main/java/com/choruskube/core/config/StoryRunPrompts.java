@@ -1,7 +1,6 @@
 package com.choruskube.core.config;
 
-// A prompt edit reaches a database only with a BaseStoryRunSeeder.VERSION bump, and an edit to
-// REPOSITORY_PARAGRAPH with a BaseStoryDesignSeeder.VERSION bump too: Story Design embeds it.
+// A prompt edit reaches a database only with a BaseStoryRunSeeder.VERSION bump.
 final class StoryRunPrompts {
 
     static final String REPOSITORY_PARAGRAPH = """

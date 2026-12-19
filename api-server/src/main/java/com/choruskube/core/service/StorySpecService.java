@@ -1,31 +1,23 @@
 package com.choruskube.core.service;
 
-import com.choruskube.core.config.StoryDesignGraph;
 import com.choruskube.core.exception.NotFoundException;
-import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.StorySpecVersion;
 import com.choruskube.core.model.WorkflowRun;
-import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatusGroups;
-import com.choruskube.core.repository.NodeExecutionRepository;
 import com.choruskube.core.repository.StoryRepository;
 import com.choruskube.core.repository.StorySpecVersionMetaView;
 import com.choruskube.core.repository.StorySpecVersionRepository;
-import com.choruskube.core.repository.StorySpecVersionReviewView;
 import com.choruskube.core.repository.StoryVersionView;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.Comparator;
-import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
-import java.util.function.BinaryOperator;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,17 +32,12 @@ public class StorySpecService {
     private final StorySpecVersionRepository versionRepo;
     private final StoryRepository storyRepo;
     private final WorkflowRunRepository runRepo;
-    private final NodeExecutionRepository execRepo;
 
     public StorySpecService(
-            StorySpecVersionRepository versionRepo,
-            StoryRepository storyRepo,
-            WorkflowRunRepository runRepo,
-            NodeExecutionRepository execRepo) {
+            StorySpecVersionRepository versionRepo, StoryRepository storyRepo, WorkflowRunRepository runRepo) {
         this.versionRepo = versionRepo;
         this.storyRepo = storyRepo;
         this.runRepo = runRepo;
-        this.execRepo = execRepo;
     }
 
     @Transactional(readOnly = true)
@@ -73,12 +60,6 @@ public class StorySpecService {
         return versionRepo.findMetaByStoryIdOrderByVersionAsc(storyId);
     }
 
-    /** Each version's final review, oldest first, without its spec text. */
-    @Transactional(readOnly = true)
-    public List<StorySpecVersionReviewView> reviews(UUID storyId) {
-        return versionRepo.findReviewsByStoryIdOrderByVersionAsc(storyId);
-    }
-
     @Transactional(readOnly = true)
     public StorySpecVersion version(UUID storyId, int v) {
         return versionRepo
@@ -89,8 +70,7 @@ public class StorySpecService {
     /**
      * Idempotent on {@code runId}: a repeated call returns the row the first one wrote, review
      * included. {@code finalReviewOrNull} is the run's final review text, or null when it had none;
-     * either way the row is captured immediately, so it never needs the backfill that an earlier,
-     * pre-capture version still does.
+     * either way the row is captured immediately, or retention never expires the run's tree.
      */
     @Transactional
     public StorySpecVersion recordApproved(UUID storyId, UUID runId, String content, String finalReviewOrNull) {
@@ -114,29 +94,9 @@ public class StorySpecService {
         return versionRepo.save(row);
     }
 
-    /**
-     * Writes {@code finalReviewOrNull} only while the version is still uncaptured. Returns whether
-     * it wrote: false means a concurrent pass (or an earlier call) already captured this version.
-     */
-    @Transactional
-    public boolean captureReview(UUID versionId, String finalReviewOrNull) {
-        return versionRepo.captureReview(versionId, finalReviewOrNull, Instant.now()) > 0;
-    }
-
-    /** Versions recorded before review capture existed, oldest first so the backfill order is stable. */
-    @Transactional(readOnly = true)
-    public List<StorySpecVersionMetaView> uncapturedReviews() {
-        return versionRepo.findMetaByReviewCapturedAtIsNullOrderByApprovedAtAsc();
-    }
-
     @Transactional(readOnly = true)
     public Optional<WorkflowRun> openDesignRun(UUID storyId) {
         return openDesignRuns(List.of(storyId)).stream().findFirst();
-    }
-
-    @Transactional(readOnly = true)
-    public Set<UUID> storiesWithOpenDesignRun(Collection<UUID> storyIds) {
-        return openDesignRunIds(storyIds).keySet();
     }
 
     /** Story id to its open design run's id, for the Stories that have one. */
@@ -147,26 +107,6 @@ public class StorySpecService {
             byStory.putIfAbsent(run.getStoryId(), run.getId());
         }
         return byStory;
-    }
-
-    /**
-     * Each Story's newest design run, for the Stories that have one, in one query. A soft-deleted
-     * run never counts: deleting a failed run is how a human releases its Story to the Autopilot.
-     */
-    @Transactional(readOnly = true)
-    public Map<UUID, WorkflowRun> latestDesignRuns(Collection<UUID> storyIds) {
-        if (storyIds.isEmpty()) {
-            return Map.of();
-        }
-        Comparator<WorkflowRun> newest = Comparator.comparing(
-                        WorkflowRun::getCreatedAt, Comparator.nullsFirst(Comparator.naturalOrder()))
-                .thenComparing(WorkflowRun::getId);
-        Map<UUID, WorkflowRun> latest = new HashMap<>();
-        for (WorkflowRun run : runRepo.findByStoryIdInAndStatusInAndDeletedAtIsNull(
-                storyIds, EnumSet.allOf(WorkflowRunStatus.class))) {
-            latest.merge(run.getStoryId(), run, BinaryOperator.maxBy(newest));
-        }
-        return latest;
     }
 
     /** A Story's spec version and open design run, as the Story responses report them. */
@@ -188,16 +128,6 @@ public class StorySpecService {
             states.put(storyId, new DesignState(versions.get(storyId), openRuns.get(storyId)));
         }
         return states;
-    }
-
-    /**
-     * The execution whose output a design run's approval adopts: its latest completed Story Spec
-     * Review. Empty when the run never completed one.
-     */
-    @Transactional(readOnly = true)
-    public Optional<NodeExecution> finalReview(UUID designRunId) {
-        return execRepo.findFirstByWorkflowRunIdAndLabelAndStatusOrderByIterationDesc(
-                designRunId, StoryDesignGraph.REVIEW, NodeExecutionStatus.completed);
     }
 
     private List<WorkflowRun> openDesignRuns(Collection<UUID> storyIds) {
