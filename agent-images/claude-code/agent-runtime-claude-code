@@ -254,9 +254,19 @@ claude_rt_start_pulse() {
   [ -n "${RT_PROGRESS_FILE:-}" ] || return 0
   local pulse
   pulse="$(dirname "$RT_PROGRESS_FILE")/transcripts-pulse.jsonl"
-  while sleep "${CLAUDE_RT_PULSE_SECS:-30}"; do
-    claude_rt_pulse_once "$HOME/.claude/projects" "$pulse" "$CLAUDE_RT_STATE/pulse.count"
-  done </dev/null >/dev/null 2>&1 &
+  # The sleep runs under wait so TERM reaches the loop at once and the trap takes the sleep with it;
+  # the image has no procps to find the sleep afterwards.
+  (
+    sp=""
+    trap '[ -z "$sp" ] || kill "$sp" 2>/dev/null; exit 0' TERM
+    while :; do
+      sleep "${CLAUDE_RT_PULSE_SECS:-30}" &
+      sp=$!
+      wait "$sp" || true
+      sp=""
+      claude_rt_pulse_once "$HOME/.claude/projects" "$pulse" "$CLAUDE_RT_STATE/pulse.count"
+    done
+  ) </dev/null >/dev/null 2>&1 &
   echo "$!" > "$CLAUDE_RT_STATE/pulse.pid" || true
   return 0
 }
@@ -264,8 +274,7 @@ claude_rt_start_pulse() {
 claude_rt_stop_pulse() {
   local pid
   pid=$(cat "$CLAUDE_RT_STATE/pulse.pid" 2>/dev/null || true)
-  # The loop's in-flight sleep is its child and would outlive it for a full interval.
-  case "$pid" in '' | *[!0-9]*) ;; *) pkill -P "$pid" 2>/dev/null || true; kill "$pid" 2>/dev/null || true ;; esac
+  case "$pid" in '' | *[!0-9]*) ;; *) kill "$pid" 2>/dev/null || true ;; esac
   rm -f "$CLAUDE_RT_STATE/pulse.pid"
   return 0
 }

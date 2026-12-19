@@ -349,6 +349,21 @@ PATH="$BIN:$PATH" HEARTBEAT_COUNTER_FILE="$TESTDIR/hb.counter" AGENT_PROGRESS_FI
 [ -s "$HBLOG" ] && ok "send-heartbeat posts on transcript growth alone" || fail "send-heartbeat ignored the pulse"
 rm -f "$BIN/curl"
 
+# Stopping the pulse takes its in-flight sleep with it, with no pkill on the image's PATH.
+SHIM="$TESTDIR/nopkill-bin"; mkdir -p "$SHIM"; REAL_SLEEP=$(command -v sleep)
+printf '#!/bin/bash\nexit 1\n' > "$SHIM/pkill"
+printf '#!/bin/bash\necho $$ >> "%s"\nexec "%s" "$@"\n' "$TESTDIR/sleep.pids" "$REAL_SLEEP" > "$SHIM/sleep"
+chmod +x "$SHIM/pkill" "$SHIM/sleep"
+SPST="$TESTDIR/sp-state"; mkdir -p "$SPST"; : > "$TESTDIR/sleep.pids"
+( PATH="$SHIM:$PATH" RT_PROGRESS_FILE="$TESTDIR/sp-prog/progress.jsonl" CLAUDE_RT_STATE="$SPST" HOME="$TESTDIR/sp-home" CLAUDE_RT_PULSE_SECS=300 \
+    claude_rt_start_pulse
+  for _ in $(seq 50); do [ -s "$TESTDIR/sleep.pids" ] && break; "$REAL_SLEEP" 0.1; done
+  CLAUDE_RT_STATE="$SPST" claude_rt_stop_pulse )
+SPID=$(head -1 "$TESTDIR/sleep.pids")
+for _ in $(seq 50); do kill -0 "$SPID" 2>/dev/null || break; sleep 0.1; done
+[ -n "$SPID" ] && ! kill -0 "$SPID" 2>/dev/null && [ ! -e "$SPST/pulse.pid" ] \
+  && ok "pulse: stop takes the in-flight sleep with it (no pkill)" || { [ -z "$SPID" ] || kill "$SPID" 2>/dev/null || true; fail "pulse: sleep survived the stop"; }
+
 # --- log_progress and parse_claude_output, exercised through the adapter ---
 # /dev/stderr is /proc/self/fd/2, so `2>/dev/null > /dev/stderr` would discard every line.
 grep -F "2>/dev/null > /dev/stderr" "$ADAPTER" >/dev/null && fail "log_progress redirect order discards output" || ok "log_progress redirect order preserved"
