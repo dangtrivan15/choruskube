@@ -66,8 +66,8 @@ cd api-server && ./gradlew jacocoTestCoverageVerification
 - Use `set -euo pipefail` in all bash scripts
 - Agent entrypoint is `agent-images/agent-base/entrypoint.sh`, a vendor-neutral driver; the Claude Code runtime is the adapter `agent-images/claude-code/agent-runtime-claude-code`, which the driver calls through a JSON contract; the e2e image adds a second runtime, `agent-runtime-mock`, and the driver follows each runtime's `describe` (see `docs/decisions/2026-12-09---02-the-e2e-mock-is-a-second-agent-runtime.md` and `docs/decisions/2026-12-08---01-core-talks-to-an-agent-runtime-through-an-executable-contract.md`). The image's entrypoint is `agent-images/agent-base/session-loop`, which runs the driver once per node, cleans up between nodes, and calls the runtime's `reset` (see `docs/decisions/2026-12-11---01-an-agent-pod-outlives-its-node.md`). Changes to the loop, the driver or the Claude adapter affect all agent pods and ship via the published agent images; `agent-runtime-mock` ships only in `claude-code:e2e` and affects only e2e pods
 - Every agent image is a stable base plus a files image copied in last: `claude-code` is `claude-code-base` (`agent-base` plus the CLI) plus `claude-code-files` (`agent-base-files` plus the adapter), and the dev image (`agent-images/choruskube-dev`) puts a fuller toolchain between the two. A script belongs in a files stage, never a base stage: a changed layer rebuilds every layer after it. A files stage writes only root-owned paths under `/usr/local`, since copying it onto a base hands each of its directories its own owner and mode
-- Agent-facing CLI scripts (on PATH in the agent image): `report-result`, `fetch-github-token`, `check-decision`, `list-decisions`, `artifact`, `create-proposal`, `list-proposals`, `update-proposal`, `create-story`, `create-task`, `register-pr`, `check-prs`, `run-all-tests`, `get-roadmap-graph`, `update-task-status`, `create-dependency`, `create-milestone`, `propose-roadmap`
-- Entrypoint-only scripts: `send-heartbeat`, `send-callback`, `record-base`, `heavy-job-shim`, `sanitize-clone`, `agent-runtime-claude-code`
+- Agent-facing CLI scripts (on PATH in the agent image): `report-result`, `fetch-github-token`, `check-decision`, `list-decisions`, `artifact`, `create-proposal`, `list-proposals`, `update-proposal`, `create-story`, `create-task`, `register-pr`, `check-prs`, `run-all-tests`, `get-roadmap-graph`, `update-task-status`, `list-story-tasks`, `create-dependency`, `create-milestone`, `propose-roadmap`
+- Entrypoint-only scripts: `send-heartbeat`, `send-callback`, `record-base`, `heavy-job-shim`, `sanitize-clone`, `story-commit-check`, `agent-runtime-claude-code`
 - `repo-session-lib.sh`, `quota-lib.sh` and `repo-session/` belong to the Claude adapter and live in `agent-images/claude-code/`; the driver sources none of them
 - All scripts use `JOB_SECRET` Bearer auth for API calls, and reach the api-server through their Worker (`API_SERVER_URL` in `config.json` is the Worker's pod-facing root): the Worker checks the secret, then forwards with its own credential — see `docs/decisions/2026-12-10---03-an-agent-reaches-the-api-server-only-through-its-worker.md`
 - Agents access object storage through **presigned URLs** issued by the API server (`artifact` CLI) — object-store credentials never enter the pod
@@ -92,9 +92,10 @@ When running inside a ChorusKube agent container, the filesystem is:
 ├── in/                  # Input artifacts from predecessor nodes
 │   └── run_log.md       # Accumulated results from all prior nodes
 ├── out/                 # Output artifacts (write here, uploaded to object storage)
-└── repo/                # Single-repo run: the clone itself
-    ├── <repo-a>/        # Multi-repo run: one clone per repo, all peers
-    └── <repo-b>/
+├── repo/                # Single-repo run: the clone itself
+│   ├── <repo-a>/        # Multi-repo run: one clone per repo, all peers
+│   └── <repo-b>/
+└── worktrees/           # Story runs: one git worktree per Task (see system_prompt.md)
 ```
 
 - Read the node's configuration from `$CHORUSKUBE_CONFIG` when it is set, else `/workspace/config.json`: run context such as `run_id`, `node_execution_id`, `prompt`, `system_prompt`
@@ -103,6 +104,7 @@ When running inside a ChorusKube agent container, the filesystem is:
 - The run log at `/workspace/in/run_log.md` contains all prior node results
 - The agent's working directory is `/workspace/repo`. In a multi-repo run that is the *parent* of the clones, not a git repository — use absolute paths and `cd` into a repo before running git commands
 - Repos in a multi-repo run are **peers**; there is no primary or target repo. Branches, tests, and PRs are all per-repo
+- In a story run, each Task is built in `/workspace/worktrees/<clone dir>/<task id>` on branch `choruskube-run-<run id>-task-<task id>`; `/workspace/worktrees` is emptied between nodes, and the Worker's cleanup deletes a completed run's merged Tasks' branches (a blocked run keeps all its branches)
 
 ## Per-Repo Agent Configuration
 
@@ -158,7 +160,7 @@ The Claude runtime passes every clone to Claude Code as a working directory (`--
 - WebSocket events (STOMP) broadcast state changes — the web UI subscribes, never polls
 - Conditional routing uses the `decision` column on `node_execution` — edges with matching conditions are followed
 - **Templates are base-only** — no parent/child template inheritance. `git_repo_id` is a run input, not a template field. Templates are immutable seed data with no mutation endpoints
-- **Feature work runs as Story Design per Story plus Task Delivery per Task** — a Task starts only once its Story has an approved spec. A Task that finds the Story spec wrong escalates to the Story as a story conflict, and a revision is a new Story Design run, never a local override. Feature Development serves only runs started without a Task. See `docs/decisions/2026-11-01---01-design-per-story-deliver-per-task.md`
+- **Feature work runs as one story run per Story** — Plan, Approve Plan, Build (a coordinator delivers each Task in its own worktree and branch and merges them into one story branch per repo), Review, Test and Final Approval. A Task starts only through its Story's run and closes `done` when the run finishes with every pull request merged. Feature Development serves only runs started without a Story. See `docs/decisions/2026-12-19---01-story-runs.md`
 - **GitRepo is a first-class entity** — each org gets its own Kubernetes namespace with provisioned RBAC and network policies
 - **Single-tenant identity** — there is no OIDC provider in the OSS core. `SingleTenantResolver` / `SingleTenantUserInfoProvider` resolve every request to the seeded system org
 - **Core has no GitHub client** — a GitHub call the API server would need runs as a Worker step instead. `ControlPlaneGitHubCallsTest` fails the build on any production source naming the GitHub API. See `docs/decisions/2026-10-13---02-data-plane-credential-rule.md` and `docs/decisions/2026-11-13---01-the-open-source-worker-is-local-only.md`.

@@ -32,8 +32,8 @@ public class WorkflowRun {
     private UUID taskId;
 
     /**
-     * Set only on a Story's own runs (Story Design and Story Run); Task runs carry {@code taskId}.
-     * The query for completed design runs with no recorded version treats any run with this set as one.
+     * Set only on a Story's own runs; Task runs carry {@code taskId}. The query for completed runs
+     * whose plan is not yet recorded as a version treats any run with this set as one.
      */
     @Column(name = "story_id")
     private UUID storyId;

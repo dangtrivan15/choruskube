@@ -380,7 +380,7 @@ public class InternalRunService {
             gateRecheck.voidLiveForRun(runId, GateRecheckService.RUN_ENDED);
         }
         taskSettlement.closeIfSettledBy(run);
-        runService.announceEndedStoryDesign(run);
+        runService.announceEndedStoryRun(run);
         eventPublisher.publishRunStatusChanged(runId, status);
 
         if ("completed".equals(status)) {
@@ -1014,7 +1014,7 @@ public class InternalRunService {
 
     /**
      * Reads the Roadmap Graph View for the Epic that owns the calling run's own triggering Task
-     * (or a Story run's or Story Design run's Story) — lets an agent fetch its dependency context
+     * (or a story run's Story) — lets an agent fetch its dependency context
      * with no Epic ID at all, resolving it through {@link #resolveTriggeringEpicId} at request time rather
      * than relying on a client-side default computed once at pod start. {@code nodeExecId} is the
      * authenticated identifier on this route — {@code InternalAuthFilter} matches the caller's
@@ -1044,10 +1044,10 @@ public class InternalRunService {
 
     /**
      * Resolves the Epic that owns the run's triggering Task ({@code run.task_id -> Task.story_id
-     * -> Story.epic_id}) or, for a Story run or a Story Design run, its Story ({@code run.story_id ->
-     * Story.epic_id}). Empty when the run was started from neither. Shared by {@link
-     * #getGraphForTriggeringTask} and {@code RoadmapProposalValidator}'s scope rules, so both agree
-     * on which Epic a roadmap extension may anchor into.
+     * -> Story.epic_id}) or, for a run of a Story, its Story ({@code run.story_id -> Story.epic_id}).
+     * Empty when the run was started from neither. Shared by {@link #getGraphForTriggeringTask} and
+     * {@code RoadmapProposalValidator}'s scope rules, so both agree on which Epic a roadmap
+     * extension may anchor into.
      */
     @Transactional(readOnly = true)
     public Optional<UUID> resolveTriggeringEpicId(UUID runId) {

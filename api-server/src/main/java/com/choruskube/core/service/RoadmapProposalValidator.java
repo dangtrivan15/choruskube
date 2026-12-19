@@ -64,7 +64,7 @@ public class RoadmapProposalValidator {
      * person's import is a field here, so both callers share one rule walk.
      *
      * @param projectError reported once when anchors need a project the run cannot resolve
-     * @param triggeringEpicId non-null only for an extension from a Task or Story Design run; enables
+     * @param triggeringEpicId non-null only for an extension from a run of a Task or a Story; enables
      *     its scope rules
      * @param projectRepos non-null only when new Tasks must name a repo of the project
      * @param anchorsForbidden the error to report for any {@code existingId}, or null when allowed

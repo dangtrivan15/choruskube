@@ -8,7 +8,8 @@ import java.util.UUID;
 
 /**
  * @param autopilotId set when the Autopilot started this run, null when a person did
- * @param storySpecVersion the Story spec version a Task Delivery run planned against; null on other runs
+ * @param storySpecVersion the Story spec version an older per-Task run planned against; no run started now
+ *     sets it
  * @param artifactsExpiredAt when retention deleted the run's stored artifacts; null while they remain
  * @param edgeStates each template edge's derived state as the orchestrator last reported it; empty before any report
  * @param story set when the run has a Story and no Task; null otherwise, and null when that Story or its

@@ -797,8 +797,8 @@ export class TestApiClient {
   }
 
   /**
-   * Polls until the Story's spec is at `version` or later. An approved design run is recorded by
-   * the server's reconciler (every second in e2e), not by the approval itself.
+   * Polls until the Story's spec is at `version` or later. A completed story run's plan is recorded
+   * by the server's reconciler (every second in e2e), not by the approval itself.
    */
   async waitForStorySpecVersion(
     storyId: string,

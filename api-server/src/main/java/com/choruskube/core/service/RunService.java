@@ -446,7 +446,7 @@ public class RunService {
         runRepo.save(run);
         gateRecheck.voidLiveForRun(id, GateRecheckService.RUN_ENDED);
         taskSettlement.closeIfSettledBy(run);
-        announceEndedStoryDesign(run);
+        announceEndedStoryRun(run);
         auditSink.record(AuditSink.RUN_CANCELLED, "workflow_run", id, null);
 
         // Mark any non-terminal node executions as skipped so they don't
@@ -472,7 +472,7 @@ public class RunService {
      * cancelled or ends blocked changes them with no Story write to announce it. A completed one is
      * announced when its version is recorded.
      */
-    void announceEndedStoryDesign(WorkflowRun run) {
+    void announceEndedStoryRun(WorkflowRun run) {
         if (run.getStoryId() == null
                 || (run.getStatus() != WorkflowRunStatus.failed
                         && run.getStatus() != WorkflowRunStatus.cancelled
@@ -902,8 +902,8 @@ public class RunService {
      * Package-private method for review history — no org check.
      * Called from InternalRunService (same package).
      *
-     * <p>A Story Design run's loop history spans all of its Story's runs, so a revision's reviewer
-     * sees why earlier versions were decided and does not silently reverse them.
+     * <p>A Story's run's loop history spans all of its Story's runs, so a later run's reviewer sees
+     * why earlier versions were decided and does not silently reverse them.
      */
     List<ReviewHistoryResponse> getReviewHistoryInternal(UUID runId, String loopGroup) {
         List<NodeExecution> reviews;

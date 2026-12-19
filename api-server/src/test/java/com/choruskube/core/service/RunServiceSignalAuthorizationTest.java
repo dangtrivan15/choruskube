@@ -141,7 +141,7 @@ class RunServiceSignalAuthorizationTest {
         when(runRepo.findById(runId)).thenReturn(Optional.of(run));
         when(snapshotBuilder.buildSnapshotForRun(run))
                 .thenReturn("""
-                {"nodes":[{"template_node_id":"%s","label":"await_story_revision","executor_type":"human","config_overrides":{}}],
+                {"nodes":[{"template_node_id":"%s","label":"human_gate","executor_type":"human","config_overrides":{}}],
                  "edges":[{"source_node_id":"%s","target_node_id":"%s","condition":"resume"}]}""".formatted(templateNodeId, templateNodeId, UUID.randomUUID()));
 
         gate = new NodeExecution();

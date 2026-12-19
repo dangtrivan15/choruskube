@@ -3,13 +3,13 @@
 ## The Roadmap Page
 
 The **Roadmap** page organizes work as a three-level hierarchy: **Epics** contain **Stories**,
-and Stories contain **Tasks**. Only a Task can be started as a workflow run — Epics and Stories
-are containers whose status and progress are derived automatically from the Tasks underneath
-them. This closes the loop between business intent (an Epic) and execution (a Task's workflow
-run) without a separate "mark done" step at every level.
+and Stories contain **Tasks**. Work starts from a Story: one story run plans its Tasks, builds
+them and merges them. Epics' and Stories' status and progress are derived automatically from the
+Tasks underneath them. This closes the loop between business intent (an Epic) and execution (a
+Story's run) without a separate "mark done" step at every level.
 
-Navigate to **Roadmap** in the left sidebar to view your Epics, then drill down into a Story and
-a Task to start work.
+Navigate to **Roadmap** in the left sidebar to view your Epics, then drill down into a Story to
+start work.
 
 ## Creating an Epic
 
@@ -33,44 +33,39 @@ Click an Epic to open its detail view, which lists its Stories. Click **New Stor
   Project or motivation; it inherits both conceptually from its Epic.
 
 Click a Story to open its detail view, which lists its Tasks. Click **New Task** to add one, the
-same way. A Task is the leaf of the hierarchy and the only thing that can be started as a
-workflow run.
+same way. A Task is the leaf of the hierarchy; it is delivered by its Story's run, never started on
+its own.
 
-## Designing a Story
+## Running a Story
 
-A Story is designed once, and each of its Tasks is then delivered against that design. Open a
-Story's detail view and click **Design** to start a **Story Design** run: an agent drafts the
-Story's spec and a breakdown into Tasks, a reviewer agent iterates on it, and you approve it at
-**Approve Story Spec**. Approving records the spec as the Story's next version and creates the
-Tasks it proposed under the Story. Existing Tasks are never edited or removed.
+Open a Story's detail view and click **Start run** to start a **story run** against the Epic's
+Software Project. A Story with no Tasks can run too: its plan proposes them.
 
-The Story's Spec panel shows the current version, earlier versions, and a Revisions log. A Task
-that finds the spec wrong given the code as it is now sends a conflict back to the Story, and a
-revision run answers it. Click **Revise** to start a revision yourself, with guidance. Every
-revision goes through the same review and approval as the first design.
+- **Plan** writes a plan for the whole Story. It accounts for every open Task of the Story: it
+  keeps it, or drops it with a reason. It may also propose new Tasks.
+- You approve the plan at **Approve Plan**, or send it back with **redraft** and your guidance.
+  Approving creates the Tasks it proposes and fixes the run's Task set; the Tasks the plan drops
+  are deleted, and the gate lists them, each with its reason, before you approve.
+- **Build** builds each Task on its own branch and merges it into one story branch per repository,
+  then opens one pull request per repository. **Review** and **Test** check the whole Story, and
+  **Final Approval** merges the pull requests. Review or Build can send the Story back to Plan,
+  and every new plan passes **Approve Plan** again.
 
-## Starting and Restarting a Task
+While the run is live, each Task of its set shows its state in the run (planned, started, built,
+merged) on the board and on the Task's page. Each completed run records its approved plan as the
+Story's next version in the Story's **Spec** panel, and the next run of the Story plans from it.
 
-Open a Task's detail view and click **Start** to launch a Task Delivery run scoped to the Epic's
-Software Project. The Task moves to `in_progress` and the run appears immediately with a live
-status.
-
-**Start** is disabled, with the reason, while the Task's Story has no approved spec ("Story spec
-not approved yet") or its spec is being revised ("Story spec under revision"). The run records the
-spec version it planned against. Task Delivery begins with an **Analyze** step that plans the Task
-against the current code and decides whether it needs a Task-level spec of its own; see
-[Features](features).
-
-Every run a Task ever launches stays visible in its **Run History** list, newest first — restarting
-a Task after a failed or cancelled run does not lose the earlier attempt, it adds a new run
-alongside it. **Restart** appears once the Task's most recent run has failed or been cancelled.
+A Story has at most one live run. When its run fails or is cancelled, click **Start run** again;
+the Autopilot leaves such a Story for you. A run that ends `blocked` waited on work outside the
+Story, and the Autopilot starts the Story again once that work is done. Every run that worked on a
+Task stays in that Task's **Run History**, newest first. See [Features](features).
 
 ## Completing a Task
 
-Once a Task's most recent run finishes successfully, click **Complete** on the Task detail view to
-move it to `done`. Completion is gated on that most recent run being terminal — you cannot mark a
-Task done while a run is still in progress, and there is no way to mark a Task done without ever
-running it.
+A Task closes `done` when its Story's run merges it: the Task was merged into the story branch,
+and the run finishes with every pull request merged. A Task the run started but left unmerged
+goes back to `backlog` for the Story's next run. You cannot mark a Task done while its run is in
+progress, and there is no way to mark a Task done without a run.
 
 ### Closing a Task delivered elsewhere
 
@@ -82,8 +77,9 @@ once its latest run has ended.
 
 ChorusKube starts a short **Delivery Check** run of the Task. It does no agent work: its one gate
 checks that each pull request is merged into its repository's default branch, and when every one
-is, the run completes and the Task moves to `done`. A Task's blockers and its Story's spec are not
-checked, because this records work that already landed rather than starting any.
+is, the run completes and the Task moves to `done`. A Task's blockers are not checked, because
+this records work that already landed rather than starting any. A Task in a live story run's set
+cannot be closed this way.
 
 If a pull request is not merged, or merged into another branch, the check stops at its gate with
 the reason. Merge it and approve the gate to check again, or cancel the run and close the Task
@@ -91,9 +87,9 @@ again with the right pull requests.
 
 ## Status and Progress Are Derived, Not Set
 
-Only a Task has a status you set directly (`backlog` → `in_progress` → `done`, driven by
-starting and completing it). An Epic's and a Story's status is computed every time you view them
-from their descendant Tasks:
+Only a Task has a status of its own (`backlog` → `in_progress` → `done`, driven by its Story's
+run). An Epic's and a Story's status is computed every time you view them from their descendant
+Tasks:
 
 | Derived status | When it applies |
 |---|---|
@@ -103,7 +99,7 @@ from their descendant Tasks:
 
 Alongside the status, an Epic or Story also shows a **progress** count (e.g., "2/5 tasks done").
 There is no manual "mark done" or "reopen" action at the Epic or Story level — the only way to
-move a parent forward is to start and complete the Tasks underneath it.
+move a parent forward is to run its Stories.
 
 ## Editing and Deleting
 
@@ -158,12 +154,12 @@ line for its number says how and why.
 
 ## Best Practices
 
-- **Keep Tasks atomic**: one Task = one workflow run's worth of change. Avoid Tasks that bundle
-  many unrelated changes — they are harder to estimate and to review as a single run.
+- **Keep Tasks atomic**: a Task lands as one squashed commit on its Story's branch. Avoid Tasks
+  that bundle many unrelated changes — they are harder to estimate and to review as one commit.
 - **Write a clear Epic motivation**: agents read the Epic's motivation field as context when
   proposing Stories and Tasks. A well-written motivation produces better AI output than a vague
   title alone.
 - **Use Task descriptions as acceptance criteria**: write what "done" looks like so both humans
-  and AI agents know when a Task's run is complete.
+  and AI agents know when a Task is complete.
 - **Review completed Epics regularly**: once every Task under an Epic is `done`, it's a good
   signal to confirm the initiative actually shipped what was intended.

@@ -100,44 +100,50 @@ the **api-server** owns state and talks to the data stores. It holds no credenti
 
 Once a run completes, the orchestrator asks the api-server which repos the run touched and
 each one's default branch, then dispatches a cleanup step to the run's own Worker, which
-deletes each repo's run branch that is not ahead of its default branch. The Worker makes
-those GitHub calls itself, with the run's token from its own credential source; the
-api-server makes none. See
-[docs/decisions/2026-10-13---01-branch-cleanup-on-the-worker.md](docs/decisions/2026-10-13---01-branch-cleanup-on-the-worker.md).
+deletes each repo's run branch that is not ahead of its default branch. For a story run it
+also deletes the completed run's merged Tasks' branches; a blocked run keeps all its branches.
+The Worker makes those GitHub calls itself, with the run's token from its own credential
+source; the api-server makes none. See
+[docs/decisions/2026-10-13---01-branch-cleanup-on-the-worker.md](docs/decisions/2026-10-13---01-branch-cleanup-on-the-worker.md)
+and [2026-12-19---03](docs/decisions/2026-12-19---03-a-story-runs-task-branches-and-worktrees-are-platform-named-and-cleaned.md).
 
-## Task-triggered runs
+## Story runs
 
-A **Task Delivery** run is started from a roadmap **Task** — the leaf of the
-**Epic → Story → Task** hierarchy — rather than manually. A Task is startable only once its
-Story has an approved spec: a **Story Design** run, started once per Story, produces that spec and
-the Task breakdown, and each Task's Task Delivery run plans against it. A Task that finds the
-Story spec wrong escalates to the Story, and the revision is a new Story Design run. See
-[docs/decisions/2026-11-01---01-design-per-story-deliver-per-task.md](docs/decisions/2026-11-01---01-design-per-story-deliver-per-task.md).
-Feature Development remains for runs started without a Task.
+Roadmap work runs as one **story run** per **Story** — the middle level of the
+**Epic → Story → Task** hierarchy — started from the Story by a person or by the Autopilot.
+The Story Run template plans the Story, stops for a person at Approve Plan, then builds every
+Task of the approved plan in one Build node: a coordinator agent builds each Task in its own
+worktree and branch, and merges them into one story branch per repo. Review, Test and Final
+Approval then check and merge the whole Story. Approving the plan fixes the run's Task set and
+deletes the Tasks the plan leaves out; a Task closes `done` when the run finishes with every
+pull request merged, and a run whose work waits on unfinished work outside the Story ends
+`blocked`. See
+[docs/decisions/2026-12-19---01-story-runs.md](docs/decisions/2026-12-19---01-story-runs.md).
+Feature Development remains for runs started without a Story.
 
-Starting a Task composes the run's `feature_request` input deterministically: the task-start
-path (`DefaultTaskService`) walks the Task's parent Story and grandparent Epic and folds their
-titles, descriptions, and the Epic's motivation into `feature_request`, with the Task as the lead
-section and a labelled "Parent context" section beneath it. A blank or missing parent field is
-omitted rather than rendered as an empty header, so a Task with no ancestry content degrades to a
-Task-only prompt.
+Starting a Story composes the run's `story_request` input deterministically: the start path
+(`StoryRunService`) leads with the Story's title and description, adds a labelled "Parent
+context" section with its Epic's title, description and motivation, and lists the Story's
+existing Tasks with their statuses. A blank or missing parent field is omitted rather than
+rendered as an empty header. The plan the Story's last completed run recorded, if any, is staged
+as `story_spec.md`, so Plan builds on what earlier runs merged.
 
 This composition happens once, at start — it is a point-in-time snapshot, not a live view.
-To reach anything beyond it (the live ticket, open dependencies, sibling Tasks), the agent
-system prompt for a task-triggered run points every AI node at the roadmap CLI
-(`get-roadmap-graph`, which resolves this run's Epic server-side with no flags needed) as
-the source of truth for current state.
+To reach anything beyond it (open dependencies, other Stories of the Epic, the run's own Task
+set), the agent uses the roadmap CLI (`get-roadmap-graph`, which resolves this run's Epic
+server-side with no flags needed, and `list-story-tasks`) as the source of truth for current
+state.
 
 ## Roadmap proposals and gates
 
 Some workflow templates include a **human-approval gate configured to review roadmap
-changes** — the Final Approval of Feature Development and of Task Delivery, Story Design's
-Approve Story Spec, and the Roadmap Provisioner's own gate. A gate like this declares a
+changes** — the Final Approval of Feature Development, the Approve Plan and Final Approval of
+Story Run, and the Roadmap Provisioner's own gate. A gate like this declares a
 `materialize` mode in its config:
 
 - `roadmap_candidates` — the Roadmap Provisioner's mode: the proposal document
   describes wholly new Epic → Story → Task trees.
-- `roadmap_extension` — the mode of Feature Development, Task Delivery and Story Design:
+- `roadmap_extension` — the mode of Feature Development and Story Run:
   the proposal may extend the run's own Epic (when the run was started from a Task or a
   Story) with new Stories and Tasks,
   or introduce a genuinely separate new Epic, but may not attach new items under any
@@ -157,9 +163,11 @@ Because a gate like this makes roadmap creation the reviewer's decision, the dir
 roadmap-write routes (`create-proposal`, `update-proposal`, `create-story`,
 `create-task`, `create-dependency`, `create-milestone`) are refused for any run whose
 workflow declares a roadmap gate, with a message pointing at `propose-roadmap`
-instead; the read routes stay available. Every agent-facing roadmap route also verifies the calling
-node execution belongs to the run named in its path, so a caller cannot escape a
-run's rule by naming a different run's id.
+instead; the read routes stay available. The one exception is `create-task` from a story
+run's Build or Review for the run's own Story, which adds the new Task to the run's Task
+set. Every agent-facing roadmap route also verifies the calling node execution belongs to
+the run named in its path, so a caller cannot escape a run's rule by naming a different
+run's id.
 
 When the gate awaits a decision, the reviewer sees the proposal as an editable tree:
 anchors render read-only with their live titles, filled in only when the anchor
@@ -186,7 +194,7 @@ creation, and a close that fails is logged and never blocks completion.
 ## Merging pull requests on approval
 
 A human gate can declare `merge_pull_requests: <merge|squash|rebase>` in its config —
-the Final Approval of Feature Development and of Task Delivery declares `squash`. The
+the Final Approval of Feature Development and of Story Run declares `squash`. The
 method only takes effect on the `approved` decision; graph validation rejects the key on
 a node with no such decision, and an unknown method.
 
@@ -231,14 +239,16 @@ Inside an agent container the workspace is laid out as:
 ├── config.json   # run context of the pod's first node (read-only); each node's is at $CHORUSKUBE_CONFIG
 ├── in/           # input artifacts from predecessor nodes
 ├── out/          # outputs written here are uploaded to the object store
-└── repo/         # clone of the target git repo (if configured)
+├── repo/         # clone of the target git repo (if configured)
+└── worktrees/    # story runs: one git worktree per Task, emptied between nodes
 ```
 
 A node reads its task from `config.json`, does its work against `repo/`, and writes
 results to `out/`; downstream nodes receive them in their `in/`. A container may serve
 several nodes of its run in turn. Its `config.json` stays the first node's, so a node reads
-its own from `$CHORUSKUBE_CONFIG` when that is set, and between nodes `in/`, `out/`, `$HOME`
-apart from its download caches, and each repo but its git-ignored files are reset.
+its own from `$CHORUSKUBE_CONFIG` when that is set, and between nodes `in/`, `out/`,
+`worktrees/`, `$HOME` apart from its download caches, and each repo but its git-ignored files
+are reset.
 
 ### Who the presigned URL is signed for
 

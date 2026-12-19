@@ -700,7 +700,7 @@ class ArtifactResolutionServiceTest {
         // reviewerType null: a human gate that resumes an earlier node passes its attachments on this way.
         ManifestFixture f = new ManifestFixture();
         f.gateWithoutReviewHistoryRoutedHere(
-                "await_story_revision",
+                "supervisor",
                 "human",
                 "{\"human_guidance.md\":\"system/runs/r/gate-attachments/g2/human_guidance.md\"}");
         f.stub();
@@ -708,9 +708,7 @@ class ArtifactResolutionServiceTest {
         InputArtifactManifest manifest = service.resolveInputArtifactManifest(f.runId, f.execId);
 
         assertThat(manifest.artifacts())
-                .containsEntry(
-                        "await_story_revision/human_guidance.md",
-                        "system/runs/r/gate-attachments/g2/human_guidance.md");
+                .containsEntry("supervisor/human_guidance.md", "system/runs/r/gate-attachments/g2/human_guidance.md");
         assertThat(manifest.required()).isEmpty();
     }
 

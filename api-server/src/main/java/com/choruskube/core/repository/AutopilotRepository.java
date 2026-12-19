@@ -49,7 +49,7 @@ public interface AutopilotRepository extends Repository<Autopilot, UUID> {
 
     long count();
 
-    /** {@code engaged} alone — the per-start re-check in phase 3 runs once per Task started. */
+    /** {@code engaged} alone — the per-start re-check in phase 3 runs once per Story started. */
     @Query("SELECT a.engaged FROM Autopilot a WHERE a.id = :id")
     Optional<Boolean> findEngagedById(@Param("id") UUID id);
 

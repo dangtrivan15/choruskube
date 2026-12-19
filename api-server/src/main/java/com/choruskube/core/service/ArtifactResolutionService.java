@@ -447,8 +447,8 @@ public class ArtifactResolutionService {
 
     /**
      * {@code reviewerType} is written only by {@code InternalRunService.writeReviewHistory}, which
-     * the orchestrator calls solely for a node in a loop group, so a gate outside one (Task
-     * Delivery's Await Story Revision, the Supervisor) is known as human only by the run's graph.
+     * the orchestrator calls solely for a node in a loop group, so a gate outside one (the
+     * Supervisor) is known as human only by the run's graph.
      */
     private static boolean isHumanGate(NodeExecution exec, Set<UUID> humanNodeIds) {
         if (exec.getReviewerType() != null) {

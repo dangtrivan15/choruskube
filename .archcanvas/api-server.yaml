@@ -90,7 +90,7 @@ nodes:
   - id: roadmap
     type: compute/function
     displayName: Roadmap
-    description: Epic, Story and Task hierarchy and Story specs. Validates roadmap proposals and materializes them at a gate. Starting a Task or a Story composes its run's input and starts the run.
+    description: Epic, Story and Task hierarchy and Story specs. Validates roadmap proposals and materializes them at a gate. Starting a Story, or closing a Task as delivered, composes the run's input and starts the run.
     args:
       runtime: Java
     codeRefs:
@@ -103,7 +103,7 @@ nodes:
   - id: autopilot
     type: compute/function
     displayName: Autopilot
-    description: Picks ready Stories and Tasks and starts their design and delivery runs, within parallelism ceilings.
+    description: Picks startable Stories and starts a story run on each, within parallelism ceilings.
     args:
       runtime: Java
     codeRefs:

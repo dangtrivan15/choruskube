@@ -4,7 +4,7 @@ import com.choruskube.core.model.StorySpecVersion;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Seeds a Story's approved spec without running a Story Design run. */
+/** Seeds a Story's approved spec without running a story run. */
 public final class StorySpecFixtures {
 
     private StorySpecFixtures() {}

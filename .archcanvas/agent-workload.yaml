@@ -67,7 +67,7 @@ nodes:
   - id: roadmap-cli
     type: compute/function
     displayName: Roadmap tools
-    description: Read the roadmap and propose changes to it. A run whose workflow declares a roadmap gate may only propose; the direct create routes are refused.
+    description: Read the roadmap and propose changes to it. A run whose workflow declares a roadmap gate may only propose; the direct create routes are refused, except create-task from a story run's Build or Review for its own Story. A story run reads its Task set and moves each Task through its states.
     codeRefs:
       - agent-images/agent-base/get-roadmap-graph
       - agent-images/agent-base/propose-roadmap
@@ -75,6 +75,7 @@ nodes:
       - agent-images/agent-base/create-story
       - agent-images/agent-base/create-task
       - agent-images/agent-base/update-task-status
+      - agent-images/agent-base/list-story-tasks
   - id: repo-cli
     type: compute/function
     displayName: Pull-request and repo-base tools
@@ -94,10 +95,11 @@ nodes:
   - id: test-runner
     type: compute/function
     displayName: Test runner
-    description: Runs each repo's configured test command, optionally only for repos the run affected, and reports the result.
+    description: Runs each repo's configured test command, optionally only for repos the run affected, and reports the result. In a story run, then checks that every Task of the set is merged with its commit on the tested branch.
     codeRefs:
       - agent-images/agent-base/run-all-tests
       - agent-images/agent-base/harvest-junit.js
+      - agent-images/agent-base/story-commit-check
   - id: dind-sidecar
     type: compute/container
     displayName: Docker-in-Docker sidecar

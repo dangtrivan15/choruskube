@@ -35,11 +35,11 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * A Story's and its Tasks' pages read "Design in progress" off the Story's open design run, so a
- * design run that ends without a version must announce the Story, or open pages keep Start disabled.
+ * A Story's pages read its open run and its newest story run's status, so a run of the Story that
+ * ends without a version must announce the Story, or open pages keep showing the run as live.
  */
 @Transactional
-class StoryDesignRunEndedAnnouncementTest extends SharedContextTest {
+class StoryRunEndedAnnouncementTest extends SharedContextTest {
 
     @Autowired
     private InternalRunService internalRunService;
@@ -78,8 +78,8 @@ class StoryDesignRunEndedAnnouncementTest extends SharedContextTest {
         when(workflowClientRegistry.clientFor(any())).thenReturn(client);
 
         GitRepo project = new GitRepo();
-        project.setName("design-run-ended-" + UUID.randomUUID());
-        project.setUrl("https://github.com/acme/design-run-ended.git");
+        project.setName("story-run-ended-" + UUID.randomUUID());
+        project.setUrl("https://github.com/acme/story-run-ended.git");
         project = gitRepoRepo.save(project);
 
         Epic epic = new Epic();
@@ -95,15 +95,15 @@ class StoryDesignRunEndedAnnouncementTest extends SharedContextTest {
         story = storyRepo.save(story);
 
         template = new GraphTemplate();
-        template.setName("Design Run Ended Test Template");
-        template.setGraphId("design-run-ended-test-" + UUID.randomUUID());
+        template.setName("Story Run Ended Test Template");
+        template.setGraphId("story-run-ended-test-" + UUID.randomUUID());
         template.setVersion(1);
         template = graphTemplateRepo.save(template);
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"failed", "cancelled", "blocked"})
-    void designRunEndingWithoutAVersion_announcesTheStory(String ended) {
+    void storyRunEndingWithoutAVersion_announcesTheStory(String ended) {
         WorkflowRun run = run(story.getId());
 
         internalRunService.updateRunStatus(run.getId(), new InternalUpdateRunStatusRequest(ended));
@@ -112,7 +112,7 @@ class StoryDesignRunEndedAnnouncementTest extends SharedContextTest {
     }
 
     @Test
-    void humanCancelOfADesignRun_announcesTheStory() {
+    void humanCancelOfAStoryRun_announcesTheStory() {
         WorkflowRun run = run(story.getId());
 
         runService.cancelRun(run.getId());
@@ -121,7 +121,7 @@ class StoryDesignRunEndedAnnouncementTest extends SharedContextTest {
     }
 
     @Test
-    void completedDesignRun_isLeftToTheVersionRecorder() {
+    void completedStoryRun_isLeftToTheVersionRecorder() {
         WorkflowRun run = run(story.getId());
 
         internalRunService.updateRunStatus(run.getId(), new InternalUpdateRunStatusRequest("completed"));

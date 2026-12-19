@@ -60,8 +60,8 @@ export default function CreateStoryDialog({ epicId, open, onOpenChange }: Props)
         <DialogHeader>
           <DialogTitle>New Story</DialogTitle>
           <DialogDescription>
-            Break this Epic into a Story. Add Tasks under it once created —
-            only a Task can be started as a workflow run.
+            Break this Epic into a Story. A run started from the Story plans
+            and builds its Tasks.
           </DialogDescription>
         </DialogHeader>
 

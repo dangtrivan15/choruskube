@@ -58,7 +58,7 @@ Playwright's auto-waiting covers individual locator actions. A hand-rolled point
 sequence opts out of it, so nothing re-checks the card between measuring and pressing.
 Columns sort newest-first, so any other worker's create pushes every card down one slot
 and puts the newcomer exactly where the press lands. The second branch fails this spec and
-silently moves another spec's fixture (on the Task board, it starts that Task's run).
+silently moves another spec's fixture (on the Task board, it completes or re-opens that Task).
 
 **3. A hover preview opened under another worker's traffic.**
 

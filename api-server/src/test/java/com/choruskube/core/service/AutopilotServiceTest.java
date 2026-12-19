@@ -176,7 +176,7 @@ class AutopilotServiceTest {
     /** Every run of the Story Run template, live or finished, soft-deleted included. */
     private final List<WorkflowRun> storyRunHistory = new ArrayList<>();
 
-    /** A Story's runs of any other template — Story Design. Live ones still keep a Story from starting. */
+    /** A Story's runs of any other template. Live ones still keep a Story from starting. */
     private final List<WorkflowRun> otherStoryRuns = new ArrayList<>();
 
     /** Tasks a live story run's set holds. */
@@ -2593,7 +2593,7 @@ class AutopilotServiceTest {
         return run;
     }
 
-    /** A person's Story Design run, still going. */
+    /** A person's run of another template on the Story, still going. */
     private void designRunInFlight(StoryFixture fixture) {
         WorkflowRun run = new WorkflowRun();
         run.setId(UUID.randomUUID());

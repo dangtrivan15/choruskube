@@ -34,20 +34,20 @@ Follow these steps to kick off your first automated workflow end-to-end.
    optional motivation, and pick the **Git Repository** or **Repository Group** it targets.
    Click **Create**.
 3. Open the Epic you just created, click **New Story**, and give it a title and description.
-4. Open that Story, click **New Task**, and give it a title and description. Only a Task can be
-   started as a workflow run — the Epic and Story around it are organizational containers.
+4. Open that Story, click **New Task**, and give it a title and description. A Story's run plans
+   and builds its Tasks, so a Task is never started on its own. You can also leave the Story
+   without Tasks and let its run's plan propose them.
 
-### Step 2 — Design the Story, Then Start the Task
+### Step 2 — Run the Story
 
-1. Open the Story and click **Design**. A Story Design run drafts a spec for the Story and maps it
-   to its Tasks. Approve it at **Approve Story Spec** (see Step 4 for how approvals work). Until a
-   Story's spec is approved, its Tasks' **Start** buttons stay disabled with the reason.
-2. From the Task's detail view, click **Start** and confirm. This starts a Task Delivery run
-   against the repository from the Task's Epic. To run any other template on a repository, navigate
-   to **Runs**, click **Start**, and pick a **Workflow Template** there; that run is not linked to a
-   Task.
-3. The run appears immediately on the **Runs** page with status **Running**, and the Task itself
-   moves to `in_progress`.
+1. Open the Story and click **Start run**, then confirm. This starts a story run against the
+   repository from the Story's Epic: it plans the Story, builds every Task in the plan, reviews and
+   tests the result. To run any other template on a repository, navigate to **Runs**, click
+   **Start**, and pick a **Workflow Template** there; that run is not linked to a Story.
+2. The run appears immediately on the **Runs** page with status **Running**. It first writes a
+   plan and stops at **Approve Plan**: read the plan and approve it (see Step 4 for how approvals
+   work). Approving fixes the Tasks the run builds, and each one moves to `in_progress` when the run
+   starts it.
 
 ### Step 3 — Monitor the Run
 
@@ -85,7 +85,7 @@ Once all nodes complete:
 |---|---|
 | **Runs** | List all workflow runs; start a new run |
 | **Approvals** | Respond to pending human gate requests |
-| **Roadmap** | Organize work as Epics, Stories, and Tasks, and start runs from a Task |
+| **Roadmap** | Organize work as Epics, Stories, and Tasks, and start runs from a Story |
 | **Analytics** | View run trends and performance metrics |
 | **Documentation** | This documentation (you are here) |
 | **Settings** | Repositories and preferences |
@@ -109,8 +109,8 @@ Once all nodes complete:
 | **Node** | A unit of work within a run (AI agent, script, human gate, parallel split/join) |
 | **Graph Template** | The reusable workflow definition — a directed acyclic graph of nodes and edges |
 | **Epic** | The top-level backlog item (title, description, motivation) that targets a Software Project and contains Stories |
-| **Story** | A grouping of related Tasks underneath an Epic, designed once as a versioned spec that its Tasks are delivered against |
-| **Task** | The leaf of the Roadmap hierarchy — the only unit of work that can be started as a workflow run, and the only one with a settable status |
+| **Story** | A grouping of related Tasks underneath an Epic, and the unit a run starts from: one story run plans, builds and merges its Tasks |
+| **Task** | The leaf of the Roadmap hierarchy — delivered by its Story's run, and the only item with a status of its own |
 | **Human Gate** | A workflow node that pauses execution and waits for a human approval decision |
 | **Agent Node** | A node that spawns an AI agent pod (Claude Code) to perform work autonomously |
 | **Repository Group** | A named collection of Git repositories targeted together in a multi-repo run |

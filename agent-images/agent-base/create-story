@@ -4,8 +4,8 @@
 # Usage: create-story --epic-id UUID --title TITLE --description DESC [--priority LEVEL]
 #
 # Creates a new Story nested under the given Epic. A Story is the second level
-# of the Epic -> Story -> Task work hierarchy; create-task afterwards to add a
-# startable Task under the new Story.
+# of the Epic -> Story -> Task work hierarchy, and the level a run starts from;
+# create-task afterwards to add a Task under the new Story.
 #
 # Options:
 #   --epic-id UUID         Parent Epic UUID (required)

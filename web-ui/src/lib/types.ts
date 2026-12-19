@@ -25,7 +25,7 @@ export interface RunSummary {
   /** Set when the Autopilot started this run, null when a person did. */
   autopilotId: string | null;
   softwareProject: SoftwareProjectRef | null;
-  /** The Story spec version a Task Delivery run planned against; `null` on every other run. */
+  /** The Story spec version an older per-Task run planned against; no run started now sets it. */
   storySpecVersion: number | null;
 }
 
@@ -74,7 +74,7 @@ export interface RunResponse {
   /** Set when the Autopilot started this run, null when a person did. */
   autopilotId: string | null;
   softwareProject: SoftwareProjectRef | null;
-  /** The Story spec version a Task Delivery run planned against; `null` on every other run. */
+  /** The Story spec version an older per-Task run planned against; no run started now sets it. */
   storySpecVersion: number | null;
   /** When retention deleted this run's stored artifacts; `null` while they are still kept. */
   artifactsExpiredAt: string | null;
@@ -788,13 +788,13 @@ export interface StoryResponse {
   progress: WorkItemProgress;
   createdAt: string;
   updatedAt: string;
-  /** The approved spec's current version; `null` until a Story Design run is first approved. */
+  /** The approved spec's current version; `null` until the Story's first run records its plan. */
   specVersion: number | null;
-  /** A spec exists AND a design or story run is open on it — its Tasks cannot start until it completes. */
+  /** A spec exists AND a run of the Story is open on it. */
   specUnderRevision: boolean;
   /**
-   * The open Story Design or Story run, if any. With `specVersion == null` it is the first design; with a
-   * version it is a revision (`specUnderRevision`).
+   * The Story's open run, if any, a completed one included until its plan is recorded. With
+   * `specVersion == null` it is the Story's first run; with a version, a later one (`specUnderRevision`).
    */
   openDesignRunId: string | null;
   /** The Story's newest Story Run, any status; `null` when it has none. */
@@ -807,7 +807,7 @@ export interface StorySpecResponse {
   version: number;
   content: string;
   approvedAt: string;
-  /** The Story Design run that produced this version; `null` if it was recorded without one. */
+  /** The run whose approved plan or spec this version records; `null` if it was recorded without one. */
   runId: string | null;
 }
 

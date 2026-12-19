@@ -16,8 +16,8 @@ import type { RunPullRequestResponse } from "../../src/lib/types";
  * plan dropped, as a Task dropped by a later re-plan after Build pushed it would leave.
  */
 
-// An Autopilot tick from another worker designs ready Stories board-wide in priority order, and a
-// design run on one of these Stories would refuse its story run: low priority puts them last.
+// An Autopilot tick from another worker starts story runs board-wide in priority order, and its run
+// on one of these Stories would refuse this spec's own start: low priority puts them last.
 async function epicOnProject(api: TestApiClient, projectId: string): Promise<Epic> {
   return api.createEpic({
     title: uniqueName("E2E Story Run Epic"),

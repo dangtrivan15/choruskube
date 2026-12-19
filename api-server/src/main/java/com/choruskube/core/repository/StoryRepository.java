@@ -17,9 +17,9 @@ public interface StoryRepository extends JpaRepository<Story, UUID>, JpaSpecific
     List<Story> findByEpicIdIn(Collection<UUID> epicIds);
 
     /**
-     * {@code SELECT ... FOR UPDATE}, held until the transaction ends. Every Story Design start and
-     * every spec version write takes it, so two starters cannot both pass the "no open design run"
-     * guard, nor two writers claim the same version number.
+     * {@code SELECT ... FOR UPDATE}, held until the transaction ends. Every story run start and
+     * every spec version write takes it, so two starters cannot both pass the "no open run" guard,
+     * nor two writers claim the same version number.
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Story> findWithLockById(UUID id);
