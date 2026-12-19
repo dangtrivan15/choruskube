@@ -1708,10 +1708,10 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 
 	// Best-effort, fail-safe: once the run has completed, delete each repo's run and Task branches
 	// that are not ahead of its default branch, and its merged Tasks' branches whatever they
-	// compare as. The API plans only a completed run, so a blocked run's branches all stay. Any
-	// failure here must never change finalStatus or fail the workflow — the same tolerate-and-log
-	// shape as DeleteAgentJob above.
-	if finalStatus == "completed" || finalStatus == runStatusBlocked {
+	// compare as. Only a completed run: the API refuses to plan any other, which keeps all its
+	// branches. Any failure here must never change finalStatus or fail the workflow — the same
+	// tolerate-and-log shape as DeleteAgentJob above.
+	if finalStatus == "completed" {
 		cleanupRunBranches(ctx, dbCtx, logger, activities, params, finalStatus)
 	}
 
@@ -1870,8 +1870,8 @@ func cleanupRunBranches(
 	if err := workflow.ExecuteActivity(
 		workflow.WithActivityOptions(ctx, branchCleanupActivityOptions(params.WorkerTaskQueue)),
 		activities.CleanupRunBranches,
-		// Only a completed run's merged Tasks' branches go whatever they compare as: a blocked
-		// run's merged Tasks are not on the default branch.
+		// The Worker's own guard: it deletes merged Tasks' branches unseen only when told the run
+		// completed, so widening the call above to another status cannot widen those deletes.
 		activity.BranchCleanupParams{RunID: params.RunID, Repos: plan.Repos, RunCompleted: finalStatus == "completed"},
 	).Get(ctx, &res); err != nil {
 		logger.Warn("run branch cleanup failed", "runID", params.RunID, "error", err)

@@ -142,20 +142,19 @@ func (s *DAGExecutorTestSuite) TestCleanupAsksForACompletedRunsTaskBranches() {
 	s.True(got[0].RunCompleted)
 }
 
-// TestCleanupOfABlockedRunKeepsTodaysRuleForTaskBranches: a blocked run's Task branches may hold
-// work nothing merged, so the Worker is told the run did not complete.
-func (s *DAGExecutorTestSuite) TestCleanupOfABlockedRunKeepsTodaysRuleForTaskBranches() {
-	// Registered before fakeNodeRows' catch-all: testify takes the first matching expectation.
-	params := s.recordCleanupParams()
+// TestABlockedRunPlansNoBranchCleanup: the API plans cleanup only for a completed run, so a
+// blocked run asks for none and keeps every branch.
+func (s *DAGExecutorTestSuite) TestABlockedRunPlansNoBranchCleanup() {
 	runID, _, rows := s.blockedEndRun("blocked", false)
+	s.cleanupPlan = activity.BranchCleanupPlan{Repos: []activity.BranchCleanupRepo{
+		{GitRepoID: uuid.New(), OwnerRepo: "acme/app", DefaultBranch: "main"},
+	}}
 
 	s.runDAG(runID)
 
 	s.Equal("blocked", rows.finalRunStatus())
-	got := params()
-	s.Require().Len(got, 1)
-	s.Equal(runID, got[0].RunID)
-	s.False(got[0].RunCompleted)
+	s.env.AssertActivityNotCalled(s.T(), "PlanBranchCleanup", mock.Anything, mock.Anything)
+	s.env.AssertActivityNotCalled(s.T(), "CleanupRunBranches", mock.Anything, mock.Anything)
 }
 
 // TestBranchCleanupWorkerStepTimeouts pins the Worker step's activity options: the SDK's

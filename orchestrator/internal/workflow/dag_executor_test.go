@@ -961,7 +961,8 @@ func (s *DAGExecutorTestSuite) blockedEndRun(decision string, failingSide bool) 
 }
 
 // TestBlockedEndEdgeEndsTheRunBlocked: decide's "blocked" end edge fires, so the run ends
-// "blocked" rather than "completed"; End gets no execution and branch cleanup still runs.
+// "blocked" rather than "completed"; End gets no execution and no branch cleanup is planned, as the
+// API plans one only for a completed run.
 func (s *DAGExecutorTestSuite) TestBlockedEndEdgeEndsTheRunBlocked() {
 	runID, end, rows := s.blockedEndRun("blocked", false)
 
@@ -969,10 +970,12 @@ func (s *DAGExecutorTestSuite) TestBlockedEndEdgeEndsTheRunBlocked() {
 
 	s.Empty(rows.createAttempts(end), "End never gets an execution")
 	s.Equal("blocked", rows.finalRunStatus())
-	s.assertCleanupPlanned(runID)
+	s.env.AssertActivityNotCalled(s.T(), "PlanBranchCleanup", mock.Anything, mock.Anything)
+	s.env.AssertActivityNotCalled(s.T(), "CleanupRunBranches", mock.Anything, mock.Anything)
 }
 
-// TestOtherEndEdgeBesideABlockedOneCompletesTheRun: only the blocked end edge ends a run blocked.
+// TestOtherEndEdgeBesideABlockedOneCompletesTheRun: only the blocked end edge ends a run blocked,
+// and the completed run plans its branch cleanup.
 func (s *DAGExecutorTestSuite) TestOtherEndEdgeBesideABlockedOneCompletesTheRun() {
 	runID, end, rows := s.blockedEndRun("approved", false)
 
@@ -980,6 +983,7 @@ func (s *DAGExecutorTestSuite) TestOtherEndEdgeBesideABlockedOneCompletesTheRun(
 
 	s.Empty(rows.createAttempts(end))
 	s.Equal("completed", rows.finalRunStatus())
+	s.assertCleanupPlanned(runID)
 }
 
 // TestAFailedNodeOutranksABlockedEnd: the blocked end edge fired, but side failed and nobody
