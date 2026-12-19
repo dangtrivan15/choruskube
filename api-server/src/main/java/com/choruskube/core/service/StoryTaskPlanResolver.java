@@ -1,21 +1,14 @@
 package com.choruskube.core.service;
 
-import com.choruskube.core.dto.ResolvedArtifactEntry;
 import com.choruskube.core.dto.ResolvedArtifactGroup;
 import com.choruskube.core.dto.StoryTaskPlan;
 import com.choruskube.core.exception.NotFoundException;
-import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.repository.NodeExecutionRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -56,12 +49,20 @@ public class StoryTaskPlanResolver {
      * @throws IllegalArgumentException when the newest copy cannot be fetched or read as a plan
      */
     public Optional<StoryTaskPlan> resolve(UUID runId, UUID gateTemplateNodeId) {
-        List<ResolvedArtifactGroup> required =
-                artifactResolutionService.resolveRequiredArtifacts(gateTemplateNodeId, runId);
+        return resolve(runId, artifactResolutionService.resolveRequiredArtifacts(gateTemplateNodeId, runId));
+    }
+
+    /**
+     * {@link #resolve(UUID, UUID)} against the gate's required artifacts a caller already resolved.
+     *
+     * @throws IllegalArgumentException when the newest copy cannot be fetched or read as a plan
+     */
+    public Optional<StoryTaskPlan> resolve(UUID runId, List<ResolvedArtifactGroup> required) {
         if (required == null) {
             return Optional.empty();
         }
-        for (ResolvedArtifactGroup producer : newestFirst(producersOf(required))) {
+        for (ResolvedArtifactGroup producer :
+                ArtifactProducers.newestWriting(FILENAME, required, nodeExecutionRepository)) {
             String content;
             try {
                 content = artifactService.getArtifactContent(runId, producer.nodeExecutionId(), FILENAME);
@@ -88,32 +89,5 @@ public class StoryTaskPlanResolver {
             throw new IllegalArgumentException(FILENAME + " holds no plan");
         }
         return plan;
-    }
-
-    private static List<ResolvedArtifactGroup> producersOf(List<ResolvedArtifactGroup> groups) {
-        return groups.stream()
-                .filter(g -> g.nodeExecutionId() != null)
-                .filter(g ->
-                        g.artifacts().stream().map(ResolvedArtifactEntry::name).anyMatch(FILENAME::equals))
-                .toList();
-    }
-
-    /** Most recently completed first; the stable sort keeps declaration order for ties. */
-    private List<ResolvedArtifactGroup> newestFirst(List<ResolvedArtifactGroup> producers) {
-        if (producers.size() < 2) {
-            return producers;
-        }
-        Map<UUID, Instant> completedAt = new HashMap<>();
-        for (NodeExecution exec : nodeExecutionRepository.findAllById(
-                producers.stream().map(ResolvedArtifactGroup::nodeExecutionId).toList())) {
-            if (exec.getCompletedAt() != null) {
-                completedAt.put(exec.getId(), exec.getCompletedAt());
-            }
-        }
-        List<ResolvedArtifactGroup> sorted = new ArrayList<>(producers);
-        sorted.sort(Comparator.comparing(
-                (ResolvedArtifactGroup g) -> completedAt.get(g.nodeExecutionId()),
-                Comparator.nullsLast(Comparator.<Instant>reverseOrder())));
-        return sorted;
     }
 }

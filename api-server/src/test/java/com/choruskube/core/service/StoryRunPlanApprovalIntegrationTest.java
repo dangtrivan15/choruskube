@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -30,6 +31,7 @@ import com.choruskube.core.dto.PendingGateResponse;
 import com.choruskube.core.dto.RoadmapCandidatesDocument;
 import com.choruskube.core.dto.RunResponse;
 import com.choruskube.core.dto.SignalRequest;
+import com.choruskube.core.dto.StoryTaskBlocker;
 import com.choruskube.core.dto.StoryTaskDeletion;
 import com.choruskube.core.dto.StoryTaskPlan;
 import com.choruskube.core.exception.ConflictException;
@@ -243,6 +245,70 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
     }
 
     @Test
+    void aKeptTaskWaitingOnAnOutsideTask_isShownBeforeTheClick() {
+        dependency(taskOfAnotherStory, a);
+        plan(keep(a));
+
+        assertThat(gateOf(runService.getRun(runId)).storyTaskBlockers())
+                .containsExactly(new StoryTaskBlocker(a, "A", "task", taskOfAnotherStory, "Elsewhere"));
+    }
+
+    @Test
+    void theStoryWaitingOnAnotherStory_isShownWithoutATask() {
+        UUID other = jdbc.queryForObject("SELECT story_id FROM task WHERE id = ?", UUID.class, taskOfAnotherStory);
+        dependency("story", other, "story", storyId);
+        plan(keep(a));
+
+        assertThat(gateOf(runService.getRun(runId)).storyTaskBlockers())
+                .containsExactly(new StoryTaskBlocker(null, null, "story", other, "Another Story"));
+    }
+
+    /** A merged Task stays in the set whatever the plan says, so its blocker still ends the run blocked. */
+    @Test
+    void aTaskMergedInThisRunWaitingOutside_isShownThoughThePlanDoesNotKeepIt() {
+        merged(a);
+        dependency(taskOfAnotherStory, a);
+        plan(keep(b));
+
+        assertThat(gateOf(runService.getRun(runId)).storyTaskBlockers())
+                .containsExactly(new StoryTaskBlocker(a, "A", "task", taskOfAnotherStory, "Elsewhere"));
+    }
+
+    @Test
+    void aTaskThePlanLeavesOut_waitsOnNothingTheApprovalKeeps() {
+        dependency(taskOfAnotherStory, b);
+        plan(keep(a));
+
+        assertThat(gateOf(runService.getRun(runId)).storyTaskBlockers()).isEmpty();
+    }
+
+    @Test
+    void thePendingGatesViewCarriesTheSameBlockers_andReadsThePlanOnce() {
+        dependency(taskOfAnotherStory, a);
+        plan(keep(a));
+
+        PendingGateResponse pending = pendingGateService.getPendingGates().stream()
+                .filter(g -> g.nodeExecutionId().equals(gateExec))
+                .findFirst()
+                .orElseThrow();
+
+        assertThat(pending.storyTaskBlockers())
+                .containsExactly(new StoryTaskBlocker(a, "A", "task", taskOfAnotherStory, "Elsewhere"));
+        verify(planResolver, times(1)).resolve(eq(runId), anyList());
+        verify(planResolver, never()).resolve(runId, approvePlan);
+    }
+
+    @Test
+    void aRunReadReadsTheGatesPlanOnce() {
+        plan(keep(a));
+
+        runService.getRun(runId);
+
+        verify(planResolver, times(1)).resolve(eq(runId), anyList());
+        verify(planResolver, never()).resolve(runId, approvePlan);
+    }
+
+    @Test
     void approveRefusesKeepOfForeignTask() {
         plan(keep(taskOfAnotherStory));
         long tasksBefore = taskRepo.count();
@@ -285,11 +351,13 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
 
     @Test
     void anUnreadableFile_refusesTheApproval() {
-        when(planResolver.resolve(runId, approvePlan))
-                .thenThrow(new IllegalArgumentException("story_tasks.json is not a readable plan"));
+        IllegalArgumentException unreadable = new IllegalArgumentException("story_tasks.json is not a readable plan");
+        when(planResolver.resolve(runId, approvePlan)).thenThrow(unreadable);
+        when(planResolver.resolve(eq(runId), anyList())).thenThrow(unreadable);
 
         assertThat(refusal()).containsExactly("story_tasks.json is missing or unreadable");
         assertThat(gateOf(runService.getRun(runId)).storyTaskDeletions()).isNull();
+        assertThat(gateOf(runService.getRun(runId)).storyTaskBlockers()).isNull();
     }
 
     /** The click and the finalize plan step are apart in time: a kept Task can close in between. */
@@ -305,6 +373,7 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
 
         PlanResponse planned = gateFinalizeService.plan(runId, gateExec, approvalId);
 
+        assertThat(gateOf(runService.getRun(runId)).storyTaskBlockers()).isNull();
         assertThat(planned.outcome()).isEqualTo(GateFinalizeService.REFUSED);
         assertThat(planned.reason())
                 .isEqualTo("The approved Task plan is invalid: keep names " + a
@@ -575,7 +644,6 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
 
     /** The click, then plan, materialize and complete, as the workflow drives them. */
     private void approveWith(StoryTaskPlan plan, RoadmapCandidatesDocument proposal) {
-        when(planResolver.resolve(runId, approvePlan)).thenReturn(Optional.of(plan));
         finalizeAfterTheClick(click(proposal));
     }
 
@@ -632,11 +700,17 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
     }
 
     private void dependency(UUID blocking, UUID blocked) {
+        dependency("task", blocking, "task", blocked);
+    }
+
+    private void dependency(String blockingType, UUID blocking, String blockedType, UUID blocked) {
         jdbc.update(
                 "INSERT INTO work_item_dependency"
                         + " (blocking_item_type, blocking_item_id, blocked_item_type, blocked_item_id)"
-                        + " VALUES ('task', ?, 'task', ?)",
+                        + " VALUES (?, ?, ?, ?)",
+                blockingType,
                 blocking,
+                blockedType,
                 blocked);
     }
 
@@ -673,9 +747,11 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
         return stampRepo.save(stamp).getId();
     }
 
+    /** Stubs both reads of the plan: from the gate's node, and from its already-resolved artifacts. */
     private StoryTaskPlan plan(List<UUID> keep, StoryTaskPlan.Drop... drop) {
         StoryTaskPlan plan = new StoryTaskPlan(keep, List.of(drop));
         when(planResolver.resolve(runId, approvePlan)).thenReturn(Optional.of(plan));
+        when(planResolver.resolve(eq(runId), anyList())).thenReturn(Optional.of(plan));
         return plan;
     }
 

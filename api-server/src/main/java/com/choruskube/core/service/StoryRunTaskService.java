@@ -1,7 +1,9 @@
 package com.choruskube.core.service;
 
+import com.choruskube.core.dto.ResolvedArtifactGroup;
 import com.choruskube.core.dto.StoryRunTaskResponse;
 import com.choruskube.core.dto.StoryRunTaskUpdateRequest;
+import com.choruskube.core.dto.StoryTaskBlocker;
 import com.choruskube.core.dto.StoryTaskBranch;
 import com.choruskube.core.dto.StoryTaskDeletion;
 import com.choruskube.core.dto.StoryTaskPlan;
@@ -54,6 +56,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -109,9 +112,32 @@ public class StoryRunTaskService {
     /** What approving the plan made of the run's set, and the open issues of the Tasks it deleted. */
     public record SeedOutcome(String note, List<TaskGithubIssueCloser.CapturedIssue> closing) {}
 
-    /** Why approving the gate's plan would be wrong, and the Tasks it would delete; null while it is wrong. */
+    /**
+     * Why approving the gate's plan would be wrong; the Tasks approving it would delete, and what it
+     * would leave waiting outside the Story, both null while it is wrong.
+     */
     public record PlanReview(
-            List<String> violations, @Nullable List<StoryTaskDeletion> deletions) {}
+            List<String> violations,
+            @Nullable List<StoryTaskDeletion> deletions,
+            @Nullable List<StoryTaskBlocker> blockers) {}
+
+    /** A Story run's Story, that Story's Tasks oldest first and the run's set rows: what a plan is checked against. */
+    private record StorySet(@Nullable UUID storyId, List<Task> tasksOldestFirst, List<StoryRunTask> rows) {
+
+        Set<UUID> open() {
+            return tasksOldestFirst.stream()
+                    .filter(t -> t.getStatus() != WorkItemStatus.done)
+                    .map(Task::getId)
+                    .collect(Collectors.toSet());
+        }
+
+        Set<UUID> merged() {
+            return rows.stream()
+                    .filter(r -> r.getState() == StoryTaskState.merged)
+                    .map(StoryRunTask::getTaskId)
+                    .collect(Collectors.toSet());
+        }
+    }
 
     public StoryRunTaskService(
             StoryRunTaskRepository rowRepo,
@@ -363,14 +389,19 @@ public class StoryRunTaskService {
     public List<StoryBlockers.OutsideBlocker> outsideBlockers(UUID runId) {
         WorkflowRun run =
                 runRepo.findById(runId).orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId));
-        if (run.getStoryId() == null) {
-            return List.of();
-        }
-        Story story = storyRepo
-                .findById(run.getStoryId())
-                .orElseThrow(() -> new NotFoundException("Story not found: " + run.getStoryId()));
         Set<UUID> taskIds =
                 rowRepo.findByRunId(runId).stream().map(StoryRunTask::getTaskId).collect(Collectors.toSet());
+        return outsideBlockersOf(runId, run.getStoryId(), taskIds);
+    }
+
+    /** {@link #outsideBlockers}, for the Story's {@code taskIds} as the set; none without a Story. */
+    private List<StoryBlockers.OutsideBlocker> outsideBlockersOf(
+            UUID runId, @Nullable UUID storyId, Set<UUID> taskIds) {
+        if (storyId == null) {
+            return List.of();
+        }
+        Story story =
+                storyRepo.findById(storyId).orElseThrow(() -> new NotFoundException("Story not found: " + storyId));
         var candidates = readinessAssembler.loadEpicCandidates(story.getEpicId());
         var assembly = readinessAssembler.assemble(candidates, ReadinessAuthMode.INTERNAL_RUN, runId);
         return StoryBlockers.of(story, taskIds, candidates, assembly);
@@ -433,15 +464,12 @@ public class StoryRunTaskService {
     }
 
     /** Why approving {@code plan} would be wrong; empty when it is valid. An empty plan is an unreadable file. */
-    private List<String> planViolations(UUID runId, Optional<StoryTaskPlan> plan) {
+    private static List<String> planViolations(StorySet story, Optional<StoryTaskPlan> plan) {
         if (plan.isEmpty()) {
             return List.of(UNREADABLE_PLAN);
         }
-        Set<UUID> open = storyTasksOldestFirst(runId).stream()
-                .filter(t -> t.getStatus() != WorkItemStatus.done)
-                .map(Task::getId)
-                .collect(Collectors.toSet());
-        Set<UUID> merged = mergedIn(runId);
+        Set<UUID> open = story.open();
+        Set<UUID> merged = story.merged();
         Set<UUID> keep = new LinkedHashSet<>(plan.get().keep());
         List<String> violations = new ArrayList<>();
         for (UUID id : keep) {
@@ -466,11 +494,31 @@ public class StoryRunTaskService {
      * Task, since one it creates is left out of the plan too; the click stores this list on the
      * approval, and the seed deletes no Task off it.
      */
-    private List<StoryTaskDeletion> plannedDeletions(UUID runId, StoryTaskPlan plan) {
+    private List<StoryTaskDeletion> plannedDeletions(StorySet story, StoryTaskPlan plan) {
         Map<UUID, String> reasons = dropReasons(plan);
-        return leftOut(runId, plan).stream()
+        return leftOut(story, plan).stream()
                 .map(t ->
                         new StoryTaskDeletion(t.getId(), t.getTitle(), reasons.getOrDefault(t.getId(), NOT_MENTIONED)))
+                .toList();
+    }
+
+    /**
+     * The outside blockers of the Tasks {@code plan} keeps and of those already in the set: what the
+     * seed's set would wait on. A Task the approval's proposal creates does not exist yet, so the
+     * dependencies it brings are not counted.
+     */
+    private List<StoryTaskBlocker> plannedBlockers(UUID runId, StorySet story, StoryTaskPlan plan) {
+        Set<UUID> kept = new HashSet<>(plan.keep());
+        story.rows().forEach(r -> kept.add(r.getTaskId()));
+        Map<UUID, String> titles =
+                story.tasksOldestFirst().stream().collect(Collectors.toMap(Task::getId, Task::getTitle));
+        return outsideBlockersOf(runId, story.storyId(), kept).stream()
+                .map(b -> new StoryTaskBlocker(
+                        b.blockedTaskId(),
+                        b.blockedTaskId() == null ? null : titles.get(b.blockedTaskId()),
+                        b.blockingType().name(),
+                        b.blockingId(),
+                        titleOf(b.blockingType(), b.blockingId())))
                 .toList();
     }
 
@@ -479,21 +527,31 @@ public class StoryRunTaskService {
         return reviewAt(runId, gateTemplateNodeId).violations();
     }
 
-    /** {@link #plannedDeletions} of the plan the gate would approve; null while that plan is invalid. */
-    public @Nullable List<StoryTaskDeletion> plannedDeletionsAt(UUID runId, UUID gateTemplateNodeId) {
-        return reviewAt(runId, gateTemplateNodeId).deletions();
+    /** The plan the gate would approve, checked, and what approving it would do; see {@link PlanReview}. */
+    public PlanReview reviewAt(UUID runId, UUID gateTemplateNodeId) {
+        return review(runId, planAt(runId, gateTemplateNodeId));
+    }
+
+    /** {@link #reviewAt(UUID, UUID)} from the gate's required artifacts a caller already resolved. */
+    public PlanReview reviewAt(UUID runId, List<ResolvedArtifactGroup> requiredArtifacts) {
+        return review(runId, planAt(runId, requiredArtifacts));
     }
 
     /**
-     * The plan the gate would approve, checked, with the Tasks approving it would delete, all from
-     * one read of the database. The plan file is fetched first, so no connection waits on storage.
+     * In one read-only transaction, whose statements each read the latest commit. The plan file is
+     * fetched before it opens, so no connection waits on storage.
      */
-    public PlanReview reviewAt(UUID runId, UUID gateTemplateNodeId) {
-        Optional<StoryTaskPlan> plan = planAt(runId, gateTemplateNodeId);
+    private PlanReview review(UUID runId, Optional<StoryTaskPlan> plan) {
         return readOnlyTx.execute(status -> {
-            List<String> violations = planViolations(runId, plan);
+            StorySet story = readStorySet(runId);
+            List<String> violations = planViolations(story, plan);
+            if (!violations.isEmpty()) {
+                return new PlanReview(violations, null, null);
+            }
             return new PlanReview(
-                    violations, violations.isEmpty() ? plannedDeletions(runId, plan.orElseThrow()) : null);
+                    violations,
+                    plannedDeletions(story, plan.orElseThrow()),
+                    plannedBlockers(runId, story, plan.orElseThrow()));
         });
     }
 
@@ -515,7 +573,7 @@ public class StoryRunTaskService {
 
     private SeedOutcome seed(
             UUID runId, Optional<StoryTaskPlan> approved, List<UUID> createdTaskIds, @Nullable List<UUID> listed) {
-        List<String> violations = planViolations(runId, approved);
+        List<String> violations = planViolations(readStorySet(runId), approved);
         if (!violations.isEmpty()) {
             throw new IllegalStateException("The approved Task plan is invalid: " + String.join("; ", violations));
         }
@@ -591,10 +649,10 @@ public class StoryRunTaskService {
      * The Story's open Tasks the plan neither keeps nor has merged in this run, oldest first. A Task
      * with a live run of its own is never one: deleting it would orphan that run.
      */
-    private List<Task> leftOut(UUID runId, StoryTaskPlan plan) {
-        Set<UUID> merged = mergedIn(runId);
+    private List<Task> leftOut(StorySet story, StoryTaskPlan plan) {
+        Set<UUID> merged = story.merged();
         Set<UUID> keep = Set.copyOf(plan.keep());
-        List<Task> open = storyTasksOldestFirst(runId).stream()
+        List<Task> open = story.tasksOldestFirst().stream()
                 .filter(t -> t.getStatus() != WorkItemStatus.done)
                 .filter(t -> !merged.contains(t.getId()) && !keep.contains(t.getId()))
                 .toList();
@@ -655,8 +713,16 @@ public class StoryRunTaskService {
     }
 
     private Optional<StoryTaskPlan> planAt(UUID runId, UUID gateTemplateNodeId) {
+        return planAt(runId, () -> planResolver.resolve(runId, gateTemplateNodeId));
+    }
+
+    private Optional<StoryTaskPlan> planAt(UUID runId, List<ResolvedArtifactGroup> requiredArtifacts) {
+        return planAt(runId, () -> planResolver.resolve(runId, requiredArtifacts));
+    }
+
+    private Optional<StoryTaskPlan> planAt(UUID runId, Supplier<Optional<StoryTaskPlan>> read) {
         try {
-            return planResolver.resolve(runId, gateTemplateNodeId);
+            return read.get();
         } catch (IllegalArgumentException e) {
             // The refusal shown on the gate cannot say why; this is the only trace of it.
             log.warn("Run {}: {}", runId, e.getMessage(), e);
@@ -664,16 +730,16 @@ public class StoryRunTaskService {
         }
     }
 
-    private List<Task> storyTasksOldestFirst(UUID runId) {
+    private StorySet readStorySet(UUID runId) {
         UUID storyId = runRepo.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId))
                 .getStoryId();
-        if (storyId == null) {
-            return List.of();
-        }
-        return taskRepo.findByStoryIdOrderByCreatedAtDesc(storyId).stream()
-                .sorted(Comparator.comparing(Task::getCreatedAt).thenComparing(Task::getId))
-                .toList();
+        List<Task> tasks = storyId == null
+                ? List.of()
+                : taskRepo.findByStoryIdOrderByCreatedAtDesc(storyId).stream()
+                        .sorted(Comparator.comparing(Task::getCreatedAt).thenComparing(Task::getId))
+                        .toList();
+        return new StorySet(storyId, tasks, rowRepo.findByRunId(runId));
     }
 
     private Set<UUID> mergedIn(UUID runId) {

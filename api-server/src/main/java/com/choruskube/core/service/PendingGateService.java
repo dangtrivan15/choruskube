@@ -6,7 +6,6 @@ import com.choruskube.core.dto.PendingGateResponse;
 import com.choruskube.core.dto.PredecessorOutput;
 import com.choruskube.core.dto.ResolvedArtifactGroup;
 import com.choruskube.core.dto.RoadmapCandidatesDocument;
-import com.choruskube.core.dto.StoryTaskDeletion;
 import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.StoryRunConfig;
 import com.choruskube.core.model.WorkflowRun;
@@ -196,9 +195,9 @@ public class PendingGateService {
         RoadmapCandidatesDocument candidateBreakdown =
                 candidatesArtifactResolver.resolve(run.getId(), requiredArtifacts);
 
-        List<StoryTaskDeletion> storyTaskDeletions =
+        StoryRunTaskService.PlanReview planReview =
                 seedsTaskSet && exec.getStatus() == NodeExecutionStatus.awaiting_human
-                        ? storyRunTasks.plannedDeletionsAt(run.getId(), exec.getTemplateNodeId())
+                        ? storyRunTasks.reviewAt(run.getId(), requiredArtifacts)
                         : null;
 
         return new PendingGateResponse(
@@ -216,7 +215,8 @@ public class PendingGateService {
                 decisionOptions,
                 candidateBreakdown,
                 escalation,
-                storyTaskDeletions);
+                planReview == null ? null : planReview.deletions(),
+                planReview == null ? null : planReview.blockers());
     }
 
     private List<PredecessorOutput> findPredecessorOutputs(

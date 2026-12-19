@@ -1291,10 +1291,10 @@ public class RunService {
                                     .equals(e.getTemplateNodeId().toString());
                     EscalationContext escalation =
                             isRoutingHubExec ? escalationContextResolver.resolve(run.getId()) : null;
-                    List<StoryTaskDeletion> storyTaskDeletions = isGateStatus
+                    StoryRunTaskService.PlanReview planReview = isGateStatus
                                     && StoryRunConfig.seedsTaskSet(decisionOptionsResolver.findNodeConfigOverrides(
                                             snapshotNodes, e.getTemplateNodeId()))
-                            ? storyRunTasks.plannedDeletionsAt(run.getId(), e.getTemplateNodeId())
+                            ? storyRunTasks.reviewAt(run.getId(), requiredArtifacts)
                             : null;
                     return new NodeExecutionResponse(
                             e.getId(),
@@ -1316,7 +1316,8 @@ public class RunService {
                             requiredArtifacts,
                             candidateBreakdown,
                             escalation,
-                            storyTaskDeletions);
+                            planReview == null ? null : planReview.deletions(),
+                            planReview == null ? null : planReview.blockers());
                 })
                 .toList();
         List<RunPullRequestResponse> pullRequests;

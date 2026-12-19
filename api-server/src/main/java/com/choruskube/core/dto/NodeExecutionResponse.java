@@ -34,4 +34,11 @@ public record NodeExecutionResponse(
          * {@code not mentioned by the plan}; {@code null} unless this execution awaits a person at
          * a gate that seeds a Story run's Task set and its plan is valid.
          */
-        List<StoryTaskDeletion> storyTaskDeletions) {}
+        List<StoryTaskDeletion> storyTaskDeletions,
+        /**
+         * What approving this gate would leave waiting outside the Story, which ends the approval
+         * {@code blocked}: the outside blockers of the Tasks the plan keeps and of those already
+         * in the run's set, and of the Story and its Epic. Dependencies a person adds by editing
+         * the proposal are not counted. {@code null} exactly when {@code storyTaskDeletions} is.
+         */
+        List<StoryTaskBlocker> storyTaskBlockers) {}
