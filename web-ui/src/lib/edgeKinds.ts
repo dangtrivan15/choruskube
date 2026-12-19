@@ -1,4 +1,4 @@
-import type { EdgeState, GraphSnapshot, SnapshotEdge, SnapshotNode } from "@/lib/types";
+import type { EdgeKind, EdgeState, GraphSnapshot, SnapshotEdge, SnapshotNode } from "@/lib/types";
 
 /** The Supervisor: the node escalate and re-route edges meet. Markers are JSON booleans. */
 export function isRoutingHub(node: SnapshotNode): boolean {
@@ -78,4 +78,29 @@ export function edgePorts(
     default:
       return down;
   }
+}
+
+/** Forward is plain, send-back dotted, hub kinds dashed, End heavier; the active edge's marching dashes win. */
+export function edgeStrokeStyle(
+  kind: EdgeKind | null,
+  isActive: boolean,
+): { strokeWidth: number; strokeDasharray: string | undefined } {
+  if (isActive) return { strokeWidth: 2, strokeDasharray: "5 5" };
+  switch (kind) {
+    case "send_back":
+      return { strokeWidth: 1.25, strokeDasharray: "2 4" };
+    case "escalate":
+    case "re_route":
+      return { strokeWidth: 1.25, strokeDasharray: "6 4" };
+    case "end":
+      return { strokeWidth: 2.25, strokeDasharray: undefined };
+    default:
+      return { strokeWidth: 1.25, strokeDasharray: undefined };
+  }
+}
+
+/** Hub edges say where they go by their lane, so their condition text is dropped. */
+export function edgeLabelText(condition: string | null, kind: EdgeKind | null): string | null {
+  if (kind === "escalate" || kind === "re_route") return null;
+  return condition;
 }

@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   declaresKinds,
+  edgeLabelText,
   edgePorts,
   edgeStateGlyph,
   edgeStateLabel,
+  edgeStrokeStyle,
   endNodeStatus,
   isEndNode,
   isFlowEdge,
@@ -80,5 +82,21 @@ describe("edgePorts", () => {
     expect(edgePorts(e("escalate", "review", "sup"), true)).toMatchObject({ sourceHandle: "source-right", targetHandle: "target-left" });
     expect(edgePorts(e("re_route", "sup", "build"), true)).toMatchObject({ sourceHandle: "source-left", targetHandle: "target-right" });
     expect(edgePorts(e("send_back", "test", "build"), false)).toMatchObject({ sourceHandle: "source-bottom", elkReversed: false });
+  });
+});
+
+describe("edge drawing", () => {
+  it("styles each kind", () => {
+    expect(edgeStrokeStyle("forward", false)).toEqual({ strokeWidth: 1.25, strokeDasharray: undefined });
+    expect(edgeStrokeStyle("send_back", false)).toEqual({ strokeWidth: 1.25, strokeDasharray: "2 4" });
+    expect([edgeStrokeStyle("escalate", false), edgeStrokeStyle("re_route", false)].map((s) => s.strokeDasharray)).toEqual(["6 4", "6 4"]);
+    expect(edgeStrokeStyle("end", false).strokeWidth).toBe(2.25);
+    expect(edgeStrokeStyle("send_back", true)).toEqual({ strokeWidth: 2, strokeDasharray: "5 5" });
+    expect(edgeStrokeStyle(null, false)).toEqual({ strokeWidth: 1.25, strokeDasharray: undefined });
+  });
+
+  it("labels hub edges with nothing but their glyph", () => {
+    expect([edgeLabelText("escalate", "escalate"), edgeLabelText("route:build", "re_route")]).toEqual([null, null]);
+    expect(edgeLabelText("failed", "send_back")).toBe("failed");
   });
 });
