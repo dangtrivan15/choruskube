@@ -150,17 +150,23 @@ func TestGetGraphRuntime(t *testing.T) {
 func TestGetBranchCleanupPlan_DecodesTheJavaShapedBody(t *testing.T) {
 	runID := uuid.New()
 	repoID := uuid.New()
+	webID := uuid.New()
+	taskID := uuid.New()
 
 	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodGet, r.Method)
 		assert.Equal(t, "/internal/runs/"+runID.String()+"/branch-cleanup-plan", r.URL.Path)
-		fmt.Fprintf(w, `{"repos":[{"gitRepoId":"%s","ownerRepo":"acme/api","defaultBranch":"main"}]}`, repoID)
+		fmt.Fprintf(w, `{"repos":[{"gitRepoId":"%s","ownerRepo":"acme/api","defaultBranch":"main","mergedTaskIds":["%s"]},
+			{"gitRepoId":"%s","ownerRepo":"acme/web","defaultBranch":"main","mergedTaskIds":[]}]}`, repoID, taskID, webID)
 	})
 
 	plan, err := client.GetBranchCleanupPlan(context.Background(), runID)
 	require.NoError(t, err)
 	assert.Equal(t, BranchCleanupPlanResponse{
-		Repos: []BranchCleanupPlanRepo{{GitRepoID: repoID, OwnerRepo: "acme/api", DefaultBranch: "main"}},
+		Repos: []BranchCleanupPlanRepo{
+			{GitRepoID: repoID, OwnerRepo: "acme/api", DefaultBranch: "main", MergedTaskIDs: []uuid.UUID{taskID}},
+			{GitRepoID: webID, OwnerRepo: "acme/web", DefaultBranch: "main", MergedTaskIDs: []uuid.UUID{}},
+		},
 	}, plan)
 }
 

@@ -19,11 +19,13 @@ const (
 // these tags the wire contract, so a rename on one side blanks fields silently instead of failing.
 
 // BranchCleanupRepo is one repo the Worker should compare and, if not ahead, delete the run
-// branch for.
+// branch for. MergedTaskIDs are the run's Tasks merged in this repo; a Worker that gets none
+// applies the rule for every other Task branch, which deletes less.
 type BranchCleanupRepo struct {
-	GitRepoID     uuid.UUID `json:"gitRepoId"`
-	OwnerRepo     string    `json:"ownerRepo"`
-	DefaultBranch string    `json:"defaultBranch"`
+	GitRepoID     uuid.UUID   `json:"gitRepoId"`
+	OwnerRepo     string      `json:"ownerRepo"`
+	DefaultBranch string      `json:"defaultBranch"`
+	MergedTaskIDs []uuid.UUID `json:"mergedTaskIds,omitempty"`
 }
 
 // BranchCleanupParams is the Worker step's input, dispatched to the run's own task queue.
@@ -65,8 +67,8 @@ type BranchCleanupPlan struct {
 	Repos []BranchCleanupRepo `json:"repos"`
 }
 
-// PlanBranchCleanup reads which repos a completed run touched, and each one's owner/repo slug and
-// default branch, from the API server. Returns the client's error untouched: a 400/404/409
+// PlanBranchCleanup reads which repos a completed run touched, and each one's owner/repo slug,
+// default branch and merged Tasks, from the API server. Returns the client's error untouched: a 400/404/409
 // rejection is a *temporal.ApplicationError the SDK already reads as non-retryable, and wrapping
 // it here would hide that from the workflow.
 func (a *Activities) PlanBranchCleanup(ctx context.Context, p BranchCleanupPlanParams) (BranchCleanupPlan, error) {

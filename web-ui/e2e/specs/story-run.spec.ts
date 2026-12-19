@@ -1,6 +1,7 @@
 import { test, expect } from "../fixtures";
 import { uniqueName, type Epic, type TestApiClient } from "../helpers/api-client";
 import { agentLogLinesForRun } from "../helpers/docker";
+import { addWireMockStub, findWireMockRequests, headerOf, removeWireMockStub } from "../helpers/wiremock";
 import type { RunPullRequestResponse } from "../../src/lib/types";
 
 /**
@@ -9,6 +10,10 @@ import type { RunPullRequestResponse } from "../../src/lib/types";
  * `Follow-up for <story id>` Task; story_build moves every Task of the set through started, built
  * and merged, pushes a marker commit and registers PR 7001, which WireMock merges; story_review
  * approves. Test keeps production's config, so its commit check runs on what Build recorded.
+ *
+ * The Worker's cleanup lists Task branches through the GitHub stub, which no push reaches, so the
+ * first test stubs that list for its run: the merged Tasks' branches, and a branch for the Task the
+ * plan dropped, as a Task dropped by a later re-plan after Build pushed it would leave.
  */
 
 // An Autopilot tick from another worker designs ready Stories board-wide in priority order, and a
@@ -40,6 +45,7 @@ test.describe("Story run", () => {
     test.setTimeout(480_000);
     const epic = await epicOnProject(api, cloneableProject.id);
     let runId: string | null = null;
+    const stubs: string[] = [];
     try {
       const story = await api.createStory(epic.id, {
         title: uniqueName("E2E Story Run Story"),
@@ -66,6 +72,35 @@ test.describe("Story run", () => {
       expect(rows.map((r) => r.state)).toEqual(["merged", "merged", "merged"]);
       await expect(api.getTask(c.id)).rejects.toThrow(/→ 404:/);
 
+      const taskBranch = (taskId: string) => `choruskube-run-${run.id}-task-${taskId}`;
+      const taskCompare = (taskId: string) => `/repos/e2e-test/mock-repo/compare/.+\\.\\.\\.${taskBranch(taskId)}`;
+      const taskDelete = (taskId: string) => `/repos/e2e-test/mock-repo/git/refs/heads/${taskBranch(taskId)}`;
+      stubs.push(
+        await addWireMockStub({
+          priority: 1,
+          request: {
+            method: "GET",
+            urlPath: `/repos/e2e-test/mock-repo/git/matching-refs/heads/choruskube-run-${run.id}-task-`,
+          },
+          response: {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(
+              [...rows.map((r) => r.taskId), c.id].map((id) => ({ ref: `refs/heads/${taskBranch(id)}` })),
+            ),
+          },
+        }),
+        await addWireMockStub({
+          priority: 1,
+          request: { method: "GET", urlPathPattern: taskCompare(c.id) },
+          response: {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ahead_by: 2, status: "ahead" }),
+          },
+        }),
+      );
+
       // story_build --probe-check exits 1 unless the Build check refused 'built' while the last
       // Task was unmerged, naming it; summary.md carries the refusal it saw.
       const build = (await api.getRun(run.id)).nodeExecutions.find((n) => n.label === "build")!;
@@ -85,7 +120,27 @@ test.describe("Story run", () => {
       const merged = (await api.getRun(run.id)) as unknown as { pullRequests: RunPullRequestResponse[] };
       expect(merged.pullRequests.length).toBeGreaterThan(0);
       expect(merged.pullRequests.every((pr) => pr.mergedAt != null)).toBe(true);
+
+      // Cleanup runs after the run's completed status is written, so poll for its last deletes. A
+      // merged Task's branch goes without a compare; the dropped Task's branch is compared and kept.
+      await expect(async () => {
+        for (const r of rows) {
+          expect(await findWireMockRequests({ method: "DELETE", url: taskDelete(r.taskId) })).toHaveLength(1);
+        }
+      }).toPass({ timeout: 60_000 });
+      const cleanup = [];
+      for (const r of rows) {
+        cleanup.push(...(await findWireMockRequests({ method: "DELETE", url: taskDelete(r.taskId) })));
+        expect(await findWireMockRequests({ method: "GET", urlPattern: taskCompare(r.taskId) })).toHaveLength(0);
+      }
+      const droppedCompares = await findWireMockRequests({ method: "GET", urlPattern: taskCompare(c.id) });
+      expect(droppedCompares).toHaveLength(1);
+      expect(await findWireMockRequests({ method: "DELETE", url: taskDelete(c.id) })).toHaveLength(0);
+      for (const req of [...cleanup, ...droppedCompares]) {
+        expect(headerOf(req, "User-Agent")).toBe("choruskube-worker");
+      }
     } finally {
+      for (const id of stubs) await removeWireMockStub(id).catch(() => {});
       // Left open, the run would park at a gate for the rest of the suite.
       if (runId) await api.cancelRun(runId).catch(() => {});
       await deleteEpicUnlessDelivered(api, epic.id);

@@ -35,10 +35,13 @@ const taskBranchInfix = "-task-"
 // failing.
 
 // BranchCleanupRepo is one repo to compare and, if not ahead, delete the run branch for.
+// MergedTaskIDs are the run's Tasks merged in this repo; a sender that omits them gets the rule
+// for every other Task branch, which deletes less.
 type BranchCleanupRepo struct {
-	GitRepoID     uuid.UUID `json:"gitRepoId"`
-	OwnerRepo     string    `json:"ownerRepo"`
-	DefaultBranch string    `json:"defaultBranch"`
+	GitRepoID     uuid.UUID   `json:"gitRepoId"`
+	OwnerRepo     string      `json:"ownerRepo"`
+	DefaultBranch string      `json:"defaultBranch"`
+	MergedTaskIDs []uuid.UUID `json:"mergedTaskIds,omitempty"`
 }
 
 // BranchCleanupParams is CleanupRunBranches' input. RunCompleted is false for a blocked run, and
@@ -92,30 +95,18 @@ func (a *Activities) CleanupRunBranches(ctx context.Context, p BranchCleanupPara
 		return res, errors.New("credential provider returned a blank GitHub token")
 	}
 
-	runBranch := runBranchPrefix + p.RunID.String()
 	counts := map[string]int{}
 	taskBranchesDeleted := 0
 	for _, repo := range p.Repos {
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}
-		outcome, err := a.cleanupBranch(ctx, tok.Value, p.RunID, repo, runBranch)
+		o, err := a.cleanupRepo(ctx, tok.Value, p, repo)
 		if err != nil {
 			return res, err
 		}
-		o := BranchCleanupOutcome{GitRepoID: repo.GitRepoID, OwnerRepo: repo.OwnerRepo, Outcome: outcome}
-		// A completed run merged every Task's work, so its Task branches go unless the run branch's
-		// cleanup hit an error. A blocked run's are weighed only beside a run branch that was found:
-		// without it, they may hold the only copy of the run's work.
-		if outcome == BranchCleanupDeleted || outcome == BranchCleanupKeptAhead ||
-			(outcome == BranchCleanupNotFound && p.RunCompleted) {
-			o.TaskBranches, err = a.cleanupTaskBranches(ctx, tok.Value, p.RunID, repo, p.RunCompleted)
-			if err != nil {
-				return res, err
-			}
-		}
 		res.Outcomes = append(res.Outcomes, o)
-		counts[outcome]++
+		counts[o.Outcome]++
 		for _, tb := range o.TaskBranches {
 			if tb.Outcome == BranchCleanupDeleted {
 				taskBranchesDeleted++
@@ -129,10 +120,44 @@ func (a *Activities) CleanupRunBranches(ctx context.Context, p BranchCleanupPara
 	return res, nil
 }
 
-// cleanupBranch deletes branch once it is not ahead of repo's default branch. It returns a non-nil
-// error only once ctx is done, which fails the step for Temporal to retry; turned into an outcome
-// instead, every remaining branch would read SKIPPED_ERROR and the step would end without a retry.
-func (a *Activities) cleanupBranch(ctx context.Context, token string, runID uuid.UUID, repo BranchCleanupRepo, branch string) (string, error) {
+// cleanupRepo compares repo's run branch, cleans up the run's Task branches beside it, and only
+// then deletes the run branch: deleted first, a retry after a fault in between would find no run
+// branch and weigh no Task branch. Its error is compareBranch's.
+func (a *Activities) cleanupRepo(ctx context.Context, token string, p BranchCleanupParams, repo BranchCleanupRepo) (BranchCleanupOutcome, error) {
+	o := BranchCleanupOutcome{GitRepoID: repo.GitRepoID, OwnerRepo: repo.OwnerRepo}
+	runBranch := runBranchPrefix + p.RunID.String()
+	kept, err := a.compareBranch(ctx, token, p.RunID, repo, runBranch)
+	if err != nil {
+		return o, err
+	}
+	// A completed run's merged Tasks are on its story branch, so their branches go whatever they
+	// compare as. Any other Task branch can hold a dropped Task's only copy: it is weighed only
+	// beside a run branch that was found, and goes only when not ahead.
+	merged := map[uuid.UUID]bool{}
+	if p.RunCompleted {
+		for _, id := range repo.MergedTaskIDs {
+			merged[id] = true
+		}
+	}
+	runBranchFound := kept == "" || kept == BranchCleanupKeptAhead
+	if runBranchFound || (kept == BranchCleanupNotFound && len(merged) > 0) {
+		o.TaskBranches, err = a.cleanupTaskBranches(ctx, token, p.RunID, repo, merged, runBranchFound)
+		if err != nil {
+			return o, err
+		}
+	}
+	o.Outcome = kept
+	if kept == "" {
+		o.Outcome, err = a.deleteBranch(ctx, token, p.RunID, repo, runBranch)
+	}
+	return o, err
+}
+
+// compareBranch answers "" when branch is not ahead of repo's default branch, so it may go, or
+// the outcome that keeps it. It returns a non-nil error only once ctx is done, which fails the
+// step for Temporal to retry; turned into an outcome instead, every remaining branch would read
+// SKIPPED_ERROR and the step would end without a retry.
+func (a *Activities) compareBranch(ctx context.Context, token string, runID uuid.UUID, repo BranchCleanupRepo, branch string) (string, error) {
 	defaultBranch := strings.TrimSpace(repo.DefaultBranch)
 	if defaultBranch == "" || defaultBranch == branch {
 		return skipBranch(runID, repo, branch,
@@ -150,10 +175,20 @@ func (a *Activities) cleanupBranch(ctx context.Context, token string, runID uuid
 		// GitHub never sends a negative ahead_by, so this is a malformed answer, not "not ahead".
 		return skipBranch(runID, repo, branch, fmt.Errorf("compare answered ahead_by %d", ahead))
 	}
+	return "", nil
+}
+
+// cleanupBranch deletes branch once it is not ahead of repo's default branch. Its error is
+// compareBranch's.
+func (a *Activities) cleanupBranch(ctx context.Context, token string, runID uuid.UUID, repo BranchCleanupRepo, branch string) (string, error) {
+	kept, err := a.compareBranch(ctx, token, runID, repo, branch)
+	if err != nil || kept != "" {
+		return kept, err
+	}
 	return a.deleteBranch(ctx, token, runID, repo, branch)
 }
 
-// deleteBranch deletes branch whatever it compares as. Its error is cleanupBranch's.
+// deleteBranch deletes branch whatever it compares as. Its error is compareBranch's.
 func (a *Activities) deleteBranch(ctx context.Context, token string, runID uuid.UUID, repo BranchCleanupRepo, branch string) (string, error) {
 	recordHeartbeat(ctx)
 	if err := a.gh.DeleteRef(ctx, token, repo.OwnerRepo, "heads/"+branch); err != nil {
@@ -162,11 +197,12 @@ func (a *Activities) deleteBranch(ctx context.Context, token string, runID uuid.
 	return BranchCleanupDeleted, nil
 }
 
-// cleanupTaskBranches lists the run's Task branches in repo: a completed run's are deleted, and a
-// blocked run's go through cleanupBranch like its run branch. A listing fault keeps them all. Its
-// error is cleanupBranch's.
+// cleanupTaskBranches lists the run's Task branches in repo. A merged Task's is deleted; any
+// other goes through cleanupBranch beside a run branch that was found, and is otherwise left alone
+// and not reported. A listing fault keeps them all. Its error is compareBranch's.
 func (a *Activities) cleanupTaskBranches(
-	ctx context.Context, token string, runID uuid.UUID, repo BranchCleanupRepo, runCompleted bool,
+	ctx context.Context, token string, runID uuid.UUID, repo BranchCleanupRepo,
+	merged map[uuid.UUID]bool, runBranchFound bool,
 ) ([]BranchCleanupTaskBranch, error) {
 	prefix := runBranchPrefix + runID.String() + taskBranchInfix
 	recordHeartbeat(ctx)
@@ -179,20 +215,24 @@ func (a *Activities) cleanupTaskBranches(
 		return nil, nil
 	}
 
-	cleanup := a.cleanupBranch
-	if runCompleted {
-		cleanup = a.deleteBranch
-	}
 	var out []BranchCleanupTaskBranch
 	for _, ref := range refs {
-		branch, ok := taskBranchOf(ref, prefix)
+		branch, taskID, ok := taskBranchOf(ref, prefix)
 		if !ok {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
-		outcome, err := cleanup(ctx, token, runID, repo, branch)
+		var outcome string
+		switch {
+		case merged[taskID]:
+			outcome, err = a.deleteBranch(ctx, token, runID, repo, branch)
+		case runBranchFound:
+			outcome, err = a.cleanupBranch(ctx, token, runID, repo, branch)
+		default:
+			continue
+		}
 		if err != nil {
 			return out, err
 		}
@@ -201,25 +241,26 @@ func (a *Activities) cleanupTaskBranches(
 	return out, nil
 }
 
-// taskBranchOf returns ref's branch name when it is prefix followed by a Task id in canonical
-// lowercase form. Anything looser could delete a branch a person or another run named alike:
-// uuid.Parse alone also accepts upper case, braces, a urn: prefix and no hyphens.
-func taskBranchOf(ref, prefix string) (string, bool) {
+// taskBranchOf returns ref's branch name and Task id when it is prefix followed by a Task id in
+// canonical lowercase form. Anything looser could delete a branch a person or another run named
+// alike: uuid.Parse alone also accepts upper case, braces, a urn: prefix and no hyphens.
+func taskBranchOf(ref, prefix string) (string, uuid.UUID, bool) {
 	branch, ok := strings.CutPrefix(ref, "refs/heads/")
 	if !ok {
-		return "", false
+		return "", uuid.Nil, false
 	}
 	id, ok := strings.CutPrefix(branch, prefix)
 	if !ok {
-		return "", false
+		return "", uuid.Nil, false
 	}
-	if u, err := uuid.Parse(id); err != nil || u.String() != id {
-		return "", false
+	u, err := uuid.Parse(id)
+	if err != nil || u.String() != id {
+		return "", uuid.Nil, false
 	}
-	return branch, true
+	return branch, u, true
 }
 
-// branchFault reads a failed compare or delete: a done ctx is cleanupBranch's error, a 404 is
+// branchFault reads a failed compare or delete: a done ctx is compareBranch's error, a 404 is
 // NOT_FOUND, and anything else keeps the branch as SKIPPED_ERROR.
 func branchFault(ctx context.Context, runID uuid.UUID, repo BranchCleanupRepo, branch, call string, err error) (string, error) {
 	if cerr := ctx.Err(); cerr != nil {

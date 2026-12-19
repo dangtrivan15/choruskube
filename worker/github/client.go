@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -330,7 +331,7 @@ func (c *Client) DeleteRef(ctx context.Context, token, ownerRepo, ref string) er
 
 // MatchingRefs returns the full names ("refs/heads/…") of the refs whose names start with ref, for
 // example "heads/choruskube-run-<runID>-task-". Any status but 200 returns an *APIError that never
-// keeps the body.
+// keeps the body. Only the first page is read; a later one is logged, not fetched.
 func (c *Client) MatchingRefs(ctx context.Context, token, ownerRepo, ref string) ([]string, error) {
 	repo, err := repoPath(ownerRepo)
 	if err != nil {
@@ -353,11 +354,27 @@ func (c *Client) MatchingRefs(ctx context.Context, token, ownerRepo, ref string)
 	if err := json.Unmarshal(resp.body, &wire); err != nil {
 		return nil, fmt.Errorf("decode matching refs for %s: %w", ownerRepo, err)
 	}
+	if hasNextPage(resp.header) {
+		slog.Warn("GitHub listed more refs than one page; the rest are left alone",
+			"repo", ownerRepo, "ref", ref, "listed", len(wire))
+	}
 	refs := make([]string, len(wire))
 	for i, w := range wire {
 		refs[i] = w.Ref
 	}
 	return refs, nil
+}
+
+// hasNextPage reports whether GitHub's Link header points at a further page.
+func hasNextPage(h http.Header) bool {
+	for _, link := range h.Values("Link") {
+		for _, part := range strings.Split(link, ",") {
+			if strings.Contains(part, `rel="next"`) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // PullRequest is a pull request's state as GitHub reports it. Mergeable is nil while GitHub has

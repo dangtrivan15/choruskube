@@ -1,11 +1,13 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -185,6 +187,43 @@ func TestMatchingRefsKeepsSlashesInTheRefAndEscapesTheRest(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, refs)
 	assert.Equal(t, "/repos/acme/app/git/matching-refs/heads/feature/a%20b%231%3Fx", escaped)
+}
+
+// A listing GitHub cut short would keep the rest of a run's Task branches silently.
+func TestMatchingRefsWarnsWhenGitHubHasAnotherPage(t *testing.T) {
+	var logs bytes.Buffer
+	original := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(original) })
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Link", `<https://api.github.com/repositories/1/git/matching-refs/heads/x?page=2>; rel="next", `+
+			`<https://api.github.com/repositories/1/git/matching-refs/heads/x?page=3>; rel="last"`)
+		_, _ = io.WriteString(w, `[{"ref":"refs/heads/choruskube-run-x-task-a"}]`)
+	})
+
+	refs, err := c.MatchingRefs(context.Background(), "secret-token", "acme/app", "heads/choruskube-run-x-task-")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"refs/heads/choruskube-run-x-task-a"}, refs)
+	assert.Contains(t, logs.String(), "repo=acme/app")
+	assert.Contains(t, logs.String(), "more refs than one page")
+	assert.NotContains(t, logs.String(), "secret-token")
+}
+
+func TestMatchingRefsDoesNotWarnOnTheLastPage(t *testing.T) {
+	var logs bytes.Buffer
+	original := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(original) })
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Link", `<https://api.github.com/repositories/1/git/matching-refs/heads/x?page=1>; rel="prev"`)
+		_, _ = io.WriteString(w, `[]`)
+	})
+
+	_, err := c.MatchingRefs(context.Background(), "t", "acme/app", "heads/choruskube-run-x-task-")
+
+	require.NoError(t, err)
+	assert.Empty(t, logs.String())
 }
 
 func TestMatchingRefsNonSuccessIsAPIErrorThatNeverEchoesTheBody(t *testing.T) {

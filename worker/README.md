@@ -291,8 +291,9 @@ gate's pull requests, to delete a completed run's branch once it is confirmed no
 repo's default branch, and to file the GitHub issues a gate's approved roadmap extension asks for
 (an issue per new task, deduplicated by a hidden key so a retried step never files one twice).
 Beside a run's branch it deletes the run's Task branches (`choruskube-run-<runId>-task-<taskId>`):
-all of them for a completed run, even when GitHub already deleted the run branch on merge, and,
-once the run branch is found, those not ahead of the default branch for a blocked one. The
+a completed run's merged Tasks' branches whatever they compare as, even when GitHub already
+deleted the run branch on merge, and any other only when it is not ahead of the default branch
+and the run branch was found. The
 merge and branch-deletion calls need Contents read/write on the repository; filing issues needs
 Issues read/write — the local credential must carry it too, since the Worker files with whatever
 credential it holds. Every GitHub request the Worker makes identifies itself with

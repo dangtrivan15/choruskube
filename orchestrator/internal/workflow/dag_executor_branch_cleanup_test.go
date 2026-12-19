@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"sync"
 	"time"
 
@@ -68,18 +69,19 @@ func (s *DAGExecutorTestSuite) assertCleanupPlanned(runID uuid.UUID) {
 }
 
 // TestBranchCleanupRunsOnTheWorkerQueue proves the plan runs on the workflow's own queue and the
-// Worker step runs on the run's Worker queue with the plan's repos and the run's id.
+// Worker step runs on the run's Worker queue with the plan's repos, merged Tasks included, and the
+// run's id.
 func (s *DAGExecutorTestSuite) TestBranchCleanupRunsOnTheWorkerQueue() {
 	runID, _ := s.branchCleanupRun()
 	starts := s.recordStarts(nil)
 	repoID := uuid.New()
 	plan := activity.BranchCleanupPlan{Repos: []activity.BranchCleanupRepo{
-		{GitRepoID: repoID, OwnerRepo: "acme/app", DefaultBranch: "main"},
+		{GitRepoID: repoID, OwnerRepo: "acme/app", DefaultBranch: "main", MergedTaskIDs: []uuid.UUID{uuid.New()}},
 	}}
 	s.cleanupPlan = plan
 
 	s.env.OnActivity("CleanupRunBranches", mock.Anything, mock.MatchedBy(func(p activity.BranchCleanupParams) bool {
-		return p.RunID == runID && len(p.Repos) == 1 && p.Repos[0] == plan.Repos[0]
+		return p.RunID == runID && reflect.DeepEqual(p.Repos, plan.Repos)
 	})).Return(activity.BranchCleanupResult{}, nil).Once()
 
 	s.env.ExecuteWorkflow(DAGExecutorWorkflow, DAGExecutorParams{

@@ -9,5 +9,9 @@ import java.util.UUID;
  */
 public record BranchCleanupPlanResponse(List<Repo> repos) {
 
-    public record Repo(UUID gitRepoId, String ownerRepo, String defaultBranch) {}
+    /**
+     * @param mergedTaskIds the run's Tasks merged in this repo, whose Task branches the Worker deletes
+     *     whatever they compare as; any other Task branch goes only when it is not ahead
+     */
+    public record Repo(UUID gitRepoId, String ownerRepo, String defaultBranch, List<UUID> mergedTaskIds) {}
 }

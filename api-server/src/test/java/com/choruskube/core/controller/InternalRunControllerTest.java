@@ -1135,7 +1135,9 @@ public class InternalRunControllerTest extends SharedContextTest {
                 .andExpect(
                         jsonPath("$.repos[0].gitRepoId").value(gitRepo.getId().toString()))
                 .andExpect(jsonPath("$.repos[0].ownerRepo").value(gitRepo.getName()))
-                .andExpect(jsonPath("$.repos[0].defaultBranch").value(gitRepo.getDefaultBranch()));
+                .andExpect(jsonPath("$.repos[0].defaultBranch").value(gitRepo.getDefaultBranch()))
+                .andExpect(jsonPath("$.repos[0].mergedTaskIds").isArray())
+                .andExpect(jsonPath("$.repos[0].mergedTaskIds.length()").value(0));
     }
 
     @Test

@@ -272,9 +272,10 @@ const BranchCleanupPlanRejectedType = "BranchCleanupPlanRejected"
 // BranchCleanupPlanRepo is one repo in a run's branch-cleanup plan, field for field the same as
 // the API server's BranchCleanupPlanResponse.Repo and the Worker's BranchCleanupRepo.
 type BranchCleanupPlanRepo struct {
-	GitRepoID     uuid.UUID `json:"gitRepoId"`
-	OwnerRepo     string    `json:"ownerRepo"`
-	DefaultBranch string    `json:"defaultBranch"`
+	GitRepoID     uuid.UUID   `json:"gitRepoId"`
+	OwnerRepo     string      `json:"ownerRepo"`
+	DefaultBranch string      `json:"defaultBranch"`
+	MergedTaskIDs []uuid.UUID `json:"mergedTaskIds,omitempty"`
 }
 
 // BranchCleanupPlanResponse mirrors the API server's BranchCleanupPlanResponse.
@@ -282,8 +283,8 @@ type BranchCleanupPlanResponse struct {
 	Repos []BranchCleanupPlanRepo `json:"repos"`
 }
 
-// GetBranchCleanupPlan reads which repos a completed run touched, and each one's owner/repo slug
-// and default branch, for the workflow to carry to the Worker's cleanup step. Makes no GitHub
+// GetBranchCleanupPlan reads which repos a completed run touched, and each one's owner/repo slug,
+// default branch and merged Tasks, for the workflow to carry to the Worker's cleanup step. Makes no GitHub
 // call and resolves no credential; the API answers only for a run whose status is "completed".
 func (c *Client) GetBranchCleanupPlan(ctx context.Context, runID uuid.UUID) (BranchCleanupPlanResponse, error) {
 	resp, err := c.doJSON(ctx, http.MethodGet, fmt.Sprintf("/internal/runs/%s/branch-cleanup-plan", runID), nil)

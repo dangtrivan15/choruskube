@@ -17,8 +17,10 @@ const TASK_ID = "0e2e0000-0000-4000-8000-000000000001";
  * member at parity with its default branch, so its run branch compares at ahead_by 0 and is
  * deleted; mock-frontend's own WireMock stub answers ahead_by 3, so its run branch is kept.
  *
- * The run completes, so the Worker also deletes the run's Task branches. Nothing pushes one to
- * WireMock, so a stub this spec adds lists one for mock-repo, named after this run alone.
+ * The Worker also cleans up the run's Task branches. Nothing pushes one to WireMock, so a stub this
+ * spec adds lists one for mock-repo, named after this run alone. This run is no story run, so that
+ * Task is not merged in it: its branch goes only once a compare shows it is not ahead. A merged
+ * Task's branch, deleted without a compare, is proven in story-run.spec.ts.
  */
 test.describe("run-branch cleanup", () => {
   test("a completed run's branches are cleaned up by the Worker only", async ({
@@ -82,6 +84,7 @@ test.describe("run-branch cleanup", () => {
       const runBranch = `choruskube-run-${run.id}`;
       const deletePath = `/repos/e2e-test/mock-repo/git/refs/heads/${runBranch}`;
       const taskDeletePath = `/repos/e2e-test/mock-repo/git/refs/heads/${taskBranch}`;
+      const taskComparePattern = `/repos/e2e-test/mock-repo/compare/.+\\.\\.\\.${taskBranch}`;
       const comparePattern = `/repos/e2e-test/mock-frontend/compare/.+\\.\\.\\.${runBranch}`;
 
       // The workflow makes both calls only after it has written the run's "completed" status,
@@ -96,6 +99,9 @@ test.describe("run-branch cleanup", () => {
         expect(taskDeletes.length).toBeGreaterThan(0);
       }).toPass({ timeout: 60_000 });
 
+      const taskCompares = await findWireMockRequests({ method: "GET", urlPattern: taskComparePattern });
+      expect(taskCompares.length, "a Task branch the run did not merge is compared before it goes").toBeGreaterThan(0);
+
       // One more poll interval, then read the journal a final time: nothing later contradicts
       // what was already proven true above.
       await new Promise((resolve) => setTimeout(resolve, 1_000));
@@ -103,7 +109,7 @@ test.describe("run-branch cleanup", () => {
       const deletes = await findWireMockRequests({ method: "DELETE", url: deletePath });
       const compares = await findWireMockRequests({ method: "GET", urlPattern: comparePattern });
       const taskDeletes = await findWireMockRequests({ method: "DELETE", url: taskDeletePath });
-      for (const req of [...deletes, ...compares, ...taskDeletes]) {
+      for (const req of [...deletes, ...compares, ...taskDeletes, ...taskCompares]) {
         expect(headerOf(req, "User-Agent")).toBe("choruskube-worker");
       }
 
