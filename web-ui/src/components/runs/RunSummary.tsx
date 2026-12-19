@@ -1,10 +1,10 @@
 import { useState } from "react";
-import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import { GitBranch, Info, Maximize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import TruncatedText from "@/components/ui/TruncatedText";
 import RoadmapBreadcrumb from "@/components/roadmap/RoadmapBreadcrumb";
+import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import StoryTaskChecklist, { StoryTaskProgressChip } from "./StoryTaskChecklist";
 import PullRequestLinks from "./PullRequestLinks";
 import PromptViewerDialog from "./PromptViewerDialog";

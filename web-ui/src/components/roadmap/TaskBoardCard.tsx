@@ -1,10 +1,10 @@
 import { useDraggable } from "@dnd-kit/core";
-import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import { Link } from "react-router";
 import type { TaskResponse } from "@/lib/types";
 import { Card, CardHeader } from "@/components/ui/card";
 import RunStatusBadge from "@/components/runs/RunStatusBadge";
 import PriorityBadge from "@/components/roadmap/PriorityBadge";
+import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import { roadmapLevelMeta } from "@/lib/roadmapLevel";
 import TruncatedText from "@/components/ui/TruncatedText";
 import { cn } from "@/lib/utils";

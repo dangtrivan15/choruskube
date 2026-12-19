@@ -1,5 +1,4 @@
 import { useState } from "react";
-import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import { Link, useNavigate, useParams } from "react-router";
 import { ArrowLeft, Trash2, Pencil, Plus } from "lucide-react";
 import Authorized from "@/components/Authorized";
@@ -33,6 +32,7 @@ import PrioritySelect from "@/components/roadmap/PrioritySelect";
 import TargetDateField from "@/components/roadmap/TargetDateField";
 import LevelBadge from "@/components/roadmap/LevelBadge";
 import StageBadge from "@/components/roadmap/StageBadge";
+import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import RollOutPrompt from "@/components/roadmap/RollOutPrompt";
 import StorySpecPanel from "@/components/roadmap/StorySpecPanel";
 import PageHeader from "@/components/layout/PageHeader";

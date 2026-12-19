@@ -1,5 +1,4 @@
 import { useId, useState } from "react";
-import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import { Link, useNavigate, useParams } from "react-router";
 import {
   ArrowLeft,
@@ -37,6 +36,7 @@ import TaskRunHistoryList from "@/components/roadmap/TaskRunHistoryList";
 import EditTaskDialog from "@/components/roadmap/EditTaskDialog";
 import CloseTaskAsDeliveredDialog from "@/components/roadmap/CloseTaskAsDeliveredDialog";
 import LevelBadge from "@/components/roadmap/LevelBadge";
+import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import PageHeader from "@/components/layout/PageHeader";
 import type { StoryResponse } from "@/lib/types";
 
@@ -215,7 +215,9 @@ export default function TaskDetailPage() {
             {task.title}
           </h2>
           <div className="flex flex-wrap items-center gap-2">
-            <span data-testid="task-detail-status"><TaskStatusBadge status={task.status} storyRun={task.storyRun} linkRun /></span>
+            <span data-testid="task-detail-status">
+              <TaskStatusBadge status={task.status} storyRun={task.storyRun} linkRun />
+            </span>
             <span
               data-testid="task-software-project-chip"
               className="inline-flex items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-1 text-xs font-medium"

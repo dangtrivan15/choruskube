@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { renderWithProviders } from "@/__tests__/test-utils";
+import { storyRunNote } from "@/lib/storyRuns";
 import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 
 describe("TaskStatusBadge", () => {
@@ -16,6 +17,9 @@ describe("TaskStatusBadge", () => {
       <TaskStatusBadge status="in_progress" storyRun={{ runId: "1a2b3c4d-9", state: "merged" }} linkRun />
     );
     expect(screen.getByRole("link", { name: "run 1a2b3c4d" })).toHaveAttribute("href", "/runs/1a2b3c4d-9");
+    expect(screen.getByTestId("task-run-state")).toHaveTextContent(
+      storyRunNote({ runId: "1a2b3c4d-9", state: "merged" })
+    );
   });
 
   it("renders the bare status when storyRun is absent", () => {

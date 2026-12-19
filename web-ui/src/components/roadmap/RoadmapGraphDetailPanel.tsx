@@ -1,5 +1,4 @@
 import { useState } from "react";
-import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import { Link } from "react-router";
 import { ExternalLink, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -17,6 +16,7 @@ import BlockingChainSection from "@/components/roadmap/BlockingChainSection";
 import CrossEpicBlockerPicker from "@/components/roadmap/CrossEpicBlockerPicker";
 import ReadinessBadge from "@/components/roadmap/ReadinessBadge";
 import StageBadge from "@/components/roadmap/StageBadge";
+import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import PriorityBadge from "@/components/roadmap/PriorityBadge";
 import { useCreateDependency, useDeleteDependency } from "@/hooks/useDependencies";
 import { useBlockingChain } from "@/hooks/useBlockingChain";

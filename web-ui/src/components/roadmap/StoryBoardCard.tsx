@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { useDraggable } from "@dnd-kit/core";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { storyRunNote } from "@/lib/storyRuns";
 import { useTasks } from "@/hooks/useTasks";
 import type { StoryResponse } from "@/lib/types";
 import { Card, CardHeader, CardContent } from "@/components/ui/card";
@@ -10,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import ReadinessBadge from "@/components/roadmap/ReadinessBadge";
 import PriorityBadge from "@/components/roadmap/PriorityBadge";
 import { roadmapLevelMeta } from "@/lib/roadmapLevel";
+import { storyRunNote } from "@/lib/storyRuns";
 import TruncatedText from "@/components/ui/TruncatedText";
 import { cn } from "@/lib/utils";
 

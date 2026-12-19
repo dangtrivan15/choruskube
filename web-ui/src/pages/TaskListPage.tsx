@@ -1,5 +1,4 @@
 import { useState } from "react";
-import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import { Link } from "react-router";
 import { formatDistanceToNow } from "date-fns";
 import { GitBranch, Layers } from "lucide-react";
@@ -10,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import TruncatedText from "@/components/ui/TruncatedText";
 import Pagination from "@/components/ui/Pagination";
 import RunStatusBadge from "@/components/runs/RunStatusBadge";
+import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
 import PageHeader from "@/components/layout/PageHeader";
 

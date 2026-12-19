@@ -3,6 +3,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import TaskDetailPage from "@/pages/TaskDetailPage";
+import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import type { TaskResponse } from "@/lib/types";
 
 const mockUseTask = vi.fn();
@@ -132,6 +133,12 @@ describe("TaskDetailPage", () => {
     renderWithProviders(<TaskDetailPage />);
     expect(screen.getByTestId("task-detail-title")).toHaveTextContent("Implement toggle switch");
     expect(screen.getByTestId("task-detail-status")).toHaveTextContent("backlog");
+  });
+
+  it("keeps the roadmap subscription mounted so the run note follows the run", () => {
+    mockUseTask.mockReturnValue({ data: makeTask(), isLoading: false });
+    renderWithProviders(<TaskDetailPage />);
+    expect(useRoadmapSubscription).toHaveBeenCalled();
   });
 
   it("renders the Task LevelBadge", () => {

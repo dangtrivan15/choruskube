@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { Badge } from "@/components/ui/badge";
-import { shortRunId, storyRunNote } from "@/lib/storyRuns";
+import { storyRunNote, storyRunNoteParts } from "@/lib/storyRuns";
 import type { TaskStoryRunRef } from "@/lib/types";
 
 interface Props {
@@ -22,18 +22,21 @@ function statusBadge(status: string) {
   }
 }
 
-/** A Task's own status, plus the state it holds in a live story run when it is in one. */
+/**
+ * Not StageBadge: a Task has no board stage, and its terminal state is "done", not "rolled out".
+ * A Task's own status, plus the state it holds in a live story run when it is in one. */
 export default function TaskStatusBadge({ status, storyRun, linkRun }: Props) {
+  const note = storyRun ? storyRunNoteParts(storyRun) : null;
   return (
     <>
       {statusBadge(status)}
-      {storyRun && (
+      {storyRun && note && (
         <span data-testid="task-run-state" className="text-xs text-muted-foreground">
           {linkRun ? (
             <>
-              · {storyRun.state} in{" "}
+              {note.lead}{" "}
               <Link to={`/runs/${storyRun.runId}`} className="underline hover:no-underline">
-                run {shortRunId(storyRun.runId)}
+                {note.run}
               </Link>
             </>
           ) : (
