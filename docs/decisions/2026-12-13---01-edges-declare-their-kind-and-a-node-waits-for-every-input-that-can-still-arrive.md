@@ -245,7 +245,9 @@ A template may have several roadmap gates. A proposal goes to the gate nearest f
 (`RoadmapGateResolver#forNode`): breadth-first over `forward` edges from the installing node itself, a tie going to
 snapshot node order. This supersedes the one-roadmap-gate-per-graph rule of
 [2026-09-30---01-roadmap-extension-proposals](2026-09-30---01-roadmap-extension-proposals.md). Direct roadmap writes
-stay refused for every run whose template has any roadmap gate.
+stay refused for every run whose template has any roadmap gate, with one exception: a story run's Build and Review may
+create a Task in the run's own Story, which joins the run's Task set
+([2026-12-19---01](2026-12-19---01-story-runs.md)).
 
 ### Rollout: replace and drain
 

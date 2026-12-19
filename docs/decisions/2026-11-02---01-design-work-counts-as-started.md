@@ -1,6 +1,6 @@
 # Design work counts as started in the Autopilot's ordering
 
-**Status:** current
+**Status:** current; its design-run part is superseded by [2026-12-19---01](2026-12-19---01-story-runs.md)
 
 ## Context
 
