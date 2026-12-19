@@ -39,7 +39,6 @@ import {
   useStorySpecVersions,
   useStorySpecVersion,
   useStoryConflicts,
-  useDesignStory,
   useReviseStory,
 } from "@/hooks/useStorySpec";
 
@@ -148,33 +147,6 @@ describe("useStoryConflicts", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(mockApi.get).toHaveBeenCalledWith("/stories/story-1/conflicts");
     expect(queryClient.getQueryData(["stories", "story-1", "conflicts"])).toEqual([]);
-  });
-});
-
-describe("useDesignStory", () => {
-  it("starts a design, invalidates the Story, and toasts a link to the run", async () => {
-    mockApi.post.mockResolvedValueOnce({ id: "run-7" });
-    const { wrapper, queryClient } = createTestHookWrapper();
-    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
-
-    const { result } = renderHook(() => useDesignStory(), { wrapper });
-    result.current.mutate("story-1");
-
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(mockApi.post).toHaveBeenCalledWith("/stories/story-1/design");
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["stories", "story-1"] });
-    expect(showMutationToast).toHaveBeenCalledWith("Story design started", "success", "/runs/run-7");
-  });
-
-  it("toasts the server's reason when the design is refused", async () => {
-    mockApi.post.mockRejectedValueOnce(new ApiError(409, "Story story-1 already has an open design run"));
-    const { wrapper } = createTestHookWrapper();
-
-    const { result } = renderHook(() => useDesignStory(), { wrapper });
-    result.current.mutate("story-1");
-
-    await waitFor(() => expect(result.current.isError).toBe(true));
-    expect(showMutationToast).toHaveBeenCalledWith("Story story-1 already has an open design run", "error");
   });
 });
 

@@ -56,25 +56,6 @@ export function useStoryConflicts(storyId: string | undefined) {
   });
 }
 
-/**
- * Starts the Story's first Story Design run. The server refuses (409) while the Story has an
- * approved spec or an open design run.
- */
-export function useDesignStory() {
-  const queryClient = useQueryClient();
-  const { addEntry } = useActivityFeed();
-  return useMutation({
-    mutationFn: (storyId: string) => api.post<RunResponse>(`/stories/${storyId}/design`),
-    onSuccess: (run, storyId) => {
-      queryClient.invalidateQueries({ queryKey: ["stories", storyId] });
-      addEntry(showMutationToast("Story design started", "success", `/runs/${run.id}`));
-    },
-    onError: (error) => {
-      addEntry(showMutationToast(apiErrorMessage(error, "Failed to start Story design"), "error"));
-    },
-  });
-}
-
 /** Starts a revision run of the Story's approved spec, steered by the human's guidance. */
 export function useReviseStory() {
   const queryClient = useQueryClient();

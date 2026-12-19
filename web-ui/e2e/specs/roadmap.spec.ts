@@ -111,7 +111,7 @@ test.describe("Roadmap drill-down", () => {
 
     await roadmapPage.openTask(taskTitle);
     await expect(roadmapPage.taskDetailTitle).toContainText(taskTitle);
-    await expect(roadmapPage.taskStartButton).toBeVisible();
+    await expect(roadmapPage.taskRunsWithStory).toBeVisible();
     await expect(roadmapPage.page.getByTestId("level-badge-task")).toHaveText(/Task/);
 
     // Edit the Task's title/description and confirm the new values persist across reload.
@@ -136,7 +136,7 @@ test.describe("Roadmap drill-down", () => {
     });
   });
 
-  test("task detail shows Start button for a backlog task", async ({
+  test("task detail of a backlog task offers Edit and Delete and points to its Story", async ({
     roadmapPage,
     api,
     workerRepo,
@@ -160,7 +160,7 @@ test.describe("Roadmap drill-down", () => {
 
     await roadmapPage.page.goto(`/tasks/${task.id}`);
     await expect(roadmapPage.taskDetailTitle).toContainText(taskTitle);
-    await expect(roadmapPage.taskStartButton).toBeVisible();
+    await expect(roadmapPage.taskRunsWithStory).toBeVisible();
     await expect(roadmapPage.taskEditButton).toBeVisible();
     await expect(roadmapPage.taskDeleteButton).toBeVisible();
 

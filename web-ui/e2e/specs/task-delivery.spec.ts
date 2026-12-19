@@ -41,10 +41,8 @@ test.describe("Task Delivery", () => {
     test.setTimeout(360_000);
     const { task, specVersion } = await startableTask(api, cloneableProject.id);
 
+    await api.startTask(task.id);
     await page.goto(`/tasks/${task.id}`);
-    await expect(roadmapPage.taskStartButton).toBeEnabled();
-    await roadmapPage.taskStartButton.click();
-    await roadmapPage.startTaskConfirmButton.click();
     await expect(roadmapPage.taskDetailStatus).toHaveText(/in progress/);
 
     const runId = (await api.listTasks(task.storyId)).find((t) => t.id === task.id)?.latestRunId;
@@ -65,11 +63,9 @@ test.describe("Task Delivery", () => {
     }
   });
 
-  test("a Task under an undesigned Story cannot start, and says why", async ({
-    page,
+  test("a Task under an undesigned Story cannot start", async ({
     api,
     workerRepo,
-    roadmapPage,
   }) => {
     // Nothing runs here, so the uncloneable workerRepo is enough.
     const epic = await api.createEpic({
@@ -87,13 +83,6 @@ test.describe("Task Delivery", () => {
     });
 
     try {
-      await page.goto(`/tasks/${task.id}`);
-      await expect(roadmapPage.taskStartButton).toBeVisible();
-      await expect(roadmapPage.taskStartButton).toBeDisabled();
-      await expect(roadmapPage.taskStartReason).toContainText("Story spec not approved yet");
-      await expect(roadmapPage.taskStartButton).toHaveAccessibleDescription(/Story spec not approved yet/);
-      await expect(roadmapPage.taskDesignStoryButton).toBeVisible();
-
       await expect(api.startTask(task.id)).rejects.toThrow(
         /→ 409:.*Cannot start this Task: Story spec not approved yet/,
       );

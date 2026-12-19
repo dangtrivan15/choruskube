@@ -69,15 +69,12 @@ export class RoadmapPage {
   // Task detail
   readonly taskDetailTitle: Locator;
   readonly taskDetailStatus: Locator;
-  readonly taskStartButton: Locator;
-  readonly taskRestartButton: Locator;
   readonly taskCompleteButton: Locator;
   readonly taskEditButton: Locator;
   readonly taskDeleteButton: Locator;
   readonly taskRunHistoryList: Locator;
-  readonly taskStartReason: Locator;
-  readonly taskDesignStoryButton: Locator;
   readonly taskCloseDeliveredButton: Locator;
+  readonly taskRunsWithStory: Locator;
   readonly backToStoryLink: Locator;
 
   // Create Epic dialog
@@ -119,7 +116,6 @@ export class RoadmapPage {
   readonly deleteEpicConfirmButton: Locator;
   readonly deleteStoryConfirmButton: Locator;
   readonly deleteTaskConfirmButton: Locator;
-  readonly startTaskConfirmButton: Locator;
 
   // Close as delivered dialog
   readonly closeDeliveredDialog: Locator;
@@ -197,15 +193,12 @@ export class RoadmapPage {
 
     this.taskDetailTitle = page.getByTestId("task-detail-title");
     this.taskDetailStatus = page.getByTestId("task-detail-status");
-    this.taskStartButton = page.getByTestId("task-start-button");
-    this.taskRestartButton = page.getByTestId("task-restart-button");
     this.taskCompleteButton = page.getByTestId("task-complete-button");
     this.taskEditButton = page.getByTestId("task-edit-button");
     this.taskDeleteButton = page.getByTestId("task-delete-button");
     this.taskRunHistoryList = page.getByTestId("task-run-history-list");
-    this.taskStartReason = page.getByTestId("task-start-reason");
-    this.taskDesignStoryButton = page.getByTestId("task-design-story-button");
     this.taskCloseDeliveredButton = page.getByTestId("task-close-delivered-button");
+    this.taskRunsWithStory = page.getByTestId("task-runs-with-story");
     this.backToStoryLink = page.getByRole("link", { name: "Back to Story" });
 
     // Create Epic dialog
@@ -255,7 +248,6 @@ export class RoadmapPage {
     this.deleteEpicConfirmButton = page.getByTestId("delete-epic-confirm");
     this.deleteStoryConfirmButton = page.getByTestId("delete-story-confirm");
     this.deleteTaskConfirmButton = page.getByTestId("delete-task-confirm");
-    this.startTaskConfirmButton = page.getByTestId("start-task-confirm");
 
     this.closeDeliveredDialog = page.getByTestId("task-close-delivered-dialog");
     this.closeDeliveredPullRequests = page.getByTestId("task-close-delivered-prs");
