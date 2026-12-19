@@ -243,10 +243,12 @@ export function routeHubEdge(
         { x: hub.x - ESCALATE_LANE, y: hy },
         { x: hub.x, y: hy },
       ],
-      label: { x: hub.x - ESCALATE_LANE - GLYPH_LABEL_WIDTH / 2,
+      label: {
+        x: hub.x - ESCALATE_LANE - GLYPH_LABEL_WIDTH / 2,
         y: node.y - GAP_OFFSET - HUB_LABEL_HEIGHT / 2,
         width: GLYPH_LABEL_WIDTH,
-        height: HUB_LABEL_HEIGHT, },
+        height: HUB_LABEL_HEIGHT,
+      },
     };
   }
   return {
@@ -258,10 +260,12 @@ export function routeHubEdge(
       { x: right + JOG, y: cy },
       { x: right, y: cy },
     ],
-    label: { x: hub.x - RE_ROUTE_LANE - GLYPH_LABEL_WIDTH / 2,
+    label: {
+      x: hub.x - RE_ROUTE_LANE - GLYPH_LABEL_WIDTH / 2,
       y: node.y + ELK_NODE_HEIGHT + GAP_OFFSET - HUB_LABEL_HEIGHT / 2,
       width: GLYPH_LABEL_WIDTH,
-      height: HUB_LABEL_HEIGHT, },
+      height: HUB_LABEL_HEIGHT,
+    },
   };
 }
 
