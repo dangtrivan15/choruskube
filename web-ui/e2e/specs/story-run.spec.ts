@@ -127,6 +127,7 @@ test.describe("Story run", () => {
         for (const r of rows) {
           expect(await findWireMockRequests({ method: "DELETE", url: taskDelete(r.taskId) })).toHaveLength(1);
         }
+        expect(await findWireMockRequests({ method: "GET", urlPattern: taskCompare(c.id) })).toHaveLength(1);
       }).toPass({ timeout: 60_000 });
       const cleanup = [];
       for (const r of rows) {
@@ -134,7 +135,6 @@ test.describe("Story run", () => {
         expect(await findWireMockRequests({ method: "GET", urlPattern: taskCompare(r.taskId) })).toHaveLength(0);
       }
       const droppedCompares = await findWireMockRequests({ method: "GET", urlPattern: taskCompare(c.id) });
-      expect(droppedCompares).toHaveLength(1);
       expect(await findWireMockRequests({ method: "DELETE", url: taskDelete(c.id) })).toHaveLength(0);
       for (const req of [...cleanup, ...droppedCompares]) {
         expect(headerOf(req, "User-Agent")).toBe("choruskube-worker");

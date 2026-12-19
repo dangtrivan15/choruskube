@@ -49,21 +49,23 @@ no line, so a coordinator whose subagents are silent still times out.
   `GET /repos/{owner}/{repo}/git/matching-refs/heads/choruskube-run-<boundRunId>-task-` and acts on a listed ref only
   when the rest of its name is a UUID in canonical lowercase form. Any other ref, such as another run's Task branch, a
   `-task-notes` branch or an upper-case id, is left alone and not reported.
-- **The plan names each repo's merged Tasks, and the workflow says whether the run completed.** The API's cleanup
-  plan carries, per repo, the run's Tasks that are `merged` in its set and whose branch records name that repo
-  (`mergedTaskIds`). The workflow asks for cleanup on `completed` and `blocked` runs, and passes
-  `BranchCleanupParams.RunCompleted`. A Worker that gets neither field applies the rule for every other Task branch.
+- **Only a completed run is cleaned up.** The API plans cleanup only for a `completed` run and refuses any other, as
+  [2026-10-13---01](2026-10-13---01-branch-cleanup-on-the-worker.md) rules, so a blocked, failed or cancelled run
+  keeps all its branches, run and Task branches alike.
+- **The plan names each repo's merged Tasks.** It carries, per repo, the run's Tasks that are `merged` in its set and
+  whose branch records name that repo (`mergedTaskIds`). The workflow also passes `BranchCleanupParams.RunCompleted`,
+  so a Worker never applies the merged rule to a run that did not complete. A Worker that gets neither field applies
+  the rule for every other Task branch.
 - **A completed run's merged Tasks' branches are deleted whatever they compare as,** unless the run branch's cleanup in
   that repo hit an error (`SKIPPED_ERROR`). That includes a run branch that compares `NOT_FOUND`, which is the usual
   case on a repo with GitHub's "automatically delete head branches": Final Approval's merge deletes the story branch.
   Their work is on the default branch. Test's commit check found each merged Task's commit on the story head, and
   Final Approval merged every registered pull request, as a refused merge holds the run at the gate.
 - **Every other Task branch goes only when it is not ahead of the default branch, and only beside a run branch that
-  cleanup found** (not ahead, or `KEPT_AHEAD`). That covers each Task branch of a blocked run, and a completed run's
-  branch of a Task not merged in that repo. A completed run has such a branch when a re-plan dropped a Task after
-  Build pushed its branch at `built`, or mid-work for a resume. Approving the plan deleted the Task, but not its
-  branch, which can hold the only copy of its work. Beside a run branch that is `NOT_FOUND` or `SKIPPED_ERROR`, such a
-  branch is left alone and not reported: nothing shows it holds no unique work.
+  cleanup found** (not ahead, or `KEPT_AHEAD`). It is the branch of a Task not merged in that repo, which a completed
+  run has when a re-plan dropped a Task after Build pushed its branch at `built`, or mid-work for a resume. Approving
+  the plan deleted the Task, but not its branch, which can hold the only copy of its work. Beside a run branch that is
+  `NOT_FOUND` or `SKIPPED_ERROR`, such a branch is left alone and not reported: nothing shows it holds no unique work.
 - **The run branch is deleted last.** Its compare decides whether the Task branches beside it are weighed, so a retry
   after a fault mid-cleanup must still find it.
 - **A fault never stops the next branch.** A Task branch's failed delete reads `SKIPPED_ERROR` and the next one still
@@ -80,8 +82,9 @@ not ahead of the default branch, for a completed story run's merged Tasks' branc
 
 - **A completed run's merged Tasks' branches are gone, even one a person wanted kept.** Their work is on the default
   branch, squashed into the run's merge.
-- **A dropped Task's branch that is ahead stays for good.** Cleanup cannot tell its work from work found nowhere else,
-  so a person deletes it once they have looked.
+- **A dropped Task's branch stays for good when it is ahead, or when the run branch was already gone.** The second is
+  the usual case on a repo that deletes head branches on merge, where every dropped Task's branch stays. Cleanup
+  cannot tell its work from work found nowhere else, so a person deletes it once they have looked.
 - **No rollout order deletes a branch whose work is missing from the default branch.** Without `runCompleted` or
   `mergedTaskIds`, from an older orchestrator or API, the Worker deletes a Task branch only when it is not ahead of
   the default branch. An older Worker ignores both fields and lists no Task branch.

@@ -1706,9 +1706,9 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 		activity.UpdateRunStatusParams{RunID: params.RunID, Status: finalStatus},
 	).Get(ctx, nil)
 
-	// Best-effort, fail-safe: once the run has completed or ended blocked (never on
-	// failed/cancelled), delete each repo's run and Task branches that are not ahead of its
-	// default branch, and a completed run's merged Tasks' branches whatever they compare as. Any
+	// Best-effort, fail-safe: once the run has completed, delete each repo's run and Task branches
+	// that are not ahead of its default branch, and its merged Tasks' branches whatever they
+	// compare as. The API plans only a completed run, so a blocked run's branches all stay. Any
 	// failure here must never change finalStatus or fail the workflow — the same tolerate-and-log
 	// shape as DeleteAgentJob above.
 	if finalStatus == "completed" || finalStatus == runStatusBlocked {

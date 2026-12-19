@@ -696,8 +696,8 @@ func TestCleanupRunBranches_ListingFaultKeepsTaskBranchesAndTheNextRepoStillRuns
 	assert.Equal(t, []BranchCleanupTaskBranch{{r.taskBranch(task), BranchCleanupDeleted}}, taskBranchesFor(res, healthy.GitRepoID))
 }
 
-// The review's case: a blocked run whose run branch is not ahead. A fault while its Task branches
-// are listed must leave the run branch, so the retry still weighs them.
+// A run branch that is not ahead goes only after its Task branches: a fault while they are listed
+// must leave it, so the retry still finds it and weighs them.
 func TestCleanupRunBranches_CancelledWhileListingTaskBranchesKeepsTheRunBranchForTheRetry(t *testing.T) {
 	r := newBranchCleanupRig(t)
 	repo1 := r.repo("acme/app", "main")
