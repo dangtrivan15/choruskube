@@ -132,7 +132,6 @@ class RunServiceSystemGateDecisionTest {
                 null,
                 gateRecheck,
                 null,
-                null, // storySpecService
                 null, // runtimeCatalog
                 null, // runtimeCapabilityPreflight
                 null // storyRunTasks

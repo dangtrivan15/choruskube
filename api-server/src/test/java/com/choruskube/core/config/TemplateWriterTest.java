@@ -27,10 +27,10 @@ class TemplateWriterTest {
     void mergeConfigKeepsBaseKeysAndLetsExtraWin() throws Exception {
         String merged = TemplateWriter.mergeConfig(
                 "{\"loop_group\": \"impl-review\", \"effort\": \"high\"}",
-                "{\"effort\": \"xhigh\", \"story_version_recheck\": {\"route\": \"rereview\"}}");
+                "{\"effort\": \"xhigh\", \"drift_recheck\": {\"route\": \"rereview\"}}");
         assertThat(JSON.readTree(merged))
                 .isEqualTo(JSON.readTree("{\"loop_group\": \"impl-review\", \"effort\": \"xhigh\", "
-                        + "\"story_version_recheck\": {\"route\": \"rereview\"}}"));
+                        + "\"drift_recheck\": {\"route\": \"rereview\"}}"));
     }
 
     @Test

@@ -207,10 +207,8 @@ public class HumanGateDecisionFlowTest extends SharedContextTest {
         var run = createRunWithHumanGate();
         UUID execId = createAwaitingHumanExec(run);
 
-        // Built in the same shape RunService#recheckStoryVersion builds its guidance: a fixed
-        // guidance line, then the re-check's reviewer-note header, then 20000 characters of
-        // reviewer feedback — storyVersionGuidance itself is package-private to
-        // com.choruskube.core.service and cannot be called from this package.
+        // A system-built decision's feedback: a fixed guidance line, a reviewer-note header, then
+        // 20000 characters of reviewer feedback.
         String fixedGuidanceLine = "The Story spec moved from v1 to v2 since this Task planned. Read the Revisions"
                 + " entries for v2 through v2 in /workspace/in/run_input/story_spec.md and check this change"
                 + " against them.";

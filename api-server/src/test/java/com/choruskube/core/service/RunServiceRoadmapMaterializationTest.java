@@ -154,7 +154,6 @@ class RunServiceRoadmapMaterializationTest {
                 null, // taskSettlement
                 org.mockito.Mockito.mock(GateRecheckService.class),
                 gateFinalize,
-                null, // storySpecService
                 null, // runtimeCatalog
                 null, // runtimeCapabilityPreflight
                 null // storyRunTasks

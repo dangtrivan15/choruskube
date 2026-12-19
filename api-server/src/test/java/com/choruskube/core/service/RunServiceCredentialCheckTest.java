@@ -160,7 +160,6 @@ class RunServiceCredentialCheckTest {
                 null, // taskSettlement
                 org.mockito.Mockito.mock(GateRecheckService.class),
                 org.mockito.Mockito.mock(GateFinalizeService.class),
-                null, // storySpecService
                 new com.choruskube.core.runtime.AgentRuntimeCatalog(
                         new com.choruskube.core.runtime.AgentRuntimeProperties(
                                 "claude-code",

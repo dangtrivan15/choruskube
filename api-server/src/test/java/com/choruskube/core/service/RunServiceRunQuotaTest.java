@@ -168,7 +168,6 @@ class RunServiceRunQuotaTest {
                 null, // taskSettlement
                 mock(GateRecheckService.class),
                 mock(GateFinalizeService.class),
-                null, // storySpecService
                 new com.choruskube.core.runtime.AgentRuntimeCatalog(
                         new com.choruskube.core.runtime.AgentRuntimeProperties(
                                 "claude-code",

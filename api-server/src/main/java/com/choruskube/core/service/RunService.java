@@ -107,7 +107,6 @@ public class RunService {
     private final TaskSettlementService taskSettlement;
     private final GateRecheckService gateRecheck;
     private final GateFinalizeService gateFinalize;
-    private final StorySpecService storySpecService;
     private final AgentRuntimeCatalog runtimeCatalog;
     private final RuntimeCapabilityPreflight runtimeCapabilityPreflight;
     private final StoryRunTaskService storyRunTasks;
@@ -155,7 +154,6 @@ public class RunService {
             TaskSettlementService taskSettlement,
             GateRecheckService gateRecheck,
             @Lazy GateFinalizeService gateFinalize,
-            StorySpecService storySpecService,
             AgentRuntimeCatalog runtimeCatalog,
             RuntimeCapabilityPreflight runtimeCapabilityPreflight,
             StoryRunTaskService storyRunTasks) {
@@ -198,7 +196,6 @@ public class RunService {
         this.taskSettlement = taskSettlement;
         this.gateRecheck = gateRecheck;
         this.gateFinalize = gateFinalize;
-        this.storySpecService = storySpecService;
         this.runtimeCatalog = runtimeCatalog;
         this.runtimeCapabilityPreflight = runtimeCapabilityPreflight;
         this.storyRunTasks = storyRunTasks;
@@ -573,12 +570,6 @@ public class RunService {
         // Every decision's refs are checked first, so a refusal leaves the gate as it was.
         ObjectNode reviewerRefs = parseAttachmentRefs(runId, request.attachmentRefs());
 
-        // Ahead of the async hand-over and the claim, so a refusal leaves the gate as it was.
-        Optional<SignalResponse> rerouted = recheckStoryVersion(run, exec, request, reviewerRefs);
-        if (rerouted.isPresent()) {
-            return rerouted.get();
-        }
-
         JsonNode snapshot = readSnapshot(run);
         String decision = validateDecisionAgainstEdges(snapshot, exec.getTemplateNodeId(), request.decision());
 
@@ -658,68 +649,6 @@ public class RunService {
         return SignalResponse.signaled();
     }
 
-    /**
-     * A Task run's approval at a gate with {@code story_version_recheck}: refused while its Story's
-     * spec is under revision; when the spec moved since the run planned, turned into the gate's
-     * re-check route with the current spec and guidance naming the new Revisions entries, after
-     * which a human approves again. Empty when the approval proceeds as it is.
-     */
-    private Optional<SignalResponse> recheckStoryVersion(
-            WorkflowRun run, NodeExecution exec, SignalRequest request, ObjectNode reviewerRefs) {
-        // A gate no longer awaiting is refused by the claim; writing first would replace the
-        // guidance a reviewer's decision left at this execution.
-        if (exec.getStatus() != NodeExecutionStatus.awaiting_human
-                || run.getTaskId() == null
-                || !"approved".equalsIgnoreCase(request.decision())) {
-            return Optional.empty();
-        }
-        Optional<StoryVersionStale> stale = storyVersionStale(run, exec.getTemplateNodeId(), readSnapshot(run));
-        if (stale.isEmpty()) {
-            return Optional.empty();
-        }
-        if (stale.get().revisionRunId() != null) {
-            throw new ConflictException(stale.get().reason());
-        }
-
-        UUID runId = run.getId();
-        int planned = stale.get().planned();
-        StorySpecVersion current = stale.get().current();
-        String guidance = storyVersionGuidance(planned, current.getVersion());
-        if (request.feedback() != null && !request.feedback().isBlank()) {
-            guidance += "\n\n## Reviewer's note with the approval\n\n" + request.feedback();
-        }
-        uploadService.overwriteRunInput(runId, StorySpecLifecycleService.SPEC_FILE, current.getContent());
-        // A fresh object per attempt: of two submissions at one gate the claim loser would
-        // otherwise overwrite the winner's guidance with its own feedback.
-        String guidanceRefs = uploadService.uploadGateText(
-                storagePrefixResolver.storagePrefixForRun(runId),
-                runId,
-                exec.getId(),
-                UUID.randomUUID(),
-                StorySpecLifecycleService.GUIDANCE_FILE,
-                guidance);
-        decideGate(
-                run,
-                exec,
-                new SignalRequest(
-                        stale.get().route(), guidance, mergeAttachmentRefs(guidanceRefs, reviewerRefs), null));
-        // Recorded only once the round is under way: recorded for a round that never started, it
-        // would let the next approval skip that round. Unrecorded, the next approval re-runs it.
-        try {
-            runRepo.setStorySpecVersion(runId, current.getVersion());
-        } catch (RuntimeException e) {
-            logger.error(
-                    "Could not record Story spec v{} on run {}: {}", current.getVersion(), runId, e.getMessage(), e);
-        }
-        logger.info(
-                "Approval of gate {} of run {} became '{}': {}",
-                exec.getId(),
-                runId,
-                stale.get().route(),
-                stale.get().reason());
-        return Optional.of(SignalResponse.rerouted(stale.get().reason()));
-    }
-
     private ObjectNode parseAttachmentRefs(UUID runId, String attachmentRefs) {
         if (attachmentRefs == null || attachmentRefs.isBlank()) {
             return objectMapper.createObjectNode();
@@ -733,8 +662,8 @@ public class RunService {
         if (!(refs instanceof ObjectNode object && allValuesAreText(object))) {
             throw new ValidationException(List.of(ATTACHMENT_REFS_NOT_AN_OBJECT));
         }
-        // Checked before the story-version re-check, the claim, requestApproval or the signal, so
-        // a forged attachment never reaches either gate record write.
+        // Checked before the claim, requestApproval or the signal, so a forged attachment never
+        // reaches either gate record write.
         for (JsonNode value : object) {
             if (!runStorageScope.contains(runId, value.asText())) {
                 throw new ValidationException(List.of(ATTACHMENT_REFS_NOT_CONTAINED));
@@ -750,74 +679,6 @@ public class RunService {
             }
         }
         return true;
-    }
-
-    /** The reviewer's attachments beside the guidance file; a reviewer file of that name never replaces it. */
-    private String mergeAttachmentRefs(String guidanceRefs, ObjectNode reviewerRefs) {
-        try {
-            ObjectNode merged = (ObjectNode) objectMapper.readTree(guidanceRefs);
-            reviewerRefs.fields().forEachRemaining(ref -> {
-                if (!StorySpecLifecycleService.GUIDANCE_FILE.equals(ref.getKey())) {
-                    merged.set(ref.getKey(), ref.getValue());
-                }
-            });
-            return objectMapper.writeValueAsString(merged);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Failed to merge attachment refs", e);
-        }
-    }
-
-    /**
-     * Why an approval at this gate by a Task's run must not apply as it is: set {@code
-     * revisionRunId} while the Story's spec is under revision, otherwise the spec moved from {@code
-     * planned} to {@code current}.
-     */
-    record StoryVersionStale(UUID revisionRunId, String route, int planned, StorySpecVersion current) {
-
-        String reason() {
-            return revisionRunId != null
-                    ? "The Story spec is under revision (run " + revisionRunId + "); approve after it completes."
-                    : "The Story spec moved from v" + planned + " to v" + current.getVersion()
-                            + " since this Task planned.";
-        }
-    }
-
-    /**
-     * The one story-version test every path applying an approval asks, so a held approval re-applied
-     * by the workflow is judged exactly as a human's click. Empty for a gate without {@code
-     * story_version_recheck}, a run without a Task, or a spec unchanged since the run planned.
-     */
-    Optional<StoryVersionStale> storyVersionStale(WorkflowRun run, UUID gateTemplateNodeId, JsonNode snapshot) {
-        if (run.getTaskId() == null) {
-            return Optional.empty();
-        }
-        Optional<StoryVersionRecheckConfig> recheck = StoryVersionRecheckConfig.fromConfigOverrides(
-                decisionOptionsResolver.findNodeConfigOverrides(snapshot.get("nodes"), gateTemplateNodeId));
-        if (recheck.isEmpty()) {
-            return Optional.empty();
-        }
-        UUID storyId = taskRepo.findById(run.getTaskId()).map(Task::getStoryId).orElse(null);
-        if (storyId == null) {
-            return Optional.empty();
-        }
-        String route = recheck.get().route();
-        Optional<WorkflowRun> revision = storySpecService.openDesignRun(storyId);
-        if (revision.isPresent()) {
-            return Optional.of(new StoryVersionStale(revision.get().getId(), route, 0, null));
-        }
-        Optional<StorySpecVersion> current = storySpecService.current(storyId);
-        Integer planned = run.getStorySpecVersion();
-        if (current.isEmpty() || planned == null || current.get().getVersion() <= planned) {
-            return Optional.empty();
-        }
-        return Optional.of(new StoryVersionStale(null, route, planned, current.get()));
-    }
-
-    static String storyVersionGuidance(int planned, int current) {
-        return String.format(
-                "The Story spec moved from v%d to v%d since this Task planned. Read the Revisions entries for v%d"
-                        + " through v%d in /workspace/in/run_input/story_spec.md and check this change against them.",
-                planned, current, planned + 1, current);
     }
 
     /**

@@ -255,12 +255,7 @@ public class GateFinalizeService {
         }
         WorkflowRun run = run(runId);
         JsonNode snapshot = runService.readSnapshot(run);
-        // Re-applied past a moved or revising Story spec, it would merge what no one re-checked against it.
-        Optional<String> reason = gateRecheck
-                .reasonNotToReapply(held.get(), snapshot)
-                .or(() -> runService
-                        .storyVersionStale(run, gate.getTemplateNodeId(), snapshot)
-                        .map(RunService.StoryVersionStale::reason));
+        Optional<String> reason = gateRecheck.reasonNotToReapply(held.get(), snapshot);
         if (reason.isPresent()) {
             gateRecheck.voidStamp(held.get().getId(), reason.get(), gateExecId);
             // A reviewer who claimed the gate meanwhile has published finalizing; this would overwrite it.
@@ -326,12 +321,6 @@ public class GateFinalizeService {
         requireFinalizing(gate, stamp);
         WorkflowRun run = run(runId);
         JsonNode snapshot = runService.readSnapshot(run);
-        // Again here: a revision or a new spec version can land between the approval and its merge.
-        Optional<RunService.StoryVersionStale> storyStale =
-                runService.storyVersionStale(run, gate.getTemplateNodeId(), snapshot);
-        if (storyStale.isPresent()) {
-            return refusedPlan(storyStale.get().reason());
-        }
         JsonNode config = nodeConfig(snapshot, gate);
 
         Optional<RoadmapMaterializeMode> mode = RoadmapMaterializeMode.fromConfigOverrides(config);

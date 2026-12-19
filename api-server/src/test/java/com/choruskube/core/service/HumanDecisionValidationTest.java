@@ -118,7 +118,6 @@ class HumanDecisionValidationTest {
                 null, // taskSettlement
                 org.mockito.Mockito.mock(GateRecheckService.class),
                 org.mockito.Mockito.mock(GateFinalizeService.class),
-                null, // storySpecService
                 null, // runtimeCatalog
                 null, // runtimeCapabilityPreflight
                 null // storyRunTasks

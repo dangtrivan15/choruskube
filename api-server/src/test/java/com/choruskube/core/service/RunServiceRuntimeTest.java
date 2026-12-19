@@ -149,7 +149,6 @@ class RunServiceRuntimeTest {
                 null,
                 mock(GateRecheckService.class),
                 mock(GateFinalizeService.class),
-                null,
                 catalog,
                 new RuntimeCapabilityPreflight(snapshotBuilder),
                 null); // storyRunTasks

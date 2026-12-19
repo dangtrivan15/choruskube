@@ -160,7 +160,6 @@ class RunServiceAsyncGateTest {
                 null,
                 gateRecheck,
                 gateFinalize,
-                null, // storySpecService
                 null, // runtimeCatalog
                 null, // runtimeCapabilityPreflight
                 null // storyRunTasks
