@@ -44,8 +44,7 @@ class E2eTestDataSeederTest extends SharedContextTest {
 
     private static final String MOCK = "mock-runtime:";
 
-    private static final Set<String> NO_PR_LABELS =
-            Set.of(TaskDeliveryGraph.IMPLEMENT, TaskDeliveryGraph.CODE_REVIEW, StoryRunGraph.REVIEW);
+    private static final Set<String> NO_PR_LABELS = Set.of(TaskDeliveryGraph.IMPLEMENT, TaskDeliveryGraph.CODE_REVIEW);
 
     @Autowired
     private GraphTemplateRepository templateRepo;

@@ -1102,7 +1102,8 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     }
 
     // Test keeps production's config, its commit check included: the mock Build records each Task's
-    // commit as main's head, which every tested HEAD contains.
+    // commit as main's head, which every tested HEAD contains. Review keeps its PR check: Build has
+    // registered the run's PR by then.
     private void seedStoryRunCopy() {
         GraphTemplate t = copyTemplate(
                 E2eTemplateGraphIdResolver.STORY_RUN_COPY,
@@ -1117,7 +1118,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                         StoryRunGraph.PLAN,
                                 mockAgentNode("story_plan --story-id {run.story_id} --epic-id {run.epic_id}"),
                         StoryRunGraph.BUILD, mockAgentNode("story_build --probe-check --expect-input plan/plan.md"),
-                        StoryRunGraph.REVIEW, mockAgentNode("story_review --expect-input build/summary.md", false)));
+                        StoryRunGraph.REVIEW, mockAgentNode("story_review --expect-input build/summary.md")));
     }
 
     private GraphTemplate copyTemplate(String graphId, String inputSchema, String promptInputKey, String description) {

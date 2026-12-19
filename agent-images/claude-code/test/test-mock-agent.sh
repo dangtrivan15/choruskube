@@ -593,23 +593,28 @@ printf '## Approach\n' > "$SD_IN/plan/plan.md"
 jq -n '[{taskId: "t-1", title: "One", state: "planned"}, {taskId: "t-2", title: "Two", state: "planned"}]' > "$SR_ROWS"
 run_sr story_build --probe-check --expect-input plan/plan.md
 [ "$SD_RUN_RC" -eq 0 ] && ok "story_build --probe-check exits 0" || fail "story_build --probe-check exits 0 ($SD_RUN_OUT)"
+# Each state follows the push of the branch it names: a Task branch before built, the story
+# branch before any merged.
 SR_EXPECTED_MOVES="update-task-status --task-id t-1 --state started
+git push --force-with-lease origin $SR_SHA:refs/heads/$SR_BRANCH-task-t-1
 update-task-status --task-id t-1 --state built --branch mock-repo=$SR_BRANCH-task-t-1@$SR_SHA
-update-task-status --task-id t-1 --state merged --branch mock-repo=$SR_BRANCH@$SR_SHA
 update-task-status --task-id t-2 --state started
+git push --force-with-lease origin $SR_SHA:refs/heads/$SR_BRANCH-task-t-2
 update-task-status --task-id t-2 --state built --branch mock-repo=$SR_BRANCH-task-t-2@$SR_SHA
+git add .story-build-marker
+git commit -q -m mock-agent: story_build marker --allow-empty
+git push --force-with-lease origin HEAD
+update-task-status --task-id t-1 --state merged --branch mock-repo=$SR_BRANCH@$SR_SHA
 report-result built
 update-task-status --task-id t-2 --state merged --branch mock-repo=$SR_BRANCH@$SR_SHA
 report-result built"
-[ "$(grep -E '^(update-task-status|report-result) ' "$SR_LOG" 2>/dev/null)" = "$SR_EXPECTED_MOVES" ] \
-  && ok "story_build moves every Task through started, built and merged, probing 'built' before the last merge" \
-  || fail "story_build moves every Task through started, built, merged ($(grep -E '^(update-task-status|report-result) ' "$SR_LOG" 2>/dev/null))"
-[ "$(sr_calls git)" = "rev-parse origin/main
-add .story-build-marker
-commit -q -m mock-agent: story_build marker --allow-empty
-push --force-with-lease origin HEAD" ] && grep -qx "pushed from $SR_CLONE" "$SR_LOG" \
-  && ok "story_build records origin/main's head and pushes a marker commit on the story branch" \
-  || fail "story_build records origin/main's head and pushes a marker commit ($(grep -E '^(git|pushed) ' "$SR_LOG" 2>/dev/null))"
+[ "$(grep -E '^(update-task-status|report-result|git (push|add|commit)) ' "$SR_LOG" 2>/dev/null)" = "$SR_EXPECTED_MOVES" ] \
+  && ok "story_build moves every Task through started, built and merged once each branch is pushed, probing 'built' before the last merge" \
+  || fail "story_build moves every Task through started, built, merged ($(grep -E '^(update-task-status|report-result|git (push|add|commit)) ' "$SR_LOG" 2>/dev/null))"
+[ "$(sr_calls git | head -n 1)" = "rev-parse origin/main" ] \
+  && [ "$(grep -c "^pushed from $SR_CLONE\$" "$SR_LOG")" -eq 3 ] && [ "$(grep -c '^pushed from' "$SR_LOG")" -eq 3 ] \
+  && ok "story_build records origin/main's head and pushes from the repo's clone" \
+  || fail "story_build records origin/main's head and pushes from the clone ($(grep -E '^(git|pushed) ' "$SR_LOG" 2>/dev/null))"
 [ "$(sr_calls register-pr)" = "--repo-id repo-id-1 --pr-url https://github.com/e2e-test/mock-repo/pull/7001 --pr-number 7001 --title feat: story build (mock-repo) --repo-name mock-repo" ] \
   && ok "story_build registers PR 7001 for the run's first repo" \
   || fail "story_build registers PR 7001 for the run's first repo (got '$(sr_calls register-pr)')"

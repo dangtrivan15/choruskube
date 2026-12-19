@@ -1,5 +1,6 @@
 import { test, expect } from "../fixtures";
 import { uniqueName, type Epic, type TestApiClient } from "../helpers/api-client";
+import { agentLogLinesForRun } from "../helpers/docker";
 import type { RunPullRequestResponse } from "../../src/lib/types";
 
 /**
@@ -10,11 +11,14 @@ import type { RunPullRequestResponse } from "../../src/lib/types";
  * approves. Test keeps production's config, so its commit check runs on what Build recorded.
  */
 
+// An Autopilot tick from another worker designs ready Stories board-wide in priority order, and a
+// design run on one of these Stories would refuse its story run: low priority puts them last.
 async function epicOnProject(api: TestApiClient, projectId: string): Promise<Epic> {
   return api.createEpic({
     title: uniqueName("E2E Story Run Epic"),
     description: "Epic for story-run.spec.ts",
     softwareProjectId: projectId,
+    priority: "low",
   });
 }
 
@@ -60,7 +64,7 @@ test.describe("Story run", () => {
       expect(followUp, "the follow-up Task the plan proposed joins the set").toBeDefined();
       expect(rows.map((r) => r.taskId).sort()).toEqual([a.id, b.id, followUp!.taskId].sort());
       expect(rows.map((r) => r.state)).toEqual(["merged", "merged", "merged"]);
-      await expect(api.getTask(c.id)).rejects.toThrow(/404/);
+      await expect(api.getTask(c.id)).rejects.toThrow(/→ 404:/);
 
       // story_build --probe-check exits 1 unless the Build check refused 'built' while the last
       // Task was unmerged, naming it; summary.md carries the refusal it saw.
@@ -68,6 +72,10 @@ test.describe("Story run", () => {
       const summary = await api.getArtifactText(run.id, build.id, "summary.md");
       expect(summary).toContain("Cannot finish with 'built'");
       expect(rows.some((r) => summary.includes(`(${r.taskId}) is built, not merged`))).toBe(true);
+
+      // A passing commit check leaves no execution log or artifact, only the driver's stdout: without
+      // this, a story_commit_check lost on its way to Test's pod would still read as passed.
+      expect(await agentLogLinesForRun(run.id)).toContain("Story commit check passed");
 
       await api.signalNode(run.id, fa.id, { decision: "approved" });
       await api.waitForRunCompletion(run.id, 150_000);

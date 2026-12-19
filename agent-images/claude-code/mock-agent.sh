@@ -111,8 +111,9 @@
 #                    submits ready. Requires --story-id and --epic-id
 #   story_build      Story Run's Build: moves every Task list-story-tasks prints through started,
 #                    built and merged, recording the first repo's origin/main head as each Task's
-#                    commit; pushes a marker commit on the story branch, registers PR 7001 for
-#                    that repo, writes summary.md and submits built
+#                    commit: pushes each Task branch at that commit before reporting it built, and
+#                    a marker commit on the story branch before reporting any merged; then
+#                    registers PR 7001 for that repo, writes summary.md and submits built
 #   story_review     Story Run's Review: requires every Task of the set merged, then writes
 #                    review.md and submits approved
 #
@@ -1458,10 +1459,24 @@ None: the mock agent changes no file."
     BASE=$(cd "$REPO_DIR" && git rev-parse origin/main)
     LAST_TASK="${TASK_IDS[${#TASK_IDS[@]}-1]}"
     PROBE_REFUSAL="Not probed: --probe-check was not set."
+    # Each state is reported only once the branch it names is pushed, as the agent contract has it.
     for id in "${TASK_IDS[@]}"; do
       update-task-status --task-id "$id" --state started > /dev/null
+      (
+        cd "$REPO_DIR"
+        git push --force-with-lease origin "${BASE}:refs/heads/${STORY_BRANCH}-task-${id}"
+      ) || { echo "ERROR: story_build: pushing Task $id's branch failed for $REPO_NAME" >&2; exit 1; }
       update-task-status --task-id "$id" --state built --branch "${REPO_NAME}=${STORY_BRANCH}-task-${id}@${BASE}" \
         > /dev/null
+    done
+    (
+      cd "$REPO_DIR"
+      echo "story_build marker $(date -u +%Y-%m-%dT%H:%M:%SZ)" > .story-build-marker
+      git add .story-build-marker
+      git commit -q -m "mock-agent: story_build marker" --allow-empty
+      git push --force-with-lease origin HEAD
+    ) || { echo "ERROR: story_build: git push failed for $REPO_NAME" >&2; exit 1; }
+    for id in "${TASK_IDS[@]}"; do
       if [ "$PROBE_CHECK" = true ] && [ "$id" = "$LAST_TASK" ]; then
         export_report_result_url
         PROBE_RC=0
@@ -1476,13 +1491,6 @@ None: the mock agent changes no file."
       update-task-status --task-id "$id" --state merged --branch "${REPO_NAME}=${STORY_BRANCH}@${BASE}" > /dev/null
       echo "Task $id merged at $BASE"
     done
-    (
-      cd "$REPO_DIR"
-      echo "story_build marker $(date -u +%Y-%m-%dT%H:%M:%SZ)" > .story-build-marker
-      git add .story-build-marker
-      git commit -q -m "mock-agent: story_build marker" --allow-empty
-      git push --force-with-lease origin HEAD
-    ) || { echo "ERROR: story_build: git push failed for $REPO_NAME" >&2; exit 1; }
     register-pr --repo-id "$REPO_ID" --pr-url "${REPO_URL}/pull/7001" --pr-number 7001 \
       --title "feat: story build (${REPO_NAME})" --repo-name "$REPO_NAME"
     write_artifact "summary.md" "# Build summary
