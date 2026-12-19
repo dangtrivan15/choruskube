@@ -1,4 +1,4 @@
-import { type Page, type Locator, expect } from "@playwright/test";
+import { type Page, type Locator, type Response, expect } from "@playwright/test";
 import { RoadmapViewControls } from "./roadmap-view-controls.page";
 import { dragBoardCard } from "../helpers/board-drag";
 
@@ -55,23 +55,36 @@ export class TaskBoardPage {
   }
 
   /**
-   * Drags the Task card titled `title` into the `targetStatus` column and waits for the server to
-   * accept the move, so a following reload reads the new status rather than racing the write.
+   * Drags the Task card titled `title` onto `targetStatus`'s column and returns the drop's status
+   * write, or `null` when the board refuses the drop without sending one.
    */
-  async dragCardToColumn(title: string, targetStatus: TaskStatus) {
+  async dropCardOnColumn(title: string, targetStatus: TaskStatus): Promise<Response | null> {
     const card = this.cardByTitle(title);
     const taskId = await card.getAttribute("data-task-id");
     expect(taskId, `data-task-id on "${title}"`).not.toBeNull();
-    const response = await dragBoardCard({
+    return dragBoardCard({
       card,
       grip: card.getByTestId("task-board-card-status"),
       target: this.column(targetStatus),
       isWrite: (r) =>
         r.request().method() === "PATCH" && r.url().endsWith(`/api/v1/tasks/${taskId}/status`),
+      writeTimeoutMs: 1_500,
+    }).catch((e: unknown) => {
+      if (e instanceof Error && e.name === "TimeoutError") return null;
+      throw e;
     });
+  }
+
+  /**
+   * Drags the Task card titled `title` into the `targetStatus` column and waits for the server to
+   * accept the move, so a following reload reads the new status rather than racing the write.
+   */
+  async dragCardToColumn(title: string, targetStatus: TaskStatus) {
+    const response = await this.dropCardOnColumn(title, targetStatus);
+    expect(response, `PATCH status of "${title}" -> ${targetStatus} was never sent`).not.toBeNull();
     expect(
-      response.ok(),
-      `PATCH status of "${title}" -> ${targetStatus}: ${response.status()}`,
+      response!.ok(),
+      `PATCH status of "${title}" -> ${targetStatus}: ${response!.status()}`,
     ).toBe(true);
   }
 }

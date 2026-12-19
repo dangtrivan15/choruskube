@@ -1,8 +1,8 @@
 import { test, expect } from "../fixtures";
 import { uniqueName } from "../helpers/api-client";
 
-// Single-session flow: open the Task Board, drag a Task card to a new
-// column, then reload and confirm the move persisted server-side.
+// Single-session flow: open the Task Board, drop a Task card on a column it may not enter,
+// then reload and confirm the card stayed put server-side.
 //
 // Scoped down the same way roadmap-board.spec.ts is: this does not drive a
 // two-browser-context live-update scenario (another viewer seeing the drag
@@ -47,49 +47,42 @@ test.describe("Task Board", () => {
     await expect(page).toHaveURL(/\/roadmap\/board\/tasks$/);
   });
 
-  test("drag a task card to a legal target column and confirm the move persists on reload", async ({
+  test("a backlog card dropped on In Progress stays in Backlog", async ({
     taskBoardPage,
     api,
     cloneableProject,
   }) => {
-    test.setTimeout(300_000);
     const uniqueTitle = uniqueName("E2E Board Task");
     const epic = await api.createEpic({
       title: `Epic for ${uniqueTitle}`,
       description: "Epic for the task board E2E test",
       softwareProjectId: cloneableProject.id,
+      priority: "low",
     });
     const story = await api.createStory(epic.id, {
-      title: "Task board test story",
+      title: uniqueName("Task board test story"),
       description: "A story holding the fixture task",
     });
     await api.createTask(story.id, {
       title: uniqueTitle,
       description: "Task for the task board E2E test",
     });
-    // The drag starts the Task, which needs its Story's spec approved.
-    await api.approveStorySpec(story.id);
 
-    await taskBoardPage.goto();
-    await taskBoardPage.expectCardInColumn(uniqueTitle, "backlog");
+    try {
+      await taskBoardPage.goto();
+      await taskBoardPage.expectCardInColumn(uniqueTitle, "backlog");
 
-    // Drag the card from Backlog into In Progress — a legal transition
-    // (backlog -> in_progress) per TaskController's validated-transition
-    // status endpoint; a move out of "done" has no legal target, so this
-    // spec doesn't attempt one.
-    await taskBoardPage.dragCardToColumn(uniqueTitle, "in_progress");
-    await taskBoardPage.expectCardInColumn(uniqueTitle, "in_progress");
+      // A Task starts only with its Story's run: the board refuses the drop with a toast, sends no
+      // write, and the card stays put.
+      const write = await taskBoardPage.dropCardOnColumn(uniqueTitle, "in_progress");
+      expect(write).toBeNull();
+      await expect(taskBoardPage.page.getByText("A Task starts with its Story's run")).toBeVisible();
+      await taskBoardPage.expectCardInColumn(uniqueTitle, "backlog");
 
-    // Reload — the new status is persisted server-side, not just client state.
-    await taskBoardPage.goto();
-    await taskBoardPage.expectCardInColumn(uniqueTitle, "in_progress");
-
-    // No cleanup (mirrors run-lifecycle.spec.ts's breadcrumb test): the drag
-    // above has already moved the Task out of "backlog" via a real started run,
-    // and DefaultEpicService#delete deliberately refuses to delete an Epic with
-    // any started descendant Task ("Can only delete an Epic while all of its
-    // Tasks are still in backlog") — intentional, to preserve run history. The
-    // `uniqueTitle` suffix keeps this fixture from colliding with other runs
-    // of this spec, so leaving it behind is safe.
+      await taskBoardPage.goto();
+      await taskBoardPage.expectCardInColumn(uniqueTitle, "backlog");
+    } finally {
+      await api.deleteEpic(epic.id);
+    }
   });
 });

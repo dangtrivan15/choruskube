@@ -313,47 +313,4 @@ test.describe("Autopilot", () => {
     await autopilotPage.goto();
     await expect(autopilotPage.heldTasks).toContainText(`Run: ${story.title}`);
   });
-
-  test("POST /tasks/{id}/start returns 409 for a blocked Task", async ({ api, workerRepo }) => {
-    const epic = await api.createEpic({
-      title: uniqueName("Autopilot 409 Epic"),
-      description: "desc",
-      softwareProjectId: workerRepo.gitRepo.id,
-    });
-    const story = await api.createStory(epic.id, {
-      title: uniqueName("Autopilot 409 Story"),
-      description: "desc",
-    });
-    const blockingTask = await api.createTask(story.id, {
-      title: uniqueName("Autopilot 409 Blocking Task"),
-      description: "desc",
-    });
-    const blockedTask = await api.createTask(story.id, {
-      title: uniqueName("Autopilot 409 Blocked Task"),
-      description: "desc",
-    });
-
-    await api.createDependency({
-      blockingItemType: "task",
-      blockingItemId: blockingTask.id,
-      blockedItemType: "task",
-      blockedItemId: blockedTask.id,
-    });
-
-    try {
-      // This is TaskService#start's own readiness gate (ReadinessAuthMode.PUBLIC) — it never
-      // touches the Autopilot singleton, so this test needs no engage/tick at all.
-      // Matched on the message: a Task under an undesigned Story is refused with a 409 too, and
-      // the blocked check answers first.
-      await expect(api.startTask(blockedTask.id)).rejects.toThrow(/→ 409:.*Cannot start a blocked Task/);
-
-      const tasks = await api.listTasks(story.id);
-      const stillBlocked = tasks.find((t) => t.id === blockedTask.id);
-      expect(stillBlocked?.status).toBe("backlog");
-    } finally {
-      // Safe here (unlike the two tests above): the 409 means nothing ever started, so both
-      // Tasks are still in backlog and DefaultEpicService#delete allows the delete.
-      await api.deleteEpic(epic.id);
-    }
-  });
 });

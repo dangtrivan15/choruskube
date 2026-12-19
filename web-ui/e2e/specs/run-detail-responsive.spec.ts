@@ -126,7 +126,7 @@ test.describe("Run detail — phone", () => {
     await expect(runMonitorPage.nodeSheet).not.toBeVisible();
   });
 
-  test("Run info sheet shows the full feature request and the stacked, untruncated breadcrumb", async ({
+  test("Run info sheet shows a story run's stacked, untruncated breadcrumb", async ({
     runMonitorPage,
     api,
     cloneableProject,
@@ -140,40 +140,36 @@ test.describe("Run detail — phone", () => {
     const storyTitle = uniqueName(
       "E2E Responsive Phone Story With An Equally Long Title For The Same Stacked Breadcrumb Check Here",
     );
-    const taskTitle = "E2E responsive phone task";
 
     const epic = await api.createEpic({
       title: epicTitle,
       description: "Testing phone run-info sheet",
       softwareProjectId: cloneableProject.id,
+      priority: "low",
     });
     const story = await api.createStory(epic.id, {
       title: storyTitle,
       description: "desc",
     });
-    const task = await api.createTask(story.id, {
-      title: taskTitle,
+    await api.createTask(story.id, {
+      title: "E2E responsive phone task",
       description: "desc",
     });
 
-    await api.approveStorySpec(story.id);
-    const started = await api.startTask(task.id);
-    expect(started.latestRunId).not.toBeNull();
+    const started = await api.startStoryRun(story.id);
 
-    await runMonitorPage.goto(started.latestRunId!);
+    await runMonitorPage.goto(started.id);
 
     await runMonitorPage.runInfoOpenButton.click();
     await expect(runMonitorPage.runInfoSheet).toBeVisible();
-    await expect(runMonitorPage.runInfoSheet.getByTestId("run-summary-prompt")).toBeVisible();
 
     const breadcrumb = runMonitorPage.runInfoSheet.getByTestId("roadmap-breadcrumb");
     await expect(breadcrumb).toHaveAttribute("data-variant", "stacked");
     await expect(breadcrumb).toContainText(epicTitle);
     await expect(breadcrumb).toContainText(storyTitle);
-    await expect(breadcrumb).toContainText(taskTitle);
 
     // No cleanup: same reasoning as run-lifecycle.spec.ts's breadcrumb fixtures —
-    // the started Task has left "backlog", so the Epic can no longer be deleted.
+    // the story run's Tasks have left "backlog", so the Epic can no longer be deleted.
   });
 
   test("approving a gate from the attention sheet keeps it open on the same node", async ({

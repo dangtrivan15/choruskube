@@ -87,11 +87,6 @@ describe("TestApiClient Story spec helpers", () => {
   }
 
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-  const run = (status: string, gate?: string) => ({
-    id: "run-1",
-    status,
-    nodeExecutions: gate ? [{ id: "gate-1", label: "approve_story_spec", status: gate, iteration: 1 }] : [],
-  });
 
   /** Answers successive calls to one URL from `responses`, repeating the last. */
   function sequence(urlEnd: string, method: string, responses: (() => Response)[]): Route {
@@ -110,62 +105,82 @@ describe("TestApiClient Story spec helpers", () => {
     expect(await client.getStorySpec("s-1")).toBeNull();
   });
 
-  it("designs the Story, approves its gate, and waits for the recorded version", async () => {
+  const gate = (label: string, status = "awaiting_human") => ({ id: `gate-${label}`, label, status, iteration: 1 });
+  const storyRun = (status: string, ...gates: ReturnType<typeof gate>[]) => ({
+    id: "run-1",
+    status,
+    nodeExecutions: gates,
+  });
+  const signalBodies = (fetchMock: ReturnType<typeof stubFetch>) =>
+    fetchMock.mock.calls
+      .filter(([url]) => url.endsWith("/signal"))
+      .map(([url, init]) => [url, JSON.parse(String(init?.body))]);
+
+  it("runStoryToFinalApproval approves the plan then waits at final approval", async () => {
     const fetchMock = stubFetch(
-      sequence("/api/v1/stories/s-1/design", "POST", [() => json({ id: "run-1" }, 201)]),
+      sequence("/api/v1/stories/s-1/run", "POST", [() => json({ id: "run-1" }, 201)]),
       sequence("/api/v1/runs/run-1", "GET", [
-        () => json(run("running")),
-        () => json(run("awaiting_human", "awaiting_human")),
+        () => json(storyRun("running")),
+        () => json(storyRun("awaiting_human", gate("approve_plan"))),
+        () => json(storyRun("awaiting_human", gate("final_approval"))),
+        () => json(storyRun("awaiting_human", gate("final_approval"))),
       ]),
-      sequence("/api/v1/runs/run-1/nodes/gate-1/signal", "POST", [() => new Response("", { status: 200 })]),
-      sequence("/api/v1/stories/s-1/spec", "GET", [
-        () => new Response("", { status: 404 }),
-        () => json({ storyId: "s-1", version: 1, content: "spec", approvedAt: "2026-11-01T00:00:00Z", runId: "run-1" }),
-      ]),
+      sequence("/api/v1/runs/run-1/nodes/gate-approve_plan/signal", "POST", [() => new Response("", { status: 200 })]),
     );
 
     const client = new TestApiClient("http://api.test", "http://auth.test");
-    const spec = await client.approveStorySpec("s-1", 5_000, 0);
+    const result = await client.runStoryToFinalApproval("s-1", { planGateMs: 5_000, finalGateMs: 5_000 });
 
-    expect(spec.version).toBe(1);
-    const signal = fetchMock.mock.calls.find(([url]) => url.endsWith("/nodes/gate-1/signal"));
-    expect(JSON.parse(String(signal?.[1]?.body))).toEqual({ decision: "approved" });
+    expect(result.id).toBe("run-1");
+    expect(signalBodies(fetchMock)).toEqual([
+      ["http://api.test/api/v1/runs/run-1/nodes/gate-approve_plan/signal", { decision: "approved" }],
+    ]);
   });
 
-  it("joins the design run already open on the Story when designing is refused", async () => {
+  it("runStoryToFinalApproval joins the Story's open run when starting is refused", async () => {
     const fetchMock = stubFetch(
-      sequence("/api/v1/stories/s-1/design", "POST", [() => new Response("open design run", { status: 409 })]),
-      sequence("/api/v1/stories/s-1", "GET", [() => json({ id: "s-1", openDesignRunId: "run-1" })]),
-      sequence("/api/v1/runs/run-1", "GET", [() => json(run("awaiting_human", "awaiting_human"))]),
-      sequence("/api/v1/runs/run-1/nodes/gate-1/signal", "POST", [() => new Response("", { status: 200 })]),
-      sequence("/api/v1/stories/s-1/spec", "GET", [
-        () => json({ storyId: "s-1", version: 1, content: "spec", approvedAt: "2026-11-01T00:00:00Z", runId: "run-1" }),
+      sequence("/api/v1/stories/s-1/run", "POST", [() => new Response("open run", { status: 409 })]),
+      sequence("/api/v1/stories/s-1", "GET", [() => json({ id: "s-1", latestRun: { id: "run-1", status: "running" } })]),
+      sequence("/api/v1/runs/run-1", "GET", [
+        () => json(storyRun("awaiting_human", gate("approve_plan"))),
+        () => json(storyRun("awaiting_human", gate("final_approval"))),
       ]),
+      sequence("/api/v1/runs/run-1/nodes/gate-approve_plan/signal", "POST", [() => new Response("", { status: 200 })]),
     );
 
     const client = new TestApiClient("http://api.test", "http://auth.test");
-    await client.approveStorySpec("s-1", 5_000, 0);
+    await client.runStoryToFinalApproval("s-1", { planGateMs: 5_000, finalGateMs: 5_000 });
 
-    expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/nodes/gate-1/signal"))).toBe(true);
+    expect(signalBodies(fetchMock)).toHaveLength(1);
   });
 
-  it("rethrows a refused design when no run is open on the Story", async () => {
+  it("runStoryToFinalApproval rethrows a refused start when the Story's last run has ended", async () => {
     stubFetch(
-      sequence("/api/v1/stories/s-1/design", "POST", [() => new Response("already approved", { status: 409 })]),
-      sequence("/api/v1/stories/s-1", "GET", [() => json({ id: "s-1", openDesignRunId: null })]),
+      sequence("/api/v1/stories/s-1/run", "POST", [() => new Response("nothing to run", { status: 409 })]),
+      sequence("/api/v1/stories/s-1", "GET", [() => json({ id: "s-1", latestRun: { id: "run-0", status: "completed" } })]),
     );
 
     const client = new TestApiClient("http://api.test", "http://auth.test");
 
-    await expect(client.approveStorySpec("s-1", 5_000, 0)).rejects.toThrow(/409: already approved/);
+    await expect(client.runStoryToFinalApproval("s-1")).rejects.toThrow(/409: nothing to run/);
   });
 
-  it("fails fast, naming the likely cause, when the design run dead-ends before its gate", async () => {
-    stubFetch(sequence("/api/v1/runs/run-1", "GET", [() => json(run("awaiting_retry"))]));
+  it("finishStoryRun approves final approval and waits for completed", async () => {
+    const fetchMock = stubFetch(
+      sequence("/api/v1/runs/run-1", "GET", [
+        () => json(storyRun("awaiting_human", gate("final_approval"))),
+        () => json(storyRun("running", gate("final_approval", "completed"))),
+        () => json(storyRun("completed", gate("final_approval", "completed"))),
+      ]),
+      sequence("/api/v1/runs/run-1/nodes/gate-final_approval/signal", "POST", [() => new Response("", { status: 200 })]),
+    );
 
     const client = new TestApiClient("http://api.test", "http://auth.test");
+    await client.finishStoryRun("run-1");
 
-    await expect(client.approveDesignRun("run-1", 5_000, 0)).rejects.toThrow(/cloneableProject/);
+    expect(signalBodies(fetchMock)).toEqual([
+      ["http://api.test/api/v1/runs/run-1/nodes/gate-final_approval/signal", { decision: "approved" }],
+    ]);
   });
 });
 

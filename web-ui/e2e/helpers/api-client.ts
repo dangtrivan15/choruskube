@@ -730,19 +730,6 @@ export class TestApiClient {
     return this.put(`/api/v1/tasks/${id}`, body);
   }
 
-  async startTask(id: string): Promise<Task> {
-    return this.post(`/api/v1/tasks/${id}/start`);
-  }
-
-  /**
-   * Flips an `in_progress` Task to `done` (mirrors `TaskController#complete`'s
-   * `PATCH /complete`). Only valid once the Task's most recent linked run has
-   * reached a terminal status — pair with `waitForRunStatus` after `startTask`.
-   */
-  async completeTask(id: string): Promise<Task> {
-    return this.patch(`/api/v1/tasks/${id}/complete`);
-  }
-
   async getTask(id: string): Promise<Task> {
     return this.get(`/api/v1/tasks/${id}`);
   }
@@ -756,16 +743,7 @@ export class TestApiClient {
     return this.post(`/api/v1/tasks/${id}/delivery-check`, { pullRequestUrls, note });
   }
 
-  // ── Story specs ──────────────────────────────────────────────────
-  //
-  // A Task starts only once its Story's spec is approved. Designing runs E2eTestDataSeeder's mock
-  // copy of Story Design, whose nodes clone the Story's project — so a Story on `workerRepo`,
-  // which is never cloneable, cannot be designed: build it on the `cloneableProject` fixture.
-
-  /** Starts the Story's first Story Design run. */
-  async designStory(storyId: string): Promise<WorkflowRun> {
-    return this.post(`/api/v1/stories/${storyId}/design`);
-  }
+  // ── Story runs ───────────────────────────────────────────────────
 
   /**
    * Starts a Story run on the Story: E2eTestDataSeeder's mock copy of Story Run, which plans, builds
@@ -774,11 +752,6 @@ export class TestApiClient {
    */
   async startStoryRun(storyId: string): Promise<WorkflowRun> {
     return this.post(`/api/v1/stories/${storyId}/run`);
-  }
-
-  /** Starts a revision run of the Story's approved spec, as the Story page's Revise does. */
-  async reviseStory(storyId: string, guidance: string): Promise<WorkflowRun> {
-    return this.post(`/api/v1/stories/${storyId}/revise`, { guidance });
   }
 
   /** The Story's current approved spec, or `null` before its first approval (the endpoint's 404). */
@@ -793,52 +766,34 @@ export class TestApiClient {
   }
 
   /**
-   * Designs the Story and approves its spec, resolving once the server has recorded it. Joins a
-   * design run already open on the Story: an Autopilot tick from another spec may start one first.
+   * Starts the Story's run, approves its plan, and returns the run once it waits at final approval:
+   * every Task of the run is then built and reviewed, `in_progress`. Joins the Story's open run when
+   * starting is refused, as an Autopilot tick from another spec may have started one first. The
+   * default budgets are what a cold runner needs for a plan gate and a build.
    */
-  async approveStorySpec(
+  async runStoryToFinalApproval(
     storyId: string,
-    timeoutMs = 180_000,
-    pollIntervalMs = 2_000,
-  ): Promise<StorySpecResponse> {
+    { planGateMs = 180_000, finalGateMs = 300_000 }: { planGateMs?: number; finalGateMs?: number } = {},
+  ): Promise<WorkflowRun> {
     let runId: string;
     try {
-      runId = (await this.designStory(storyId)).id;
+      runId = (await this.startStoryRun(storyId)).id;
     } catch (e) {
-      const open = (await this.getStory(storyId)).openDesignRunId;
-      if (!open) throw e;
-      runId = open;
+      const open = (await this.getStory(storyId)).latestRun;
+      if (!open || RUN_ENDED.includes(open.status)) throw e;
+      runId = open.id;
     }
-    await this.approveDesignRun(runId, timeoutMs, pollIntervalMs);
-    return this.waitForStorySpecVersion(storyId, 1, 60_000, pollIntervalMs);
+    const plan = await this.waitForGate(runId, "approve_plan", planGateMs);
+    await this.signalNode(runId, plan.id, { decision: "approved" });
+    await this.waitForGate(runId, "final_approval", finalGateMs);
+    return this.getRun(runId);
   }
 
-  /**
-   * Approves a Story Design run at its `approve_story_spec` gate once its draft and review have run.
-   * A run that dead-ends first fails here, rather than as a timeout that hides why.
-   */
-  async approveDesignRun(runId: string, timeoutMs = 180_000, pollIntervalMs = 2_000): Promise<void> {
-    const outcome = await pollUntil<NodeExecution | "completed">(
-      async () => {
-        const run = await this.getRun(runId);
-        if (run.status === "completed") return "completed";
-        if (["failed", "cancelled", "awaiting_retry"].includes(run.status)) {
-          throw new Error(
-            `Story Design run ${runId} is ${run.status} before its approval gate. A Story on a project ` +
-              "the agent cannot clone (workerRepo) fails at its first node — use cloneableProject.",
-          );
-        }
-        return run.nodeExecutions.find(
-          (ne) => ne.label === "approve_story_spec" && ne.status === "awaiting_human",
-        );
-      },
-      timeoutMs,
-      pollIntervalMs,
-    );
-    if (outcome === undefined) {
-      throw new Error(`Story Design run ${runId} did not reach approve_story_spec within ${timeoutMs}ms`);
-    }
-    if (outcome !== "completed") await this.signalNode(runId, outcome.id, { decision: "approved" });
+  /** Approves a story run's final approval and waits for the run to complete. */
+  async finishStoryRun(runId: string): Promise<void> {
+    const gate = await this.waitForGate(runId, "final_approval");
+    await this.signalNode(runId, gate.id, { decision: "approved" });
+    await this.waitForRunStatus(runId, ["completed"], RUN_STEP_TIMEOUT_MS);
   }
 
   /**

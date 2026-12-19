@@ -116,8 +116,7 @@ Every spec that needs "a project to hang an Epic off" takes `workerRepo` and pas
 already full isolation for concurrent tests — no per-run project is needed.
 
 `workerRepo`'s URL is never cloneable, so a run on it fails at its first node. A spec whose
-run must get further — designing a Story (`api.approveStorySpec`), which its Tasks need before
-they can start, or driving a Task's run — takes `cloneableProject` instead: the same per-worker shape,
+run must get further — driving a Story's run (`api.runStoryToFinalApproval`) — takes `cloneableProject` instead: the same per-worker shape,
 a RepoGroup over the seeded `e2e-test/mock-repo` that the e2e agent image can clone.
 
 **Shared read-only runs.** A run that is slow to reach the state a test reads is minted once
