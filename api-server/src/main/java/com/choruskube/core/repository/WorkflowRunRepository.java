@@ -332,16 +332,7 @@ public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, UUID>,
             nativeQuery = true)
     List<TombstonedWorkflowRunRef> findTombstonedBatch(@Param("batchSize") int batchSize);
 
-    /**
-     * Column-targeted: written while the orchestrator updates the same run, a whole-entity save
-     * could write back a status it changed meanwhile.
-     */
-    @Transactional
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("UPDATE WorkflowRun r SET r.storySpecVersion = :version WHERE r.id = :id")
-    int setStorySpecVersion(@Param("id") UUID id, @Param("version") int version);
-
-    /** Column-targeted for the same reason as {@link #setStorySpecVersion}: it is the run row's most frequent write. */
+    /** Column-targeted: the run row's most frequent write, made while the orchestrator updates the same run, so a whole-entity save could write back a status it changed meanwhile. */
     @Transactional
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(

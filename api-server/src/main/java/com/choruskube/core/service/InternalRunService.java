@@ -209,8 +209,7 @@ public class InternalRunService {
 
         exec = execRepo.save(exec);
 
-        WorkflowRun run =
-                runRepo.findById(runId).orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId));
+        runRepo.findById(runId).orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId));
         if ("failed".equals(status)) {
             voidApprovalOfFailedGate(exec);
         }
