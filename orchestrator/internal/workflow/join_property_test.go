@@ -36,24 +36,25 @@ type simSweep struct {
 	// from it, as template validation allows: it starts with the run and whenever work reaches it, and n0 runs
 	// only on work sent back to it.
 	fedEntry bool
-	// pendingOwnerDecision bounds the templates in each class an owner decision leaves open: more fails a
-	// strict sweep and is logged by any other, fewer is logged so the bound can come down.
-	pendingOwnerDecision map[string]int
+	// bounds caps the templates in each class the sweep counts without failing on it, whether fixed, accepted
+	// or awaiting a decision: more fails a strict sweep and is logged by any other, fewer is logged so the
+	// bound can come down.
+	bounds map[string]int
 }
 
 // The Supervisor's CI sweep stops at 4 nodes, as at 5 it takes minutes; the large sweeps cover 5.
 var ciSweeps = []simSweep{
 	{minNodes: 3, maxNodes: 5, maxBack: 1, maxPasses: 2, maxStates: 20000,
-		pendingOwnerDecision: map[string]int{classMissedMultiEntry: 0, classJoinRedelivered: 3232,
+		bounds: map[string]int{classMissedMultiEntry: 0, classJoinRedelivered: 3232,
 			classRoutePastJoin: 0, classStaleEscalation: 0, classRouted: 0}},
 	{minNodes: 3, maxNodes: 4, maxBack: 1, maxPasses: 2, maxStates: 20000, supervisor: true,
-		pendingOwnerDecision: map[string]int{classMissedMultiEntry: 0, classJoinRedelivered: 390,
+		bounds: map[string]int{classMissedMultiEntry: 0, classJoinRedelivered: 390,
 			classRoutePastJoin: 0, classStaleEscalation: 0}},
 	{minNodes: 3, maxNodes: 5, maxBack: 1, maxPasses: 2, maxStates: 20000, fedEntry: true,
-		pendingOwnerDecision: map[string]int{classEntryPairStart: 2, classMissedMultiEntry: 0,
+		bounds: map[string]int{classEntryPairStart: 2, classMissedMultiEntry: 0,
 			classJoinRedelivered: 485, classRoutePastJoin: 0, classStaleEscalation: 0, classRouted: 0}},
 	{minNodes: 3, maxNodes: 4, maxBack: 1, maxPasses: 2, maxStates: 20000, supervisor: true, fedEntry: true,
-		pendingOwnerDecision: map[string]int{classEntryPairStart: 1, classMissedMultiEntry: 0,
+		bounds: map[string]int{classEntryPairStart: 1, classMissedMultiEntry: 0,
 			classJoinRedelivered: 31, classRoutePastJoin: 0, classStaleEscalation: 0}},
 }
 
@@ -64,13 +65,13 @@ var largeSweeps = []simSweep{
 	{minNodes: 3, maxNodes: 6, maxBack: 1, maxPasses: 3, maxStates: 200000},
 	{minNodes: 3, maxNodes: 5, maxBack: 2, maxPasses: 2, maxStates: 200000},
 	{minNodes: 3, maxNodes: 4, maxBack: 1, maxPasses: 3, maxStates: 200000, supervisor: true,
-		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 0}},
+		bounds: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 0}},
 	{minNodes: 3, maxNodes: 5, maxBack: 1, maxPasses: 2, maxStates: 200000, supervisor: true,
-		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 0}},
+		bounds: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 0}},
 	{minNodes: 3, maxNodes: 4, maxBack: 2, maxPasses: 2, maxStates: 200000, supervisor: true,
-		pendingOwnerDecision: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 0}},
+		bounds: map[string]int{classRoutePastJoin: 0, classStaleEscalation: 0}},
 	{minNodes: 3, maxNodes: 5, maxBack: 1, maxPasses: 2, maxStates: 200000, supervisor: true, fedEntry: true,
-		pendingOwnerDecision: map[string]int{classEntryPairStart: 63, classMissedMultiEntry: 0,
+		bounds: map[string]int{classEntryPairStart: 63, classMissedMultiEntry: 0,
 			classRoutePastJoin: 0, classStaleEscalation: 0}},
 }
 
@@ -390,7 +391,7 @@ const (
 	classStaleEscalation = "a join ran while a node's earlier escalation was undecided, whose route then fed it"
 	// Two nodes before an entrypoint with two inputs, neither after the other, each lacked an input the other's work
 	// could bring back through it; the deadlock guard saw each could hold the other, held neither, both started together.
-	// Older rules started both too, as seeds, missing that hold; an owner decision leaves it open.
+	// Older rules started both too, as seeds. Accepted at its bound: it wastes one pass and never leaves a run stuck.
 	classEntryPairStart = "two nodes feeding one entrypoint both started without an input either's work could bring back through it"
 	// Informational: the Supervisor's open pass still answered another escalation when this one was withdrawn,
 	// and then routed its node anyway.
@@ -1102,7 +1103,7 @@ func checkSweep(t *testing.T, sweep simSweep, strict bool) {
 			}
 		}
 	}
-	for class, bound := range sweep.pendingOwnerDecision {
+	for class, bound := range sweep.bounds {
 		switch count := result.counts[class]; {
 		case count > bound && strict:
 			t.Errorf("%d templates, more than the %d known: %s", count, bound, class)

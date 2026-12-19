@@ -332,7 +332,8 @@ its escalated node runs again (`supervisor-node.spec.ts`); and an uneven join th
 
 The sweep finds three ways the rule still runs a node again for a reason the invariant does not allow, counted in the
 table's join re-run, missed with multi-entry, and entry-pair columns. None leaves a run stuck: in each a node runs
-again. CI bounds each at its CI count, so none grows unseen in the shapes CI reaches. The sweep logs each class's
+again. CI bounds each at its CI count, so none grows unseen in the shapes CI reaches. The first two stay open; the
+third, two nodes before an entrypoint, is accepted at its bound (below). The sweep logs each class's
 smallest template with its events; below, `entries=N` counts entrypoints, `entry=nK` names the one entrypoint when it
 has inputs, `nA>nB` is an edge, `(back)` a conditional edge back, `(always)` an unconditional one, `choosing=[nK]` a
 node that sends its work to one of its successors rather than all, and `supervisor` marks a Supervisor.
@@ -391,9 +392,9 @@ CI sweep without a Supervisor whose entrypoint has inputs shows 2 such templates
 where the entrypoint has two or more forward inputs, and no template seeded for production has an entrypoint with a
 forward input.
 
-A fix is open, pending an owner decision. A tie-break in the deadlock guard would let one of such nodes, first in
-snapshot order, hold the others. It needs a new argument that the rule cannot deadlock, and a tie-break that looks only
-at pairs fails on a cycle of three. Starting an entrypoint unconditionally only on its first pass is rejected below.
+**Accepted, counted and bounded at these counts.** It costs one wasted pass, as the first to finish replaces the
+other's, and never leaves a run stuck. No template seeded for production has an entrypoint with a forward input, so
+none can reach it. The two fixes considered are rejected below.
 
 ## Consequences
 
@@ -492,6 +493,10 @@ at pairs fails on a cycle of three. Starting an entrypoint unconditionally only 
   nothing left to refuse.
 - **Leaving route past a join and stale escalation open and bounded,** at 68 and 55 templates of the large Supervisor
   sweeps. That was this record's earlier state; both are fixed instead.
+- **A tie-break in the deadlock guard,** for two nodes before an entrypoint that start together: the first of such
+  nodes in snapshot order would hold the others. It needs a new argument that the rule cannot deadlock, and a
+  tie-break that looks only at pairs fails on a cycle of three. The class it removes costs one wasted pass and is
+  unreachable from every template seeded for production.
 - **Starting an entrypoint unconditionally only on its first pass,** for two nodes before an entrypoint that start
   together. Its later passes would obey the rule like any node's, so a pass that a send-back starts in an entrypoint
   would wait for its other inputs: a product change. It surfaces 2,502 missed templates in the CI sweep without a

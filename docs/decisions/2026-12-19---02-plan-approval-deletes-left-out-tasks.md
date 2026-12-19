@@ -32,6 +32,11 @@ A Task the plan names in neither `keep` nor `drop` of its `story_tasks.json` is 
 - **The gate shows the list before anyone approves.** While the gate awaits a person, the pending gate and the gate's
   node execution carry `storyTaskDeletions`: `[{taskId, title, reason}]`, with the plan's reason or
   `not mentioned by the plan`. It is null while the plan is invalid, as approving it is then refused anyway.
+- **The gate also shows what approving would leave waiting.** Under the same condition the gate views carry
+  `storyTaskBlockers`: `[{taskId, title, blockingType, blockingId, blockingTitle}]`, the outside blockers of the Tasks
+  the plan keeps, of those already in the set, and of the Story and its Epic (`taskId` null). An approval with any
+  ends the run `blocked` and still deletes the listed Tasks, so the person sees that before the click. Dependencies a
+  person adds by editing the proposal are not counted.
 - **The click stores the list it approved.** It computes the same list from the state at the click and stores its Task
   ids on the approval (`gate_stamp.story_task_deletions`). The seed deletes no Task that is not on it.
 - **An approval with no stored list deletes nothing.**
@@ -59,7 +64,7 @@ Task set. [2026-12-19---01](2026-12-19---01-story-runs.md) says why that transac
 
 - records the audit event `TASK_DELETED` with the Task's fields, as a person's delete does;
 - removes the Task's dependency edges, which no foreign key cascades;
-- publishes the roadmap change;
+- publishes the roadmap change, and for a Task already in the set, its row's removal;
 - is named in the gate's note, with its reason.
 
 The reasons stay with the plan: Plan's prompt has it list the dropped Tasks in `plan.md` with their reasons, for the
