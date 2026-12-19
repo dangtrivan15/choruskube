@@ -384,4 +384,18 @@ class StoryRunSetSurfacesIntegrationTest extends SharedContextTest {
         verify(runEventPublisher).publishStoryTasksChanged(runId);
         verify(runEventPublisher, never()).publishTaskStoryRunChanged(any(), any());
     }
+
+    /** No approval fixed an empty set, so neither Build nor Review may fill it: the run replans. */
+    @Test
+    void anEmptySetIsNotFilledByCreateTask() {
+        jdbc.update("DELETE FROM story_run_task WHERE run_id = ?", runId);
+
+        for (UUID exec : List.of(buildExec, reviewExec)) {
+            assertThatThrownBy(() -> create(exec, storyId, "Refill"))
+                    .isInstanceOf(ConflictException.class)
+                    .hasMessageContaining("Task set is empty")
+                    .hasMessageContaining("replan");
+        }
+        assertThat(tasksTitled("Refill")).isZero();
+    }
 }

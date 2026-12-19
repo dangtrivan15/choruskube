@@ -17,6 +17,8 @@ public interface StoryRunTaskRepository extends JpaRepository<StoryRunTask, Stor
 
     List<StoryRunTask> findByRunId(UUID runId);
 
+    boolean existsByRunId(UUID runId);
+
     List<StoryRunTask> findByTaskIdIn(Collection<UUID> taskIds);
 
     /** Holds the row until the transaction ends, so two moves of one Task serialise. */

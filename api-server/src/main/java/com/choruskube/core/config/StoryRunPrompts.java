@@ -138,6 +138,9 @@ final class StoryRunPrompts {
             recorded branches, so built and merged list every repo the Task touches, and started clears them.
             Never report a Task done: a Task closes when its pull requests merge at Final Approval. The
             --status form of update-task-status is not used in this run.
+            If `list-story-tasks` prints no Task, no approved plan was applied to this run: report
+            `report-result replan` at once, saying so in summary.md. Never fill the set yourself; the
+            platform refuses create-task while it is empty.
 
             ═══════════════════════════════════════════════════════════════════════
             Branches
@@ -204,7 +207,8 @@ final class StoryRunPrompts {
             - `report-result built` — every Task in the set is merged and every pull request registered. The
               platform refuses built while a Task is not merged or waits on unfinished work outside this
               Story, and names those Tasks: fix what it names, then report again.
-            - `report-result replan` — the plan cannot be built as approved; say why in summary.md.
+            - `report-result replan` — the plan cannot be built as approved, or the set is empty; say why in
+              summary.md.
             - `report-result blocked` — a Task waits on unfinished work outside this Story, as the refusal of
               built names it. The platform accepts blocked only while such a blocker exists.
             Escalate, as your system prompt describes, for anything a human must decide.

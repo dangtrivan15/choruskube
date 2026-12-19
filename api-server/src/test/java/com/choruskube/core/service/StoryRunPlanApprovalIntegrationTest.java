@@ -20,12 +20,14 @@ import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.config.StoryRunGraph;
 import com.choruskube.core.config.WorkflowClientRegistry;
+import com.choruskube.core.controller.InternalRunController;
 import com.choruskube.core.dto.CandidateEpicProposal;
 import com.choruskube.core.dto.CandidateStoryProposal;
 import com.choruskube.core.dto.CandidateTaskProposal;
 import com.choruskube.core.dto.CloseTaskIssueWorkflowInput;
 import com.choruskube.core.dto.GateFinalizeDtos.MaterializeResponse;
 import com.choruskube.core.dto.GateFinalizeDtos.PlanResponse;
+import com.choruskube.core.dto.InternalCreateTaskRequest;
 import com.choruskube.core.dto.NodeExecutionResponse;
 import com.choruskube.core.dto.PendingGateResponse;
 import com.choruskube.core.dto.RoadmapCandidatesDocument;
@@ -111,6 +113,12 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
 
     @Autowired
     private GateFinalizeService gateFinalizeService;
+
+    @Autowired
+    private InternalRunController internalRunController;
+
+    @Autowired
+    private InternalRunService internalRunService;
 
     @Autowired
     private GraphTemplateRepository templateRepo;
@@ -627,6 +635,29 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
         assertThat(gate().getResult()).isEqualTo("Seeding this run's Task set failed");
     }
 
+    /** A failed seed leaves the set empty: Build can neither fill it nor finish on it, so it replans. */
+    @Test
+    void afterAFailedSeed_buildCanNeitherFillNorFinishTheEmptySet() {
+        plan(keep(a), drop(b, "not needed"));
+        UUID approvalId = click(null);
+        gateFinalizeService.plan(runId, gateExec, approvalId);
+        done(a);
+        gateFinalizeService.materialize(runId, gateExec, approvalId, List.of());
+        gateFinalizeService.complete(runId, gateExec, approvalId, List.of(), List.of());
+        assertThat(gate().getResult()).isEqualTo(GateFinalizeService.SEED_FAILED);
+        UUID build = execution(nodeOf(StoryRunGraph.BUILD), NodeExecutionStatus.running, null);
+
+        assertThatThrownBy(() -> internalRunController.createTask(
+                        runId, build, epicId, storyId, new InternalCreateTaskRequest("Rebuilt from the plan", "d")))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("replan");
+        assertThatThrownBy(() -> internalRunService.submitDecision(runId, build, "built"))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("Task set is empty");
+        assertThat(internalRunService.submitDecision(runId, build, "replan")).isEqualTo("replan");
+        assertThat(tasksTitled("Rebuilt from the plan")).isZero();
+    }
+
     /** Only the materialize step seeds; completing without it would drop the approved plan. */
     @Test
     void aCompletionThatSkipsTheSeed_isRefused() {
@@ -780,6 +811,14 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
                 .filter(e -> e.id().equals(gateExec))
                 .findFirst()
                 .orElseThrow();
+    }
+
+    private UUID nodeOf(String label) {
+        return templateNodeRepo.findByGraphTemplateId(storyRunTemplateId).stream()
+                .filter(n -> label.equals(n.getLabel()))
+                .findFirst()
+                .orElseThrow()
+                .getId();
     }
 
     private NodeExecutionStatus statusOf(UUID exec) {

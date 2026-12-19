@@ -55,6 +55,14 @@ class StoryRunPromptConventionsTest {
     }
 
     @Test
+    void buildReplansAnEmptySetInsteadOfFillingIt() {
+        assertThat(collapsed(BUILD_PROMPT))
+                .as("the platform refuses create-task while the set is empty")
+                .contains("If `list-story-tasks` prints no Task, no approved plan was applied to this run: report"
+                        + " `report-result replan` at once");
+    }
+
+    @Test
     void buildPromptRendersTheParallelCapFromItsNodeConfig() {
         assertThat(BUILD_PROMPT).contains("{node.config." + StoryRunConfig.MAX_PARALLEL_TASKS_KEY + "}");
     }

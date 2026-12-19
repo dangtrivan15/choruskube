@@ -11,6 +11,7 @@ import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.TemplateNode;
 import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.repository.NodeExecutionRepository;
+import com.choruskube.core.repository.StoryRunTaskRepository;
 import com.choruskube.core.repository.TemplateNodeRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import com.choruskube.core.util.NodeExecutionUtil;
@@ -38,6 +39,7 @@ public class InternalRoadmapProposalService {
     private final NodeExecutionRepository execRepo;
     private final WorkflowRunRepository runRepo;
     private final TemplateNodeRepository templateNodeRepo;
+    private final StoryRunTaskRepository storyRunTaskRepo;
     private final RoadmapGateResolver gateResolver;
     private final RoadmapProposalValidator validator;
     private final ObjectMapper objectMapper;
@@ -46,12 +48,14 @@ public class InternalRoadmapProposalService {
             NodeExecutionRepository execRepo,
             WorkflowRunRepository runRepo,
             TemplateNodeRepository templateNodeRepo,
+            StoryRunTaskRepository storyRunTaskRepo,
             RoadmapGateResolver gateResolver,
             RoadmapProposalValidator validator,
             ObjectMapper objectMapper) {
         this.execRepo = execRepo;
         this.runRepo = runRepo;
         this.templateNodeRepo = templateNodeRepo;
+        this.storyRunTaskRepo = storyRunTaskRepo;
         this.gateResolver = gateResolver;
         this.validator = validator;
         this.objectMapper = objectMapper;
@@ -96,7 +100,9 @@ public class InternalRoadmapProposalService {
 
     /**
      * Lets a Story run's Build or Review create a Task in the run's own Story, where the Task joins
-     * the run's set; every other caller is held to {@link #assertAgentRoadmapWriteAllowed}.
+     * the run's set; every other caller is held to {@link #assertAgentRoadmapWriteAllowed}. An empty
+     * set is refused: no approval applied a plan to it, so filling it would deliver Tasks no person
+     * approved.
      *
      * @return whether the new Task joins the calling run's set
      */
@@ -105,6 +111,11 @@ public class InternalRoadmapProposalService {
         WorkflowRun run =
                 runRepo.findById(runId).orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId));
         if (storyId.equals(run.getStoryId()) && run.getTaskId() == null && addsTasks(exec)) {
+            if (!storyRunTaskRepo.existsByRunId(runId)) {
+                throw new ConflictException("This run's Task set is empty: no approved plan was applied to it, so"
+                        + " a Task created now would join a set no one approved. Report `replan` so the Story is"
+                        + " planned and approved again.");
+            }
             return true;
         }
         assertAgentRoadmapWriteAllowed(runId, nodeExecId);
