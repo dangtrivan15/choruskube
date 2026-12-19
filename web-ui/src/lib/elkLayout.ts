@@ -156,6 +156,7 @@ export async function computeElkLayout(
         const targets = p.elkReversed
           ? [`${e.source_node_id}__${p.targetHandle}`]
           : [`${e.target_node_id}__${p.targetHandle}`];
+        // ELK leaves a label with empty text unplaced at (0, 0), so a glyph-only label carries a placeholder.
         const labelWidth = e.condition
           ? estimateLabelWidth(e.condition) + (declared ? STATE_GLYPH_RESERVE : 0)
           : declared
@@ -170,7 +171,7 @@ export async function computeElkLayout(
                 labels: [
                   {
                     id: `${id}:label`,
-                    text: e.condition ?? "",
+                    text: e.condition ?? "·",
                     width: labelWidth,
                     height: HUB_LABEL_HEIGHT,
                   } satisfies ElkLabel,

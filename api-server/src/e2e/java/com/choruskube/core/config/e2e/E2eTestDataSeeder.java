@@ -84,7 +84,8 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     // supervisor_node: a single script entrypoint plus a human node declaring
     // config_overrides.routing_hub — the Supervisor. No AI node escalates to it, so this template's
     // own run never dispatches it; supervisor-node.spec.ts asserts the DAG renders it (pending,
-    // pinned outside the laid-out flow) from the graph snapshot alone, before it has ever run.
+    // laid out beside the flow, its edges drawn once it is selected) from the graph snapshot alone,
+    // before it has ever run.
     private static final String GRAPH_ID_SUPERVISOR = "e2e-supervisor-node";
     // check_prs_gate: a multi-repo template whose entrypoint runs mock-agent.sh's
     // "check_prs_gate" scenario (Part 2's E2E coverage note) — one repo is left unchanged but
@@ -924,7 +925,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     // loop_group and no requiredInputArtifacts. The writer gives it a re_route edge to "start";
     // "start" is a script node, so nothing escalates to it and the Supervisor never runs here.
     // That keeps this template's coverage to the Supervisor rendering in the DAG, in "pending",
-    // pinned outside the laid-out flow, before it has ever run.
+    // laid out beside the flow with its re_route edge, before it has ever run.
 
     private void seedSupervisorTemplate(NodeDefinition mockSuccess, NodeDefinition mockGate) {
         GraphTemplate t = createTemplate(

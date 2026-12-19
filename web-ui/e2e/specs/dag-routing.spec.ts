@@ -1,7 +1,17 @@
 import { type Page } from "@playwright/test";
 import { test, expect } from "../fixtures";
 
-const FIXTURES = ["feature_development", "sparse_chain", "dense_fanout"] as const;
+// A query string per layout: the declared Feature Development graph with and without the Supervisor
+// selected (its hub edges only draw then), the pre-kinds graph, the Story Run, and two synthetic shapes.
+const FIXTURES = [
+  "feature_development",
+  "feature_development&node=supervisor",
+  "feature_development_legacy",
+  "story_run",
+  "story_run&node=supervisor",
+  "sparse_chain",
+  "dense_fanout",
+] as const;
 
 interface Rect { x: number; y: number; width: number; height: number; }
 
@@ -25,19 +35,18 @@ async function readGraph(page: Page): Promise<{ nodes: Map<string, Rect>; edges:
       const r = el.getBoundingClientRect();
       nodeMap[id] = { x: r.x, y: r.y, width: r.width, height: r.height };
     });
+    const labelRects: Record<string, Rect> = {};
+    document.querySelectorAll('[data-testid="dag-edge-label"]').forEach((el) => {
+      const r = el.getBoundingClientRect();
+      labelRects[el.getAttribute("data-edge-id") ?? ""] = { x: r.x, y: r.y, width: r.width, height: r.height };
+    });
     const edges: DomEdge[] = [];
     document.querySelectorAll(".react-flow__edge").forEach((el) => {
       const id = (el as HTMLElement).getAttribute("data-id") ?? "";
       const arrow = el.querySelector("path") as SVGPathElement | null;
-      const labelEl = el.querySelector(".react-flow__edge-label") as HTMLElement | null;
       const source = (el as HTMLElement).getAttribute("data-source") ?? id.split("->")[0] ?? "";
       const target = (el as HTMLElement).getAttribute("data-target") ?? id.split("->")[1]?.split(":")[0] ?? "";
-      let labelRect: Rect | undefined;
-      if (labelEl) {
-        const r = labelEl.getBoundingClientRect();
-        labelRect = { x: r.x, y: r.y, width: r.width, height: r.height };
-      }
-      edges.push({ id, source, target, pathD: arrow?.getAttribute("d") ?? "", labelRect });
+      edges.push({ id, source, target, pathD: arrow?.getAttribute("d") ?? "", labelRect: labelRects[id] });
     });
     return { nodeMap, edges };
   }).then((raw) => ({

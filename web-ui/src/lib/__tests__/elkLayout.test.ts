@@ -259,6 +259,17 @@ function fanout(kind: EdgeKind | undefined): GraphSnapshot {
 }
 
 describe("computeElkLayout — edge kinds", () => {
+  it("places the glyph slot of a condition-less edge on its own edge", async () => {
+    const r = await computeElkLayout({
+      nodes: ["a", "b", "c"].map((id) => snapNode(id)),
+      edges: [snapEdge("a", "b", null, "forward"), snapEdge("b", "c", null, "forward")],
+    });
+    const [ab, bc] = [r.edges.get(elkEdgeId("a", "b", null))!, r.edges.get(elkEdgeId("b", "c", null))!];
+    expect(ab.label!.y).toBeGreaterThanOrEqual(r.nodes.get("a")!.y + H);
+    expect(ab.label!.y + ab.label!.height).toBeLessThanOrEqual(r.nodes.get("b")!.y);
+    expect(bc.label!.y).toBeGreaterThanOrEqual(r.nodes.get("b")!.y + H);
+  });
+
   it("lays the Story Run chain out as one column, forward edges down, labels reserving the glyph", async () => {
     const r = await computeElkLayout(storyRun);
     const chain = ["plan", "approve_plan", "build", "review", "test", "final_approval", "end"];

@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router";
 import RunDag from "@/components/runs/RunDag";
 import { DAG_FIXTURES, type DagFixtureKey } from "@/lib/fixtures/dagFixtures";
 
-const FIXTURE_KEYS: DagFixtureKey[] = ["feature_development", "sparse_chain", "dense_fanout"];
+const FIXTURE_KEYS = Object.keys(DAG_FIXTURES) as DagFixtureKey[];
 
 export default function DagPlaygroundPage() {
   const [params, setParams] = useSearchParams();
@@ -11,6 +11,8 @@ export default function DagPlaygroundPage() {
   const [selected, setSelected] = useState<DagFixtureKey>(
     FIXTURE_KEYS.includes(initial) ? initial : "feature_development",
   );
+
+  const selectedNodeId = params.get("node");
 
   const run = useMemo(() => DAG_FIXTURES[selected], [selected]);
 
@@ -39,7 +41,7 @@ export default function DagPlaygroundPage() {
         </span>
       </div>
       <div className="flex-1">
-        <RunDag run={run} onNodeSelect={() => undefined} />
+        <RunDag run={run} onNodeSelect={() => undefined} selectedNodeId={selectedNodeId} />
       </div>
     </div>
   );
