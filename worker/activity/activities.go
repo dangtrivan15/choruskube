@@ -155,6 +155,9 @@ type Node struct {
 	NeedDecision    bool // true if node has conditional edges and is AI type
 	NeedsPR         bool // true if node must open/register a PR before finishing (config_overrides.needs_pr)
 	RepoSessions    bool // true if the agent runs one agent session per repo (config_overrides.repo_sessions)
+	// StoryCommitCheck asks the driver to check, after a passing script, that every Task the Story
+	// run reports merged has its commit on the tested branch (config_overrides.story_commit_check).
+	StoryCommitCheck bool
 	// Runtime and ModelVendor are the run's agent runtime and model vendor, copied from the
 	// run inputs; "" = the run recorded none.
 	Runtime     string
@@ -345,6 +348,9 @@ func (a *Activities) buildConfigJSON(params ExecuteAINodeFromSnapshotParams, res
 	}
 	if params.Node.RepoSessions {
 		configJSON["repo_sessions"] = true
+	}
+	if params.Node.StoryCommitCheck {
+		configJSON["story_commit_check"] = true
 	}
 	if params.Node.OutputSpec != "" && params.Node.OutputSpec != "{}" {
 		configJSON["output_spec"] = params.Node.OutputSpec

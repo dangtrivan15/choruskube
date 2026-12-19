@@ -812,6 +812,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 				needsBranch := extractConfigField(snapshotNode.ConfigOverrides, "needs_branch")
 				needsPR := extractConfigField(snapshotNode.ConfigOverrides, "needs_pr")
 				repoSessions := extractConfigField(snapshotNode.ConfigOverrides, "repo_sessions")
+				storyCommitCheck := extractConfigField(snapshotNode.ConfigOverrides, "story_commit_check")
 				effort := extractConfigField(snapshotNode.ConfigOverrides, "effort")
 
 				// Resolve iteration-aware model/effort overrides. Pick the key
@@ -917,21 +918,22 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 							TemplateNodeID:  nodeID,
 						},
 						Node: activity.Node{
-							ExecutorType:    executorType,
-							PromptTemplate:  promptTemplate,
-							Model:           model,
-							Effort:          effort,
-							MaxTurns:        maxTurns,
-							MaxRetries:      maxRetries,
-							Command:         command,
-							NeedDecision:    HasConditionalEdges(snap, node.TemplateNodeID),
-							NeedsPR:         needsPR == "true",
-							RepoSessions:    repoSessions == "true",
-							Runtime:         snapInputString(snap, "runtime"),
-							ModelVendor:     snapInputString(snap, "model_vendor"),
-							OutputSpec:      snapshotNode.OutputSpec,
-							SupervisorLabel: supervisorLabel,
-							Iteration:       tracker.iteration,
+							ExecutorType:     executorType,
+							PromptTemplate:   promptTemplate,
+							Model:            model,
+							Effort:           effort,
+							MaxTurns:         maxTurns,
+							MaxRetries:       maxRetries,
+							Command:          command,
+							NeedDecision:     HasConditionalEdges(snap, node.TemplateNodeID),
+							NeedsPR:          needsPR == "true",
+							RepoSessions:     repoSessions == "true",
+							StoryCommitCheck: storyCommitCheck == "true",
+							Runtime:          snapInputString(snap, "runtime"),
+							ModelVendor:      snapInputString(snap, "model_vendor"),
+							OutputSpec:       snapshotNode.OutputSpec,
+							SupervisorLabel:  supervisorLabel,
+							Iteration:        tracker.iteration,
 						},
 						Inputs: activity.Inputs{
 							InputArtifacts:         nodeInputArtifacts,

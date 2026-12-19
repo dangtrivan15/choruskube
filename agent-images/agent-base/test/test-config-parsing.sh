@@ -854,14 +854,19 @@ grep -qF 'RESULT="Read test_output.txt for full script output"' "$ENTRY" \
 # script relies on. /workspace/out is swapped for a temp dir via sed (that path isn't
 # writable outside a pod), mirroring Test 21e's swap of /workspace/repo.
 build_script_result_harness() {
-  # $1 = temp dir standing in for /workspace/out, $2 = COMMAND to eval
+  # $1 = temp dir standing in for /workspace/out, $2 = COMMAND to eval, $3 = config.json (default {})
+  local config="$1.config.json" config_json='{}'
+  [ $# -lt 3 ] || config_json="$3"
+  printf '%s\n' "$config_json" > "$config"
   {
     echo 'set -euo pipefail'
     echo 'API_SERVER_URL='
     echo 'export API_SERVER_URL'
+    printf 'CONFIG_FILE=%q\n' "$config"
     printf 'COMMAND=%q\n' "$2"
     awk '$0=="  set +e"{f=1} $0=="else"{f=0} f' "$ENTRY" | sed "s#/workspace/out#$1#g"
     echo 'echo "RESULT_IS:$RESULT"'
+    echo 'echo "DECISION_IS:$SCRIPT_DECISION"'
   }
 }
 
@@ -889,6 +894,60 @@ grep -qF 'RESULT_IS:Read test_output.txt for full script output' <<< "$SR_OUT_B"
 [ -f "$SR_DIR_B/test_output.txt" ] \
   && ok "test_output.txt still written when no index exists" \
   || fail "test_output.txt still written when no index exists"
+
+# --- Test: the story commit check runs after a passing script and can fail it ---
+# A stub story-commit-check on PATH prints a miss and exits STUB_COMMIT_CHECK_EXIT, and records
+# each call so a case can tell a skipped check from a passing one.
+CC_BIN="$TESTDIR/commit_check_bin"
+mkdir -p "$CC_BIN"
+export CC_CALLS="$TESTDIR/commit_check_calls"
+cat > "$CC_BIN/story-commit-check" <<'STUB'
+#!/bin/bash
+echo called >> "$CC_CALLS"
+echo "Task 'Wire the API' (t-2): no commit for it on mock-repo's tested branch"
+exit "${STUB_COMMIT_CHECK_EXIT:-1}"
+STUB
+chmod +x "$CC_BIN/story-commit-check"
+
+run_commit_check_case() {
+  # $1 = case dir, $2 = COMMAND, $3 = config.json; sets CC_OUT and CC_DIR
+  CC_DIR="$TESTDIR/$1"
+  : > "$CC_CALLS"
+  build_script_result_harness "$CC_DIR" "$2" "$3" > "$CC_DIR.sh"
+  CC_OUT=$(PATH="$CC_BIN:$PATH" bash "$CC_DIR.sh")
+}
+
+run_commit_check_case cc_fails "printf 'all tests passed'" '{"story_commit_check":true}'
+grep -qx 'DECISION_IS:failed' <<< "$CC_OUT" \
+  && ok "story_commit_check: a failing check fails a passing script" \
+  || fail "story_commit_check: a failing check fails a passing script ($CC_OUT)"
+grep -qF "Task 'Wire the API' (t-2)" "$CC_DIR/test_output.txt" && grep -qF 'all tests passed' "$CC_DIR/test_output.txt" \
+  && ok "story_commit_check: its output follows the script's in test_output.txt" \
+  || fail "story_commit_check: its output follows the script's in test_output.txt ($(cat "$CC_DIR/test_output.txt"))"
+
+# The script's own index says every test passed, so the miss has to be in it too.
+run_commit_check_case cc_fails_index \
+  "mkdir -p \"$TESTDIR/cc_fails_index\" && printf '# Test Report\n' > \"$TESTDIR/cc_fails_index/test_report.md\"" \
+  '{"story_commit_check":true}'
+grep -qx 'DECISION_IS:failed' <<< "$CC_OUT" && grep -qF "Task 'Wire the API' (t-2)" "$CC_DIR/test_report.md" \
+  && grep -qx '## Story commit check' "$CC_DIR/test_report.md" \
+  && ok "story_commit_check: a miss is appended to test_report.md when the script wrote one" \
+  || fail "story_commit_check: a miss is appended to test_report.md ($CC_OUT / $(cat "$CC_DIR/test_report.md" 2>&1))"
+
+STUB_COMMIT_CHECK_EXIT=0 run_commit_check_case cc_passes "printf 'all tests passed'" '{"story_commit_check":true}'
+grep -qx 'DECISION_IS:passed' <<< "$CC_OUT" && [ -s "$CC_CALLS" ] \
+  && ok "story_commit_check: a passing check keeps the pass" \
+  || fail "story_commit_check: a passing check keeps the pass ($CC_OUT)"
+
+run_commit_check_case cc_absent "printf 'all tests passed'" '{}'
+grep -qx 'DECISION_IS:passed' <<< "$CC_OUT" && [ ! -s "$CC_CALLS" ] \
+  && ok "story_commit_check: absent from config.json, the check does not run" \
+  || fail "story_commit_check: absent from config.json, the check does not run ($CC_OUT)"
+
+run_commit_check_case cc_script_failed "exit 3" '{"story_commit_check":true}'
+grep -qx 'DECISION_IS:failed' <<< "$CC_OUT" && [ ! -s "$CC_CALLS" ] \
+  && ok "story_commit_check: a failing script is not checked" \
+  || fail "story_commit_check: a failing script is not checked ($CC_OUT)"
 
 # --- The AI path's result branches, run for real with run_agent stubbed ---
 # Attempt 1 through the result branches, with the real quota helper. Each run_agent call takes

@@ -983,6 +983,35 @@ func TestBuildConfigJSON_NoFlagWithoutRepos(t *testing.T) {
 	assert.NotContains(t, config, "test_affected_only")
 }
 
+// TestBuildConfigJSON_StoryCommitCheck: the driver runs the commit check only when config.json
+// carries story_commit_check, so a node without the flag gets no key at all.
+func TestBuildConfigJSON_StoryCommitCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  bool
+	}{{"set", true}, {"unset", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var receivedConfigJSON map[string]interface{}
+			acts := newTestActivities(t, &receivedConfigJSON)
+			_, err := acts.ExecuteAINodeFromSnapshot(context.Background(), ExecuteAINodeFromSnapshotParams{
+				Identity: Identity{
+					NodeExecutionID: uuid.New(),
+					RunID:           stubbedRun(t),
+					TemplateNodeID:  uuid.New(),
+				},
+				Node: Node{ExecutorType: "script", Command: "run-all-tests", StoryCommitCheck: tc.set},
+			})
+			requirePending(t, err)
+
+			if tc.set {
+				assert.Equal(t, true, receivedConfigJSON["story_commit_check"])
+			} else {
+				assert.NotContains(t, receivedConfigJSON, "story_commit_check")
+			}
+		})
+	}
+}
+
 func TestBuildConfigJSON_DependsOnPassesThrough(t *testing.T) {
 	config := configJSONFor(t, Repos{
 		List: []map[string]any{
@@ -2257,21 +2286,22 @@ func TestExecuteAINodeFromSnapshotParams_JSONRoundTrip(t *testing.T) {
 			TemplateNodeID:  templateNodeID,
 		},
 		Node: Node{
-			ExecutorType:    "ai",
-			Command:         "run.sh",
-			PromptTemplate:  "do the thing",
-			Model:           "opus",
-			Effort:          "high",
-			MaxTurns:        "10",
-			MaxRetries:      "3",
-			OutputSpec:      "{}",
-			SupervisorLabel: "supervisor-node",
-			Iteration:       2,
-			NeedDecision:    true,
-			NeedsPR:         true,
-			RepoSessions:    true,
-			Runtime:         "claude-code",
-			ModelVendor:     "anthropic",
+			ExecutorType:     "ai",
+			Command:          "run.sh",
+			PromptTemplate:   "do the thing",
+			Model:            "opus",
+			Effort:           "high",
+			MaxTurns:         "10",
+			MaxRetries:       "3",
+			OutputSpec:       "{}",
+			SupervisorLabel:  "supervisor-node",
+			Iteration:        2,
+			NeedDecision:     true,
+			NeedsPR:          true,
+			RepoSessions:     true,
+			StoryCommitCheck: true,
+			Runtime:          "claude-code",
+			ModelVendor:      "anthropic",
 		},
 		Inputs: Inputs{
 			InputArtifacts:         map[string]string{"gate/file.png": "orgs/x/file.png"},
@@ -2322,6 +2352,7 @@ func TestExecuteAINodeFromSnapshotParams_JSONRoundTrip(t *testing.T) {
 			"NeedDecision": true,
 			"NeedsPR": true,
 			"RepoSessions": true,
+			"StoryCommitCheck": true,
 			"Runtime": "claude-code",
 			"ModelVendor": "anthropic"
 		},

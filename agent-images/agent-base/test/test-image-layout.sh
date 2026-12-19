@@ -29,7 +29,7 @@ stage() {
 in_stage() { stage "$1" "$2" | grep -x -F -e "$3" >/dev/null 2>&1; }
 froms() { grep '^FROM ' "$1" || true; }
 
-TOOLS="report-result fetch-github-token check-decision list-decisions send-heartbeat send-callback record-base artifact create-proposal list-proposals register-pr check-prs update-proposal create-story create-task create-dependency create-milestone get-roadmap-graph propose-roadmap update-task-status run-all-tests harvest-junit.js heavy-job-shim system_prompt.md session-loop sanitize-clone"
+TOOLS="report-result fetch-github-token check-decision list-decisions send-heartbeat send-callback record-base artifact create-proposal list-proposals register-pr check-prs update-proposal create-story create-task create-dependency create-milestone get-roadmap-graph propose-roadmap update-task-status list-story-tasks story-commit-check run-all-tests harvest-junit.js heavy-job-shim system_prompt.md session-loop sanitize-clone"
 
 if [ ! -f "$BASE_DF" ]; then
   fail "agent-base/Dockerfile exists ($BASE_DF)"
@@ -80,7 +80,7 @@ for t in $TOOLS; do
   if stage "$BASE_DF" agent-base | grep -E "^COPY( --[a-z]+=[^ ]+)* $t( |$)" >/dev/null 2>&1; then fail "$t not copied by agent-base"; else ok "$t not copied by agent-base"; fi
   if grep -E "^COPY( --[a-z]+=[^ ]+)* $t( |$)" "$CC_DF" >/dev/null 2>&1; then fail "$t not copied by claude-code"; else ok "$t not copied by claude-code"; fi
 done
-[ "$n" = 26 ] && ok "26 tool files checked" || fail "tool count $n"
+[ "$n" = 28 ] && ok "28 tool files checked" || fail "tool count $n"
 
 in_stage "$BASE_DF" agent-base-files 'COPY session-tree-lib.sh /usr/local/lib/choruskube/session-tree-lib.sh' \
   && ok "agent-base-files ships the session loop's tree helpers off PATH" || fail "session-tree-lib.sh copy"

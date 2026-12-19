@@ -848,6 +848,26 @@ elif [ "$EXECUTOR_TYPE" = "script" ]; then
     echo "Script failed (exit $SCRIPT_EXIT)"
   fi
 
+  # A merged Task whose commit is not on the tested branch was never tested, so the pass cannot
+  # stand. The script's own test_report.md says every test passed: the miss goes there too.
+  if [ "$SCRIPT_DECISION" = "passed" ] && [ "$(jq -r '.story_commit_check // false' "$CONFIG_FILE")" = "true" ]; then
+    COMMIT_CHECK_EXIT=0
+    COMMIT_CHECK_OUTPUT=$(story-commit-check 2>&1) || COMMIT_CHECK_EXIT=$?
+    [ -z "$COMMIT_CHECK_OUTPUT" ] || echo "$COMMIT_CHECK_OUTPUT"
+    SCRIPT_OUTPUT="${SCRIPT_OUTPUT}${COMMIT_CHECK_OUTPUT:+
+$COMMIT_CHECK_OUTPUT}"
+    if [ "$COMMIT_CHECK_EXIT" -ne 0 ]; then
+      SCRIPT_DECISION="failed"
+      echo "Story commit check failed (exit $COMMIT_CHECK_EXIT)"
+      if [ -f /workspace/out/test_report.md ]; then
+        printf '\n## Story commit check\n\n**Status:** FAILED\n\n%s\n' "$COMMIT_CHECK_OUTPUT" \
+          >> /workspace/out/test_report.md || true
+      fi
+    else
+      echo "Story commit check passed"
+    fi
+  fi
+
   # Submit decision via API (same endpoint as report-result for AI nodes)
   if [ -n "$API_SERVER_URL" ]; then
     REPORT_RESULT_URL="$API_SERVER_URL/internal/runs/$RUN_ID/node-executions/$NODE_EXECUTION_ID/decision"
