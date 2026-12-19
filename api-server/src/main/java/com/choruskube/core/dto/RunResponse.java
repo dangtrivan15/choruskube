@@ -11,7 +11,8 @@ import java.util.UUID;
  * @param storySpecVersion the Story spec version a Task Delivery run planned against; null on other runs
  * @param artifactsExpiredAt when retention deleted the run's stored artifacts; null while they remain
  * @param edgeStates each template edge's derived state as the orchestrator last reported it; empty before any report
- * @param story set when the run has a Story and no Task; null otherwise
+ * @param story set when the run has a Story and no Task; null otherwise, and null when that Story or its
+ *     Epic no longer resolves
  */
 public record RunResponse(
         UUID id,

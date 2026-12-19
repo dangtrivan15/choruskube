@@ -170,10 +170,7 @@ public class DefaultRoadmapGraphService implements RoadmapGraphService {
                 design.specVersion(),
                 design.underRevision(),
                 design.openDesignRunId(),
-                latestRun == null
-                        ? null
-                        : new StoryLatestRun(
-                                latestRun.getId(), latestRun.getStatus().name()));
+                StoryLatestRun.of(latestRun));
     }
 
     private TaskResponse toTaskResponse(
