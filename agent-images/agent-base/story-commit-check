@@ -58,8 +58,8 @@ if ! read_tasks; then
     exit 1
 fi
 
-# A malformed or empty answer must fail, not read as an empty set.
-if ! jq -ne 'input | type == "array"' <<<"$TASKS" >/dev/null 2>&1; then
+# Exactly one list, or the check fails: an empty, malformed or trailing answer must not read as a set.
+if ! jq -se 'length == 1 and (.[0] | type == "array")' <<<"$TASKS" >/dev/null 2>&1; then
     echo "ERROR: list-story-tasks printed something other than a list of Tasks." >&2
     exit 1
 fi

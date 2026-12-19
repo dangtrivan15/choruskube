@@ -264,6 +264,14 @@ run_check ""
 [ "$RC" -eq 1 ] && grep -qF "ERROR: list-story-tasks printed something other than a list of Tasks." <<<"$OUT" \
     && ok "an_empty_answer_fails_the_check" || fail "an_empty_answer_fails_the_check (got $RC: $OUT)"
 
+# --- an_answer_with_anything_after_its_list_fails_the_check_with_exit_1 ---
+for answer in '[] junk' '[] []'; do
+    run_check "$answer"
+    [ "$RC" -eq 1 ] && grep -qF "ERROR: list-story-tasks printed something other than a list of Tasks." <<<"$OUT" \
+        && ok "an_answer_with_anything_after_its_list_fails_the_check_with_exit_1 ('$answer')" \
+        || fail "an_answer_with_anything_after_its_list_fails_the_check_with_exit_1 ('$answer' got $RC: $OUT)"
+done
+
 # --- a_merged_task_without_a_recorded_commit_fails_the_check ---
 run_check "$(tasks "$(task t-1 "Add the model" merged)")"
 [ "$RC" -eq 1 ] && [ "$OUT" = "Task 'Add the model' (t-1): merged with no commit recorded, so none could be checked" ] \
