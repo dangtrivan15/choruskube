@@ -121,6 +121,9 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
     private InternalRunService internalRunService;
 
     @Autowired
+    private StoryRunTaskService storyRunTaskService;
+
+    @Autowired
     private GraphTemplateRepository templateRepo;
 
     @Autowired
@@ -656,6 +659,21 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
                 .hasMessageContaining("Task set is empty");
         assertThat(internalRunService.submitDecision(runId, build, "replan")).isEqualTo("replan");
         assertThat(tasksTitled("Rebuilt from the plan")).isZero();
+    }
+
+    /** A Task the approval created and someone deleted before the seed locked it is named, not dropped. */
+    @Test
+    void aCreatedTaskDeletedBeforeTheSeed_isNamedInTheNote() {
+        plan(keep(a, b, c));
+        UUID gone = UUID.randomUUID();
+
+        String note = storyRunTaskService
+                .seedAtPlanApproval(runId, approvePlan, List.of(gone), List.of())
+                .note();
+
+        assertThat(note)
+                .isEqualTo("Plan approved: 3 Task(s) in this run's set; did not add 1 Task(s) deleted since the"
+                        + " approval: " + gone);
     }
 
     /** Only the materialize step seeds; completing without it would drop the approved plan. */

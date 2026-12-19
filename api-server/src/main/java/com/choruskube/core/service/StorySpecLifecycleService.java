@@ -126,8 +126,10 @@ public class StorySpecLifecycleService {
     private boolean record(WorkflowRun run) {
         UUID runId = run.getId();
         UUID storyId = run.getStoryId();
-        Optional<NodeExecution> plan = execRepo.findFirstByWorkflowRunIdAndLabelAndStatusOrderByIterationDesc(
-                runId, StoryRunGraph.PLAN, NodeExecutionStatus.completed);
+        // Only a ready pass reaches Approve Plan; a later one that escalated was never approved.
+        Optional<NodeExecution> plan =
+                execRepo.findFirstByWorkflowRunIdAndLabelAndStatusAndDecisionOrderByIterationDesc(
+                        runId, StoryRunGraph.PLAN, NodeExecutionStatus.completed, StoryRunGraph.READY);
         if (plan.isPresent()) {
             return recordPlan(run, plan.get());
         }
@@ -164,8 +166,8 @@ public class StorySpecLifecycleService {
     }
 
     /**
-     * A story run's version is the newest plan it completed, which its approval adopted, with its
-     * newest completed review's findings as the final review.
+     * A story run's version is the newest plan it completed ready, which its approval adopted, with
+     * its newest completed review's findings as the final review.
      */
     private boolean recordPlan(WorkflowRun run, NodeExecution plan) {
         UUID runId = run.getId();

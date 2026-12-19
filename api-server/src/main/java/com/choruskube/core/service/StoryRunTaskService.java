@@ -14,7 +14,6 @@ import com.choruskube.core.exception.ForbiddenException;
 import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.model.Epic;
 import com.choruskube.core.model.NodeExecution;
-import com.choruskube.core.model.RunPullRequest;
 import com.choruskube.core.model.Story;
 import com.choruskube.core.model.StoryRunTask;
 import com.choruskube.core.model.Task;
@@ -242,9 +241,7 @@ public class StoryRunTaskService {
         if (rows.isEmpty()) {
             return false;
         }
-        // At least one, because a run that opened none has nothing whose merge says the work landed.
-        List<RunPullRequest> pullRequests = prRepo.findByWorkflowRunId(run.getId());
-        boolean landed = !pullRequests.isEmpty() && pullRequests.stream().allMatch(pr -> pr.getMergedAt() != null);
+        boolean landed = prRepo.everyPullRequestMerged(run.getId());
         // Every row's Task, a planned one's too: a move queued on that lock then finds the run ended.
         Map<UUID, Task> locked =
                 lockInIdOrder(rows.stream().map(StoryRunTask::getTaskId).toList());
@@ -584,10 +581,14 @@ public class StoryRunTaskService {
                 .map(StoryRunTask::getTaskId)
                 .collect(Collectors.toCollection(HashSet::new));
         Set<UUID> joining = new LinkedHashSet<>(plan.keep());
-        taskRepo.findAllById(Set.copyOf(createdTaskIds)).stream()
+        List<Task> created = taskRepo.findAllById(Set.copyOf(createdTaskIds));
+        created.stream()
                 .filter(t -> storyId.equals(t.getStoryId()))
                 .map(Task::getId)
                 .forEach(joining::add);
+        List<UUID> gone = createdTaskIds.stream()
+                .filter(id -> created.stream().noneMatch(t -> t.getId().equals(id)))
+                .collect(Collectors.toCollection(ArrayList::new));
         joining.removeAll(set);
         List<UUID> deletable = listed == null ? List.of() : listed;
         Map<UUID, Task> locked = lockInIdOrder(
@@ -597,6 +598,7 @@ public class StoryRunTaskService {
         for (UUID taskId : joining) {
             Task task = locked.get(taskId);
             if (task == null) {
+                gone.add(taskId);
                 continue;
             }
             // A run starts only a backlog Task, so one in progress (under a run of its own, or left so
@@ -636,6 +638,10 @@ public class StoryRunTaskService {
         if (!notJoined.isEmpty()) {
             note += "; did not add " + notJoined.size() + " Task(s) that are not in the backlog: "
                     + String.join(", ", notJoined);
+        }
+        if (!gone.isEmpty()) {
+            note += "; did not add " + gone.size() + " Task(s) deleted since the approval: "
+                    + gone.stream().map(UUID::toString).collect(Collectors.joining(", "));
         }
         if (listed == null) {
             note += "; nothing deleted: this approval recorded no list of Tasks to delete";

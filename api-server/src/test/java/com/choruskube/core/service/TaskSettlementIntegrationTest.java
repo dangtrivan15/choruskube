@@ -339,6 +339,25 @@ public class TaskSettlementIntegrationTest extends SharedContextTest {
         verify(issueCloseStub, never()).start(any());
     }
 
+    /** A story run's merged Task closes its issue after commit, as a Task run's does. */
+    @Test
+    void aRolledBackStoryRunFinish_neverClosesAMergedTasksIssue() {
+        UUID storyId = newStory();
+        UUID merged = taskIn(storyId, WorkItemStatus.in_progress);
+        WorkflowRun run = storyRunFor(storyId);
+        inSet(run, merged, StoryTaskState.merged);
+        registerPullRequest(run, 1, Instant.now());
+        linkIssue(merged, 46);
+        doThrow(new IllegalStateException("broker down"))
+                .when(runEventPublisher)
+                .publishRunStatusChanged(run.getId(), "completed");
+
+        assertThatThrownBy(() -> finish(run, "completed")).isInstanceOf(IllegalStateException.class);
+
+        verify(issueCloseStub, never()).start(any());
+        assertThat(statusOf(merged)).isEqualTo(WorkItemStatus.in_progress);
+    }
+
     @Test
     void settlingOutsideATransaction_isRefused() {
         UUID taskId = inProgressTask();

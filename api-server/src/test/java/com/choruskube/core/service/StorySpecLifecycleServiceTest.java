@@ -376,7 +376,8 @@ class StorySpecLifecycleServiceTest extends SharedContextTest {
         WorkflowRun run = storyRun(story.id(), WorkflowRunStatus.completed);
         storyRunExecution(run, StoryRunGraph.PLAN, 1, NodeExecutionStatus.completed, "plan.md", "# Plan as drafted");
         storyRunExecution(run, StoryRunGraph.PLAN, 2, NodeExecutionStatus.completed, "plan.md", "# Plan as approved");
-        storyRunExecution(run, StoryRunGraph.REVIEW, 1, NodeExecutionStatus.completed, "review.md", "Review findings");
+        storyRunExecution(run, StoryRunGraph.REVIEW, 1, NodeExecutionStatus.completed, "review.md", "Earlier findings");
+        storyRunExecution(run, StoryRunGraph.REVIEW, 2, NodeExecutionStatus.completed, "review.md", "Review findings");
         clearInvocations(runEventPublisher);
 
         lifecycle.recordCompletedDesigns();
@@ -390,6 +391,26 @@ class StorySpecLifecycleServiceTest extends SharedContextTest {
         assertThat(again).isZero();
         assertThat(specService.versions(story.id())).hasSize(1);
         verify(runEventPublisher).publishRoadmapItemChanged("story", story.id(), story.stage());
+    }
+
+    /** A Plan pass that escalated was never approved: the plan an approval adopted is the newest ready one. */
+    @Test
+    void aCompletedStoryRunRecordsItsNewestReadyPlan() {
+        StoryResponse story = makeStory("lifecycle-story-run-escalated-plan");
+        WorkflowRun run = storyRun(story.id(), WorkflowRunStatus.completed);
+        storyRunExecution(run, StoryRunGraph.PLAN, 1, NodeExecutionStatus.completed, "plan.md", "# Plan as approved");
+        storyRunExecution(
+                run,
+                StoryRunGraph.PLAN,
+                2,
+                NodeExecutionStatus.completed,
+                "escalation.md",
+                "Needs a person",
+                "escalate");
+
+        lifecycle.recordCompletedDesigns();
+
+        assertThat(specService.current(story.id()).orElseThrow().getContent()).isEqualTo("# Plan as approved");
     }
 
     /** Only a plan that completed was approved: one that failed is never the Story's spec. */
@@ -480,9 +501,27 @@ class StorySpecLifecycleServiceTest extends SharedContextTest {
         return runRepo.saveAndFlush(run);
     }
 
-    /** An execution of the story run's node {@code label} whose output holds {@code file}. */
+    /** An execution of the story run's node {@code label} whose output holds {@code file}; a Plan pass reports ready. */
     private void storyRunExecution(
             WorkflowRun run, String label, int iteration, NodeExecutionStatus status, String file, String text) {
+        storyRunExecution(
+                run,
+                label,
+                iteration,
+                status,
+                file,
+                text,
+                StoryRunGraph.PLAN.equals(label) ? StoryRunGraph.READY : null);
+    }
+
+    private void storyRunExecution(
+            WorkflowRun run,
+            String label,
+            int iteration,
+            NodeExecutionStatus status,
+            String file,
+            String text,
+            String decision) {
         TemplateNode node = templateNodeRepo.findByGraphTemplateId(run.getGraphTemplateId()).stream()
                 .filter(n -> label.equals(n.getLabel()))
                 .findFirst()
@@ -494,6 +533,7 @@ class StorySpecLifecycleServiceTest extends SharedContextTest {
         exec.setLabel(label);
         exec.setStatus(status);
         exec.setIteration(iteration);
+        exec.setDecision(decision);
         exec.setCompletedAt(Instant.now());
         exec.setArtifactRefs("{\"output\":\"" + prefix + "\"}");
         execRepo.saveAndFlush(exec);

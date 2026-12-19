@@ -1,6 +1,5 @@
 package com.choruskube.core.service;
 
-import com.choruskube.core.model.RunPullRequest;
 import com.choruskube.core.model.Task;
 import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.WorkItemStatus;
@@ -9,7 +8,6 @@ import com.choruskube.core.repository.RunPullRequestRepository;
 import com.choruskube.core.repository.TaskRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import jakarta.persistence.EntityManager;
-import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -87,9 +85,7 @@ public class TaskSettlementService {
         if (!WorkflowRunStatusGroups.TERMINAL.contains(run.getStatus())) {
             return false;
         }
-        // At least one, because a run that opened none has nothing whose merge says the work landed.
-        List<RunPullRequest> pullRequests = prRepo.findByWorkflowRunId(run.getId());
-        if (pullRequests.isEmpty() || pullRequests.stream().anyMatch(pr -> pr.getMergedAt() == null)) {
+        if (!prRepo.everyPullRequestMerged(run.getId())) {
             return false;
         }
         // Locked before the status is read: a human's Complete racing this finish would otherwise

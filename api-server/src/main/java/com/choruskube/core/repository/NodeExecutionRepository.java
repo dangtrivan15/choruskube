@@ -72,6 +72,9 @@ public interface NodeExecutionRepository
     Optional<NodeExecution> findFirstByWorkflowRunIdAndLabelAndStatusOrderByIterationDesc(
             UUID workflowRunId, String label, NodeExecutionStatus status);
 
+    Optional<NodeExecution> findFirstByWorkflowRunIdAndLabelAndStatusAndDecisionOrderByIterationDesc(
+            UUID workflowRunId, String label, NodeExecutionStatus status, String decision);
+
     boolean existsByJobSecretHash(String jobSecretHash);
 
     /** The hash on the execution row itself, for a node whose secret no session recorded. */
