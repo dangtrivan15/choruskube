@@ -213,7 +213,7 @@ describe("AutopilotPage", () => {
     const held = screen.getByTestId("autopilot-held-tasks");
     expect(held).toHaveTextContent("Settle the palette");
     expect(held).toHaveTextContent("cancelled");
-    // Deliberately the Task and not run-9: that run is over, and Restart lives on the Task.
+    // Deliberately the Task and not run-9: that run is over, and the control that clears the hold lives on the work item.
     expect(within(held).getByRole("link")).toHaveAttribute("href", "/tasks/t-9");
   });
 

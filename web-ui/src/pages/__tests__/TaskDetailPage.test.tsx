@@ -152,6 +152,20 @@ describe("TaskDetailPage", () => {
     );
   });
 
+  it("says a backlog Task joins the Story's next run while the Story's run is live", () => {
+    mockUseTask.mockReturnValue({ data: makeTask({ status: "backlog" }), isLoading: false });
+    mockUseStory.mockReturnValue({
+      data: { id: "s1", epicId: "e1", latestRun: { id: "r1", status: "running" } },
+    });
+    renderWithProviders(<TaskDetailPage />);
+    const hint = screen.getByTestId("task-runs-with-story");
+    expect(hint).toHaveTextContent("This Task joins its Story's next run.");
+    expect(within(hint).getByRole("link", { name: "Story" })).toHaveAttribute(
+      "href",
+      "/roadmap/epics/e1/stories/s1",
+    );
+  });
+
   it("keeps Edit and Delete for a backlog task", () => {
     mockUseTask.mockReturnValue({ data: makeTask({ status: "backlog" }), isLoading: false });
     renderWithProviders(<TaskDetailPage />);

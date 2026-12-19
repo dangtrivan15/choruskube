@@ -55,6 +55,8 @@ export class RunMonitorPage {
 
   /** The Approve Plan gate's list of Tasks that approval deletes. */
   readonly gateStoryTaskDeletions: Locator;
+  /** The Approve Plan gate's warning that approval ends the run blocked. */
+  readonly gateStoryTaskBlockers: Locator;
 
   // Story run
   /** The run summary's "Tasks N of M merged" chip; clicking it opens the checklist. */
@@ -113,6 +115,7 @@ export class RunMonitorPage {
     this.gateFeedbackInput = page.getByTestId("gate-feedback-input");
     this.gateApproveButton = page.getByTestId("gate-approve-button");
     this.gateStoryTaskDeletions = page.getByTestId("gate-story-task-deletions");
+    this.gateStoryTaskBlockers = page.getByTestId("gate-story-task-blockers");
     this.storyTasksChip = page.getByTestId("run-summary-story-tasks");
     this.storyTaskRows = page.getByTestId("story-task-row");
     this.endNode = page.locator('[data-testid="dag-node"][data-end="true"]');

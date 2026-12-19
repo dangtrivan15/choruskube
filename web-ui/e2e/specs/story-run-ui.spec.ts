@@ -144,6 +144,9 @@ test.describe("Story run UI", () => {
         ["awaiting_human"],
         240_000,
       );
+      await runMonitorPage.goto(runId);
+      await runMonitorPage.selectNode("approve_plan");
+      await expect(runMonitorPage.gateStoryTaskBlockers).toHaveCount(0);
       depId = (
         await api.createDependency({
           blockingItemType: "task",
@@ -152,8 +155,11 @@ test.describe("Story run UI", () => {
           blockedItemId: taskA.id,
         })
       ).id;
-      await runMonitorPage.goto(runId);
-      await runMonitorPage.selectNode("approve_plan");
+      // No reload: the open gate must pick the new dependency up before the click.
+      await expect(runMonitorPage.gateStoryTaskBlockers).toContainText(
+        `${taskA.title} waits on task ${taskB.title}`,
+        { timeout: 15_000 },
+      );
       await runMonitorPage.approveGate();
       await api.waitForRunStatus(runId, ["blocked"], 120_000);
 

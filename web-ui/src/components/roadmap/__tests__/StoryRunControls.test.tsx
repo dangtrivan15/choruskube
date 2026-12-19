@@ -111,7 +111,7 @@ describe("StoryRunControls", () => {
     expect(screen.getByTestId("story-start-run-button")).toBeEnabled();
   });
 
-  it("disables the start while the Story is blocked and says by what", () => {
+  it("disables the start while the Story is blocked and says by what", async () => {
     chain = {
       readiness: "BLOCKED",
       status: "backlog",
@@ -130,6 +130,12 @@ describe("StoryRunControls", () => {
     expect(screen.getByTestId("story-start-run-reason")).toHaveTextContent(
       "Other Story",
     );
+    await userEvent.hover(
+      screen.getByTestId("story-start-run-button-tooltip-trigger"),
+    );
+    expect(
+      await screen.findByTestId("story-start-run-blocked-tooltip"),
+    ).toHaveTextContent("Other Story");
   });
 
   it("treats a completed story run that still holds the Story as a run in progress", () => {

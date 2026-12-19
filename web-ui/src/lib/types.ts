@@ -790,10 +790,10 @@ export interface StoryResponse {
   updatedAt: string;
   /** The approved spec's current version; `null` until a Story Design run is first approved. */
   specVersion: number | null;
-  /** A spec exists AND a design run is open on it — its Tasks cannot start until it completes. */
+  /** A spec exists AND a design or story run is open on it — its Tasks cannot start until it completes. */
   specUnderRevision: boolean;
   /**
-   * The open Story Design run, if any. With `specVersion == null` it is the first design; with a
+   * The open Story Design or Story run, if any. With `specVersion == null` it is the first design; with a
    * version it is a revision (`specUnderRevision`).
    */
   openDesignRunId: string | null;
@@ -1131,11 +1131,9 @@ export interface BlockingChainResponse {
 
 /**
  * Matches the backend RoadmapItemEvent record.
- * - `"task_story_run_changed"`: a Task's row in a Story run changed; `status` is the new
- *   `StoryTaskState`, or `"removed"` when the row left the set.
  * - `itemType` is `"epic_changed"` / `"story_changed"` / `"task_changed"` for a
  *   lifecycle change on that item, `"run_status_changed"` for the bridge event
- *   published when a Task's linked run reaches a terminal status (`itemId` is
+ *   published when any run reaches a terminal status (`itemId` is
  *   `null` in that case — see RunEventPublisher.publishRunStatusChanged), or
  *   `"dependency_changed"` for a blocking-dependency edge create/delete (Roadmap
  *   Graph View) — in that case `itemId` is the `work_item_dependency` row's own
@@ -1144,7 +1142,8 @@ export interface BlockingChainResponse {
  *   Milestone / Release" feature) — nothing publishes it today; Milestone
  *   rename/delete propagates only via client-side query invalidation plus the
  *   existing Epic-list refetch, and assigning an Epic already emits
- *   `"epic_changed"`.
+ *   `"epic_changed"`. `"task_story_run_changed"`: a Task's row in a Story run changed;
+ *   `status` is the new `StoryTaskState`, or `"removed"` when the row left the set.
  * - `status` is the item's new `work_item_status` (`backlog`/`in_progress`/`done`),
  *   `"deleted"` on delete, the run's terminal status for the bridge event, or
  *   `"created"`/`"deleted"` for a dependency-changed event.

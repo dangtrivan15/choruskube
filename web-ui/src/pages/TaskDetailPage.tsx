@@ -149,7 +149,15 @@ export default function TaskDetailPage() {
 
       {task.status === "backlog" && task.storyRun == null && (
         <p data-testid="task-runs-with-story" className="text-sm text-muted-foreground">
-          A Task runs with its Story. Start a run from the <Link to={backTo} className="underline">Story</Link>.
+          {parentStory?.latestRun != null && !isTerminalRunStatus(parentStory.latestRun.status) ? (
+            <>
+              This Task joins its <Link to={backTo} className="underline">Story</Link>'s next run.
+            </>
+          ) : (
+            <>
+              A Task runs with its Story. Start a run from the <Link to={backTo} className="underline">Story</Link>.
+            </>
+          )}
         </p>
       )}
 

@@ -371,6 +371,11 @@ describe("RunSummaryDetails", () => {
     expect(screen.queryByTestId("run-summary-spec-version")).not.toBeInTheDocument();
   });
 
+  it("lists the Story's Tasks on a story run", () => {
+    renderWithProviders(<RunSummaryDetails run={makeRun({ story: STORY, graphSnapshot: STORY_SNAPSHOT })} />);
+    expect(screen.getByTestId("run-summary-story-tasks-section")).toBeInTheDocument();
+  });
+
   it("renders the full feature request", () => {
     renderWithProviders(<RunSummaryDetails run={makeRun({ promptText: "Add a logout button" })} />);
     expect(screen.getByTestId("run-summary-prompt")).toHaveTextContent("Add a logout button");
