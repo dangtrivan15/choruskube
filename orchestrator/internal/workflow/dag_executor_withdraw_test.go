@@ -294,7 +294,8 @@ func (s *DAGExecutorTestSuite) stubSupervisorApproval() {
 		Return(activity.GateStepResult{Outcome: activity.GateStepCompleted, AttachmentRefs: "{}"}, nil).Once()
 }
 
-// approveAt approves decision on the Supervisor's pass iteration at, as a reviewer's approval does.
+// approveAt signals decision on the Supervisor's pass iteration at with an approval id, so the workflow finalizes it
+// as an approval.
 func (s *DAGExecutorTestSuite) approveAt(e *escalationThenRevision, iteration int, decision string, at time.Duration) {
 	s.env.RegisterDelayedCallback(func() {
 		exec := e.rows.row(e.hub, iteration)
