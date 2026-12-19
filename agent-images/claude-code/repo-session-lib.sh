@@ -50,6 +50,10 @@ repo_sessions_system_prompt_section() {
 Your working directory is that repository's root, so its own
 settings, hooks and rules (CLAUDE.md, .claude/) apply, as they would for a
 developer working in it.
+
+**Subagents in a worktree.** When a subagent works in a git worktree you created, such as a story run's Task
+worktree, pass the worktree's absolute path as the Agent tool's `cwd`. Do not use its `isolation: "worktree"`: that
+makes a branch of its own from origin's default branch, not from your current branch.
 EOF
             ;;
         multi)
@@ -66,7 +70,7 @@ root so its settings, hooks and rules apply. You coordinate them with the
   `git log`, `git diff`, `git show` and `git status`, on any repository directly.
 - **Changes go through `ask_repos`.** Edits, builds, tests, `git commit`,
   `git push` and `gh` happen only in the owning repository's session. The edit
-  tools are blocked for you under /workspace/repo.
+  tools are blocked for you under /workspace/repo and /workspace/worktrees.
 - **Independent repositories go in one call.** Send their requests together
   in one `ask_repos` call, which runs them in parallel. When one repository's
   change depends on another's, send them in order, one call after the other.
@@ -89,7 +93,7 @@ EOF
 # settings file); server.mjs's settingsFor must use the same form.
 repo_sessions_root_settings() {
     if [ "$1" = "multi" ]; then
-        printf '%s\n' '{"permissions":{"deny":["Edit(//workspace/repo/**)","Write(//workspace/repo/**)","NotebookEdit(//workspace/repo/**)","Bash(claude:*)"]}}'
+        printf '%s\n' '{"permissions":{"deny":["Edit(//workspace/repo/**)","Write(//workspace/repo/**)","NotebookEdit(//workspace/repo/**)","Edit(//workspace/worktrees/**)","Write(//workspace/worktrees/**)","NotebookEdit(//workspace/worktrees/**)","Bash(claude:*)"]}}'
     else
         printf '%s\n' '{}'
     fi

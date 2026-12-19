@@ -5,3 +5,7 @@ This run works in one repository, `alpha`, cloned at <SB>/workspace/repo/alpha.
 Your working directory is that repository's root, so its own
 settings, hooks and rules (CLAUDE.md, .claude/) apply, as they would for a
 developer working in it.
+
+**Subagents in a worktree.** When a subagent works in a git worktree you created, such as a story run's Task
+worktree, pass the worktree's absolute path as the Agent tool's `cwd`. Do not use its `isolation: "worktree"`: that
+makes a branch of its own from origin's default branch, not from your current branch.

@@ -2,6 +2,7 @@
 // MCP stdio server exposing `ask_repos`: newline-delimited JSON-RPC 2.0, no SDK.
 // stdout carries only JSON-RPC; anything else written there breaks the client.
 import { readFileSync } from 'node:fs';
+import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createRunner, formatResults, bashQuotaResetAt } from './runner.mjs';
@@ -13,6 +14,9 @@ export function settingsFor(repo, repos) {
     if (other.name === repo.name) continue;
     const rule = `//${other.local_path.replace(/^\/+/, '')}/**`;
     for (const tool of ['Edit', 'Write', 'NotebookEdit']) deny.push(`${tool}(${rule})`);
+    // A Task worktree of another clone lives at /workspace/worktrees/<clone dir>/<taskId>.
+    const worktrees = `//workspace/worktrees/${basename(other.local_path.replace(/\/+$/, ''))}/**`;
+    for (const tool of ['Edit', 'Write', 'NotebookEdit']) deny.push(`${tool}(${worktrees})`);
   }
   // A nested claude escapes the heartbeat, stop and cost tracking this server gives each session.
   deny.push('Bash(claude:*)');

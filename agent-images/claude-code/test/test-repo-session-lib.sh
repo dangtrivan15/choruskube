@@ -88,7 +88,7 @@ check_project_dir /workspace/repo/my_svc.io -workspace-repo-my-svc-io
 check_project_dir /workspace/repo/Alpha-2 -workspace-repo-Alpha-2
 
 # --- Test 3: the root's settings ---
-EXPECTED_ROOT_SETTINGS='{"permissions":{"deny":["Edit(//workspace/repo/**)","Write(//workspace/repo/**)","NotebookEdit(//workspace/repo/**)","Bash(claude:*)"]}}'
+EXPECTED_ROOT_SETTINGS='{"permissions":{"deny":["Edit(//workspace/repo/**)","Write(//workspace/repo/**)","NotebookEdit(//workspace/repo/**)","Edit(//workspace/worktrees/**)","Write(//workspace/worktrees/**)","NotebookEdit(//workspace/worktrees/**)","Bash(claude:*)"]}}'
 [ "$(repo_sessions_root_settings multi)" = "$EXPECTED_ROOT_SETTINGS" ] \
   && ok "root settings: multi denies edits under /workspace/repo and running claude" \
   || fail "root settings: multi denies edits under /workspace/repo and running claude ($(repo_sessions_root_settings multi))"
@@ -128,12 +128,16 @@ grep -qF '/workspace/repo/alpha' <<< "$SECTION_ONE" && grep -qF 'alpha' <<< "$SE
 grep -qi 'root' <<< "$SECTION_ONE" && grep -qi 'settings, hooks and rules' <<< "$SECTION_ONE" \
   && ok "section: one says the cwd is the repo root and its settings apply" \
   || fail "section: one says the cwd is the repo root and its settings apply ($SECTION_ONE)"
+grep -qF 'pass the worktree' <<< "$SECTION_ONE" && grep -qF 'isolation: "worktree"' <<< "$SECTION_ONE" \
+  && ok "section one: subagents get the Task worktree as cwd, not isolation" || fail "section one: worktree hint"
 ! grep -q 'ask_repos' <<< "$SECTION_ONE" && ok "section: one has no ask_repos" || fail "section: one has no ask_repos"
 
 SECTION_MULTI=$(repo_sessions_system_prompt_section multi "$TWO")
 grep -q '^## Repository workspace$' <<< "$SECTION_MULTI" && ok "section: multi has the heading" || fail "section: multi has the heading"
 grep -qF '/workspace/repo/alpha' <<< "$SECTION_MULTI" && grep -qF '/workspace/repo/beta' <<< "$SECTION_MULTI" \
   && ok "section: multi lists every repo path" || fail "section: multi lists every repo path"
+grep -qF 'under /workspace/repo and /workspace/worktrees' <<< "$SECTION_MULTI" \
+  && ok "section multi: edits are blocked in the worktrees too" || fail "section multi: worktrees blocked"
 for needle in 'ask_repos' 'Read, Grep and Glob' 'git log' 'git status' '`gh`' 'in one `ask_repos` call' \
     'self-contained' '`model`' 'question' 'Never start `claude`' '/workspace/out' 'report-result' '`artifact`'; do
   grep -qF -- "$needle" <<< "$SECTION_MULTI" \
