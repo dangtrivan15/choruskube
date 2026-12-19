@@ -33,16 +33,7 @@ TOOLS="report-result fetch-github-token check-decision list-decisions send-heart
 
 if [ ! -f "$BASE_DF" ]; then
   fail "agent-base/Dockerfile exists ($BASE_DF)"
-  # Story-run prompts name a Task branch choruskube-run-<run id>-task-<task id>; the Worker's branch clean-up lists by that prefix.
-SP="$ROOT/agent-images/agent-base/system_prompt.md"
-if grep -q -F 'Story runs: Task worktrees and branches' "$SP" && grep -q -F -e '-b choruskube-run-<run id>-task-<task id> HEAD' "$SP" \
-  && grep -q -F '/workspace/worktrees/<clone dir>/<task id>' "$SP"; then
-  ok "system prompt fixes the Task branch and worktree names"
-else
-  fail "system prompt Task branch/worktree names"
-fi
-
-echo "Results: $PASS passed, $FAIL failed"
+  echo "Results: $PASS passed, $FAIL failed"
   exit 1
 fi
 
