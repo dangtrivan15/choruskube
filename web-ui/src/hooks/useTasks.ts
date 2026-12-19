@@ -146,7 +146,8 @@ export function useCompleteTask() {
 
 /**
  * Close a Task as delivered elsewhere: starts its Delivery check run, which marks the Task done
- * once every listed pull request is verified merged. Invalidates the Task, its Story and Epic, since the response is a Task with a new latest run.
+ * once every listed pull request is verified merged. Invalidates the Task, its Story and Epic,
+ * since the response is a Task with a new latest run.
  */
 export function useCloseTaskAsDelivered() {
   const queryClient = useQueryClient();
