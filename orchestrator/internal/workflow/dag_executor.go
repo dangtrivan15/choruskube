@@ -115,6 +115,18 @@ func (t *nodeTracker) nextIteration() int {
 	return max(t.iteration, t.voidedIteration) + 1
 }
 
+// liveRunStatus is a live run's status: awaiting_human while any gate waits, as opening one writes it, else
+// running. A gate whose approval is being applied counts as waiting: refused, the approval reopens the gate
+// with no write of the run's status.
+func liveRunStatus(nodes map[uuid.UUID]*nodeTracker) string {
+	for _, t := range nodes {
+		if t.status == "awaiting_human" {
+			return "awaiting_human"
+		}
+	}
+	return "running"
+}
+
 // failNodeAndRun stamps the node and its run terminal with one reason. Returning an error
 // from DAGExecutorWorkflow skips the run-status write at the end of it, and nothing else
 // closes the run — the workload's own deadline bounds how long its agent runs, but reclaiming
@@ -350,7 +362,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 				logger.Info("Workflow cancelled while paused")
 			} else {
 				workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
-					activity.UpdateRunStatusParams{RunID: params.RunID, Status: "running"},
+					activity.UpdateRunStatusParams{RunID: params.RunID, Status: liveRunStatus(nodes)},
 				).Get(ctx, nil)
 				logger.Info("Workflow resumed")
 			}
@@ -1345,17 +1357,26 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					return
 				}
 
-				// Restore run status to "running" after human gate completes
-				if err := workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
-					activity.UpdateRunStatusParams{RunID: params.RunID, Status: "running"},
-				).Get(ctx, nil); err != nil {
-					workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
-						activity.WriteExecutionLogParams{
-							RunID: params.RunID, NodeExecutionID: tracker.execID, Level: "error",
-							Message: fmt.Sprintf("failed to restore run status to running: %v", err),
-						},
-					).Get(ctx, nil)
+				writeRunStatus := func(status string) {
+					if err := workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
+						activity.UpdateRunStatusParams{RunID: params.RunID, Status: status},
+					).Get(ctx, nil); err != nil {
+						workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
+							activity.WriteExecutionLogParams{
+								RunID: params.RunID, NodeExecutionID: tracker.execID, Level: "error",
+								Message: fmt.Sprintf("failed to restore run status to %s: %v", status, err),
+							},
+						).Get(ctx, nil)
+					}
 				}
+				runStatus := liveRunStatus(nodes)
+				writeRunStatus(runStatus)
+				// Replacing or withdrawing a waiting pass below can leave no gate waiting.
+				defer func() {
+					if now := liveRunStatus(nodes); now != runStatus {
+						writeRunStatus(now)
+					}
+				}()
 
 				// Log: human decision received
 				if snapshotNode.ExecutorType == "human" {

@@ -100,8 +100,8 @@ func (s *DAGExecutorTestSuite) TestEscalationWhoseNodeRunsAgainWithdrawsTheSuper
 }
 
 // TestRunReadsRunningWhileTheNodeOfItsWithdrawnRequestRunsAgain: c's escalation opens the run's only request, and
-// the run awaits a person. The completion that runs c again writes the run back to running before it withdraws the
-// request, so c's new pass runs while the run reads running, not awaiting a request that is gone.
+// the run awaits a person. The completion that runs c again withdraws the request and writes the run back to running,
+// so c's new pass runs while the run reads running, not awaiting a request that is gone.
 func (s *DAGExecutorTestSuite) TestRunReadsRunningWhileTheNodeOfItsWithdrawnRequestRunsAgain() {
 	e := s.newEscalationThenRevision(false)
 	var runStatusAtDispatch []string
