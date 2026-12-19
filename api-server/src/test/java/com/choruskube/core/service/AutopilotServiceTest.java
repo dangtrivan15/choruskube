@@ -23,6 +23,7 @@ import com.choruskube.core.exception.QuotaExceededException;
 import com.choruskube.core.model.Autopilot;
 import com.choruskube.core.model.Epic;
 import com.choruskube.core.model.Story;
+import com.choruskube.core.model.StoryRunTask;
 import com.choruskube.core.model.Task;
 import com.choruskube.core.model.WorkItemDependency;
 import com.choruskube.core.model.WorkflowRun;
@@ -31,10 +32,12 @@ import com.choruskube.core.model.enums.Priority;
 import com.choruskube.core.model.enums.Readiness;
 import com.choruskube.core.model.enums.WorkItemStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
+import com.choruskube.core.model.enums.WorkflowRunStatusGroups;
 import com.choruskube.core.repository.AutopilotRepository;
 import com.choruskube.core.repository.EpicRepository;
 import com.choruskube.core.repository.RunPullRequestRepository;
 import com.choruskube.core.repository.StoryRepository;
+import com.choruskube.core.repository.StoryRunTaskRepository;
 import com.choruskube.core.repository.TaskRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import java.lang.reflect.Method;
@@ -114,6 +117,9 @@ class AutopilotServiceTest {
     private RunPullRequestRepository prRepo;
 
     @Mock
+    private StoryRunTaskRepository storyRunTaskRepo;
+
+    @Mock
     private EpicReadinessAssembler readinessAssembler;
 
     @Mock
@@ -123,10 +129,7 @@ class AutopilotServiceTest {
     private AutopilotSlotCounter slotCounter;
 
     @Mock
-    private TaskService taskService;
-
-    @Mock
-    private StoryDesignService storyDesignService;
+    private StoryRunService storyRunService;
 
     @Mock
     private StorySpecService specService;
@@ -166,18 +169,21 @@ class AutopilotServiceTest {
 
     private final List<WorkflowRun> settleBatch = new ArrayList<>();
     private final Map<UUID, Readiness> readiness = new HashMap<>();
-    private final Map<UUID, String> notDesignedReasons = new HashMap<>();
 
-    /**
-     * Each Story's approved spec version. {@link #story} approves by default: a Task starts only
-     * under a designed Story, so every Task-centred case below needs one to mean what it says.
-     */
+    /** Each Story's approved spec version: a Story with one counts as started, nothing more. */
     private final Map<UUID, Integer> specVersions = new HashMap<>();
 
-    private final Set<UUID> openDesignRuns = new HashSet<>();
+    /** Every run of the Story Run template, live or finished, soft-deleted included. */
+    private final List<WorkflowRun> storyRunHistory = new ArrayList<>();
 
-    /** Every Story Design run, live or finished, soft-deleted included — what the newest-run read sees. */
-    private final List<WorkflowRun> designRunHistory = new ArrayList<>();
+    /** A Story's runs of any other template — Story Design. Live ones still keep a Story from starting. */
+    private final List<WorkflowRun> otherStoryRuns = new ArrayList<>();
+
+    /** Tasks a live story run's set holds. */
+    private final Set<UUID> tasksInALiveStoryRun = new HashSet<>();
+
+    /** Statuses only the readiness walk resolves: blockers in an Epic no candidate source returns. */
+    private final Map<UUID, String> externalStatuses = new HashMap<>();
 
     private final List<WorkItemDependency> edges = new ArrayList<>();
     private final Map<UUID, Task> tasksById = new LinkedHashMap<>();
@@ -200,13 +206,12 @@ class AutopilotServiceTest {
     @Test
     void tick_whenDisengaged_doesNothing() {
         autopilot.setEngaged(false);
-        Task ready = task(story(epic("E")), "Ready", WorkItemStatus.backlog, Readiness.READY);
+        startable(epic("E"));
 
         newService().tick();
 
         verify(autopilotRepo, never()).acquireTickLease(any(), any(), anyInt());
-        verify(taskService, never()).startForAutopilot(any(), any());
-        assertThat(ready.getStatus()).isEqualTo(WorkItemStatus.backlog);
+        verify(storyRunService, never()).startForAutopilot(any(), any());
     }
 
     @Test
@@ -220,17 +225,17 @@ class AutopilotServiceTest {
     }
 
     @Test
-    void tickCurrentScope_whenDisengaged_startsReadyWorkAnyway() {
+    void tickCurrentScope_whenDisengaged_startsStartableWorkAnyway() {
         // The manual tick is an explicit human action, so it runs a full pass whatever the engaged
         // flag says — the flag gates only the unattended scheduler. Without this a disengaged
         // Autopilot's "Run tick now" button is a no-op that still returns 200.
         autopilot.setEngaged(false);
-        Task ready = task(story(epic("E")), "Ready", WorkItemStatus.backlog, Readiness.READY);
+        StoryFixture ready = startable(epic("E"));
 
         newService().tickCurrentScope();
 
         verify(autopilotRepo).acquireTickLease(eq(autopilotId), eq(THIS_INSTANCE), anyInt());
-        verify(taskService).startForAutopilot(ready.getId(), autopilotId);
+        verify(storyRunService).startForAutopilot(ready.id(), autopilotId);
     }
 
     @Test
@@ -253,41 +258,39 @@ class AutopilotServiceTest {
     // -----------------------------------------------------------------------------------
 
     @Test
-    void tick_withOneSlotAndTwoReadyTasks_startsExactlyOne() {
-        // The two Tasks sit in Epics of different priority so the comparator, not UUID order,
+    void tick_withOneSlotAndTwoStartableStories_startsExactlyOne() {
+        // The two Stories sit in Epics of different priority so the comparator, not UUID order,
         // decides which one a single slot buys.
-        Task first = task(story(epic("High", Priority.high)), "First", WorkItemStatus.backlog, Readiness.READY);
-        task(story(epic("Low", Priority.low)), "Second", WorkItemStatus.backlog, Readiness.READY);
+        StoryFixture first = startable(epic("High", Priority.high));
+        startable(epic("Low", Priority.low));
 
         newService().tick();
 
-        verify(taskService).startForAutopilot(first.getId(), autopilotId);
-        verify(taskService, times(1)).startForAutopilot(any(), any());
+        verify(storyRunService).startForAutopilot(first.id(), autopilotId);
+        verify(storyRunService, times(1)).startForAutopilot(any(), any());
     }
 
     @Test
     void tick_whenSlotsFull_startsNothing() {
-        StoryFixture s = story(epic("E"));
-        task(s, "Ready", WorkItemStatus.backlog, Readiness.READY);
+        startable(epic("E"));
         run(WorkflowRunStatus.running, null);
 
         newService().tick();
 
-        verify(taskService, never()).startForAutopilot(any(), any());
+        verify(storyRunService, never()).startForAutopilot(any(), any());
     }
 
     @Test
     void tick_manuallyStartedRunOccupiesASlot_soAutopilotStartsNothing() {
-        // A person restarting a run from the task page launches a real agent pod with a null
+        // A person starting a run from the Story page launches a real agent pod with a null
         // autopilot_id. findByAutopilotIdAndStatusIn never sees it, but max_parallel still has to,
         // or max_parallel = 1 with one manual run in flight oversubscribes the cluster.
-        StoryFixture s = story(epic("E"));
-        task(s, "Ready", WorkItemStatus.backlog, Readiness.READY);
+        startable(epic("E"));
         manualRun(WorkflowRunStatus.running);
 
         newService().tick();
 
-        verify(taskService, never()).startForAutopilot(any(), any());
+        verify(storyRunService, never()).startForAutopilot(any(), any());
     }
 
     @Test
@@ -307,36 +310,38 @@ class AutopilotServiceTest {
     void tick_parkedRunDoesNotOccupyASlot_soWorkStillStarts() {
         // A run parked on a human dispatches no workload, so holding its slot would
         // idle the Autopilot for exactly as long as the user is away — the original problem.
-        StoryFixture s = story(epic("E"));
-        Task ready = task(s, "Ready", WorkItemStatus.backlog, Readiness.READY);
+        StoryFixture ready = startable(epic("E"));
         run(WorkflowRunStatus.awaiting_human, null);
 
         newService().tick();
 
-        verify(taskService).startForAutopilot(ready.getId(), autopilotId);
+        verify(storyRunService).startForAutopilot(ready.id(), autopilotId);
     }
 
     @Test
     void tick_awaitingRetryDoesNotOccupyASlot() {
-        StoryFixture s = story(epic("E"));
-        Task ready = task(s, "Ready", WorkItemStatus.backlog, Readiness.READY);
+        StoryFixture ready = startable(epic("E"));
         WorkflowRun dead = run(WorkflowRunStatus.awaiting_retry, null);
         dead.setAutopilotSettledAt(Instant.now());
 
         newService().tick();
 
-        verify(taskService).startForAutopilot(ready.getId(), autopilotId);
+        verify(storyRunService).startForAutopilot(ready.id(), autopilotId);
     }
 
     @Test
-    void tick_blockedTaskIsNotOnTheFrontier() {
-        StoryFixture s = story(epic("E"));
-        task(s, "Blocked", WorkItemStatus.backlog, Readiness.BLOCKED);
-        task(s, "AlreadyStarted", WorkItemStatus.in_progress, Readiness.READY);
+    void tick_aStoryWithNothingStartable_isNotOnTheFrontier() {
+        // One Story's only Task already started, so a run would have nothing to plan; the other's
+        // backlog Task waits on that unfinished Task outside its Story.
+        EpicFixture e = epic("E");
+        Task started = task(story(e), "Already started", WorkItemStatus.in_progress);
+        Task waiting = task(story(e), "Waits outside its Story", WorkItemStatus.backlog);
+        blocks(started.getId(), BlockableItemType.task, waiting.getId());
+        autopilot.setMaxParallel(2);
 
         newService().tick();
 
-        verify(taskService, never()).startForAutopilot(any(), any());
+        verify(storyRunService, never()).startForAutopilot(any(), any());
     }
 
     @Test
@@ -344,10 +349,10 @@ class AutopilotServiceTest {
         // max_parallel is a live setting, not a figure the pass gets to bank at the start. Someone
         // watching costs climb and dropping the ceiling to 1 must not be told to wait out a pass
         // that already decided it could afford two.
-        Task first = task(story(epic("High", Priority.high)), "First", WorkItemStatus.backlog, Readiness.READY);
-        Task second = task(story(epic("Low", Priority.low)), "Second", WorkItemStatus.backlog, Readiness.READY);
+        StoryFixture first = startable(epic("High", Priority.high));
+        StoryFixture second = startable(epic("Low", Priority.low));
         autopilot.setMaxParallel(2);
-        when(taskService.startForAutopilot(eq(first.getId()), any())).thenAnswer(invocation -> {
+        when(storyRunService.startForAutopilot(eq(first.id()), any())).thenAnswer(invocation -> {
             run(WorkflowRunStatus.running, null);
             autopilot.setMaxParallel(1);
             return null;
@@ -355,8 +360,8 @@ class AutopilotServiceTest {
 
         newService().tick();
 
-        verify(taskService).startForAutopilot(first.getId(), autopilotId);
-        verify(taskService, never()).startForAutopilot(eq(second.getId()), any());
+        verify(storyRunService).startForAutopilot(first.id(), autopilotId);
+        verify(storyRunService, never()).startForAutopilot(eq(second.id()), any());
     }
 
     @Test
@@ -364,10 +369,10 @@ class AutopilotServiceTest {
         // The planning phase counted slots before anything started, and it runs in no transaction
         // of its own — so by the second start another replica's pods may already fill the ceiling.
         // Cheaper to ask again than to hand out capacity that no longer exists.
-        Task first = task(story(epic("High", Priority.high)), "First", WorkItemStatus.backlog, Readiness.READY);
-        Task second = task(story(epic("Low", Priority.low)), "Second", WorkItemStatus.backlog, Readiness.READY);
+        StoryFixture first = startable(epic("High", Priority.high));
+        StoryFixture second = startable(epic("Low", Priority.low));
         autopilot.setMaxParallel(2);
-        when(taskService.startForAutopilot(eq(first.getId()), any())).thenAnswer(invocation -> {
+        when(storyRunService.startForAutopilot(eq(first.id()), any())).thenAnswer(invocation -> {
             run(WorkflowRunStatus.running, null);
             run(WorkflowRunStatus.running, null);
             return null;
@@ -375,8 +380,8 @@ class AutopilotServiceTest {
 
         newService().tick();
 
-        verify(taskService).startForAutopilot(first.getId(), autopilotId);
-        verify(taskService, never()).startForAutopilot(eq(second.getId()), any());
+        verify(storyRunService).startForAutopilot(first.id(), autopilotId);
+        verify(storyRunService, never()).startForAutopilot(eq(second.id()), any());
     }
 
     // -----------------------------------------------------------------------------------
@@ -385,26 +390,25 @@ class AutopilotServiceTest {
 
     @Test
     void tick_quotaExceeded_endsTickWithoutIncrementingFailures() {
-        Task first = task(story(epic("High", Priority.high)), "First", WorkItemStatus.backlog, Readiness.READY);
-        Task second = task(story(epic("Low", Priority.low)), "Second", WorkItemStatus.backlog, Readiness.READY);
+        StoryFixture first = startable(epic("High", Priority.high));
+        StoryFixture second = startable(epic("Low", Priority.low));
         autopilot.setMaxParallel(2);
-        when(taskService.startForAutopilot(eq(first.getId()), any()))
+        when(storyRunService.startForAutopilot(eq(first.id()), any()))
                 .thenThrow(new QuotaExceededException("Run quota reached"));
 
         newService().tick();
 
         assertThat(autopilot.getConsecutiveFailures()).isZero();
         assertThat(autopilot.isEngaged()).isTrue();
-        // Back-pressure ends the whole tick: the next Task would hit the same quota.
-        verify(taskService, never()).startForAutopilot(eq(second.getId()), any());
-        verify(taskService, times(1)).startForAutopilot(any(), any());
+        // Back-pressure ends the whole tick: the next Story would hit the same quota.
+        verify(storyRunService, never()).startForAutopilot(eq(second.id()), any());
+        verify(storyRunService, times(1)).startForAutopilot(any(), any());
     }
 
     @Test
     void tick_startThrows_incrementsFailures() {
-        StoryFixture s = story(epic("E"));
-        Task first = task(s, "First", WorkItemStatus.backlog, Readiness.READY);
-        when(taskService.startForAutopilot(eq(first.getId()), any())).thenThrow(new IllegalStateException("boom"));
+        StoryFixture first = startable(epic("E"));
+        when(storyRunService.startForAutopilot(eq(first.id()), any())).thenThrow(new IllegalStateException("boom"));
 
         newService().tick();
 
@@ -417,9 +421,8 @@ class AutopilotServiceTest {
         // The statement is `consecutive_failures = consecutive_failures + 1`, so the caller never
         // supplies the old value and cannot overwrite a concurrent replica's contribution. Pinned
         // here at the call, and against real Postgres by AutopilotServiceIntegrationTest.
-        StoryFixture s = story(epic("E"));
-        Task first = task(s, "First", WorkItemStatus.backlog, Readiness.READY);
-        when(taskService.startForAutopilot(eq(first.getId()), any())).thenThrow(new IllegalStateException("boom"));
+        StoryFixture first = startable(epic("E"));
+        when(storyRunService.startForAutopilot(eq(first.id()), any())).thenThrow(new IllegalStateException("boom"));
 
         newService().tick();
 
@@ -428,10 +431,9 @@ class AutopilotServiceTest {
 
     @Test
     void tick_thirdConsecutiveFailure_disengagesWithReason() {
-        StoryFixture s = story(epic("E"));
-        Task first = task(s, "First", WorkItemStatus.backlog, Readiness.READY);
+        StoryFixture first = startable(epic("E"));
         autopilot.setConsecutiveFailures(2);
-        when(taskService.startForAutopilot(eq(first.getId()), any()))
+        when(storyRunService.startForAutopilot(eq(first.id()), any()))
                 .thenThrow(new IllegalStateException("agent image is broken"));
 
         newService().tick();
@@ -534,8 +536,7 @@ class AutopilotServiceTest {
 
     @Test
     void tick_breakerTrips_stopsBeforeStartingAnything() {
-        StoryFixture s = story(epic("E"));
-        task(s, "Ready", WorkItemStatus.backlog, Readiness.READY);
+        startable(epic("E"));
         autopilot.setConsecutiveFailures(2);
         settling(WorkflowRunStatus.failed);
 
@@ -543,7 +544,7 @@ class AutopilotServiceTest {
 
         assertThat(autopilot.isEngaged()).isFalse();
         assertThat(autopilot.getDisengagedReason()).isNotNull();
-        verify(taskService, never()).startForAutopilot(any(), any());
+        verify(storyRunService, never()).startForAutopilot(any(), any());
     }
 
     @Test
@@ -552,13 +553,13 @@ class AutopilotServiceTest {
         // Autopilot for future automatic operation, but the breaker never aborts the pass the human
         // just asked for. The scheduler equivalent (tick_breakerTrips_stopsBeforeStartingAnything)
         // starts nothing here; the human clicking once is its own throttle.
-        Task ready = task(story(epic("E")), "Ready", WorkItemStatus.backlog, Readiness.READY);
+        StoryFixture ready = startable(epic("E"));
         autopilot.setConsecutiveFailures(2);
         settling(WorkflowRunStatus.failed);
 
         newService().tickCurrentScope();
 
-        verify(taskService).startForAutopilot(ready.getId(), autopilotId);
+        verify(storyRunService).startForAutopilot(ready.id(), autopilotId);
         assertThat(autopilot.getDisengagedReason())
                 .as("the failure is still recorded")
                 .isNotNull();
@@ -629,15 +630,14 @@ class AutopilotServiceTest {
     void tick_whenAnotherInstanceHoldsTheLease_returnsImmediatelyAndDoesNothing() {
         // Skipped, not queued. Waiting would pile instances up behind one slow pass; skipping
         // costs a scheduler interval and the work is still there next time.
-        story(epic("E"));
-        task(story(epic("Work")), "Ready", WorkItemStatus.backlog, Readiness.READY);
+        startable(epic("Work"));
         leaseOwner = ANOTHER_INSTANCE;
         leaseUntil = Instant.now().plus(Duration.ofMinutes(5));
 
         newService().tick();
 
         verify(autopilotRepo, never()).stampTick(any(), any());
-        verify(taskService, never()).startForAutopilot(any(), any());
+        verify(storyRunService, never()).startForAutopilot(any(), any());
         verify(eventPublisher, never()).publishAutopilotChanged(any(), any());
         verify(autopilotRepo, never()).releaseTickLease(any(), eq(ANOTHER_INSTANCE));
     }
@@ -646,14 +646,14 @@ class AutopilotServiceTest {
     void tick_whenAnotherInstancesLeaseHasExpired_reclaimsIt() {
         // Self-healing is the reason this is a lease and not a session-scoped lock: an instance
         // that died mid-pass must not wedge the Autopilot until someone restarts something.
-        Task ready = task(story(epic("E")), "Ready", WorkItemStatus.backlog, Readiness.READY);
+        StoryFixture ready = startable(epic("E"));
         leaseOwner = ANOTHER_INSTANCE;
         leaseUntil = Instant.now().minus(Duration.ofMinutes(1));
 
         newService().tick();
 
         assertThat(leaseOwner).isNull();
-        verify(taskService).startForAutopilot(ready.getId(), autopilotId);
+        verify(storyRunService).startForAutopilot(ready.id(), autopilotId);
     }
 
     @Test
@@ -661,17 +661,17 @@ class AutopilotServiceTest {
         // Overrunning the TTL means another instance is now the one allowed to do this work.
         // Abandoning the pass is the correct response, and it is emphatically not a failure —
         // counting it would let three slow passes disengage the Autopilot.
-        Task first = task(story(epic("High", Priority.high)), "First", WorkItemStatus.backlog, Readiness.READY);
-        Task second = task(story(epic("Low", Priority.low)), "Second", WorkItemStatus.backlog, Readiness.READY);
+        StoryFixture first = startable(epic("High", Priority.high));
+        StoryFixture second = startable(epic("Low", Priority.low));
         autopilot.setMaxParallel(2);
-        when(taskService.startForAutopilot(eq(first.getId()), any())).thenAnswer(invocation -> {
+        when(storyRunService.startForAutopilot(eq(first.id()), any())).thenAnswer(invocation -> {
             leaseOwner = ANOTHER_INSTANCE;
             return null;
         });
 
         newService().tick();
 
-        verify(taskService, never()).startForAutopilot(eq(second.getId()), any());
+        verify(storyRunService, never()).startForAutopilot(eq(second.id()), any());
         assertThat(autopilot.getConsecutiveFailures()).isZero();
         assertThat(autopilot.isEngaged()).isTrue();
         // The instance that took the lease over owns the reporting too — two writers on one live
@@ -698,7 +698,7 @@ class AutopilotServiceTest {
     void tick_disengagedBetweenTheFirstReadAndTheLease_stopsWithoutStampingOrPublishing() {
         // The read in tick() precedes the lease, so it can already be stale by the time the pass
         // actually begins.
-        story(epic("E"));
+        startable(epic("E"));
         // Stubbed after the service is built, so newService()'s own stubbing does not undo it.
         AutopilotService service = newService();
         when(autopilotRepo.findEngagedById(any())).thenReturn(Optional.of(false));
@@ -706,32 +706,34 @@ class AutopilotServiceTest {
         service.tick();
 
         verify(autopilotRepo, never()).stampTick(any(), any());
-        verify(taskService, never()).startForAutopilot(any(), any());
+        verify(storyRunService, never()).startForAutopilot(any(), any());
         verify(eventPublisher, never()).publishAutopilotChanged(any(), any());
         verify(autopilotRepo).releaseTickLease(eq(autopilotId), eq(THIS_INSTANCE));
     }
 
     @Test
-    void tick_startRejectedAsAConflict_isNotAFailureAndThePassContinues() {
-        // A ConflictException out of startForAutopilot always means the same thing: this Task is
-        // no longer the backlog, READY Task the frontier was swept for — a human clicked Start, a
-        // dependency appeared, or an instance that overran its lease got here first. The roadmap
-        // moved under a plan; the platform is fine. Counting it would disengage the Autopilot
-        // after three lost races.
-        Task contended = task(story(epic("High", Priority.high)), "Contended", WorkItemStatus.backlog, Readiness.READY);
-        Task next = task(story(epic("Low", Priority.low)), "Next", WorkItemStatus.backlog, Readiness.READY);
+    void aConflictFromTheStartIsANoteNotAFailure() {
+        // A ConflictException out of startForAutopilot always means the roadmap moved under the
+        // plan: a person started the Story first, a blocker or a held run appeared, or an instance
+        // that overran its lease got here first. The platform is fine. Counting it would disengage
+        // the Autopilot after three lost races.
+        StoryFixture contended = startable(epic("High", Priority.high));
+        contended.story().setTitle("Contended");
+        StoryFixture next = startable(epic("Low", Priority.low));
         autopilot.setMaxParallel(2);
         autopilot.setConsecutiveFailures(2);
-        when(taskService.startForAutopilot(eq(contended.getId()), any()))
-                .thenThrow(new ConflictException("Can only start tasks in backlog status"));
+        when(storyRunService.startForAutopilot(eq(contended.id()), any()))
+                .thenThrow(new ConflictException("Story already has a live run"));
 
-        newService().tick();
+        AutopilotStatusResponse published = tickAndCapturePublished();
 
         assertThat(autopilot.getConsecutiveFailures())
                 .as("a lost race must never reach the breaker")
                 .isEqualTo(2);
         assertThat(autopilot.isEngaged()).isTrue();
-        verify(taskService).startForAutopilot(next.getId(), autopilotId);
+        verify(storyRunService).startForAutopilot(next.id(), autopilotId);
+        assertThat(published.whyIdle())
+                .contains("Story 'Contended' was no longer startable: Story already has a live run");
     }
 
     // -----------------------------------------------------------------------------------
@@ -1038,7 +1040,7 @@ class AutopilotServiceTest {
     void tick_reachesThePassOnlyThroughTheScopeBinder() {
         UUID second = UUID.randomUUID();
         RecordingBinder binder = recordingBinderThatNeverRunsThePass();
-        task(story(epic("E")), "Ready", WorkItemStatus.backlog, Readiness.READY);
+        startable(epic("E"));
 
         newService(Duration.ofMinutes(5), engaged(autopilotId, second), binder).tick();
 
@@ -1048,7 +1050,7 @@ class AutopilotServiceTest {
                 .containsExactlyInAnyOrder(autopilotId, second);
         verify(autopilotRepo, never()).acquireTickLease(any(), any(), anyInt());
         verify(autopilotRepo, never()).stampTick(any(), any());
-        verify(taskService, never()).startForAutopilot(any(), any());
+        verify(storyRunService, never()).startForAutopilot(any(), any());
         verify(eventPublisher, never()).publishAutopilotChanged(any(), any());
     }
 
@@ -1102,18 +1104,18 @@ class AutopilotServiceTest {
         // New behaviour, and the reason the emergency stop no longer has to be fast to be
         // effective: previously a pass that had begun ran to the end of its slots whatever a human
         // did, because `engaged` was read once. It is now re-read before every start.
-        Task first = task(story(epic("High", Priority.high)), "First", WorkItemStatus.backlog, Readiness.READY);
-        Task second = task(story(epic("Low", Priority.low)), "Second", WorkItemStatus.backlog, Readiness.READY);
+        StoryFixture first = startable(epic("High", Priority.high));
+        StoryFixture second = startable(epic("Low", Priority.low));
         autopilot.setMaxParallel(2);
-        when(taskService.startForAutopilot(eq(first.getId()), any())).thenAnswer(invocation -> {
+        when(storyRunService.startForAutopilot(eq(first.id()), any())).thenAnswer(invocation -> {
             autopilot.setEngaged(false);
             return null;
         });
 
         newService().tick();
 
-        verify(taskService).startForAutopilot(first.getId(), autopilotId);
-        verify(taskService, never()).startForAutopilot(eq(second.getId()), any());
+        verify(storyRunService).startForAutopilot(first.id(), autopilotId);
+        verify(storyRunService, never()).startForAutopilot(eq(second.id()), any());
     }
 
     @Test
@@ -1121,10 +1123,10 @@ class AutopilotServiceTest {
         // The UI renders STOMP payloads directly, so a stale `engaged: true` here flips the panel
         // back to "Engaged" moments after the user stopped it — while they are watching to confirm
         // the stop worked. Phase 4 re-reads for exactly this.
-        Task first = task(story(epic("High", Priority.high)), "First", WorkItemStatus.backlog, Readiness.READY);
-        task(story(epic("Low", Priority.low)), "Second", WorkItemStatus.backlog, Readiness.READY);
+        StoryFixture first = startable(epic("High", Priority.high));
+        startable(epic("Low", Priority.low));
         autopilot.setMaxParallel(2);
-        when(taskService.startForAutopilot(eq(first.getId()), any())).thenAnswer(invocation -> {
+        when(storyRunService.startForAutopilot(eq(first.id()), any())).thenAnswer(invocation -> {
             autopilot.setEngaged(false);
             return null;
         });
@@ -1143,104 +1145,91 @@ class AutopilotServiceTest {
 
     @Test
     void tick_aHigherPriorityEpicOutranksAnEpicWithARunInFlight() {
-        EpicFixture high = epic("High", Priority.high);
+        StoryFixture highPriority = startable(epic("High", Priority.high));
         EpicFixture low = epic("Low", Priority.low);
-        StoryFixture highStory = story(high);
-        StoryFixture lowStory = story(low);
-        Task highPriority = task(highStory, "High priority", WorkItemStatus.backlog, Readiness.READY);
-        Task sameEpicAsRun = task(lowStory, "Same Epic as the run in flight", WorkItemStatus.backlog, Readiness.READY);
-
-        Task inFlightTask = task(lowStory, "Already running", WorkItemStatus.in_progress, Readiness.READY);
-        run(WorkflowRunStatus.running, inFlightTask.getId());
+        StoryFixture sameEpicAsRun = startable(low);
+        StoryFixture inFlight = startable(low);
+        storyRun(inFlight, WorkflowRunStatus.running);
         autopilot.setMaxParallel(2);
 
         newService().tick();
 
-        verify(taskService).startForAutopilot(highPriority.getId(), autopilotId);
-        verify(taskService, never()).startForAutopilot(eq(sameEpicAsRun.getId()), any());
+        verify(storyRunService).startForAutopilot(highPriority.id(), autopilotId);
+        verify(storyRunService, never()).startForAutopilot(eq(sameEpicAsRun.id()), any());
     }
 
     @Test
     void tick_amongEqualPriorityEpics_continuesTheStartedOneWithNothingInFlight() {
         // The started Epic is the newer one and has no live run, so neither creation order nor
-        // what is in flight can explain the pick — only the Epic's own progress can. Neither
-        // Story has a spec, so a delivered Task is the only started signal in play.
+        // what is in flight can explain the pick — only the Epic's own progress can. No Story has a
+        // spec, so a delivered Task is the only started signal in play.
         EpicFixture untouched = epic("Untouched", Priority.high);
         EpicFixture started = epic("Started", Priority.high);
         ReflectionTestUtils.setField(untouched.epic(), "createdAt", Instant.parse("2026-01-01T00:00:00Z"));
         ReflectionTestUtils.setField(started.epic(), "createdAt", Instant.parse("2026-02-01T00:00:00Z"));
-        StoryFixture untouchedStory = undesignedStory(untouched);
-        task(untouchedStory, "Untouched", WorkItemStatus.backlog, Readiness.READY);
-        StoryFixture startedStory = undesignedStory(started);
-        task(startedStory, "Delivered", WorkItemStatus.done, Readiness.READY);
-        task(startedStory, "Next in the started Epic", WorkItemStatus.backlog, Readiness.READY);
+        StoryFixture untouchedStory = startable(untouched);
+        StoryFixture startedStory = story(started);
+        task(startedStory, "Delivered", WorkItemStatus.done);
+        task(startedStory, "Next in the started Epic", WorkItemStatus.backlog);
 
         newService().tick();
 
-        verify(storyDesignService).startDesignForAutopilot(startedStory.story().getId(), autopilotId);
-        verify(storyDesignService, never())
-                .startDesignForAutopilot(eq(untouchedStory.story().getId()), any());
+        verify(storyRunService).startForAutopilot(startedStory.id(), autopilotId);
+        verify(storyRunService, never()).startForAutopilot(eq(untouchedStory.id()), any());
     }
 
     @Test
     void frontier_storyWithAnApprovedSpecRanksAsStarted_whileAllItsTasksAreStillBacklog() {
-        // Ties on priority and target date, so only "started" can put the newer, designed Story
-        // ahead of the older Story whose design is still to run.
+        // Ties on priority and target date, so only "started" can put the newer Story, whose
+        // earlier run approved a spec, ahead of the older one.
         EpicFixture e = epic("E");
-        StoryFixture undesigned = undesignedStory(e);
-        task(undesigned, "Waits on the design", WorkItemStatus.backlog, Readiness.READY);
-        StoryFixture designed = story(e);
-        Task ready = task(designed, "Ready", WorkItemStatus.backlog, Readiness.READY);
-        ReflectionTestUtils.setField(undesigned.story(), "createdAt", Instant.parse("2026-01-01T00:00:00Z"));
-        ReflectionTestUtils.setField(designed.story(), "createdAt", Instant.parse("2026-02-01T00:00:00Z"));
+        StoryFixture fresh = startable(e);
+        StoryFixture approved = startable(e);
+        specVersions.put(approved.id(), 1);
+        ReflectionTestUtils.setField(fresh.story(), "createdAt", Instant.parse("2026-01-01T00:00:00Z"));
+        ReflectionTestUtils.setField(approved.story(), "createdAt", Instant.parse("2026-02-01T00:00:00Z"));
 
         AutopilotStatusResponse status = newService().getStatus();
 
         assertThat(status.nextUp())
                 .extracting(AutopilotTaskRef::taskId, AutopilotTaskRef::storyId, AutopilotTaskRef::kind)
-                .containsExactly(
-                        tuple(ready.getId(), designed.story().getId(), "task"),
-                        tuple(null, undesigned.story().getId(), "design_story"));
+                .containsExactly(tuple(null, approved.id(), "story"), tuple(null, fresh.id(), "story"));
     }
 
     @Test
-    void frontier_storyWithAnOpenDesignRunStartsItsEpic() {
-        // A Story under design yields no item, so the Epic level is where it shows: E2 is newer, and
-        // only the design run in flight under it can put Y's design ahead of E1's Z.
+    void frontier_aStoryWithALiveRunStartsItsEpic() {
+        // A Story with a live run yields no item, so the Epic level is where it shows: E2 is newer,
+        // and only the run in flight under it can put Y ahead of E1's Z.
         EpicFixture e1 = epic("E1");
-        StoryFixture z = undesignedStory(e1);
+        StoryFixture z = startable(e1);
         EpicFixture e2 = epic("E2");
-        StoryFixture x = story(e2);
-        designInFlight(x);
-        StoryFixture y = undesignedStory(e2);
+        StoryFixture x = startable(e2);
+        designRunInFlight(x);
+        StoryFixture y = startable(e2);
         ReflectionTestUtils.setField(e1.epic(), "createdAt", Instant.parse("2026-01-01T00:00:00Z"));
         ReflectionTestUtils.setField(e2.epic(), "createdAt", Instant.parse("2026-02-01T00:00:00Z"));
 
         AutopilotStatusResponse status = newService().getStatus();
 
-        assertThat(status.nextUp())
-                .extracting(AutopilotTaskRef::storyId)
-                .containsExactly(y.story().getId(), z.story().getId());
+        assertThat(status.nextUp()).extracting(AutopilotTaskRef::storyId).containsExactly(y.id(), z.id());
     }
 
     @Test
-    void frontier_storyWhoseOnlyDesignRunFailed_doesNotStartItsEpic() {
+    void frontier_aStoryWhoseOnlyRunFailed_doesNotStartItsEpic() {
         // The failed Story is held for a human, not in progress: E2 is newer, so if the failed run
-        // counted, Y's design would jump ahead of E1's Z.
+        // counted, Y would jump ahead of E1's Z.
         EpicFixture e1 = epic("E1");
-        StoryFixture z = undesignedStory(e1);
+        StoryFixture z = startable(e1);
         EpicFixture e2 = epic("E2");
-        StoryFixture failed = undesignedStory(e2);
-        StoryFixture y = undesignedStory(e2);
+        StoryFixture failed = startable(e2);
+        StoryFixture y = startable(e2);
         ReflectionTestUtils.setField(e1.epic(), "createdAt", Instant.parse("2026-01-01T00:00:00Z"));
         ReflectionTestUtils.setField(e2.epic(), "createdAt", Instant.parse("2026-02-01T00:00:00Z"));
-        pastDesignRun(failed, WorkflowRunStatus.failed, Instant.parse("2026-02-02T00:00:00Z"));
+        pastStoryRun(failed, WorkflowRunStatus.failed, Instant.parse("2026-02-02T00:00:00Z"));
 
         AutopilotStatusResponse status = newService().getStatus();
 
-        assertThat(status.nextUp())
-                .extracting(AutopilotTaskRef::storyId)
-                .containsExactly(z.story().getId(), y.story().getId());
+        assertThat(status.nextUp()).extracting(AutopilotTaskRef::storyId).containsExactly(z.id(), y.id());
     }
 
     // -----------------------------------------------------------------------------------
@@ -1251,55 +1240,58 @@ class AutopilotServiceTest {
     void getStatus_nextUp_isTheOrderedFrontier() {
         EpicFixture high = epic("High", Priority.high);
         EpicFixture low = epic("Low", Priority.low);
-        Task second = task(story(low), "Second", WorkItemStatus.backlog, Readiness.READY);
-        Task first = task(story(high), "First", WorkItemStatus.backlog, Readiness.READY);
-        task(story(low), "Blocked", WorkItemStatus.backlog, Readiness.BLOCKED);
+        StoryFixture second = startable(low);
+        StoryFixture first = startable(high);
+        StoryFixture blocked = startable(low);
+        blocks(
+                second.tasks().getFirst().getId(),
+                BlockableItemType.task,
+                blocked.tasks().getFirst().getId());
 
         AutopilotStatusResponse status = newService().getStatus();
 
-        assertThat(status.nextUp()).extracting(AutopilotTaskRef::taskId).containsExactly(first.getId(), second.getId());
+        assertThat(status.nextUp()).extracting(AutopilotTaskRef::storyId).containsExactly(first.id(), second.id());
         assertThat(status.nextUp()).allMatch(ref -> ref.runId() == null);
     }
 
     @Test
     void tick_nextUp_excludesWhatThisTickJustStarted() {
-        Task started = task(story(epic("High", Priority.high)), "First", WorkItemStatus.backlog, Readiness.READY);
-        Task queued = task(story(epic("Low", Priority.low)), "Second", WorkItemStatus.backlog, Readiness.READY);
+        StoryFixture started = startable(epic("High", Priority.high));
+        StoryFixture queued = startable(epic("Low", Priority.low));
 
         AutopilotStatusResponse published = tickAndCapturePublished();
 
-        verify(taskService).startForAutopilot(started.getId(), autopilotId);
-        // The frontier was swept before any of them moved out of backlog, so excluding by id is
-        // what keeps nextUp honest without a second sweep.
-        assertThat(published.nextUp()).extracting(AutopilotTaskRef::taskId).containsExactly(queued.getId());
+        verify(storyRunService).startForAutopilot(started.id(), autopilotId);
+        // The frontier was swept before any run started, so excluding by id is what keeps nextUp
+        // honest without a second sweep.
+        assertThat(published.nextUp()).extracting(AutopilotTaskRef::storyId).containsExactly(queued.id());
     }
 
     @Test
     void getStatus_awaitingYou_listsRunsParkedOnAHuman() {
-        StoryFixture s = story(epic("E"));
-        Task parked = task(s, "Parked", WorkItemStatus.in_progress, Readiness.READY);
-        WorkflowRun gate = run(WorkflowRunStatus.awaiting_human, parked.getId());
-        run(WorkflowRunStatus.running, parked.getId());
+        StoryFixture s = startable(epic("E"));
+        s.story().setTitle("Parked");
+        WorkflowRun gate = storyRun(s, WorkflowRunStatus.awaiting_human);
+        run(WorkflowRunStatus.running, null);
 
         AutopilotStatusResponse status = newService().getStatus();
 
         assertThat(status.awaitingYou()).extracting(AutopilotTaskRef::runId).containsExactly(gate.getId());
-        assertThat(status.awaitingYou()).allMatch(ref -> "Parked".equals(ref.title()));
+        assertThat(status.awaitingYou()).allMatch(ref -> "Run: Parked".equals(ref.title()));
         assertThat(status.inFlight()).as("only the running run occupies a slot").isEqualTo(1);
     }
 
     @Test
     void getStatus_needsAttention_listsRunsHeldForRetry() {
-        StoryFixture s = story(epic("E"));
-        Task failed = task(s, "Failed", WorkItemStatus.in_progress, Readiness.READY);
-        WorkflowRun retry = run(WorkflowRunStatus.awaiting_retry, failed.getId());
+        StoryFixture s = startable(epic("E"));
+        WorkflowRun retry = storyRun(s, WorkflowRunStatus.awaiting_retry);
         retry.setAutopilotSettledAt(Instant.now());
 
         AutopilotStatusResponse status = newService().getStatus();
 
         assertThat(status.needsAttention())
-                .extracting(AutopilotTaskRef::runId, AutopilotTaskRef::status)
-                .containsExactly(tuple(retry.getId(), "awaiting_retry"));
+                .extracting(AutopilotTaskRef::runId, AutopilotTaskRef::status, AutopilotTaskRef::kind)
+                .containsExactly(tuple(retry.getId(), "awaiting_retry", "story"));
         assertThat(status.awaitingYou()).isEmpty();
     }
 
@@ -1310,7 +1302,8 @@ class AutopilotServiceTest {
         // work up, and nothing explains why.
         EpicFixture billing = epic("Billing");
         EpicFixture work = epic("Work");
-        Task blocked = task(story(work), "Blocked by Billing", WorkItemStatus.backlog, Readiness.BLOCKED);
+        Task blocked = task(story(work), "Blocked by Billing", WorkItemStatus.backlog);
+        readiness.put(blocked.getId(), Readiness.BLOCKED);
         blocks(billing.epic.getId(), BlockableItemType.epic, blocked.getId());
 
         AutopilotStatusResponse status = newService().getStatus();
@@ -1321,8 +1314,7 @@ class AutopilotServiceTest {
     @Test
     void getStatus_whyIdle_ignoresAnEmptyEpicThatBlocksNothing() {
         epic("Half-planned");
-        StoryFixture s = story(epic("Work"));
-        task(s, "Ready", WorkItemStatus.backlog, Readiness.READY);
+        startable(epic("Work"));
 
         AutopilotStatusResponse status = newService().getStatus();
 
@@ -1334,9 +1326,8 @@ class AutopilotServiceTest {
         // RunService starts the Temporal workflow from an afterCommit hook. If that throws, the
         // row commits as `pending` with nothing left to advance it — and `pending` holds a slot,
         // so at the default maxParallel = 1 the Autopilot idles permanently.
-        StoryFixture s = story(epic("E"));
-        Task task = task(s, "Stuck", WorkItemStatus.in_progress, Readiness.READY);
-        WorkflowRun stuck = run(WorkflowRunStatus.pending, task.getId());
+        StoryFixture s = startable(epic("E"));
+        WorkflowRun stuck = storyRun(s, WorkflowRunStatus.pending);
         ReflectionTestUtils.setField(stuck, "createdAt", Instant.now().minus(Duration.ofMinutes(40)));
 
         AutopilotStatusResponse status = newService().getStatus();
@@ -1348,49 +1339,66 @@ class AutopilotServiceTest {
     }
 
     @Test
-    void getStatus_whyIdle_saysNothingIsReadyWhenEveryBacklogTaskIsBlocked() {
-        StoryFixture s = story(epic("E"));
-        task(s, "Blocked", WorkItemStatus.backlog, Readiness.BLOCKED);
-
-        AutopilotStatusResponse status = newService().getStatus();
-
-        assertThat(status.whyIdle()).contains("No ready work — all 1 backlog Task(s) are blocked");
-    }
-
-    @Test
-    void getStatus_whyIdle_saysTasksWaitOnStoryDesign_ratherThanBlocked() {
-        StoryFixture s = story(epic("E"));
-        task(s, "Waiting on design", WorkItemStatus.backlog, Readiness.READY);
-        designInFlight(s);
+    void getStatus_whyIdle_saysNoStoryIsStartableWhenEveryOneWaitsOnABlockerOrAHuman() {
+        EpicFixture e = epic("E");
+        StoryFixture blocker = story(e);
+        Task running = task(blocker, "Started", WorkItemStatus.in_progress);
+        StoryFixture blocked = startable(e);
+        blocks(
+                running.getId(),
+                BlockableItemType.task,
+                blocked.tasks().getFirst().getId());
+        StoryFixture held = startable(e);
+        pastStoryRun(held, WorkflowRunStatus.cancelled, Instant.now());
 
         AutopilotStatusResponse status = newService().getStatus();
 
         assertThat(status.nextUp()).isEmpty();
         assertThat(status.whyIdle())
-                .contains("No ready work — all 1 backlog Task(s) wait on Story design")
-                .noneMatch(reason -> reason.contains("blocked"));
+                .contains("No startable Story — every Story with backlog work waits on a blocker or a human");
     }
 
     @Test
-    void getStatus_whyIdle_countsBlockedTasksApartFromTasksWaitingOnDesign() {
+    void getStatus_whyIdle_saysThereAreNoStories() {
+        epic("Empty");
+
+        AutopilotStatusResponse status = newService().getStatus();
+
+        assertThat(status.whyIdle()).contains("No Stories on the roadmap");
+    }
+
+    @Test
+    void getStatus_whyIdle_aStoryWhoseBacklogWorkHasALiveRun_isNotWaitingOnABlockerOrAHuman() {
+        // Its own run is working on it; claiming it waits on a blocker or a person would send
+        // someone looking for a problem that does not exist.
         EpicFixture e = epic("E");
-        StoryFixture revising = story(e);
-        task(revising, "Waiting on the revision", WorkItemStatus.backlog, Readiness.READY);
-        task(revising, "Blocked under the revision", WorkItemStatus.backlog, Readiness.BLOCKED);
-        underRevision(revising);
-        StoryFixture designed = story(e);
-        task(designed, "Blocked", WorkItemStatus.backlog, Readiness.BLOCKED);
+        task(story(e), "Delivered", WorkItemStatus.done);
+        StoryFixture running = startable(e);
+        storyRun(running, WorkflowRunStatus.awaiting_human);
 
         AutopilotStatusResponse status = newService().getStatus();
 
         assertThat(status.whyIdle())
-                .contains("No ready work — 2 backlog Task(s) are blocked and 1 wait on Story design");
+                .contains("No Story has backlog work left to start")
+                .noneMatch(reason -> reason.contains("waits on a blocker"));
+    }
+
+    @Test
+    void tick_whyIdle_afterStartingEveryStartableStory_doesNotBlameABlocker() {
+        startable(epic("E"));
+        autopilot.setMaxParallel(2);
+
+        AutopilotStatusResponse published = tickAndCapturePublished();
+
+        assertThat(published.nextUp()).isEmpty();
+        assertThat(published.whyIdle())
+                .contains("No Story has backlog work left to start")
+                .noneMatch(reason -> reason.contains("waits on a blocker"));
     }
 
     @Test
     void getStatus_whyIdle_saysAtCapacityWhenEverySlotIsInUse() {
-        StoryFixture s = story(epic("E"));
-        task(s, "Ready", WorkItemStatus.backlog, Readiness.READY);
+        startable(epic("E"));
         run(WorkflowRunStatus.running, null);
 
         AutopilotStatusResponse status = newService().getStatus();
@@ -1401,9 +1409,8 @@ class AutopilotServiceTest {
 
     @Test
     void tick_whyIdle_reportsQuotaBackPressure() {
-        StoryFixture s = story(epic("E"));
-        Task first = task(s, "First", WorkItemStatus.backlog, Readiness.READY);
-        when(taskService.startForAutopilot(eq(first.getId()), any()))
+        StoryFixture first = startable(epic("E"));
+        when(storyRunService.startForAutopilot(eq(first.id()), any()))
                 .thenThrow(new QuotaExceededException("Run quota reached"));
 
         AutopilotStatusResponse published = tickAndCapturePublished();
@@ -1414,8 +1421,7 @@ class AutopilotServiceTest {
     @Test
     void getStatus_whenDisengaged_saysSoAndOffersNoFrontier() {
         autopilot.setEngaged(false);
-        StoryFixture s = story(epic("E"));
-        task(s, "Ready", WorkItemStatus.backlog, Readiness.READY);
+        startable(epic("E"));
 
         AutopilotStatusResponse status = newService().getStatus();
 
@@ -1482,9 +1488,8 @@ class AutopilotServiceTest {
     @Test
     void disengage_clearsTheFaultBannerAndTouchesNoRuns() {
         autopilot.setDisengagedReason("Disengaged after 3 consecutive failures");
-        StoryFixture s = story(epic("E"));
-        Task running = task(s, "Running", WorkItemStatus.in_progress, Readiness.READY);
-        run(WorkflowRunStatus.running, running.getId());
+        StoryFixture s = startable(epic("E"));
+        storyRun(s, WorkflowRunStatus.running);
 
         AutopilotStatusResponse status = newService().disengage();
 
@@ -1493,7 +1498,7 @@ class AutopilotServiceTest {
                 .as("a human switching it off is not a fault")
                 .isNull();
         assertThat(status.inFlight()).as("work already started stays started").isEqualTo(1);
-        verify(taskService, never()).startForAutopilot(any(), any());
+        verify(storyRunService, never()).startForAutopilot(any(), any());
     }
 
     @Test
@@ -1572,9 +1577,8 @@ class AutopilotServiceTest {
     @Test
     void tick_awaitingHumanCeilingReached_startsNothingAndReportsWhyIdle() {
         // Three runs already parked on a human at a ceiling of 3: the start loop must not launch
-        // the READY Task below, and the reason must be legible on the published status.
-        StoryFixture s = story(epic("E"));
-        task(s, "Ready", WorkItemStatus.backlog, Readiness.READY);
+        // the startable Story below, and the reason must be legible on the published status.
+        startable(epic("E"));
         autopilot.setMaxAwaitingHuman(3);
         run(WorkflowRunStatus.awaiting_human, null);
         run(WorkflowRunStatus.paused, null);
@@ -1582,7 +1586,7 @@ class AutopilotServiceTest {
 
         AutopilotStatusResponse published = tickAndCapturePublished();
 
-        verify(taskService, never()).startForAutopilot(any(), any());
+        verify(storyRunService, never()).startForAutopilot(any(), any());
         assertThat(published.awaitingHuman()).isEqualTo(3);
         assertThat(published.maxAwaitingHuman()).isEqualTo(3);
         assertThat(published.whyIdle()).contains("At awaiting-human capacity — 3 of 3 awaiting human");
@@ -1595,15 +1599,14 @@ class AutopilotServiceTest {
     void tick_awaitingHumanCeilingOfZero_meansUnlimited_startsProceedRegardless() {
         // 0 is the unlimited sentinel: parked runs pile up past any count and the start loop still
         // launches, because the ceiling check is skipped entirely rather than compared against 0.
-        StoryFixture s = story(epic("E"));
-        Task ready = task(s, "Ready", WorkItemStatus.backlog, Readiness.READY);
+        StoryFixture ready = startable(epic("E"));
         autopilot.setMaxAwaitingHuman(0);
         run(WorkflowRunStatus.awaiting_human, null);
         run(WorkflowRunStatus.paused, null);
 
         newService().tick();
 
-        verify(taskService).startForAutopilot(ready.getId(), autopilotId);
+        verify(storyRunService).startForAutopilot(ready.id(), autopilotId);
     }
 
     @Test
@@ -1827,170 +1830,196 @@ class AutopilotServiceTest {
     }
 
     // -----------------------------------------------------------------------------------
-    // 10 — Story design
+    // 10 — Story runs
     // -----------------------------------------------------------------------------------
 
     @Test
-    void frontier_undesignedStoryInFocusedEpic_isStartedBeforeOtherEpicsTasks() {
-        // The focused Epic's next work is its Story's design, so the tick stays in that Epic
-        // rather than moving on to another Epic's ready Task.
-        StoryFixture undesigned = undesignedStory(epic("Focused", Priority.high));
-        task(undesigned, "Waits on the design", WorkItemStatus.backlog, Readiness.READY);
-        Task elsewhere =
-                task(story(epic("Other", Priority.low)), "Ready elsewhere", WorkItemStatus.backlog, Readiness.READY);
-
-        AutopilotStatusResponse published = tickAndCapturePublished();
-
-        verify(storyDesignService).startDesignForAutopilot(undesigned.story().getId(), autopilotId);
-        verify(taskService, never()).startForAutopilot(any(), any());
-        assertThat(published.nextUp())
-                .as("the design this tick started is no longer next up")
-                .extracting(AutopilotTaskRef::taskId)
-                .containsExactly(elsewhere.getId());
-    }
-
-    @Test
-    void frontier_storyWithNoTasks_isDesignable() {
-        // Its breakdown is what creates the Tasks, so waiting for one would wait forever.
-        StoryFixture empty = undesignedStory(epic("E"));
+    void aTickStartsOneStoryRunPerStartableStory() {
+        // One run plans and builds the whole Story, so a Story with several backlog Tasks takes one
+        // slot, not one per Task.
+        EpicFixture e = epic("E");
+        StoryFixture several = startable(e);
+        task(several, "Second backlog Task", WorkItemStatus.backlog);
+        task(several, "Third backlog Task", WorkItemStatus.backlog);
+        StoryFixture one = startable(e);
+        autopilot.setMaxParallel(5);
 
         newService().tick();
 
-        verify(storyDesignService).startDesignForAutopilot(empty.story().getId(), autopilotId);
+        verify(storyRunService).startForAutopilot(several.id(), autopilotId);
+        verify(storyRunService).startForAutopilot(one.id(), autopilotId);
+        verify(storyRunService, times(2)).startForAutopilot(any(), any());
     }
 
     @Test
-    void frontier_blockerWithApprovedSpec_allowsDesign() {
-        // Design waits on the blocker's design, not its delivered code: its Task is still backlog.
+    void aStoryWithALiveRunIsNotStartedAgain() {
+        StoryFixture running = startable(epic("E"));
+        storyRun(running, WorkflowRunStatus.awaiting_human);
+        autopilot.setMaxParallel(2);
+
+        AutopilotStatusResponse published = tickAndCapturePublished();
+
+        verify(storyRunService, never()).startForAutopilot(any(), any());
+        assertThat(published.nextUp()).isEmpty();
+    }
+
+    @Test
+    void aStoryWithALiveDesignRunIsNotStarted() {
+        // Two live runs of one Story are refused by its live-run index, whatever their template.
+        StoryFixture designing = startable(epic("E"));
+        designRunInFlight(designing);
+
+        newService().tick();
+
+        verify(storyRunService, never()).startForAutopilot(any(), any());
+    }
+
+    @Test
+    void tick_aStoryWithNoTasks_getsAStoryRun() {
+        // Its plan is what creates the Tasks, so waiting for one would wait forever.
+        StoryFixture empty = story(epic("E"));
+
+        newService().tick();
+
+        verify(storyRunService).startForAutopilot(empty.id(), autopilotId);
+    }
+
+    @Test
+    void frontier_aBlockerStoryWithAnApprovedSpec_stillHoldsItsDependentBack() {
+        // A Story builds on what its blockers merged, not on what they designed.
         EpicFixture e = epic("E");
-        StoryFixture blocker = story(e);
-        task(blocker, "Not delivered yet", WorkItemStatus.backlog, Readiness.READY);
-        StoryFixture dependent = undesignedStory(e);
-        blocks(
-                blocker.story().getId(),
-                BlockableItemType.story,
-                dependent.story().getId(),
-                BlockableItemType.story);
+        StoryFixture blocker = startable(e);
+        specVersions.put(blocker.id(), 1);
+        StoryFixture dependent = startable(e);
+        blocks(blocker.id(), BlockableItemType.story, dependent.id(), BlockableItemType.story);
         autopilot.setMaxParallel(2);
 
         newService().tick();
 
-        verify(storyDesignService).startDesignForAutopilot(dependent.story().getId(), autopilotId);
+        verify(storyRunService).startForAutopilot(blocker.id(), autopilotId);
+        verify(storyRunService, never()).startForAutopilot(eq(dependent.id()), any());
     }
 
     @Test
-    void frontier_blockerInAnotherEpicWithApprovedSpec_allowsDesign() {
-        // The blocker's Epic is not swept, so only the version lookup for blockers can find its spec.
-        StoryFixture dependent = undesignedStory(epic("E"));
+    void frontier_aBlockerInAnotherEpic_holdsItBackWhileUnfinished() {
+        // The blocker's Epic is not swept, so only the status the readiness walk resolved for it
+        // can say whether it is done.
+        StoryFixture dependent = startable(epic("E"));
         Story blocker = storyInAnUnsweptEpic();
-        specVersions.put(blocker.getId(), 1);
-        blocks(blocker.getId(), BlockableItemType.story, dependent.story().getId(), BlockableItemType.story);
+        externalStatuses.put(blocker.getId(), WorkItemStatus.in_progress.name());
+        blocks(blocker.getId(), BlockableItemType.story, dependent.id(), BlockableItemType.story);
 
         newService().tick();
 
-        verify(storyDesignService).startDesignForAutopilot(dependent.story().getId(), autopilotId);
+        verify(storyRunService, never()).startForAutopilot(any(), any());
     }
 
     @Test
-    void frontier_blockerInAnotherEpicWithoutSpec_blocksDesign() {
-        StoryFixture dependent = undesignedStory(epic("E"));
+    void frontier_aBlockerInAnotherEpic_releasesItOnceDone() {
+        StoryFixture dependent = startable(epic("E"));
         Story blocker = storyInAnUnsweptEpic();
-        blocks(blocker.getId(), BlockableItemType.story, dependent.story().getId(), BlockableItemType.story);
+        externalStatuses.put(blocker.getId(), WorkItemStatus.done.name());
+        blocks(blocker.getId(), BlockableItemType.story, dependent.id(), BlockableItemType.story);
 
         newService().tick();
 
-        verify(storyDesignService, never()).startDesignForAutopilot(any(), any());
+        verify(storyRunService).startForAutopilot(dependent.id(), autopilotId);
     }
 
     @Test
-    void frontier_blockerWithoutSpec_blocksDesign() {
-        EpicFixture e = epic("E");
-        StoryFixture blocker = undesignedStory(e);
-        task(blocker, "Not delivered", WorkItemStatus.backlog, Readiness.READY);
-        StoryFixture dependent = undesignedStory(e);
-        blocks(
-                blocker.story().getId(),
-                BlockableItemType.story,
-                dependent.story().getId(),
-                BlockableItemType.story);
-        autopilot.setMaxParallel(2);
-
-        newService().tick();
-
-        verify(storyDesignService).startDesignForAutopilot(blocker.story().getId(), autopilotId);
-        verify(storyDesignService, never())
-                .startDesignForAutopilot(eq(dependent.story().getId()), any());
-    }
-
-    @Test
-    void frontier_storyWithOpenDesignRun_notDesignable() {
-        StoryFixture designing = story(epic("E"));
-        task(designing, "Waits on the design", WorkItemStatus.backlog, Readiness.READY);
-        designInFlight(designing);
-        designRun(WorkflowRunStatus.awaiting_human, designing.story().getId());
+    void frontier_aCancelledStoryRun_holdsTheStoryRatherThanRestartingIt() {
+        // A human cancelled it; starting it again would undo that cancel on every tick.
+        StoryFixture cancelled = startable(epic("E"));
+        cancelled.story().setTitle("Checkout");
+        WorkflowRun run = pastStoryRun(cancelled, WorkflowRunStatus.cancelled, Instant.now());
 
         AutopilotStatusResponse published = tickAndCapturePublished();
 
-        verify(storyDesignService, never()).startDesignForAutopilot(any(), any());
-        verify(taskService, never()).startForAutopilot(any(), any());
-        assertThat(published.whyIdle()).contains("No ready work — all 1 backlog Task(s) wait on Story design");
-    }
-
-    @Test
-    void start_designConflict_isNoteNotFailure() {
-        // A human clicked Design first, or another instance did: the roadmap moved, the platform
-        // did not fail, and the next item still gets its start.
-        StoryFixture contended = undesignedStory(epic("High", Priority.high));
-        contended.story().setTitle("Contended");
-        Task next = task(story(epic("Low", Priority.low)), "Next", WorkItemStatus.backlog, Readiness.READY);
-        autopilot.setConsecutiveFailures(2);
-        when(storyDesignService.startDesignForAutopilot(eq(contended.story().getId()), any()))
-                .thenThrow(new ConflictException("Story already has an open design run"));
-
-        AutopilotStatusResponse published = tickAndCapturePublished();
-
-        assertThat(autopilot.getConsecutiveFailures())
-                .as("a lost race must never reach the breaker")
-                .isEqualTo(2);
-        assertThat(autopilot.isEngaged()).isTrue();
-        verify(taskService).startForAutopilot(next.getId(), autopilotId);
+        verify(storyRunService, never()).startForAutopilot(any(), any());
+        assertThat(published.nextUp()).isEmpty();
+        assertThat(published.heldTasks())
+                .extracting(AutopilotTaskRef::storyId, AutopilotTaskRef::runId, AutopilotTaskRef::kind)
+                .containsExactly(tuple(cancelled.id(), run.getId(), "story"));
         assertThat(published.whyIdle())
-                .anyMatch(reason -> reason.contains("'Contended'") && reason.contains("no longer startable"));
+                .contains("Story run " + run.getId()
+                        + " for 'Checkout' was cancelled — start it again from the Story page or delete the run");
     }
 
     @Test
-    void start_designQuotaExceeded_stopsPass() {
-        StoryFixture held = undesignedStory(epic("High", Priority.high));
-        task(story(epic("Low", Priority.low)), "Next", WorkItemStatus.backlog, Readiness.READY);
-        autopilot.setMaxParallel(2);
-        when(storyDesignService.startDesignForAutopilot(eq(held.story().getId()), any()))
-                .thenThrow(new QuotaExceededException("Run quota reached"));
-
-        AutopilotStatusResponse published = tickAndCapturePublished();
-
-        assertThat(autopilot.getConsecutiveFailures()).isZero();
-        verify(taskService, never()).startForAutopilot(any(), any());
-        assertThat(published.whyIdle()).contains("Held back by a quota: Run quota reached");
-    }
-
-    @Test
-    void start_designThrows_countsAsAFailure() {
-        StoryFixture broken = undesignedStory(epic("E"));
-        when(storyDesignService.startDesignForAutopilot(eq(broken.story().getId()), any()))
-                .thenThrow(new IllegalStateException("Story Design template not found"));
+    void frontier_aFailedStoryRun_holdsTheStory() {
+        // Retrying a broken run every tick would only feed the failure breaker.
+        StoryFixture failed = startable(epic("High", Priority.high));
+        pastStoryRun(failed, WorkflowRunStatus.failed, Instant.now());
+        StoryFixture elsewhere = startable(epic("Low", Priority.low));
+        // Were the held Story started it would fail, so the breaker assertion below can only pass by
+        // the Story never being started.
+        when(storyRunService.startForAutopilot(eq(failed.id()), any()))
+                .thenThrow(new IllegalStateException("Story Run template not found"));
 
         newService().tick();
 
-        assertThat(autopilot.getConsecutiveFailures()).isEqualTo(1);
+        verify(storyRunService, never()).startForAutopilot(eq(failed.id()), any());
+        verify(storyRunService).startForAutopilot(elsewhere.id(), autopilotId);
+        assertThat(autopilot.getConsecutiveFailures()).isZero();
     }
 
     @Test
-    void status_nextUpListsDesignItemsWithKind() {
-        StoryFixture undesigned = undesignedStory(epic("High", Priority.high));
-        undesigned.story().setTitle("Checkout");
-        task(undesigned, "Waits on the design", WorkItemStatus.backlog, Readiness.READY);
-        StoryFixture designed = story(epic("Low", Priority.low));
-        Task ready = task(designed, "Ready", WorkItemStatus.backlog, Readiness.READY);
+    void frontier_aBlockedStoryRun_neverHoldsTheStory() {
+        // It ended waiting on work outside the Story; once that is done the Story simply starts again.
+        StoryFixture blockedBefore = startable(epic("E"));
+        pastStoryRun(blockedBefore, WorkflowRunStatus.blocked, Instant.now());
+
+        AutopilotStatusResponse published = tickAndCapturePublished();
+
+        verify(storyRunService).startForAutopilot(blockedBefore.id(), autopilotId);
+        assertThat(published.heldTasks()).isEmpty();
+    }
+
+    @Test
+    void frontier_aDeletedFailedStoryRun_releasesTheStory() {
+        StoryFixture released = startable(epic("E"));
+        WorkflowRun failed = pastStoryRun(released, WorkflowRunStatus.failed, Instant.now());
+        failed.setDeletedAt(Instant.now());
+
+        AutopilotStatusResponse published = tickAndCapturePublished();
+
+        verify(storyRunService).startForAutopilot(released.id(), autopilotId);
+        assertThat(published.heldTasks()).isEmpty();
+    }
+
+    @Test
+    void frontier_aManualRunAfterAFailure_isNotAHold() {
+        // A person started it again by hand: the newest run is live, so the Story is in progress
+        // rather than held, and the older failure no longer speaks for it.
+        StoryFixture retried = startable(epic("E"));
+        pastStoryRun(retried, WorkflowRunStatus.failed, Instant.now().minus(Duration.ofHours(1)));
+        pastStoryRun(retried, WorkflowRunStatus.running, Instant.now());
+
+        AutopilotStatusResponse published = tickAndCapturePublished();
+
+        verify(storyRunService, never()).startForAutopilot(any(), any());
+        assertThat(published.heldTasks()).isEmpty();
+        assertThat(published.whyIdle()).noneMatch(reason -> reason.startsWith("Story run"));
+    }
+
+    @Test
+    void frontier_aHeldStoryWhoseWorkAllStarted_isNotReported() {
+        // Nothing is left for a run to start, so a hold would name a Story no start would act on.
+        StoryFixture finished = story(epic("E"));
+        task(finished, "Delivered", WorkItemStatus.done);
+        pastStoryRun(finished, WorkflowRunStatus.cancelled, Instant.now());
+
+        AutopilotStatusResponse status = newService().getStatus();
+
+        assertThat(status.heldTasks()).isEmpty();
+    }
+
+    @Test
+    void status_nextUpListsStoriesWithKindStory() {
+        StoryFixture first = startable(epic("High", Priority.high));
+        first.story().setTitle("Checkout");
+        StoryFixture second = startable(epic("Low", Priority.low));
+        second.story().setTitle("Search");
 
         AutopilotStatusResponse status = newService().getStatus();
 
@@ -2004,33 +2033,17 @@ class AutopilotServiceTest {
                         AutopilotTaskRef::epicId,
                         AutopilotTaskRef::kind)
                 .containsExactly(
-                        tuple(
-                                null,
-                                "Checkout",
-                                null,
-                                "design",
-                                undesigned.story().getId(),
-                                undesigned.story().getEpicId(),
-                                "design_story"),
-                        tuple(
-                                ready.getId(),
-                                "Ready",
-                                null,
-                                "backlog",
-                                designed.story().getId(),
-                                designed.story().getEpicId(),
-                                "task"));
+                        tuple(null, "Run: Checkout", null, "backlog", first.id(), first.epicId(), "story"),
+                        tuple(null, "Run: Search", null, "backlog", second.id(), second.epicId(), "story"));
     }
 
     @Test
-    void status_awaitingYouTitlesDesignRunByStory() {
-        StoryFixture designing = story(epic("E"));
-        designing.story().setTitle("Checkout");
-        designInFlight(designing);
-        WorkflowRun specGate =
-                designRun(WorkflowRunStatus.awaiting_human, designing.story().getId());
+    void status_awaitingYouNamesAStoryRunByItsStory() {
+        StoryFixture running = startable(epic("E"));
+        running.story().setTitle("Checkout");
+        WorkflowRun planGate = storyRun(running, WorkflowRunStatus.awaiting_human);
         StoryFixture delivering = story(epic("Other"));
-        Task parked = task(delivering, "Parked", WorkItemStatus.in_progress, Readiness.READY);
+        Task parked = task(delivering, "Parked", WorkItemStatus.in_progress);
         WorkflowRun taskGate = run(WorkflowRunStatus.awaiting_human, parked.getId());
 
         AutopilotStatusResponse status = newService().getStatus();
@@ -2047,89 +2060,27 @@ class AutopilotServiceTest {
                 .containsExactlyInAnyOrder(
                         tuple(
                                 null,
-                                "Design: Checkout",
-                                specGate.getId(),
+                                "Run: Checkout",
+                                planGate.getId(),
                                 "awaiting_human",
-                                designing.story().getId(),
-                                designing.story().getEpicId(),
-                                "design_story"),
+                                running.id(),
+                                running.epicId(),
+                                "story"),
                         tuple(
                                 parked.getId(),
                                 "Parked",
                                 taskGate.getId(),
                                 "awaiting_human",
-                                delivering.story().getId(),
-                                delivering.story().getEpicId(),
+                                delivering.id(),
+                                delivering.epicId(),
                                 "task"));
     }
 
     @Test
-    void frontier_cancelledDesignRun_holdsStoryNotRestarted() {
-        // A human cancelled it; designing it again would undo that cancel on every tick.
-        StoryFixture cancelled = undesignedStory(epic("E"));
-        WorkflowRun run = pastDesignRun(cancelled, WorkflowRunStatus.cancelled, Instant.now());
-
-        AutopilotStatusResponse published = tickAndCapturePublished();
-
-        verify(storyDesignService, never()).startDesignForAutopilot(any(), any());
-        assertThat(published.nextUp()).isEmpty();
-        assertThat(published.heldTasks())
-                .extracting(AutopilotTaskRef::storyId, AutopilotTaskRef::runId, AutopilotTaskRef::kind)
-                .containsExactly(tuple(cancelled.story().getId(), run.getId(), "design_story"));
-    }
-
-    @Test
-    void frontier_failedDesignRun_holdsStory() {
-        // Retrying a broken design every tick would only feed the failure breaker.
-        StoryFixture failed = undesignedStory(epic("High", Priority.high));
-        pastDesignRun(failed, WorkflowRunStatus.failed, Instant.now());
-        Task elsewhere =
-                task(story(epic("Low", Priority.low)), "Ready elsewhere", WorkItemStatus.backlog, Readiness.READY);
-        // Were the held Story started it would fail, so the breaker assertion below can only pass by
-        // the Story never being started.
-        when(storyDesignService.startDesignForAutopilot(eq(failed.story().getId()), any()))
-                .thenThrow(new IllegalStateException("Story Design template not found"));
-
-        newService().tick();
-
-        verify(storyDesignService, never()).startDesignForAutopilot(any(), any());
-        verify(taskService).startForAutopilot(elsewhere.getId(), autopilotId);
-        assertThat(autopilot.getConsecutiveFailures()).isZero();
-    }
-
-    @Test
-    void frontier_deletedFailedDesignRun_designableAgain() {
-        StoryFixture released = undesignedStory(epic("E"));
-        WorkflowRun failed = pastDesignRun(released, WorkflowRunStatus.failed, Instant.now());
-        failed.setDeletedAt(Instant.now());
-
-        AutopilotStatusResponse published = tickAndCapturePublished();
-
-        verify(storyDesignService).startDesignForAutopilot(released.story().getId(), autopilotId);
-        assertThat(published.heldTasks()).isEmpty();
-    }
-
-    @Test
-    void frontier_manualDesignAfterFailure_notHeld() {
-        // A person designed it again by hand: the newest run is open, so the Story is in design
-        // rather than held, and the older failure no longer speaks for it.
-        StoryFixture retried = undesignedStory(epic("E"));
-        pastDesignRun(retried, WorkflowRunStatus.failed, Instant.now().minus(Duration.ofHours(1)));
-        pastDesignRun(retried, WorkflowRunStatus.running, Instant.now());
-        designInFlight(retried);
-
-        AutopilotStatusResponse published = tickAndCapturePublished();
-
-        verify(storyDesignService, never()).startDesignForAutopilot(any(), any());
-        assertThat(published.heldTasks()).isEmpty();
-        assertThat(published.whyIdle()).noneMatch(reason -> reason.startsWith("Story design run"));
-    }
-
-    @Test
     void status_heldStoryListedWithReason() {
-        StoryFixture held = undesignedStory(epic("E"));
+        StoryFixture held = startable(epic("E"));
         held.story().setTitle("Checkout");
-        WorkflowRun failed = pastDesignRun(held, WorkflowRunStatus.failed, Instant.now());
+        WorkflowRun failed = pastStoryRun(held, WorkflowRunStatus.failed, Instant.now());
 
         AutopilotStatusResponse status = newService().getStatus();
 
@@ -2142,23 +2093,17 @@ class AutopilotServiceTest {
                         AutopilotTaskRef::storyId,
                         AutopilotTaskRef::epicId,
                         AutopilotTaskRef::kind)
-                .containsExactly(tuple(
-                        null,
-                        "Design: Checkout",
-                        failed.getId(),
-                        "failed",
-                        held.story().getId(),
-                        held.story().getEpicId(),
-                        "design_story"));
+                .containsExactly(
+                        tuple(null, "Run: Checkout", failed.getId(), "failed", held.id(), held.epicId(), "story"));
         assertThat(status.whyIdle())
-                .contains("Story design run " + failed.getId()
-                        + " for 'Checkout' failed — design it again from the Story page or delete the run");
+                .contains("Story run " + failed.getId()
+                        + " for 'Checkout' failed — start it again from the Story page or delete the run");
     }
 
     @Test
     void status_heldTaskCarriesItsStorysEpic() {
         StoryFixture delivering = story(epic("E"));
-        Task stranded = task(delivering, "Stranded", WorkItemStatus.in_progress, Readiness.READY);
+        Task stranded = task(delivering, "Stranded", WorkItemStatus.in_progress);
         WorkflowRun cancelled = new WorkflowRun();
         cancelled.setId(UUID.randomUUID());
         cancelled.setStatus(WorkflowRunStatus.cancelled);
@@ -2173,11 +2118,27 @@ class AutopilotServiceTest {
                         AutopilotTaskRef::storyId,
                         AutopilotTaskRef::epicId,
                         AutopilotTaskRef::kind)
-                .containsExactly(tuple(
-                        stranded.getId(),
-                        delivering.story().getId(),
-                        delivering.story().getEpicId(),
-                        "task"));
+                .containsExactly(tuple(stranded.getId(), delivering.id(), delivering.epicId(), "task"));
+    }
+
+    @Test
+    void status_aTaskALiveStoryRunStarted_isNotHeld_whateverItsOwnOlderRunDid() {
+        // Its older run of its own was cancelled, but the story run now building it is live: re-opening
+        // it would be refused, so naming it as left in progress would offer an action that cannot be taken.
+        StoryFixture building = story(epic("E"));
+        Task inTheSet = task(building, "Being built", WorkItemStatus.in_progress);
+        WorkflowRun olderOwnRun = new WorkflowRun();
+        olderOwnRun.setId(UUID.randomUUID());
+        olderOwnRun.setStatus(WorkflowRunStatus.cancelled);
+        olderOwnRun.setTaskId(inTheSet.getId());
+        when(runRepo.findByTaskIdInOrderByCreatedAtDesc(any())).thenReturn(List.of(olderOwnRun));
+        storyRun(building, WorkflowRunStatus.running);
+        tasksInALiveStoryRun.add(inTheSet.getId());
+
+        AutopilotStatusResponse status = newService().getStatus();
+
+        assertThat(status.heldTasks()).isEmpty();
+        assertThat(status.whyIdle()).noneMatch(reason -> reason.contains("left in progress"));
     }
 
     // -----------------------------------------------------------------------------------
@@ -2418,19 +2379,24 @@ class AutopilotServiceTest {
             }
             return found;
         });
-        when(specService.storiesWithOpenDesignRun(any())).thenAnswer(invocation -> {
+        // Every template counts, as the per-Story live index does: a live design run blocks a start too.
+        when(storyRunService.storiesWithLiveRun(any())).thenAnswer(invocation -> {
             Collection<?> ids = invocation.getArgument(0);
             Set<UUID> found = new HashSet<>();
             if (ids != null) {
-                ids.stream().filter(openDesignRuns::contains).forEach(id -> found.add((UUID) id));
+                Stream.concat(storyRunHistory.stream(), otherStoryRuns.stream())
+                        .filter(run -> ids.contains(run.getStoryId()) && run.getDeletedAt() == null)
+                        .filter(run -> WorkflowRunStatusGroups.ACTIVE.contains(run.getStatus()))
+                        .forEach(run -> found.add(run.getStoryId()));
             }
             return found;
         });
-        when(specService.latestDesignRuns(any())).thenAnswer(invocation -> {
+        // Only the Story Run template: a run of any other template never holds a Story.
+        when(storyRunService.latestStoryRuns(any())).thenAnswer(invocation -> {
             Collection<?> ids = invocation.getArgument(0);
             Map<UUID, WorkflowRun> latest = new HashMap<>();
             if (ids != null) {
-                designRunHistory.stream()
+                storyRunHistory.stream()
                         .filter(run -> ids.contains(run.getStoryId()) && run.getDeletedAt() == null)
                         .forEach(run -> latest.merge(
                                 run.getStoryId(),
@@ -2439,7 +2405,19 @@ class AutopilotServiceTest {
             }
             return latest;
         });
-        Map<UUID, String> statuses = new HashMap<>();
+        when(storyRunTaskRepo.findInLiveRuns(any(), any())).thenAnswer(invocation -> {
+            Collection<?> ids = invocation.getArgument(0);
+            List<StoryRunTask> rows = new ArrayList<>();
+            if (ids != null) {
+                ids.stream().filter(tasksInALiveStoryRun::contains).forEach(id -> {
+                    StoryRunTask row = new StoryRunTask();
+                    row.setTaskId((UUID) id);
+                    rows.add(row);
+                });
+            }
+            return rows;
+        });
+        Map<UUID, String> statuses = new HashMap<>(externalStatuses);
         epics.forEach(fixture -> statuses.putAll(fixture.candidates().statusById()));
         for (EpicFixture fixture : epics) {
             when(epicRepo.findById(fixture.epic.getId())).thenReturn(Optional.of(fixture.epic));
@@ -2451,7 +2429,7 @@ class AutopilotServiceTest {
                     // The readiness map and the edge list are shared across Epics on purpose: the
                     // service merges them anyway, and a superset changes no assertion here.
                     .thenReturn(new EpicReadinessAssembler.Assembly(
-                            readiness, List.of(), List.of(), edges, notDesignedReasons, statuses));
+                            readiness, List.of(), List.of(), edges, Map.of(), statuses));
         }
         return new AutopilotService(
                 autopilotRepo,
@@ -2463,11 +2441,11 @@ class AutopilotServiceTest {
                 storyRepo,
                 taskRepo,
                 prRepo,
+                storyRunTaskRepo,
                 readinessAssembler,
                 candidateSource,
                 slotCounter,
-                taskService,
-                storyDesignService,
+                storyRunService,
                 specService,
                 eventPublisher,
                 ownershipEvents::add,
@@ -2525,7 +2503,20 @@ class AutopilotServiceTest {
         }
     }
 
-    private record StoryFixture(Story story, EpicFixture epic) {}
+    private record StoryFixture(Story story, EpicFixture epic) {
+
+        UUID id() {
+            return story.getId();
+        }
+
+        UUID epicId() {
+            return story.getEpicId();
+        }
+
+        List<Task> tasks() {
+            return epic.tasksByStoryId().get(story.getId());
+        }
+    }
 
     private EpicFixture epic(String title) {
         return epic(title, Priority.medium);
@@ -2542,6 +2533,7 @@ class AutopilotServiceTest {
         return fixture;
     }
 
+    /** A Story with no Tasks: startable as it stands, since its run's plan creates them. */
     private StoryFixture story(EpicFixture epic) {
         Story story = new Story();
         story.setId(UUID.randomUUID());
@@ -2552,8 +2544,14 @@ class AutopilotServiceTest {
         epic.stories.add(story);
         epic.tasksByStoryId.put(story.getId(), new ArrayList<>());
         storiesById.put(story.getId(), story);
-        specVersions.put(story.getId(), 1);
         return new StoryFixture(story, epic);
+    }
+
+    /** A Story with one backlog Task and nothing in its way. */
+    private StoryFixture startable(EpicFixture epic) {
+        StoryFixture fixture = story(epic);
+        task(fixture, "Backlog Task", WorkItemStatus.backlog);
+        return fixture;
     }
 
     /** A Story whose Epic no candidate source returns, so the sweep reads nothing of it but its edges. */
@@ -2565,27 +2563,7 @@ class AutopilotServiceTest {
         return story;
     }
 
-    /** No approved spec and no design run: a Story the Autopilot designs, whose Tasks cannot start. */
-    private StoryFixture undesignedStory(EpicFixture epic) {
-        StoryFixture fixture = story(epic);
-        specVersions.remove(fixture.story().getId());
-        notDesignedReasons.put(fixture.story().getId(), StoryDesignReadiness.NOT_APPROVED);
-        return fixture;
-    }
-
-    /** A first design in flight: neither designable again nor startable. */
-    private void designInFlight(StoryFixture fixture) {
-        specVersions.remove(fixture.story().getId());
-        openDesignRuns.add(fixture.story().getId());
-        notDesignedReasons.put(fixture.story().getId(), StoryDesignReadiness.NOT_APPROVED);
-    }
-
-    private void underRevision(StoryFixture fixture) {
-        openDesignRuns.add(fixture.story().getId());
-        notDesignedReasons.put(fixture.story().getId(), StoryDesignReadiness.UNDER_REVISION);
-    }
-
-    private Task task(StoryFixture story, String title, WorkItemStatus status, Readiness readinessValue) {
+    private Task task(StoryFixture story, String title, WorkItemStatus status) {
         Task task = new Task();
         task.setId(UUID.randomUUID());
         task.setStoryId(story.story.getId());
@@ -2593,27 +2571,37 @@ class AutopilotServiceTest {
         task.setStatus(status);
         story.epic.tasksByStoryId.get(story.story.getId()).add(task);
         tasksById.put(task.getId(), task);
-        readiness.put(task.getId(), readinessValue);
+        readiness.put(task.getId(), Readiness.READY);
         return task;
     }
 
-    /** A live Story Design run belonging to this Autopilot: a {@code story_id} and no {@code task_id}. */
-    private WorkflowRun designRun(WorkflowRunStatus status, UUID storyId) {
+    /** A live story run belonging to this Autopilot: a {@code story_id} and no {@code task_id}. */
+    private WorkflowRun storyRun(StoryFixture fixture, WorkflowRunStatus status) {
         WorkflowRun run = run(status, null);
-        run.setStoryId(storyId);
-        designRunHistory.add(run);
+        run.setStoryId(fixture.id());
+        storyRunHistory.add(run);
         return run;
     }
 
-    /** A Story Design run in the Story's history only — finished, or a person's, so not this Autopilot's live run. */
-    private WorkflowRun pastDesignRun(StoryFixture fixture, WorkflowRunStatus status, Instant createdAt) {
+    /** A story run in the Story's history only — finished, or a person's, so not this Autopilot's live run. */
+    private WorkflowRun pastStoryRun(StoryFixture fixture, WorkflowRunStatus status, Instant createdAt) {
         WorkflowRun run = new WorkflowRun();
         run.setId(UUID.randomUUID());
         run.setStatus(status);
-        run.setStoryId(fixture.story().getId());
+        run.setStoryId(fixture.id());
         ReflectionTestUtils.setField(run, "createdAt", createdAt);
-        designRunHistory.add(run);
+        storyRunHistory.add(run);
         return run;
+    }
+
+    /** A person's Story Design run, still going. */
+    private void designRunInFlight(StoryFixture fixture) {
+        WorkflowRun run = new WorkflowRun();
+        run.setId(UUID.randomUUID());
+        run.setStatus(WorkflowRunStatus.running);
+        run.setStoryId(fixture.id());
+        ReflectionTestUtils.setField(run, "createdAt", Instant.now());
+        otherStoryRuns.add(run);
     }
 
     /** A live run belonging to this Autopilot. */

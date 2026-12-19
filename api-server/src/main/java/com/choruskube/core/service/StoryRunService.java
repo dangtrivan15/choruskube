@@ -13,6 +13,7 @@ import com.choruskube.core.model.Story;
 import com.choruskube.core.model.Task;
 import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
+import com.choruskube.core.model.enums.WorkflowRunStatusGroups;
 import com.choruskube.core.repository.EpicRepository;
 import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.StoryRepository;
@@ -25,6 +26,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -49,6 +51,7 @@ public class StoryRunService {
     private final UploadService uploadService;
     private final TemplateGraphIdResolver graphIdResolver;
     private final RunEventPublisher eventPublisher;
+    private final EpicReadinessAssembler readinessAssembler;
     // The locking finder returns the instance already in this persistence context, carrying state
     // read before the lock was granted; the run must be composed from the locked state.
     private final EntityManager entityManager;
@@ -65,6 +68,7 @@ public class StoryRunService {
             UploadService uploadService,
             TemplateGraphIdResolver graphIdResolver,
             RunEventPublisher eventPublisher,
+            EpicReadinessAssembler readinessAssembler,
             EntityManager entityManager) {
         this.storyRepo = storyRepo;
         this.epicRepo = epicRepo;
@@ -77,6 +81,7 @@ public class StoryRunService {
         this.uploadService = uploadService;
         this.graphIdResolver = graphIdResolver;
         this.eventPublisher = eventPublisher;
+        this.readinessAssembler = readinessAssembler;
         this.entityManager = entityManager;
     }
 
@@ -92,6 +97,21 @@ public class StoryRunService {
         requireStory(storyId);
         authService.assertSameOrg("story", storyId, "autopilot", autopilotId);
         return start(storyId, autopilotId);
+    }
+
+    /**
+     * The Stories with an unfinished run of their own, of any template. Read with the predicate of
+     * the per-Story live-run index, so it names exactly the Stories a second start would be refused.
+     */
+    @Transactional(readOnly = true)
+    public Set<UUID> storiesWithLiveRun(Collection<UUID> storyIds) {
+        if (storyIds.isEmpty()) {
+            return Set.of();
+        }
+        return runRepo.findByStoryIdInAndStatusInAndDeletedAtIsNull(storyIds, WorkflowRunStatusGroups.ACTIVE).stream()
+                .filter(run -> run.getTaskId() == null)
+                .map(WorkflowRun::getStoryId)
+                .collect(Collectors.toSet());
     }
 
     /**
@@ -120,6 +140,9 @@ public class StoryRunService {
         specService.openDesignRun(storyId).ifPresent(run -> {
             throw liveRunConflict(run);
         });
+        if (autopilotId != null) {
+            requireStartable(story, autopilotId);
+        }
 
         Epic epic = epicRepo.findById(story.getEpicId())
                 .orElseThrow(() -> new NotFoundException("Epic not found: " + story.getEpicId()));
@@ -158,6 +181,22 @@ public class StoryRunService {
                 "story", storyId, story.getStage().name());
         return started.withStoryStart(
                 autopilotId, new RunStorySummary(story.getId(), story.getTitle(), epic.getId(), epic.getTitle()));
+    }
+
+    /**
+     * The tick read the roadmap before this lock was taken. Without this re-check, a blocker or a
+     * held run added since then is ignored, and the Autopilot restarts a run a person cancelled.
+     */
+    private void requireStartable(Story story, UUID autopilotId) {
+        EpicReadinessAssembler.EpicCandidates candidates = readinessAssembler.loadEpicCandidates(story.getEpicId());
+        EpicReadinessAssembler.Assembly assembly =
+                readinessAssembler.assemble(candidates, ReadinessAuthMode.AUTOPILOT, autopilotId);
+        Set<UUID> thisStory = Set.of(story.getId());
+        if (!StoryRunEligibility.isStartable(
+                story, candidates, assembly, storiesWithLiveRun(thisStory), latestStoryRuns(thisStory))) {
+            throw new ConflictException("Story is no longer startable by the Autopilot: its blockers, runs or"
+                    + " Tasks changed since the tick read them");
+        }
     }
 
     private static ConflictException liveRunConflict(WorkflowRun run) {

@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.StorySpecFixtures;
 import com.choruskube.core.config.GraphIds;
+import com.choruskube.core.dto.CreateDependencyRequest;
 import com.choruskube.core.dto.EpicRequest;
 import com.choruskube.core.dto.RoadmapGraphSnapshot;
 import com.choruskube.core.dto.RunResponse;
@@ -86,6 +87,9 @@ class StoryRunServiceTest extends SharedContextTest {
 
     @Autowired
     private RoadmapGraphService roadmapGraphService;
+
+    @Autowired
+    private WorkItemDependencyService dependencyService;
 
     @Autowired
     private GitRepoRepository gitRepoRepo;
@@ -254,6 +258,40 @@ class StoryRunServiceTest extends SharedContextTest {
         assertThat(started.autopilotId()).isEqualTo(autopilotId);
         assertThat(runRepo.findById(started.id()).orElseThrow().getAutopilotId())
                 .isEqualTo(autopilotId);
+    }
+
+    /** The tick read the roadmap before this lock was taken; a cancel since then still holds the Story. */
+    @Test
+    void startForAutopilot_refusesAStoryACancelHolds_whileAPersonMayStillStartIt() {
+        UUID autopilotId = UUID.randomUUID();
+        autopilotRepo.insertDefaults(autopilotId);
+        UUID cancelled = service.start(storyId).id();
+        setStatus(cancelled, WorkflowRunStatus.cancelled);
+
+        assertThatThrownBy(() -> service.startForAutopilot(storyId, autopilotId))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("no longer startable");
+        assertThat(runsOf(storyId)).extracting(WorkflowRun::getId).containsExactly(cancelled);
+
+        assertThat(service.start(storyId).id()).isNotNull();
+    }
+
+    @Test
+    void startForAutopilot_refusesAStoryAnUnfinishedOutsideTaskBlocks_whileAPersonMayStillStartIt() {
+        UUID autopilotId = UUID.randomUUID();
+        autopilotRepo.insertDefaults(autopilotId);
+        TaskResponse own = taskService.create(storyId, new TaskRequest("Own work", "D"));
+        UUID otherStory =
+                storyService.create(epicId, new StoryRequest("Other", "D")).id();
+        TaskResponse outside = taskService.create(otherStory, new TaskRequest("Outside work", "D"));
+        dependencyService.create(new CreateDependencyRequest("task", outside.id(), "task", own.id()));
+
+        assertThatThrownBy(() -> service.startForAutopilot(storyId, autopilotId))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("no longer startable");
+
+        // A person's run plans anyway, and ends blocked naming what it waits on.
+        assertThat(service.start(storyId).id()).isNotNull();
     }
 
     @Test

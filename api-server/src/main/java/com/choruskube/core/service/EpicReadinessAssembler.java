@@ -88,11 +88,11 @@ class EpicReadinessAssembler {
      * TransitiveReadinessResolver#computeReadiness} derives READY from "nothing upstream is still
      * open" and never consults the item's own status, so a {@code done} Task is READY too.
      *
-     * <p>This is the one definition of "ready to start" in the codebase. The Autopilot's ready
-     * frontier ({@code AutopilotService#computeFrontier}) and the Epic list's {@code
-     * readyItemCount} ({@code DefaultEpicService#computeReadyItemCount}) both go through it, so
-     * what the roadmap advertises as ready is exactly what the Autopilot would start next. It
-     * lives here because {@link Assembly} is the only input it needs beyond the Task itself.
+     * <p>This is the one definition of "ready to start" in the codebase. The Epic list's {@code
+     * readyItemCount} ({@code DefaultEpicService#computeReadyItemCount}) goes through it. The
+     * Autopilot does not: it starts whole Stories, by {@code StoryRunEligibility}, so a Task
+     * counted here is not necessarily what the Autopilot would start next. It lives here because
+     * {@link Assembly} is the only input it needs beyond the Task itself.
      *
      * <p>Tasks only: a Story or an Epic is a container, not startable work, so counting one
      * alongside its own Tasks would double-count a single unit of work across two tiers.

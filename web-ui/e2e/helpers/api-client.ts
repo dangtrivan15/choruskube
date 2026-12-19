@@ -104,6 +104,10 @@ export interface WorkflowRun {
   };
   // Where each declared edge stands: arrived, wont_come or not_yet. Empty until the run reports any.
   edgeStates: { templateEdgeId: string; state: "arrived" | "wont_come" | "not_yet" }[];
+  // Set when the Autopilot started the run.
+  autopilotId?: string | null;
+  // Set on a Story's own run (a story_id and no task_id); null on every other run.
+  story?: { id: string; title: string; epicId: string; epicTitle: string } | null;
 }
 
 export interface NodeExecution {
@@ -174,6 +178,8 @@ export interface Story {
   specVersion: number | null;
   specUnderRevision: boolean;
   openDesignRunId: string | null;
+  // The Story's newest run of the Story Run template, any status; null before its first.
+  latestRun: { id: string; status: string } | null;
 }
 
 export interface Task {

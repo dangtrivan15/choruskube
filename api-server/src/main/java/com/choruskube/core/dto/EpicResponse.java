@@ -13,8 +13,8 @@ import java.util.UUID;
  *     only: Stories and the Epic itself are containers, so this is directly comparable with
  *     {@code progress.totalTasks} rather than counting a different tier. A finished Epic reports
  *     0 even though nothing blocks it. The predicate is {@code
- *     EpicReadinessAssembler#isStartable}, shared with the Autopilot's ready frontier — what this
- *     advertises is exactly what the Autopilot would pick up.
+ *     EpicReadinessAssembler#isStartable}. The Autopilot starts whole Stories instead, so this
+ *     is not a count of what it would pick up.
  * @param milestone The Epic's assigned Milestone (release grouping), or {@code null} if unassigned.
  */
 public record EpicResponse(

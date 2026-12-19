@@ -2,7 +2,6 @@ package com.choruskube.core.service;
 
 import com.choruskube.core.model.Epic;
 import com.choruskube.core.model.Story;
-import com.choruskube.core.model.Task;
 import com.choruskube.core.model.enums.Priority;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -13,27 +12,23 @@ import java.util.UUID;
 import java.util.function.Function;
 
 /**
- * Orders the Autopilot's READY frontier by choosing an Epic, then a Story inside it, then a Task
- * inside that — so every Task of the chosen Epic sorts ahead of any other Epic's, and the Autopilot
- * finishes one Epic before it moves to the next. A Story's design sorts at its Story, before the
- * Story's Tasks.
+ * Orders the Autopilot's frontier by choosing an Epic, then a Story inside it — so every Story of
+ * the chosen Epic sorts ahead of any other Epic's, and the Autopilot finishes one Epic before it
+ * moves to the next.
  *
  * <p>An Epic, and a Story within its Epic, is ranked by:
  *
  * <ol>
  *   <li>priority, descending
  *   <li>target date, ascending, null last
- *   <li>started first — any of its Tasks is past {@code backlog}, or it (for an Epic, one of its
- *       Stories) has an approved spec or an open design run
+ *   <li>started first — a Task past {@code backlog}, an approved spec version, or a live run (for
+ *       an Epic, any of these on one of its Stories)
  *   <li>{@code created_at}, then id
  * </ol>
  *
- * and a Task within its Story by priority descending, then {@code created_at}, then id.
- *
- * <p>Each level ends on its own id, not on a Task key. Ranking Epics by priority alone and then
- * by Task age interleaves Epics of equal priority one Task at a time — with three priority levels
- * a tie is the common case, so the tiebreak is what decides whether the Autopilot stays on an
- * Epic at all.
+ * <p>Each level ends on its own id. Ranking Epics by priority alone and then by Story age
+ * interleaves Epics of equal priority one Story at a time — with three priority levels a tie is
+ * the common case, so the tiebreak is what decides whether the Autopilot stays on an Epic at all.
  *
  * <p>A target date ranks above being started: the date is the user's explicit signal, while
  * started is only inferred from progress. Started stands in for "the user is mid-way through
@@ -43,60 +38,28 @@ import java.util.function.Function;
  * every priority comparison here is explicitly reversed; a null priority ranks as {@code medium}.
  *
  * <p>The trailing ids exist because {@code maxParallel = 1} is the default: with every prior key
- * tied, which Task the Autopilot picks is the entire user-visible behaviour of a tick, so the pick
+ * tied, which Story the Autopilot picks is the entire user-visible behaviour of a tick, so the pick
  * must be deterministic across ticks and across replicas rather than left to sort stability.
  */
-public final class TaskOrderingStrategy {
+final class TaskOrderingStrategy {
 
     private TaskOrderingStrategy() {}
 
     /**
-     * @param startedIds the Epics and Stories that are started: a Task past {@code backlog}, or (for
-     *     an Epic, one of its Stories) an approved spec or an open design run; the two id spaces
-     *     never collide, so one set serves both levels
+     * @param startedIds the Epics and Stories that are started; the two id spaces never collide, so
+     *     one set serves both levels
      */
-    public static Comparator<Task> comparator(
-            Map<UUID, Epic> epicsById, Map<UUID, Story> storiesById, Set<UUID> startedIds) {
-        return Comparator.comparing(
-                AutopilotFrontierItem.TaskItem::new, itemComparator(epicsById, storiesById, startedIds));
-    }
-
-    /**
-     * The same Epic and Story ranking for every kind of item, so a Story's design sorts at that
-     * Story's position — ahead of its own Tasks, which cannot start until it is approved.
-     */
-    static Comparator<AutopilotFrontierItem> itemComparator(
-            Map<UUID, Epic> epicsById, Map<UUID, Story> storiesById, Set<UUID> startedIds) {
+    static Comparator<AutopilotFrontierItem> itemComparator(Map<UUID, Epic> epicsById, Set<UUID> startedIds) {
         Function<AutopilotFrontierItem, Story> storyOf = item -> switch (item) {
-            case AutopilotFrontierItem.DesignStoryItem design -> design.story();
-            case AutopilotFrontierItem.TaskItem task -> storiesById.get(task.storyId());
+            case AutopilotFrontierItem.StoryRunItem run -> run.story();
         };
-        Function<AutopilotFrontierItem, Epic> epicOf = item -> {
-            Story s = storyOf.apply(item);
-            return s == null ? null : epicsById.get(s.getEpicId());
-        };
+        Function<AutopilotFrontierItem, Epic> epicOf =
+                item -> epicsById.get(storyOf.apply(item).getEpicId());
         Comparator<Epic> epicOrder =
                 level(startedIds, Epic::getPriority, Epic::getTargetDate, Epic::getCreatedAt, Epic::getId);
         Comparator<Story> storyOrder =
                 level(startedIds, Story::getPriority, Story::getTargetDate, Story::getCreatedAt, Story::getId);
-        Comparator<Task> taskOrder = Comparator.<Task, Integer>comparing(t -> priorityRank(t.getPriority()))
-                .thenComparing(Task::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder()))
-                .thenComparing(Task::getId);
-        return Comparator.comparing(epicOf, Comparator.nullsLast(epicOrder))
-                .thenComparing(storyOf, Comparator.nullsLast(storyOrder))
-                .thenComparingInt(TaskOrderingStrategy::kindRank)
-                .thenComparing(TaskOrderingStrategy::taskOf, Comparator.nullsFirst(taskOrder));
-    }
-
-    private static int kindRank(AutopilotFrontierItem item) {
-        return switch (item) {
-            case AutopilotFrontierItem.DesignStoryItem design -> 0;
-            case AutopilotFrontierItem.TaskItem task -> 1;
-        };
-    }
-
-    private static Task taskOf(AutopilotFrontierItem item) {
-        return item instanceof AutopilotFrontierItem.TaskItem taskItem ? taskItem.task() : null;
+        return Comparator.comparing(epicOf, Comparator.nullsLast(epicOrder)).thenComparing(storyOf, storyOrder);
     }
 
     private static <C> Comparator<C> level(
