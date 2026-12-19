@@ -107,7 +107,7 @@ public class DecisionControllerTest extends SharedContextTest {
 
     @Test
     void submitDecision_validDecision_returns200() throws Exception {
-        when(service.submitDecision(runId, nodeExecId, "approve")).thenReturn("approve");
+        when(service.submitDecision(runId, nodeExecId, "approve", null)).thenReturn("approve");
 
         Map<String, String> body = Map.of("decision", "approve");
 
@@ -120,7 +120,7 @@ public class DecisionControllerTest extends SharedContextTest {
 
     @Test
     void submitDecision_invalidDecision_returns400() throws Exception {
-        when(service.submitDecision(runId, nodeExecId, "bad-value"))
+        when(service.submitDecision(runId, nodeExecId, "bad-value", null))
                 .thenThrow(new BadRequestException("Invalid decision: 'bad-value'. Valid options: [approve, reject]"));
 
         Map<String, String> body = Map.of("decision", "bad-value");
@@ -130,6 +130,20 @@ public class DecisionControllerTest extends SharedContextTest {
                         .content(objectMapper.writeValueAsString(body)))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("Invalid decision")));
+    }
+
+    /** The driver reports a passing commit check in the same body; the service decides whether the pass stands. */
+    @Test
+    void submitDecision_passesTheCommitChecksReportThrough() throws Exception {
+        when(service.submitDecision(runId, nodeExecId, "passed", "passed")).thenReturn("passed");
+
+        Map<String, String> body = Map.of("decision", "passed", "storyCommitCheck", "passed");
+
+        mockMvc.perform(put("/internal/runs/" + runId + "/node-executions/" + nodeExecId + "/decision")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.decision").value("passed"));
     }
 
     @Test
