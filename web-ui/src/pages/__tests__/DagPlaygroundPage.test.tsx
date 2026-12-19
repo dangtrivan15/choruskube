@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import DagPlaygroundPage from "@/pages/DagPlaygroundPage";
 import { DAG_FIXTURES } from "@/lib/fixtures/dagFixtures";
@@ -17,6 +18,14 @@ describe("DagPlaygroundPage", () => {
     });
     expect(await screen.findByTestId("dag-fixture-picker")).toHaveValue("story_run");
     expect(screen.getByTestId("mock-run-dag")).toHaveAttribute("data-selected", "supervisor");
+  });
+
+  it("clears ?node= when the fixture changes, since the id belongs to the old fixture", async () => {
+    renderWithProviders(<DagPlaygroundPage />, {
+      initialEntries: ["/dev/dag-playground?fixture=story_run&node=supervisor"],
+    });
+    await userEvent.selectOptions(await screen.findByTestId("dag-fixture-picker"), "sparse_chain");
+    expect(screen.getByTestId("mock-run-dag")).toHaveAttribute("data-selected", "");
   });
 
   it("offers every fixture, the declared ones and the legacy one", async () => {

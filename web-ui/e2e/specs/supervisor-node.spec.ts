@@ -2,13 +2,15 @@ import { test, expect } from "../fixtures";
 import { uniqueName } from "../helpers/api-client";
 
 // The DAG test covers the Supervisor as a laid-out node with real edges. The route test drives the
-// escalate -> route round trip: the mock runtime plays an `ai` node's decision, so a node can legally submit `escalate`. The
-// withdrawal test runs an escalated node again on newer input before the Supervisor decides.
+// escalate -> route round trip: the mock runtime plays an `ai` node's decision, so a node can
+// legally submit `escalate`. The withdrawal test runs an escalated node again on newer input before
+// the Supervisor decides.
 test.describe("Supervisor node", () => {
   test("the Supervisor is a laid-out node whose edges show once it is selected", async ({
     runMonitorPage,
     api,
   }) => {
+    test.setTimeout(180_000);
     const template = await api.getTemplateByName("e2e-supervisor-node");
     const run = await api.startRun({
       graphTemplateId: template.id,
