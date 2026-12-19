@@ -45,9 +45,12 @@ echo '{}' > "$PROG/repo-sessions/mcp.json"
 jq -n --arg p "$PROG/progress.jsonl" '{max_turns: 5, progress_file: $p, repo_sessions: true,
   repos: [{name: "r", local_path: "/workspace/repo/r"}]}' > "$ST/node-request.json"
 
+sleep 300 & PULSE_PID=$!; disown; echo "$PULSE_PID" > "$ST/pulse.pid"
 run_claude_reset() { HOME="$HM" CLAUDE_RT_STATE="$ST" bash "$CLAUDE" reset; }
 RC=0; OUT=$(run_claude_reset 2>&1) || RC=$?
 [ "$RC" = 0 ] && ok "claude reset exits 0" || fail "claude reset exits 0 ($RC)"
+for _ in $(seq 50); do kill -0 "$PULSE_PID" 2>/dev/null || break; sleep 0.1; done
+kill -0 "$PULSE_PID" 2>/dev/null && { kill "$PULSE_PID" 2>/dev/null || true; fail "claude reset stops a running pulse"; } || ok "claude reset stops a running pulse"
 [ -z "$(ls -A "$HM/.claude/projects")" ] && ok "claude transcripts are gone" || fail "claude transcripts are gone"
 [ -d "$HM/.claude/projects" ] && ok "claude projects dir stays" || fail "claude projects dir stays"
 [ ! -e "$ST" ] && ok "claude adapter state is gone" || fail "claude adapter state is gone"

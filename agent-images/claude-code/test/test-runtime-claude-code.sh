@@ -124,7 +124,11 @@ printf '%s|%s\n' "$([ "${ANTHROPIC_BASE_URL:-}" = "${EXPECT_URL:-unset}" ] && ec
 if [ -n "${FAKE_SUBAGENT_LINES:-}" ]; then
   cat "$CLAUDE_RT_STATE/pulse.pid" > "$TESTDIR_PULSE_PID" 2>/dev/null || true
   d="$HOME/.claude/projects/-fake/sess-1/subagents"; mkdir -p "$d"
-  for _ in $(seq "$FAKE_SUBAGENT_LINES"); do echo '{}' >> "$d/agent-x.jsonl"; sleep 1; done
+  # Writes until the pulse file shows two lines (bounded), so the test waits on a condition, not a count.
+  for _ in $(seq "$FAKE_SUBAGENT_LINES"); do
+    echo '{}' >> "$d/agent-x.jsonl"; sleep 1
+    [ "$(wc -l < "$PULSE_SEEN_FILE" 2>/dev/null | tr -d ' ')" -ge 2 ] 2>/dev/null && break
+  done
 fi
 printf '%s\n' "${FAKE_STREAM:-}"
 echo "fake claude stderr" >&2
@@ -330,10 +334,11 @@ echo x >> "$PJ/-w/notes.txt"; claude_rt_pulse_once "$PJ" "$PULSE" "$PST"
 [ "$(tail -1 "$PULSE" | jq -c .)" = '{"transcript_lines":1}' ] && ok "pulse: each line is {transcript_lines:N}" || fail "pulse: line shape $(tail -1 "$PULSE")"
 mkreq '"deep"' null null false null '[]'
 rm -f "$TESTDIR/prog/transcripts-pulse.jsonl"
-TESTDIR_PULSE_PID="$TESTDIR/pulse.pid.seen" FAKE_SUBAGENT_LINES=4 CLAUDE_RT_PULSE_SECS=1 runit "$(stream "$INIT" "$OKR")"
+PULSE_SEEN_FILE="$TESTDIR/prog/transcripts-pulse.jsonl" TESTDIR_PULSE_PID="$TESTDIR/pulse.pid.seen" FAKE_SUBAGENT_LINES=20 CLAUDE_RT_PULSE_SECS=1 runit "$(stream "$INIT" "$OKR")"
 [ "$(wc -l < "$TESTDIR/prog/transcripts-pulse.jsonl" | tr -d ' ')" -ge 2 ] \
   && ok "run: subagent output while the stream is silent reaches the pulse file" || fail "run: pulse file"
-[ ! -e "$ST/pulse.pid" ] && ! kill -0 "$(cat "$TESTDIR/pulse.pid.seen")" 2>/dev/null \
+PULSE_N=$(wc -l < "$TESTDIR/prog/transcripts-pulse.jsonl" | tr -d ' '); echo '{}' >> "$HM/.claude/projects/-fake/sess-1/subagents/agent-x.jsonl"; sleep 2.5
+[ -s "$TESTDIR/pulse.pid.seen" ] && [ ! -e "$ST/pulse.pid" ] && [ "$(wc -l < "$TESTDIR/prog/transcripts-pulse.jsonl" | tr -d ' ')" = "$PULSE_N" ] \
   && ok "run: the pulse stops when run returns" || fail "run: pulse left running"
 # The neutral heartbeat posts on the pulse alone: progress.jsonl's own count is primed as already seen.
 HB="$(dirname "$ADAPTER")/../agent-base/send-heartbeat"; HBLOG="$TESTDIR/hb.curl"; : > "$HBLOG"

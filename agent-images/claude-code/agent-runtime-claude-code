@@ -264,7 +264,8 @@ claude_rt_start_pulse() {
 claude_rt_stop_pulse() {
   local pid
   pid=$(cat "$CLAUDE_RT_STATE/pulse.pid" 2>/dev/null || true)
-  case "$pid" in '' | *[!0-9]*) ;; *) kill "$pid" 2>/dev/null || true ;; esac
+  # The loop's in-flight sleep is its child and would outlive it for a full interval.
+  case "$pid" in '' | *[!0-9]*) ;; *) pkill -P "$pid" 2>/dev/null || true; kill "$pid" 2>/dev/null || true ;; esac
   rm -f "$CLAUDE_RT_STATE/pulse.pid"
   return 0
 }
@@ -512,6 +513,7 @@ claude_rt_import_session() {
 # skills, CLAUDE.md and credentials stay.
 claude_rt_reset() {
   local pid d clone
+  claude_rt_stop_pulse
   # The repo-session dir sits beside the saved request's progress file: read it before the state goes.
   # A null progress file would leave a relative path, and rm -rf would then run against the cwd.
   if claude_rt_load_saved_request 2>/dev/null && [ -n "$RT_PROGRESS_FILE" ] && case "$RS_DIR" in /*) true ;; *) false ;; esac \
