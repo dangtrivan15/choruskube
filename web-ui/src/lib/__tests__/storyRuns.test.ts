@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isStoryRun, mergedCount, shortRunId, storyRunNote, storyTaskStateTone } from "@/lib/storyRuns";
+import { isStoryRun, mergedCount, storyRunOpen, shortRunId, storyRunNote, storyTaskStateTone } from "@/lib/storyRuns";
 import type { StoryRunTaskResponse, StoryTaskState } from "@/lib/types";
 
 const runWith = (o: Record<string, unknown>) => ({
@@ -43,5 +43,16 @@ describe("storyRuns", () => {
       "success",
     ]);
     expect(mergedCount([row("merged"), row("built"), row("merged")])).toEqual({ merged: 2, total: 3 });
+  });
+});
+
+describe("storyRunOpen", () => {
+  it("is true only when the open run is the latest story run", () => {
+    const latestRun = { id: "r1", status: "running" };
+    expect(storyRunOpen({ openDesignRunId: "r1", latestRun })).toBe(true);
+    expect(storyRunOpen({ openDesignRunId: "d1", latestRun })).toBe(false);
+    expect(storyRunOpen({ openDesignRunId: null, latestRun })).toBe(false);
+    expect(storyRunOpen({ openDesignRunId: "r1", latestRun: null })).toBe(false);
+    expect(storyRunOpen({ openDesignRunId: "r1" })).toBe(false);
   });
 });

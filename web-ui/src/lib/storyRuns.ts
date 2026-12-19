@@ -1,9 +1,17 @@
 import type { StatusTone } from "@/lib/statusColors";
-import type { RunResponse, StoryRunTaskResponse, StoryTaskState, TaskStoryRunRef } from "@/lib/types";
+import type { RunResponse, StoryResponse, StoryRunTaskResponse, StoryTaskState, TaskStoryRunRef } from "@/lib/types";
 
 /** A story run is the one whose graph has a node that seeds the Story's Task set. */
 export function isStoryRun(run: Pick<RunResponse, "graphSnapshot">): boolean {
   return (run.graphSnapshot?.nodes ?? []).some((n) => n.config_overrides?.story_task_set === "seed");
+}
+
+/**
+ * `openDesignRunId` counts every open run of the Story, a story run included; this is true when
+ * that open run is the Story's latest story run.
+ */
+export function storyRunOpen(story: Pick<StoryResponse, "openDesignRunId" | "latestRun">): boolean {
+  return story.openDesignRunId != null && story.openDesignRunId === story.latestRun?.id;
 }
 
 export function shortRunId(runId: string): string {

@@ -28,6 +28,7 @@ import {
 } from "@/hooks/useStorySpec";
 import { apiErrorMessage } from "@/lib/api";
 import { revisionEndedWithoutVersion } from "@/lib/storyConflicts";
+import { storyRunOpen as isStoryRunOpen } from "@/lib/storyRuns";
 import type { StoryConflictResponse, StoryResponse, StorySpecResponse } from "@/lib/types";
 
 /** Matches `StoryReviseRequest`'s server-side `@Size(max = 20000)`. */
@@ -44,7 +45,7 @@ interface StorySpecPanelProps {
 export default function StorySpecPanel({ story }: StorySpecPanelProps) {
   const hasSpec = story.specVersion != null;
   // `openDesignRunId` also holds a story run, which is not a design run.
-  const storyRunOpen = story.openDesignRunId != null && story.openDesignRunId === story.latestRun?.id;
+  const storyRunOpen = isStoryRunOpen(story);
   const designInFlight = !hasSpec && story.openDesignRunId != null && !storyRunOpen;
 
   // The Story already says whether a spec exists, so a known-absent spec is not fetched for its 404.

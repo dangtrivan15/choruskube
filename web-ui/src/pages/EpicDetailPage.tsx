@@ -86,8 +86,8 @@ export default function EpicDetailPage() {
     if (!list) return list;
     // `readyTaskCount`, not `readiness === "READY"`: readiness describes the Story's dependencies,
     // so a Story whose Tasks have all shipped is still READY and would survive this filter. The
-    // count is the same predicate the server applies to `readyItemCount` and the Autopilot applies
-    // to the Stories it starts, so all three surfaces agree on what "ready to start" means.
+    // count is the same predicate the server applies to `readyItemCount`, so the filter and the
+    // Epic's ready count agree on what "ready to start" means.
     if (readyOnly) list = list.filter((s) => (s.readyTaskCount ?? 0) > 0);
     if (priorityFilter) list = list.filter((s) => s.priority === priorityFilter);
     if (storySort?.field === "priority") {

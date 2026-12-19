@@ -145,6 +145,7 @@ describe("StoryDetailPage", () => {
 
     const panel = screen.getByTestId("story-spec-panel");
     expect(panel).toHaveTextContent("spec panel for story-1");
+    expect(screen.getByTestId("story-run-controls")).toHaveTextContent("story-1");
     const description = screen.getByTestId("story-detail-description");
     const tasks = screen.getByTestId("task-list");
     expect(description.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

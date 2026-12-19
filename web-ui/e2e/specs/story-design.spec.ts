@@ -2,7 +2,7 @@ import { test, expect } from "../fixtures";
 import { uniqueName } from "../helpers/api-client";
 
 /**
- * Designing a Story from its page. The Design button starts a Story Design run on
+ * A Story Design run, started through the API, as the Story page shows it. It runs on
  * E2eTestDataSeeder's mock copy: mock-agent.sh drafts the spec (story_spec_draft) and reviews it
  * (story_spec_review), and approving the run's gate records the spec as the Story's v1.
  */

@@ -121,18 +121,16 @@ describe("StorySpecPanel", () => {
         <StorySpecPanel
           story={makeStory({
             openDesignRunId: "story-run-1",
-            specUnderRevision: true,
             latestRun: { id: "story-run-1", status: "running" },
           })}
         />
       );
 
       expect(screen.queryByTestId("story-spec-design-in-progress")).not.toBeInTheDocument();
-      expect(screen.queryByTestId("story-spec-revision-banner")).not.toBeInTheDocument();
       expect(screen.getByTestId("story-spec-empty")).toBeInTheDocument();
     });
 
-    it("links the first design run instead of offering Design while it is in flight", () => {
+    it("links the first design run while it is in flight", () => {
       renderWithProviders(<StorySpecPanel story={makeStory({ openDesignRunId: "design-run-1" })} />);
 
       expect(screen.queryByTestId("story-spec-design-button")).not.toBeInTheDocument();
@@ -145,6 +143,22 @@ describe("StorySpecPanel", () => {
     beforeEach(() => {
       mockUseStorySpec.mockReturnValue({ data: makeSpec(), isLoading: false, isError: false });
       mockUseStorySpecVersions.mockReturnValue({ data: versions });
+    });
+
+    it("does not call a story run a revision", () => {
+      renderWithProviders(
+        <StorySpecPanel
+          story={makeStory({
+            specVersion: 1,
+            specUnderRevision: true,
+            openDesignRunId: "story-run-1",
+            latestRun: { id: "story-run-1", status: "running" },
+          })}
+        />
+      );
+
+      expect(screen.queryByTestId("story-spec-revision-banner")).not.toBeInTheDocument();
+      expect(screen.getByTestId("markdown-viewer")).toBeInTheDocument();
     });
 
     it("renders the current spec through MarkdownViewer and offers Revise", () => {
