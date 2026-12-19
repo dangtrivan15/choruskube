@@ -265,14 +265,15 @@ describe("computeElkLayout — edge kinds", () => {
     expect(new Set(chain.map((id) => r.nodes.get(id)!.x)).size).toBe(1);
     for (const e of storyRun.edges.filter((e) => e.kind === "forward" || e.kind === "end"))
       expect(r.nodes.get(e.target_node_id)!.y).toBeGreaterThan(r.nodes.get(e.source_node_id)!.y);
-    expect(r.edges.get(elkEdgeId("plan", "approve_plan", "ready"))!.label!.width).toBe(
-      Math.ceil(5 * 5.4) + 14 + 12,
-    );
+    const ready = r.edges.get(elkEdgeId("plan", "approve_plan", "ready"))!;
+    expect(ready.label!.width).toBe(Math.ceil(5 * 5.4) + 14 + 12);
   });
 
   it("routes a send-back between left sides and a self-loop over bottom and top", async () => {
     const r = await computeElkLayout(storyRun);
-    const t = r.nodes.get("test")!, b = r.nodes.get("build")!, rv = r.nodes.get("review")!;
+    const t = r.nodes.get("test")!;
+    const b = r.nodes.get("build")!;
+    const rv = r.nodes.get("review")!;
     const sb = r.edges.get(elkEdgeId("test", "build", "failed"))!.points;
     expect(sb[0]).toEqual({ x: t.x, y: t.y + H / 2 });
     expect(sb[sb.length - 1]).toEqual({ x: b.x, y: b.y + H / 2 });
@@ -294,7 +295,9 @@ describe("computeElkLayout — edge kinds", () => {
 
   it("routes hub edges through the gaps between layers", async () => {
     const r = await computeElkLayout(storyRun);
-    const hub = r.nodes.get("supervisor")!, review = r.nodes.get("review")!, build = r.nodes.get("build")!;
+    const hub = r.nodes.get("supervisor")!;
+    const review = r.nodes.get("review")!;
+    const build = r.nodes.get("build")!;
     const esc = r.edges.get(elkEdgeId("review", "supervisor", "escalate"))!;
     expect(esc).toEqual(routeHubEdge("escalate", review, hub));
     expect(esc.points[2]).toEqual({ x: review.x + W + 8, y: review.y - 8 });
@@ -322,5 +325,54 @@ describe("computeElkLayout — edge kinds", () => {
     const ghost = { template_edge_id: "x", source_node_id: "ghost", target_node_id: "a", condition: null };
     const r = await computeElkLayout({ ...linearSnapshot, edges: [...linearSnapshot.edges, ghost] });
     expect(r.edges.has(elkEdgeId("ghost", "a", null))).toBe(false);
+  });
+
+  it("skips a hub edge whose far endpoint is missing instead of throwing", async () => {
+    const r = await computeElkLayout({
+      nodes: [snapNode("a"), snapNode("b"), snapNode("supervisor", { routing_hub: true })],
+      edges: [
+        snapEdge("a", "b", "ok", "forward"),
+        snapEdge("a", "supervisor", "escalate", "escalate"),
+        snapEdge("supervisor", "ghost", "route:ghost", "re_route"),
+        snapEdge("a", "ghost_hub", "escalate", "escalate"),
+      ],
+    });
+    expect(r.edges.has(elkEdgeId("supervisor", "ghost", "route:ghost"))).toBe(false);
+    expect(r.edges.has(elkEdgeId("a", "ghost_hub", "escalate"))).toBe(false);
+    expect(r.edges.has(elkEdgeId("a", "supervisor", "escalate"))).toBe(true);
+  });
+
+  it("places a snapshot of only hub nodes at a finite position", async () => {
+    const r = await computeElkLayout({ nodes: [snapNode("supervisor", { routing_hub: true })], edges: [] });
+    expect(r.nodes.get("supervisor")).toEqual({ x: 64, y: 0 });
+  });
+
+  it("lets forward edges, not a send-back declared first, decide the layers", async () => {
+    const r = await computeElkLayout({
+      nodes: [snapNode("c"), snapNode("b"), snapNode("a")],
+      edges: [
+        snapEdge("c", "a", "back", "send_back"),
+        snapEdge("a", "b", "x", "forward"),
+        snapEdge("b", "c", "y", "forward"),
+      ],
+    });
+    expect(r.nodes.get("a")!.y).toBeLessThan(r.nodes.get("b")!.y);
+    expect(r.nodes.get("b")!.y).toBeLessThan(r.nodes.get("c")!.y);
+  });
+
+  it("reverses each send-back once when two share a node pair", async () => {
+    const r = await computeElkLayout({
+      nodes: [snapNode("a"), snapNode("b")],
+      edges: [
+        snapEdge("a", "b", "go", "forward"),
+        snapEdge("b", "a", "one", "send_back"),
+        snapEdge("b", "a", "two", "send_back"),
+      ],
+    });
+    for (const c of ["one", "two"]) {
+      const pts = r.edges.get(elkEdgeId("b", "a", c))!.points;
+      expect(pts[0].y).toBe(r.nodes.get("b")!.y + H / 2);
+      expect(pts[pts.length - 1].y).toBe(r.nodes.get("a")!.y + H / 2);
+    }
   });
 });

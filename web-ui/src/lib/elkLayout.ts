@@ -38,6 +38,9 @@ const RE_ROUTE_LANE = 20;
 /** Jog out of a node's right side, and offset into the gap above or below a layer. */
 const JOG = 8;
 const GAP_OFFSET = 8;
+const HUB_LABEL_HEIGHT = 18;
+/** Vertical space between stacked Supervisors. */
+const HUB_ROW_GAP = 48;
 
 /**
  * Conservative width estimate for an edge-condition label, in pixels.
@@ -169,7 +172,7 @@ export async function computeElkLayout(
                     id: `${id}:label`,
                     text: e.condition ?? "",
                     width: labelWidth,
-                    height: 18,
+                    height: HUB_LABEL_HEIGHT,
                   } satisfies ElkLabel,
                 ],
               }
@@ -181,11 +184,12 @@ export async function computeElkLayout(
   const laidOut = await elk.layout(elkGraph);
   const result = extractLayoutResult(laidOut);
 
+  const reversed = new Set<string>();
   for (const e of snapshot.edges) {
     if (!edgePorts(e, declared).elkReversed) continue;
-    const route = result.edges.get(elkEdgeId(e.source_node_id, e.target_node_id, e.condition));
-    if (route) route.points.reverse();
+    reversed.add(elkEdgeId(e.source_node_id, e.target_node_id, e.condition));
   }
+  for (const id of reversed) result.edges.get(id)?.points.reverse();
 
   if (hubs.length > 0) placeHubs(snapshot, hubs.map((h) => h.template_node_id), result);
   return result;
@@ -196,6 +200,7 @@ function placeHubs(snapshot: GraphSnapshot, hubIds: string[], result: ElkLayoutR
   const laid = [...result.nodes.values()];
   const routes = [...result.edges.values()];
   const right = Math.max(
+    0,
     ...laid.map((p) => p.x + ELK_NODE_WIDTH),
     ...routes.flatMap((r) => r.points.map((p) => p.x)),
     ...routes.flatMap((r) => (r.label ? [r.label.x + r.label.width] : [])),
@@ -203,7 +208,7 @@ function placeHubs(snapshot: GraphSnapshot, hubIds: string[], result: ElkLayoutR
   const ys = laid.map((p) => p.y);
   const midY = laid.length > 0 ? Math.round((Math.min(...ys) + Math.max(...ys)) / 2) : 0;
   hubIds.forEach((id, i) => {
-    result.nodes.set(id, { x: right + HUB_GAP, y: midY + i * (ELK_NODE_HEIGHT + 48) });
+    result.nodes.set(id, { x: right + HUB_GAP, y: midY + i * (ELK_NODE_HEIGHT + HUB_ROW_GAP) });
   });
 
   const hubSet = new Set(hubIds);
@@ -238,7 +243,10 @@ export function routeHubEdge(
         { x: hub.x - ESCALATE_LANE, y: hy },
         { x: hub.x, y: hy },
       ],
-      label: { x: hub.x - 47, y: node.y - 17, width: GLYPH_LABEL_WIDTH, height: 18 },
+      label: { x: hub.x - ESCALATE_LANE - GLYPH_LABEL_WIDTH / 2,
+        y: node.y - GAP_OFFSET - HUB_LABEL_HEIGHT / 2,
+        width: GLYPH_LABEL_WIDTH,
+        height: HUB_LABEL_HEIGHT, },
     };
   }
   return {
@@ -250,7 +258,10 @@ export function routeHubEdge(
       { x: right + JOG, y: cy },
       { x: right, y: cy },
     ],
-    label: { x: hub.x - 27, y: node.y + ELK_NODE_HEIGHT - 1, width: GLYPH_LABEL_WIDTH, height: 18 },
+    label: { x: hub.x - RE_ROUTE_LANE - GLYPH_LABEL_WIDTH / 2,
+      y: node.y + ELK_NODE_HEIGHT + GAP_OFFSET - HUB_LABEL_HEIGHT / 2,
+      width: GLYPH_LABEL_WIDTH,
+      height: HUB_LABEL_HEIGHT, },
   };
 }
 
