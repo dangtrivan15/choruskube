@@ -16,6 +16,7 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.choruskube.core.SharedContextTest;
+import com.choruskube.core.StoryRunFixtures;
 import com.choruskube.core.StorySpecFixtures;
 import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.dto.EpicRequest;
@@ -248,16 +249,22 @@ class ArtifactRetentionServiceTest extends SharedContextTest {
         StorySpecFixtures.insertUncaptured(jdbc, story.id(), uncaptured);
         StoryResponse unrecordedStory = makeStory("retention-design-unrecorded");
         UUID unrecorded = designRun(unrecordedStory.id(), WorkflowRunStatus.completed, daysAgo(300));
+        StoryRunFixtures.approvePlan(jdbc, unrecorded);
+        StoryResponse unrecordableStory = makeStory("retention-design-unrecordable");
+        UUID unrecordable = designRun(unrecordableStory.id(), WorkflowRunStatus.completed, daysAgo(300));
         StoryResponse capturedStory = makeStory("retention-design-captured");
         UUID captured = designRun(capturedStory.id(), WorkflowRunStatus.completed, daysAgo(300));
         specService.recordApproved(capturedStory.id(), captured, "# Spec", "Review");
         StoryResponse failedStory = makeStory("retention-design-failed");
         UUID failed = designRun(failedStory.id(), WorkflowRunStatus.failed, daysAgo(300));
 
-        assertThat(retention(PERIOD).expireDue()).isEqualTo(2);
+        assertThat(retention(PERIOD).expireDue()).isEqualTo(3);
 
         assertThat(expiredAt(uncaptured)).isNull();
         assertThat(expiredAt(unrecorded)).isNull();
+        assertThat(expiredAt(unrecordable))
+                .as("no approved plan, so nothing will record it")
+                .isNotNull();
         assertThat(expiredAt(captured)).isNotNull();
         assertThat(expiredAt(failed)).isNotNull();
     }
@@ -278,6 +285,7 @@ class ArtifactRetentionServiceTest extends SharedContextTest {
         UUID open = openRun(WorkflowRunStatus.awaiting_human);
         StoryResponse story = makeStory("retention-now-unrecorded");
         UUID unrecorded = designRun(story.id(), WorkflowRunStatus.completed, daysAgo(1));
+        StoryRunFixtures.approvePlan(jdbc, unrecorded);
 
         assertThatThrownBy(() -> retention(null).expireNow(open)).isInstanceOf(ConflictException.class);
         assertThatThrownBy(() -> retention(null).expireNow(unrecorded)).isInstanceOf(ConflictException.class);

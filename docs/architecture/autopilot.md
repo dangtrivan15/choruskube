@@ -338,7 +338,10 @@ Four details are easy to remove by accident:
   an explicit refresh re-reads it, and the run's `story_request` is composed from it.
 - **The open-run guard also holds a completed run.** Until the reconciler records a completed
   run's plan as the Story's next version, the Story counts as having an open run: a run started
-  in that gap would plan without the plan the finished run approved.
+  in that gap would plan without the plan the finished run approved. A completed run with no plan
+  to record (no Approve Plan approval after a Plan pass, as when the Supervisor routes Plan
+  straight to Build) holds nothing: the guard, the reconciler and retention read the one rule the
+  record reads (`WorkflowRunRepository.RECORDABLE`), so no Story waits on a run that cannot record.
 - **The attribution is stamped on a re-fetch.** `CreateRunRequest` carries neither
   `story_id` nor `autopilot_id`, so both are set on the run after `startRun` returns.
   `autopilotId` is `null` for a manual start, and that null is how the Autopilot tells

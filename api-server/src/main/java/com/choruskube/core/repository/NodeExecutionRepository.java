@@ -72,8 +72,26 @@ public interface NodeExecutionRepository
     Optional<NodeExecution> findFirstByWorkflowRunIdAndLabelAndStatusOrderByIterationDesc(
             UUID workflowRunId, String label, NodeExecutionStatus status);
 
-    Optional<NodeExecution> findFirstByWorkflowRunIdAndLabelAndStatusAndDecisionOrderByIterationDesc(
-            UUID workflowRunId, String label, NodeExecutionStatus status, String decision);
+    /**
+     * A completed Plan pass {@code p} that an approval completed after. Approve Plan shows the newest
+     * completed pass and none completes while it waits, so the newest such {@code p} is what the last
+     * approval adopted; {@link WorkflowRunRepository#RECORDABLE} reads the same rule.
+     */
+    String APPROVED_PLAN_PASS = """
+            p.label = :#{T(com.choruskube.core.config.StoryRunGraph).PLAN}
+              and p.status = :#{T(com.choruskube.core.model.enums.NodeExecutionStatus).completed}
+              and exists (select 1 from NodeExecution g
+                          where g.workflowRunId = p.workflowRunId
+                            and g.label = :#{T(com.choruskube.core.config.StoryRunGraph).APPROVE_PLAN}
+                            and g.status = :#{T(com.choruskube.core.model.enums.NodeExecutionStatus).completed}
+                            and g.decision = :#{T(com.choruskube.core.config.StoryRunGraph).APPROVED}
+                            and g.completedAt > p.completedAt)
+            """;
+
+    /** The run's approved Plan passes, newest first: the first is the plan a story run records. */
+    @Query("select p from NodeExecution p where p.workflowRunId = :runId and " + APPROVED_PLAN_PASS
+            + " order by p.iteration desc")
+    List<NodeExecution> findApprovedPlanPasses(@Param("runId") UUID runId);
 
     boolean existsByJobSecretHash(String jobSecretHash);
 

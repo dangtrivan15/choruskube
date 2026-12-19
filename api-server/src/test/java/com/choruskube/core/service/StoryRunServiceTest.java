@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.choruskube.core.SharedContextTest;
+import com.choruskube.core.StoryRunFixtures;
 import com.choruskube.core.StorySpecFixtures;
 import com.choruskube.core.TaskRunFixtures;
 import com.choruskube.core.config.GraphIds;
@@ -195,10 +196,12 @@ class StoryRunServiceTest extends SharedContextTest {
                 .hasMessageContaining(design.toString());
     }
 
-    /** Until its spec version is recorded, a new run would plan without what the finished one approved. */
+    /** Until its approved plan is recorded, a new run would plan without what the finished one approved. */
     @Test
     void aCompletedRunWhoseSpecIsNotRecordedYet_holdsTheStory() {
         UUID first = service.start(storyId).id();
+        entityManager.flush();
+        StoryRunFixtures.approvePlan(jdbc, first);
         setStatus(first, WorkflowRunStatus.completed);
 
         assertThatThrownBy(() -> service.start(storyId))

@@ -21,9 +21,17 @@ import org.springframework.transaction.annotation.Transactional;
 public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, UUID>, JpaSpecificationExecutor<WorkflowRun> {
 
     /**
+     * A completed story run {@code r} still to be recorded has the Plan pass its record reads; one
+     * without records nothing, so it holds no Story and its tree may expire. The hold, the
+     * reconciler's scan and retention all read this, so none can wait on a run the record refuses.
+     */
+    String RECORDABLE = "exists (select 1 from NodeExecution p where p.workflowRunId = r.id and "
+            + NodeExecutionRepository.APPROVED_PLAN_PASS + ")";
+
+    /**
      * Closed runs whose tree retention may delete: not yet expired, and with no reader still due to
-     * read the tree — a design run whose version has not captured its review, or a completed design
-     * run not yet recorded as a version. Both expirable queries share it, so the skips cannot diverge.
+     * read the tree — a run whose version has not captured its review, or a completed story run whose
+     * plan is still to be recorded. Both expirable queries share it, so the skips cannot diverge.
      */
     String EXPIRABLE = """
             select r.id from WorkflowRun r
@@ -33,8 +41,8 @@ public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, UUID>,
               and not exists (select 1 from StorySpecVersion v where v.runId = r.id and v.reviewCapturedAt is null)
               and not (r.storyId is not null
                        and r.status = :#{T(com.choruskube.core.model.enums.WorkflowRunStatus).completed}
-                       and not exists (select 1 from StorySpecVersion v where v.runId = r.id))
-            """;
+                       and not exists (select 1 from StorySpecVersion v where v.runId = r.id)
+                       and\s""" + RECORDABLE + ")\n";
 
     @Query(EXPIRABLE + " and r.completedAt < :cutoff order by r.completedAt")
     List<UUID> findExpirable(
@@ -104,8 +112,9 @@ public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, UUID>,
             Collection<UUID> taskIds, Collection<WorkflowRunStatus> statuses);
 
     /**
-     * A design run stays open past {@code completed} until its spec version is recorded: until
-     * then the Story shows no new version, and a start in that gap would revise a stale spec.
+     * A story run stays open past {@code completed} until its plan is recorded as a version: a start
+     * in that gap would plan without the plan the finished run approved. A run with no plan to record
+     * is not held.
      */
     @Query("""
             select r from WorkflowRun r
@@ -113,8 +122,8 @@ public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, UUID>,
               and r.deletedAt is null
               and (r.status in :active
                    or (r.status = :completed
-                       and not exists (select 1 from StorySpecVersion v where v.runId = r.id)))
-            """)
+                       and not exists (select 1 from StorySpecVersion v where v.runId = r.id)
+                       and\s""" + RECORDABLE + "))")
     List<WorkflowRun> findOpenDesignRuns(
             @Param("storyIds") Collection<UUID> storyIds,
             @Param("active") Collection<WorkflowRunStatus> active,
@@ -137,13 +146,14 @@ public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, UUID>,
     List<WorkflowRun> findNewestOfGraphPerStory(
             @Param("storyIds") Collection<UUID> storyIds, @Param("graphId") String graphId);
 
+    /** Completed story runs whose approved plan is still to be recorded as their Story's next version. */
     @Query("""
             select r from WorkflowRun r
             where r.storyId is not null
               and r.status = :#{T(com.choruskube.core.model.enums.WorkflowRunStatus).completed}
               and r.deletedAt is null
               and not exists (select 1 from StorySpecVersion v where v.runId = r.id)
-            """)
+              and\s""" + RECORDABLE)
     List<WorkflowRun> findCompletedDesignRunsWithoutVersion();
 
     /**

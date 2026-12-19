@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.choruskube.core.SharedContextTest;
+import com.choruskube.core.StoryRunFixtures;
 import com.choruskube.core.StorySpecFixtures;
 import com.choruskube.core.config.OrgSecurity;
 import com.choruskube.core.dto.EpicRequest;
@@ -173,6 +174,8 @@ class StorySpecControllerTest extends SharedContextTest {
         StoryResponse story = makeStory("spec-story-unrecorded", "Story");
         approveSpec(story.id());
         RunResponse revision = storyRunService.start(story.id());
+        entityManager.flush();
+        StoryRunFixtures.approvePlan(jdbc, revision.id());
         WorkflowRun run = runRepo.findById(revision.id()).orElseThrow();
         run.setStatus(WorkflowRunStatus.completed);
         runRepo.saveAndFlush(run);

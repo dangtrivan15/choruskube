@@ -153,23 +153,14 @@ describe("StoryRunControls", () => {
     expect(screen.queryByTestId("story-start-run-button")).toBeNull();
   });
 
-  it("names another run that holds the Story and offers no start", () => {
+  it("offers a start after a completed run the server no longer reports open", () => {
     renderWithProviders(
       <StoryRunControls
-        story={story({
-          openDesignRunId: "d1",
-          latestRun: { id: "r0", status: "completed" },
-        })}
+        story={story({ latestRun: { id: "r3", status: "completed" } })}
       />,
     );
-    expect(screen.getByTestId("story-other-run-open")).toHaveTextContent(
-      "Another run holds this Story.",
-    );
-    expect(screen.getByRole("link", { name: "Open the run" })).toHaveAttribute(
-      "href",
-      "/runs/d1",
-    );
-    expect(screen.queryByTestId("story-start-run-button")).toBeNull();
+    expect(screen.getByTestId("story-start-run-button")).toBeInTheDocument();
+    expect(screen.queryByTestId("story-run-live")).toBeNull();
   });
 
   it("renders nothing for a viewer when there is nothing to explain", () => {

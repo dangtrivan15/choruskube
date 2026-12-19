@@ -470,19 +470,24 @@ public class RunService {
     /**
      * A Story's pages read its open run and its newest story run's status, and a run that fails, is
      * cancelled or ends blocked changes them with no Story write to announce it. A completed one is
-     * announced when its version is recorded.
+     * announced when its version is recorded, or now when it has no approved plan to record.
      */
     void announceEndedStoryRun(WorkflowRun run) {
-        if (run.getStoryId() == null
-                || (run.getStatus() != WorkflowRunStatus.failed
-                        && run.getStatus() != WorkflowRunStatus.cancelled
-                        && run.getStatus() != WorkflowRunStatus.blocked)) {
+        if (run.getStoryId() == null || !announcedOnEnd(run)) {
             return;
         }
         storyRepo
                 .findById(run.getStoryId())
                 .ifPresent(story -> eventPublisher.publishRoadmapItemChanged(
                         "story", story.getId(), story.getStage().name()));
+    }
+
+    private boolean announcedOnEnd(WorkflowRun run) {
+        return switch (run.getStatus()) {
+            case failed, cancelled, blocked -> true;
+            case completed -> execRepo.findApprovedPlanPasses(run.getId()).isEmpty();
+            default -> false;
+        };
     }
 
     public void retryNode(UUID runId, UUID nodeExecId) {

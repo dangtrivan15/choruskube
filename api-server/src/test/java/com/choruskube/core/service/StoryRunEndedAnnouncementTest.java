@@ -9,6 +9,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.choruskube.core.SharedContextTest;
+import com.choruskube.core.StoryRunFixtures;
+import com.choruskube.core.TaskRunFixtures;
+import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.config.WorkflowClientRegistry;
 import com.choruskube.core.dto.InternalUpdateRunStatusRequest;
 import com.choruskube.core.model.Epic;
@@ -31,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -61,6 +65,9 @@ class StoryRunEndedAnnouncementTest extends SharedContextTest {
 
     @Autowired
     private StoryRepository storyRepo;
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     @MockitoBean
     private WorkflowClientRegistry workflowClientRegistry;
@@ -122,11 +129,22 @@ class StoryRunEndedAnnouncementTest extends SharedContextTest {
 
     @Test
     void completedStoryRun_isLeftToTheVersionRecorder() {
-        WorkflowRun run = run(story.getId());
+        WorkflowRun run = storyRun();
+        StoryRunFixtures.approvePlan(jdbc, run.getId());
 
         internalRunService.updateRunStatus(run.getId(), new InternalUpdateRunStatusRequest("completed"));
 
         verify(runEventPublisher, never()).publishRoadmapItemChanged(eq("story"), any(), any());
+    }
+
+    /** No version will be recorded to announce it, and the run no longer holds the Story. */
+    @Test
+    void completedStoryRunWithNoApprovedPlan_announcesTheStory() {
+        WorkflowRun run = storyRun();
+
+        internalRunService.updateRunStatus(run.getId(), new InternalUpdateRunStatusRequest("completed"));
+
+        verify(runEventPublisher).publishRoadmapItemChanged("story", story.getId(), WorkItemStatus.backlog.name());
     }
 
     @Test
@@ -136,6 +154,13 @@ class StoryRunEndedAnnouncementTest extends SharedContextTest {
         internalRunService.updateRunStatus(run.getId(), new InternalUpdateRunStatusRequest("failed"));
 
         verify(runEventPublisher, never()).publishRoadmapItemChanged(eq("story"), any(), any());
+    }
+
+    /** A live run of the Story on the Story Run template, whose nodes an approved plan needs. */
+    private WorkflowRun storyRun() {
+        WorkflowRun run = run(story.getId());
+        run.setGraphTemplateId(TaskRunFixtures.templateId(jdbc, GraphIds.STORY_RUN));
+        return runRepo.saveAndFlush(run);
     }
 
     private WorkflowRun run(UUID storyId) {

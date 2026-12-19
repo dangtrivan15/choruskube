@@ -131,8 +131,8 @@ public class StoryRunService {
                 .orElseThrow(() -> new NotFoundException("Story not found: " + storyId));
         entityManager.refresh(story);
 
-        // Holds a completed run too until its spec version is recorded: a run started in that gap
-        // would plan without the plan the finished run approved.
+        // Holds a completed run with an approved plan too, until that plan is recorded: a run started
+        // in that gap would plan without the plan the finished run approved.
         specService.openDesignRun(storyId).ifPresent(run -> {
             throw liveRunConflict(run);
         });

@@ -793,8 +793,9 @@ export interface StoryResponse {
   /** A spec exists AND a run of the Story is open on it. */
   specUnderRevision: boolean;
   /**
-   * The Story's open run, if any, a completed one included until its plan is recorded. With
-   * `specVersion == null` it is the Story's first run; with a version, a later one (`specUnderRevision`).
+   * The Story's open run, if any, a completed one included while its approved plan is still to be
+   * recorded. With `specVersion == null` it is the Story's first run; with a version, a later one
+   * (`specUnderRevision`).
    */
   openDesignRunId: string | null;
   /** The Story's newest Story Run, any status; `null` when it has none. */

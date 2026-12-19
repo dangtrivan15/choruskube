@@ -32,14 +32,13 @@ export default function StoryRunControls({ story }: { story: StoryResponse }) {
   const [open, setOpen] = useState(false);
 
   const latest = story.latestRun ?? null;
-  // The server's start guard refuses on `openDesignRunId`, so any open run holds the Story.
+  // The server's start guard refuses while `openDesignRunId` is set, which only the Story's latest
+  // story run can do: a completed run that has no plan to record holds nothing.
   const storyRunOpen = isStoryRunOpen(story);
   const live =
     latest != null && (storyRunOpen || !isTerminalRunStatus(latest.status));
-  const otherRunOpen = !live && story.openDesignRunId != null;
-  const canStart = !live && !otherRunOpen;
 
-  const chainQuery = useBlockingChain("story", story.id, canStart);
+  const chainQuery = useBlockingChain("story", story.id, !live);
   const isBlocked = chainQuery.data?.readiness === "BLOCKED";
 
   function close() {
@@ -55,20 +54,6 @@ export default function StoryRunControls({ story }: { story: StoryResponse }) {
         title="Story run in progress"
       >
         <Link to={`/runs/${latest.id}`} className="underline">
-          Open the run
-        </Link>
-      </StatusCallout>
-    );
-  }
-
-  if (otherRunOpen) {
-    return (
-      <StatusCallout
-        tone="info"
-        data-testid="story-other-run-open"
-        title="Another run holds this Story."
-      >
-        <Link to={`/runs/${story.openDesignRunId}`} className="underline">
           Open the run
         </Link>
       </StatusCallout>

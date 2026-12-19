@@ -43,8 +43,8 @@ public class StorySpecLifecycleService {
     private final RunScopeBinder runScopeBinder;
     private final RunEventPublisher eventPublisher;
     private final NodeExecutionRepository execRepo;
-    // Completed runs with no approved plan: no later pass gives one a plan, so each is reported once.
-    // A pass keeps only the runs it still finds, so the set never outgrows the unrecorded runs.
+    // Completed runs whose approved plan cannot be read: no later pass writes it, so each is reported
+    // once. A pass keeps only the runs it still finds, so the set never outgrows the unrecorded runs.
     private final Set<UUID> reportedWithoutPlan = ConcurrentHashMap.newKeySet();
 
     public StorySpecLifecycleService(
@@ -98,25 +98,24 @@ public class StorySpecLifecycleService {
     }
 
     /**
-     * A story run's version is the newest plan it completed ready, which its approval adopted, with
-     * its newest completed review's findings as the final review.
+     * A story run's version is the plan its last Approve Plan approval showed, whatever that pass
+     * decided, with its newest completed review's findings as the final review. A pass after that
+     * approval was never approved.
      */
     private boolean record(WorkflowRun run) {
         UUID runId = run.getId();
         UUID storyId = run.getStoryId();
-        // Only a ready pass reaches Approve Plan; a later one that escalated was never approved.
         Optional<NodeExecution> plan =
-                execRepo.findFirstByWorkflowRunIdAndLabelAndStatusAndDecisionOrderByIterationDesc(
-                        runId, StoryRunGraph.PLAN, NodeExecutionStatus.completed, StoryRunGraph.READY);
+                execRepo.findApprovedPlanPasses(runId).stream().findFirst();
         if (plan.isEmpty()) {
             reportWithoutPlan(
                     runId,
-                    "Run {} for Story {} completed with no {} pass that completed {}, so it has no approved"
-                            + " plan to record; the Story cannot start another run",
+                    "Run {} for Story {} completed with no {} pass that an {} approval adopted, so it has no"
+                            + " approved plan to record",
                     runId,
                     storyId,
                     StoryRunGraph.PLAN,
-                    StoryRunGraph.READY);
+                    StoryRunGraph.APPROVE_PLAN);
             return false;
         }
         String content;
@@ -125,8 +124,8 @@ public class StorySpecLifecycleService {
         } catch (NotFoundException e) {
             reportWithoutPlan(
                     runId,
-                    "Run {} for Story {} completed but its final {} execution has no {}, so it has no approved"
-                            + " plan to record; the Story cannot start another run",
+                    "Run {} for Story {} completed but the {} pass its approval adopted has no {}, so it has no"
+                            + " approved plan to record; the Story cannot start another run",
                     runId,
                     storyId,
                     StoryRunGraph.PLAN,

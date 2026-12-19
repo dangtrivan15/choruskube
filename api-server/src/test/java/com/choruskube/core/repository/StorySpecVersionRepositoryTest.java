@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.StorySpecFixtures;
+import com.choruskube.core.config.StoryRunGraph;
 import com.choruskube.core.model.Epic;
 import com.choruskube.core.model.GitRepo;
 import com.choruskube.core.model.GraphTemplate;
@@ -17,6 +18,8 @@ import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.ExecutorType;
 import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -262,10 +265,11 @@ class StorySpecVersionRepositoryTest extends SharedContextTest {
     @Test
     void completedDesignRunsWithoutVersion_listsOnlyUnrecordedCompletedDesignRuns() {
         Story story = newStory("unrecorded");
-        WorkflowRun unrecorded = newRun(story.getId(), WorkflowRunStatus.completed);
-        WorkflowRun recorded = newRun(story.getId(), WorkflowRunStatus.completed);
-        WorkflowRun stillRunning = newRun(story.getId(), WorkflowRunStatus.running);
-        WorkflowRun taskRun = newRun(null, WorkflowRunStatus.completed);
+        WorkflowRun unrecorded = approvedPlan(newRun(story.getId(), WorkflowRunStatus.completed));
+        WorkflowRun nothingToRecord = newRun(story.getId(), WorkflowRunStatus.completed);
+        WorkflowRun recorded = approvedPlan(newRun(story.getId(), WorkflowRunStatus.completed));
+        WorkflowRun stillRunning = approvedPlan(newRun(story.getId(), WorkflowRunStatus.running));
+        WorkflowRun taskRun = approvedPlan(newRun(null, WorkflowRunStatus.completed));
         StorySpecVersion row = version(story.getId(), 1);
         row.setRunId(recorded.getId());
         versionRepo.saveAndFlush(row);
@@ -273,7 +277,28 @@ class StorySpecVersionRepositoryTest extends SharedContextTest {
         assertThat(runRepo.findCompletedDesignRunsWithoutVersion())
                 .extracting(WorkflowRun::getId)
                 .contains(unrecorded.getId())
-                .doesNotContain(recorded.getId(), stillRunning.getId(), taskRun.getId());
+                .doesNotContain(nothingToRecord.getId(), recorded.getId(), stillRunning.getId(), taskRun.getId());
+    }
+
+    /** A completed Plan pass and, after it, the approval a completed story run's record reads. */
+    private WorkflowRun approvedPlan(WorkflowRun run) {
+        Instant planned = Instant.now().minus(2, ChronoUnit.MINUTES);
+        completedExecution(run, StoryRunGraph.PLAN, StoryRunGraph.READY, planned);
+        completedExecution(run, StoryRunGraph.APPROVE_PLAN, StoryRunGraph.APPROVED, planned.plusSeconds(60));
+        return run;
+    }
+
+    private void completedExecution(WorkflowRun run, String label, String decision, Instant completedAt) {
+        NodeExecution exec = new NodeExecution();
+        exec.setWorkflowRunId(run.getId());
+        exec.setTemplateNodeId(templateNode.getId());
+        exec.setGraphVersion(1);
+        exec.setIteration(iteration++);
+        exec.setLabel(label);
+        exec.setDecision(decision);
+        exec.setStatus(NodeExecutionStatus.completed);
+        exec.setCompletedAt(completedAt);
+        execRepo.saveAndFlush(exec);
     }
 
     @Test

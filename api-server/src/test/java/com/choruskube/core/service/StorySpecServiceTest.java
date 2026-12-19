@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.choruskube.core.SharedContextTest;
+import com.choruskube.core.StoryRunFixtures;
 import com.choruskube.core.TaskRunFixtures;
 import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.dto.EpicRequest;
@@ -137,7 +138,7 @@ class StorySpecServiceTest extends SharedContextTest {
     @Test
     void openDesignRun_completedButUnrecorded_countsUntilItsVersionIsRecorded() {
         StoryResponse story = makeStory("spec-open-unrecorded");
-        UUID approved = designRun(story.id(), WorkflowRunStatus.completed);
+        UUID approved = approvedDesignRun(story.id());
 
         assertThat(service.openDesignRun(story.id())).map(WorkflowRun::getId).contains(approved);
         StorySpecService.DesignState pending =
@@ -160,7 +161,7 @@ class StorySpecServiceTest extends SharedContextTest {
     void openDesignRun_completedUnrecordedRevision_isUnderRevision() {
         StoryResponse story = makeStory("spec-open-unrecorded-revision");
         service.recordApproved(story.id(), designRun(story.id(), WorkflowRunStatus.completed), "v1", null);
-        UUID revision = designRun(story.id(), WorkflowRunStatus.completed);
+        UUID revision = approvedDesignRun(story.id());
 
         StorySpecService.DesignState state =
                 service.designStates(List.of(story.id())).get(story.id());
@@ -175,7 +176,7 @@ class StorySpecServiceTest extends SharedContextTest {
     @Test
     void openDesignRun_softDeletedUnrecordedRun_doesNotCount() {
         StoryResponse story = makeStory("spec-open-soft-deleted");
-        UUID abandoned = designRun(story.id(), WorkflowRunStatus.completed);
+        UUID abandoned = approvedDesignRun(story.id());
         WorkflowRun run = runRepo.findById(abandoned).orElseThrow();
         run.setDeletedAt(Instant.now());
         runRepo.saveAndFlush(run);
@@ -197,9 +198,16 @@ class StorySpecServiceTest extends SharedContextTest {
         assertThat(service.currentVersions(List.of())).isEmpty();
     }
 
+    /** A completed story run whose approved plan is not recorded yet. */
+    private UUID approvedDesignRun(UUID storyId) {
+        UUID runId = designRun(storyId, WorkflowRunStatus.completed);
+        StoryRunFixtures.approvePlan(jdbc, runId);
+        return runId;
+    }
+
     private UUID designRun(UUID storyId, WorkflowRunStatus status) {
         WorkflowRun run = new WorkflowRun();
-        run.setGraphTemplateId(TaskRunFixtures.templateId(jdbc, GraphIds.STORY_DESIGN));
+        run.setGraphTemplateId(TaskRunFixtures.templateId(jdbc, GraphIds.STORY_RUN));
         run.setStatus(status);
         run.setStoryId(storyId);
         return runRepo.saveAndFlush(run).getId();

@@ -206,7 +206,8 @@ services:
       # assertion through `POST /api/v1/autopilot/tick` instead, so the scheduler must stay off.
       AUTOPILOT_ENABLED: "false"
       # test-only: StorySpecReconciler's poll (default PT10S). A completed story run holds its Story
-      # until this records the run's plan, so every spec that runs a Story to the end waits on it.
+      # until this records the plan its approval adopted, so every spec that runs a Story to the end
+      # waits on it.
       STORY_SPEC_INTERVAL: PT1S
       # Activate the e2e Spring profile to trigger E2eTestDataSeeder at boot.
       SPRING_PROFILES_ACTIVE: e2e
