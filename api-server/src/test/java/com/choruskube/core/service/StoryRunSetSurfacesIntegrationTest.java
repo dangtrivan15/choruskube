@@ -17,6 +17,7 @@ import com.choruskube.core.dto.TaskStoryRun;
 import com.choruskube.core.exception.BadRequestException;
 import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.ForbiddenException;
+import jakarta.persistence.EntityManager;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
@@ -47,6 +48,15 @@ class StoryRunSetSurfacesIntegrationTest extends SharedContextTest {
 
     @Autowired
     private TaskDeliveryCheckService deliveryCheckService;
+
+    @Autowired
+    private StoryService storyService;
+
+    @Autowired
+    private EpicService epicService;
+
+    @Autowired
+    private EntityManager em;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -306,5 +316,40 @@ class StoryRunSetSurfacesIntegrationTest extends SharedContextTest {
         assertThatThrownBy(() -> deliveryCheckService.start(
                         planned, List.of("https://github.com/org/mock-repo/pull/1"), "merged by hand"))
                 .isInstanceOf(BadRequestException.class);
+    }
+
+    /** Every Task in the backlog, as through Plan and Approve Plan: only the run itself holds the Story. */
+    @Test
+    void deletingAStoryALiveStoryRunHolds_isRefused() {
+        jdbc.update("UPDATE task SET status = 'backlog' WHERE id = ?", a);
+
+        assertThatThrownBy(() -> storyService.delete(storyId))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Cannot delete a Story while a live story run holds it; cancel the run first");
+        em.flush();
+        assertThat(jdbc.queryForObject("SELECT story_id FROM workflow_run WHERE id = ?", UUID.class, runId))
+                .isEqualTo(storyId);
+    }
+
+    @Test
+    void deletingTheEpicOfAStoryALiveStoryRunHolds_isRefused() {
+        jdbc.update("UPDATE task SET status = 'backlog' WHERE id = ?", a);
+
+        assertThatThrownBy(() -> epicService.delete(epicId))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Cannot delete an Epic while a live story run holds one of its Stories; cancel the run"
+                        + " first");
+    }
+
+    @Test
+    void aStoryWhoseRunFinished_canBeDeleted() {
+        jdbc.update("UPDATE task SET status = 'backlog' WHERE id = ?", a);
+        finishRun();
+
+        storyService.delete(storyId);
+        em.flush();
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM story WHERE id = ?", Long.class, storyId))
+                .isZero();
     }
 }

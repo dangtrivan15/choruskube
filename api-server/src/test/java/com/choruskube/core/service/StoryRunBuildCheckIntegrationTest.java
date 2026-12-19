@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.exception.ConflictException;
+import jakarta.persistence.EntityManager;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,7 +24,13 @@ class StoryRunBuildCheckIntegrationTest extends SharedContextTest {
     private InternalRunService internalRunService;
 
     @Autowired
+    private StoryRunTaskService storyRunTaskService;
+
+    @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private EntityManager em;
 
     private UUID projectId;
     private UUID epicId;
@@ -140,15 +147,27 @@ class StoryRunBuildCheckIntegrationTest extends SharedContextTest {
                 state);
     }
 
-    /** An in-progress Task of another Story in the Epic that blocks {@code blocked}. */
-    private void outsideBlocker(String blockedType, UUID blocked) {
+    /** An in-progress Task of another Story in the Epic that blocks {@code blocked}; returns that Task. */
+    private UUID outsideBlocker(String blockedType, UUID blocked) {
         UUID otherTask = newTask(newStory("Other Story"), "Outside work");
         jdbc.update("UPDATE task SET status = 'in_progress' WHERE id = ?", otherTask);
+        dependency(otherTask, blockedType, blocked);
+        return otherTask;
+    }
+
+    /** A jdbc write the persistence context would otherwise hide: it caches the items a check read. */
+    private void finishTask(UUID taskId) {
+        em.flush();
+        jdbc.update("UPDATE task SET status = 'done' WHERE id = ?", taskId);
+        em.clear();
+    }
+
+    private void dependency(UUID blockingTask, String blockedType, UUID blocked) {
         jdbc.update(
                 "INSERT INTO work_item_dependency"
                         + " (blocking_item_type, blocking_item_id, blocked_item_type, blocked_item_id)"
                         + " VALUES ('task', ?, ?, ?)",
-                otherTask,
+                blockingTask,
                 blockedType,
                 blocked);
     }
@@ -192,7 +211,8 @@ class StoryRunBuildCheckIntegrationTest extends SharedContextTest {
     void blockedWithoutAnOutsideBlocker_isRefused() {
         assertThatThrownBy(() -> internalRunService.submitDecision(runId, buildExec, "blocked"))
                 .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("no Task of this run waits on unfinished work outside the Story");
+                .hasMessage("Cannot finish with 'blocked': neither this Story, its Epic nor a Task of this run"
+                        + " waits on unfinished work outside the Story");
     }
 
     @Test
@@ -221,5 +241,44 @@ class StoryRunBuildCheckIntegrationTest extends SharedContextTest {
         assertThat(internalRunService.submitDecision(runId, reviewExec, "approved"))
                 .isEqualTo("approved");
         assertThat(internalRunService.getDecision(runId, reviewExec, true)).isEqualTo("approved");
+    }
+
+    @Test
+    void theOrchestratorsReadReleasesBuiltOnceTheBlockerFinished() {
+        assertThat(internalRunService.submitDecision(runId, buildExec, "built")).isEqualTo("built");
+        UUID blocker = outsideBlocker("task", a);
+        assertThatThrownBy(() -> internalRunService.getDecision(runId, buildExec, true))
+                .isInstanceOf(ConflictException.class);
+
+        finishTask(blocker);
+
+        assertThat(internalRunService.getDecision(runId, buildExec, true)).isEqualTo("built");
+    }
+
+    @Test
+    void aStoredBlockedWhoseBlockerFinished_isRefusedOnTheOrchestratorsRead() {
+        UUID blocker = outsideBlocker("task", a);
+        assertThat(internalRunService.submitDecision(runId, buildExec, "blocked"))
+                .isEqualTo("blocked");
+
+        finishTask(blocker);
+
+        assertThatThrownBy(() -> internalRunService.getDecision(runId, buildExec, true))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageStartingWith("Cannot finish with 'blocked'");
+        assertThat(internalRunService.getDecision(runId, buildExec, false)).isEqualTo("blocked");
+    }
+
+    /** Story delete sets a run's story_id to null; a delete the guards miss must not turn Build's check into a 500. */
+    @Test
+    void aRunThatLostItsStory_hasNoOutsideBlockers() {
+        outsideBlocker("task", a);
+        jdbc.update("UPDATE workflow_run SET story_id = NULL WHERE id = ?", runId);
+
+        assertThat(storyRunTaskService.outsideBlockers(runId)).isEmpty();
+        assertThat(storyRunTaskService.outsideBlockerItems(runId)).isEmpty();
+        assertThatThrownBy(() -> internalRunService.submitDecision(runId, buildExec, "blocked"))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageStartingWith("Cannot finish with 'blocked'");
     }
 }

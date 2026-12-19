@@ -64,6 +64,7 @@ public class DefaultEpicService implements EpicService {
     private final WorkItemDependencyService workItemDependencyService;
     private final EpicReadinessAssembler readinessAssembler;
     private final SoftwareProjectRefResolver softwareProjectRefResolver;
+    private final StoryRunService storyRunService;
 
     public DefaultEpicService(
             EpicRepository repo,
@@ -79,7 +80,8 @@ public class DefaultEpicService implements EpicService {
             ScopeProvider scopeProvider,
             WorkItemDependencyService workItemDependencyService,
             EpicReadinessAssembler readinessAssembler,
-            SoftwareProjectRefResolver softwareProjectRefResolver) {
+            SoftwareProjectRefResolver softwareProjectRefResolver,
+            StoryRunService storyRunService) {
         this.repo = repo;
         this.storyRepo = storyRepo;
         this.taskRepo = taskRepo;
@@ -94,6 +96,7 @@ public class DefaultEpicService implements EpicService {
         this.workItemDependencyService = workItemDependencyService;
         this.readinessAssembler = readinessAssembler;
         this.softwareProjectRefResolver = softwareProjectRefResolver;
+        this.storyRunService = storyRunService;
     }
 
     @Override
@@ -226,6 +229,17 @@ public class DefaultEpicService implements EpicService {
     public void delete(UUID id) {
         Epic epic = findOrThrow(id);
         authService.checkOrgAccess("epic", id);
+        // A run start locks its Story before it records the run's Story, so the check below cannot
+        // miss a run that commits meanwhile; deleting the Epic would null that run's Story.
+        List<UUID> lockedStoryIds = storyRepo.findByEpicIdOrderByCreatedAtDesc(id).stream()
+                .map(Story::getId)
+                .sorted()
+                .toList();
+        lockedStoryIds.forEach(storyRepo::findWithLockById);
+        if (!storyRunService.storiesWithLiveRun(lockedStoryIds).isEmpty()) {
+            throw new ConflictException(
+                    "Cannot delete an Epic while a live story run holds one of its Stories; cancel the run first");
+        }
         if (hasStartedDescendantTasks(id)) {
             throw new ConflictException("Can only delete an Epic while all of its Tasks are still in backlog");
         }

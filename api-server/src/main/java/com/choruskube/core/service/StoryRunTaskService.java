@@ -10,6 +10,7 @@ import com.choruskube.core.exception.BadRequestException;
 import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.ForbiddenException;
 import com.choruskube.core.exception.NotFoundException;
+import com.choruskube.core.model.Epic;
 import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.RunPullRequest;
 import com.choruskube.core.model.Story;
@@ -37,6 +38,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.Nullable;
 import jakarta.persistence.EntityManager;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -312,7 +314,7 @@ public class StoryRunTaskService {
         row.setState(to);
         row.setBranches(writeBranches(branches));
         row.setNote(req.note());
-        row.setUpdatedAt(java.time.Instant.now());
+        row.setUpdatedAt(Instant.now());
         rowRepo.save(row);
 
         eventPublisher.publishStoryTasksChanged(runId);
@@ -329,11 +331,17 @@ public class StoryRunTaskService {
         }
     }
 
-    /** Unfinished work outside the Story that holds back the Story, its Epic or a Task of the run's set. */
+    /**
+     * Unfinished work outside the Story that holds back the Story, its Epic or a Task of the run's
+     * set. None for a run whose Story is gone: deleting a Story nulls its runs' Story.
+     */
     @Transactional(readOnly = true)
     public List<StoryBlockers.OutsideBlocker> outsideBlockers(UUID runId) {
         WorkflowRun run =
                 runRepo.findById(runId).orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId));
+        if (run.getStoryId() == null) {
+            return List.of();
+        }
         Story story = storyRepo
                 .findById(run.getStoryId())
                 .orElseThrow(() -> new NotFoundException("Story not found: " + run.getStoryId()));
@@ -349,8 +357,8 @@ public class StoryRunTaskService {
     public Optional<String> refusalOf(UUID runId, String decision) {
         if ("blocked".equals(decision)) {
             return outsideBlockers(runId).isEmpty()
-                    ? Optional.of("Cannot finish with 'blocked': no Task of this run waits on unfinished work"
-                            + " outside the Story")
+                    ? Optional.of("Cannot finish with 'blocked': neither this Story, its Epic nor a Task of"
+                            + " this run waits on unfinished work outside the Story")
                     : Optional.empty();
         }
         if (!"built".equals(decision)) {
@@ -385,15 +393,19 @@ public class StoryRunTaskService {
                 tasks.stream().collect(Collectors.toMap(StoryRunTaskResponse::taskId, StoryRunTaskResponse::title));
         List<String> items = new ArrayList<>();
         for (StoryBlockers.OutsideBlocker b : blockers) {
-            String blocker =
-                    b.blockingType() + " '" + titleOf(b.blockingType(), b.blockingId()) + "' (" + b.blockingId() + ")";
+            String blocker = named(b.blockingType().name(), b.blockingId(), titleOf(b.blockingType(), b.blockingId()));
             items.add(
                     b.blockedTaskId() == null
                             ? "This Story waits on " + blocker + " outside it"
-                            : "Task '" + titles.get(b.blockedTaskId()) + "' (" + b.blockedTaskId() + ") waits on "
-                                    + blocker + " outside this Story");
+                            : named("Task", b.blockedTaskId(), titles.get(b.blockedTaskId())) + " waits on " + blocker
+                                    + " outside this Story");
         }
         return items;
+    }
+
+    /** {@code <kind> '<title>' (<id>)}, or {@code <kind> <id>} for an item deleted since it was read. */
+    private static String named(String kind, UUID id, @Nullable String title) {
+        return title == null ? kind + " " + id : kind + " '" + title + "' (" + id + ")";
     }
 
     /** Why approving {@code plan} would be wrong; empty when it is valid. An empty plan is an unreadable file. */
@@ -654,11 +666,11 @@ public class StoryRunTaskService {
         return reasons;
     }
 
-    private String titleOf(BlockableItemType type, UUID id) {
+    private @Nullable String titleOf(BlockableItemType type, UUID id) {
         return switch (type) {
-            case task -> taskRepo.findById(id).map(Task::getTitle).orElse("?");
-            case story -> storyRepo.findById(id).map(Story::getTitle).orElse("?");
-            case epic -> epicRepo.findById(id).map(e -> e.getTitle()).orElse("?");
+            case task -> taskRepo.findById(id).map(Task::getTitle).orElse(null);
+            case story -> storyRepo.findById(id).map(Story::getTitle).orElse(null);
+            case epic -> epicRepo.findById(id).map(Epic::getTitle).orElse(null);
         };
     }
 

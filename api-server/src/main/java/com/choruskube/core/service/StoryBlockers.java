@@ -4,6 +4,7 @@ import com.choruskube.core.model.Story;
 import com.choruskube.core.model.Task;
 import com.choruskube.core.model.WorkItemDependency;
 import com.choruskube.core.model.enums.BlockableItemType;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -27,7 +28,7 @@ final class StoryBlockers {
         for (Task t : candidates.tasksByStoryId().getOrDefault(story.getId(), List.of())) {
             inside.add(t.getId());
         }
-        List<OutsideBlocker> blockers = new java.util.ArrayList<>();
+        List<OutsideBlocker> blockers = new ArrayList<>();
         for (WorkItemDependency edge : assembly.edges()) {
             UUID blocked = edge.getBlockedItemId();
             boolean taskBlocked = taskIds.contains(blocked);

@@ -29,6 +29,7 @@ import com.choruskube.core.repository.StoryRepository;
 import com.choruskube.core.repository.TaskRepository;
 import com.choruskube.core.scope.ScopeProvider;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
 import java.time.LocalDate;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -65,6 +66,9 @@ public class DefaultStoryService implements StoryService {
     private final ScopeProvider scopeProvider;
     private final StorySpecService specService;
     private final StoryRunService storyRunService;
+    // The locking finder hands back the instance this persistence context already holds, read
+    // before the lock was granted.
+    private final EntityManager entityManager;
 
     public DefaultStoryService(
             StoryRepository repo,
@@ -79,7 +83,8 @@ public class DefaultStoryService implements StoryService {
             EpicReadinessAssembler readinessAssembler,
             ScopeProvider scopeProvider,
             StorySpecService specService,
-            StoryRunService storyRunService) {
+            StoryRunService storyRunService,
+            EntityManager entityManager) {
         this.repo = repo;
         this.epicRepo = epicRepo;
         this.taskRepo = taskRepo;
@@ -93,6 +98,7 @@ public class DefaultStoryService implements StoryService {
         this.scopeProvider = scopeProvider;
         this.specService = specService;
         this.storyRunService = storyRunService;
+        this.entityManager = entityManager;
     }
 
     @Override
@@ -280,8 +286,15 @@ public class DefaultStoryService implements StoryService {
     @Override
     @Transactional
     public void delete(UUID id) {
-        Story story = findOrThrow(id);
+        findOrThrow(id);
         authService.checkOrgAccess("story", id);
+        // A run start locks this row before it records the run's Story, so the check below cannot
+        // miss a run that commits meanwhile; deleting the Story would null that run's Story.
+        Story story = repo.findWithLockById(id).orElseThrow(() -> new NotFoundException("Story not found: " + id));
+        entityManager.refresh(story);
+        if (!storyRunService.storiesWithLiveRun(Set.of(id)).isEmpty()) {
+            throw new ConflictException("Cannot delete a Story while a live story run holds it; cancel the run first");
+        }
         if (hasStartedTasks(id)) {
             throw new ConflictException("Can only delete a Story while all of its Tasks are still in backlog");
         }
