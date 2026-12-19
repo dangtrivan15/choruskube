@@ -2,17 +2,22 @@ package com.choruskube.core.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.choruskube.core.CommittedFixtureCleaner;
 import com.choruskube.core.SharedContextTest;
+import com.choruskube.core.config.GraphIds;
+import com.choruskube.core.config.StoryRunGraph;
 import com.choruskube.core.config.WorkflowClientRegistry;
 import com.choruskube.core.dto.CloseTaskIssueWorkflowInput;
 import com.choruskube.core.dto.EpicRequest;
@@ -20,28 +25,42 @@ import com.choruskube.core.dto.EpicResponse;
 import com.choruskube.core.dto.InternalUpdateRunStatusRequest;
 import com.choruskube.core.dto.StoryRequest;
 import com.choruskube.core.dto.StoryResponse;
+import com.choruskube.core.dto.StoryRunTaskUpdateRequest;
 import com.choruskube.core.dto.TaskRequest;
+import com.choruskube.core.exception.ForbiddenException;
 import com.choruskube.core.model.GitRepo;
 import com.choruskube.core.model.GraphTemplate;
+import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.RunPullRequest;
 import com.choruskube.core.model.Task;
 import com.choruskube.core.model.TaskGithubIssue;
 import com.choruskube.core.model.WorkflowRun;
+import com.choruskube.core.model.enums.NodeExecutionStatus;
+import com.choruskube.core.model.enums.StoryTaskState;
 import com.choruskube.core.model.enums.WorkItemStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
 import com.choruskube.core.repository.GitRepoRepository;
 import com.choruskube.core.repository.GraphTemplateRepository;
+import com.choruskube.core.repository.NodeExecutionRepository;
 import com.choruskube.core.repository.RunPullRequestRepository;
 import com.choruskube.core.repository.TaskGithubIssueRepository;
 import com.choruskube.core.repository.TaskRepository;
+import com.choruskube.core.repository.TemplateNodeRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import com.choruskube.core.util.RepoNameUtil;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowStub;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,11 +69,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * A run finishing and its Task closing are one state change: the Task closes in the transaction
  * that moves its run to a terminal status, and only once every pull request the run registered
- * has merged.
+ * has merged. A story run settles its whole Task set in that same transaction.
  *
  * <p>Deliberately NOT {@code @Transactional}. "Same transaction" and "after commit" are only
  * observable when something actually commits, so every write here does, and {@link
@@ -70,6 +91,9 @@ public class TaskSettlementIntegrationTest extends SharedContextTest {
 
     @Autowired
     private TaskSettlementService taskSettlementService;
+
+    @Autowired
+    private StoryRunTaskService storyRunTaskService;
 
     @Autowired
     private TaskService taskService;
@@ -97,6 +121,15 @@ public class TaskSettlementIntegrationTest extends SharedContextTest {
 
     @Autowired
     private TaskGithubIssueRepository taskGithubIssueRepo;
+
+    @Autowired
+    private TemplateNodeRepository templateNodeRepo;
+
+    @Autowired
+    private NodeExecutionRepository execRepo;
+
+    @Autowired
+    private PlatformTransactionManager txManager;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -307,6 +340,233 @@ public class TaskSettlementIntegrationTest extends SharedContextTest {
                 .isInstanceOf(IllegalTransactionStateException.class);
     }
 
+    /** The rest of the set, still unfinished, goes back to the backlog for the Story's next run. */
+    @Test
+    void aStoryRunFinishingWithEveryPrMerged_closesItsMergedTasks() {
+        UUID storyId = newStory();
+        UUID merged = taskIn(storyId, WorkItemStatus.in_progress);
+        UUID alsoMerged = taskIn(storyId, WorkItemStatus.in_progress);
+        UUID started = taskIn(storyId, WorkItemStatus.in_progress);
+        UUID built = taskIn(storyId, WorkItemStatus.in_progress);
+        UUID planned = taskIn(storyId, WorkItemStatus.backlog);
+        WorkflowRun run = storyRunFor(storyId);
+        inSet(run, merged, StoryTaskState.merged);
+        inSet(run, alsoMerged, StoryTaskState.merged);
+        inSet(run, started, StoryTaskState.started);
+        inSet(run, built, StoryTaskState.built);
+        inSet(run, planned, StoryTaskState.planned);
+        registerPullRequest(run, 1, Instant.now());
+        registerPullRequest(run, 2, Instant.now());
+        linkIssue(merged, 44);
+        clearInvocations(runEventPublisher);
+
+        finish(run, "completed");
+
+        assertThat(statusOf(merged)).isEqualTo(WorkItemStatus.done);
+        assertThat(statusOf(alsoMerged)).isEqualTo(WorkItemStatus.done);
+        assertThat(statusOf(started)).isEqualTo(WorkItemStatus.backlog);
+        assertThat(statusOf(built)).isEqualTo(WorkItemStatus.backlog);
+        assertThat(statusOf(planned)).isEqualTo(WorkItemStatus.backlog);
+        assertThat(statesOf(run))
+                .containsOnly(
+                        entry(merged, StoryTaskState.merged),
+                        entry(alsoMerged, StoryTaskState.merged),
+                        entry(started, StoryTaskState.started),
+                        entry(built, StoryTaskState.built),
+                        entry(planned, StoryTaskState.planned));
+        verify(runEventPublisher).publishRoadmapItemChanged("task", merged, "done");
+        verify(runEventPublisher).publishRoadmapItemChanged("task", started, "backlog");
+        verify(runEventPublisher).publishRoadmapItemChanged("task", built, "backlog");
+        verify(runEventPublisher, never()).publishRoadmapItemChanged(eq("task"), eq(planned), any());
+        ArgumentCaptor<Object> input = ArgumentCaptor.forClass(Object.class);
+        verify(issueCloseStub, times(1)).start(input.capture());
+        assertThat(input.getValue()).isInstanceOfSatisfying(CloseTaskIssueWorkflowInput.class, in -> {
+            assertThat(in.taskId()).isEqualTo(merged);
+            assertThat(in.runId()).isEqualTo(run.getId());
+            assertThat(in.skipRecord()).isFalse();
+        });
+    }
+
+    /** Settled as a Task run's finish is: what decides is whether the work landed, not how the run ended. */
+    @Test
+    void cancellingAStoryRunWhoseEveryPrMerged_closesItsMergedTasks() {
+        UUID storyId = newStory();
+        UUID merged = taskIn(storyId, WorkItemStatus.in_progress);
+        UUID started = taskIn(storyId, WorkItemStatus.in_progress);
+        WorkflowRun run = storyRunFor(storyId);
+        inSet(run, merged, StoryTaskState.merged);
+        inSet(run, started, StoryTaskState.started);
+        registerPullRequest(run, 1, Instant.now());
+
+        runService.cancelRun(run.getId());
+
+        assertThat(statusOf(merged)).isEqualTo(WorkItemStatus.done);
+        assertThat(statusOf(started)).isEqualTo(WorkItemStatus.backlog);
+    }
+
+    @Test
+    void aBlockedOrCancelledStoryRun_returnsItsTasksToBacklog() {
+        UUID blockedStory = newStory();
+        UUID blockedStarted = taskIn(blockedStory, WorkItemStatus.in_progress);
+        UUID blockedMerged = taskIn(blockedStory, WorkItemStatus.in_progress);
+        WorkflowRun blocked = storyRunFor(blockedStory);
+        inSet(blocked, blockedStarted, StoryTaskState.started);
+        inSet(blocked, blockedMerged, StoryTaskState.merged);
+
+        UUID cancelledStory = newStory();
+        UUID cancelledBuilt = taskIn(cancelledStory, WorkItemStatus.in_progress);
+        UUID cancelledMerged = taskIn(cancelledStory, WorkItemStatus.in_progress);
+        WorkflowRun cancelled = storyRunFor(cancelledStory);
+        inSet(cancelled, cancelledBuilt, StoryTaskState.built);
+        inSet(cancelled, cancelledMerged, StoryTaskState.merged);
+        registerPullRequest(cancelled, 1, Instant.now());
+        registerPullRequest(cancelled, 2, null);
+
+        finish(blocked, "blocked");
+        runService.cancelRun(cancelled.getId());
+
+        assertThat(statusOf(blockedStarted)).isEqualTo(WorkItemStatus.backlog);
+        assertThat(statusOf(blockedMerged)).isEqualTo(WorkItemStatus.backlog);
+        assertThat(statusOf(cancelledBuilt)).isEqualTo(WorkItemStatus.backlog);
+        assertThat(statusOf(cancelledMerged)).isEqualTo(WorkItemStatus.backlog);
+        assertThat(statesOf(blocked)).containsKeys(blockedStarted, blockedMerged);
+        assertThat(statesOf(cancelled)).containsKeys(cancelledBuilt, cancelledMerged);
+        verify(runEventPublisher, never()).publishRoadmapItemChanged(eq("task"), any(), eq("done"));
+    }
+
+    /** A failed run waiting for a retry has not ended, so its Tasks are still being worked on. */
+    @Test
+    void awaitingRetryKeepsTasksInProgress() {
+        UUID storyId = newStory();
+        UUID merged = taskIn(storyId, WorkItemStatus.in_progress);
+        UUID started = taskIn(storyId, WorkItemStatus.in_progress);
+        WorkflowRun run = storyRunFor(storyId);
+        inSet(run, merged, StoryTaskState.merged);
+        inSet(run, started, StoryTaskState.started);
+        registerPullRequest(run, 1, Instant.now());
+        clearInvocations(runEventPublisher);
+
+        finish(run, "awaiting_retry");
+
+        assertThat(statusOf(merged)).isEqualTo(WorkItemStatus.in_progress);
+        assertThat(statusOf(started)).isEqualTo(WorkItemStatus.in_progress);
+        verify(runEventPublisher, never()).publishRoadmapItemChanged(eq("task"), any(), any());
+    }
+
+    /** Nothing merged, so nothing says the work landed, even for a Task the run recorded merged. */
+    @Test
+    void aCompletedStoryRunWithoutPrs_closesNothing() {
+        UUID storyId = newStory();
+        UUID merged = taskIn(storyId, WorkItemStatus.in_progress);
+        UUID built = taskIn(storyId, WorkItemStatus.in_progress);
+        WorkflowRun run = storyRunFor(storyId);
+        inSet(run, merged, StoryTaskState.merged);
+        inSet(run, built, StoryTaskState.built);
+
+        finish(run, "completed");
+
+        assertThat(statusOf(merged)).isEqualTo(WorkItemStatus.backlog);
+        assertThat(statusOf(built)).isEqualTo(WorkItemStatus.backlog);
+        verify(runEventPublisher, never()).publishRoadmapItemChanged(eq("task"), any(), eq("done"));
+    }
+
+    @Test
+    void reportingTheSameStoryRunFinishTwice_isHarmless() {
+        UUID storyId = newStory();
+        UUID merged = taskIn(storyId, WorkItemStatus.in_progress);
+        UUID started = taskIn(storyId, WorkItemStatus.in_progress);
+        WorkflowRun run = storyRunFor(storyId);
+        inSet(run, merged, StoryTaskState.merged);
+        inSet(run, started, StoryTaskState.started);
+        registerPullRequest(run, 1, Instant.now());
+        clearInvocations(runEventPublisher);
+
+        finish(run, "completed");
+        finish(run, "completed");
+
+        assertThat(statusOf(merged)).isEqualTo(WorkItemStatus.done);
+        assertThat(statusOf(started)).isEqualTo(WorkItemStatus.backlog);
+        verify(runEventPublisher, times(1)).publishRoadmapItemChanged("task", merged, "done");
+        verify(runEventPublisher, times(1)).publishRoadmapItemChanged("task", started, "backlog");
+    }
+
+    /** Settling is idempotent on its own, not only behind the finish's repeat-end short-circuit. */
+    @Test
+    void settlingTheSameStoryRunTwiceInOneTransaction_changesNothingTheSecondTime() {
+        UUID storyId = newStory();
+        UUID merged = taskIn(storyId, WorkItemStatus.in_progress);
+        UUID started = taskIn(storyId, WorkItemStatus.in_progress);
+        WorkflowRun run = storyRunFor(storyId);
+        inSet(run, merged, StoryTaskState.merged);
+        inSet(run, started, StoryTaskState.started);
+        registerPullRequest(run, 1, Instant.now());
+        linkIssue(merged, 45);
+
+        new TransactionTemplate(txManager).executeWithoutResult(status -> {
+            WorkflowRun locked = runRepo.findByIdForUpdate(run.getId()).orElseThrow();
+            locked.setStatus(WorkflowRunStatus.completed);
+            runRepo.save(locked);
+
+            assertThat(storyRunTaskService.settle(locked)).isTrue();
+            clearInvocations(runEventPublisher);
+            assertThat(storyRunTaskService.settle(locked)).isFalse();
+            verifyNoInteractions(runEventPublisher);
+        });
+
+        assertThat(statusOf(merged)).isEqualTo(WorkItemStatus.done);
+        assertThat(statusOf(started)).isEqualTo(WorkItemStatus.backlog);
+        verify(issueCloseStub, times(1)).start(any());
+    }
+
+    /**
+     * An agent's move queued behind the finish's lock on its Task sees the run ended. Let through, it
+     * would start a Task that no run settles any more.
+     */
+    @Test
+    void aMoveQueuedBehindTheFinish_isRefused() throws Exception {
+        UUID storyId = newStory();
+        UUID planned = taskIn(storyId, WorkItemStatus.backlog);
+        WorkflowRun run = storyRunFor(storyId);
+        inSet(run, planned, StoryTaskState.planned);
+        UUID build = buildExecution(run);
+
+        TransactionTemplate tx = new TransactionTemplate(txManager);
+        CountDownLatch settled = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> finishing = pool.submit(() -> tx.executeWithoutResult(status -> {
+                finish(run, "cancelled");
+                settled.countDown();
+                awaitOrFail(release);
+            }));
+            assertThat(settled.await(30, TimeUnit.SECONDS)).isTrue();
+
+            Future<Throwable> move = pool.submit(() -> {
+                try {
+                    storyRunTaskService.move(
+                            run.getId(),
+                            build,
+                            planned,
+                            new StoryRunTaskUpdateRequest(StoryTaskState.started, null, null));
+                    return null;
+                } catch (Throwable t) {
+                    return t;
+                }
+            });
+            awaitALockWait();
+            release.countDown();
+            finishing.get(30, TimeUnit.SECONDS);
+
+            assertThat(move.get(30, TimeUnit.SECONDS)).isInstanceOf(ForbiddenException.class);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+        assertThat(statusOf(planned)).isEqualTo(WorkItemStatus.backlog);
+        assertThat(statesOf(run)).containsOnly(entry(planned, StoryTaskState.planned));
+    }
+
     private void finish(WorkflowRun run, String status) {
         internalRunService.updateRunStatus(run.getId(), new InternalUpdateRunStatusRequest(status));
     }
@@ -339,6 +599,107 @@ public class TaskSettlementIntegrationTest extends SharedContextTest {
         run.setStatus(status);
         run.setExternalRunId("choruskube-run-" + UUID.randomUUID());
         return runRepo.save(run);
+    }
+
+    private UUID newStory() {
+        EpicResponse epic = epicService.create(new EpicRequest("Epic", "Epic desc", null, repo.getId()), null);
+        cleaner.trackEpic(epic.id());
+        return storyService
+                .create(epic.id(), new StoryRequest("Story", "Story desc"))
+                .id();
+    }
+
+    private UUID taskIn(UUID storyId, WorkItemStatus status) {
+        UUID taskId = taskService
+                .create(storyId, new TaskRequest("Task", "Task desc"))
+                .id();
+        Task task = taskRepo.findById(taskId).orElseThrow();
+        task.setStatus(status);
+        taskRepo.save(task);
+        return taskId;
+    }
+
+    /** A live run of the Story Run template, the shape a Story's start gives it: no Task of its own. */
+    private WorkflowRun storyRunFor(UUID storyId) {
+        WorkflowRun run = new WorkflowRun();
+        run.setGraphTemplateId(graphTemplateRepo
+                .findFirstByGraphIdOrderByVersionDesc(GraphIds.STORY_RUN)
+                .orElseThrow()
+                .getId());
+        run.setStoryId(storyId);
+        run.setStatus(WorkflowRunStatus.running);
+        run.setExternalRunId("choruskube-run-" + UUID.randomUUID());
+        run.setInputs("{\"software_project_id\":\"" + repo.getId() + "\",\"story_id\":\"" + storyId + "\"}");
+        return runRepo.save(run);
+    }
+
+    private void inSet(WorkflowRun run, UUID taskId, StoryTaskState state) {
+        jdbc.update(
+                "INSERT INTO story_run_task (run_id, task_id, state) VALUES (?, ?, CAST(? AS story_task_state))",
+                run.getId(),
+                taskId,
+                state.name());
+    }
+
+    private Map<UUID, StoryTaskState> statesOf(WorkflowRun run) {
+        Map<UUID, StoryTaskState> states = new HashMap<>();
+        jdbc.query(
+                "SELECT task_id, state::text AS state FROM story_run_task WHERE run_id = ?",
+                rs -> {
+                    states.put(rs.getObject("task_id", UUID.class), StoryTaskState.valueOf(rs.getString("state")));
+                },
+                run.getId());
+        return states;
+    }
+
+    private UUID buildExecution(WorkflowRun run) {
+        UUID buildNode = templateNodeRepo.findByGraphTemplateId(run.getGraphTemplateId()).stream()
+                .filter(n -> StoryRunGraph.BUILD.equals(n.getLabel()))
+                .findFirst()
+                .orElseThrow()
+                .getId();
+        NodeExecution exec = new NodeExecution();
+        exec.setWorkflowRunId(run.getId());
+        exec.setTemplateNodeId(buildNode);
+        exec.setGraphVersion(1);
+        exec.setStatus(NodeExecutionStatus.running);
+        exec.setArtifactRefs("{}");
+        return execRepo.save(exec).getId();
+    }
+
+    private void linkIssue(UUID taskId, int number) {
+        TaskGithubIssue issue = new TaskGithubIssue();
+        issue.setTaskId(taskId);
+        issue.setGitRepoId(repo.getId());
+        issue.setIssueNumber(number);
+        issue.setIssueUrl(repo.getUrl() + "/issues/" + number);
+        taskGithubIssueRepo.save(issue);
+    }
+
+    /** Waits until some backend in this database is blocked on a lock: the move, queued on the Task row. */
+    private void awaitALockWait() throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (System.nanoTime() < deadline) {
+            Integer waiting = jdbc.queryForObject(
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+                    Integer.class);
+            if (waiting != null && waiting > 0) {
+                return;
+            }
+            Thread.sleep(20);
+        }
+        throw new AssertionError("the move never queued on the Task row");
+    }
+
+    private static void awaitOrFail(CountDownLatch latch) {
+        try {
+            if (!latch.await(30, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("latch not released");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     private void registerPullRequest(WorkflowRun run, int number, Instant mergedAt) {

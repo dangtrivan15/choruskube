@@ -27,6 +27,9 @@ import org.springframework.transaction.annotation.Transactional;
  * open. Both places that move a run to a terminal status — the orchestrator's report and a human's
  * cancel — call this inside their own transaction, so a finished run with everything merged and its
  * Task still open is a state that never commits.
+ *
+ * <p>A story run has no Task of its own. It settles its whole Task set in the same transaction,
+ * through {@link StoryRunTaskService#settle}, which also returns its unfinished Tasks to the backlog.
  */
 @Service
 public class TaskSettlementService {
@@ -39,6 +42,7 @@ public class TaskSettlementService {
     private final EntityManager entityManager;
     private final RunEventPublisher eventPublisher;
     private final TaskGithubIssueCloser issueCloser;
+    private final StoryRunTaskService storyRunTasks;
 
     public TaskSettlementService(
             TaskRepository taskRepo,
@@ -46,19 +50,21 @@ public class TaskSettlementService {
             RunPullRequestRepository prRepo,
             EntityManager entityManager,
             RunEventPublisher eventPublisher,
-            TaskGithubIssueCloser issueCloser) {
+            TaskGithubIssueCloser issueCloser,
+            StoryRunTaskService storyRunTasks) {
         this.taskRepo = taskRepo;
         this.runRepo = runRepo;
         this.prRepo = prRepo;
         this.entityManager = entityManager;
         this.eventPublisher = eventPublisher;
         this.issueCloser = issueCloser;
+        this.storyRunTasks = storyRunTasks;
     }
 
     /**
      * Marks the run's Task done if this run settles it: the run is terminal, it is the Task's latest
      * run, the Task is still in progress, and the run registered at least one pull request and every
-     * one of them has merged. Otherwise does nothing.
+     * one of them has merged. Otherwise does nothing. A run without a Task settles as a story run.
      *
      * <p><strong>Idempotent.</strong> A Task that is already done — by an earlier report of the same
      * finish, or by a human — is left alone, so the orchestrator retrying its status report is safe.
@@ -71,11 +77,14 @@ public class TaskSettlementService {
      * proxy marks the caller's transaction rollback-only even if the caller catches it, which would
      * undo the run's finish over a Task that merely was not ready to close.
      *
-     * @return whether this call closed the Task
+     * @return whether this call closed a Task
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean closeIfSettledBy(WorkflowRun run) {
-        if (run.getTaskId() == null || !WorkflowRunStatusGroups.TERMINAL.contains(run.getStatus())) {
+        if (run.getTaskId() == null) {
+            return storyRunTasks.settle(run);
+        }
+        if (!WorkflowRunStatusGroups.TERMINAL.contains(run.getStatus())) {
             return false;
         }
         // At least one, because a run that opened none has nothing whose merge says the work landed.

@@ -16,6 +16,7 @@ import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.StorySpecFixtures;
 import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.config.StoryDesignGraph;
+import com.choruskube.core.config.StoryRunGraph;
 import com.choruskube.core.dto.EpicRequest;
 import com.choruskube.core.dto.EpicResponse;
 import com.choruskube.core.dto.StoryRequest;
@@ -369,6 +370,41 @@ class StorySpecLifecycleServiceTest extends SharedContextTest {
                 .satisfies(m -> assertThat(m).contains("will be retried").doesNotContain("deleted"));
     }
 
+    @Test
+    void aCompletedStoryRunRecordsItsNewestPlanAndReview() {
+        StoryResponse story = makeStory("lifecycle-story-run");
+        WorkflowRun run = storyRun(story.id(), WorkflowRunStatus.completed);
+        storyRunExecution(run, StoryRunGraph.PLAN, 1, NodeExecutionStatus.completed, "plan.md", "# Plan as drafted");
+        storyRunExecution(run, StoryRunGraph.PLAN, 2, NodeExecutionStatus.completed, "plan.md", "# Plan as approved");
+        storyRunExecution(run, StoryRunGraph.REVIEW, 1, NodeExecutionStatus.completed, "review.md", "Review findings");
+        clearInvocations(runEventPublisher);
+
+        lifecycle.recordCompletedDesigns();
+        int again = lifecycle.recordCompletedDesigns();
+
+        StorySpecVersion current = specService.current(story.id()).orElseThrow();
+        assertThat(current.getVersion()).isEqualTo(1);
+        assertThat(current.getContent()).isEqualTo("# Plan as approved");
+        assertThat(current.getFinalReview()).isEqualTo("Review findings");
+        assertThat(current.getRunId()).isEqualTo(run.getId());
+        assertThat(again).isZero();
+        assertThat(specService.versions(story.id())).hasSize(1);
+        verify(runEventPublisher).publishRoadmapItemChanged("story", story.id(), story.stage());
+    }
+
+    /** Only a plan that completed was approved: one that failed is never the Story's spec. */
+    @Test
+    void aCompletedStoryRunWithoutACompletedPlanRecordsNothing() {
+        StoryResponse story = makeStory("lifecycle-story-run-no-plan");
+        WorkflowRun run = storyRun(story.id(), WorkflowRunStatus.completed);
+        storyRunExecution(run, StoryRunGraph.PLAN, 1, NodeExecutionStatus.failed, "plan.md", "# Plan that failed");
+        storyRunExecution(run, StoryRunGraph.REVIEW, 1, NodeExecutionStatus.completed, "review.md", "Review findings");
+
+        lifecycle.recordCompletedDesigns();
+
+        assertThat(specService.current(story.id())).isEmpty();
+    }
+
     // ---- helpers ----
 
     private static List<ILoggingEvent> captureLogs(Runnable work) {
@@ -431,6 +467,37 @@ class StorySpecLifecycleServiceTest extends SharedContextTest {
         if (review != null) {
             objects.put(prefix + "story_spec_review.md", review);
         }
+    }
+
+    private WorkflowRun storyRun(UUID storyId, WorkflowRunStatus status) {
+        WorkflowRun run = new WorkflowRun();
+        run.setGraphTemplateId(templateRepo
+                .findFirstByGraphIdOrderByVersionDesc(GraphIds.STORY_RUN)
+                .orElseThrow()
+                .getId());
+        run.setStatus(status);
+        run.setStoryId(storyId);
+        return runRepo.saveAndFlush(run);
+    }
+
+    /** An execution of the story run's node {@code label} whose output holds {@code file}. */
+    private void storyRunExecution(
+            WorkflowRun run, String label, int iteration, NodeExecutionStatus status, String file, String text) {
+        TemplateNode node = templateNodeRepo.findByGraphTemplateId(run.getGraphTemplateId()).stream()
+                .filter(n -> label.equals(n.getLabel()))
+                .findFirst()
+                .orElseThrow();
+        String prefix = "system/runs/" + run.getId() + "/outputs/" + label + "-" + iteration + "/";
+        NodeExecution exec = new NodeExecution();
+        exec.setWorkflowRunId(run.getId());
+        exec.setTemplateNodeId(node.getId());
+        exec.setLabel(label);
+        exec.setStatus(status);
+        exec.setIteration(iteration);
+        exec.setCompletedAt(Instant.now());
+        exec.setArtifactRefs("{\"output\":\"" + prefix + "\"}");
+        execRepo.saveAndFlush(exec);
+        objects.put(prefix + file, text);
     }
 
     private StoryResponse makeStory(String slug) {

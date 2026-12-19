@@ -11,6 +11,7 @@ import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.ForbiddenException;
 import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.model.NodeExecution;
+import com.choruskube.core.model.RunPullRequest;
 import com.choruskube.core.model.Story;
 import com.choruskube.core.model.StoryRunTask;
 import com.choruskube.core.model.Task;
@@ -24,6 +25,7 @@ import com.choruskube.core.observability.AuditDetail;
 import com.choruskube.core.observability.AuditSink;
 import com.choruskube.core.repository.EpicRepository;
 import com.choruskube.core.repository.NodeExecutionRepository;
+import com.choruskube.core.repository.RunPullRequestRepository;
 import com.choruskube.core.repository.StoryRepository;
 import com.choruskube.core.repository.StoryRunTaskRepository;
 import com.choruskube.core.repository.TaskRepository;
@@ -85,6 +87,7 @@ public class StoryRunTaskService {
     private final TaskRepository taskRepo;
     private final WorkflowRunRepository runRepo;
     private final NodeExecutionRepository execRepo;
+    private final RunPullRequestRepository prRepo;
     private final GraphSnapshotBuilder snapshotBuilder;
     private final AuthorizationService authService;
     private final RunEventPublisher eventPublisher;
@@ -112,6 +115,7 @@ public class StoryRunTaskService {
             TaskRepository taskRepo,
             WorkflowRunRepository runRepo,
             NodeExecutionRepository execRepo,
+            RunPullRequestRepository prRepo,
             GraphSnapshotBuilder snapshotBuilder,
             AuthorizationService authService,
             RunEventPublisher eventPublisher,
@@ -129,6 +133,7 @@ public class StoryRunTaskService {
         this.taskRepo = taskRepo;
         this.runRepo = runRepo;
         this.execRepo = execRepo;
+        this.prRepo = prRepo;
         this.snapshotBuilder = snapshotBuilder;
         this.authService = authService;
         this.eventPublisher = eventPublisher;
@@ -183,6 +188,70 @@ public class StoryRunTaskService {
         return rowRepo.existsInLiveRun(taskId, WorkflowRunStatusGroups.ACTIVE);
     }
 
+    /**
+     * Settles the run's Task set in the transaction that finishes the run. When the run registered at
+     * least one pull request and every one merged, each Task merged in this run is done and its
+     * issue closes after commit; every other started, built or merged Task goes back to the backlog.
+     * Only an in-progress Task moves, rows are kept, and a run without a set or still active is left.
+     *
+     * <p><strong>{@code MANDATORY}</strong>, and never signals "not settled" by throwing: an
+     * exception crossing this proxy would mark the finish's transaction rollback-only.
+     *
+     * @return whether a Task closed
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean settle(WorkflowRun run) {
+        if (run.getStoryId() == null
+                || run.getTaskId() != null
+                || !WorkflowRunStatusGroups.TERMINAL.contains(run.getStatus())) {
+            return false;
+        }
+        List<StoryRunTask> rows = rowRepo.findByRunId(run.getId());
+        if (rows.isEmpty()) {
+            return false;
+        }
+        // At least one, because a run that opened none has nothing whose merge says the work landed.
+        List<RunPullRequest> pullRequests = prRepo.findByWorkflowRunId(run.getId());
+        boolean landed = !pullRequests.isEmpty() && pullRequests.stream().allMatch(pr -> pr.getMergedAt() != null);
+        // Every row's Task, a planned one's too: a move queued on that lock then finds the run ended.
+        Map<UUID, Task> locked =
+                lockInIdOrder(rows.stream().map(StoryRunTask::getTaskId).toList());
+        int closed = 0;
+        int returned = 0;
+        for (StoryRunTask row : rows) {
+            Task task = locked.get(row.getTaskId());
+            if (task == null) {
+                continue;
+            }
+            // Re-read behind the lock, where a move that held it first has committed: its state read
+            // before would leave the Task that move started in progress.
+            entityManager.refresh(row);
+            if (row.getState() == StoryTaskState.planned || task.getStatus() != WorkItemStatus.in_progress) {
+                continue;
+            }
+            boolean done = landed && row.getState() == StoryTaskState.merged;
+            task.setStatus(done ? WorkItemStatus.done : WorkItemStatus.backlog);
+            taskRepo.save(task);
+            eventPublisher.publishRoadmapItemChanged(
+                    "task", task.getId(), task.getStatus().name());
+            if (done) {
+                issueCloser.closeAfterCommit(task.getId(), run.getId());
+                closed++;
+            } else {
+                returned++;
+            }
+        }
+        if (closed + returned > 0) {
+            log.info(
+                    "Story run {} ended {}: closed {} Task(s), returned {} to the backlog",
+                    run.getId(),
+                    run.getStatus(),
+                    closed,
+                    returned);
+        }
+        return closed > 0;
+    }
+
     /** Adds the Task to the run's set as {@code planned}; the caller's transaction owns the row. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void join(UUID runId, UUID taskId) {
@@ -202,9 +271,7 @@ public class StoryRunTaskService {
         if (run.getStoryId() == null || run.getTaskId() != null) {
             throw new ForbiddenException("Run " + runId + " is not a Story run");
         }
-        if (!WorkflowRunStatusGroups.ACTIVE.contains(run.getStatus())) {
-            throw new ForbiddenException("Run " + runId + " is " + run.getStatus() + " and takes no more moves");
-        }
+        requireLive(run);
         JsonNode snapshot = readSnapshot(run);
         if (!ExecutorType.launchesAgent(executorType(snapshot, exec.getTemplateNodeId()))) {
             throw new ForbiddenException("Only an agent node moves a Task of the run's set");
@@ -215,6 +282,10 @@ public class StoryRunTaskService {
         Task task =
                 taskRepo.findWithLockById(taskId).orElseThrow(() -> new NotFoundException("Task not found: " + taskId));
         entityManager.refresh(task);
+        // A finish holds this lock until the run's end and its settlement commit; a move let through
+        // after them would start a Task that no run settles any more.
+        entityManager.refresh(run);
+        requireLive(run);
         if (!run.getStoryId().equals(task.getStoryId())) {
             throw new ForbiddenException("Task " + taskId + " is not a Task of the run's Story");
         }
@@ -250,6 +321,12 @@ public class StoryRunTaskService {
                     "task", taskId, task.getStatus().name());
         }
         return toResponse(row, task);
+    }
+
+    private static void requireLive(WorkflowRun run) {
+        if (!WorkflowRunStatusGroups.ACTIVE.contains(run.getStatus())) {
+            throw new ForbiddenException("Run " + run.getId() + " is " + run.getStatus() + " and takes no more moves");
+        }
     }
 
     /** Unfinished work outside the Story that holds back the Story, its Epic or a Task of the run's set. */
@@ -386,11 +463,11 @@ public class StoryRunTaskService {
 
     /**
      * Fixes the run's Task set from the plan the gate approved, in one transaction. Each kept Task,
-     * and each Task this approval created under the Story, joins as {@code planned}, unless it has
-     * meanwhile got a live run of its own; a row already there stays as it is. Of the Tasks the
-     * click listed for deletion, each one still deletable is deleted with its dependency edges; with
-     * no list ({@code null}), nothing is deleted. A deleted Task's open GitHub issue is closed after
-     * commit.
+     * and each Task this approval created under the Story, joins as {@code planned} only if it is in
+     * the backlog when locked, since a run starts only a backlog Task; a row already there stays as
+     * it is. Of the Tasks the click listed for deletion, each one still deletable is deleted with its
+     * dependency edges; with no list ({@code null}), nothing is deleted. A deleted Task's open GitHub
+     * issue is closed after commit.
      *
      * @throws IllegalStateException when the plan is no longer valid; nothing is then written
      */
@@ -428,10 +505,10 @@ public class StoryRunTaskService {
             if (task == null) {
                 continue;
             }
-            // A Delivery Check or Task start that got the lock first gave it a run of its own; joining
-            // it as well would put two runs on one Task.
-            if (busy.contains(taskId)) {
-                notJoined.add("'" + task.getTitle() + "'");
+            // A run starts only a backlog Task, so one in progress (under a run of its own, or left so
+            // by one that ended) would sit planned until the run is cancelled.
+            if (task.getStatus() != WorkItemStatus.backlog) {
+                notJoined.add("'" + task.getTitle() + "' (" + task.getStatus() + ")");
                 continue;
             }
             set.add(taskId);
@@ -461,7 +538,7 @@ public class StoryRunTaskService {
 
         String note = "Plan approved: " + set.size() + " Task(s) in this run's set";
         if (!notJoined.isEmpty()) {
-            note += "; did not add " + notJoined.size() + " Task(s) that have a live run of their own: "
+            note += "; did not add " + notJoined.size() + " Task(s) that are not in the backlog: "
                     + String.join(", ", notJoined);
         }
         if (listed == null) {

@@ -441,7 +441,22 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
         assertThat(states(runId)).containsOnlyKeys(a, b);
         assertThat(gate().getResult())
                 .isEqualTo("Plan approved: 2 Task(s) in this run's set;"
-                        + " did not add 1 Task(s) that have a live run of their own: 'C'");
+                        + " did not add 1 Task(s) that are not in the backlog: 'C' (in_progress)");
+    }
+
+    /** This run could never start a Task its own finished run left in progress, so it does not join. */
+    @Test
+    void aKeptTaskLeftInProgressByItsOwnFinishedRun_doesNotJoin() {
+        UUID ownRun = liveRunOf(c);
+        jdbc.update("UPDATE workflow_run SET status = 'failed' WHERE id = ?", ownRun);
+        jdbc.update("UPDATE task SET status = 'in_progress' WHERE id = ?", c);
+
+        approveWith(plan(keep(a, b, c)), null);
+
+        assertThat(states(runId)).containsOnlyKeys(a, b);
+        assertThat(gate().getResult())
+                .isEqualTo("Plan approved: 2 Task(s) in this run's set;"
+                        + " did not add 1 Task(s) that are not in the backlog: 'C' (in_progress)");
     }
 
     @Test

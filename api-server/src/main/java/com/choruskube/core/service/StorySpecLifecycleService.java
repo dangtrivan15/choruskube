@@ -1,6 +1,7 @@
 package com.choruskube.core.service;
 
 import com.choruskube.core.config.StoryDesignGraph;
+import com.choruskube.core.config.StoryRunGraph;
 import com.choruskube.core.config.TaskDeliveryGraph;
 import com.choruskube.core.dto.SignalRequest;
 import com.choruskube.core.exception.ConflictException;
@@ -31,9 +32,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
- * Records each approved Story Design run's spec as its Story's next version, and moves the Story
- * conflicts that Task runs raise against those versions: into a revision, then back to their runs.
- * Logs ids only: specs, conflict reports and guidance must never reach the logs.
+ * Records each approved Story Design run's spec, and each completed story run's approved plan, as
+ * its Story's next version, and moves the Story conflicts that Task runs raise against those
+ * versions: into a revision, then back to their runs. Logs ids only: specs, plans, conflict reports
+ * and guidance must never reach the logs.
  */
 @Service
 public class StorySpecLifecycleService {
@@ -43,6 +45,8 @@ public class StorySpecLifecycleService {
     static final String SPEC_FILE = "story_spec.md";
     static final String REVIEW_FILE = "story_spec_review.md";
     static final String GUIDANCE_FILE = "human_guidance.md";
+    static final String PLAN_FILE = "plan.md";
+    static final String PLAN_REVIEW_FILE = "review.md";
 
     private final WorkflowRunRepository runRepo;
     private final StoryRepository storyRepo;
@@ -88,9 +92,10 @@ public class StorySpecLifecycleService {
     }
 
     /**
-     * Returns how many completed, unrecorded design runs it recorded, oldest first so versions follow
-     * run order; only {@code completed} means the approval has materialized the breakdown. Not
-     * transactional: each version commits on its own, so one unrecordable run never rolls back another's.
+     * Returns how many completed, unrecorded design and story runs it recorded, oldest first so
+     * versions follow run order; only {@code completed} means the approval has materialized the
+     * breakdown. Not transactional: each version commits on its own, so one unrecordable run never
+     * rolls back another's.
      */
     public int recordCompletedDesigns() {
         List<WorkflowRun> runs = runRepo.findCompletedDesignRunsWithoutVersion().stream()
@@ -105,7 +110,7 @@ public class StorySpecLifecycleService {
                 runScopeBinder.runInScopeOf(run.getId(), () -> done.set(record(run)));
             } catch (Exception e) {
                 log.error(
-                        "Story Design run {} for Story {} completed but its spec could not be recorded yet; the"
+                        "Run {} for Story {} completed but its spec could not be recorded yet; the"
                                 + " Story stays blocked until it is, and it will be retried",
                         run.getId(),
                         run.getStoryId(),
@@ -121,6 +126,11 @@ public class StorySpecLifecycleService {
     private boolean record(WorkflowRun run) {
         UUID runId = run.getId();
         UUID storyId = run.getStoryId();
+        Optional<NodeExecution> plan = execRepo.findFirstByWorkflowRunIdAndLabelAndStatusOrderByIterationDesc(
+                runId, StoryRunGraph.PLAN, NodeExecutionStatus.completed);
+        if (plan.isPresent()) {
+            return recordPlan(run, plan.get());
+        }
         Optional<NodeExecution> review = specService.finalReview(runId);
         if (review.isEmpty()) {
             log.error(
@@ -150,6 +160,44 @@ public class StorySpecLifecycleService {
         } catch (NotFoundException e) {
             finalReview = null; // the review step ran without recording one, which is a valid outcome
         }
+        return recordVersion(storyId, runId, content, finalReview);
+    }
+
+    /**
+     * A story run's version is the newest plan it completed, which its approval adopted, with its
+     * newest completed review's findings as the final review.
+     */
+    private boolean recordPlan(WorkflowRun run, NodeExecution plan) {
+        UUID runId = run.getId();
+        UUID storyId = run.getStoryId();
+        String content;
+        try {
+            content = artifactService.getArtifactContent(runId, plan.getId(), PLAN_FILE);
+        } catch (NotFoundException e) {
+            log.error(
+                    "Story run {} for Story {} completed but its final {} execution has no {}; the Story stays"
+                            + " blocked until the run is deleted",
+                    runId,
+                    storyId,
+                    StoryRunGraph.PLAN,
+                    PLAN_FILE);
+            return false;
+        }
+        String finalReview = null;
+        Optional<NodeExecution> review = execRepo.findFirstByWorkflowRunIdAndLabelAndStatusOrderByIterationDesc(
+                runId, StoryRunGraph.REVIEW, NodeExecutionStatus.completed);
+        if (review.isPresent()) {
+            try {
+                finalReview =
+                        artifactService.getArtifactContent(runId, review.get().getId(), PLAN_REVIEW_FILE);
+            } catch (NotFoundException e) {
+                // A missing review file records the plan without one rather than blocking the Story.
+            }
+        }
+        return recordVersion(storyId, runId, content, finalReview);
+    }
+
+    private boolean recordVersion(UUID storyId, UUID runId, String content, String finalReview) {
         StorySpecVersion version = specService.recordApproved(storyId, runId, content, finalReview);
         // Past this point the version is committed: a failed announcement must not report it unrecorded.
         try {

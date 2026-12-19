@@ -22,14 +22,18 @@ public interface StoryRunTaskRepository extends JpaRepository<StoryRunTask, Stor
     @Query("select s from StoryRunTask s where s.runId = :runId and s.taskId = :taskId")
     Optional<StoryRunTask> findLocked(@Param("runId") UUID runId, @Param("taskId") UUID taskId);
 
-    /** True when a run in one of {@code live} statuses lists the Task; the explicit deletedAt test is load-bearing. */
+    /**
+     * True when a run in one of {@code live} statuses lists the Task. The explicit deletedAt test is
+     * kept deliberately, although the run's {@code @SQLRestriction} already applies it.
+     */
     @Query("select count(s) > 0 from StoryRunTask s, WorkflowRun r"
             + " where s.taskId = :taskId and r.id = s.runId and r.deletedAt is null and r.status in :live")
     boolean existsInLiveRun(@Param("taskId") UUID taskId, @Param("live") Collection<WorkflowRunStatus> live);
 
     /**
-     * The rows that runs in one of {@code live} statuses hold for the Tasks, newest run first; the
-     * explicit deletedAt test is load-bearing.
+     * The rows that runs in one of {@code live} statuses hold for the Tasks, newest run first. The
+     * explicit deletedAt test is kept deliberately, although the run's {@code @SQLRestriction}
+     * already applies it.
      */
     @Query("select s from StoryRunTask s, WorkflowRun r"
             + " where s.taskId in :taskIds and r.id = s.runId and r.deletedAt is null and r.status in :live"
