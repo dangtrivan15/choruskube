@@ -13,6 +13,12 @@ vi.mock("react-router", async (importOriginal) => ({
   useNavigate: () => navigate,
 }));
 
+const addEntry = vi.fn();
+vi.mock("@/hooks/useActivityFeed", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useActivityFeed")>()),
+  useActivityFeed: () => ({ addEntry }),
+}));
+
 vi.mock("@/lib/toast-messages", () => ({
   showMutationToast: vi.fn((message: string, variant: string, link?: string) => ({
     id: "t",
@@ -27,26 +33,27 @@ import { api } from "@/lib/api";
 import { showMutationToast } from "@/lib/toast-messages";
 import { storyTasksQueryKey, useRunStoryTasks, useStartStoryRun } from "@/hooks/useStoryRuns";
 
-const row = {
+const row: StoryRunTaskResponse = {
   taskId: "t1",
   title: "Task",
-  state: "pending",
+  state: "planned",
   branches: [],
   note: null,
   updatedAt: "2026-12-12T00:00:00Z",
-} as unknown as StoryRunTaskResponse;
+};
 
 describe("useStoryRuns", () => {
   beforeEach(() => vi.clearAllMocks());
 
   it("reads the run's story tasks under the run's key, only when enabled", async () => {
-    const { wrapper } = createTestHookWrapper();
+    const { wrapper, queryClient } = createTestHookWrapper();
     vi.mocked(api.get).mockResolvedValue([row]);
     renderHook(() => useRunStoryTasks("r2", false), { wrapper });
     const { result } = renderHook(() => useRunStoryTasks("r1", true), { wrapper });
     await waitFor(() => expect(result.current.data).toEqual([row]));
     expect(vi.mocked(api.get).mock.calls).toEqual([["/runs/r1/story-tasks"]]);
     expect(storyTasksQueryKey("r1")).toEqual(["runs", "r1", "story-tasks"]);
+    expect(queryClient.getQueryCache().find({ queryKey: storyTasksQueryKey("r1") })?.observers[0].options.refetchInterval).toBe(10_000);
   });
 
   it("starts a story run, refreshes the lists, toasts and opens it", async () => {
@@ -58,6 +65,7 @@ describe("useStoryRuns", () => {
     expect(api.post).toHaveBeenCalledWith("/stories/s1/run");
     expect(navigate).toHaveBeenCalledWith("/runs/r9");
     expect(showMutationToast).toHaveBeenCalledWith("Story run started", "success", "/runs/r9");
+    expect(addEntry).toHaveBeenCalledWith(vi.mocked(showMutationToast).mock.results[0].value);
     for (const key of ["stories", "tasks", "epics", "runs"])
       expect(invalidate).toHaveBeenCalledWith({ queryKey: [key] });
   });
