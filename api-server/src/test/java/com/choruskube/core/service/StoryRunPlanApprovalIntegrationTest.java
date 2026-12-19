@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -78,9 +79,12 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Approve Plan against a real database, with the plan's {@code story_tasks.json} stubbed: an invalid
@@ -520,6 +524,28 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
                         in.taskId().equals(b) && in.issueNumber() == 42 && in.skipRecord()));
     }
 
+    /**
+     * A publish that fails once the seed has committed, as the publisher's after-commit send can,
+     * neither stops the deleted Task's issue close nor reads as a failed seed.
+     */
+    @Test
+    void aPublishFailingAfterTheSeedCommits_neitherStopsTheIssueCloseNorFailsTheNote() {
+        linkIssue(b, 42);
+        doAnswer(failingAfterCommit()).when(runEventPublisher).publishRoadmapItemChanged("task", b, "deleted");
+
+        approveWith(plan(keep(a, c), drop(b, "not needed")), null);
+
+        assertThat(taskRepo.existsById(b)).isFalse();
+        verify(issueCloseStub)
+                .start(argThat((CloseTaskIssueWorkflowInput in) ->
+                        in.taskId().equals(b) && in.issueNumber() == 42 && in.skipRecord()));
+        verify(runEventPublisher).publishStoryTasksChanged(runId);
+        assertThat(gate().getDecision()).isEqualTo("approved");
+        assertThat(gate().getResult())
+                .isEqualTo("Plan approved: 2 Task(s) in this run's set; deleted 1 Task(s) the plan leaves out:"
+                        + " 'B' (not needed)");
+    }
+
     /** Without a roadmap to write, a seed gate still finalizes in steps, or nothing would seed its set. */
     @Test
     void aSeedGateNeedsFinalizingWithoutARoadmapWrite() {
@@ -837,6 +863,23 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
 
     private static StoryTaskPlan.Drop drop(UUID id, String reason) {
         return new StoryTaskPlan.Drop(id, reason);
+    }
+
+    /** Fails a send as the publisher does: after the commit inside a transaction, at once outside one. */
+    private static Answer<Void> failingAfterCommit() {
+        return invocation -> {
+            RuntimeException failure = new IllegalStateException("the message broker is unavailable");
+            if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+                throw failure;
+            }
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    throw failure;
+                }
+            });
+            return null;
+        };
     }
 
     private static SignalRequest approve() {

@@ -111,6 +111,11 @@ public class StoryRunTaskService {
     /** What approving the plan made of the run's set, and the open issues of the Tasks it deleted. */
     public record SeedOutcome(String note, List<TaskGithubIssueCloser.CapturedIssue> closing) {}
 
+    /** A change the seed announces once it has committed; {@code what} names it in a failure's log line. */
+    private record Announcement(String what, Runnable send) {}
+
+    private record Seeded(SeedOutcome outcome, List<Announcement> announcements) {}
+
     /**
      * Why approving the gate's plan would be wrong; the Tasks approving it would delete, and what it
      * would leave waiting outside the Story, both null while it is wrong.
@@ -284,11 +289,15 @@ public class StoryRunTaskService {
     /** Adds the Task to the run's set as {@code planned}; the caller's transaction owns the row. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void join(UUID runId, UUID taskId) {
+        addRow(runId, taskId);
+        eventPublisher.publishTaskStoryRunChanged(taskId, StoryTaskState.planned.name());
+    }
+
+    private void addRow(UUID runId, UUID taskId) {
         StoryRunTask row = new StoryRunTask();
         row.setRunId(runId);
         row.setTaskId(taskId);
         rowRepo.save(row);
-        eventPublisher.publishTaskStoryRunChanged(taskId, StoryTaskState.planned.name());
     }
 
     /**
@@ -567,18 +576,28 @@ public class StoryRunTaskService {
      * and each Task this approval created under the Story, joins as {@code planned} only if it is in
      * the backlog when locked, since a run starts only a backlog Task; a row already there stays as
      * it is. Of the Tasks the click listed for deletion, each one still deletable is deleted with its
-     * dependency edges; with no list ({@code null}), nothing is deleted. A deleted Task's open GitHub
-     * issue is closed after commit.
+     * dependency edges; with no list ({@code null}), nothing is deleted. After commit, a deleted
+     * Task's open GitHub issue is closed and the changes are announced, each on its own.
      *
      * @throws IllegalStateException when the plan is no longer valid; nothing is then written
      */
     public SeedOutcome seedAtPlanApproval(
             UUID runId, UUID gateTemplateNodeId, List<UUID> createdTaskIds, @Nullable List<UUID> listed) {
         Optional<StoryTaskPlan> approved = planAt(runId, gateTemplateNodeId);
-        return tx.execute(status -> seed(runId, approved, createdTaskIds, listed));
+        Seeded seeded = tx.execute(status -> seed(runId, approved, createdTaskIds, listed));
+        // Sent here, not from the transaction's after-commit hooks: thrown there, one failed send
+        // skips every hook after it and fails the seed that has committed.
+        for (Announcement announcement : seeded.announcements()) {
+            try {
+                announcement.send().run();
+            } catch (RuntimeException e) {
+                log.warn("Seeded the Task set of run {}, but announcing {} failed", runId, announcement.what(), e);
+            }
+        }
+        return seeded.outcome();
     }
 
-    private SeedOutcome seed(
+    private Seeded seed(
             UUID runId, Optional<StoryTaskPlan> approved, List<UUID> createdTaskIds, @Nullable List<UUID> listed) {
         List<String> violations = planViolations(readStorySet(runId), approved);
         if (!violations.isEmpty()) {
@@ -604,6 +623,7 @@ public class StoryRunTaskService {
         Map<UUID, Task> locked = lockInIdOrder(
                 Stream.concat(joining.stream(), deletable.stream()).toList());
         Set<UUID> busy = withLiveRunsOfTheirOwn(locked.keySet());
+        List<Announcement> announcements = new ArrayList<>();
         List<String> notJoined = new ArrayList<>();
         for (UUID taskId : joining) {
             Task task = locked.get(taskId);
@@ -616,7 +636,10 @@ public class StoryRunTaskService {
                 continue;
             }
             set.add(taskId);
-            join(runId, taskId);
+            addRow(runId, taskId);
+            announcements.add(new Announcement(
+                    "that Task " + taskId + " joined it",
+                    () -> eventPublisher.publishTaskStoryRunChanged(taskId, StoryTaskState.planned.name())));
         }
 
         List<Task> deleting = stillDeletable(runId, storyId, plan, deletable, locked, busy);
@@ -633,13 +656,18 @@ public class StoryRunTaskService {
             // work_item_dependency is polymorphic with no foreign key, so nothing cascades its edges.
             dependencies.deleteAllReferencing(BlockableItemType.task, task.getId());
             taskRepo.delete(task);
-            if (set.remove(task.getId())) {
-                eventPublisher.publishTaskStoryRunChanged(task.getId(), REMOVED);
+            UUID taskId = task.getId();
+            if (set.remove(taskId)) {
+                announcements.add(new Announcement(
+                        "that Task " + taskId + " left it",
+                        () -> eventPublisher.publishTaskStoryRunChanged(taskId, REMOVED)));
             }
-            eventPublisher.publishRoadmapItemChanged("task", task.getId(), "deleted");
-            named.add("'" + task.getTitle() + "' (" + reasons.getOrDefault(task.getId(), NOT_MENTIONED) + ")");
+            announcements.add(new Announcement(
+                    "the deletion of Task " + taskId,
+                    () -> eventPublisher.publishRoadmapItemChanged("task", taskId, "deleted")));
+            named.add("'" + task.getTitle() + "' (" + reasons.getOrDefault(taskId, NOT_MENTIONED) + ")");
         }
-        eventPublisher.publishStoryTasksChanged(runId);
+        announcements.add(new Announcement("its change", () -> eventPublisher.publishStoryTasksChanged(runId)));
         issueCloser.closeCapturedAfterCommit(closing, runId);
 
         String note = "Plan approved: " + set.size() + " Task(s) in this run's set";
@@ -656,7 +684,7 @@ public class StoryRunTaskService {
         } else if (!named.isEmpty()) {
             note += "; deleted " + named.size() + " Task(s) the plan leaves out: " + String.join(", ", named);
         }
-        return new SeedOutcome(note, closing);
+        return new Seeded(new SeedOutcome(note, closing), announcements);
     }
 
     /**
