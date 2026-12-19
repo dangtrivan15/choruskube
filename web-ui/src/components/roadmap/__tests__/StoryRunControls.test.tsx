@@ -153,7 +153,7 @@ describe("StoryRunControls", () => {
     expect(screen.queryByTestId("story-start-run-button")).toBeNull();
   });
 
-  it("names a Story Design run that holds the Story and offers no start", () => {
+  it("names another run that holds the Story and offers no start", () => {
     renderWithProviders(
       <StoryRunControls
         story={story({
@@ -162,8 +162,8 @@ describe("StoryRunControls", () => {
         })}
       />,
     );
-    expect(screen.getByTestId("story-design-run-open")).toHaveTextContent(
-      "A Story Design run is open on this Story",
+    expect(screen.getByTestId("story-other-run-open")).toHaveTextContent(
+      "Another run holds this Story.",
     );
     expect(screen.getByRole("link", { name: "Open the run" })).toHaveAttribute(
       "href",

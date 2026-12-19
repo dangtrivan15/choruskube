@@ -19,7 +19,6 @@ import type {
   EpicDependencyResponse,
   ExecutionLogResponse,
   GateStampResponse,
-  StoryConflictResponse,
   StorySpecResponse,
 } from "../../src/lib/types";
 
@@ -791,11 +790,6 @@ export class TestApiClient {
       throw new Error(`GET ${path} → ${res.status}: ${await res.text()}`);
     }
     return res.json() as Promise<StorySpecResponse>;
-  }
-
-  /** Conflicts Task runs raised against the Story's spec that no revision has answered yet. */
-  async getStoryConflicts(storyId: string): Promise<StoryConflictResponse[]> {
-    return this.get(`/api/v1/stories/${storyId}/conflicts`);
   }
 
   /**

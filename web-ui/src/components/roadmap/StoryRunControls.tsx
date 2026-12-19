@@ -65,8 +65,8 @@ export default function StoryRunControls({ story }: { story: StoryResponse }) {
     return (
       <StatusCallout
         tone="info"
-        data-testid="story-design-run-open"
-        title="A Story Design run is open on this Story"
+        data-testid="story-other-run-open"
+        title="Another run holds this Story."
       >
         <Link to={`/runs/${story.openDesignRunId}`} className="underline">
           Open the run

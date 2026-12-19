@@ -8,12 +8,17 @@ import {
   type DragEndEvent,
 } from "@dnd-kit/core";
 import { useAllTasks, useUpdateTaskStatus, TASK_BOARD_PAGINATION } from "@/hooks/useTasks";
+import { useActivityFeed } from "@/hooks/useActivityFeed";
+import { showMutationToast } from "@/lib/toast-messages";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import type { TaskResponse } from "@/lib/types";
 import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
 import TaskBoardColumn from "@/components/roadmap/TaskBoardColumn";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
+
+const TASK_STARTS_WITH_STORY_RUN =
+  "A Task starts with its Story's run: start a run from the Story's page.";
 
 const COLUMNS: { status: "backlog" | "in_progress" | "done"; label: string }[] = [
   { status: "backlog", label: "Backlog" },
@@ -34,6 +39,7 @@ const COLUMNS: { status: "backlog" | "in_progress" | "done"; label: string }[] =
 export default function TaskBoardPage() {
   const { data: pageData, isLoading } = useAllTasks(undefined, TASK_BOARD_PAGINATION);
   const updateStatus = useUpdateTaskStatus();
+  const { addEntry } = useActivityFeed();
   useRoadmapSubscription();
 
   const sensors = useSensors(
@@ -71,6 +77,12 @@ export default function TaskBoardPage() {
     const currentStatus = active.data.current?.status as "backlog" | "in_progress" | "done" | undefined;
     // A drop back into the task's own column must not call the mutation.
     if (!currentStatus || currentStatus === targetStatus) return;
+
+    // The server refuses a public Task start; say how one starts instead of sending a doomed PATCH.
+    if (currentStatus === "backlog" && targetStatus === "in_progress") {
+      addEntry(showMutationToast(TASK_STARTS_WITH_STORY_RUN, "info"));
+      return;
+    }
 
     updateStatus.mutate({ id: String(active.id), status: targetStatus });
   }
