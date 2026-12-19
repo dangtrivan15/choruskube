@@ -343,13 +343,18 @@ describe("RunDag — Supervisor and End rendering", () => {
     await waitForGraphReady();
     expect(screen.queryByTestId(id("review", "supervisor", "escalate"))).toBeNull();
 
-    rerender(
-      dag({
-        ...run,
-        nodeExecutions: [exec("review", { decision: "escalate", traversedEdgeIds: ["esc-review"] })],
-      }),
-    );
+    // Fired in iteration 1, approved in iteration 2: the escalation still shows, re-routes stay hidden.
+    const fired = {
+      ...run,
+      nodeExecutions: [
+        exec("review", { iteration: 1, decision: "escalate", traversedEdgeIds: ["esc-review"] }),
+        exec("review", { iteration: 2, decision: "approved", traversedEdgeIds: ["fwd-reviewed"] }),
+      ],
+    };
+    rerender(dag(fired));
     expect(await screen.findByTestId(id("review", "supervisor", "escalate"))).toBeInTheDocument();
+    expect(screen.queryByTestId(id("supervisor", "build", "route:build"))).toBeNull();
+    expect(screen.queryByTestId(id("supervisor", "test", "route:test"))).toBeNull();
 
     rerender(dag(run, { selectedNodeId: "build" }));
     expect(await screen.findByTestId(id("supervisor", "build", "route:build"))).toBeInTheDocument();
@@ -406,7 +411,13 @@ describe("RunDag — Supervisor and End rendering", () => {
     );
     await waitForGraphReady();
     expect(document.querySelectorAll('[data-testid^="rf__edge-supervisor"]')).toHaveLength(0);
-    expect(screen.getByTestId(`mock-node-${SUPERVISOR_ID}`)).toBeInTheDocument();
+    const edge = screen.getByTestId(`rf__edge-${elkEdgeId(START_ID, CODE_REVIEW_ID, null)}`);
+    expect(edge.dataset.sourceHandle).toBe("source-bottom");
+    expect(edge.dataset.targetHandle).toBe("target-top");
+    expect(edge).toHaveClass("dag-edge--undeclared");
+    expect(
+      screen.getByTestId(`mock-node-${SUPERVISOR_ID}`).querySelector('[data-testid="dag-node"]'),
+    ).toHaveAttribute("data-routing-hub", "true");
   });
 
   it("still renders the Supervisor when ELK fails", async () => {

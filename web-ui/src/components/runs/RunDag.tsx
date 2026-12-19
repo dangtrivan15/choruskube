@@ -208,7 +208,7 @@ export default function RunDag({
         const route = layout.edges.get(id);
         if (!route) return [];
         const state = stateById.get(se.template_edge_id) ?? null;
-        // Hub edges are drawn only once they matter, so seven fan-out lanes do not bury the graph.
+        // Hub edges are drawn only once they matter, so a Supervisor's fan-out does not bury the graph.
         if (
           isHubEdge(se) &&
           !(

@@ -308,6 +308,28 @@ describe("computeElkLayout — edge kinds", () => {
     expect(back.label!.width).toBe(14);
   });
 
+  it("draws straight bottom-to-top hub edges when only some edges declare a kind", async () => {
+    const r = await computeElkLayout({
+      nodes: [snapNode("a"), snapNode("b"), snapNode("supervisor", { routing_hub: true })],
+      edges: [
+        snapEdge("a", "b", "ok"),
+        snapEdge("a", "supervisor", "escalate", "escalate"),
+        snapEdge("supervisor", "b", "route:b", "re_route"),
+      ],
+    });
+    const a = r.nodes.get("a")!;
+    const b = r.nodes.get("b")!;
+    const hub = r.nodes.get("supervisor")!;
+    expect(r.edges.get(elkEdgeId("a", "supervisor", "escalate"))!.points).toEqual([
+      { x: a.x + W / 2, y: a.y + H },
+      { x: hub.x + W / 2, y: hub.y },
+    ]);
+    expect(r.edges.get(elkEdgeId("supervisor", "b", "route:b"))!.points).toEqual([
+      { x: hub.x + W / 2, y: hub.y + H },
+      { x: b.x + W / 2, y: b.y },
+    ]);
+  });
+
   it("keeps a fan-out's layers and x-order when kinds are declared", async () => {
     const order = (r: ElkLayoutResult) =>
       [...r.nodes].sort(([, a], [, b]) => a.y - b.y || a.x - b.x).map(([id]) => id);

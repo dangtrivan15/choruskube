@@ -191,12 +191,17 @@ export async function computeElkLayout(
   }
   for (const id of reversed) result.edges.get(id)?.points.reverse();
 
-  if (hubs.length > 0) placeHubs(snapshot, hubs.map((h) => h.template_node_id), result);
+  if (hubs.length > 0) placeHubs(snapshot, hubs.map((h) => h.template_node_id), result, declared);
   return result;
 }
 
 /** Position each Supervisor right of everything ELK drew, then route its escalate and re-route edges. */
-function placeHubs(snapshot: GraphSnapshot, hubIds: string[], result: ElkLayoutResult): void {
+function placeHubs(
+  snapshot: GraphSnapshot,
+  hubIds: string[],
+  result: ElkLayoutResult,
+  declared: boolean,
+): void {
   const laid = [...result.nodes.values()];
   const routes = [...result.edges.values()];
   const right = Math.max(
@@ -216,12 +221,28 @@ function placeHubs(snapshot: GraphSnapshot, hubIds: string[], result: ElkLayoutR
     const key = elkEdgeId(e.source_node_id, e.target_node_id, e.condition);
     if (e.kind === "escalate" && hubSet.has(e.target_node_id) && !hubSet.has(e.source_node_id)) {
       const node = result.nodes.get(e.source_node_id);
-      if (node) result.edges.set(key, routeHubEdge("escalate", node, result.nodes.get(e.target_node_id)!));
+      if (node) {
+        const hub = result.nodes.get(e.target_node_id)!;
+        result.edges.set(key, declared ? routeHubEdge("escalate", node, hub) : straightRoute(node, hub));
+      }
     } else if (e.kind === "re_route" && hubSet.has(e.source_node_id) && !hubSet.has(e.target_node_id)) {
       const node = result.nodes.get(e.target_node_id);
-      if (node) result.edges.set(key, routeHubEdge("re_route", node, result.nodes.get(e.source_node_id)!));
+      if (node) {
+        const hub = result.nodes.get(e.source_node_id)!;
+        result.edges.set(key, declared ? routeHubEdge("re_route", node, hub) : straightRoute(hub, node));
+      }
     }
   }
+}
+
+/** Bottom-centre of `from` to top-centre of `to`: the handles `edgePorts` gives an undeclared edge. */
+function straightRoute(from: NodePosition, to: NodePosition): ElkEdgeRoute {
+  return {
+    points: [
+      { x: from.x + ELK_NODE_WIDTH / 2, y: from.y + ELK_NODE_HEIGHT },
+      { x: to.x + ELK_NODE_WIDTH / 2, y: to.y },
+    ],
+  };
 }
 
 /** Route an escalate (node to Supervisor) or re-route (Supervisor to node) edge through the gaps between layers. */

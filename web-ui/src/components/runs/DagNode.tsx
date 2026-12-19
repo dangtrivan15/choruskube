@@ -10,9 +10,7 @@ export interface DagNodeData {
   executorType: string;
   status: string;
   iteration: number;
-  /** True for the Supervisor; it is drawn with a dashed border. */
   isRoutingHub?: boolean;
-  /** True for End: a pill showing the run's outcome, with no executor icon. */
   isEnd?: boolean;
   [key: string]: unknown;
 }
