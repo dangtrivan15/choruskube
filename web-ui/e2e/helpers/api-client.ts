@@ -197,6 +197,8 @@ export interface Task {
   // Only populated by listTasks() (GET /stories/{storyId}/tasks) — see TaskResponse's own
   // doc comment on the backend. Single-item reads (get/create/start/...) leave this null.
   readiness: Readiness | null;
+  /** The Task's row in the live story run holding it; null or absent when none does. */
+  storyRun?: { runId: string; state: string } | null;
 }
 
 export interface PageResponse<T> {

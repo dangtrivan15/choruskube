@@ -39,10 +39,15 @@ test.describe("Story run UI", () => {
       await page.goto(`/roadmap/epics/${epic.id}/stories/${story.id}`);
       await roadmapPage.storyStartRunButton.click();
       await roadmapPage.storyStartRunConfirm.click();
-      await page.waitForURL(/\/runs\/[0-9a-f-]+$/);
+      await page.waitForURL((u) => /^\/runs\/[0-9a-f-]+$/.test(u.pathname));
       runId = new URL(page.url()).pathname.split("/").pop()!;
 
-      await api.waitForNodeStatus(runId, "approve_plan", ["awaiting_human"], 240_000);
+      await api.waitForNodeStatus(
+        runId,
+        "approve_plan",
+        ["awaiting_human"],
+        240_000,
+      );
       await runMonitorPage.goto(runId);
       await expect(runMonitorPage.dagEdge("forward", "ready")).toHaveAttribute(
         "data-edge-state",
@@ -50,21 +55,32 @@ test.describe("Story run UI", () => {
         { timeout: 30_000 },
       );
       await runMonitorPage.selectNode("approve_plan");
-      await expect(runMonitorPage.gateStoryTaskDeletions).toContainText(drop.title);
-      await expect(runMonitorPage.gateStoryTaskDeletions).toContainText("e2e drop marker");
-      await expect(runMonitorPage.gateStoryTaskDeletions).not.toContainText(keep.title);
+      await expect(runMonitorPage.gateStoryTaskDeletions).toContainText(
+        drop.title,
+      );
+      await expect(runMonitorPage.gateStoryTaskDeletions).toContainText(
+        "e2e drop marker",
+      );
+      await expect(runMonitorPage.gateStoryTaskDeletions).not.toContainText(
+        keep.title,
+      );
       await runMonitorPage.approveGate();
 
       await api.waitForNodeStatus(runId, "build", ["completed"], 300_000);
       // The set is the kept Task plus the mock Plan's proposed follow-up.
-      await expect(runMonitorPage.storyTasksChip).toHaveText("Tasks 2 of 2 merged", {
-        timeout: 30_000,
-      });
+      await expect(runMonitorPage.storyTasksChip).toHaveText(
+        "Tasks 2 of 2 merged",
+        {
+          timeout: 30_000,
+        },
+      );
       await runMonitorPage.storyTasksChip.click();
       const row = runMonitorPage.storyTaskRows.filter({ hasText: keep.title });
       await expect(row).toHaveAttribute("data-state", "merged");
       await expect(row.getByTestId("story-task-branch")).toHaveCount(1);
-      await expect(runMonitorPage.storyTaskRows.filter({ hasText: drop.title })).toHaveCount(0);
+      await expect(
+        runMonitorPage.storyTaskRows.filter({ hasText: drop.title }),
+      ).toHaveCount(0);
 
       await page.goto(`/tasks/${keep.id}`);
       await expect(page.getByTestId("task-run-state")).toHaveText(
@@ -78,7 +94,12 @@ test.describe("Story run UI", () => {
       await expect(roadmapPage.storyStartRunButton).toHaveCount(0);
     } finally {
       if (runId) await api.cancelRun(runId).catch(() => {});
-      await api.deleteEpic(epic.id).catch(() => {});
+      await api.deleteEpic(epic.id).catch((error: unknown) => {
+        console.warn(
+          `story-run-ui cleanup: could not delete Epic ${epic.id}`,
+          error,
+        );
+      });
     }
   });
 
@@ -117,7 +138,12 @@ test.describe("Story run UI", () => {
       });
 
       runId = (await api.startStoryRun(storyA.id)).id;
-      await api.waitForNodeStatus(runId, "approve_plan", ["awaiting_human"], 240_000);
+      await api.waitForNodeStatus(
+        runId,
+        "approve_plan",
+        ["awaiting_human"],
+        240_000,
+      );
       depId = (
         await api.createDependency({
           blockingItemType: "task",
@@ -133,18 +159,35 @@ test.describe("Story run UI", () => {
 
       await runMonitorPage.goto(runId);
       await expect(runMonitorPage.runStatus).toHaveText("blocked");
-      await expect(runMonitorPage.runStatus).toHaveClass(/bg-tint-status-neutral/);
+      await expect(runMonitorPage.runStatus).toHaveClass(
+        /bg-tint-status-neutral/,
+      );
       await expect(runMonitorPage.endNode).toContainText(/blocked/i);
       await expect(runMonitorPage.cancelButton).toHaveCount(0);
       await page.goto(`/roadmap/epics/${epic.id}/stories/${storyA.id}`);
       await expect(roadmapPage.storyRunLastBlocked).toBeVisible();
+      // The API says the Task holds no run before the page's own zero-count can mean anything.
+      await expect
+        .poll(async () => (await api.getTask(taskA.id)).storyRun ?? null)
+        .toBeNull();
       await page.goto(`/tasks/${taskA.id}`);
-      await expect(page.getByTestId("task-detail-status")).toContainText("backlog");
+      await expect(page.getByTestId("task-detail-status")).toContainText(
+        "backlog",
+      );
+      await page.reload();
+      await expect(page.getByTestId("task-detail-status")).toContainText(
+        "backlog",
+      );
       await expect(page.getByTestId("task-run-state")).toHaveCount(0);
     } finally {
       if (depId) await api.deleteDependency(depId).catch(() => {});
       if (runId) await api.cancelRun(runId).catch(() => {});
-      await api.deleteEpic(epic.id).catch(() => {});
+      await api.deleteEpic(epic.id).catch((error: unknown) => {
+        console.warn(
+          `story-run-ui cleanup: could not delete Epic ${epic.id}`,
+          error,
+        );
+      });
     }
   });
 });
