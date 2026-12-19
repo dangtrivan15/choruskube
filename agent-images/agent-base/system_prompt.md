@@ -158,6 +158,23 @@ Run any command with `--help` for full usage details.
 Additional tools may be available in /usr/local/bin/ — run `ls /usr/local/bin/`
 to discover them, and use `<tool> --help` to learn what each one does.
 
+## Story runs: Task worktrees and branches
+
+In a story run, every Task is built in its own git worktree, on its own branch, created from the story branch the
+clone has checked out:
+
+- Create it in each clone the Task changes:
+  `git -C <clone> worktree add /workspace/worktrees/<clone dir>/<task id> -b choruskube-run-<run id>-task-<task id> HEAD`.
+  `<clone dir>` is the clone's directory name: `repo` in a single-repo run, the repo's folder under `/workspace/repo`
+  in a multi-repo run. Never branch a Task from the default branch: it must see the Tasks already merged.
+- Whoever builds the Task works only inside its worktree, and pushes its branch from there
+  (`git push --force-with-lease origin HEAD`) before the Task is reported `built`.
+- Land the Task on the story branch in the clone itself as one squashed commit whose message ends with the trailer
+  `ChorusKube-Task: <task id>`, push the story branch, then report the Task `merged` with that commit's sha.
+- Create worktrees nowhere else. `/workspace/worktrees` is emptied between nodes, so a later node re-creates a
+  worktree from the Task's pushed branch. The clones are shallow: run `git -C <clone> fetch --unshallow origin` once
+  before merging a branch fetched from origin.
+
 ## Token Efficiency
 
 - Before reading a file, use Grep to locate the relevant section; then read only that offset range

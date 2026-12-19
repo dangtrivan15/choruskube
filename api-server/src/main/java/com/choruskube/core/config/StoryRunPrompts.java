@@ -146,11 +146,9 @@ final class StoryRunPrompts {
             Branches
             ═══════════════════════════════════════════════════════════════════════
 
-            A repo's story branch is this run's working branch, already checked out in its clone. A Task's
-            branch is "<story branch>-task-<task id>", created from the story branch in its own worktree:
-            `git -C <clone> worktree add /workspace/worktrees/<clone dir>/<task id> -b <task branch> HEAD`, where
-            <clone dir> is "repo" in a one-repo run, else the repo's folder under /workspace/repo. Push it with
-            `git push --force-with-lease origin <task branch>`. Merge a built Task into the story branch as ONE
+            A repo's story branch is this run's working branch, already checked out in its clone. Follow the
+            system prompt's "Story runs: Task worktrees and branches" section for where a Task is built and
+            what its branch is called. Merge a built Task into the story branch as ONE
             commit: `git merge --squash <task branch>`, then commit with a message whose last line is the
             trailer "ChorusKube-Task: <task id>". That commit's sha is what you report as merged. Resolve
             merge conflicts yourself, and push the story branch with `git push --force-with-lease origin HEAD`
@@ -240,7 +238,7 @@ final class StoryRunPrompts {
             `update-task-status --task-id <id> --state merged --branch <repo>=<story branch>@<sha>`, one
             --branch per repo the Task touches; <repo> is the repo's "name" in /workspace/config.json "repos".
             A fix that reworks a Task follows Build's rules: report it started, then built with its Task
-            branch, then merged. A Task's branch is `<story branch>-task-<task id>`: rework the Task there,
+            branch, then merged. A Task's branch is named by the system prompt's "Story runs: Task worktrees and branches" section: rework the Task there,
             push it and report it built, then land it on the story branch as one squashed commit ending
             `ChorusKube-Task: <task id>` and report it merged. Finish every rework you start, built then
             merged, before you report approved or revised.
