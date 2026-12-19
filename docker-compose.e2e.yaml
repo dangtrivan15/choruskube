@@ -97,6 +97,10 @@ services:
       # The S3 gateway's admin identity; without one it would accept anonymous requests.
       AWS_ACCESS_KEY_ID: objectstore-dev
       AWS_SECRET_ACCESS_KEY: objectstore-dev-secret
+      # SeaweedFS's default buffers put Go's next GC above the 256m limit, so S3 traffic
+      # gets it OOM-killed; both settings are needed.
+      WEED_LEVELDB2_WRITE_BUFFER_SIZE_MB: "1"
+      GOMEMLIMIT: 192MiB
     ports:
       - "29000:9000"
       - "29001:8888"
