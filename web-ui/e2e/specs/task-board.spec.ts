@@ -73,10 +73,11 @@ test.describe("Task Board", () => {
       await taskBoardPage.expectCardInColumn(uniqueTitle, "backlog");
 
       // A Task starts only with its Story's run: the board refuses the drop with a toast, sends no
-      // write, and the card stays put.
+      // write, and the card stays put. The toast is what proves the refusal; the short no-write
+      // window alone cannot tell "refused" from "a slow write".
       const write = await taskBoardPage.dropCardOnColumn(uniqueTitle, "in_progress");
       expect(write).toBeNull();
-      await expect(taskBoardPage.page.getByText("A Task starts with its Story's run")).toBeVisible();
+      await expect(taskBoardPage.page.getByText("A Task starts with its Story's run").first()).toBeVisible();
       await taskBoardPage.expectCardInColumn(uniqueTitle, "backlog");
 
       await taskBoardPage.goto();

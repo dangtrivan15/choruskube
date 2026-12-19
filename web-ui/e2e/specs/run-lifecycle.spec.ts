@@ -193,6 +193,13 @@ test.describe("Run Lifecycle", () => {
       // already-resting cursor before the tooltip assertion observes it (see
       // e2e/PARALLELISM.md's hover-under-concurrency section) — toPass() re-hovers on
       // each attempt rather than trusting a single hover-then-assert.
+      // The Epic crumb must keep a usable width beside the long Story leaf, not collapse to its icon.
+      const epicCrumb = runMonitorPage.page.getByTestId("roadmap-breadcrumb-epic");
+      expect((await epicCrumb.boundingBox())!.width).toBeGreaterThan(40);
+      await expect(async () => {
+        await epicCrumb.hover();
+        await expect(runMonitorPage.page.getByRole("tooltip")).toContainText(longEpicTitle);
+      }).toPass({ timeout: 15_000 });
       await expect(async () => {
         await runMonitorPage.page.getByTestId("roadmap-breadcrumb-story").hover();
         await expect(runMonitorPage.page.getByRole("tooltip")).toContainText(longStoryTitle);

@@ -74,17 +74,4 @@ export class TaskBoardPage {
       throw e;
     });
   }
-
-  /**
-   * Drags the Task card titled `title` into the `targetStatus` column and waits for the server to
-   * accept the move, so a following reload reads the new status rather than racing the write.
-   */
-  async dragCardToColumn(title: string, targetStatus: TaskStatus) {
-    const response = await this.dropCardOnColumn(title, targetStatus);
-    expect(response, `PATCH status of "${title}" -> ${targetStatus} was never sent`).not.toBeNull();
-    expect(
-      response!.ok(),
-      `PATCH status of "${title}" -> ${targetStatus}: ${response!.status()}`,
-    ).toBe(true);
-  }
 }

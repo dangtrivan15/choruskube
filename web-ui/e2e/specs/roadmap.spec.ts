@@ -289,6 +289,10 @@ test.describe("Roadmap drill-down", () => {
       blockedItemType: "story",
       blockedItemId: blockedStory.id,
     });
+    // Settle the blocker's run at its final approval before the page opens, so its pushes cannot
+    // re-render the page mid-assertion; its Task is still in progress, so it still blocks.
+    const blockingRun = await api.runStoryToFinalApproval(blockingStory.id);
+
     // Not the graph — the Epic detail page's flat Story list.
     await roadmapPage.goto();
     await roadmapPage.openEpic(epic.title);
@@ -305,7 +309,6 @@ test.describe("Roadmap drill-down", () => {
     // Deliver the blocking Task through its Story's run and confirm the Task row's badge clears on
     // the already-open Story detail page without a manual reload — exercises the realtime
     // push-driven update flow.
-    const blockingRun = await api.runStoryToFinalApproval(blockingStory.id);
     await api.finishStoryRun(blockingRun.id);
     await api.waitForTaskStatus(blockingTask.id, ["done"]);
 

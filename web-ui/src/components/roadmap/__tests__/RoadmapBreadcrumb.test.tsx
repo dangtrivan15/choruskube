@@ -93,4 +93,12 @@ describe("RoadmapBreadcrumb", () => {
     );
     expect(screen.queryByTestId("roadmap-breadcrumb-task")).toBeNull();
   });
+
+  it("inline: a non-leaf segment keeps a minimum width so a long leaf cannot squeeze it to its icon", () => {
+    renderWithProviders(<RoadmapBreadcrumb task={FULL_TASK} variant="inline" />);
+
+    expect(screen.getByTestId("roadmap-breadcrumb-epic").closest("li")).toHaveClass("min-w-16");
+    expect(screen.getByTestId("roadmap-breadcrumb-story").closest("li")).toHaveClass("min-w-16");
+    expect(screen.getByTestId("roadmap-breadcrumb-task").closest("li")).toHaveClass("min-w-0");
+  });
 });

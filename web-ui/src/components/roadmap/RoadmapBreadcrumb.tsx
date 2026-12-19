@@ -119,8 +119,9 @@ export default function RoadmapBreadcrumb({ task, story, variant, className }: R
             <li
               key={segment.level}
               className={cn(
-                "flex min-w-0 items-center gap-1",
-                isLeaf ? "shrink-[0.25]" : "max-w-48 shrink",
+                "flex items-center gap-1",
+                // A non-leaf keeps a floor: beside a long leaf it would otherwise shrink to its icon.
+                isLeaf ? "min-w-0 shrink-[0.25]" : "min-w-16 max-w-48 shrink",
               )}
             >
               {idx > 0 && (

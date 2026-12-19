@@ -118,7 +118,8 @@ test.describe("Roadmap Graph status colors and legend fidelity", () => {
     const doneTask = await api.createTask(doneStory.id, { title: uniqueName("Done Task"), description: "desc" });
 
     // The In Progress Story waits at final approval; the Done Story's run is approved to completion.
-    await Promise.all([
+    // allSettled: one run's failure must not leave the other orphaned mid-flight.
+    const runs = await Promise.allSettled([
       api.runStoryToFinalApproval(inProgressStory.id),
       (async () => {
         const run = await api.runStoryToFinalApproval(doneStory.id);
@@ -126,6 +127,7 @@ test.describe("Roadmap Graph status colors and legend fidelity", () => {
         await api.waitForTaskStatus(doneTask.id, ["done"]);
       })(),
     ]);
+    for (const r of runs) if (r.status === "rejected") throw r.reason;
 
     await roadmapGraphPage.goto(epic.id);
 
