@@ -104,6 +104,17 @@
 #                    ~/.cache, ~/.claude and each clone (untracked, git-ignored under
 #                    build/, a tracked README.md line), and a background sleep; then adds
 #                    the probe sleeps it sees once its own runs (process_after)
+#   story_plan       Story Run's Plan: reads the Story's open Tasks from get-roadmap-graph and
+#                    writes plan.md and story_tasks.json, dropping every Task whose title holds
+#                    [e2e-plan:drop] (reason "e2e drop marker") and keeping every other backlog
+#                    Task; proposes one new Task "Follow-up for <story id>" under the Story, then
+#                    submits ready. Requires --story-id and --epic-id
+#   story_build      Story Run's Build: moves every Task list-story-tasks prints through started,
+#                    built and merged, recording the first repo's origin/main head as each Task's
+#                    commit; pushes a marker commit on the story branch, registers PR 7001 for
+#                    that repo, writes summary.md and submits built
+#   story_review     Story Run's Review: requires every Task of the set merged, then writes
+#                    review.md and submits approved
 #
 # Options:
 #   --delay <seconds>         Sleep duration for 'slow' scenario (default: 30)
@@ -124,7 +135,11 @@
 #   --escalate-decision <value>  Decision value to submit for 'gate_approve' once
 #                             --escalate-after's threshold is reached. Required if
 #                             --escalate-after is passed.
-#   --epic-id <uuid>          Epic UUID for 'roadmap_status_update' / 'roadmap_extension'
+#   --epic-id <uuid>          Epic UUID for 'roadmap_status_update' / 'roadmap_extension' /
+#                             'story_plan'
+#   --story-id <uuid>         Story UUID for 'story_plan'
+#   --probe-check             'story_build' only: before merging the last Task, submit 'built'
+#                             and require the server to refuse it naming that Task, else exit 1
 #   --task-id <uuid>          Task UUID for 'roadmap_status_update' (must already be
 #                             in_progress — e.g. this run was started via Task-start)
 #   --new-epic <true|false>   'roadmap_extension' only: also propose a wholly new
@@ -159,6 +174,8 @@ CUSTOM_DECISION=""
 ESCALATE_AFTER=""
 ESCALATE_DECISION=""
 EPIC_ID_ARG=""
+STORY_ID_ARG=""
+PROBE_CHECK=false
 TASK_ID_ARG=""
 NEW_EPIC_ARG=""
 ARTIFACT_COUNT=40
@@ -202,6 +219,14 @@ while [[ $# -gt 0 ]]; do
     --epic-id)
       EPIC_ID_ARG="$2"
       shift 2
+      ;;
+    --story-id)
+      STORY_ID_ARG="$2"
+      shift 2
+      ;;
+    --probe-check)
+      PROBE_CHECK=true
+      shift
       ;;
     --task-id)
       TASK_ID_ARG="$2"
@@ -304,6 +329,15 @@ spec_headings() {
   awk '/^## Tasks$/ { exit } /^### / { sub(/^### /, ""); printf "%s%s", sep, $0; sep = ", " }' "$1"
 }
 
+# The entrypoint exports REPORT_RESULT_URL only for AI nodes; a script node's report-result needs it
+# pointed at this execution's own decision endpoint.
+export_report_result_url() {
+  if [ -z "${REPORT_RESULT_URL:-}" ] && [ -n "${API_SERVER_URL:-}" ] && [ -n "${RUN_ID:-}" ] \
+    && [ -n "${NODE_EXECUTION_ID:-}" ]; then
+    export REPORT_RESULT_URL="${API_SERVER_URL}/internal/runs/${RUN_ID}/node-executions/${NODE_EXECUTION_ID}/decision"
+  fi
+}
+
 submit_decision() {
   local decision="$1"
 
@@ -315,10 +349,7 @@ submit_decision() {
     list-decisions || echo "[mock-agent] list-decisions failed (continuing for mock test)"
   fi
 
-  if [ -z "${REPORT_RESULT_URL:-}" ] && [ -n "${API_SERVER_URL:-}" ] && [ -n "${RUN_ID:-}" ] \
-    && [ -n "${NODE_EXECUTION_ID:-}" ]; then
-    export REPORT_RESULT_URL="${API_SERVER_URL}/internal/runs/${RUN_ID}/node-executions/${NODE_EXECUTION_ID}/decision"
-  fi
+  export_report_result_url
 
   # Primary path: report-result, always available inside agent pods. The entrypoint's own report of
   # this script's passed/failed is refused with an HTTP 400 on a node with no such edge, so the
@@ -1351,16 +1382,151 @@ No flaws found: the plan and Task spec are approved unchanged."
     exit 0
     ;;
 
+  story_plan)
+    echo "Mock agent: story_plan scenario"
+    if [ -z "$STORY_ID_ARG" ] || [ -z "$EPIC_ID_ARG" ]; then
+      echo "ERROR: story_plan requires --story-id and --epic-id" >&2
+      exit 1
+    fi
+    OPEN_TASKS=$(get-roadmap-graph --epic-id "$EPIC_ID_ARG" \
+      | jq -c --arg story "$STORY_ID_ARG" '[.tasks[] | select(.storyId == $story and .status != "done")]')
+    # Approval refuses a plan whose story_tasks.json holds any key but these two, or a drop without a reason.
+    STORY_TASKS=$(jq -c '{
+        keep: [.[] | select(.status == "backlog" and (.title | contains("[e2e-plan:drop]") | not)) | .id],
+        drop: [.[] | select(.title | contains("[e2e-plan:drop]")) | {id, reason: "e2e drop marker"}]}' \
+      <<< "$OPEN_TASKS")
+    mkdir -p /workspace/out
+    printf '%s\n' "$STORY_TASKS" > /workspace/out/story_tasks.json
+    echo "Artifact written to /workspace/out/story_tasks.json"
+    FOLLOW_UP="Follow-up for ${STORY_ID_ARG}"
+    KEPT=$(jq -r --argjson plan "$STORY_TASKS" \
+      '.[] | select(.id as $id | $plan.keep | any(. == $id)) | "- \(.title) (existing)"' <<< "$OPEN_TASKS")
+    DROPPED=$(jq -r --argjson plan "$STORY_TASKS" \
+      '.[] | select(.id as $id | $plan.drop | any(.id == $id)) | "- \(.title): e2e drop marker"' <<< "$OPEN_TASKS")
+    write_artifact "plan.md" "## Approach
+
+The mock plan builds the Story's kept Tasks, then one follow-up Task.
+
+## Tasks
+
+${KEPT:+$KEPT
+}- ${FOLLOW_UP} (new)
+
+## Dropped Tasks
+
+${DROPPED:-None.}
+
+## Risks
+
+None: the mock agent changes no file."
+    REPO_ID=$(jq -r '(.repos // [])[0].id // empty' "$MOCK_CONFIG" 2>/dev/null || true)
+    PROPOSAL=$(mktemp)
+    jq -n --arg epic "$EPIC_ID_ARG" --arg story "$STORY_ID_ARG" --arg title "$FOLLOW_UP" --arg repo "$REPO_ID" \
+      '{epics: [{existingId: $epic, stories: [{existingId: $story, tasks: [
+          {title: $title, description: "A follow-up Task proposed by the story_plan mock-agent scenario.",
+           key: "follow-up"} + (if $repo == "" then {} else {repoId: $repo} end)]}]}]}' > "$PROPOSAL"
+    propose-roadmap --file "$PROPOSAL"
+    rm -f "$PROPOSAL"
+    submit_decision "ready"
+    exit 0
+    ;;
+
+  story_build)
+    echo "Mock agent: story_build scenario"
+    ROWS=$(list-story-tasks)
+    TASK_IDS=()
+    while IFS= read -r id; do
+      [ -n "$id" ] && TASK_IDS+=("$id")
+    done < <(jq -r '.[].taskId' <<< "$ROWS")
+    if [ "${#TASK_IDS[@]}" -eq 0 ]; then
+      echo "ERROR: story_build: list-story-tasks shows no Task, so there is nothing approved to build" >&2
+      exit 1
+    fi
+    REPO=$(jq -c '(.repos // [])[0] // empty' "$MOCK_CONFIG" 2>/dev/null || true)
+    STORY_BRANCH=""
+    [ -z "$REPO" ] || STORY_BRANCH=$(jq -r '.working_branch // empty' <<< "$REPO")
+    if [ -z "$STORY_BRANCH" ]; then
+      echo "ERROR: story_build needs a repo with its story branch (working_branch) in $MOCK_CONFIG" >&2
+      exit 1
+    fi
+    REPO_ID=$(jq -r '.id' <<< "$REPO")
+    REPO_NAME=$(jq -r '.name' <<< "$REPO")
+    REPO_URL=$(jq -r '.url' <<< "$REPO")
+    REPO_DIR=$(jq -r '.local_path' <<< "$REPO")
+    # Test may run on a fresh copy of the image's file remote, which holds only main: a Task commit
+    # other than main's head would fail Test's commit check there.
+    BASE=$(cd "$REPO_DIR" && git rev-parse origin/main)
+    LAST_TASK="${TASK_IDS[${#TASK_IDS[@]}-1]}"
+    PROBE_REFUSAL="Not probed: --probe-check was not set."
+    for id in "${TASK_IDS[@]}"; do
+      update-task-status --task-id "$id" --state started > /dev/null
+      update-task-status --task-id "$id" --state built --branch "${REPO_NAME}=${STORY_BRANCH}-task-${id}@${BASE}" \
+        > /dev/null
+      if [ "$PROBE_CHECK" = true ] && [ "$id" = "$LAST_TASK" ]; then
+        export_report_result_url
+        PROBE_RC=0
+        PROBE_REFUSAL=$(report-result built 2>&1) || PROBE_RC=$?
+        if [ "$PROBE_RC" -eq 0 ] || ! grep -qF "$id" <<< "$PROBE_REFUSAL"; then
+          echo "ERROR: story_build --probe-check: 'built' with Task $id unmerged was not refused naming it" \
+            "(exit $PROBE_RC): $PROBE_REFUSAL" >&2
+          exit 1
+        fi
+        echo "Build check refused an early 'built': $PROBE_REFUSAL"
+      fi
+      update-task-status --task-id "$id" --state merged --branch "${REPO_NAME}=${STORY_BRANCH}@${BASE}" > /dev/null
+      echo "Task $id merged at $BASE"
+    done
+    (
+      cd "$REPO_DIR"
+      echo "story_build marker $(date -u +%Y-%m-%dT%H:%M:%SZ)" > .story-build-marker
+      git add .story-build-marker
+      git commit -q -m "mock-agent: story_build marker" --allow-empty
+      git push --force-with-lease origin HEAD
+    ) || { echo "ERROR: story_build: git push failed for $REPO_NAME" >&2; exit 1; }
+    register-pr --repo-id "$REPO_ID" --pr-url "${REPO_URL}/pull/7001" --pr-number 7001 \
+      --title "feat: story build (${REPO_NAME})" --repo-name "$REPO_NAME"
+    write_artifact "summary.md" "# Build summary
+
+## ${REPO_NAME}
+
+Every Task's commit is ${BASE} on ${STORY_BRANCH}; this pass pushed a marker commit on top.
+
+## Tasks
+
+$(jq -r '.[] | "- \(.title) (\(.taskId)): merged"' <<< "$ROWS")
+
+## Build check
+
+${PROBE_REFUSAL}"
+    submit_decision "built"
+    exit 0
+    ;;
+
+  story_review)
+    echo "Mock agent: story_review scenario"
+    UNMERGED=$(list-story-tasks | jq -r '[.[] | select(.state != "merged") | "\(.title) (\(.taskId)) is \(.state)"]
+      | join("; ")')
+    if [ -n "$UNMERGED" ]; then
+      echo "ERROR: story_review: every Task must be merged before review: $UNMERGED" >&2
+      exit 1
+    fi
+    write_artifact "review.md" "# Story review
+
+No flaws found: every Task of the set is merged, and the Story is approved unchanged."
+    submit_decision "approved"
+    exit 0
+    ;;
+
   "")
     echo "ERROR: No scenario specified" >&2
     echo "Usage: mock-agent.sh <scenario> [options]" >&2
-    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_status_update, roadmap_status_update_env_default, roadmap_status_update_missing_task_id, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, story_spec_draft, story_spec_review, analyze, task_spec_review, session_probe" >&2
+    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_status_update, roadmap_status_update_env_default, roadmap_status_update_missing_task_id, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, story_spec_draft, story_spec_review, analyze, task_spec_review, session_probe, story_plan, story_build, story_review" >&2
     exit 1
     ;;
 
   *)
     echo "ERROR: Unknown scenario '$SCENARIO'" >&2
-    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_status_update, roadmap_status_update_env_default, roadmap_status_update_missing_task_id, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, story_spec_draft, story_spec_review, analyze, task_spec_review, session_probe" >&2
+    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_status_update, roadmap_status_update_env_default, roadmap_status_update_missing_task_id, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, story_spec_draft, story_spec_review, analyze, task_spec_review, session_probe, story_plan, story_build, story_review" >&2
     exit 1
     ;;
 esac

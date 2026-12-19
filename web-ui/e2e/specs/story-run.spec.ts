@@ -1,0 +1,135 @@
+import { test, expect } from "../fixtures";
+import { uniqueName, type Epic, type TestApiClient } from "../helpers/api-client";
+import type { RunPullRequestResponse } from "../../src/lib/types";
+
+/**
+ * A Story run on E2eTestDataSeeder's mock copy of Story Run. mock-agent.sh's story_plan keeps the
+ * Story's backlog Tasks, drops each one whose title holds `[e2e-plan:drop]` and proposes one
+ * `Follow-up for <story id>` Task; story_build moves every Task of the set through started, built
+ * and merged, pushes a marker commit and registers PR 7001, which WireMock merges; story_review
+ * approves. Test keeps production's config, so its commit check runs on what Build recorded.
+ */
+
+async function epicOnProject(api: TestApiClient, projectId: string): Promise<Epic> {
+  return api.createEpic({
+    title: uniqueName("E2E Story Run Epic"),
+    description: "Epic for story-run.spec.ts",
+    softwareProjectId: projectId,
+  });
+}
+
+/** Cleanup, not an assertion: a run that merged leaves its Tasks done, and such an Epic stays. */
+async function deleteEpicUnlessDelivered(api: TestApiClient, epicId: string): Promise<void> {
+  await api.deleteEpic(epicId).catch((error: unknown) => {
+    const delivered =
+      error instanceof Error &&
+      error.message.includes("Can only delete an Epic while all of its Tasks are still in backlog");
+    if (!delivered) throw error;
+  });
+}
+
+test.describe("Story run", () => {
+  test("a story run plans, builds, reviews, tests and merges, closing its Tasks", async ({
+    api,
+    cloneableProject,
+  }) => {
+    test.setTimeout(480_000);
+    const epic = await epicOnProject(api, cloneableProject.id);
+    let runId: string | null = null;
+    try {
+      const story = await api.createStory(epic.id, {
+        title: uniqueName("E2E Story Run Story"),
+        description: "Story for story-run.spec.ts",
+      });
+      const task = (title: string) =>
+        api.createTask(story.id, { title, description: "Task for story-run.spec.ts" });
+      const a = await task(uniqueName("E2E Story Run Task A"));
+      const b = await task(uniqueName("E2E Story Run Task B"));
+      const c = await task(`${uniqueName("E2E Story Run Task C")} [e2e-plan:drop]`);
+
+      const run = await api.startStoryRun(story.id);
+      runId = run.id;
+      const gate = await api.waitForGate(run.id, "approve_plan", 180_000);
+      const atGate = (await api.getRun(run.id)).nodeExecutions.find((n) => n.id === gate.id)!;
+      expect(atGate.storyTaskDeletions).toEqual([{ taskId: c.id, title: c.title, reason: "e2e drop marker" }]);
+      await api.signalNode(run.id, gate.id, { decision: "approved" });
+
+      const fa = await api.waitForGate(run.id, "final_approval", 300_000);
+      const rows = await api.listStoryTasks(run.id);
+      const followUp = rows.find((r) => r.title === `Follow-up for ${story.id}`);
+      expect(followUp, "the follow-up Task the plan proposed joins the set").toBeDefined();
+      expect(rows.map((r) => r.taskId).sort()).toEqual([a.id, b.id, followUp!.taskId].sort());
+      expect(rows.map((r) => r.state)).toEqual(["merged", "merged", "merged"]);
+      await expect(api.getTask(c.id)).rejects.toThrow(/404/);
+
+      // story_build --probe-check exits 1 unless the Build check refused 'built' while the last
+      // Task was unmerged, naming it; summary.md carries the refusal it saw.
+      const build = (await api.getRun(run.id)).nodeExecutions.find((n) => n.label === "build")!;
+      const summary = await api.getArtifactText(run.id, build.id, "summary.md");
+      expect(summary).toContain("Cannot finish with 'built'");
+      expect(rows.some((r) => summary.includes(`(${r.taskId}) is built, not merged`))).toBe(true);
+
+      await api.signalNode(run.id, fa.id, { decision: "approved" });
+      await api.waitForRunCompletion(run.id, 150_000);
+      for (const r of rows) await api.waitForTaskStatus(r.taskId, ["done"], 60_000);
+      await api.waitForStorySpecVersion(story.id, 1, 90_000);
+
+      const merged = (await api.getRun(run.id)) as unknown as { pullRequests: RunPullRequestResponse[] };
+      expect(merged.pullRequests.length).toBeGreaterThan(0);
+      expect(merged.pullRequests.every((pr) => pr.mergedAt != null)).toBe(true);
+    } finally {
+      // Left open, the run would park at a gate for the rest of the suite.
+      if (runId) await api.cancelRun(runId).catch(() => {});
+      await deleteEpicUnlessDelivered(api, epic.id);
+    }
+  });
+
+  test("an approval that leaves a Task waiting outside the Story ends the run blocked", async ({
+    api,
+    cloneableProject,
+  }) => {
+    test.setTimeout(300_000);
+    const epic = await epicOnProject(api, cloneableProject.id);
+    let runId: string | null = null;
+    try {
+      const s = await api.createStory(epic.id, {
+        title: uniqueName("E2E Story Run Blocked Story"),
+        description: "Story for story-run.spec.ts",
+      });
+      const e = await api.createTask(s.id, {
+        title: uniqueName("E2E Story Run Waiting Task"),
+        description: "Task for story-run.spec.ts",
+      });
+      const t = await api.createStory(epic.id, {
+        title: uniqueName("E2E Story Run Blocker Story"),
+        description: "Story for story-run.spec.ts",
+      });
+      const f = await api.createTask(t.id, {
+        title: uniqueName("E2E Story Run Blocker Task"),
+        description: "Task for story-run.spec.ts",
+      });
+      await api.createDependency({
+        blockingItemType: "task",
+        blockingItemId: f.id,
+        blockedItemType: "task",
+        blockedItemId: e.id,
+      });
+
+      const run = await api.startStoryRun(s.id);
+      runId = run.id;
+      const gate = await api.waitForGate(run.id, "approve_plan", 180_000);
+      await api.signalNode(run.id, gate.id, { decision: "approved" });
+
+      // The approval is rewritten from live state, so the gate itself records the outcome and why.
+      const approval = await api.waitForNodeStatus(run.id, "approve_plan", ["completed"], 90_000);
+      expect(approval.decision).toBe("blocked");
+      expect(approval.result ?? "").toContain(f.id);
+      await api.waitForRunStatus(run.id, ["blocked"], 90_000);
+      expect((await api.getTask(e.id)).status).toBe("backlog");
+      expect((await api.listStoryTasks(run.id)).find((r) => r.taskId === e.id)?.state).toBe("planned");
+    } finally {
+      if (runId) await api.cancelRun(runId).catch(() => {});
+      await deleteEpicUnlessDelivered(api, epic.id);
+    }
+  });
+});

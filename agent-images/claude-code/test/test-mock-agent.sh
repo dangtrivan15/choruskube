@@ -282,10 +282,11 @@ sed -e "s#/workspace/config.json#$SD_CONFIG#g" -e "s#/workspace/out#$SD_OUT#g" "
 
 run_sd() {
   # $@ = scenario and its options. Leaves output in SD_RUN_OUT, exit status in SD_RUN_RC, and
-  # the submitted decision (empty when none) in SD_RUN_DECISION.
+  # the submitted decision (empty when none) in SD_RUN_DECISION. SD_PATH_PREFIX puts other stubs
+  # ahead of these.
   rm -rf "$SD_OUT" "$SD_DECISION" "$SD_DECISION_URL"
   set +e
-  SD_RUN_OUT=$(env -u REPORT_RESULT_URL PATH="$SD_BIN:$PATH" WORKSPACE_IN="$SD_IN" \
+  SD_RUN_OUT=$(env -u REPORT_RESULT_URL PATH="${SD_PATH_PREFIX:-}$SD_BIN:$PATH" WORKSPACE_IN="$SD_IN" \
     API_SERVER_URL="http://api.test" RUN_ID="run-1" NODE_EXECUTION_ID="exec-1" \
     bash "$SD_MOCK" "$@" 2>&1)
   SD_RUN_RC=$?
@@ -480,6 +481,182 @@ run_sd gate_approve --artifact review.md
 run_sd gate_approve
 [ -s "$SD_OUT/result.txt" ] && ok "gate_approve still writes result.txt by default" \
   || fail "gate_approve still writes result.txt by default"
+
+# --- Story Run scenarios ---
+# Run through run_sd with stubs for every CLI the scenarios call, each appending its argv to one
+# call log so order is checkable. update-task-status keeps each Task's state in SR_STATE, and
+# report-result refuses 'built' while a Task of rows.json is not merged there, as the server's
+# Build check does. SR_REPORT_MODE=unnamed refuses naming no Task; SR_REPORT_MODE=accept accepts,
+# with output naming the unmerged Task, so only the exit status shows it was accepted.
+SR_ROOT="$TESTDIR/sr"
+SR_BIN="$SR_ROOT/bin"
+SR_LOG="$SR_ROOT/calls.log"
+SR_STATE="$SR_ROOT/state"
+SR_ROWS="$SR_ROOT/rows.json"
+SR_GRAPH="$SR_ROOT/graph.json"
+SR_PROPOSAL="$SR_ROOT/proposal.json"
+SR_CLONE="$SR_ROOT/clone"
+SR_SHA="0123456789abcdef0123456789abcdef01234567"
+SR_BRANCH="choruskube-run-run-1"
+mkdir -p "$SR_BIN" "$SR_CLONE"
+for cli in list-story-tasks update-task-status get-roadmap-graph propose-roadmap register-pr git report-result; do
+  cat > "$SR_BIN/$cli" <<STUB
+#!/bin/bash
+set -euo pipefail
+echo "$cli \$*" >> "$SR_LOG"
+case "$cli" in
+  list-story-tasks) cat "$SR_ROWS" ;;
+  get-roadmap-graph) cat "$SR_GRAPH" ;;
+  propose-roadmap) cp "\$2" "$SR_PROPOSAL" ;;
+  git) [ "\$1" != rev-parse ] || echo "$SR_SHA"; [ "\$1" != push ] || echo "pushed from \$PWD" >> "$SR_LOG" ;;
+  update-task-status) mkdir -p "$SR_STATE"; echo "\$4" > "$SR_STATE/\$2"; echo '{}' ;;
+  report-result)
+    [ -n "\${REPORT_RESULT_URL:-}" ] || { echo "ERROR: REPORT_RESULT_URL not set" >&2; exit 1; }
+    unmerged=""
+    for id in \$(jq -r '.[].taskId' "$SR_ROWS"); do
+      [ "\$(cat "$SR_STATE/\$id" 2>/dev/null)" = merged ] || { unmerged="\$id"; break; }
+    done
+    if [ "\$1" = built ] && [ -n "\$unmerged" ]; then
+      case "\${SR_REPORT_MODE:-enforce}" in
+        enforce) echo "ERROR: Cannot finish with 'built': Task 'T' (\$unmerged) is built, not merged" >&2; exit 1 ;;
+        unnamed) echo "ERROR: Cannot finish with 'built'" >&2; exit 1 ;;
+        accept) echo "Decision 'built' submitted successfully while Task \$unmerged is not merged" ;;
+      esac
+    fi
+    printf '%s' "\$1" > "$SD_DECISION"
+    ;;
+esac
+STUB
+  chmod +x "$SR_BIN/$cli"
+done
+
+run_sr() {
+  # run_sd with the story stubs first; starts from an empty call log and no Task states.
+  rm -rf "$SR_LOG" "$SR_STATE" "$SR_PROPOSAL"
+  SD_PATH_PREFIX="$SR_BIN:" run_sd "$@"
+}
+
+# sr_calls <cli>: that stub's calls, in order, without the CLI name.
+sr_calls() { sed -n "s/^$1 //p" "$SR_LOG" 2>/dev/null || true; }
+
+sr_config() {
+  jq -n --arg clone "$SR_CLONE" --arg branch "$SR_BRANCH" \
+    '{repos: [{id: "repo-id-1", name: "mock-repo", url: "https://github.com/e2e-test/mock-repo",
+               local_path: $clone, working_branch: $branch}]}' > "$SD_CONFIG"
+}
+
+# --- story_plan: keeps the Story's other backlog Tasks, drops the marked ones, proposes a follow-up ---
+reset_sd_inputs
+sr_config
+jq -n '{tasks: [
+  {id: "t-a", storyId: "story-1", title: "Task A", status: "backlog"},
+  {id: "t-b", storyId: "story-1", title: "Task B", status: "backlog"},
+  {id: "t-c", storyId: "story-1", title: "Task C [e2e-plan:drop]", status: "backlog"},
+  {id: "t-d", storyId: "story-1", title: "Task D [e2e-plan:drop]", status: "done"},
+  {id: "t-e", storyId: "story-1", title: "Task E", status: "done"},
+  {id: "t-f", storyId: "story-1", title: "Task F", status: "in_progress"},
+  {id: "t-x", storyId: "story-2", title: "Task X", status: "backlog"}]}' > "$SR_GRAPH"
+run_sr story_plan --story-id story-1 --epic-id epic-1
+[ "$SD_RUN_RC" -eq 0 ] && ok "story_plan exits 0" || fail "story_plan exits 0 ($SD_RUN_OUT)"
+[ "$(sr_calls get-roadmap-graph)" = "--epic-id epic-1" ] && ok "story_plan reads the Epic's roadmap graph" \
+  || fail "story_plan reads the Epic's roadmap graph (got '$(sr_calls get-roadmap-graph)')"
+[ "$(jq -c . "$SD_OUT/story_tasks.json" 2>/dev/null)" = '{"keep":["t-a","t-b"],"drop":[{"id":"t-c","reason":"e2e drop marker"}]}' ] \
+  && ok "story_plan keeps the Story's unmarked backlog Tasks and drops the marked open ones" \
+  || fail "story_plan keeps unmarked and drops marked Tasks (got $(cat "$SD_OUT/story_tasks.json" 2>/dev/null))"
+[ "$(grep '^## ' "$SD_OUT/plan.md" 2>/dev/null)" = "## Approach
+## Tasks
+## Dropped Tasks
+## Risks" ] && ok "story_plan writes plan.md with the plan's four sections in order" \
+  || fail "story_plan writes plan.md with the plan's four sections ($(grep '^## ' "$SD_OUT/plan.md" 2>/dev/null))"
+[ "$(jq -c . "$SR_PROPOSAL" 2>/dev/null)" = '{"epics":[{"existingId":"epic-1","stories":[{"existingId":"story-1","tasks":[{"title":"Follow-up for story-1","description":"A follow-up Task proposed by the story_plan mock-agent scenario.","key":"follow-up","repoId":"repo-id-1"}]}]}]}' ] \
+  && ok "story_plan proposes one follow-up Task under the Story, in the run's first repo" \
+  || fail "story_plan proposes one follow-up Task under the Story (got $(cat "$SR_PROPOSAL" 2>/dev/null))"
+[ "$SD_RUN_DECISION" = "ready" ] && ok "story_plan submits ready" \
+  || fail "story_plan submits ready (got '$SD_RUN_DECISION')"
+
+echo '{}' > "$SD_CONFIG"
+run_sr story_plan --story-id story-1 --epic-id epic-1
+[ "$SD_RUN_RC" -eq 0 ] && [ "$(jq -c '.epics[0].stories[0].tasks[0] | has("repoId")' "$SR_PROPOSAL" 2>/dev/null)" = false ] \
+  && ok "story_plan leaves repoId out when the node has no repos" \
+  || fail "story_plan leaves repoId out when the node has no repos (rc=$SD_RUN_RC $(cat "$SR_PROPOSAL" 2>/dev/null))"
+
+run_sr story_plan --epic-id epic-1
+[ "$SD_RUN_RC" -ne 0 ] && [ -z "$SD_RUN_DECISION" ] && [ ! -e "$SR_LOG" ] \
+  && ok "story_plan without --story-id fails before reading or deciding" \
+  || fail "story_plan without --story-id fails before reading or deciding (rc=$SD_RUN_RC decision='$SD_RUN_DECISION')"
+
+# --- story_build: every Task goes started, built, merged; the probe sees an early 'built' refused ---
+reset_sd_inputs
+sr_config
+mkdir -p "$SD_IN/plan"
+printf '## Approach\n' > "$SD_IN/plan/plan.md"
+jq -n '[{taskId: "t-1", title: "One", state: "planned"}, {taskId: "t-2", title: "Two", state: "planned"}]' > "$SR_ROWS"
+run_sr story_build --probe-check --expect-input plan/plan.md
+[ "$SD_RUN_RC" -eq 0 ] && ok "story_build --probe-check exits 0" || fail "story_build --probe-check exits 0 ($SD_RUN_OUT)"
+SR_EXPECTED_MOVES="update-task-status --task-id t-1 --state started
+update-task-status --task-id t-1 --state built --branch mock-repo=$SR_BRANCH-task-t-1@$SR_SHA
+update-task-status --task-id t-1 --state merged --branch mock-repo=$SR_BRANCH@$SR_SHA
+update-task-status --task-id t-2 --state started
+update-task-status --task-id t-2 --state built --branch mock-repo=$SR_BRANCH-task-t-2@$SR_SHA
+report-result built
+update-task-status --task-id t-2 --state merged --branch mock-repo=$SR_BRANCH@$SR_SHA
+report-result built"
+[ "$(grep -E '^(update-task-status|report-result) ' "$SR_LOG" 2>/dev/null)" = "$SR_EXPECTED_MOVES" ] \
+  && ok "story_build moves every Task through started, built and merged, probing 'built' before the last merge" \
+  || fail "story_build moves every Task through started, built, merged ($(grep -E '^(update-task-status|report-result) ' "$SR_LOG" 2>/dev/null))"
+[ "$(sr_calls git)" = "rev-parse origin/main
+add .story-build-marker
+commit -q -m mock-agent: story_build marker --allow-empty
+push --force-with-lease origin HEAD" ] && grep -qx "pushed from $SR_CLONE" "$SR_LOG" \
+  && ok "story_build records origin/main's head and pushes a marker commit on the story branch" \
+  || fail "story_build records origin/main's head and pushes a marker commit ($(grep -E '^(git|pushed) ' "$SR_LOG" 2>/dev/null))"
+[ "$(sr_calls register-pr)" = "--repo-id repo-id-1 --pr-url https://github.com/e2e-test/mock-repo/pull/7001 --pr-number 7001 --title feat: story build (mock-repo) --repo-name mock-repo" ] \
+  && ok "story_build registers PR 7001 for the run's first repo" \
+  || fail "story_build registers PR 7001 for the run's first repo (got '$(sr_calls register-pr)')"
+grep -qF "Cannot finish with 'built': Task 'T' (t-2) is built, not merged" "$SD_OUT/summary.md" 2>/dev/null \
+  && ok "story_build's summary.md carries the refusal the probe saw" \
+  || fail "story_build's summary.md carries the refusal the probe saw ($(cat "$SD_OUT/summary.md" 2>/dev/null))"
+[ "$SD_RUN_DECISION" = "built" ] && ok "story_build submits built" \
+  || fail "story_build submits built (got '$SD_RUN_DECISION')"
+
+run_sr story_build
+[ "$SD_RUN_RC" -eq 0 ] && [ "$(grep -c '^report-result ' "$SR_LOG")" -eq 1 ] && [ "$SD_RUN_DECISION" = "built" ] \
+  && ok "story_build without --probe-check submits built once, after every merge" \
+  || fail "story_build without --probe-check submits built once (rc=$SD_RUN_RC $(sr_calls report-result))"
+
+echo '[]' > "$SR_ROWS"
+run_sr story_build --probe-check
+[ "$SD_RUN_RC" -ne 0 ] && [ -z "$SD_RUN_DECISION" ] && [ -z "$(sr_calls update-task-status)" ] \
+  && grep -q "nothing approved to build" <<<"$SD_RUN_OUT" \
+  && ok "story_build with an empty Task set fails before moving or deciding" \
+  || fail "story_build with an empty Task set fails before moving or deciding (rc=$SD_RUN_RC decision='$SD_RUN_DECISION')"
+
+# --- story_build --probe-check: an early 'built' the server accepts, or refuses naming no Task, fails it ---
+jq -n '[{taskId: "t-1", title: "One", state: "planned"}, {taskId: "t-2", title: "Two", state: "planned"}]' > "$SR_ROWS"
+SR_REPORT_MODE=accept run_sr story_build --probe-check
+[ "$SD_RUN_RC" -ne 0 ] && ! grep -q -- '--task-id t-2 --state merged' "$SR_LOG" \
+  && ok "story_build --probe-check fails when 'built' is accepted before the last Task merges" \
+  || fail "story_build --probe-check fails when 'built' is accepted early (rc=$SD_RUN_RC $SD_RUN_OUT)"
+SR_REPORT_MODE=unnamed run_sr story_build --probe-check
+[ "$SD_RUN_RC" -ne 0 ] && ! grep -q -- '--task-id t-2 --state merged' "$SR_LOG" \
+  && ok "story_build --probe-check fails when the refusal does not name the unmerged Task" \
+  || fail "story_build --probe-check fails when the refusal names no Task (rc=$SD_RUN_RC $SD_RUN_OUT)"
+
+# --- story_review: approves only once every Task of the set is merged ---
+reset_sd_inputs
+sr_config
+mkdir -p "$SD_IN/build"
+printf '# Build summary\n' > "$SD_IN/build/summary.md"
+jq -n '[{taskId: "t-1", title: "One", state: "merged"}, {taskId: "t-2", title: "Two", state: "built"}]' > "$SR_ROWS"
+run_sr story_review --expect-input build/summary.md
+[ "$SD_RUN_RC" -ne 0 ] && [ -z "$SD_RUN_DECISION" ] && grep -q "t-2" <<<"$SD_RUN_OUT" \
+  && ok "story_review refuses an unmerged Task, naming it, before deciding" \
+  || fail "story_review refuses an unmerged Task (rc=$SD_RUN_RC decision='$SD_RUN_DECISION': $SD_RUN_OUT)"
+jq -n '[{taskId: "t-1", title: "One", state: "merged"}, {taskId: "t-2", title: "Two", state: "merged"}]' > "$SR_ROWS"
+run_sr story_review --expect-input build/summary.md
+[ "$SD_RUN_RC" -eq 0 ] && [ -s "$SD_OUT/review.md" ] && [ "$SD_RUN_DECISION" = "approved" ] \
+  && ok "story_review writes review.md and approves a set whose every Task is merged" \
+  || fail "story_review approves a fully merged set (rc=$SD_RUN_RC decision='$SD_RUN_DECISION': $SD_RUN_OUT)"
 
 # --- session_probe: what a warm pod's node sees of an earlier node's traces ---
 # Run as a real subprocess with /workspace/out, config.json, /tmp and $HOME swapped for fixture

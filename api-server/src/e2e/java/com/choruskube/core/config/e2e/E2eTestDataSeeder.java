@@ -1,8 +1,10 @@
 package com.choruskube.core.config.e2e;
 
 import com.choruskube.core.config.BaseStoryDesignSeeder;
+import com.choruskube.core.config.BaseStoryRunSeeder;
 import com.choruskube.core.config.BaseTaskDeliverySeeder;
 import com.choruskube.core.config.StoryDesignGraph;
+import com.choruskube.core.config.StoryRunGraph;
 import com.choruskube.core.config.TaskDeliveryGraph;
 import com.choruskube.core.config.TemplateWriter;
 import com.choruskube.core.dto.RepoGroupRequest;
@@ -245,10 +247,11 @@ public class E2eTestDataSeeder implements ApplicationRunner {
 
         seedStoryDesignCopy();
         seedTaskDeliveryCopy();
+        seedStoryRunCopy();
 
         writer.finish();
 
-        log.info("E2eTestDataSeeder: seeded 3 git repos, 1 repo group, 25 node definitions, and 28 E2E templates");
+        log.info("E2eTestDataSeeder: seeded 4 git repos, 1 repo group, and 32 E2E templates");
     }
 
     private void seedDemoRepoGroup() {
@@ -733,20 +736,16 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     //       --(approved)--> end
     //       --(rejected)--> draft_candidates (send_back)
     //
-    // Mirrors BaseRoadmapProvisionerSeeder's real "roadmap_analyzer" / "roadmap_human_gate"
-    // v13 shape: the analyzer node uploads roadmap_analysis.md + the structured
-    // roadmap_candidates.json that the human gate declares as required input
-    // artifacts; the gate carries the same "materialize": "roadmap_candidates" config
-    // RunService.signalHumanDecision keys off of on approval,
-    // so approving here drives the SAME deterministic materialization path a
-    // real Roadmap Provisioner run does — just with a script-node analyzer stand-in
-    // (mock-agent.sh's "roadmap_candidates" scenario) instead of a live Claude call.
+    // Mirrors BaseRoadmapProvisionerSeeder's "roadmap_analyzer" / "roadmap_human_gate" shape, with
+    // mock-agent.sh's "roadmap_candidates" scenario as the analyzer: the gate declares the same two
+    // input artifacts and "materialize": "roadmap_candidates", so approving it materializes the
+    // breakdown as a Roadmap Provisioner approval does, then follows its end edge.
 
     private void seedRoadmapCandidateGate(NodeDefinition mockSuccess, NodeDefinition mockGate) {
         GraphTemplate t = createTemplate(
                 GRAPH_ID_ROADMAP_CANDIDATE_GATE,
                 "e2e-roadmap-candidate-gate",
-                "E2E test: structured Roadmap Provisioner candidate-breakdown gate with terminal-decision materialization");
+                "E2E test: structured Roadmap Provisioner candidate-breakdown gate whose approval materializes and ends the run");
 
         TemplateNode analyzer = createNode(t, mockSuccess, "draft_candidates", true, cmd("roadmap_candidates"));
         TemplateNode gate = createNode(
@@ -1102,6 +1101,25 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                                 mockAgentNode("gate_approve --artifact review.md --expect-input plan/plan.md", false)));
     }
 
+    // Test keeps production's config, its commit check included: the mock Build records each Task's
+    // commit as main's head, which every tested HEAD contains.
+    private void seedStoryRunCopy() {
+        GraphTemplate t = copyTemplate(
+                E2eTemplateGraphIdResolver.STORY_RUN_COPY,
+                BaseStoryRunSeeder.INPUT_SCHEMA,
+                "story_request",
+                "E2E test: Story Run with mock-agent.sh planning, building and reviewing; a Task title's"
+                        + " [e2e-plan:drop] marker drops it from the plan");
+        StoryRunGraph.seed(
+                writer,
+                t,
+                Map.of(
+                        StoryRunGraph.PLAN,
+                                mockAgentNode("story_plan --story-id {run.story_id} --epic-id {run.epic_id}"),
+                        StoryRunGraph.BUILD, mockAgentNode("story_build --probe-check --expect-input plan/plan.md"),
+                        StoryRunGraph.REVIEW, mockAgentNode("story_review --expect-input build/summary.md", false)));
+    }
+
     private GraphTemplate copyTemplate(String graphId, String inputSchema, String promptInputKey, String description) {
         GraphTemplate t = new GraphTemplate();
         t.setGraphId(graphId);
@@ -1110,8 +1128,8 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         t.setDescription(description);
         t.setInputSchema(inputSchema);
         t.setPromptInputKey(promptInputKey);
-        // Every org's Task starts and Story designs resolve to this copy, and a non-system
-        // template is readable only inside the org that owns it.
+        // Every org's Story and Task starts resolve to this copy, and a non-system template is
+        // readable only inside the org that owns it.
         t.setSystem(true);
         return writer.template(t);
     }

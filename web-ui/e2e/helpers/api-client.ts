@@ -115,6 +115,18 @@ export interface NodeExecution {
   iteration: number;
   label: string | null;
   errorMessage: string | null;
+  // The Tasks approving this awaiting Approve Plan gate would delete; null on every other node.
+  storyTaskDeletions?: { taskId: string; title: string; reason: string }[] | null;
+}
+
+/** One Task of a Story run's set, with its state in that run — the backend's StoryRunTaskResponse. */
+export interface StoryRunTask {
+  taskId: string;
+  title: string;
+  state: "planned" | "started" | "built" | "merged";
+  branches: { repo: string; branch: string; sha: string }[];
+  note: string | null;
+  updatedAt: string;
 }
 
 export interface GitRepo {
@@ -432,6 +444,11 @@ export class TestApiClient {
     return this.get(`/api/v1/runs/${id}`);
   }
 
+  /** The run's Task set, each Task with its state in the run; `[]` for a run without one. */
+  async listStoryTasks(runId: string): Promise<StoryRunTask[]> {
+    return this.get(`/api/v1/runs/${runId}/story-tasks`);
+  }
+
   async getGateStamps(runId: string): Promise<GateStampResponse[]> {
     return this.get(`/api/v1/runs/${runId}/gate-stamps`);
   }
@@ -718,6 +735,15 @@ export class TestApiClient {
   /** Starts the Story's first Story Design run. */
   async designStory(storyId: string): Promise<WorkflowRun> {
     return this.post(`/api/v1/stories/${storyId}/design`);
+  }
+
+  /**
+   * Starts a Story run on the Story: E2eTestDataSeeder's mock copy of Story Run, which plans, builds
+   * and reviews the Story's Tasks with mock-agent.sh. Its nodes clone the Story's project, so build
+   * the Story on `cloneableProject`.
+   */
+  async startStoryRun(storyId: string): Promise<WorkflowRun> {
+    return this.post(`/api/v1/stories/${storyId}/run`);
   }
 
   /** Starts a revision run of the Story's approved spec, as the Story page's Revise does. */
@@ -1170,9 +1196,9 @@ export const RUN_STEP_TIMEOUT_MS = 75_000;
 /** A test that waits for its run twice, gate then completion, plus the UI between them. */
 export const TWO_RUN_STEPS_TEST_TIMEOUT_MS = 2 * RUN_STEP_TIMEOUT_MS + 60_000;
 
-// Statuses a run does not leave without a person: completed, failed, cancelled, paused, or parked
-// for a retry.
-const RUN_ENDED = ["completed", "failed", "cancelled", "paused", "awaiting_retry"];
+// Statuses a run does not leave without a person: completed, failed, cancelled, blocked, paused, or
+// parked for a retry.
+const RUN_ENDED = ["completed", "failed", "cancelled", "blocked", "paused", "awaiting_retry"];
 
 /** Reads every `intervalMs` until `read` returns a value; the last read lands at the deadline. */
 async function pollUntil<T>(

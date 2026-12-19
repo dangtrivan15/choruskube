@@ -4,9 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.config.BaseStoryDesignSeeder;
+import com.choruskube.core.config.BaseStoryRunSeeder;
 import com.choruskube.core.config.BaseTaskDeliverySeeder;
 import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.config.StoryDesignGraph;
+import com.choruskube.core.config.StoryRunGraph;
 import com.choruskube.core.config.TaskDeliveryGraph;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.TemplateEdge;
@@ -42,7 +44,8 @@ class E2eTestDataSeederTest extends SharedContextTest {
 
     private static final String MOCK = "mock-runtime:";
 
-    private static final Set<String> NO_PR_LABELS = Set.of(TaskDeliveryGraph.IMPLEMENT, TaskDeliveryGraph.CODE_REVIEW);
+    private static final Set<String> NO_PR_LABELS =
+            Set.of(TaskDeliveryGraph.IMPLEMENT, TaskDeliveryGraph.CODE_REVIEW, StoryRunGraph.REVIEW);
 
     @Autowired
     private GraphTemplateRepository templateRepo;
@@ -83,7 +86,7 @@ class E2eTestDataSeederTest extends SharedContextTest {
     @Test
     void serverStartedTemplatesResolveToSeededCopies() {
         E2eTemplateGraphIdResolver resolver = new E2eTemplateGraphIdResolver();
-        for (String graphId : List.of(GraphIds.STORY_DESIGN, GraphIds.TASK_DELIVERY)) {
+        for (String graphId : List.of(GraphIds.STORY_DESIGN, GraphIds.TASK_DELIVERY, GraphIds.STORY_RUN)) {
             assertThat(templateRepo.findFirstByGraphIdOrderByVersionDesc(resolver.resolve(graphId)))
                     .as("the copy %s resolves to", graphId)
                     .isPresent();
@@ -126,6 +129,26 @@ class E2eTestDataSeederTest extends SharedContextTest {
                                 MOCK + " success --artifact summary.md --expect-input plan/plan.md",
                         TaskDeliveryGraph.CODE_REVIEW,
                                 MOCK + " gate_approve --artifact review.md --expect-input plan/plan.md"));
+        assertRunsOnlyTheMockRuntimeAndValidates(copy);
+    }
+
+    @Test
+    void storyRunCopyResolvesAndMocksEveryAgentNode() throws Exception {
+        assertThat(new E2eTemplateGraphIdResolver().resolve(GraphIds.STORY_RUN))
+                .isEqualTo(E2eTemplateGraphIdResolver.STORY_RUN_COPY);
+        GraphTemplate copy = copy(E2eTemplateGraphIdResolver.STORY_RUN_COPY);
+        GraphTemplate production = production(GraphIds.STORY_RUN);
+
+        assertTemplateMatches(copy, production, BaseStoryRunSeeder.INPUT_SCHEMA);
+        // Test keeps production's config, its commit check included: the mock Build records a
+        // commit every tested HEAD contains.
+        assertConfigsMatch(
+                copy,
+                production,
+                Map.of(
+                        StoryRunGraph.PLAN, MOCK + " story_plan --story-id {run.story_id} --epic-id {run.epic_id}",
+                        StoryRunGraph.BUILD, MOCK + " story_build --probe-check --expect-input plan/plan.md",
+                        StoryRunGraph.REVIEW, MOCK + " story_review --expect-input build/summary.md"));
         assertRunsOnlyTheMockRuntimeAndValidates(copy);
     }
 
@@ -324,7 +347,7 @@ class E2eTestDataSeederTest extends SharedContextTest {
 
         assertThat(templates.size())
                 .as("the e2e templates at the current version")
-                .isGreaterThanOrEqualTo(28);
+                .isGreaterThanOrEqualTo(32);
         for (GraphTemplate t : templates) {
             List<TemplateEdge> edges = edgeRepo.findByGraphTemplateId(t.getId());
             assertThat(edges).as(t.getGraphId()).allSatisfy(e -> assertThat(e.getKind())
