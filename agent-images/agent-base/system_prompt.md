@@ -124,11 +124,10 @@ The following helper scripts are available on the PATH:
   the server resolves the Epic from this run's own triggering Task. Call this before
   selecting a Task to work on, so you pick one that is actually READY rather than
   blocked on an unfinished dependency.
-- `update-task-status --task-id UUID --status STATUS [--run-id UUID] [--note NOTE]` —
-  Reopen a Task for retry after a failed or aborted run (`--status backlog`). Do not
-  mark a Task done: a Task closes by itself once every pull request from its most
-  recent run is merged, which happens after your run has ended. Reporting `done` from
-  inside the run is rejected while its pull requests are still open.
+- `update-task-status --task-id ID --state started|built|merged [--branch REPO=BRANCH@SHA]… [--note TEXT]` —
+  In a Story run, move one Task of the run's set (see `list-story-tasks`) through its states
+  and record the branches built for it. Never report a Task done: a Task closes by itself
+  once every pull request from its run is merged, which happens after your run has ended.
 - `register-pr --repo-id <uuid> --pr-url <url> [--pr-number <n>] [--title <t>] [--repo-name <name>]` —
   Register a pull request for tracking and display in the ChorusKube UI. Idempotent on
   `(run, pr_url)` — calling it twice with the same URL refreshes metadata in place.

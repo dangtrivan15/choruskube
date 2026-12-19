@@ -135,6 +135,13 @@ run_uts --help
 grep -qF -- "--state started|built|merged" <<<"$OUT" && ! grep -qF -- "--status" <<<"$OUT" \
     && ok "help_names_state_only" || fail "help_names_state_only (got: $OUT)"
 
+# --- flag_without_value_prints_usage ---
+for flag in --task-id --state --branch --note; do
+    run_uts --task-id t-1 --state started "$flag"
+    [ "$RC" -eq 1 ] && [ ! -s "$CURL_ARGV_LOG" ] && grep -qF -- "$flag needs a value" <<<"$OUT" && grep -qF "Usage:" <<<"$OUT" \
+        && ok "flag_without_value_prints_usage: $flag" || fail "flag_without_value_prints_usage: $flag (got $RC: $OUT)"
+done
+
 # --- Summary ---
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

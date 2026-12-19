@@ -33,7 +33,9 @@ TOOLS="report-result fetch-github-token check-decision list-decisions send-heart
 
 if [ ! -f "$BASE_DF" ]; then
   fail "agent-base/Dockerfile exists ($BASE_DF)"
-  echo "Results: $PASS passed, $FAIL failed"
+  if ! grep -q -F 'update-task-status --status' "$SP"; then ok "system prompt names no retired update-task-status --status form"; else fail "system prompt still names update-task-status --status"; fi
+
+echo "Results: $PASS passed, $FAIL failed"
   exit 1
 fi
 
@@ -216,6 +218,8 @@ if grep -q -F 'Story runs: Task worktrees and branches' "$SP" && grep -q -F -e '
 else
   fail "system prompt Task branch/worktree names"
 fi
+
+if ! grep -q -F 'update-task-status --status' "$SP"; then ok "system prompt names no retired update-task-status --status form"; else fail "system prompt still names update-task-status --status"; fi
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

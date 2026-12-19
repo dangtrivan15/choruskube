@@ -17,8 +17,15 @@ class RetiredRoutesTest extends SharedContextTest {
 
     private Set<String> routes() {
         return mapping.getHandlerMethods().keySet().stream()
-                .flatMap(info -> info.getMethodsCondition().getMethods().stream()
-                        .flatMap(m -> info.getPatternValues().stream().map(p -> m.name() + " " + p)))
+                .flatMap(info -> {
+                    Set<String> methods = info.getMethodsCondition().getMethods().stream()
+                            .map(Enum::name)
+                            .collect(Collectors.toSet());
+                    // A handler with no method restriction answers every method.
+                    Set<String> verbs = methods.isEmpty() ? Set.of("ANY") : methods;
+                    return verbs.stream()
+                            .flatMap(m -> info.getPatternValues().stream().map(p -> m + " " + p));
+                })
                 .collect(Collectors.toSet());
     }
 
