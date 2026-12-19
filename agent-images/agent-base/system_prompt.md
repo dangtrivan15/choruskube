@@ -174,8 +174,11 @@ clone has checked out:
 - Land the Task on the story branch in the clone itself as one squashed commit whose message ends with the trailer
   `ChorusKube-Task: <task id>`, push the story branch, then report the Task `merged` with that commit's sha.
 - Create worktrees nowhere else. `/workspace/worktrees` is emptied between nodes, so a later node re-creates a
-  worktree from the Task's pushed branch. The clones are shallow: run `git -C <clone> fetch --unshallow origin` once
-  before merging a branch fetched from origin.
+  worktree from the Task's pushed branch, `<task branch>` being `choruskube-run-<run id>-task-<task id>`:
+  `git -C <clone> fetch origin <task branch>:<task branch>`, then
+  `git -C <clone> worktree add /workspace/worktrees/<clone dir>/<task id> <task branch>`.
+  The clones are shallow: run `git -C <clone> fetch --unshallow origin` once before merging a branch fetched from
+  origin.
 
 ## Token Efficiency
 

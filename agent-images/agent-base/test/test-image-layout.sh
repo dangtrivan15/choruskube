@@ -211,8 +211,9 @@ if grep -q 'agent-runtime-mock' "$ROOT/agent-images/claude-code-e2e/Dockerfile";
 # Story-run prompts name a Task branch choruskube-run-<run id>-task-<task id>; the Worker's branch clean-up lists by that prefix.
 SP="$ROOT/agent-images/agent-base/system_prompt.md"
 if grep -q -F 'Story runs: Task worktrees and branches' "$SP" && grep -q -F -e '-b choruskube-run-<run id>-task-<task id> HEAD' "$SP" \
-  && grep -q -F '/workspace/worktrees/<clone dir>/<task id>' "$SP"; then
-  ok "system prompt fixes the Task branch and worktree names"
+  && grep -q -F '/workspace/worktrees/<clone dir>/<task id>' "$SP" \
+  && grep -q -F 'git -C <clone> fetch origin <task branch>:<task branch>' "$SP"; then
+  ok "system prompt fixes the Task branch and worktree names, and how a later node re-creates a worktree"
 else
   fail "system prompt Task branch/worktree names"
 fi
