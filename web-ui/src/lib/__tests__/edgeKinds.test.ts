@@ -38,6 +38,7 @@ describe("edgeKinds", () => {
     expect(declaresKinds({ nodes: [], edges: [edge("forward"), edge("end")] })).toBe(true);
     expect(declaresKinds({ nodes: [], edges: [edge("forward"), edge(null)] })).toBe(false);
     expect(declaresKinds({ nodes: [], edges: [edge(undefined)] })).toBe(false);
+    expect(declaresKinds({ nodes: [], edges: [] })).toBe(true);
   });
 
   it("splits flow edges from hub and end edges", () => {

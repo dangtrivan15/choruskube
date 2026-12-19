@@ -28,6 +28,7 @@ const row = (state: StoryTaskState): StoryRunTaskResponse => ({
 describe("storyRuns", () => {
   it("detects a story run from the node that seeds the set", () => {
     expect(isStoryRun(runWith({ story_task_set: "seed" }))).toBe(true);
+    expect(isStoryRun(runWith({ story_task_set: "other" }))).toBe(false);
     expect(isStoryRun(runWith({ materialize: "roadmap_extension" }))).toBe(false);
     expect(isStoryRun({ graphSnapshot: null })).toBe(false);
   });

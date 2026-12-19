@@ -3,7 +3,7 @@ import type { RunResponse, StoryRunTaskResponse, StoryTaskState, TaskStoryRunRef
 
 /** A story run is the one whose graph has a node that seeds the Story's Task set. */
 export function isStoryRun(run: Pick<RunResponse, "graphSnapshot">): boolean {
-  return (run.graphSnapshot?.nodes ?? []).some((n) => typeof n.config_overrides?.story_task_set === "string");
+  return (run.graphSnapshot?.nodes ?? []).some((n) => n.config_overrides?.story_task_set === "seed");
 }
 
 export function shortRunId(runId: string): string {
