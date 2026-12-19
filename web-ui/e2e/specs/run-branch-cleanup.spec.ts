@@ -1,6 +1,9 @@
 import { test, expect, seededRepos } from "../fixtures";
 import { uniqueName } from "../helpers/api-client";
-import { findWireMockRequests, headerOf } from "../helpers/wiremock";
+import { addWireMockStub, findWireMockRequests, headerOf, removeWireMockStub } from "../helpers/wiremock";
+
+// A Task id in canonical lowercase form: the Worker leaves any other `-task-` suffix alone.
+const TASK_ID = "0e2e0000-0000-4000-8000-000000000001";
 
 /**
  * Proves the Worker, not the API server, deletes a completed run's stale branches. The bearer
@@ -13,6 +16,9 @@ import { findWireMockRequests, headerOf } from "../helpers/wiremock";
  * mock-repo must be the group's FIRST member: the check_prs_gate mock scenario leaves the first
  * member at parity with its default branch, so its run branch compares at ahead_by 0 and is
  * deleted; mock-frontend's own WireMock stub answers ahead_by 3, so its run branch is kept.
+ *
+ * The run completes, so the Worker also deletes the run's Task branches. Nothing pushes one to
+ * WireMock, so a stub this spec adds lists one for mock-repo, named after this run alone.
  */
 test.describe("run-branch cleanup", () => {
   test("a completed run's branches are cleaned up by the Worker only", async ({
@@ -41,12 +47,27 @@ test.describe("run-branch cleanup", () => {
 
     const template = await api.getTemplateByName("e2e-check-prs-gate");
     const runName = uniqueName("branch-cleanup-run");
+    let taskRefsStub: string | undefined;
 
     try {
       const run = await api.startRun({
         graphTemplateId: template.id,
         inputs: { software_project_id: group.id },
         name: runName,
+      });
+      const taskBranch = `choruskube-run-${run.id}-task-${TASK_ID}`;
+      taskRefsStub = await addWireMockStub({
+        priority: 1,
+        request: {
+          method: "GET",
+          urlPath: `/repos/e2e-test/mock-repo/git/matching-refs/heads/choruskube-run-${run.id}-task-`,
+          headers: { Authorization: { contains: "Bearer " } },
+        },
+        response: {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify([{ ref: `refs/heads/${taskBranch}` }]),
+        },
       });
 
       await api.waitForNodeStatus(run.id, "final_approval", ["awaiting_human"], 90_000);
@@ -60,6 +81,7 @@ test.describe("run-branch cleanup", () => {
 
       const runBranch = `choruskube-run-${run.id}`;
       const deletePath = `/repos/e2e-test/mock-repo/git/refs/heads/${runBranch}`;
+      const taskDeletePath = `/repos/e2e-test/mock-repo/git/refs/heads/${taskBranch}`;
       const comparePattern = `/repos/e2e-test/mock-frontend/compare/.+\\.\\.\\.${runBranch}`;
 
       // The workflow makes both calls only after it has written the run's "completed" status,
@@ -68,8 +90,10 @@ test.describe("run-branch cleanup", () => {
       await expect(async () => {
         const deletes = await findWireMockRequests({ method: "DELETE", url: deletePath });
         const compares = await findWireMockRequests({ method: "GET", urlPattern: comparePattern });
+        const taskDeletes = await findWireMockRequests({ method: "DELETE", url: taskDeletePath });
         expect(deletes.length).toBeGreaterThan(0);
         expect(compares.length).toBeGreaterThan(0);
+        expect(taskDeletes.length).toBeGreaterThan(0);
       }).toPass({ timeout: 60_000 });
 
       // One more poll interval, then read the journal a final time: nothing later contradicts
@@ -78,7 +102,8 @@ test.describe("run-branch cleanup", () => {
 
       const deletes = await findWireMockRequests({ method: "DELETE", url: deletePath });
       const compares = await findWireMockRequests({ method: "GET", urlPattern: comparePattern });
-      for (const req of [...deletes, ...compares]) {
+      const taskDeletes = await findWireMockRequests({ method: "DELETE", url: taskDeletePath });
+      for (const req of [...deletes, ...compares, ...taskDeletes]) {
         expect(headerOf(req, "User-Agent")).toBe("choruskube-worker");
       }
 
@@ -97,6 +122,13 @@ test.describe("run-branch cleanup", () => {
         expect(headerOf(req, "User-Agent")).toBe("choruskube-worker");
       }
     } finally {
+      if (taskRefsStub) {
+        try {
+          await removeWireMockStub(taskRefsStub);
+        } catch {
+          // best-effort cleanup
+        }
+      }
       try {
         await api.deleteRepoGroup(group.id);
       } catch {

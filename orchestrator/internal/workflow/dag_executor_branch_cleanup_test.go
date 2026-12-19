@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"time"
@@ -96,6 +97,63 @@ func (s *DAGExecutorTestSuite) TestBranchCleanupRunsOnTheWorkerQueue() {
 	stepInfos, _ := starts.of("CleanupRunBranches")
 	s.Require().Len(stepInfos, 1)
 	s.Equal("fleet-acme", stepInfos[0].TaskQueue)
+}
+
+// recordCleanupParams stubs the Worker step for a one-repo plan and returns a reader of the
+// params it was called with.
+func (s *DAGExecutorTestSuite) recordCleanupParams() func() []activity.BranchCleanupParams {
+	s.cleanupPlan = activity.BranchCleanupPlan{Repos: []activity.BranchCleanupRepo{
+		{GitRepoID: uuid.New(), OwnerRepo: "acme/app", DefaultBranch: "main"},
+	}}
+	var mu sync.Mutex
+	var got []activity.BranchCleanupParams
+	s.env.OnActivity("CleanupRunBranches", mock.Anything, mock.Anything).
+		Return(func(_ context.Context, p activity.BranchCleanupParams) (activity.BranchCleanupResult, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			got = append(got, p)
+			return activity.BranchCleanupResult{}, nil
+		})
+	return func() []activity.BranchCleanupParams {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]activity.BranchCleanupParams(nil), got...)
+	}
+}
+
+// TestCleanupAsksForACompletedRunsTaskBranches: a completed run tells the Worker so, which lets it
+// delete the run's Task branches whatever they compare as.
+func (s *DAGExecutorTestSuite) TestCleanupAsksForACompletedRunsTaskBranches() {
+	runID, statuses := s.branchCleanupRun()
+	params := s.recordCleanupParams()
+
+	s.env.ExecuteWorkflow(DAGExecutorWorkflow, DAGExecutorParams{
+		RunID: runID, GraphVersion: 1, WorkerTaskQueue: "fleet-acme",
+	})
+
+	s.True(s.env.IsWorkflowCompleted())
+	s.NoError(s.env.GetWorkflowError())
+	s.Equal("completed", statuses()[len(statuses())-1])
+	got := params()
+	s.Require().Len(got, 1)
+	s.Equal(runID, got[0].RunID)
+	s.True(got[0].RunCompleted)
+}
+
+// TestCleanupOfABlockedRunKeepsTodaysRuleForTaskBranches: a blocked run's Task branches may hold
+// work nothing merged, so the Worker is told the run did not complete.
+func (s *DAGExecutorTestSuite) TestCleanupOfABlockedRunKeepsTodaysRuleForTaskBranches() {
+	// Registered before fakeNodeRows' catch-all: testify takes the first matching expectation.
+	params := s.recordCleanupParams()
+	runID, _, rows := s.blockedEndRun("blocked", false)
+
+	s.runDAG(runID)
+
+	s.Equal("blocked", rows.finalRunStatus())
+	got := params()
+	s.Require().Len(got, 1)
+	s.Equal(runID, got[0].RunID)
+	s.False(got[0].RunCompleted)
 }
 
 // TestBranchCleanupWorkerStepTimeouts pins the Worker step's activity options: the SDK's

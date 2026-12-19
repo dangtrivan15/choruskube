@@ -158,6 +158,50 @@ func TestDeleteRefNonSuccessIsAPIErrorThatNeverEchoesTheBody(t *testing.T) {
 	}
 }
 
+func TestMatchingRefsReturnsTheRefNames(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		requireGitHubHeaders(t, r, "t")
+		assert.Equal(t, "/repos/acme/app/git/matching-refs/heads/choruskube-run-x-task-", r.URL.EscapedPath())
+		_, _ = io.WriteString(w, `[{"ref":"refs/heads/choruskube-run-x-task-a","object":{"sha":"s1"}},
+			{"ref":"refs/heads/choruskube-run-x-task-b","object":{"sha":"s2"}}]`)
+	})
+
+	refs, err := c.MatchingRefs(context.Background(), "t", "acme/app", "heads/choruskube-run-x-task-")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"refs/heads/choruskube-run-x-task-a", "refs/heads/choruskube-run-x-task-b"}, refs)
+}
+
+func TestMatchingRefsKeepsSlashesInTheRefAndEscapesTheRest(t *testing.T) {
+	var escaped string
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		escaped = r.URL.EscapedPath()
+		_, _ = io.WriteString(w, `[]`)
+	})
+
+	refs, err := c.MatchingRefs(context.Background(), "t", "acme/app", "heads/feature/a b#1?x")
+
+	require.NoError(t, err)
+	assert.Empty(t, refs)
+	assert.Equal(t, "/repos/acme/app/git/matching-refs/heads/feature/a%20b%231%3Fx", escaped)
+}
+
+func TestMatchingRefsNonSuccessIsAPIErrorThatNeverEchoesTheBody(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `secret-ish`)
+	})
+
+	refs, err := c.MatchingRefs(context.Background(), "t", "acme/app", "heads/choruskube-run-x-task-")
+
+	var apiErr *APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, http.StatusInternalServerError, apiErr.Status)
+	assert.NotContains(t, err.Error(), "secret-ish")
+	assert.Nil(t, refs)
+}
+
 func TestPullRequestParsesFields(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodGet, r.Method)

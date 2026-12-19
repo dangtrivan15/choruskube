@@ -144,11 +144,24 @@ func TestBranchCleanupTypes_KeepTheWorkersJSONKeys(t *testing.T) {
 		"BranchCleanupParams": {
 			BranchCleanupParams{RunID: run, Repos: []BranchCleanupRepo{{GitRepoID: repo, OwnerRepo: "acme/api", DefaultBranch: "main"}}},
 			`{"runId":"22222222-2222-2222-2222-222222222222",
-			  "repos":[{"gitRepoId":"11111111-1111-1111-1111-111111111111","ownerRepo":"acme/api","defaultBranch":"main"}]}`,
+			  "repos":[{"gitRepoId":"11111111-1111-1111-1111-111111111111","ownerRepo":"acme/api","defaultBranch":"main"}],
+			  "runCompleted":false}`,
+		},
+		"BranchCleanupParams of a completed run": {
+			BranchCleanupParams{RunID: run, Repos: []BranchCleanupRepo{{GitRepoID: repo, OwnerRepo: "acme/api", DefaultBranch: "main"}}, RunCompleted: true},
+			`{"runId":"22222222-2222-2222-2222-222222222222",
+			  "repos":[{"gitRepoId":"11111111-1111-1111-1111-111111111111","ownerRepo":"acme/api","defaultBranch":"main"}],
+			  "runCompleted":true}`,
 		},
 		"BranchCleanupOutcome": {
 			BranchCleanupOutcome{GitRepoID: repo, OwnerRepo: "acme/api", Outcome: BranchCleanupDeleted},
 			`{"gitRepoId":"11111111-1111-1111-1111-111111111111","ownerRepo":"acme/api","outcome":"DELETED"}`,
+		},
+		"BranchCleanupOutcome with Task branches": {
+			BranchCleanupOutcome{GitRepoID: repo, OwnerRepo: "acme/api", Outcome: BranchCleanupDeleted,
+				TaskBranches: []BranchCleanupTaskBranch{{Branch: "b", Outcome: BranchCleanupDeleted}}},
+			`{"gitRepoId":"11111111-1111-1111-1111-111111111111","ownerRepo":"acme/api","outcome":"DELETED",
+			  "taskBranches":[{"branch":"b","outcome":"DELETED"}]}`,
 		},
 		"BranchCleanupResult": {
 			BranchCleanupResult{Outcomes: []BranchCleanupOutcome{{GitRepoID: repo, OwnerRepo: "acme/api", Outcome: BranchCleanupKeptAhead}}},

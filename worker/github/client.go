@@ -1,6 +1,6 @@
 // Package github is a small stdlib-only GitHub REST client for the Worker: the compare, pull
-// request and merge calls a gate needs, ref deletion for run-branch cleanup, issue filing and
-// closing, and GitHub App installation-token minting.
+// request and merge calls a gate needs, ref listing and deletion for run-branch cleanup, issue
+// filing and closing, and GitHub App installation-token minting.
 package github
 
 import (
@@ -326,6 +326,38 @@ func (c *Client) DeleteRef(ctx context.Context, token, ownerRepo, ref string) er
 		return &APIError{Status: resp.status, OwnerRepo: ownerRepo}
 	}
 	return nil
+}
+
+// MatchingRefs returns the full names ("refs/heads/…") of the refs whose names start with ref, for
+// example "heads/choruskube-run-<runID>-task-". Any status but 200 returns an *APIError that never
+// keeps the body.
+func (c *Client) MatchingRefs(ctx context.Context, token, ownerRepo, ref string) ([]string, error) {
+	repo, err := repoPath(ownerRepo)
+	if err != nil {
+		return nil, err
+	}
+	escapedRef, err := escapePath(ref)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.send(ctx, http.MethodGet, "/repos/"+repo+"/git/matching-refs/"+escapedRef, token, nil)
+	if err != nil {
+		return nil, err
+	}
+	if resp.status != http.StatusOK {
+		return nil, &APIError{Status: resp.status, OwnerRepo: ownerRepo}
+	}
+	var wire []struct {
+		Ref string `json:"ref"`
+	}
+	if err := json.Unmarshal(resp.body, &wire); err != nil {
+		return nil, fmt.Errorf("decode matching refs for %s: %w", ownerRepo, err)
+	}
+	refs := make([]string, len(wire))
+	for i, w := range wire {
+		refs[i] = w.Ref
+	}
+	return refs, nil
 }
 
 // PullRequest is a pull request's state as GitHub reports it. Mergeable is nil while GitHub has

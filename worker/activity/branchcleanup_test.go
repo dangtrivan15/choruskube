@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -31,6 +32,8 @@ type branchCleanupGitHub struct {
 	mu     sync.Mutex
 	routes map[string]http.HandlerFunc
 	seen   []string
+	// runBranch is the rig's run branch, which names the Task-branch list route.
+	runBranch string
 }
 
 func newBranchCleanupGitHub(t *testing.T) *branchCleanupGitHub {
@@ -75,12 +78,38 @@ func (g *branchCleanupGitHub) count(method, path string) int {
 	return n
 }
 
+// paths returns the path of every request seen with method, in order.
+func (g *branchCleanupGitHub) paths(method string) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []string
+	for _, s := range g.seen {
+		if p, ok := strings.CutPrefix(s, method+" "); ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func (g *branchCleanupGitHub) comparePath(ownerRepo, defaultBranch, runBranch string) string {
 	return "/repos/" + ownerRepo + "/compare/" + defaultBranch + "..." + runBranch
 }
 
 func (g *branchCleanupGitHub) deletePath(ownerRepo, runBranch string) string {
 	return "/repos/" + ownerRepo + "/git/refs/heads/" + runBranch
+}
+
+func (g *branchCleanupGitHub) matchingPath(ownerRepo string) string {
+	return "/repos/" + ownerRepo + "/git/matching-refs/heads/" + g.runBranch + "-task-"
+}
+
+// taskRefs answers the Task-branch list of ownerRepo with refs, each a full ref name.
+func (g *branchCleanupGitHub) taskRefs(ownerRepo string, refs ...string) {
+	wire := make([]map[string]any, len(refs))
+	for i, ref := range refs {
+		wire[i] = map[string]any{"ref": ref, "object": map[string]any{"sha": "0123abcd", "type": "commit"}}
+	}
+	g.route(http.MethodGet, g.matchingPath(ownerRepo), jsonReply(http.StatusOK, wire))
 }
 
 func (g *branchCleanupGitHub) compare(ownerRepo, defaultBranch, runBranch string, aheadBy int) {
@@ -132,6 +161,7 @@ func newBranchCleanupRig(t *testing.T) *branchCleanupRig {
 	t.Helper()
 	run := stubbedRun(t)
 	gh := newBranchCleanupGitHub(t)
+	gh.runBranch = runBranchPrefix + run.String()
 	prov := &fakeGateProvider{}
 	acts := &Activities{}
 	acts.SetGitHub(github.New(gh.srv.URL))
@@ -146,7 +176,13 @@ func newBranchCleanupRig(t *testing.T) *branchCleanupRig {
 
 func (r *branchCleanupRig) branch() string { return runBranchPrefix + r.run.String() }
 
+func (r *branchCleanupRig) taskBranch(id uuid.UUID) string {
+	return r.branch() + "-task-" + id.String()
+}
+
+// repo also answers the repo's Task-branch list with none; a test that lists some replaces it.
 func (r *branchCleanupRig) repo(ownerRepo, defaultBranch string) BranchCleanupRepo {
+	r.gh.taskRefs(ownerRepo)
 	return BranchCleanupRepo{GitRepoID: uuid.New(), OwnerRepo: ownerRepo, DefaultBranch: defaultBranch}
 }
 
@@ -157,6 +193,15 @@ func outcomeFor(res BranchCleanupResult, gitRepoID uuid.UUID) string {
 		}
 	}
 	return ""
+}
+
+func taskBranchesFor(res BranchCleanupResult, gitRepoID uuid.UUID) []BranchCleanupTaskBranch {
+	for _, o := range res.Outcomes {
+		if o.GitRepoID == gitRepoID {
+			return o.TaskBranches
+		}
+	}
+	return nil
 }
 
 func TestCleanupRunBranches_DeletesABranchNotAhead(t *testing.T) {
@@ -343,12 +388,17 @@ func TestCleanupRunBranches_HeartbeatsBeforeEachGitHubCall(t *testing.T) {
 	r.gh.compare(deleted.OwnerRepo, deleted.DefaultBranch, r.branch(), 0)
 	r.gh.deleteStatus(deleted.OwnerRepo, r.branch(), http.StatusNoContent)
 	r.gh.compare(ahead.OwnerRepo, ahead.DefaultBranch, r.branch(), 1)
+	task := uuid.New()
+	r.gh.taskRefs(deleted.OwnerRepo, "refs/heads/"+r.taskBranch(task))
+	r.gh.deleteStatus(deleted.OwnerRepo, r.taskBranch(task), http.StatusNoContent)
 
-	_, err := r.acts.CleanupRunBranches(context.Background(), BranchCleanupParams{RunID: r.run, Repos: []BranchCleanupRepo{deleted, ahead}})
+	_, err := r.acts.CleanupRunBranches(context.Background(),
+		BranchCleanupParams{RunID: r.run, Repos: []BranchCleanupRepo{deleted, ahead}, RunCompleted: true})
 
 	require.NoError(t, err)
-	// deleted: compare + delete heartbeats; ahead: compare heartbeat only.
-	assert.Equal(t, 3, r.heartbeats)
+	// deleted: compare, delete, list and the Task branch's delete; ahead: compare and list.
+	assert.Equal(t, 6, len(r.gh.seen))
+	assert.Equal(t, len(r.gh.seen), r.heartbeats)
 }
 
 func TestCleanupRunBranches_CancelledContextReturnsTheContextError(t *testing.T) {
@@ -362,6 +412,205 @@ func TestCleanupRunBranches_CancelledContextReturnsTheContextError(t *testing.T)
 	})
 
 	_, err := r.acts.CleanupRunBranches(ctx, BranchCleanupParams{RunID: r.run, Repos: []BranchCleanupRepo{repo1, repo2}})
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.Zero(t, r.gh.count(http.MethodGet, r.gh.comparePath(repo2.OwnerRepo, repo2.DefaultBranch, r.branch())),
+		"a cancelled context must stop before the next repo")
+}
+
+func TestCleanupRunBranches_DeletesTaskBranchesOfARunWhoseBranchWasFound(t *testing.T) {
+	r := newBranchCleanupRig(t)
+	repo := r.repo("acme/app", "main")
+	t1, t2 := uuid.New(), uuid.New()
+	r.gh.compare(repo.OwnerRepo, repo.DefaultBranch, r.branch(), 3)
+	r.gh.taskRefs(repo.OwnerRepo, "refs/heads/"+r.taskBranch(t1), "refs/heads/"+r.taskBranch(t2))
+	r.gh.deleteStatus(repo.OwnerRepo, r.taskBranch(t1), http.StatusNoContent)
+	r.gh.deleteStatus(repo.OwnerRepo, r.taskBranch(t2), http.StatusNoContent)
+
+	res, err := r.acts.CleanupRunBranches(context.Background(),
+		BranchCleanupParams{RunID: r.run, Repos: []BranchCleanupRepo{repo}, RunCompleted: true})
+
+	require.NoError(t, err)
+	assert.Equal(t, BranchCleanupKeptAhead, outcomeFor(res, repo.GitRepoID))
+	assert.ElementsMatch(t, []BranchCleanupTaskBranch{{r.taskBranch(t1), BranchCleanupDeleted}, {r.taskBranch(t2), BranchCleanupDeleted}},
+		res.Outcomes[0].TaskBranches)
+	assert.Zero(t, r.gh.count(http.MethodGet, r.gh.comparePath(repo.OwnerRepo, r.branch(), r.taskBranch(t1))), "a Task branch is never compared")
+	assert.Zero(t, r.gh.count(http.MethodGet, r.gh.comparePath(repo.OwnerRepo, repo.DefaultBranch, r.taskBranch(t1))), "a Task branch is never compared")
+}
+
+func TestCleanupRunBranches_ABlockedRunTreatsTaskBranchesLikeTheRunBranch(t *testing.T) {
+	r := newBranchCleanupRig(t)
+	repo := r.repo("acme/app", "main")
+	t1, t2 := uuid.New(), uuid.New()
+	r.gh.compare(repo.OwnerRepo, repo.DefaultBranch, r.branch(), 3)
+	r.gh.taskRefs(repo.OwnerRepo, "refs/heads/"+r.taskBranch(t1), "refs/heads/"+r.taskBranch(t2))
+	r.gh.compare(repo.OwnerRepo, repo.DefaultBranch, r.taskBranch(t1), 2)
+	r.gh.compare(repo.OwnerRepo, repo.DefaultBranch, r.taskBranch(t2), 0)
+	r.gh.deleteStatus(repo.OwnerRepo, r.taskBranch(t2), http.StatusNoContent)
+
+	res, err := r.acts.CleanupRunBranches(context.Background(),
+		BranchCleanupParams{RunID: r.run, Repos: []BranchCleanupRepo{repo}, RunCompleted: false})
+
+	require.NoError(t, err)
+	assert.Equal(t, BranchCleanupKeptAhead, outcomeFor(res, repo.GitRepoID))
+	assert.ElementsMatch(t, []BranchCleanupTaskBranch{{r.taskBranch(t1), BranchCleanupKeptAhead}, {r.taskBranch(t2), BranchCleanupDeleted}},
+		taskBranchesFor(res, repo.GitRepoID))
+	assert.Equal(t, []string{r.gh.deletePath(repo.OwnerRepo, r.taskBranch(t2))}, r.gh.paths(http.MethodDelete),
+		"only the Task branch that is not ahead is deleted")
+}
+
+// A completed run merged every Task's work, so a run branch GitHub already deleted (a repo that
+// deletes head branches on merge) does not keep its Task branches.
+func TestCleanupRunBranches_DeletesACompletedRunsTaskBranchesWhenTheRunBranchIsNotFound(t *testing.T) {
+	r := newBranchCleanupRig(t)
+	repo := r.repo("acme/app", "main")
+	t1, t2 := uuid.New(), uuid.New()
+	r.gh.compareStatus(repo.OwnerRepo, repo.DefaultBranch, r.branch(), http.StatusNotFound)
+	r.gh.taskRefs(repo.OwnerRepo, "refs/heads/"+r.taskBranch(t1), "refs/heads/"+r.taskBranch(t2))
+	r.gh.deleteStatus(repo.OwnerRepo, r.taskBranch(t1), http.StatusNoContent)
+	r.gh.deleteStatus(repo.OwnerRepo, r.taskBranch(t2), http.StatusNoContent)
+
+	res, err := r.acts.CleanupRunBranches(context.Background(),
+		BranchCleanupParams{RunID: r.run, Repos: []BranchCleanupRepo{repo}, RunCompleted: true})
+
+	require.NoError(t, err)
+	assert.Equal(t, BranchCleanupNotFound, outcomeFor(res, repo.GitRepoID))
+	assert.ElementsMatch(t, []BranchCleanupTaskBranch{{r.taskBranch(t1), BranchCleanupDeleted}, {r.taskBranch(t2), BranchCleanupDeleted}},
+		taskBranchesFor(res, repo.GitRepoID))
+	assert.ElementsMatch(t, []string{r.gh.deletePath(repo.OwnerRepo, r.taskBranch(t1)), r.gh.deletePath(repo.OwnerRepo, r.taskBranch(t2))},
+		r.gh.paths(http.MethodDelete))
+}
+
+func TestCleanupRunBranches_ABlockedRunKeepsTaskBranchesWhenTheRunBranchIsNotFound(t *testing.T) {
+	r := newBranchCleanupRig(t)
+	repo := r.repo("acme/app", "main")
+	task := uuid.New()
+	r.gh.compareStatus(repo.OwnerRepo, repo.DefaultBranch, r.branch(), http.StatusNotFound)
+	r.gh.taskRefs(repo.OwnerRepo, "refs/heads/"+r.taskBranch(task))
+
+	res, err := r.acts.CleanupRunBranches(context.Background(),
+		BranchCleanupParams{RunID: r.run, Repos: []BranchCleanupRepo{repo}, RunCompleted: false})
+
+	require.NoError(t, err)
+	assert.Equal(t, BranchCleanupNotFound, outcomeFor(res, repo.GitRepoID))
+	assert.Empty(t, taskBranchesFor(res, repo.GitRepoID))
+	assert.Zero(t, r.gh.count(http.MethodGet, r.gh.matchingPath(repo.OwnerRepo)), "a blocked run's Task branches may be the only copy")
+	assert.Empty(t, r.gh.paths(http.MethodDelete))
+}
+
+func TestCleanupRunBranches_KeepsTaskBranchesWhenTheRunBranchCompareFails(t *testing.T) {
+	r := newBranchCleanupRig(t)
+	repo := r.repo("acme/app", "main")
+	task := uuid.New()
+	r.gh.compareStatus(repo.OwnerRepo, repo.DefaultBranch, r.branch(), http.StatusInternalServerError)
+	r.gh.taskRefs(repo.OwnerRepo, "refs/heads/"+r.taskBranch(task))
+
+	res, err := r.acts.CleanupRunBranches(context.Background(),
+		BranchCleanupParams{RunID: r.run, Repos: []BranchCleanupRepo{repo}, RunCompleted: true})
+
+	require.NoError(t, err)
+	assert.Equal(t, BranchCleanupSkippedError, outcomeFor(res, repo.GitRepoID))
+	assert.Empty(t, taskBranchesFor(res, repo.GitRepoID))
+	assert.Zero(t, r.gh.count(http.MethodGet, r.gh.matchingPath(repo.OwnerRepo)))
+	assert.Empty(t, r.gh.paths(http.MethodDelete))
+}
+
+func TestCleanupRunBranches_NeverTouchesARefOutsideTheRunsTaskNames(t *testing.T) {
+	r := newBranchCleanupRig(t)
+	repo := r.repo("acme/app", "main")
+	task := uuid.New()
+	r.gh.compare(repo.OwnerRepo, repo.DefaultBranch, r.branch(), 0)
+	r.gh.deleteStatus(repo.OwnerRepo, r.branch(), http.StatusNoContent)
+	r.gh.taskRefs(repo.OwnerRepo,
+		"refs/heads/"+r.branch()+"-task-notes",
+		"refs/heads/"+r.branch()+"-task-"+strings.ToUpper(task.String()),
+		"refs/heads/"+r.branch()+"-task-"+strings.ReplaceAll(task.String(), "-", ""),
+		"refs/heads/"+r.branch()+"-task-urn:uuid:"+task.String(),
+		"refs/heads/"+r.branch()+"-task-{"+task.String()+"}",
+		"refs/heads/"+runBranchPrefix+uuid.New().String()+"-task-"+task.String(),
+		"refs/tags/"+r.taskBranch(task),
+	)
+
+	res, err := r.acts.CleanupRunBranches(context.Background(),
+		BranchCleanupParams{RunID: r.run, Repos: []BranchCleanupRepo{repo}, RunCompleted: true})
+
+	require.NoError(t, err)
+	assert.Equal(t, BranchCleanupDeleted, outcomeFor(res, repo.GitRepoID))
+	assert.Empty(t, taskBranchesFor(res, repo.GitRepoID))
+	assert.Equal(t, []string{r.gh.deletePath(repo.OwnerRepo, r.branch())}, r.gh.paths(http.MethodDelete))
+}
+
+func TestCleanupRunBranches_ATaskBranchDeleteFaultIsSkippedAndTheNextStillRuns(t *testing.T) {
+	r := newBranchCleanupRig(t)
+	logs := captureLogs(t)
+	repo := r.repo("acme/app", "main")
+	t1, t2 := uuid.New(), uuid.New()
+	r.gh.compare(repo.OwnerRepo, repo.DefaultBranch, r.branch(), 3)
+	r.gh.taskRefs(repo.OwnerRepo, "refs/heads/"+r.taskBranch(t1), "refs/heads/"+r.taskBranch(t2))
+	r.gh.deleteStatus(repo.OwnerRepo, r.taskBranch(t1), http.StatusInternalServerError)
+	r.gh.deleteStatus(repo.OwnerRepo, r.taskBranch(t2), http.StatusNoContent)
+
+	res, err := r.acts.CleanupRunBranches(context.Background(),
+		BranchCleanupParams{RunID: r.run, Repos: []BranchCleanupRepo{repo}, RunCompleted: true})
+
+	require.NoError(t, err)
+	assert.Equal(t, []BranchCleanupTaskBranch{{r.taskBranch(t1), BranchCleanupSkippedError}, {r.taskBranch(t2), BranchCleanupDeleted}},
+		taskBranchesFor(res, repo.GitRepoID))
+	assert.Contains(t, logs.String(), "branch="+r.taskBranch(t1))
+	assert.Contains(t, logs.String(), "status=500")
+}
+
+func TestCleanupRunBranches_ATaskBranchDeleteNotFoundIsNotFound(t *testing.T) {
+	r := newBranchCleanupRig(t)
+	repo := r.repo("acme/app", "main")
+	task := uuid.New()
+	r.gh.compare(repo.OwnerRepo, repo.DefaultBranch, r.branch(), 3)
+	r.gh.taskRefs(repo.OwnerRepo, "refs/heads/"+r.taskBranch(task))
+	r.gh.deleteStatus(repo.OwnerRepo, r.taskBranch(task), http.StatusNotFound)
+
+	res, err := r.acts.CleanupRunBranches(context.Background(),
+		BranchCleanupParams{RunID: r.run, Repos: []BranchCleanupRepo{repo}, RunCompleted: true})
+
+	require.NoError(t, err)
+	assert.Equal(t, []BranchCleanupTaskBranch{{r.taskBranch(task), BranchCleanupNotFound}}, taskBranchesFor(res, repo.GitRepoID))
+}
+
+func TestCleanupRunBranches_ListingFaultKeepsTaskBranchesAndTheNextRepoStillRuns(t *testing.T) {
+	r := newBranchCleanupRig(t)
+	failing := r.repo("acme/app", "main")
+	healthy := r.repo("acme/web", "main")
+	task := uuid.New()
+	r.gh.compare(failing.OwnerRepo, failing.DefaultBranch, r.branch(), 3)
+	r.gh.route(http.MethodGet, r.gh.matchingPath(failing.OwnerRepo), statusReply(http.StatusInternalServerError))
+	r.gh.compare(healthy.OwnerRepo, healthy.DefaultBranch, r.branch(), 0)
+	r.gh.deleteStatus(healthy.OwnerRepo, r.branch(), http.StatusNoContent)
+	r.gh.taskRefs(healthy.OwnerRepo, "refs/heads/"+r.taskBranch(task))
+	r.gh.deleteStatus(healthy.OwnerRepo, r.taskBranch(task), http.StatusNoContent)
+
+	res, err := r.acts.CleanupRunBranches(context.Background(),
+		BranchCleanupParams{RunID: r.run, Repos: []BranchCleanupRepo{failing, healthy}, RunCompleted: true})
+
+	require.NoError(t, err)
+	assert.Equal(t, BranchCleanupKeptAhead, outcomeFor(res, failing.GitRepoID))
+	assert.Empty(t, taskBranchesFor(res, failing.GitRepoID))
+	assert.Equal(t, BranchCleanupDeleted, outcomeFor(res, healthy.GitRepoID))
+	assert.Equal(t, []BranchCleanupTaskBranch{{r.taskBranch(task), BranchCleanupDeleted}}, taskBranchesFor(res, healthy.GitRepoID))
+}
+
+func TestCleanupRunBranches_CancelledWhileListingTaskBranchesReturnsTheContextError(t *testing.T) {
+	r := newBranchCleanupRig(t)
+	repo1 := r.repo("acme/app", "main")
+	repo2 := r.repo("acme/web", "main")
+	ctx, cancel := context.WithCancel(context.Background())
+	r.gh.compare(repo1.OwnerRepo, repo1.DefaultBranch, r.branch(), 3)
+	r.gh.route(http.MethodGet, r.gh.matchingPath(repo1.OwnerRepo), func(w http.ResponseWriter, _ *http.Request) {
+		cancel()
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+
+	_, err := r.acts.CleanupRunBranches(ctx,
+		BranchCleanupParams{RunID: r.run, Repos: []BranchCleanupRepo{repo1, repo2}, RunCompleted: true})
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
@@ -384,11 +633,24 @@ func TestBranchCleanupTypesCarryTheWireNamesTheOrchestratorCopies(t *testing.T) 
 		"BranchCleanupParams": {
 			BranchCleanupParams{RunID: run, Repos: []BranchCleanupRepo{{GitRepoID: repo, OwnerRepo: "acme/api", DefaultBranch: "main"}}},
 			`{"runId":"22222222-2222-2222-2222-222222222222",
-			  "repos":[{"gitRepoId":"11111111-1111-1111-1111-111111111111","ownerRepo":"acme/api","defaultBranch":"main"}]}`,
+			  "repos":[{"gitRepoId":"11111111-1111-1111-1111-111111111111","ownerRepo":"acme/api","defaultBranch":"main"}],
+			  "runCompleted":false}`,
+		},
+		"BranchCleanupParams of a completed run": {
+			BranchCleanupParams{RunID: run, Repos: []BranchCleanupRepo{{GitRepoID: repo, OwnerRepo: "acme/api", DefaultBranch: "main"}}, RunCompleted: true},
+			`{"runId":"22222222-2222-2222-2222-222222222222",
+			  "repos":[{"gitRepoId":"11111111-1111-1111-1111-111111111111","ownerRepo":"acme/api","defaultBranch":"main"}],
+			  "runCompleted":true}`,
 		},
 		"BranchCleanupOutcome": {
 			BranchCleanupOutcome{GitRepoID: repo, OwnerRepo: "acme/api", Outcome: BranchCleanupDeleted},
 			`{"gitRepoId":"11111111-1111-1111-1111-111111111111","ownerRepo":"acme/api","outcome":"DELETED"}`,
+		},
+		"BranchCleanupOutcome with Task branches": {
+			BranchCleanupOutcome{GitRepoID: repo, OwnerRepo: "acme/api", Outcome: BranchCleanupDeleted,
+				TaskBranches: []BranchCleanupTaskBranch{{Branch: "b", Outcome: BranchCleanupDeleted}}},
+			`{"gitRepoId":"11111111-1111-1111-1111-111111111111","ownerRepo":"acme/api","outcome":"DELETED",
+			  "taskBranches":[{"branch":"b","outcome":"DELETED"}]}`,
 		},
 		"BranchCleanupResult": {
 			BranchCleanupResult{Outcomes: []BranchCleanupOutcome{{GitRepoID: repo, OwnerRepo: "acme/api", Outcome: BranchCleanupKeptAhead}}},
@@ -412,7 +674,7 @@ func TestCleanupRunBranches_IsRegisteredByName(t *testing.T) {
 	env := suite.NewTestActivityEnvironment()
 	Register(env, r.acts)
 
-	repo := BranchCleanupRepo{GitRepoID: uuid.New(), OwnerRepo: "acme/app", DefaultBranch: "main"}
+	repo := r.repo("acme/app", "main")
 	val, err := env.ExecuteActivity("CleanupRunBranches", BranchCleanupParams{RunID: r.run, Repos: []BranchCleanupRepo{repo}})
 	require.NoError(t, err)
 	var res BranchCleanupResult

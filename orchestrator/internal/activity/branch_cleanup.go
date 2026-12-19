@@ -27,16 +27,27 @@ type BranchCleanupRepo struct {
 }
 
 // BranchCleanupParams is the Worker step's input, dispatched to the run's own task queue.
+// RunCompleted is false for a blocked run, and a Worker that gets no field applies the blocked
+// run's rule, which deletes less.
 type BranchCleanupParams struct {
-	RunID uuid.UUID           `json:"runId"`
-	Repos []BranchCleanupRepo `json:"repos"`
+	RunID        uuid.UUID           `json:"runId"`
+	Repos        []BranchCleanupRepo `json:"repos"`
+	RunCompleted bool                `json:"runCompleted"`
 }
 
-// BranchCleanupOutcome.Outcome is one of the BranchCleanup* constants above.
+// BranchCleanupTaskBranch is one of the run's Task branches in a repo and what became of it, one
+// of the BranchCleanup* constants above.
+type BranchCleanupTaskBranch struct {
+	Branch  string `json:"branch"`
+	Outcome string `json:"outcome"`
+}
+
+// BranchCleanupOutcome.Outcome is the run branch's, one of the BranchCleanup* constants above.
 type BranchCleanupOutcome struct {
-	GitRepoID uuid.UUID `json:"gitRepoId"`
-	OwnerRepo string    `json:"ownerRepo"`
-	Outcome   string    `json:"outcome"`
+	GitRepoID    uuid.UUID                 `json:"gitRepoId"`
+	OwnerRepo    string                    `json:"ownerRepo"`
+	Outcome      string                    `json:"outcome"`
+	TaskBranches []BranchCleanupTaskBranch `json:"taskBranches,omitempty"`
 }
 
 // BranchCleanupResult carries one outcome per planned repo.

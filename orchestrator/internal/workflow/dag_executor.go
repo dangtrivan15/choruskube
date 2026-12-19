@@ -1711,7 +1711,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 	// branch. Any failure here must never change finalStatus or fail the workflow — the same
 	// tolerate-and-log shape as DeleteAgentJob above.
 	if finalStatus == "completed" || finalStatus == runStatusBlocked {
-		cleanupRunBranches(ctx, dbCtx, logger, activities, params)
+		cleanupRunBranches(ctx, dbCtx, logger, activities, params, finalStatus)
 	}
 
 	logger.Info("DAG executor finished", "runID", params.RunID, "status", finalStatus)
@@ -1848,6 +1848,7 @@ func keepAnsweredGate(
 // served the run delete them, with that Worker's own credential.
 func cleanupRunBranches(
 	ctx, dbCtx workflow.Context, logger log.Logger, activities *activity.Activities, params DAGExecutorParams,
+	finalStatus string,
 ) {
 	// Oldest supported version is 1, so a pre-marker history fails here by name via Temporal's
 	// "removed support" error. New runs still record the marker so an older orchestrator build
@@ -1868,7 +1869,9 @@ func cleanupRunBranches(
 	if err := workflow.ExecuteActivity(
 		workflow.WithActivityOptions(ctx, branchCleanupActivityOptions(params.WorkerTaskQueue)),
 		activities.CleanupRunBranches,
-		activity.BranchCleanupParams{RunID: params.RunID, Repos: plan.Repos},
+		// Only a completed run's Task branches are deleted whatever they compare as: a blocked
+		// run's may hold work nothing merged.
+		activity.BranchCleanupParams{RunID: params.RunID, Repos: plan.Repos, RunCompleted: finalStatus == "completed"},
 	).Get(ctx, &res); err != nil {
 		logger.Warn("run branch cleanup failed", "runID", params.RunID, "error", err)
 		return
