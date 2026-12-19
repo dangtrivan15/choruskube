@@ -791,4 +791,42 @@ describe("HumanGatePanel", () => {
       expect(screen.queryByTestId("gate-held-notice")).not.toBeInTheDocument();
     });
   });
+
+  describe("story task deletions", () => {
+    const del = { taskId: "t1", title: "Old Task", reason: "not mentioned by the plan" };
+    const blk = {
+      taskId: "t1",
+      title: "Kept Task",
+      blockingType: "task" as const,
+      blockingId: "x1",
+      blockingTitle: "Outside work",
+    };
+    const doc = { milestones: [], epics: [], dependencies: [] };
+    const follows = (a: HTMLElement, b: HTMLElement) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+    it("shows the deletions before the candidate breakdown", () => {
+      renderWithProviders(
+        <HumanGatePanel {...defaultProps} storyTaskDeletions={[del]} candidateBreakdown={doc} />
+      );
+      expect(
+        follows(screen.getByTestId("gate-story-task-deletions"), screen.getByTestId("roadmap-candidate-review"))
+      ).toBe(true);
+    });
+
+    it("renders no deletion callout when storyTaskDeletions is absent", () => {
+      renderWithProviders(<HumanGatePanel {...defaultProps} />);
+      expect(screen.queryByTestId("gate-story-task-deletions")).toBeNull();
+      expect(screen.queryByTestId("gate-story-task-blockers")).toBeNull();
+    });
+
+    it("shows the blocked warning after the deletions", () => {
+      renderWithProviders(
+        <HumanGatePanel {...defaultProps} storyTaskDeletions={[del]} storyTaskBlockers={[blk]} />
+      );
+      expect(
+        follows(screen.getByTestId("gate-story-task-deletions"), screen.getByTestId("gate-story-task-blockers"))
+      ).toBe(true);
+    });
+  });
 });

@@ -54,6 +54,8 @@ vi.mock("@/hooks/useStorySpec", () => ({
   useStoryConflicts: vi.fn(() => ({ data: [] })),
 }));
 
+vi.mock("@/hooks/useStompSubscription", () => ({ useStompSubscription: vi.fn() }));
+
 vi.mock("@/hooks/useStorySubscription", () => ({
   useStorySubscription: vi.fn(),
 }));
@@ -869,6 +871,39 @@ describe("DetailPanel", () => {
       );
       expect(screen.queryByText("report.md")).not.toBeInTheDocument();
       expect(useArtifacts).toHaveBeenLastCalledWith("run-1", "exec-1", false);
+    });
+  });
+
+  describe("plan gate", () => {
+    const del = { taskId: "t1", title: "Old Task", reason: "not mentioned by the plan" };
+    const planRun = () => {
+      const run = makeRun({
+        graphSnapshot: {
+          nodes: [
+            { template_node_id: "plan", label: "plan", executor_type: "ai", is_entrypoint: true },
+            { template_node_id: "supervisor", label: "supervisor", executor_type: "ai", is_entrypoint: false },
+            { template_node_id: "approve_plan", label: "approve_plan", executor_type: "human", is_entrypoint: false },
+          ],
+          edges: [
+            { template_edge_id: "e1", source_node_id: "plan", target_node_id: "approve_plan", condition: "ready", kind: "forward" },
+            { template_edge_id: "e2", source_node_id: "supervisor", target_node_id: "approve_plan", condition: null, kind: "re_route" },
+          ],
+        },
+      });
+      const base = run.nodeExecutions[0];
+      run.nodeExecutions = [
+        { ...base, id: "x-plan", templateNodeId: "plan", status: "completed", result: "the plan", decision: "ready" },
+        { ...base, id: "x-sup", templateNodeId: "supervisor", status: "completed", result: "sup", decision: "route:plan" },
+        { ...base, id: "x-gate", templateNodeId: "approve_plan", status: "awaiting_human", storyTaskDeletions: [del] },
+      ];
+      return run;
+    };
+
+    it("passes the gate's deletions and lists only flow-edge predecessors", () => {
+      renderWithProviders(<DetailPanel run={planRun()} nodeId="approve_plan" />);
+      expect(screen.getByTestId("gate-story-task-deletions")).toBeInTheDocument();
+      expect(screen.getByText("Previous Step Output")).toBeInTheDocument();
+      expect(screen.queryByText("supervisor")).toBeNull();
     });
   });
 });

@@ -29,9 +29,20 @@ vi.mock("@/lib/toast-messages", () => ({
   })),
 }));
 
+const mockSubscribe = vi.fn();
+vi.mock("@/hooks/useStompSubscription", () => ({
+  useStompSubscription: (topic: string | null, onMessage: (message: unknown) => void) =>
+    mockSubscribe(topic, onMessage),
+}));
+
 import { api } from "@/lib/api";
 import { showMutationToast } from "@/lib/toast-messages";
-import { storyTasksQueryKey, useRunStoryTasks, useStartStoryRun } from "@/hooks/useStoryRuns";
+import {
+  storyTasksQueryKey,
+  useRefetchOnRoadmapEvents,
+  useRunStoryTasks,
+  useStartStoryRun,
+} from "@/hooks/useStoryRuns";
 
 const row: StoryRunTaskResponse = {
   taskId: "t1",
@@ -68,5 +79,24 @@ describe("useStoryRuns", () => {
     expect(addEntry).toHaveBeenCalledWith(vi.mocked(showMutationToast).mock.results[0].value);
     for (const key of ["stories", "tasks", "epics", "runs"])
       expect(invalidate).toHaveBeenCalledWith({ queryKey: [key] });
+  });
+
+  it("refetches a shown deletion list on any roadmap event, without a toast", () => {
+    const { wrapper, queryClient } = createTestHookWrapper();
+    queryClient.setQueryData(["runs", "r1"], {});
+    renderHook(() => useRefetchOnRoadmapEvents(["runs", "r1"], true), { wrapper });
+    expect(mockSubscribe.mock.calls[0][0]).toBe("/topic/roadmap-items");
+    mockSubscribe.mock.calls[0][1]({
+      body: JSON.stringify({ itemType: "task_changed", itemId: "t1", status: "in_progress" }),
+    });
+    expect(queryClient.getQueryState(["runs", "r1"])?.isInvalidated).toBe(true);
+    expect(addEntry).not.toHaveBeenCalled();
+  });
+
+  it("subscribes to nothing while no deletion list is shown", () => {
+    renderHook(() => useRefetchOnRoadmapEvents(["runs", "r1"], false), {
+      wrapper: createTestHookWrapper().wrapper,
+    });
+    expect(mockSubscribe.mock.calls[0]?.[0] ?? null).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import ApprovalsPage from "@/pages/ApprovalsPage";
@@ -13,6 +13,8 @@ vi.mock("@/hooks/usePendingGates", () => ({
     isPending: false,
   }),
 }));
+
+vi.mock("@/hooks/useStompSubscription", () => ({ useStompSubscription: vi.fn() }));
 
 vi.mock("@/hooks/usePendingGatesSubscription", () => ({
   usePendingGatesSubscription: vi.fn(),
@@ -786,5 +788,36 @@ describe("ApprovalsPage", () => {
       await user.paste("a".repeat(MAX_GATE_FEEDBACK_LENGTH + 1));
       expect(textarea.value).toHaveLength(MAX_GATE_FEEDBACK_LENGTH);
     });
+  });
+
+  it("shows a gate's deletions and blockers on its card", () => {
+    mockUsePendingGates.mockReturnValue({
+      data: { content: [
+        {
+          nodeExecutionId: "exec-1",
+          runId: "run-1",
+          runStatus: "awaiting_human",
+          runName: "Story run",
+          nodeLabel: "approve_plan",
+          iteration: 1,
+          timeoutSeconds: null,
+          waitingSince: null,
+          status: "awaiting_human",
+          predecessorOutputs: [],
+          storyTaskDeletions: [{ taskId: "t1", title: "Old Task", reason: "not mentioned by the plan" }],
+          storyTaskBlockers: [
+            { taskId: "t2", title: "Kept", blockingType: "task", blockingId: "x", blockingTitle: "Other" },
+          ],
+        },
+      ], totalElements: 1, totalPages: 1, number: 0, size: 20, first: true, last: true, empty: false },
+      isLoading: false,
+      isError: false,
+    });
+
+    renderWithProviders(<ApprovalsPage />);
+
+    const card = screen.getByTestId("gate-card");
+    expect(within(card).getByTestId("gate-story-task-deletions")).toBeInTheDocument();
+    expect(within(card).getByTestId("gate-story-task-blockers")).toBeInTheDocument();
   });
 });

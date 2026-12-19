@@ -20,6 +20,8 @@ import TriggerBanner from "./TriggerBanner";
 import MergeOnApprovalNotice from "./MergeOnApprovalNotice";
 import HeldApprovalNotice from "./HeldApprovalNotice";
 import AwaitStoryRevisionNotice from "./AwaitStoryRevisionNotice";
+import StoryTaskDeletionList from "./StoryTaskDeletionList";
+import StoryTaskBlockerCallout from "./StoryTaskBlockerCallout";
 import { parseGateTrigger, isEscalationGate, MAX_GATE_FEEDBACK_LENGTH } from "@/lib/decisions";
 import { latestStampFor } from "@/lib/gateStamps";
 import type {
@@ -27,6 +29,8 @@ import type {
   RoadmapCandidatesDocument,
   EscalationContext,
   RunPullRequestResponse,
+  StoryTaskDeletion,
+  StoryTaskBlocker,
 } from "@/lib/types";
 import type { MergeMethod } from "@/lib/mergeOnApproval";
 import { STATUS_TONE_CLASSES } from "@/lib/statusColors";
@@ -74,6 +78,10 @@ interface HumanGatePanelProps {
   /** The run's Task's Story and its Epic, for the await-story-revision notice's links. */
   storyId?: string | null;
   epicId?: string | null;
+  /** Tasks approving this gate deletes; absent unless it seeds a Story run's Task set. */
+  storyTaskDeletions?: StoryTaskDeletion[] | null;
+  /** What approving would leave waiting outside the Story. */
+  storyTaskBlockers?: StoryTaskBlocker[] | null;
 }
 
 /** Task Delivery's gate that parks a run until its Story's spec is revised. */
@@ -95,6 +103,8 @@ export default function HumanGatePanel({
   mergeOnApproval,
   storyId = null,
   epicId = null,
+  storyTaskDeletions = null,
+  storyTaskBlockers = null,
 }: HumanGatePanelProps) {
   const [feedback, setFeedback] = useState("");
   const [outputExpanded, setOutputExpanded] = useState(true);
@@ -177,6 +187,9 @@ export default function HumanGatePanel({
           {nodeLabel === AWAIT_STORY_REVISION_LABEL && (
             <AwaitStoryRevisionNotice runId={runId} storyId={storyId} epicId={epicId} />
           )}
+
+          <StoryTaskDeletionList deletions={storyTaskDeletions} />
+          <StoryTaskBlockerCallout blockers={storyTaskBlockers} />
 
           <Separator />
 

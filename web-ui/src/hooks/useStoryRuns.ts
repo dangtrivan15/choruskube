@@ -1,8 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { api } from "@/lib/api";
 import { showMutationToast } from "@/lib/toast-messages";
+import { useResolveFeedTopic } from "@/FeedTopicContext";
 import { useActivityFeed } from "./useActivityFeed";
+import { useStompSubscription } from "./useStompSubscription";
 import type { RunResponse, StoryRunTaskResponse } from "@/lib/types";
 
 /** Sits under `["runs", runId]`, which the run-topic subscription invalidates on every message. */
@@ -34,5 +36,18 @@ export function useStartStoryRun() {
       addEntry(showMutationToast("Story run started", "success", `/runs/${data.id}`));
       navigate(`/runs/${data.id}`);
     },
+  });
+}
+
+/**
+ * While `enabled`, invalidates `queryKey` on every roadmap event, with no toast. The plan gate's
+ * deletion list is read at click time, so anything that can change it must refresh the view.
+ */
+export function useRefetchOnRoadmapEvents(queryKey: QueryKey, enabled: boolean) {
+  const queryClient = useQueryClient();
+  const resolveFeedTopic = useResolveFeedTopic();
+
+  useStompSubscription(enabled ? resolveFeedTopic("roadmap-items") : null, () => {
+    queryClient.invalidateQueries({ queryKey });
   });
 }
