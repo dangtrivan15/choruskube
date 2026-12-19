@@ -52,7 +52,6 @@ function storySpecStartReason(story: StoryResponse | undefined): string | null {
   return null;
 }
 
-
 function statusBadge(status: string) {
   switch (status) {
     case "backlog":

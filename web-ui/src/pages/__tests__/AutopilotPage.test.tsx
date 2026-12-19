@@ -41,12 +41,12 @@ function taskRef(overrides: Partial<AutopilotTaskRef> = {}): AutopilotTaskRef {
   };
 }
 
-function designRef(overrides: Partial<AutopilotTaskRef> = {}): AutopilotTaskRef {
+function storyRef(overrides: Partial<AutopilotTaskRef> = {}): AutopilotTaskRef {
   return {
     taskId: null,
     title: "Checkout",
     runId: null,
-    status: "design",
+    status: "backlog",
     storyId: "story-7",
     epicId: "epic-3",
     kind: "story",
@@ -217,9 +217,9 @@ describe("AutopilotPage", () => {
     expect(within(held).getByRole("link")).toHaveAttribute("href", "/tasks/t-9");
   });
 
-  it("links a design item that has no run yet to its Story", () => {
+  it("links a Story item that has no run yet to its Story", () => {
     mockUseAutopilot.mockReturnValue({
-      data: makeStatus({ nextUp: [designRef()] }),
+      data: makeStatus({ nextUp: [storyRef()] }),
       isLoading: false,
       isError: false,
     });
@@ -231,10 +231,22 @@ describe("AutopilotPage", () => {
     expect(within(nextUp).getByRole("link")).toHaveAttribute("href", "/roadmap/epics/epic-3/stories/story-7");
   });
 
-  it("links a design run waiting on you to the run", () => {
+  it("links a backlog Story in next up to its Story", () => {
+    mockUseAutopilot.mockReturnValue({
+      data: makeStatus({ nextUp: [storyRef({ title: "S", storyId: "s1", epicId: "e1" })] }),
+      isLoading: false,
+      isError: false,
+    });
+
+    renderWithProviders(<AutopilotPage />);
+
+    expect(screen.getByRole("link", { name: "S" })).toHaveAttribute("href", "/roadmap/epics/e1/stories/s1");
+  });
+
+  it("links a Story run waiting on you to the run", () => {
     mockUseAutopilot.mockReturnValue({
       data: makeStatus({
-        awaitingYou: [designRef({ title: "Design: Checkout", runId: "run-5", status: "awaiting_human" })],
+        awaitingYou: [storyRef({ title: "Checkout", runId: "run-5", status: "awaiting_human" })],
       }),
       isLoading: false,
       isError: false,
@@ -246,14 +258,14 @@ describe("AutopilotPage", () => {
     expect(within(awaitingYou).getByRole("link")).toHaveAttribute("href", "/runs/run-5");
   });
 
-  it("links a held Story to the Story, where it can be designed again, beside held Tasks", () => {
+  it("links a held Story to the Story, beside held Tasks", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     mockUseAutopilot.mockReturnValue({
       data: makeStatus({
         heldTasks: [
           taskRef({ taskId: "t-9", title: "Settle the palette", runId: "run-9", status: "cancelled" }),
-          designRef({ title: "Design: Checkout", runId: "run-10", status: "failed" }),
-          designRef({ title: "Design: Refunds", storyId: "story-8", runId: "run-11", status: "cancelled" }),
+          storyRef({ title: "Checkout", runId: "run-10", status: "failed" }),
+          storyRef({ title: "Refunds", storyId: "story-8", runId: "run-11", status: "cancelled" }),
         ],
       }),
       isLoading: false,
@@ -275,10 +287,10 @@ describe("AutopilotPage", () => {
     errorSpy.mockRestore();
   });
 
-  it("falls back to the run when a design ref's Epic is unknown", () => {
+  it("falls back to the run when a Story ref's Epic is unknown", () => {
     mockUseAutopilot.mockReturnValue({
       data: makeStatus({
-        heldTasks: [designRef({ epicId: null, runId: "run-10", status: "failed" })],
+        heldTasks: [storyRef({ epicId: null, runId: "run-10", status: "failed" })],
       }),
       isLoading: false,
       isError: false,
