@@ -7,7 +7,7 @@ import { uniqueName } from "../helpers/api-client";
  * (story_spec_review), and approving the run's gate records the spec as the Story's v1.
  */
 test.describe("Story design", () => {
-  test("designing a Story from its page and approving the gate shows Spec v1", async ({
+  test("a Story Design run's approval shows Spec v1 on the Story page", async ({
     page,
     api,
     cloneableProject,
@@ -30,11 +30,11 @@ test.describe("Story design", () => {
     try {
       await page.goto(storyPath);
       await expect(roadmapPage.storySpecEmpty).toBeVisible();
-      await roadmapPage.storySpecDesignButton.click();
+      await api.designStory(story.id);
+      await page.reload();
 
       // The in-progress callout links the run, which is how a person reaches its gate.
       await expect(roadmapPage.storySpecDesignInProgress).toBeVisible();
-      await expect(roadmapPage.storySpecDesignButton).toHaveCount(0);
       const runHref = await roadmapPage.storySpecDesignInProgress.getByRole("link").getAttribute("href");
       const runId = runHref?.split("/").pop();
       expect(runId).toBeTruthy();
@@ -54,7 +54,6 @@ test.describe("Story design", () => {
         "href",
         `/runs/${runId}`,
       );
-      await expect(roadmapPage.storySpecDesignButton).toHaveCount(0);
       await expect(roadmapPage.storySpecReviseButton).toBeVisible();
     } finally {
       // Deleting the Story only nulls its run's story_id, so a live design run would stay on the

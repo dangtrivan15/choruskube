@@ -62,7 +62,7 @@ test.describe("Run Lifecycle", () => {
       api,
     }) => {
       const templates = (await api.listTemplates()).content;
-      const roadmapOnly = ["story-design", "task-delivery"].map((graphId) => {
+      const roadmapOnly = ["story-design", "story-run", "task-delivery"].map((graphId) => {
         const t = templates.find((c) => c.graphId === graphId);
         expect(t, `${graphId} should be seeded`).toBeDefined();
         expect(t!.standaloneStartRefusal, `${graphId} should carry its refusal`).toBeTruthy();

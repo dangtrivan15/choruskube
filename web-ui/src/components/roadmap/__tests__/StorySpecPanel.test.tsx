@@ -14,7 +14,6 @@ const mockUseStorySpec = vi.fn();
 const mockUseStorySpecVersions = vi.fn();
 const mockUseStorySpecVersion = vi.fn();
 const mockUseStoryConflicts = vi.fn();
-const mockDesignMutate = vi.fn();
 const mockReviseMutate = vi.fn();
 const mockReviseReset = vi.fn();
 
@@ -23,7 +22,6 @@ vi.mock("@/hooks/useStorySpec", () => ({
   useStorySpecVersions: (id: string | undefined) => mockUseStorySpecVersions(id),
   useStorySpecVersion: (id: string | undefined, v: number | null) => mockUseStorySpecVersion(id, v),
   useStoryConflicts: (id: string | undefined) => mockUseStoryConflicts(id),
-  useDesignStory: () => ({ mutate: mockDesignMutate, isPending: false }),
   useReviseStory: () => ({
     mutate: mockReviseMutate,
     isPending: false,
@@ -99,11 +97,14 @@ beforeEach(() => {
 
 describe("StorySpecPanel", () => {
   describe("with no spec", () => {
-    it("offers Design and shows no spec content", () => {
+    it("offers no Design button and shows no spec content", () => {
       renderWithProviders(<StorySpecPanel story={makeStory()} />);
 
       expect(screen.getByTestId("story-spec-panel")).toBeInTheDocument();
-      expect(screen.getByTestId("story-spec-design-button")).toBeInTheDocument();
+      expect(screen.queryByTestId("story-spec-design-button")).not.toBeInTheDocument();
+      expect(screen.getByTestId("story-spec-empty")).toHaveTextContent(
+        "No spec yet. A story run records one when it finishes."
+      );
       expect(screen.queryByTestId("story-spec-revise-button")).not.toBeInTheDocument();
       expect(screen.queryByTestId("markdown-viewer")).not.toBeInTheDocument();
       expect(screen.queryByTestId("story-spec-version-select")).not.toBeInTheDocument();
@@ -115,13 +116,20 @@ describe("StorySpecPanel", () => {
       expect(mockUseStorySpec).toHaveBeenCalledWith(undefined);
     });
 
-    it("starts a design for this Story when Design is clicked", async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<StorySpecPanel story={makeStory()} />);
+    it("does not call a story run a Story Design run", () => {
+      renderWithProviders(
+        <StorySpecPanel
+          story={makeStory({
+            openDesignRunId: "story-run-1",
+            specUnderRevision: true,
+            latestRun: { id: "story-run-1", status: "running" },
+          })}
+        />
+      );
 
-      await user.click(screen.getByTestId("story-spec-design-button"));
-
-      expect(mockDesignMutate).toHaveBeenCalledWith("story-1");
+      expect(screen.queryByTestId("story-spec-design-in-progress")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("story-spec-revision-banner")).not.toBeInTheDocument();
+      expect(screen.getByTestId("story-spec-empty")).toBeInTheDocument();
     });
 
     it("links the first design run instead of offering Design while it is in flight", () => {

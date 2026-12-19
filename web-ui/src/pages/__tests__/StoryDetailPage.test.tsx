@@ -56,6 +56,10 @@ vi.mock("@/hooks/useTasks", () => ({
   }),
 }));
 
+vi.mock("@/components/roadmap/StoryRunControls", () => ({
+  default: ({ story }: { story: StoryResponse }) => <div data-testid="story-run-controls">{story.id}</div>,
+}));
+
 vi.mock("@/components/roadmap/StorySpecPanel", () => ({
   default: ({ story }: { story: StoryResponse }) => (
     <section data-testid="story-spec-panel">spec panel for {story.id}</section>

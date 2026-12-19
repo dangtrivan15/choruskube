@@ -34,6 +34,7 @@ import LevelBadge from "@/components/roadmap/LevelBadge";
 import StageBadge from "@/components/roadmap/StageBadge";
 import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import RollOutPrompt from "@/components/roadmap/RollOutPrompt";
+import StoryRunControls from "@/components/roadmap/StoryRunControls";
 import StorySpecPanel from "@/components/roadmap/StorySpecPanel";
 import PageHeader from "@/components/layout/PageHeader";
 
@@ -166,6 +167,8 @@ export default function StoryDetailPage() {
           </Authorized>
         </div>
       )}
+
+      <StoryRunControls story={story} />
 
       <StorySpecPanel story={story} />
 

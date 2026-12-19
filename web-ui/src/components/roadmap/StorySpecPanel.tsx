@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { formatDistanceToNow } from "date-fns";
-import { PencilLine, Sparkles } from "lucide-react";
+import { PencilLine } from "lucide-react";
 import Authorized from "@/components/Authorized";
 import PageHeader from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -20,7 +20,6 @@ import {
 } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
-  useDesignStory,
   useReviseStory,
   useStoryConflicts,
   useStorySpec,
@@ -39,18 +38,19 @@ interface StorySpecPanelProps {
 }
 
 /**
- * The Story's approved spec, its earlier versions, and its design state. Design shows while there is
- * neither a spec nor a design run; Revise while there is a spec and no revision open.
+ * The Story's approved spec, its earlier versions, and its design state. Revise shows while there is
+ * a spec and no revision open.
  */
 export default function StorySpecPanel({ story }: StorySpecPanelProps) {
   const hasSpec = story.specVersion != null;
-  const designInFlight = !hasSpec && story.openDesignRunId != null;
+  // `openDesignRunId` also holds a story run, which is not a design run.
+  const storyRunOpen = story.openDesignRunId != null && story.openDesignRunId === story.latestRun?.id;
+  const designInFlight = !hasSpec && story.openDesignRunId != null && !storyRunOpen;
 
   // The Story already says whether a spec exists, so a known-absent spec is not fetched for its 404.
   const specQuery = useStorySpec(hasSpec ? story.id : undefined);
   const { data: versions } = useStorySpecVersions(hasSpec ? story.id : undefined);
   const { data: conflicts } = useStoryConflicts(hasSpec ? story.id : undefined);
-  const designStory = useDesignStory();
 
   const [pickedVersion, setPickedVersion] = useState<number | null>(null);
   const [reviseOpen, setReviseOpen] = useState(false);
@@ -107,17 +107,6 @@ export default function StorySpecPanel({ story }: StorySpecPanelProps) {
           </Select>
         )}
         <Authorized require="canOperate">
-          {!hasSpec && !designInFlight && (
-            <Button
-              data-testid="story-spec-design-button"
-              size="sm"
-              onClick={() => designStory.mutate(story.id)}
-              disabled={designStory.isPending}
-            >
-              <Sparkles className="size-4" />
-              {designStory.isPending ? "Starting..." : "Design Story"}
-            </Button>
-          )}
           {hasSpec && !story.specUnderRevision && (
             <Button
               data-testid="story-spec-revise-button"
@@ -141,7 +130,7 @@ export default function StorySpecPanel({ story }: StorySpecPanelProps) {
         </StatusCallout>
       )}
 
-      {story.specUnderRevision && (
+      {story.specUnderRevision && !storyRunOpen && (
         <StatusCallout tone="warning" data-testid="story-spec-revision-banner" title="Spec under revision">
           <p>
             A <Link to={`/runs/${story.openDesignRunId}`} className="underline">revision run</Link> is
@@ -182,7 +171,7 @@ export default function StorySpecPanel({ story }: StorySpecPanelProps) {
 
       {!hasSpec && !designInFlight && (
         <p data-testid="story-spec-empty" className="text-sm text-muted-foreground">
-          No spec yet. The Story&rsquo;s Tasks can start once a Story Design run&rsquo;s spec is approved.
+          No spec yet. A story run records one when it finishes.
         </p>
       )}
 

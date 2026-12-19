@@ -53,7 +53,10 @@ export class RoadmapPage {
   // Story detail — the Spec panel (StorySpecPanel.tsx)
   readonly storySpecPanel: Locator;
   readonly storySpecEmpty: Locator;
-  readonly storySpecDesignButton: Locator;
+  readonly storyStartRunButton: Locator;
+  readonly storyStartRunConfirm: Locator;
+  readonly storyRunLive: Locator;
+  readonly storyRunLastBlocked: Locator;
   readonly storySpecDesignInProgress: Locator;
   readonly storySpecReviseButton: Locator;
   readonly storySpecVersionSelect: Locator;
@@ -180,7 +183,10 @@ export class RoadmapPage {
 
     this.storySpecPanel = page.getByTestId("story-spec-panel");
     this.storySpecEmpty = page.getByTestId("story-spec-empty");
-    this.storySpecDesignButton = page.getByTestId("story-spec-design-button");
+    this.storyStartRunButton = page.getByTestId("story-start-run-button");
+    this.storyStartRunConfirm = page.getByTestId("story-start-run-confirm");
+    this.storyRunLive = page.getByTestId("story-run-live");
+    this.storyRunLastBlocked = page.getByTestId("story-run-last-blocked");
     this.storySpecDesignInProgress = page.getByTestId("story-spec-design-in-progress");
     this.storySpecReviseButton = page.getByTestId("story-spec-revise-button");
     this.storySpecVersionSelect = page.getByTestId("story-spec-version-select");
