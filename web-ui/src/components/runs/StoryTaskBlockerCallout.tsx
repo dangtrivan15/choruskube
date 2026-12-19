@@ -15,9 +15,9 @@ export default function StoryTaskBlockerCallout({
       data-testid="gate-story-task-blockers"
     >
       <ul className="mt-1 space-y-1">
-        {blockers.map((b) => (
+        {blockers.map((b, i) => (
           <li
-            key={`${b.taskId ?? "story"}:${b.blockingType}:${b.blockingId}`}
+            key={`${i}:${b.taskId}:${b.blockingType}:${b.blockingId}`}
             data-testid="gate-story-task-blocker"
           >
             {b.taskId == null ? "This Story" : (b.title ?? b.taskId)} waits on {b.blockingType}{" "}

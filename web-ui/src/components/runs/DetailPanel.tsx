@@ -83,11 +83,10 @@ function findPredecessorOutputs(
 /**
  * Valid decision values for a human gate, read verbatim from the graph
  * snapshot's server-computed `decision_options` field (the same
- * `DecisionOptionsResolver` union of outgoing edge conditions and
- * `terminal_decisions` that backs `PendingGateResponse.decisionOptions`).
- * Not re-derived here — an edges-only re-derivation previously silently
- * dropped decisions like the Roadmap Provisioner's edge-less "approved"
- * terminal decision.
+ * `DecisionOptionsResolver` result that backs `PendingGateResponse.decisionOptions`):
+ * the node's outgoing edge conditions, without `blocked` on a human node.
+ * Not re-derived here — an edges-only re-derivation would surface the plan
+ * gate's own `blocked` edge as a button.
  */
 function findDecisionOptions(run: RunResponse, nodeId: string): string[] {
   return findSnapshotNode(run, nodeId)?.decision_options ?? [];

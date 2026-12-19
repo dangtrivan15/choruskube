@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import StoryTaskBlockerCallout from "../StoryTaskBlockerCallout";
 
@@ -29,5 +29,14 @@ describe("StoryTaskBlockerCallout", () => {
       </>
     );
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("renders two blockers that share a null Task and an outside item without a key clash", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const story = { ...blk, taskId: null, title: null, blockingType: "story" as const };
+    render(<StoryTaskBlockerCallout blockers={[story, { ...story, blockingType: "epic" as const }]} />);
+    expect(screen.getAllByTestId("gate-story-task-blocker")).toHaveLength(2);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
   });
 });
