@@ -80,16 +80,6 @@ public class DefaultTaskService implements TaskService {
             Map.entry(WorkItemStatus.in_progress, WorkItemStatus.done),
             Map.entry(WorkItemStatus.in_progress, WorkItemStatus.backlog));
 
-    /**
-     * Whitelist for {@link #updateStatusInternal} — narrower than {@link #PUBLIC_TRANSITIONS}:
-     * excludes {@code backlog->in_progress}, since starting a Task creates a brand new workflow
-     * run (see {@link #start}) rather than just recording an outcome, which isn't this endpoint's
-     * job (agents report on a run they are already inside).
-     */
-    private static final Set<Map.Entry<WorkItemStatus, WorkItemStatus>> INTERNAL_TRANSITIONS = Set.of(
-            Map.entry(WorkItemStatus.in_progress, WorkItemStatus.done),
-            Map.entry(WorkItemStatus.in_progress, WorkItemStatus.backlog));
-
     private final TaskRepository repo;
     private final StoryRepository storyRepo;
     private final EpicRepository epicRepo;
@@ -596,41 +586,14 @@ public class DefaultTaskService implements TaskService {
         return response;
     }
 
-    @Override
-    @Transactional
-    public TaskResponse updateStatusInternal(
-            UUID id,
-            WorkItemStatus target,
-            UUID callingRunId,
-            UUID runSoftwareProjectId,
-            UUID outcomeRunId,
-            String note) {
-        Task task = findOrThrow(id);
-        authService.assertSameOrg("task", task.getId(), "workflow_run", callingRunId);
-        if (!task.getSoftwareProjectId().equals(runSoftwareProjectId)) {
-            throw new ForbiddenException("Task " + id + " does not belong to the run's software project");
-        }
-        validateTransition(INTERNAL_TRANSITIONS, task.getStatus(), target);
-        // Deliberately no recordStatusChangeAudit call here (unlike updateStatus): AuditSink is a
-        // request-scoped-only sink (see PersistentAuditSink in the cloud overlay, which enriches
-        // org/actor from TenantContext) — there is no tenant context on this JOB_SECRET path.
-        // Mirrors the same omission in create(storyId, request, runId, runSoftwareProjectId)'s
-        // internal overload above, which also skips auditSink.record for this reason.
-        return switch (target) {
-            case done -> completeCore(task, outcomeRunId);
-            case backlog -> reopenCore(task, outcomeRunId);
-            default -> throw new InvalidStatusTransitionException(task.getStatus(), target);
-        };
-    }
-
     /**
      * Shared {@code in_progress -> done} body for {@link #complete} (public, no runId check) and
-     * {@link #updateStatus}/{@link #updateStatusInternal} (optionally verify {@code outcomeRunId}
+     * {@link #updateStatus} (optionally verify {@code outcomeRunId}
      * matches the Task's most recent linked run before completing, guarding against a
      * stale/racing caller).
      */
     private TaskResponse completeCore(Task task, UUID outcomeRunId) {
-        // Same race startCore guards against: complete() (manual), updateStatus(Internal)() (agent)
+        // Same race startCore guards against: complete() (manual), updateStatus() (human)
         // and TaskSettlementService (run finish) all close Tasks with no shared lease, so two
         // callers could otherwise both read in_progress, both pass the guard below, and both start
         // the linked issue's close.

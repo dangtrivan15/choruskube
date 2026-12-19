@@ -290,19 +290,6 @@ public class InternalRunController {
         return service.getGraphForTriggeringTask(runId, nodeExecId);
     }
 
-    /**
-     * Agent-facing mirror of {@code PATCH /api/v1/tasks/{id}/status}, scoped by the calling run's
-     * project rather than a JWT-derived org.
-     */
-    @PatchMapping("/{runId}/node-executions/{nodeExecId}/tasks/{taskId}/status")
-    public TaskResponse updateTaskStatus(
-            @PathVariable UUID runId,
-            @PathVariable UUID nodeExecId,
-            @PathVariable UUID taskId,
-            @Valid @RequestBody TaskStatusUpdateRequest request) {
-        return service.updateTaskStatus(runId, nodeExecId, taskId, request);
-    }
-
     @GetMapping("/{runId}/node-executions/{nodeExecId}/story-tasks")
     public List<StoryRunTaskResponse> listStoryTasks(@PathVariable UUID runId, @PathVariable UUID nodeExecId) {
         return storyRunTaskService.listForAgent(runId, nodeExecId);

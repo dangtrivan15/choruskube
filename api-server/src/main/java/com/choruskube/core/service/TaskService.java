@@ -95,25 +95,6 @@ public interface TaskService {
      */
     TaskResponse updateStatus(UUID id, WorkItemStatus target, UUID runId, String note);
 
-    /**
-     * Internal/agent mirror of {@link #updateStatus} for the {@code /internal/**} JOB_SECRET path:
-     * validated via {@code assertSameOrg}/project-match against
-     * {@code callingRunId}/{@code runSoftwareProjectId} instead of {@code checkOrgAccess}. Scoped
-     * to just {@code in_progress→done} and {@code in_progress→backlog} — an agent reports the
-     * outcome of a run it is already inside; it does not self-initiate a Task via this endpoint
-     * (that remains {@link #start}'s public-path-only contract, since starting creates a brand new
-     * workflow run). {@code outcomeRunId} is the optional run being reported on (defaults to
-     * whichever run is actually most recent when omitted); {@code note} is recorded on the audit
-     * trail.
-     */
-    TaskResponse updateStatusInternal(
-            UUID id,
-            WorkItemStatus target,
-            UUID callingRunId,
-            UUID runSoftwareProjectId,
-            UUID outcomeRunId,
-            String note);
-
     /** Full run history for this Task, newest first. */
     Page<RunSummary> listRuns(UUID id, Pageable pageable);
 

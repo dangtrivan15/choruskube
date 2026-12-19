@@ -183,18 +183,6 @@ public class TaskIssueCloseIntegrationTest extends SharedContextTest {
     }
 
     @Test
-    void internalStatusUpdateToDone_startsTheCloseOnce() {
-        UUID taskId = inProgressTask();
-        WorkflowRun run = finishedRunFor(taskId);
-        link(taskId, 44, GithubIssueState.open);
-
-        taskService.updateStatusInternal(
-                taskId, WorkItemStatus.done, run.getId(), repo.getId(), run.getId(), "agent done");
-
-        assertThat(startedInput().runId()).isEqualTo(run.getId());
-    }
-
-    @Test
     void noLinkage_startsNothing() {
         UUID taskId = inProgressTask();
         finishedRunFor(taskId);

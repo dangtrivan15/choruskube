@@ -100,12 +100,6 @@ for spec in "mock-repo" "mock-repo@$SHA" "mock-repo=choruskube-run-r1" "=chorusk
         || fail "malformed_branch_fails_before_any_call: '$spec' (got $RC: $OUT)"
 done
 
-# --- state_and_status_conflict ---
-run_uts --task-id t-1 --state started --status done
-[ "$RC" -eq 1 ] && [ ! -s "$CURL_ARGV_LOG" ] && grep -qF -- "--state" <<<"$OUT" && grep -qF -- "--status" <<<"$OUT" \
-    && ok "state_and_status_conflict: exits 1 naming both, before any call" \
-    || fail "state_and_status_conflict (got $RC: $OUT)"
-
 # --- state_without_task_id_fails --- (a triggering Task's id is no default for a set move)
 TASK_ID=t-env run_uts --state started
 [ "$RC" -eq 1 ] && [ ! -s "$CURL_ARGV_LOG" ] && grep -qF -- "--task-id" <<<"$OUT" \
@@ -117,12 +111,9 @@ run_uts --task-id t-1 --state planned
 [ "$RC" -eq 1 ] && [ ! -s "$CURL_ARGV_LOG" ] && grep -qF "planned" <<<"$OUT" \
     && ok "unknown_state_fails_before_any_call" || fail "unknown_state_fails_before_any_call (got $RC: $OUT)"
 
-# --- branch_and_run_id_need_their_own_mode ---
-run_uts --task-id t-1 --status done --branch "mock-repo=choruskube-run-r1@$SHA"
-[ "$RC" -eq 1 ] && [ ! -s "$CURL_ARGV_LOG" ] && grep -qF -- "--branch" <<<"$OUT" \
-    && ok "branch_without_state_fails_before_any_call" || fail "branch_without_state_fails_before_any_call (got $RC: $OUT)"
+# --- run_id_is_an_unknown_argument ---
 run_uts --task-id t-1 --state started --run-id run-2
-[ "$RC" -eq 1 ] && [ ! -s "$CURL_ARGV_LOG" ] && grep -qF -- "--run-id" <<<"$OUT" \
+[ "$RC" -eq 1 ] && [ ! -s "$CURL_ARGV_LOG" ] && grep -qF -- "Unknown argument: --run-id" <<<"$OUT" \
     && ok "run_id_with_state_fails_before_any_call" || fail "run_id_with_state_fails_before_any_call (got $RC: $OUT)"
 
 # --- http_409_prints_the_body_and_exits_1 ---
@@ -134,21 +125,15 @@ CURL_STUB_HTTP_CODE=409 CURL_STUB_BODY='{"message":"A Task cannot move from merg
     && ok "http_409_prints_the_body_and_exits_1: names the code and the body" \
     || fail "http_409_prints_the_body_and_exits_1: message (got: $OUT)"
 
-# --- status_mode_still_patches_the_old_route ---
-run_uts --task-id t-1 --status done --note "all green"
-[ "$RC" -eq 0 ] && ok "status_mode_still_patches_the_old_route: exits 0" \
-    || fail "status_mode_still_patches_the_old_route: exits 0 (got $RC: $OUT)"
-grep -qF -- "-X PATCH" "$CURL_ARGV_LOG" \
-    && grep -qE ' http://api\.example/internal/runs/run-1/node-executions/node-1/tasks/t-1/status$' "$CURL_ARGV_LOG" \
-    && ok "status_mode_still_patches_the_old_route: PATCH …/tasks/t-1/status" \
-    || fail "status_mode_still_patches_the_old_route: route ($(cat "$CURL_ARGV_LOG"))"
-[ "$(jq -c . "$CURL_BODY_LOG")" = '{"status":"done","runId":"run-1","note":"all green"}' ] \
-    && ok "status_mode_still_patches_the_old_route: body unchanged" \
-    || fail "status_mode_still_patches_the_old_route: body ($(cat "$CURL_BODY_LOG"))"
-TASK_ID=t-env run_uts --status backlog
-grep -qE '/tasks/t-env/status$' "$CURL_ARGV_LOG" \
-    && ok "status_mode_still_defaults_the_task_id_to_TASK_ID" \
-    || fail "status_mode_still_defaults_the_task_id_to_TASK_ID ($(cat "$CURL_ARGV_LOG"))"
+# --- status_is_an_unknown_argument ---
+run_uts --task-id t-1 --status done
+[ "$RC" -eq 1 ] && [ ! -s "$CURL_ARGV_LOG" ] && grep -qF "Unknown argument: --status" <<<"$OUT" \
+    && ok "status_is_an_unknown_argument" || fail "status_is_an_unknown_argument (got $RC: $OUT)"
+
+# --- help_names_state_only ---
+run_uts --help
+grep -qF -- "--state started|built|merged" <<<"$OUT" && ! grep -qF -- "--status" <<<"$OUT" \
+    && ok "help_names_state_only" || fail "help_names_state_only (got: $OUT)"
 
 # --- Summary ---
 echo ""

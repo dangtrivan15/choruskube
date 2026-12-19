@@ -1079,28 +1079,6 @@ public class InternalRunService {
         return Optional.of(epic.getId());
     }
 
-    /**
-     * Updates a Task's status on behalf of an agent pod reporting a run's outcome.
-     * See {@link #createEpic} for why these internal endpoints exist; scoped the same way as
-     * {@link #createStory}/{@link #createTask} via the run's resolved software project. {@code
-     * request.runId()}, if supplied, is the run being reported ON (verified against the Task's
-     * most recent linked run) — separate from this method's own {@code runId}, which identifies
-     * the calling agent pod for auth/scoping purposes; in the common case these are the same run.
-     */
-    @Transactional
-    public TaskResponse updateTaskStatus(UUID runId, UUID nodeExecId, UUID taskId, TaskStatusUpdateRequest request) {
-        NodeExecution exec = execRepo.findById(nodeExecId)
-                .orElseThrow(() -> new NotFoundException("Node execution not found: " + nodeExecId));
-
-        NodeExecutionUtil.requireInRun(exec, runId);
-
-        WorkflowRun run =
-                runRepo.findById(runId).orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId));
-        UUID softwareProjectId = resolveSoftwareProjectIdFromRun(run);
-        return taskService.updateStatusInternal(
-                taskId, request.status(), runId, softwareProjectId, request.runId(), request.note());
-    }
-
     @Transactional(readOnly = true)
     public UUID resolveSoftwareProjectId(UUID runId) {
         WorkflowRun run =

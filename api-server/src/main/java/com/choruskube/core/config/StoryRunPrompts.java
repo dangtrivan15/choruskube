@@ -136,8 +136,7 @@ final class StoryRunPrompts {
               --branch <repo>=<story branch>@<sha> per repo it touches.
             <repo> is the repo's "name" in /workspace/config.json "repos". Each report replaces the Task's
             recorded branches, so built and merged list every repo the Task touches, and started clears them.
-            Never report a Task done: a Task closes when its pull requests merge at Final Approval. The
-            --status form of update-task-status is not used in this run.
+            Never report a Task done: a Task closes when its pull requests merge at Final Approval.
             If `list-story-tasks` prints no Task, no approved plan was applied to this run: report
             `report-result replan` at once, saying so in summary.md. Never fill the set yourself; the
             platform refuses create-task while it is empty.

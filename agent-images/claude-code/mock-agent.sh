@@ -35,18 +35,6 @@
 #                    entrypoint.sh's PR-verification block exercises against a real
 #                    agent when a node has needs_pr: true. No-op (exit 0) if no
 #                    repos are configured for this node.
-#   roadmap_status_update  Fetch an Epic's Roadmap Graph View, then report a Task's outcome
-#                          via update-task-status — same contract a real
-#                          agent uses; requires --epic-id and --task-id
-#   roadmap_status_update_env_default  Same contract as roadmap_status_update, but calls
-#                          get-roadmap-graph/update-task-status with NO --epic-id/--task-id
-#                          flags at all, proving the $EPIC_ID/$TASK_ID environment-default
-#                          path a task-triggered run's entrypoint.sh exports actually works
-#                          end to end; requires this run to have been started from a Task
-#   roadmap_status_update_missing_task_id  Negative-path counterpart: simulates a
-#                          manually-started run (unsets $TASK_ID) and asserts a bare
-#                          update-task-status call exits 1 with a clear message instead of
-#                          sending a malformed/empty id
 #   roadmap_candidates     Analyzer stand-in for the Roadmap Provisioner's structured
 #                          candidate-breakdown gate: writes both
 #                          roadmap_analysis.md and roadmap_candidates.json, matching the
@@ -136,13 +124,11 @@
 #   --escalate-decision <value>  Decision value to submit for 'gate_approve' once
 #                             --escalate-after's threshold is reached. Required if
 #                             --escalate-after is passed.
-#   --epic-id <uuid>          Epic UUID for 'roadmap_status_update' / 'roadmap_extension' /
+#   --epic-id <uuid>          Epic UUID for 'roadmap_extension' /
 #                             'story_plan'
 #   --story-id <uuid>         Story UUID for 'story_plan'
 #   --probe-check             'story_build' only: before merging the last Task, submit 'built'
 #                             and require the server to refuse it naming that Task, else exit 1
-#   --task-id <uuid>          Task UUID for 'roadmap_status_update' (must already be
-#                             in_progress — e.g. this run was started via Task-start)
 #   --new-epic <true|false>   'roadmap_extension' only: also propose a wholly new
 #                             top-level Epic alongside the extension of --epic-id
 #                             (default: false)
@@ -177,7 +163,6 @@ ESCALATE_DECISION=""
 EPIC_ID_ARG=""
 STORY_ID_ARG=""
 PROBE_CHECK=false
-TASK_ID_ARG=""
 NEW_EPIC_ARG=""
 ARTIFACT_COUNT=40
 EXPECT_INPUTS=()
@@ -228,10 +213,6 @@ while [[ $# -gt 0 ]]; do
     --probe-check)
       PROBE_CHECK=true
       shift
-      ;;
-    --task-id)
-      TASK_ID_ARG="$2"
-      shift 2
       ;;
     --new-epic)
       NEW_EPIC_ARG="$2"
@@ -714,88 +695,6 @@ case "$SCENARIO" in
     fi
     ;;
 
-  roadmap_status_update)
-    # Exercises the get-roadmap-graph / update-task-status CLI contract (Roadmap Graph View)
-    # the same way multi_repo_pr exercises register-pr's contract: calls the
-    # real API server so E2E drives the same protocol a real agent would, without a live
-    # Claude call. The Task is expected to already be in_progress (this run's own
-    # Task-start is what created it), matching the internal status endpoint's whitelist.
-    echo "Mock agent: roadmap_status_update scenario"
-    if [ -z "$EPIC_ID_ARG" ] || [ -z "$TASK_ID_ARG" ]; then
-      echo "ERROR: roadmap_status_update requires --epic-id and --task-id" >&2
-      exit 1
-    fi
-
-    GRAPH=$(get-roadmap-graph --epic-id "$EPIC_ID_ARG")
-    if ! echo "$GRAPH" | jq -e --arg id "$TASK_ID_ARG" '.tasks[] | select(.id == $id)' > /dev/null; then
-      echo "ERROR: Task $TASK_ID_ARG not found in Epic $EPIC_ID_ARG's graph" >&2
-      exit 1
-    fi
-
-    update-task-status --task-id "$TASK_ID_ARG" --status done --note "Completed by mock agent"
-
-    write_artifact "result.txt" "Task $TASK_ID_ARG marked done via update-task-status"
-    echo "Mock agent: roadmap_status_update completed"
-    exit 0
-    ;;
-
-  roadmap_status_update_env_default)
-    # Exercises the environment-default path: get-roadmap-graph and
-    # update-task-status are called with NO --epic-id/--task-id flags at all,
-    # relying purely on $TASK_ID/$EPIC_ID as ordinary inherited environment.
-    # mock-agent.sh runs as entrypoint.sh's $COMMAND (script executor), after
-    # entrypoint.sh's unconditional config-parsing/export block already ran, so
-    # it inherits TASK_ID/EPIC_ID for free exactly like RUN_ID/API_SERVER_URL
-    # today — no independent config.json parsing needed here.
-    echo "Mock agent: roadmap_status_update_env_default scenario"
-    if [ -z "${TASK_ID:-}" ]; then
-      echo "ERROR: roadmap_status_update_env_default requires \$TASK_ID to be set (start this run from a Task)" >&2
-      exit 1
-    fi
-
-    GRAPH=$(get-roadmap-graph)
-    if [ -n "${EPIC_ID:-}" ] && ! echo "$GRAPH" | jq -e --arg id "$TASK_ID" '.tasks[] | select(.id == $id)' > /dev/null; then
-      echo "ERROR: Task $TASK_ID not found in Epic $EPIC_ID's graph" >&2
-      exit 1
-    fi
-
-    update-task-status --status done --note "Completed by mock agent (env default)"
-
-    write_artifact "result.txt" "Task $TASK_ID marked done via update-task-status (no --task-id flag)"
-    echo "Mock agent: roadmap_status_update_env_default completed"
-    exit 0
-    ;;
-
-  roadmap_status_update_missing_task_id)
-    # Negative path backing the Behavioral claim: $TASK_ID unset (manual run)
-    # plus a bare update-task-status call must exit non-zero with a clear
-    # message, not send a malformed/empty id. Unsets $TASK_ID even if
-    # entrypoint.sh happened to export one, so this scenario always simulates
-    # a manually-started run regardless of how it was launched.
-    echo "Mock agent: roadmap_status_update_missing_task_id scenario"
-    unset TASK_ID || true
-
-    set +e
-    ERROR_OUTPUT=$(update-task-status --status done 2>&1)
-    EXIT_CODE=$?
-    set -e
-
-    if [ "$EXIT_CODE" -eq 0 ]; then
-      echo "ERROR: update-task-status succeeded with no --task-id and \$TASK_ID unset; expected exit 1" >&2
-      echo "$ERROR_OUTPUT" >&2
-      exit 1
-    fi
-    if ! grep -q "no task id available" <<< "$ERROR_OUTPUT"; then
-      echo "ERROR: update-task-status failed as expected (exit $EXIT_CODE) but without the 'no task id available' message:" >&2
-      echo "$ERROR_OUTPUT" >&2
-      exit 1
-    fi
-
-    write_artifact "result.txt" "update-task-status correctly rejected missing --task-id/\$TASK_ID"
-    echo "Mock agent: roadmap_status_update_missing_task_id completed (update-task-status correctly failed)"
-    exit 0
-    ;;
-
   roadmap_candidates)
     # Analyzer stand-in for the Roadmap Provisioner's structured candidate-breakdown gate.
     # Writes the same two artifacts BaseRoadmapProvisionerSeeder's real
@@ -874,8 +773,7 @@ JSON
     # Imperative counterpart to roadmap_candidates above: drives the real
     # create-proposal/create-story/create-task/create-dependency/create-milestone/
     # update-proposal CLI contract against the API server instead of writing a JSON
-    # artifact for a human gate to approve — mirroring how roadmap_status_update above
-    # exercises get-roadmap-graph/update-task-status live rather than through a fixture.
+    # artifact for a human gate to approve — calling the API server live rather than through a fixture.
     # Each create-* call's JSON response is captured and picked apart with jq for the
     # next call, the same id-chaining idiom check_prs_gate/multi_repo_pr use to thread
     # repo/PR ids through register-pr.
@@ -1532,13 +1430,13 @@ No flaws found: every Task of the set is merged, and the Story is approved uncha
   "")
     echo "ERROR: No scenario specified" >&2
     echo "Usage: mock-agent.sh <scenario> [options]" >&2
-    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_status_update, roadmap_status_update_env_default, roadmap_status_update_missing_task_id, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, story_spec_draft, story_spec_review, analyze, task_spec_review, session_probe, story_plan, story_build, story_review" >&2
+    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, story_spec_draft, story_spec_review, analyze, task_spec_review, session_probe, story_plan, story_build, story_review" >&2
     exit 1
     ;;
 
   *)
     echo "ERROR: Unknown scenario '$SCENARIO'" >&2
-    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_status_update, roadmap_status_update_env_default, roadmap_status_update_missing_task_id, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, story_spec_draft, story_spec_review, analyze, task_spec_review, session_probe, story_plan, story_build, story_review" >&2
+    echo "Scenarios: success, failure, timeout, slow, flaky, gate_approve, gate_reject, multi_repo_pr, drift_recheck, check_prs_gate, roadmap_candidates, roadmap_imperative_links, roadmap_extension, single_repo_claude_md, dind_isolation, dind_network_connectivity, many_artifacts, story_spec_draft, story_spec_review, analyze, task_spec_review, session_probe, story_plan, story_build, story_review" >&2
     exit 1
     ;;
 esac

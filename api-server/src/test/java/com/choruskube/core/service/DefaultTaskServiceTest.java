@@ -886,7 +886,7 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         assertThat(page.getContent()).extracting(TaskResponse::readiness).containsOnlyNulls();
     }
 
-    // ── updateStatus / updateStatusInternal ─────────────────────────
+    // ── updateStatus ─────────────────────────
 
     @Test
     void updateStatus_backlogToInProgress_delegatesToStartAndCreatesRun() {
@@ -963,62 +963,6 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         assertThatThrownBy(() -> service.updateStatus(
                         task.id(), com.choruskube.core.model.enums.WorkItemStatus.done, null, null))
                 .isInstanceOf(com.choruskube.core.exception.InvalidStatusTransitionException.class);
-    }
-
-    @Test
-    void updateStatusInternal_inProgressToDone_succeeds() {
-        GitRepo r = makeRepo("https://github.com/test/task-updatestatus-internal-done.git");
-        StoryResponse story = makeStory(r.getId());
-        TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        TaskResponse started = service.start(task.id());
-        markRunTerminal(started.latestRunId(), WorkflowRunStatus.completed);
-
-        TaskResponse updated = service.updateStatusInternal(
-                task.id(),
-                com.choruskube.core.model.enums.WorkItemStatus.done,
-                UUID.randomUUID(),
-                r.getId(),
-                null,
-                "agent-reported success");
-
-        assertThat(updated.status()).isEqualTo("done");
-    }
-
-    @Test
-    void updateStatusInternal_backlogToInProgress_rejectedAsInvalidTransition() {
-        // Unlike the public updateStatus, the internal/agent mirror does NOT support
-        // backlog->in_progress: starting a Task creates a brand new workflow run, which isn't
-        // this endpoint's job (an agent reports the outcome of a run it is already inside).
-        GitRepo r = makeRepo("https://github.com/test/task-updatestatus-internal-invalid.git");
-        StoryResponse story = makeStory(r.getId());
-        TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-
-        assertThatThrownBy(() -> service.updateStatusInternal(
-                        task.id(),
-                        com.choruskube.core.model.enums.WorkItemStatus.in_progress,
-                        UUID.randomUUID(),
-                        r.getId(),
-                        null,
-                        null))
-                .isInstanceOf(com.choruskube.core.exception.InvalidStatusTransitionException.class);
-    }
-
-    @Test
-    void updateStatusInternal_outsideRunsSoftwareProject_throwsForbidden() {
-        GitRepo r1 = makeRepo("https://github.com/test/task-updatestatus-internal-proj-a.git");
-        GitRepo r2 = makeRepo("https://github.com/test/task-updatestatus-internal-proj-b.git");
-        StoryResponse story = makeStory(r1.getId());
-        TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        service.start(task.id());
-
-        assertThatThrownBy(() -> service.updateStatusInternal(
-                        task.id(),
-                        com.choruskube.core.model.enums.WorkItemStatus.done,
-                        UUID.randomUUID(),
-                        r2.getId(),
-                        null,
-                        null))
-                .isInstanceOf(ForbiddenException.class);
     }
 
     // ── readiness — the flat list endpoint now populates the field the Roadmap

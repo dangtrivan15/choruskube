@@ -73,8 +73,7 @@ NEED_DECISION=$(jq -r '.need_decision // false' "$CONFIG_FILE")
 NEED_PR=$(jq -r '.needs_pr // false' "$CONFIG_FILE")
 
 # Triggering Task's identity, present only for Task-started runs; Story/Epic may
-# each be empty even when TASK_ID is set. update-task-status defaults its --task-id
-# flag from TASK_ID; get-roadmap-graph takes no --task-id and, when --epic-id is
+# each be empty even when TASK_ID is set. get-roadmap-graph takes no --task-id and, when --epic-id is
 # omitted, resolves the Epic server-side from this run's Task rather than from EPIC_ID.
 export TASK_ID=$(jq -r '.task_context.task_id // empty' "$CONFIG_FILE")
 export TASK_TITLE=$(jq -r '.task_context.task_title // empty' "$CONFIG_FILE")
