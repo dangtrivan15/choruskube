@@ -1610,8 +1610,8 @@ export interface OrgAiCredentialResponse {
 }
 
 /**
- * One item in an Autopilot status list. `kind: "design_story"` is a Story's design rather than a
- * Task: it has no `taskId`, and `storyId` names the Story.
+ * One item in an Autopilot status list. `kind: "story"` is a Story rather than a Task: it has no
+ * `taskId`, and `storyId` names the Story.
  */
 export interface AutopilotTaskRef {
   taskId: string | null;
@@ -1621,7 +1621,7 @@ export interface AutopilotTaskRef {
   storyId: string | null;
   /** The Story's Epic — the Story route needs it. `null` only when the Story could not be read. */
   epicId: string | null;
-  kind: "task" | "story" | "design_story";
+  kind: "task" | "story";
 }
 
 export interface AutopilotStatus {

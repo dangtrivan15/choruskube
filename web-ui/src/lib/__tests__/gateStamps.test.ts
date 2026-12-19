@@ -89,6 +89,7 @@ describe("pendingStamp", () => {
     expect(pendingStamp([pending], "cancelled")).toBeNull();
     expect(pendingStamp([pending], "failed")).toBeNull();
     expect(pendingStamp([pending], "completed")).toBeNull();
+    expect(pendingStamp([pending], "blocked")).toBeNull();
     expect(pendingStamp([pending], "running")).toBe(pending);
   });
 

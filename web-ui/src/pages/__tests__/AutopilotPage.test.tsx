@@ -49,7 +49,7 @@ function designRef(overrides: Partial<AutopilotTaskRef> = {}): AutopilotTaskRef 
     status: "design",
     storyId: "story-7",
     epicId: "epic-3",
-    kind: "design_story",
+    kind: "story",
     ...overrides,
   };
 }
@@ -302,7 +302,7 @@ describe("AutopilotPage", () => {
     renderWithProviders(<AutopilotPage />);
 
     expect(screen.getByTestId("autopilot-held-tasks")).toHaveTextContent(
-      "No Tasks left in progress by a finished run."
+      "Nothing held by a finished run."
     );
   });
 

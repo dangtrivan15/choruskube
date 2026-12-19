@@ -19,6 +19,7 @@ const STATUS_OPTIONS = [
   { value: "awaiting_retry", label: "Awaiting Retry" },
   { value: "completed", label: "Completed" },
   { value: "failed", label: "Failed" },
+  { value: "blocked", label: "Blocked" },
 ] as const;
 
 export default function RunListPage() {

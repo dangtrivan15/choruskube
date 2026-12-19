@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import Authorized from "@/components/Authorized";
 import { apiErrorMessage } from "@/lib/api";
+import { isTerminalRunStatus } from "@/lib/runStatus";
 import { useTask, useDeleteTask, useStartTask, useCompleteTask } from "@/hooks/useTasks";
 import { useStory } from "@/hooks/useStories";
 import { useDesignStory } from "@/hooks/useStorySpec";
@@ -51,7 +52,6 @@ function storySpecStartReason(story: StoryResponse | undefined): string | null {
   return null;
 }
 
-const ENDED_RUN_STATUSES = new Set(["completed", "failed", "cancelled"]);
 
 function statusBadge(status: string) {
   switch (status) {
@@ -146,7 +146,7 @@ export default function TaskDetailPage() {
     task.status === "backlog" ||
     (task.status === "in_progress" &&
       task.latestRunStatus != null &&
-      ENDED_RUN_STATUSES.has(task.latestRunStatus));
+      isTerminalRunStatus(task.latestRunStatus));
 
   const sp = task.softwareProject;
   const Icon = sp.type === "repo_group" ? Layers : GitBranch;

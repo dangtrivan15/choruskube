@@ -128,6 +128,7 @@ export function statusTone(status: string): StatusTone {
     case "paused":
       return "accent";
     case "cancelled":
+    case "blocked":
     case "pending":
     default:
       return "neutral";

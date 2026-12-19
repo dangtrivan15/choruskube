@@ -293,6 +293,13 @@ describe("RunHeader", () => {
     expect(screen.queryByText("Cancel")).not.toBeInTheDocument();
   });
 
+  it("offers no Cancel or Pause on a blocked run", () => {
+    renderWithProviders(<RunHeader run={makeRun({ status: "blocked" })} />);
+
+    expect(screen.queryByText("Pause")).not.toBeInTheDocument();
+    expect(screen.queryByText("Cancel")).not.toBeInTheDocument();
+  });
+
   // --- compact (phone) layout ---
 
   describe("compact", () => {
