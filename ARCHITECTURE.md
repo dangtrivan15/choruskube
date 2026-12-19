@@ -125,8 +125,8 @@ Starting a Story composes the run's `story_request` input deterministically: the
 (`StoryRunService`) leads with the Story's title and description, adds a labelled "Parent
 context" section with its Epic's title, description and motivation, and lists the Story's
 existing Tasks with their statuses. A blank or missing parent field is omitted rather than
-rendered as an empty header. The plan the Story's last completed run recorded, if any, is staged
-as `story_spec.md`, so Plan builds on what earlier runs merged.
+rendered as an empty header. The Story's current spec version (the plan its last completed run
+recorded), if any, is staged as `story_spec.md`, so Plan builds on what earlier runs merged.
 
 This composition happens once, at start — it is a point-in-time snapshot, not a live view.
 To reach anything beyond it (open dependencies, other Stories of the Epic, the run's own Task

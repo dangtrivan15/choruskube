@@ -15,8 +15,8 @@ import java.util.UUID;
  * <p>{@code stage} is the persisted Story board column, mirroring {@code EpicResponse#stage}
  * exactly.
  *
- * <p>{@code readyTaskCount} is how many of this Story's Tasks can be started right now — still
- * {@code backlog} and unblocked (READY), per {@code EpicReadinessAssembler#isStartable}. It is the Story
+ * <p>{@code readyTaskCount} is how many of this Story's Tasks are ready: still {@code backlog} and
+ * unblocked (READY), per {@code EpicReadinessAssembler#isStartable}. It is the Story
  * tier's counterpart to {@code EpicResponse#readyItemCount} and exists because {@code readiness}
  * alone cannot answer "is there work to pick up here": READY is a statement about this Story's
  * *dependencies*, so a Story whose Tasks are all finished is still READY. It is populated on
@@ -24,8 +24,9 @@ import java.util.UUID;
  * same reason.
  *
  * <p>{@code specVersion} is the current approved Story spec version, null before the first
- * approval. {@code specUnderRevision} is true only while a revision of an approved spec is open; an
- * initial design in progress shows as a null {@code specVersion} with an {@code openDesignRunId}.
+ * approval. {@code specUnderRevision} is true only while a run of the Story is open on an approved
+ * spec; the Story's first run in progress shows as a null {@code specVersion} with an
+ * {@code openDesignRunId}.
  *
  * <p>{@code latestRun} is the Story's newest run of the Story Run template, any status, on every read
  * path; null before its first. A run of any other template on the Story never shows here.

@@ -175,7 +175,7 @@ describe("RoadmapGraphDetailPanel", () => {
     );
     await waitFor(() =>
       expect(
-        screen.getByText("No runs yet. Start the task to launch the first one."),
+        screen.getByText("No runs yet. Start a run from the Story to deliver this Task."),
       ).toBeInTheDocument(),
     );
   });

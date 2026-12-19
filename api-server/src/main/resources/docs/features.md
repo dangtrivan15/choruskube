@@ -101,10 +101,13 @@ flowchart TD
   FA ==>|approved| EN(("End"))
   AP ==>|blocked| EN
   BU ==>|blocked| EN
+  PL & BU & RV -.->|escalate| SU["Supervisor"]
+  SU -.->|re-route| PL & AP & BU & RV & TE & FA
 ```
 
-Solid lines move the run forward, dotted lines send it back, and thick lines end it. Every agent
-node can also escalate to a **Supervisor**, a person who routes the run back to any node.
+Solid lines move the run forward, dotted lines send it back, and thick lines end it. The
+**Supervisor** is a person: an agent node escalates to it, and it routes the run back to any node
+but End.
 
 - **Plan** reads the Story, its open Tasks and the plan the Story's last completed run recorded,
   and writes a plan: the Tasks it keeps, those it drops with a reason, and any new ones it

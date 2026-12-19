@@ -64,8 +64,12 @@ Task stays in that Task's **Run History**, newest first. See [Features](features
 
 A Task closes `done` when its Story's run merges it: the Task was merged into the story branch,
 and the run finishes with every pull request merged. A Task the run started but left unmerged
-goes back to `backlog` for the Story's next run. You cannot mark a Task done while its run is in
-progress, and there is no way to mark a Task done without a run.
+goes back to `backlog` for the Story's next run.
+
+A Task left `in_progress` after its latest run finished can be closed by hand: **Complete** on the
+Task detail view marks it `done`, provided none of that run's pull requests is still unmerged. You
+cannot mark a Task done while its run is in progress, and there is no way to mark a Task done
+without a run.
 
 ### Closing a Task delivered elsewhere
 

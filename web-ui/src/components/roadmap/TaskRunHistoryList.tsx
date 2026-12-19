@@ -11,9 +11,8 @@ interface Props {
 }
 
 /**
- * Renders a Task's full run history (every run a Task ever
- * launched stays queryable via `task_id`, newest first), not just the
- * latest one.
+ * Renders a Task's full run history (its own runs and the story runs that
+ * held it, newest first), not just the latest one.
  */
 export default function TaskRunHistoryList({ runs, isLoading }: Props) {
   // The container carries a stable testid across all three states (loading /
@@ -31,7 +30,7 @@ export default function TaskRunHistoryList({ runs, isLoading }: Props) {
         </div>
       ) : !runs || runs.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          No runs yet. Start the task to launch the first one.
+          No runs yet. Start a run from the Story to deliver this Task.
         </p>
       ) : (
         <ul className="divide-y rounded-md border">

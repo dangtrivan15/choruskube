@@ -778,7 +778,7 @@ export interface StoryResponse {
   targetDate: string | null;
   readiness: Readiness | null;
   /**
-   * How many of this Story's Tasks can be started right now — still `backlog` and unblocked. Use
+   * How many of this Story's Tasks are ready: still `backlog` and unblocked. Use
    * this, not `readiness`, to ask "is there work to pick up here": a Story with no blockers stays
    * `READY` after all its Tasks have shipped, so `readiness === "READY"` alone would present a
    * finished Story as somewhere to start. Populated on exactly the paths `readiness` is, and

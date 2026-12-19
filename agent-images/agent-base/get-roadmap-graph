@@ -19,12 +19,12 @@
 # Options:
 #   --epic-id UUID    Epic UUID to fetch the graph for. Optional — when
 #                      omitted, the server resolves it from this run's
-#                      triggering Task (its Story's Epic), so a task-triggered
-#                      run needs no flags at all, even if this pod's own
-#                      client-side $EPIC_ID export never resolved. The $EPIC_ID
-#                      env var is no longer consulted directly by this script
-#                      (still exported by entrypoint.sh for prompt narration
-#                      and other tools).
+#                      triggering Task or Story (its Epic), so a
+#                      Task-triggered run or a Story run needs no flags at
+#                      all, even if this pod's own client-side $EPIC_ID export
+#                      never resolved. The $EPIC_ID env var is no longer
+#                      consulted directly by this script (still exported by
+#                      entrypoint.sh for prompt narration and other tools).
 #   -h, --help        Show this help message
 #
 # Environment:
@@ -46,8 +46,8 @@
 #   # Show each Task's state in this Story run
 #   get-roadmap-graph | jq '.tasks[] | select(.storyRun.runId == env.RUN_ID) | {id, title, state: .storyRun.state}'
 #
-#   # Task-triggered run: --epic-id omitted, server resolves it from this
-#   # run's triggering Task
+#   # Task-triggered run or Story run: --epic-id omitted, server resolves it
+#   # from this run's triggering Task or Story
 #   get-roadmap-graph
 #
 # Exit codes:
@@ -88,10 +88,10 @@ done
 
 # When --epic-id is passed explicitly, hit the Epic-ID route unchanged.
 # Otherwise, call the no-Epic-ID route: the server resolves the Epic from
-# this run's own triggering Task at request time, so there's no client-side
-# default to fall back on here at all — a manually-started run, or a
-# task-triggered run whose Task's Story/Epic link is broken, simply gets a
-# 404 from the server instead of a client-side hard failure.
+# this run's own triggering Task or Story at request time, so there's no
+# client-side default to fall back on here at all — a run started without
+# either, or one whose Story/Epic link is broken, simply gets a 404 from the
+# server instead of a client-side hard failure.
 if [ -n "$EPIC_ID_ARG" ]; then
     GRAPH_URL="$API_SERVER_URL/internal/runs/$RUN_ID/node-executions/$NODE_EXECUTION_ID/feature-proposals/$EPIC_ID_ARG/graph"
 else
