@@ -10,7 +10,7 @@ TESTDIR=$(mktemp -d)
 # rm -rf does not stop a tail -F that prepare left running.
 cleanup() {
   local f
-  for f in $(find "$TESTDIR" -name tail.pid 2>/dev/null); do kill "$(cat "$f")" 2>/dev/null || true; done
+  for f in $(find "$TESTDIR" \( -name tail.pid -o -name pulse.pid \) 2>/dev/null); do kill "$(cat "$f")" 2>/dev/null || true; done
   rm -rf "$TESTDIR"
 }
 trap cleanup EXIT
@@ -121,6 +121,11 @@ printf '%s|%s|%s|%s\n' "${MAX_MCP_OUTPUT_TOKENS:-}" "${BASH_DEFAULT_TIMEOUT_MS:-
 # Booleans only: the token and URL values must never reach a file.
 printf '%s|%s\n' "$([ "${ANTHROPIC_BASE_URL:-}" = "${EXPECT_URL:-unset}" ] && echo true || echo false)" \
   "$([ "${CLAUDE_CODE_OAUTH_TOKEN:-}" = "${JOB_SECRET:-unset}" ] && echo true || echo false)" > "$MAP_OUT"
+if [ -n "${FAKE_SUBAGENT_LINES:-}" ]; then
+  cat "$CLAUDE_RT_STATE/pulse.pid" > "$TESTDIR_PULSE_PID" 2>/dev/null || true
+  d="$HOME/.claude/projects/-fake/sess-1/subagents"; mkdir -p "$d"
+  for _ in $(seq "$FAKE_SUBAGENT_LINES"); do echo '{}' >> "$d/agent-x.jsonl"; sleep 1; done
+fi
 printf '%s\n' "${FAKE_STREAM:-}"
 echo "fake claude stderr" >&2
 exit "${FAKE_RC:-0}"
@@ -310,6 +315,34 @@ runit "$(stream "$INIT" "$OKR")"
 mkreq '"deep"' null null false null '[]'; jq '.result_file = "/nonexistent-dir/x/result.json"' "$RR" > "$RR.2" && mv "$RR.2" "$RR"
 runit "$(stream "$INIT" "$OKR")"
 [ "$RUN_RC" != 0 ] && ok "unwritable result: non-zero" || fail "unwritable result"
+
+# --- transcript pulse: subagent transcripts count as progress ---
+PJ="$TESTDIR/pulse-home/.claude/projects"; mkdir -p "$PJ/-w/sess-1/subagents"
+PULSE="$TESTDIR/pulse-prog/transcripts-pulse.jsonl"; PST="$TESTDIR/pulse-state"; mkdir -p "$TESTDIR/pulse-prog"
+claude_rt_pulse_once "$PJ" "$PULSE" "$PST"
+[ "$(wc -l < "$PULSE" | tr -d ' ')" = 1 ] && ok "pulse: the first look appends a line" || fail "pulse: first look"
+echo '{}' >> "$PJ/-w/sess-1/subagents/agent-a1.jsonl"; claude_rt_pulse_once "$PJ" "$PULSE" "$PST"
+[ "$(wc -l < "$PULSE" | tr -d ' ')" = 2 ] && ok "pulse: a subagent transcript growing appends a line" || fail "pulse: subagent growth"
+claude_rt_pulse_once "$PJ" "$PULSE" "$PST"
+[ "$(wc -l < "$PULSE" | tr -d ' ')" = 2 ] && ok "pulse: nothing grows, nothing appended" || fail "pulse: idle"
+echo x >> "$PJ/-w/notes.txt"; claude_rt_pulse_once "$PJ" "$PULSE" "$PST"
+[ "$(wc -l < "$PULSE" | tr -d ' ')" = 2 ] && ok "pulse: a non-jsonl file does not count" || fail "pulse: non-jsonl"
+[ "$(tail -1 "$PULSE" | jq -c .)" = '{"transcript_lines":1}' ] && ok "pulse: each line is {transcript_lines:N}" || fail "pulse: line shape $(tail -1 "$PULSE")"
+mkreq '"deep"' null null false null '[]'
+rm -f "$TESTDIR/prog/transcripts-pulse.jsonl"
+TESTDIR_PULSE_PID="$TESTDIR/pulse.pid.seen" FAKE_SUBAGENT_LINES=4 CLAUDE_RT_PULSE_SECS=1 runit "$(stream "$INIT" "$OKR")"
+[ "$(wc -l < "$TESTDIR/prog/transcripts-pulse.jsonl" | tr -d ' ')" -ge 2 ] \
+  && ok "run: subagent output while the stream is silent reaches the pulse file" || fail "run: pulse file"
+[ ! -e "$ST/pulse.pid" ] && ! kill -0 "$(cat "$TESTDIR/pulse.pid.seen")" 2>/dev/null \
+  && ok "run: the pulse stops when run returns" || fail "run: pulse left running"
+# The neutral heartbeat posts on the pulse alone: progress.jsonl's own count is primed as already seen.
+HB="$(dirname "$ADAPTER")/../agent-base/send-heartbeat"; HBLOG="$TESTDIR/hb.curl"; : > "$HBLOG"
+printf '#!/bin/bash\necho "$*" >> "%s"\n' "$HBLOG" > "$BIN/curl"; chmod +x "$BIN/curl"
+wc -l < "$PROG" | tr -d ' ' > "$TESTDIR/hb.counter"
+PATH="$BIN:$PATH" HEARTBEAT_COUNTER_FILE="$TESTDIR/hb.counter" AGENT_PROGRESS_FILE="$PROG" HEARTBEAT_URL=http://h.invalid/hb \
+  JOB_SECRET=s NODE_EXECUTION_ID=n RUN_ID=r bash "$HB"
+[ -s "$HBLOG" ] && ok "send-heartbeat posts on transcript growth alone" || fail "send-heartbeat ignored the pulse"
+rm -f "$BIN/curl"
 
 # --- log_progress and parse_claude_output, exercised through the adapter ---
 # /dev/stderr is /proc/self/fd/2, so `2>/dev/null > /dev/stderr` would discard every line.
