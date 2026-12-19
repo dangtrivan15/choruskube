@@ -1,8 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ComponentType, ReactNode } from "react";
 import { renderWithProviders } from "@/__tests__/test-utils";
-import type { GraphSnapshot, NodeExecutionResponse, RunResponse } from "@/lib/types";
+import type {
+  EdgeKind,
+  GraphSnapshot,
+  NodeExecutionResponse,
+  RunResponse,
+  SnapshotEdge,
+  SnapshotNode,
+} from "@/lib/types";
 
 // Mock @xyflow/react — real ReactFlow attaches d3-zoom/d3-drag pointer handlers to the pane
 // that crash happy-dom on pointerdown (no window on some internal node during nodrag's
@@ -35,6 +43,7 @@ vi.mock("@xyflow/react", () => {
         data: unknown;
         position: { x: number; y: number };
         selected?: boolean;
+        selectable?: boolean;
       }[];
       edges: {
         id: string;
@@ -43,6 +52,9 @@ vi.mock("@xyflow/react", () => {
         target: string;
         label?: ReactNode;
         className?: string;
+        sourceHandle?: string;
+        targetHandle?: string;
+        data?: { kind?: string | null; state?: string | null };
       }[];
       nodeTypes: Record<string, ComponentType<{ id: string; data: unknown; selected: boolean }>>;
       onNodeClick?: (event: unknown, node: { id: string }) => void;
@@ -58,6 +70,7 @@ vi.mock("@xyflow/react", () => {
               data-testid={`mock-node-${n.id}`}
               data-x={n.position.x}
               data-y={n.position.y}
+              data-selectable={n.selectable === false ? "false" : "true"}
               onClick={(e) => {
                 e.stopPropagation();
                 onNodeClick?.(e, n);
@@ -76,6 +89,10 @@ vi.mock("@xyflow/react", () => {
             data-target={e.target}
             data-type={e.type ?? "default"}
             data-label={typeof e.label === "string" ? e.label : undefined}
+            data-source-handle={e.sourceHandle}
+            data-target-handle={e.targetHandle}
+            data-kind={e.data?.kind ?? undefined}
+            data-state={e.data?.state ?? undefined}
             className={["react-flow__edge", e.className].filter(Boolean).join(" ")}
           />
         ))}
@@ -130,7 +147,7 @@ vi.mock("@/lib/elkLayout", async (importOriginal) => {
 });
 
 import RunDag from "../RunDag";
-import { computeElkLayout } from "@/lib/elkLayout";
+import { computeElkLayout, elkEdgeId } from "@/lib/elkLayout";
 
 const START_ID = "start";
 const CODE_REVIEW_ID = "code_review";
@@ -179,8 +196,6 @@ function snapshotWithoutSupervisor(): GraphSnapshot {
     ],
   };
 }
-
-const EXPECTED_REAL_EDGES = snapshotWithSupervisor().edges.length; // 2
 
 function makeExecution(
   overrides: Partial<NodeExecutionResponse> & { templateNodeId: string },
@@ -257,150 +272,149 @@ beforeEach(() => {
   computeElkLayoutCalls.length = 0;
 });
 
-describe("RunDag — Supervisor rendering", () => {
-  it("renders a template without a Supervisor exactly as before: no hub node, no synthetic edges", async () => {
-    const { container } = renderDag(snapshotWithoutSupervisor());
-    await waitForGraphReady();
+const snapNode = (id: string, overrides?: Record<string, unknown>): SnapshotNode => ({
+  template_node_id: id,
+  label: id,
+  executor_type: "ai",
+  is_entrypoint: id === "plan",
+  ...(overrides ? { config_overrides: overrides } : {}),
+});
+const snapEdge = (
+  templateEdgeId: string,
+  source: string,
+  target: string,
+  condition: string | null,
+  kind: EdgeKind,
+): SnapshotEdge => ({
+  template_edge_id: templateEdgeId,
+  source_node_id: source,
+  target_node_id: target,
+  condition,
+  kind,
+});
 
-    expect(screen.getAllByTestId(/^mock-node-/)).toHaveLength(2);
-    expect(container.querySelectorAll('[data-testid^="rf__edge-"]')).toHaveLength(1);
-    expect(container.querySelectorAll(".supervisor-edge")).toHaveLength(0);
-    expect(screen.queryByTestId("dag-node-routing-hub-caption")).not.toBeInTheDocument();
+function storyRunSnapshot(): GraphSnapshot {
+  return {
+    nodes: [
+      ...["plan", "approve_plan", "build", "review", "test"].map((id) => snapNode(id)),
+      snapNode("end", { end: true }),
+      snapNode("supervisor", { routing_hub: true }),
+    ],
+    edges: [
+      snapEdge("fwd-ready", "plan", "approve_plan", "ready", "forward"),
+      snapEdge("fwd-approved", "approve_plan", "build", "approved", "forward"),
+      snapEdge("fwd-built", "build", "review", "built", "forward"),
+      snapEdge("fwd-reviewed", "review", "test", "approved", "forward"),
+      snapEdge("sb-test-build", "test", "build", "failed", "send_back"),
+      snapEdge("end-test", "test", "end", "passed", "end"),
+      snapEdge("esc-review", "review", "supervisor", "escalate", "escalate"),
+      snapEdge("route-build", "supervisor", "build", "route:build", "re_route"),
+      snapEdge("route-test", "supervisor", "test", "route:test", "re_route"),
+    ],
+  };
+}
+
+function runOf(snapshot: GraphSnapshot, overrides: Partial<RunResponse> = {}): RunResponse {
+  return makeRun({ graphSnapshot: snapshot, ...overrides });
+}
+
+function exec(templateNodeId: string, overrides: Partial<NodeExecutionResponse> = {}) {
+  return makeExecution({ templateNodeId, status: "completed", ...overrides });
+}
+
+function dag(run: RunResponse, props: { selectedNodeId?: string | null; onNodeSelect?: () => void } = {}) {
+  return (
+    <RunDag run={run} onNodeSelect={props.onNodeSelect ?? vi.fn()} selectedNodeId={props.selectedNodeId} />
+  );
+}
+
+describe("RunDag — Supervisor and End rendering", () => {
+  it("feeds computeElkLayout the full snapshot, Supervisor and End included", async () => {
+    renderWithProviders(dag(runOf(storyRunSnapshot())));
+    await waitForGraphReady();
+    const labels = computeElkLayoutCalls[computeElkLayoutCalls.length - 1].nodes.map((n) => n.label);
+    expect(labels).toEqual(expect.arrayContaining(["supervisor", "end"]));
   });
 
-  it("keeps the Supervisor out of the laid-out graph but still renders it, pending, before it has ever run", async () => {
-    const { container } = renderDag(snapshotWithSupervisor());
+  it("shows a hub edge once it fires, arrives, or touches the selected node", async () => {
+    const run = runOf(storyRunSnapshot());
+    const id = (s: string, t: string, c: string) => `rf__edge-${elkEdgeId(s, t, c)}`;
+    const { rerender } = renderWithProviders(dag(run));
     await waitForGraphReady();
+    expect(screen.queryByTestId(id("review", "supervisor", "escalate"))).toBeNull();
 
-    // The hub renders even though it has no execution row at all.
-    expect(await screen.findByText("Supervisor")).toBeInTheDocument();
-    const hubNode = screen.getByTestId(`mock-node-${SUPERVISOR_ID}`);
-    expect(hubNode.querySelector('[data-testid="dag-node"]')).toHaveTextContent("pending");
-    expect(hubNode.querySelector('[data-testid="dag-node"]')?.className).toMatch(/border-dashed/);
-
-    // No real edge touches it — its connections are synthetic and only appear once an
-    // escalation has actually happened (next test).
-    expect(container.querySelectorAll('[data-testid^="rf__edge-"]')).toHaveLength(EXPECTED_REAL_EDGES);
-    expect(container.querySelectorAll(".supervisor-edge")).toHaveLength(0);
-
-    // Pinned beside the laid-out graph, not among its ELK-computed positions: strictly to the
-    // right of every laid-out node.
-    const otherXs = screen
-      .getAllByTestId(/^mock-node-/)
-      .filter((el) => el.dataset.testid !== `mock-node-${SUPERVISOR_ID}`)
-      .map((el) => Number(el.dataset.x));
-    expect(Number(hubNode.dataset.x)).toBeGreaterThan(Math.max(...otherXs));
-  });
-
-  it("draws dashed escalation edges once an escalation has happened", async () => {
-    const { container } = renderDag(snapshotWithSupervisor(), {
-      nodeExecutions: [
-        { templateNodeId: CODE_REVIEW_ID, status: "completed", decision: "escalate" },
-        { templateNodeId: SUPERVISOR_ID, status: "completed", decision: "route:final_approval" },
-      ],
-    });
-    await waitForGraphReady();
-
-    const synthetic = container.querySelectorAll(".supervisor-edge");
-    expect(synthetic).toHaveLength(2);
-
-    const ids = [...synthetic].map((el) => el.getAttribute("data-id"));
-    expect(ids).toContain(`supervisor:${CODE_REVIEW_ID}->${SUPERVISOR_ID}`);
-    expect(ids).toContain(`supervisor:${SUPERVISOR_ID}->${FINAL_APPROVAL_ID}`);
-
-    // Neither synthetic edge uses the custom `dag` edge type (which would render an
-    // ELK-computed route these edges by construction don't have).
-    for (const el of synthetic) {
-      expect(el.getAttribute("data-type")).toBe("default");
-    }
-
-    // Real graph edges are unaffected and still typed `dag`.
-    const realEdges = [...container.querySelectorAll('[data-testid^="rf__edge-"]')].filter(
-      (el) => !el.classList.contains("supervisor-edge"),
+    rerender(
+      dag({
+        ...run,
+        nodeExecutions: [exec("review", { decision: "escalate", traversedEdgeIds: ["esc-review"] })],
+      }),
     );
-    expect(realEdges).toHaveLength(EXPECTED_REAL_EDGES);
-    for (const el of realEdges) {
-      expect(el.getAttribute("data-type")).toBe("dag");
-    }
+    expect(await screen.findByTestId(id("review", "supervisor", "escalate"))).toBeInTheDocument();
+
+    rerender(dag(run, { selectedNodeId: "build" }));
+    expect(await screen.findByTestId(id("supervisor", "build", "route:build"))).toBeInTheDocument();
+
+    rerender(dag({ ...run, edgeStates: [{ templateEdgeId: "route-test", state: "arrived" }] }));
+    expect(await screen.findByTestId(id("supervisor", "test", "route:test"))).toBeInTheDocument();
   });
 
-  it("selects the most recently completed escalation, not the first one in array order", async () => {
-    const { container } = renderDag(snapshotWithSupervisor(), {
-      nodeExecutions: [
-        // Deliberately listed BEFORE the actual latest escalation, and with an earlier
-        // completedAt, so a naive `.find()` over array order (`run.nodeExecutions` carries no
-        // ordering guarantee) would wrongly pick this stale one.
-        {
-          templateNodeId: START_ID,
-          status: "completed",
-          decision: "escalate",
-          completedAt: "2026-01-01T00:00:00Z",
-        },
-        {
-          templateNodeId: CODE_REVIEW_ID,
-          status: "completed",
-          decision: "escalate",
-          completedAt: "2026-01-01T01:00:00Z",
-        },
-      ],
-    });
+  it("puts a send-back on the left handles with its kind and state", async () => {
+    renderWithProviders(
+      dag(runOf(storyRunSnapshot(), { edgeStates: [{ templateEdgeId: "sb-test-build", state: "wont_come" }] })),
+    );
+    const g = await screen.findByTestId(`rf__edge-${elkEdgeId("test", "build", "failed")}`);
+    expect([g.dataset.sourceHandle, g.dataset.targetHandle, g.dataset.kind, g.dataset.state]).toEqual([
+      "source-left",
+      "target-left",
+      "send_back",
+      "wont_come",
+    ]);
+  });
+
+  it("shows the run's outcome on End and makes it unselectable", async () => {
+    renderWithProviders(dag(runOf(storyRunSnapshot(), { status: "blocked" })));
+    const end = await screen.findByTestId("mock-node-end");
+    expect(end).toHaveTextContent(/blocked/i);
+    expect(end).toHaveAttribute("data-selectable", "false");
+    expect(end.querySelector('[data-testid="dag-node"]')).toHaveAttribute("data-selected", "false");
+  });
+
+  it("ignores a click on End but selects any other node", async () => {
+    const onNodeSelect = vi.fn();
+    renderWithProviders(dag(runOf(storyRunSnapshot()), { onNodeSelect }));
     await waitForGraphReady();
-
-    const synthetic = container.querySelectorAll(".supervisor-edge");
-    expect(synthetic).toHaveLength(1);
-    expect(synthetic[0].getAttribute("data-id")).toBe(`supervisor:${CODE_REVIEW_ID}->${SUPERVISOR_ID}`);
+    await userEvent.click(screen.getByTestId("mock-node-end"));
+    expect(onNodeSelect).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByTestId("mock-node-build"));
+    expect(onNodeSelect).toHaveBeenCalledWith("build");
   });
 
-  it("does not draw an escalation edge for a node that escalated but then failed the gate", async () => {
-    // A node can submit decision "escalate" and still end up "failed" — e.g. the
-    // escalation.md gate itself rejecting the pod. Without a status check, a synthetic edge
-    // would still be drawn for a node that never actually reached the Supervisor. The
-    // api-server's ArtifactResolutionService.resolveEscalatingExecution already scopes to
-    // completed executions via its repository query, so the two surfaces must agree here.
-    const { container } = renderDag(snapshotWithSupervisor(), {
-      nodeExecutions: [{ templateNodeId: CODE_REVIEW_ID, status: "failed", decision: "escalate" }],
-    });
+  it("draws no glyph when edgeStates is absent", async () => {
+    renderWithProviders(dag(runOf(storyRunSnapshot(), { edgeStates: undefined })));
+    expect(
+      await screen.findByTestId(`rf__edge-${elkEdgeId("plan", "approve_plan", "ready")}`),
+    ).not.toHaveAttribute("data-state");
+  });
+
+  it("renders a kind-less snapshot with no hub edges", async () => {
+    renderWithProviders(
+      dag(
+        runOf(snapshotWithSupervisor(), {
+          nodeExecutions: [exec(CODE_REVIEW_ID, { decision: "escalate" })],
+        }),
+      ),
+    );
     await waitForGraphReady();
-
-    expect(container.querySelectorAll(".supervisor-edge")).toHaveLength(0);
+    expect(document.querySelectorAll('[data-testid^="rf__edge-supervisor"]')).toHaveLength(0);
+    expect(screen.getByTestId(`mock-node-${SUPERVISOR_ID}`)).toBeInTheDocument();
   });
 
-  it("does not draw a synthetic edge for a route:<label> decision naming an unknown node", async () => {
-    const { container } = renderDag(snapshotWithSupervisor(), {
-      nodeExecutions: [{ templateNodeId: SUPERVISOR_ID, status: "completed", decision: "route:nonexistent" }],
-    });
-    await waitForGraphReady();
-
-    expect(container.querySelectorAll(".supervisor-edge")).toHaveLength(0);
-  });
-
-  it("feeds computeElkLayout a Supervisor-free snapshot", async () => {
-    renderDag(snapshotWithSupervisor());
-    await waitForGraphReady();
-
-    expect(computeElkLayoutCalls.length).toBeGreaterThan(0);
-    for (const snapshot of computeElkLayoutCalls) {
-      expect(snapshot.nodes.some((n) => n.template_node_id === SUPERVISOR_ID)).toBe(false);
-    }
-  });
-
-  it("falls back to a Supervisor-free layout (and still pins the hub) when ELK fails", async () => {
+  it("still renders the Supervisor when ELK fails", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    vi.mocked(computeElkLayout).mockImplementationOnce(() => Promise.reject(new Error("elk boom")));
-
-    renderDag(snapshotWithSupervisor());
-
-    await waitFor(() =>
-      expect(screen.getByTestId("run-dag-container")).toHaveAttribute("data-elk-fallback", "true"),
-    );
-
-    const hubNode = screen.getByTestId(`mock-node-${SUPERVISOR_ID}`);
-    const otherXs = screen
-      .getAllByTestId(/^mock-node-/)
-      .filter((el) => el.dataset.testid !== `mock-node-${SUPERVISOR_ID}`)
-      .map((el) => Number(el.dataset.x));
-    expect(Number(hubNode.dataset.x)).toBeGreaterThan(Math.max(...otherXs));
-
+    vi.mocked(computeElkLayout).mockRejectedValueOnce(new Error("boom"));
+    renderWithProviders(dag(runOf(storyRunSnapshot())));
+    expect(await screen.findByTestId("mock-node-supervisor")).toBeInTheDocument();
+    expect(screen.getByTestId("run-dag-container")).toHaveAttribute("data-elk-fallback", "true");
     consoleError.mockRestore();
   });
 });

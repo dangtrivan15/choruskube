@@ -10,13 +10,10 @@ export interface DagNodeData {
   executorType: string;
   status: string;
   iteration: number;
-  /**
-   * True for the Supervisor — the template's single edgeless routing hub, pinned beside the
-   * laid-out graph rather than positioned as a step within it (RunDag never feeds it to ELK).
-   * Drives the dashed border and "out of graph" caption below, so it reads as deliberately
-   * separate rather than as an orphaned node.
-   */
+  /** True for the Supervisor; it is drawn with a dashed border. */
   isRoutingHub?: boolean;
+  /** True for End: a pill showing the run's outcome, with no executor icon. */
+  isEnd?: boolean;
   [key: string]: unknown;
 }
 
@@ -75,6 +72,7 @@ function DagNode({ data, selected }: NodeProps<DagNodeType>) {
   const colors = getStatusColors(data.status);
   const isActive = ACTIVE_STATUSES.has(data.status);
   const isRoutingHub = data.isRoutingHub === true;
+  const isEnd = data.isEnd === true;
 
   return (
     <>
@@ -89,10 +87,12 @@ function DagNode({ data, selected }: NodeProps<DagNodeType>) {
         data-label={data.label}
         data-active={isActive ? "true" : "false"}
         data-routing-hub={isRoutingHub ? "true" : "false"}
+        data-end={isEnd ? "true" : "false"}
         data-selected={selected ? "true" : "false"}
         className={cn(
-          "relative rounded-lg border-2 px-3 py-2 transition-shadow",
+          "relative border-2 px-3 py-2 transition-shadow",
           "w-[160px]",
+          isEnd ? "rounded-full" : "rounded-lg",
           isActive ? colors.bgActive : colors.bg,
           isActive ? colors.borderActive : colors.border,
           isActive ? "shadow-md" : "shadow-sm",
@@ -104,25 +104,19 @@ function DagNode({ data, selected }: NodeProps<DagNodeType>) {
         {isActive && (
           <span
             className={cn(
-              "absolute inset-0 rounded-lg border-2 animate-pulse",
+              "absolute inset-0 border-2 animate-pulse",
+              isEnd ? "rounded-full" : "rounded-lg",
               colors.borderActive,
             )}
           />
         )}
 
-        {isRoutingHub && (
-          <div
-            data-testid="dag-node-routing-hub-caption"
-            className="mb-1 text-[9px] font-semibold uppercase tracking-wide text-muted-foreground"
-          >
-            Out of graph
-          </div>
-        )}
-
         <div className="flex items-center gap-2">
-          <span className={cn("shrink-0", colors.text)} data-testid="dag-node-status-icon">
-            <ExecutorIcon type={data.executorType} />
-          </span>
+          {!isEnd && (
+            <span className={cn("shrink-0", colors.text)} data-testid="dag-node-status-icon">
+              <ExecutorIcon type={data.executorType} />
+            </span>
+          )}
           <TruncatedText className="text-sm font-medium">{formatNodeLabel(data.label)}</TruncatedText>
         </div>
 

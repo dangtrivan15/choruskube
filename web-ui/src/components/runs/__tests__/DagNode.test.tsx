@@ -57,6 +57,13 @@ function renderDagNode(data: Partial<DagNodeData> = {}, selected = false) {
 }
 
 describe("DagNode", () => {
+  it("renders End as a pill with its status and no executor icon", () => {
+    renderDagNode({ label: "end", executorType: "human", status: "completed", iteration: 0, isEnd: true });
+    expect(screen.getByTestId("dag-node")).toHaveAttribute("data-end", "true");
+    expect(screen.queryByTestId("dag-node-status-icon")).toBeNull();
+    expect(screen.getByText("End")).toBeInTheDocument();
+  });
+
   it("renders the node label", () => {
     renderDagNode({ label: "My Node" });
     expect(screen.getByText("My Node")).toBeInTheDocument();
