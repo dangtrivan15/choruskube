@@ -4,7 +4,28 @@ import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import { RunSummaryStrip, RunSummaryMobileBar, RunSummaryDetails } from "../RunSummary";
 import type { AttentionNodeRef } from "../RunSummary";
-import type { GateStampResponse, RunResponse, RunTaskSummary } from "@/lib/types";
+import type { GateStampResponse, GraphSnapshot, RunResponse, RunTaskSummary } from "@/lib/types";
+
+vi.mock("@/hooks/useStoryRuns", () => ({
+  useRunStoryTasks: vi.fn(() => ({
+    data: [{ taskId: "t1", title: "T", state: "planned", branches: [], note: null, updatedAt: "2026-12-12T00:00:00Z" }],
+    isLoading: false,
+  })),
+}));
+
+const STORY = { id: "s1", title: "S", epicId: "e1", epicTitle: "E" };
+const STORY_SNAPSHOT: GraphSnapshot = {
+  edges: [],
+  nodes: [
+    {
+      template_node_id: "approve_plan",
+      label: "approve_plan",
+      executor_type: "human",
+      is_entrypoint: false,
+      config_overrides: { story_task_set: "seed" },
+    },
+  ],
+};
 
 function makeRun(overrides: Partial<RunResponse> = {}): RunResponse {
   return {
@@ -390,5 +411,45 @@ describe("RunSummaryDetails", () => {
     expect(breadcrumb).toHaveAttribute("data-variant", "stacked");
     expect(breadcrumb).toHaveTextContent("UI Overhaul");
     expect(screen.getByText("Pull Requests")).toBeInTheDocument();
+  });
+});
+
+describe("story run", () => {
+  it("strip shows the chip and the Story breadcrumb on a story run", () => {
+    renderWithProviders(
+      <RunSummaryStrip run={makeRun({ story: STORY, graphSnapshot: STORY_SNAPSHOT })} />,
+    );
+    expect(screen.getByTestId("run-summary-story-tasks")).toBeInTheDocument();
+    expect(screen.getByTestId("roadmap-breadcrumb-story")).toHaveAttribute(
+      "href",
+      "/roadmap/epics/e1/stories/s1",
+    );
+  });
+
+  it("strip shows no chip on a run that has a Story but is not a story run", () => {
+    renderWithProviders(<RunSummaryStrip run={makeRun({ story: STORY })} />);
+    expect(screen.queryByTestId("run-summary-story-tasks")).toBeNull();
+    expect(screen.getByTestId("roadmap-breadcrumb-story")).toBeInTheDocument();
+  });
+
+  it("strip shows no chip on another run", () => {
+    renderWithProviders(<RunSummaryStrip run={makeRun({ promptText: "x" })} />);
+    expect(screen.queryByTestId("run-summary-story-tasks")).toBeNull();
+  });
+
+  it("mobile bar names the Story when the run has no Task", () => {
+    renderWithProviders(
+      <RunSummaryMobileBar run={makeRun({ story: STORY })} onOpenInfo={vi.fn()} onSelectNode={vi.fn()} />,
+    );
+    expect(screen.getByTestId("run-summary-mobile-bar")).toHaveTextContent("S");
+  });
+
+  it("details sheet shows the Story Tasks checklist on a story run", () => {
+    renderWithProviders(
+      <RunSummaryDetails run={makeRun({ story: STORY, graphSnapshot: STORY_SNAPSHOT })} />,
+    );
+    expect(screen.getByTestId("story-task-checklist")).toBeInTheDocument();
+    expect(screen.getByTestId("roadmap-breadcrumb-story")).toBeInTheDocument();
+    expect(screen.queryByText("No run metadata available.")).toBeNull();
   });
 });

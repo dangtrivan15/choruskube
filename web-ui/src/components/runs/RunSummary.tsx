@@ -5,12 +5,14 @@ import { Button } from "@/components/ui/button";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import TruncatedText from "@/components/ui/TruncatedText";
 import RoadmapBreadcrumb from "@/components/roadmap/RoadmapBreadcrumb";
+import StoryTaskChecklist, { StoryTaskProgressChip } from "./StoryTaskChecklist";
 import PullRequestLinks from "./PullRequestLinks";
 import PromptViewerDialog from "./PromptViewerDialog";
 import { formatNodeLabel } from "./DagNode";
 import { firstLinePreview } from "@/lib/textPreview";
 import { cn } from "@/lib/utils";
 import { roadmapLevelMeta } from "@/lib/roadmapLevel";
+import { isStoryRun } from "@/lib/storyRuns";
 import type { GateStampResponse, RunResponse } from "@/lib/types";
 
 const EXPANDED_STORAGE_KEY = "run-summary-expanded";
@@ -55,6 +57,8 @@ function hasRunMetadata(run: RunResponse): boolean {
     !!run.promptText ||
     !!run.softwareProject ||
     !!run.task ||
+    !!run.story ||
+    isStoryRun(run) ||
     run.storySpecVersion != null ||
     (run.pullRequests?.length ?? 0) > 0
   );
@@ -123,6 +127,10 @@ export function RunSummaryStrip({ run, attentionNode, onSelectNode, heldApproval
             <span data-testid="run-summary-task-status">{taskStatusChip(run.task.status)}</span>
           </div>
         )}
+        {run.story && !run.task && (
+          <RoadmapBreadcrumb story={run.story} variant="inline" className="min-w-0 max-w-full flex-1" />
+        )}
+        {isStoryRun(run) && <StoryTaskProgressChip runId={run.id} />}
         {run.storySpecVersion != null && <SpecVersionNote version={run.storySpecVersion} />}
         <PullRequestLinks pullRequests={run.pullRequests} variant="inline" />
         {heldApproval && <HeldApprovalChip stamp={heldApproval} />}
@@ -198,6 +206,7 @@ export function RunSummaryMobileBar({
   onSelectNode,
 }: RunSummaryMobileBarProps) {
   const taskMeta = run.task ? roadmapLevelMeta("task") : null;
+  const storyMeta = run.story && !run.task ? roadmapLevelMeta("story") : null;
 
   return (
     <div data-testid="run-summary-mobile-bar" className="flex items-center gap-2 border-b px-3 py-1.5">
@@ -210,6 +219,11 @@ export function RunSummaryMobileBar({
           <>
             <taskMeta.Icon className={`size-3.5 shrink-0 ${taskMeta.textClass}`} aria-hidden="true" />
             <TruncatedText className="min-w-0">{run.task.title}</TruncatedText>
+          </>
+        ) : run.story && storyMeta ? (
+          <>
+            <storyMeta.Icon className={`size-3.5 shrink-0 ${storyMeta.textClass}`} aria-hidden="true" />
+            <TruncatedText className="min-w-0">{run.story.title}</TruncatedText>
           </>
         ) : run.softwareProject ? (
           <TruncatedText className="min-w-0">{run.softwareProject.name}</TruncatedText>
@@ -284,6 +298,13 @@ export function RunSummaryDetails({ run }: RunSummaryDetailsProps) {
             <span className="text-muted-foreground">Status:</span>
             <span data-testid="run-summary-task-status">{taskStatusChip(run.task.status)}</span>
           </div>
+        </div>
+      )}
+      {run.story && !run.task && <RoadmapBreadcrumb story={run.story} variant="stacked" />}
+      {isStoryRun(run) && (
+        <div className="space-y-1.5" data-testid="run-summary-story-tasks-section">
+          <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Story Tasks</h4>
+          <StoryTaskChecklist runId={run.id} />
         </div>
       )}
       {run.storySpecVersion != null && <SpecVersionNote version={run.storySpecVersion} className="block text-sm" />}

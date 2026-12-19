@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import { ChevronRight } from "lucide-react";
 import TruncatedText from "@/components/ui/TruncatedText";
 import { roadmapLevelMeta } from "@/lib/roadmapLevel";
-import type { RunTaskSummary } from "@/lib/types";
+import type { RunStorySummary, RunTaskSummary } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type BreadcrumbTask = Pick<
@@ -10,17 +10,33 @@ type BreadcrumbTask = Pick<
   "id" | "title" | "epicId" | "epicTitle" | "storyId" | "storyTitle"
 >;
 
-interface RoadmapBreadcrumbProps {
-  task: BreadcrumbTask;
+type RoadmapBreadcrumbProps = {
   variant: "inline" | "stacked";
   className?: string;
-}
+} & ({ task: BreadcrumbTask; story?: never } | { story: RunStorySummary; task?: never });
 
 interface Segment {
   level: "epic" | "story" | "task";
   testId: string;
   href: string;
   title: string;
+}
+
+function buildStorySegments(story: RunStorySummary): Segment[] {
+  return [
+    {
+      level: "epic",
+      testId: "roadmap-breadcrumb-epic",
+      href: `/roadmap/epics/${story.epicId}`,
+      title: story.epicTitle,
+    },
+    {
+      level: "story",
+      testId: "roadmap-breadcrumb-story",
+      href: `/roadmap/epics/${story.epicId}/stories/${story.id}`,
+      title: story.title,
+    },
+  ];
 }
 
 function buildSegments(task: BreadcrumbTask): Segment[] {
@@ -53,11 +69,11 @@ function buildSegments(task: BreadcrumbTask): Segment[] {
 /**
  * Epic › Story › Task chain, shared by the run summary strip/sheet and (via its
  * stacked variant) anywhere the full chain needs to wrap instead of truncate.
- * Missing levels degrade gracefully: no story renders Epic › Task, no epic
+ * Given a Story instead (a run that has no Task) it ends at the Story. Missing levels degrade gracefully: no story renders Epic › Task, no epic
  * renders Task alone.
  */
-export default function RoadmapBreadcrumb({ task, variant, className }: RoadmapBreadcrumbProps) {
-  const segments = buildSegments(task);
+export default function RoadmapBreadcrumb({ task, story, variant, className }: RoadmapBreadcrumbProps) {
+  const segments = story ? buildStorySegments(story) : buildSegments(task);
 
   if (variant === "stacked") {
     return (
@@ -97,13 +113,13 @@ export default function RoadmapBreadcrumb({ task, variant, className }: RoadmapB
       <ol className="flex min-w-0 items-center gap-1">
         {segments.map((segment, idx) => {
           const meta = roadmapLevelMeta(segment.level);
-          const isTask = segment.level === "task";
+          const isLeaf = idx === segments.length - 1;
           return (
             <li
               key={segment.level}
               className={cn(
                 "flex min-w-0 items-center gap-1",
-                isTask ? "shrink-[0.25]" : "max-w-48 shrink",
+                isLeaf ? "shrink-[0.25]" : "max-w-48 shrink",
               )}
             >
               {idx > 0 && (

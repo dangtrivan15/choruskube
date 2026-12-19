@@ -1,5 +1,7 @@
 import { classifyActiveNodes } from "@/lib/runFocus";
 import { formatNodeLabel } from "./DagNode";
+import StoryTaskChecklist from "./StoryTaskChecklist";
+import { isStoryRun } from "@/lib/storyRuns";
 import type { RunResponse, SnapshotNode } from "@/lib/types";
 
 interface NodeDetailEmptyStateProps {
@@ -26,6 +28,12 @@ export default function NodeDetailEmptyState({ run, onSelectNode }: NodeDetailEm
   return (
     <div data-testid="node-detail-empty" className="space-y-4 p-4 text-sm">
       <p className="text-muted-foreground">Select a node in the graph to see its details.</p>
+      {isStoryRun(run) && (
+        <div className="space-y-1.5">
+          <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Story Tasks</h4>
+          <StoryTaskChecklist runId={run.id} />
+        </div>
+      )}
       <NodeShortcutSection title="Needs attention" nodes={attention} onSelectNode={onSelectNode} />
       <NodeShortcutSection title="Running" nodes={running} onSelectNode={onSelectNode} />
     </div>

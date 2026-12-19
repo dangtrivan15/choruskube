@@ -81,4 +81,16 @@ describe("RoadmapBreadcrumb", () => {
     rerender(<RoadmapBreadcrumb task={FULL_TASK} variant="stacked" />);
     expect(screen.getByTestId("roadmap-breadcrumb")).toHaveAttribute("data-variant", "stacked");
   });
+
+  it("renders Epic > Story when given a Story", () => {
+    renderWithProviders(
+      <RoadmapBreadcrumb story={{ id: "s1", title: "S", epicId: "e1", epicTitle: "E" }} variant="inline" />,
+    );
+    expect(screen.getByTestId("roadmap-breadcrumb-epic")).toHaveAttribute("href", "/roadmap/epics/e1");
+    expect(screen.getByTestId("roadmap-breadcrumb-story")).toHaveAttribute(
+      "href",
+      "/roadmap/epics/e1/stories/s1",
+    );
+    expect(screen.queryByTestId("roadmap-breadcrumb-task")).toBeNull();
+  });
 });

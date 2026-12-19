@@ -5,6 +5,13 @@ import { renderWithProviders } from "@/__tests__/test-utils";
 import NodeDetailEmptyState from "../NodeDetailEmptyState";
 import type { GraphSnapshot, NodeExecutionResponse, RunResponse } from "@/lib/types";
 
+vi.mock("@/hooks/useStoryRuns", () => ({
+  useRunStoryTasks: vi.fn(() => ({
+    data: [{ taskId: "t1", title: "T", state: "planned", branches: [], note: null, updatedAt: "2026-12-12T00:00:00Z" }],
+    isLoading: false,
+  })),
+}));
+
 function makeExecution(
   overrides: Partial<NodeExecutionResponse> & { templateNodeId: string; status: string },
 ): NodeExecutionResponse {
@@ -106,5 +113,29 @@ describe("NodeDetailEmptyState", () => {
 
     await user.click(screen.getByText("Gate"));
     expect(onSelectNode).toHaveBeenCalledWith("gate");
+  });
+
+  it("shows the Task checklist in the panel of a story run only", () => {
+    const seed: GraphSnapshot = {
+      edges: [],
+      nodes: [
+        {
+          template_node_id: "a",
+          label: "a",
+          executor_type: "human",
+          is_entrypoint: false,
+          config_overrides: { story_task_set: "seed" },
+        },
+      ],
+    };
+    const { unmount } = renderWithProviders(
+      <NodeDetailEmptyState run={makeRun({ graphSnapshot: seed })} onSelectNode={vi.fn()} />,
+    );
+    expect(screen.getByTestId("story-task-checklist")).toBeInTheDocument();
+    unmount();
+    renderWithProviders(
+      <NodeDetailEmptyState run={makeRun({ graphSnapshot: makeSnapshot(["a"]) })} onSelectNode={vi.fn()} />,
+    );
+    expect(screen.queryByTestId("story-task-checklist")).toBeNull();
   });
 });
