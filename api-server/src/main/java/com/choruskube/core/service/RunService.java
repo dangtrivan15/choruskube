@@ -548,14 +548,6 @@ public class RunService {
         return decideGate(run, findGateInRun(runId, nodeExecId), request);
     }
 
-    /**
-     * A decision the system makes on a run's behalf: the claim and validation a reviewer's decision
-     * gets, with no caller to authorize. Off-request it must run inside {@link RunScopeBinder}.
-     */
-    public SignalResponse decideGateAsSystem(UUID runId, UUID nodeExecId, SignalRequest request) {
-        return decideGate(findRunOrThrow(runId), findGateInRun(runId, nodeExecId), request);
-    }
-
     private NodeExecution findGateInRun(UUID runId, UUID nodeExecId) {
         NodeExecution exec = execRepo.findById(nodeExecId)
                 .orElseThrow(() -> new NotFoundException("Node execution not found: " + nodeExecId));

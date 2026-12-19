@@ -61,7 +61,6 @@ public class InternalRunService {
     private final MilestoneService milestoneService;
     private final TaskSettlementService taskSettlement;
     private final GateRecheckService gateRecheck;
-    private final StoryConflictRecorder storyConflictRecorder;
     private final RunStorageScope runStorageScope;
     private final StoryRunTaskService storyRunTasks;
 
@@ -98,7 +97,6 @@ public class InternalRunService {
             MilestoneService milestoneService,
             TaskSettlementService taskSettlement,
             GateRecheckService gateRecheck,
-            StoryConflictRecorder storyConflictRecorder,
             RunStorageScope runStorageScope,
             StoryRunTaskService storyRunTasks) {
         this.runRepo = runRepo;
@@ -130,7 +128,6 @@ public class InternalRunService {
         this.milestoneService = milestoneService;
         this.taskSettlement = taskSettlement;
         this.gateRecheck = gateRecheck;
-        this.storyConflictRecorder = storyConflictRecorder;
         this.runStorageScope = runStorageScope;
         this.storyRunTasks = storyRunTasks;
     }
@@ -219,9 +216,6 @@ public class InternalRunService {
         }
         if ("invalidated".equals(status)) {
             voidApprovalsOfReplacedGate(exec);
-        }
-        if ("completed".equals(status)) {
-            storyConflictRecorder.onNodeCompleted(run, exec);
         }
         eventPublisher.publishNodeStatusChanged(runId, nodeExecId, status);
         return toNodeExecResponse(exec);

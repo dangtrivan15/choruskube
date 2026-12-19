@@ -6,7 +6,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.config.GraphIds;
-import com.choruskube.core.dto.SignalRequest;
 import com.choruskube.core.model.GitRepo;
 import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.enums.NodeExecutionStatus;
@@ -200,31 +199,6 @@ public class HumanGateDecisionFlowTest extends SharedContextTest {
                         .content(objectMapper.writeValueAsString(Map.of("decision", "approved", "feedback", ""))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.outcome").value("finalizing"));
-    }
-
-    @Test
-    void decideGateAsSystem_signalsOversizedFeedbackWhole() throws Exception {
-        var run = createRunWithHumanGate();
-        UUID execId = createAwaitingHumanExec(run);
-
-        // A system-built decision's feedback: a fixed guidance line, a reviewer-note header, then
-        // 20000 characters of reviewer feedback.
-        String fixedGuidanceLine = "The Story spec moved from v1 to v2 since this Task planned. Read the Revisions"
-                + " entries for v2 through v2 in /workspace/in/run_input/story_spec.md and check this change"
-                + " against them.";
-        String reviewerNoteHeader = "\n\n## Reviewer's note with the approval\n\n";
-        String oversizedFeedback = fixedGuidanceLine + reviewerNoteHeader + "x".repeat(20000);
-        assertThat(oversizedFeedback.length()).isGreaterThan(20000);
-
-        SignalRequest request = new SignalRequest("redraft", oversizedFeedback, null, null);
-        runScopeBinder.runInScopeOf(run.runId(), () -> runService.decideGateAsSystem(run.runId(), execId, request));
-
-        // A request the system builds for itself never passes through @Valid, so the whole,
-        // over-cap text reaches the Temporal signal unmodified.
-        ArgumentCaptor<Object> captor = ArgumentCaptor.forClass(Object.class);
-        Mockito.verify(mockStub).signal(ArgumentMatchers.eq("human-decision-" + execId), captor.capture());
-        assertThat(objectMapper.valueToTree(captor.getValue()).get("feedback").asText())
-                .isEqualTo(oversizedFeedback);
     }
 
     @Test

@@ -74,7 +74,6 @@ class InternalRunServiceOutputValidationTest {
                 null,
                 null,
                 null,
-                Mockito.mock(StoryConflictRecorder.class),
                 runStorageScope,
                 Mockito.mock(StoryRunTaskService.class));
     }

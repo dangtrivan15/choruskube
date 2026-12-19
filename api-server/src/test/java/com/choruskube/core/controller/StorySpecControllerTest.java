@@ -1,7 +1,5 @@
 package com.choruskube.core.controller;
 
-import static org.hamcrest.Matchers.hasKey;
-import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -10,28 +8,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.StorySpecFixtures;
-import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.config.OrgSecurity;
-import com.choruskube.core.config.TaskDeliveryGraph;
 import com.choruskube.core.dto.EpicRequest;
 import com.choruskube.core.dto.EpicResponse;
 import com.choruskube.core.dto.RunResponse;
 import com.choruskube.core.dto.StoryRequest;
 import com.choruskube.core.dto.StoryResponse;
-import com.choruskube.core.dto.TaskRequest;
-import com.choruskube.core.dto.TaskResponse;
 import com.choruskube.core.model.GitRepo;
-import com.choruskube.core.model.NodeExecution;
-import com.choruskube.core.model.StoryConflict;
-import com.choruskube.core.model.TemplateNode;
 import com.choruskube.core.model.WorkflowRun;
-import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
 import com.choruskube.core.repository.GitRepoRepository;
-import com.choruskube.core.repository.GraphTemplateRepository;
-import com.choruskube.core.repository.NodeExecutionRepository;
-import com.choruskube.core.repository.StoryConflictRepository;
-import com.choruskube.core.repository.TemplateNodeRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import com.choruskube.core.service.EpicService;
 import com.choruskube.core.service.RunEventPublisher;
@@ -84,18 +70,6 @@ class StorySpecControllerTest extends SharedContextTest {
 
     @Autowired
     private WorkflowRunRepository runRepo;
-
-    @Autowired
-    private GraphTemplateRepository templateRepo;
-
-    @Autowired
-    private TemplateNodeRepository templateNodeRepo;
-
-    @Autowired
-    private NodeExecutionRepository execRepo;
-
-    @Autowired
-    private StoryConflictRepository conflictRepo;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -315,68 +289,11 @@ class StorySpecControllerTest extends SharedContextTest {
                         .value(1));
     }
 
-    @Test
-    void conflicts_listsOpenConflictsWithTheirTask() throws Exception {
-        StoryResponse story = makeStory("spec-conflicts", "Story");
-        TaskResponse task = taskService.create(story.id(), new TaskRequest("Add health check", "D"));
-        approveSpec(story.id());
-        WorkflowRun taskRun = taskRun(task.id());
-        StoryConflict open = conflict(story.id(), taskRun, false);
-        conflict(story.id(), taskRun, true);
-
-        mockMvc.perform(get("/api/v1/stories/" + story.id() + "/conflicts"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].id").value(open.getId().toString()))
-                .andExpect(jsonPath("$[0].taskRunId").value(taskRun.getId().toString()))
-                .andExpect(jsonPath("$[0].taskId").value(task.id().toString()))
-                .andExpect(jsonPath("$[0].taskTitle").value("Add health check"))
-                .andExpect(jsonPath("$[0].raisedAgainstVersion").value(1))
-                .andExpect(jsonPath("$[0]", hasKey("revisionRunStatus")))
-                .andExpect(jsonPath("$[0].revisionRunStatus").value(nullValue()))
-                .andExpect(jsonPath("$[0].createdAt").exists())
-                .andExpect(jsonPath("$[0].report").doesNotExist());
-    }
-
     // ---- helpers ----
 
     private void approveSpec(UUID storyId) {
         entityManager.flush();
         StorySpecFixtures.approve(jdbc, storyId);
-    }
-
-    private WorkflowRun taskRun(UUID taskId) {
-        WorkflowRun run = new WorkflowRun();
-        run.setGraphTemplateId(templateRepo
-                .findFirstByGraphIdOrderByVersionDesc(GraphIds.FEATURE_DEVELOPMENT)
-                .orElseThrow()
-                .getId());
-        run.setStatus(WorkflowRunStatus.awaiting_human);
-        run.setTaskId(taskId);
-        return runRepo.saveAndFlush(run);
-    }
-
-    private StoryConflict conflict(UUID storyId, WorkflowRun taskRun, boolean released) {
-        TemplateNode anyNode = templateNodeRepo.findByGraphTemplateId(taskRun.getGraphTemplateId()).stream()
-                .findFirst()
-                .orElseThrow();
-        NodeExecution analyze = new NodeExecution();
-        analyze.setWorkflowRunId(taskRun.getId());
-        analyze.setTemplateNodeId(anyNode.getId());
-        analyze.setLabel(TaskDeliveryGraph.ANALYZE);
-        analyze.setStatus(NodeExecutionStatus.completed);
-        analyze.setIteration(released ? 1 : 2);
-        analyze = execRepo.saveAndFlush(analyze);
-        StoryConflict c = new StoryConflict();
-        c.setStoryId(storyId);
-        c.setTaskRunId(taskRun.getId());
-        c.setAnalyzeNodeExecutionId(analyze.getId());
-        c.setRaisedAgainstVersion(1);
-        c.setReport("The spec is wrong about X.");
-        if (released) {
-            c.setReleasedAt(java.time.Instant.now());
-        }
-        return conflictRepo.saveAndFlush(c);
     }
 
     private StoryResponse makeStory(String slug, String title) {

@@ -5,7 +5,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import com.choruskube.core.exception.BadRequestException;
-import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -13,7 +12,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -579,47 +577,6 @@ class UploadServiceTest {
     @ValueSource(strings = {".", "..", "..."})
     void sanitise_dotsOnly_yieldsTheFilePlaceholder(String dotsOnly) {
         assertThat(UploadService.sanitiseFilename(dotsOnly)).isEqualTo("file");
-    }
-
-    // ----------------------------
-    // overwriteRunInput
-    // ----------------------------
-
-    @Test
-    void overwriteRunInput_putsTheContentAtTheRunsExistingKey() throws Exception {
-        UUID runId = UUID.randomUUID();
-        String key = "org/runs/" + runId + "/inputs/story_spec.md";
-        stubRunInputs(runId, "{\"story_spec.md\":\"" + key + "\",\"notes.md\":\"org/other\"}");
-
-        uploadService.overwriteRunInput(runId, "story_spec.md", "# Spec v2");
-
-        ArgumentCaptor<PutObjectRequest> put = ArgumentCaptor.forClass(PutObjectRequest.class);
-        ArgumentCaptor<RequestBody> body = ArgumentCaptor.forClass(RequestBody.class);
-        verify(s3Client).putObject(put.capture(), body.capture());
-        assertThat(put.getValue().bucket()).isEqualTo("choruskube-test");
-        assertThat(put.getValue().key()).isEqualTo(key);
-        assertThat(new String(
-                        body.getValue().contentStreamProvider().newStream().readAllBytes(), StandardCharsets.UTF_8))
-                .isEqualTo("# Spec v2");
-    }
-
-    @Test
-    void overwriteRunInput_runWithoutThatInput_throwsIllegalState() {
-        UUID runId = UUID.randomUUID();
-        stubRunInputs(runId, "{\"notes.md\":\"org/other\"}");
-
-        assertThatThrownBy(() -> uploadService.overwriteRunInput(runId, "story_spec.md", "# Spec v2"))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining(runId.toString())
-                .hasMessageContaining("story_spec.md");
-        verify(s3Client, never()).putObject(any(PutObjectRequest.class), any(RequestBody.class));
-    }
-
-    private void stubRunInputs(UUID runId, String inputArtifactRefs) {
-        WorkflowRun run = new WorkflowRun();
-        run.setId(runId);
-        run.setInputArtifactRefs(inputArtifactRefs);
-        when(runRepo.findById(runId)).thenReturn(Optional.of(run));
     }
 
     // ----------------------------

@@ -1,23 +1,14 @@
 package com.choruskube.core.service;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.choruskube.core.config.WorkflowClientRegistry;
 import com.choruskube.core.dto.SignalRequest;
-import com.choruskube.core.dto.SignalResponse;
-import com.choruskube.core.exception.BadRequestException;
 import com.choruskube.core.exception.ForbiddenException;
-import com.choruskube.core.exception.GateClaimConflictException;
-import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.NodeExecutionStatus;
@@ -33,16 +24,15 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
-/** A gate decision the system makes on a run's behalf: the human path's claim and validation, no caller. */
+/** A reviewer's gate decision is authorized against the caller's organization. */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
-class RunServiceSystemGateDecisionTest {
+class RunServiceSignalAuthorizationTest {
 
     @Mock
     private WorkflowRunRepository runRepo;
@@ -163,65 +153,9 @@ class RunServiceSystemGateDecisionTest {
     }
 
     @Test
-    void decideGateAsSystem_claimsAndSignalsWithoutAuthorizingACaller() {
-        SignalResponse response = service.decideGateAsSystem(
-                runId, gateId, new SignalRequest("resume", null, "{\"human_guidance.md\":\"k\"}", null));
-
-        assertThat(response.outcome()).isEqualTo(SignalResponse.SIGNALED);
-        verify(authService, never()).checkOrgAccess(anyString(), any());
-        verify(nodeExecutionClaimService)
-                .compareAndSetStatus(gateId, NodeExecutionStatus.awaiting_human, NodeExecutionStatus.running);
-        ArgumentCaptor<Object> payload = ArgumentCaptor.forClass(Object.class);
-        verify(workflowStub).signal(eq("human-decision-" + gateId), payload.capture());
-        assertThat(payload.getValue().toString()).contains("resume").contains("human_guidance.md");
-    }
-
-    @Test
     void signalHumanDecision_stillAuthorizesTheCaller() {
         assertThatThrownBy(
                         () -> service.signalHumanDecision(runId, gateId, new SignalRequest("resume", null, null, null)))
                 .isInstanceOf(ForbiddenException.class);
-    }
-
-    @Test
-    void decideGateAsSystem_gateAlreadyClaimed_conflicts() {
-        when(nodeExecutionClaimService.compareAndSetStatus(
-                        gateId, NodeExecutionStatus.awaiting_human, NodeExecutionStatus.running))
-                .thenReturn(0);
-
-        assertThatThrownBy(
-                        () -> service.decideGateAsSystem(runId, gateId, new SignalRequest("resume", null, null, null)))
-                .isInstanceOf(GateClaimConflictException.class);
-        verify(workflowStub, never()).signal(anyString(), any());
-    }
-
-    @Test
-    void decideGateAsSystem_invalidDecision_refusedBeforeTheClaim() {
-        assertThatThrownBy(() ->
-                        service.decideGateAsSystem(runId, gateId, new SignalRequest("approved", null, null, null)))
-                .isInstanceOf(BadRequestException.class);
-        verify(nodeExecutionClaimService, never()).compareAndSetStatus(any(), any(), any());
-        verify(workflowStub, never()).signal(anyString(), any());
-    }
-
-    @Test
-    void decideGateAsSystem_gateOfAnotherRun_notFound() {
-        gate.setWorkflowRunId(UUID.randomUUID());
-
-        assertThatThrownBy(
-                        () -> service.decideGateAsSystem(runId, gateId, new SignalRequest("resume", null, null, null)))
-                .isInstanceOf(NotFoundException.class);
-        verify(nodeExecutionClaimService, never()).compareAndSetStatus(any(), any(), any());
-    }
-
-    @Test
-    void decideGateAsSystem_signalFails_releasesTheClaim() {
-        doThrow(new IllegalStateException("temporal down")).when(workflowStub).signal(anyString(), any());
-
-        assertThatThrownBy(
-                        () -> service.decideGateAsSystem(runId, gateId, new SignalRequest("resume", null, null, null)))
-                .isInstanceOf(IllegalStateException.class);
-        verify(nodeExecutionClaimService)
-                .compareAndSetStatus(gateId, NodeExecutionStatus.running, NodeExecutionStatus.awaiting_human);
     }
 }

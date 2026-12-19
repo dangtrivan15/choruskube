@@ -1,6 +1,5 @@
 package com.choruskube.core.service;
 
-import com.choruskube.core.dto.StoryConflictResponse;
 import com.choruskube.core.dto.StoryRequest;
 import com.choruskube.core.dto.StoryResponse;
 import com.choruskube.core.dto.StorySpecResponse;
@@ -63,9 +62,6 @@ public interface StoryService {
     List<StorySpecVersionSummary> listSpecVersions(UUID id);
 
     StorySpecResponse getSpecVersion(UUID id, int version);
-
-    /** Conflicts whose Task run still waits on a Story revision, oldest first. */
-    List<StoryConflictResponse> listOpenConflicts(UUID id);
 
     StoryResponse update(UUID id, StoryUpdateRequest request);
 

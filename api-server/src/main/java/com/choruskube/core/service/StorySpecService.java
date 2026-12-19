@@ -1,24 +1,19 @@
 package com.choruskube.core.service;
 
 import com.choruskube.core.config.StoryDesignGraph;
-import com.choruskube.core.dto.StoryConflictResponse;
 import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.model.NodeExecution;
-import com.choruskube.core.model.StoryConflict;
 import com.choruskube.core.model.StorySpecVersion;
-import com.choruskube.core.model.Task;
 import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatusGroups;
 import com.choruskube.core.repository.NodeExecutionRepository;
-import com.choruskube.core.repository.StoryConflictRepository;
 import com.choruskube.core.repository.StoryRepository;
 import com.choruskube.core.repository.StorySpecVersionMetaView;
 import com.choruskube.core.repository.StorySpecVersionRepository;
 import com.choruskube.core.repository.StorySpecVersionReviewView;
 import com.choruskube.core.repository.StoryVersionView;
-import com.choruskube.core.repository.TaskRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import java.time.Instant;
 import java.util.Collection;
@@ -27,14 +22,11 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BinaryOperator;
-import java.util.function.Function;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -46,25 +38,19 @@ import org.springframework.transaction.annotation.Transactional;
 public class StorySpecService {
 
     private final StorySpecVersionRepository versionRepo;
-    private final StoryConflictRepository conflictRepo;
     private final StoryRepository storyRepo;
     private final WorkflowRunRepository runRepo;
     private final NodeExecutionRepository execRepo;
-    private final TaskRepository taskRepo;
 
     public StorySpecService(
             StorySpecVersionRepository versionRepo,
-            StoryConflictRepository conflictRepo,
             StoryRepository storyRepo,
             WorkflowRunRepository runRepo,
-            NodeExecutionRepository execRepo,
-            TaskRepository taskRepo) {
+            NodeExecutionRepository execRepo) {
         this.versionRepo = versionRepo;
-        this.conflictRepo = conflictRepo;
         this.storyRepo = storyRepo;
         this.runRepo = runRepo;
         this.execRepo = execRepo;
-        this.taskRepo = taskRepo;
     }
 
     @Transactional(readOnly = true)
@@ -212,47 +198,6 @@ public class StorySpecService {
     public Optional<NodeExecution> finalReview(UUID designRunId) {
         return execRepo.findFirstByWorkflowRunIdAndLabelAndStatusOrderByIterationDesc(
                 designRunId, StoryDesignGraph.REVIEW, NodeExecutionStatus.completed);
-    }
-
-    /**
-     * The Story's unreleased conflicts, oldest first, each with the Task whose run raised it and the
-     * status of the revision run it is assigned to.
-     */
-    @Transactional(readOnly = true)
-    public List<StoryConflictResponse> openConflicts(UUID storyId) {
-        List<StoryConflict> conflicts = conflictRepo.findByStoryIdAndReleasedAtIsNullOrderByCreatedAtAsc(storyId);
-        if (conflicts.isEmpty()) {
-            return List.of();
-        }
-        Set<UUID> runIds = conflicts.stream()
-                .flatMap(c -> Stream.of(c.getTaskRunId(), c.getRevisionRunId()))
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        Map<UUID, WorkflowRun> runById =
-                runRepo.findAllById(runIds).stream().collect(Collectors.toMap(WorkflowRun::getId, Function.identity()));
-        Set<UUID> taskIds = runById.values().stream()
-                .map(WorkflowRun::getTaskId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        Map<UUID, Task> taskById =
-                taskRepo.findAllById(taskIds).stream().collect(Collectors.toMap(Task::getId, Function.identity()));
-        return conflicts.stream()
-                .map(c -> {
-                    WorkflowRun taskRun = runById.get(c.getTaskRunId());
-                    UUID taskId = taskRun == null ? null : taskRun.getTaskId();
-                    Task task = taskId == null ? null : taskById.get(taskId);
-                    WorkflowRun revision = c.getRevisionRunId() == null ? null : runById.get(c.getRevisionRunId());
-                    return new StoryConflictResponse(
-                            c.getId(),
-                            c.getTaskRunId(),
-                            taskId,
-                            task == null ? null : task.getTitle(),
-                            c.getRaisedAgainstVersion(),
-                            c.getRevisionRunId(),
-                            revision == null ? null : revision.getStatus().name(),
-                            c.getCreatedAt());
-                })
-                .toList();
     }
 
     private List<WorkflowRun> openDesignRuns(Collection<UUID> storyIds) {

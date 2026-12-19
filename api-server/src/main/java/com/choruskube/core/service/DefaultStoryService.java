@@ -1,7 +1,6 @@
 package com.choruskube.core.service;
 
 import com.choruskube.core.dto.EpicResponse;
-import com.choruskube.core.dto.StoryConflictResponse;
 import com.choruskube.core.dto.StoryLatestRun;
 import com.choruskube.core.dto.StoryRequest;
 import com.choruskube.core.dto.StoryResponse;
@@ -250,14 +249,6 @@ public class DefaultStoryService implements StoryService {
         findOrThrow(id);
         authService.checkOrgAccess("story", id);
         return toSpecResponse(specService.version(id, version));
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<StoryConflictResponse> listOpenConflicts(UUID id) {
-        findOrThrow(id);
-        authService.checkOrgAccess("story", id);
-        return specService.openConflicts(id);
     }
 
     private static StorySpecResponse toSpecResponse(StorySpecVersion v) {

@@ -3,6 +3,7 @@ package com.choruskube.core.reconciler;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.choruskube.core.service.StorySpecLifecycleService;
@@ -26,23 +27,14 @@ class StorySpecReconcilerTest {
         reconciler = new StorySpecReconciler(lifecycle);
     }
 
-    /**
-     * Recording first lets a revision that just completed release its conflicts in the same pass;
-     * backfilling before conflicts lets a conflict-driven revision start against an already-captured
-     * version even when both land in the same tick.
-     */
     @Test
-    void reconcile_recordsThenBackfillsThenProcessesConflicts() {
-        when(lifecycle.recordCompletedDesigns()).thenReturn(2);
-        when(lifecycle.backfillReviews()).thenReturn(1);
-        when(lifecycle.processConflicts()).thenReturn(1);
-
+    void reconcileRecordsAndBackfillsOnly() {
         reconciler.reconcile();
 
         InOrder order = inOrder(lifecycle);
         order.verify(lifecycle).recordCompletedDesigns();
         order.verify(lifecycle).backfillReviews();
-        order.verify(lifecycle).processConflicts();
+        verifyNoMoreInteractions(lifecycle);
     }
 
     @Test
@@ -52,26 +44,14 @@ class StorySpecReconcilerTest {
         assertThatCode(reconciler::reconcile).doesNotThrowAnyException();
 
         verify(lifecycle).backfillReviews();
-        verify(lifecycle).processConflicts();
     }
 
     @Test
-    void reconcile_failingBackfillStep_doesNotSkipConflictProcessing() {
+    void reconcile_failingBackfillStep_isNotThrown() {
         when(lifecycle.backfillReviews()).thenThrow(new IllegalStateException("database unavailable"));
 
         assertThatCode(reconciler::reconcile).doesNotThrowAnyException();
 
         verify(lifecycle).recordCompletedDesigns();
-        verify(lifecycle).processConflicts();
-    }
-
-    @Test
-    void reconcile_failingConflictStep_isNotThrown() {
-        when(lifecycle.processConflicts()).thenThrow(new IllegalStateException("database unavailable"));
-
-        assertThatCode(reconciler::reconcile).doesNotThrowAnyException();
-
-        verify(lifecycle).recordCompletedDesigns();
-        verify(lifecycle).backfillReviews();
     }
 }

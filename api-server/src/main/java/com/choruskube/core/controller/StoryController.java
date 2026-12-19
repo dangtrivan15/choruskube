@@ -1,7 +1,6 @@
 package com.choruskube.core.controller;
 
 import com.choruskube.core.dto.RunResponse;
-import com.choruskube.core.dto.StoryConflictResponse;
 import com.choruskube.core.dto.StoryPriorityUpdateRequest;
 import com.choruskube.core.dto.StoryRequest;
 import com.choruskube.core.dto.StoryResponse;
@@ -124,12 +123,6 @@ public class StoryController {
     @GetMapping("/api/v1/stories/{id}/spec/versions/{version}")
     public StorySpecResponse getSpecVersion(@PathVariable UUID id, @PathVariable int version) {
         return service.getSpecVersion(id, version);
-    }
-
-    @PreAuthorize("@orgSecurity.canRead()")
-    @GetMapping("/api/v1/stories/{id}/conflicts")
-    public List<StoryConflictResponse> listOpenConflicts(@PathVariable UUID id) {
-        return service.listOpenConflicts(id);
     }
 
     @PreAuthorize("@orgSecurity.canOperate()")
