@@ -29,16 +29,15 @@ public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, UUID>,
             + NodeExecutionRepository.APPROVED_PLAN_PASS + ")";
 
     /**
-     * Closed runs whose tree retention may delete: not yet expired, and with no reader still due to
-     * read the tree — a run whose version has not captured its review, or a completed story run whose
-     * plan is still to be recorded. Both expirable queries share it, so the skips cannot diverge.
+     * Closed runs whose tree retention may delete: not yet expired, and not a completed story run whose
+     * plan the record has still to read from that tree. Both expirable queries share it, so the skips
+     * cannot diverge.
      */
     String EXPIRABLE = """
             select r.id from WorkflowRun r
             where r.status in :terminal
               and r.completedAt is not null
               and r.artifactsExpiredAt is null
-              and not exists (select 1 from StorySpecVersion v where v.runId = r.id and v.reviewCapturedAt is null)
               and not (r.storyId is not null
                        and r.status = :#{T(com.choruskube.core.model.enums.WorkflowRunStatus).completed}
                        and not exists (select 1 from StorySpecVersion v where v.runId = r.id)
