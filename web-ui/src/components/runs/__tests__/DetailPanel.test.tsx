@@ -884,7 +884,7 @@ describe("DetailPanel", () => {
           nodes: [
             { template_node_id: "plan", label: "plan", executor_type: "ai", is_entrypoint: true },
             { template_node_id: "supervisor", label: "supervisor", executor_type: "ai", is_entrypoint: false },
-            { template_node_id: "approve_plan", label: "approve_plan", executor_type: "human", is_entrypoint: false, decision_options: ["approved", "rereview"] },
+            { template_node_id: "approve_plan", label: "approve_plan", executor_type: "human", is_entrypoint: false, decision_options: ["approved", "redraft"] },
           ],
           edges: [
             { template_edge_id: "e1", source_node_id: "plan", target_node_id: "approve_plan", condition: "ready", kind: "forward" },
