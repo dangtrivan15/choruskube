@@ -92,7 +92,7 @@ run_rt env
 jq -n '{iteration: 9}' > "$WS/config.json"
 write_req "mock-runtime: flaky --succeed-after 2" 1
 run_rt env
-[ "$(r .outcome)" = error ] \
+[ "$(r .outcome)" = error ] && [[ "$(r .error)" == *"iteration 1 < 2"* ]] \
   && ok "run never reads /workspace/config.json" || fail "config.json read ($(cat "$RESULT" 2>/dev/null) $(cat "$TESTDIR/stderr"))"
 rm -f "$WS/config.json"
 

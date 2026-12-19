@@ -79,11 +79,9 @@ class E2eTestDataSeederTest extends SharedContextTest {
     @Test
     void serverStartedTemplatesResolveToSeededCopies() {
         E2eTemplateGraphIdResolver resolver = new E2eTemplateGraphIdResolver();
-        for (String graphId : List.of(GraphIds.STORY_RUN)) {
-            assertThat(templateRepo.findFirstByGraphIdOrderByVersionDesc(resolver.resolve(graphId)))
-                    .as("the copy %s resolves to", graphId)
-                    .isPresent();
-        }
+        assertThat(templateRepo.findFirstByGraphIdOrderByVersionDesc(resolver.resolve(GraphIds.STORY_RUN)))
+                .as("the copy the Story Run resolves to")
+                .isPresent();
     }
 
     @Test
