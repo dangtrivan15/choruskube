@@ -1,4 +1,4 @@
-apiVersion: v1
+apiVersion: archcanvas/v1
 project:
   name: ChorusKube
   description: "Open-source AI-agent workflow orchestrator. This canvas shows the separately deployable units and the external systems they call, nothing finer. Each first-party unit has a child canvas one zoom level down. Where each unit runs, and which edges cross a trust boundary, is in the zones at the end of this canvas. Any core install is run by one operator: the Docker Compose stacks (docker-compose.yaml, docker-compose.e2e.yaml), or a Worker running the Kubernetes executor in the operator's own cluster. Core treats agents as the operator's own on either, so both draw the same single trust zone. Context: README.md, ARCHITECTURE.md, docs/decisions/."
