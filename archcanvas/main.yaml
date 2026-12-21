@@ -1,4 +1,4 @@
-apiVersion: v1
+apiVersion: archcanvas/v1
 project:
   name: ChorusKube
   description: >-
