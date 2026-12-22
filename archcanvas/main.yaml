@@ -50,6 +50,15 @@ nodes:
     type: zone/environment
     displayName: The operator's install
     description: "A trusted single-operator environment, not a security boundary between the workloads it runs: an agent may reach any service, the database, Temporal and every object-store port included. The install is assumed to sit on a network its operator trusts. People who do not trust each other must not share one; keeping untrusted agents apart is the job of a deployment built for that, with its own controls. Nothing in the install enforces a boundary, on purpose: SECURITY.md's threat model says there is none."
+    contains:
+      - web-ui
+      - api-server
+      - orchestrator
+      - worker
+      - agent-workload
+      - postgres
+      - temporal
+      - object-store
     trust: operator
     enforcedBy: []
     decision: SECURITY.md
@@ -121,7 +130,7 @@ edges:
     to:
       node: api-server
     protocol: HTTP
-    label: "Forwards an agent's /internal calls (presign requests, decisions, roadmap proposals, pull-request and repo-base records) with the Worker's own credential, for a live node of its run"
+    label: Forwards an agent's /internal calls (presign requests, decisions, roadmap proposals, pull-request and repo-base records) with the Worker's own credential, for a live node of its run
   - from:
       node: worker
     to:
@@ -161,4 +170,3 @@ edges:
 trustLevels:
   - external
   - operator
-default: operator
