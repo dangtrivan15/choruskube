@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.StorySpecFixtures;
+import com.choruskube.core.TaskRunFixtures;
 import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.dto.CreateDependencyRequest;
 import com.choruskube.core.dto.DependencyEdgeResponse;
@@ -32,7 +33,6 @@ import com.choruskube.core.model.enums.WorkItemStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
 import com.choruskube.core.observability.AuditSink;
 import com.choruskube.core.repository.GitRepoRepository;
-import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.TaskRepository;
 import com.choruskube.core.repository.WorkItemDependencyRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
@@ -74,9 +74,6 @@ public class DefaultStoryServiceTest extends SharedContextTest {
 
     @Autowired
     private WorkflowRunRepository runRepo;
-
-    @Autowired
-    private GraphTemplateRepository templateRepo;
 
     @Autowired
     private WorkItemDependencyService dependencyService;
@@ -269,26 +266,6 @@ public class DefaultStoryServiceTest extends SharedContextTest {
 
         // Only the blocker itself is startable; the Task it blocks is not.
         assertThat(result)
-                .singleElement()
-                .extracting(StoryResponse::readyTaskCount)
-                .isEqualTo(1L);
-    }
-
-    @Test
-    void list_readyTaskCount_isZeroUntilTheStorysSpecIsApproved() {
-        EpicResponse epic = makeEpic("https://github.com/test/story-ready-count-undesigned.git");
-        StoryResponse story = service.create(epic.id(), new StoryRequest("S", "D"));
-        taskService.create(story.id(), new TaskRequest("Waiting on design", "D"));
-
-        assertThat(service.list(epic.id()))
-                .singleElement()
-                .extracting(StoryResponse::readyTaskCount)
-                .isEqualTo(0L);
-
-        entityManager.flush();
-        StorySpecFixtures.approve(jdbc, story.id());
-
-        assertThat(service.list(epic.id()))
                 .singleElement()
                 .extracting(StoryResponse::readyTaskCount)
                 .isEqualTo(1L);
@@ -791,10 +768,7 @@ public class DefaultStoryServiceTest extends SharedContextTest {
 
     private UUID finishedTaskRun(UUID taskId) {
         WorkflowRun run = new WorkflowRun();
-        run.setGraphTemplateId(templateRepo
-                .findFirstByGraphIdOrderByVersionDesc(GraphIds.TASK_DELIVERY)
-                .orElseThrow()
-                .getId());
+        run.setGraphTemplateId(TaskRunFixtures.templateId(jdbc, GraphIds.TASK_DELIVERY));
         run.setStatus(WorkflowRunStatus.failed);
         run.setTaskId(taskId);
         return runRepo.saveAndFlush(run).getId();

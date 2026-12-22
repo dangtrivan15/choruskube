@@ -1,19 +1,25 @@
 package com.choruskube.core.e2e;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.choruskube.core.CommittedFixtureCleaner;
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.config.GraphIds;
-import com.choruskube.core.dto.SignalRequest;
 import com.choruskube.core.model.GitRepo;
+import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.NodeExecution;
+import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.NodeExecutionStatus;
+import com.choruskube.core.model.enums.WorkflowRunStatus;
 import com.choruskube.core.repository.GateStampRepository;
 import com.choruskube.core.repository.GitRepoRepository;
 import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.NodeExecutionRepository;
+import com.choruskube.core.repository.TemplateNodeRepository;
+import com.choruskube.core.repository.WorkflowRunRepository;
 import com.choruskube.core.service.RunScopeBinder;
 import com.choruskube.core.service.RunService;
 import com.choruskube.core.util.RepoNameUtil;
@@ -22,6 +28,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowStub;
 import java.util.*;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -29,6 +36,7 @@ import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -63,16 +71,32 @@ public class HumanGateDecisionFlowTest extends SharedContextTest {
     @Autowired
     private RunScopeBinder runScopeBinder;
 
+    @Autowired
+    private TemplateNodeRepository templateNodeRepo;
+
+    @Autowired
+    private WorkflowRunRepository runRepo;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
     private WorkflowStub mockStub;
+    private CommittedFixtureCleaner cleaner;
 
     @BeforeEach
     void setUp() {
+        cleaner = new CommittedFixtureCleaner(jdbc);
         mockStub = Mockito.mock(WorkflowStub.class);
         Mockito.when(workflowClient.newUntypedWorkflowStub(
                         ArgumentMatchers.anyString(), ArgumentMatchers.any(WorkflowOptions.class)))
                 .thenReturn(mockStub);
         Mockito.when(workflowClient.newUntypedWorkflowStub(ArgumentMatchers.anyString()))
                 .thenReturn(mockStub);
+    }
+
+    @AfterEach
+    void removeTrackedRuns() {
+        cleaner.deleteAll();
     }
 
     /**
@@ -164,6 +188,49 @@ public class HumanGateDecisionFlowTest extends SharedContextTest {
         Mockito.verify(mockStub, Mockito.never()).signal(ArgumentMatchers.anyString(), ArgumentMatchers.any());
     }
 
+    /**
+     * A rejection reaches the workflow only with its reason: completed without one, the gate is refused
+     * and its run stalls. The Roadmap Provisioner's gate is the seeded one with a "rejected" decision.
+     */
+    @Test
+    void signal_rejectionWithoutFeedback_refusedWith400AndTheRunStillAwaitsThePerson() throws Exception {
+        GraphTemplate provisioner = templateRepo
+                .findFirstByGraphIdOrderByVersionDesc(GraphIds.ROADMAP_PROVISIONER)
+                .orElseThrow();
+        UUID gateNode = templateNodeRepo.findByGraphTemplateId(provisioner.getId()).stream()
+                .filter(n -> "roadmap_human_gate".equals(n.getLabel()))
+                .findFirst()
+                .orElseThrow()
+                .getId();
+        WorkflowRun run = new WorkflowRun();
+        run.setGraphTemplateId(provisioner.getId());
+        run.setStatus(WorkflowRunStatus.awaiting_human);
+        run.setExternalRunId("rejection-feedback-" + UUID.randomUUID());
+        run.setInputs("{}");
+        UUID runId = cleaner.trackWorkflowRun(runRepo.save(run).getId());
+        UUID execId = createAwaitingHumanExec(new RunWithHumanNode(runId, gateNode));
+
+        List<String> blanks = Arrays.asList(null, "", "  \n\t ");
+        for (String feedback : blanks) {
+            Map<String, String> body = new HashMap<>();
+            body.put("decision", "Rejected");
+            body.put("feedback", feedback);
+            mockMvc.perform(post("/api/v1/runs/" + runId + "/nodes/" + execId + "/signal")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(body)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().string(containsString("A rejection needs feedback")));
+        }
+
+        NodeExecution gate = execRepo.findById(execId).orElseThrow();
+        assertThat(gate.getStatus()).isEqualTo(NodeExecutionStatus.awaiting_human);
+        assertThat(gate.getDecision()).isNull();
+        assertThat(gate.getResult()).isNull();
+        assertThat(gateStampRepo.findByWorkflowRunIdOrderByCreatedAtAsc(runId)).isEmpty();
+        assertThat(runRepo.findById(runId).orElseThrow().getStatus()).isEqualTo(WorkflowRunStatus.awaiting_human);
+        Mockito.verify(mockStub, Mockito.never()).signal(ArgumentMatchers.anyString(), ArgumentMatchers.any());
+    }
+
     @Test
     void signal_feedbackAtCapNullOrEmpty_accepted() throws Exception {
         var run = createRunWithHumanGate();
@@ -200,33 +267,6 @@ public class HumanGateDecisionFlowTest extends SharedContextTest {
                         .content(objectMapper.writeValueAsString(Map.of("decision", "approved", "feedback", ""))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.outcome").value("finalizing"));
-    }
-
-    @Test
-    void decideGateAsSystem_signalsOversizedFeedbackWhole() throws Exception {
-        var run = createRunWithHumanGate();
-        UUID execId = createAwaitingHumanExec(run);
-
-        // Built in the same shape RunService#recheckStoryVersion builds its guidance: a fixed
-        // guidance line, then the re-check's reviewer-note header, then 20000 characters of
-        // reviewer feedback — storyVersionGuidance itself is package-private to
-        // com.choruskube.core.service and cannot be called from this package.
-        String fixedGuidanceLine = "The Story spec moved from v1 to v2 since this Task planned. Read the Revisions"
-                + " entries for v2 through v2 in /workspace/in/run_input/story_spec.md and check this change"
-                + " against them.";
-        String reviewerNoteHeader = "\n\n## Reviewer's note with the approval\n\n";
-        String oversizedFeedback = fixedGuidanceLine + reviewerNoteHeader + "x".repeat(20000);
-        assertThat(oversizedFeedback.length()).isGreaterThan(20000);
-
-        SignalRequest request = new SignalRequest("redraft", oversizedFeedback, null, null);
-        runScopeBinder.runInScopeOf(run.runId(), () -> runService.decideGateAsSystem(run.runId(), execId, request));
-
-        // A request the system builds for itself never passes through @Valid, so the whole,
-        // over-cap text reaches the Temporal signal unmodified.
-        ArgumentCaptor<Object> captor = ArgumentCaptor.forClass(Object.class);
-        Mockito.verify(mockStub).signal(ArgumentMatchers.eq("human-decision-" + execId), captor.capture());
-        assertThat(objectMapper.valueToTree(captor.getValue()).get("feedback").asText())
-                .isEqualTo(oversizedFeedback);
     }
 
     @Test

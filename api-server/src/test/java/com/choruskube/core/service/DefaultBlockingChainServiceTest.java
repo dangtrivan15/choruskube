@@ -66,7 +66,8 @@ class DefaultBlockingChainServiceTest {
                 0,
                 Instant.now(),
                 Instant.now(),
-                "medium");
+                "medium",
+                null);
     }
 
     private static WorkItemDependency edge(UUID blockingId, UUID blockedId) {

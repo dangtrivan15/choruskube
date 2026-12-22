@@ -1,28 +1,22 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import {
   ArrowLeft,
   Trash2,
   Pencil,
-  Play,
   CheckCircle2,
   GitBranch,
   Layers,
-  Sparkles,
   PackageCheck,
 } from "lucide-react";
 import Authorized from "@/components/Authorized";
-import { apiErrorMessage } from "@/lib/api";
-import { useTask, useDeleteTask, useStartTask, useCompleteTask } from "@/hooks/useTasks";
+import { isTerminalRunStatus } from "@/lib/runStatus";
+import { useTask, useDeleteTask, useCompleteTask } from "@/hooks/useTasks";
 import { useStory } from "@/hooks/useStories";
-import { useDesignStory } from "@/hooks/useStorySpec";
 import { useTaskRuns } from "@/hooks/useTaskRuns";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
-import { useBlockingChain } from "@/hooks/useBlockingChain";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import {
   Dialog,
@@ -36,40 +30,12 @@ import TaskRunHistoryList from "@/components/roadmap/TaskRunHistoryList";
 import EditTaskDialog from "@/components/roadmap/EditTaskDialog";
 import CloseTaskAsDeliveredDialog from "@/components/roadmap/CloseTaskAsDeliveredDialog";
 import LevelBadge from "@/components/roadmap/LevelBadge";
+import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import PageHeader from "@/components/layout/PageHeader";
-import type { StoryResponse } from "@/lib/types";
 
 /**
- * The server's refusal reasons for a start, in its precedence (StoryDesignReadiness), read off the
- * Story because neither the Task nor its blocking chain carries them. An unloaded Story holds nothing
- * back: the server still refuses, and the start dialog shows why.
- */
-function storySpecStartReason(story: StoryResponse | undefined): string | null {
-  if (!story) return null;
-  if (story.specVersion == null) return "Story spec not approved yet";
-  if (story.specUnderRevision) return "Story spec under revision";
-  return null;
-}
-
-const ENDED_RUN_STATUSES = new Set(["completed", "failed", "cancelled"]);
-
-function statusBadge(status: string) {
-  switch (status) {
-    case "backlog":
-      return <Badge variant="outline">backlog</Badge>;
-    case "in_progress":
-      return <Badge variant="secondary">in progress</Badge>;
-    case "done":
-      return <Badge variant="default">done</Badge>;
-    default:
-      return <Badge variant="outline">{status}</Badge>;
-  }
-}
-
-/**
- * Task detail — the leaf of the hierarchy. Shows the Task itself, its full
- * run history, and Start/Restart/Complete actions gated on the
- * same rules the flat Roadmap used to apply to a proposal.
+ * Task detail — the leaf of the hierarchy. Shows the Task itself and its full
+ * run history. A Task runs with its Story, so a run starts from the Story.
  */
 export default function TaskDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -84,26 +50,11 @@ export default function TaskDetailPage() {
   // Task route/DTO carry `storyId` but not the `epicId` the Story route also needs.
   const { data: parentStory } = useStory(task?.storyId);
   const { data: runsPage, isLoading: runsLoading } = useTaskRuns(id);
-  // `useTask` never populates `readiness` on this single-item read path (DefaultTaskService
-  // documents `get`/`create`/`update`/`start` all pass `readiness = null`; only `list()` and the
-  // graph view compute it) — so whether Start/Restart is safe to click can't be read off `task`
-  // at all. The blocking-chain endpoint is the one read path that answers it here, and doubles as
-  // the tooltip content when it says no. Called unconditionally (`id` may still be undefined on
-  // first render) so hook order stays stable, same as `useStory` above.
-  const chainQuery = useBlockingChain("task", id ?? "", !!id);
-  const isBlocked = chainQuery.data?.readiness === "BLOCKED";
-  const specReason = storySpecStartReason(parentStory);
-  const openDesignRunId = parentStory?.openDesignRunId ?? null;
-  const startDisabled = isBlocked || specReason != null;
   const deleteTask = useDeleteTask(task?.storyId ?? "");
-  const startTask = useStartTask();
   const completeTask = useCompleteTask();
-  const designStory = useDesignStory();
-  const startReasonId = useId();
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
-  const [startOpen, setStartOpen] = useState(false);
   const [closeDeliveredOpen, setCloseDeliveredOpen] = useState(false);
 
   function handleDelete() {
@@ -114,11 +65,6 @@ export default function TaskDetailPage() {
         navigate(-1);
       },
     });
-  }
-
-  function handleStart() {
-    if (!id) return;
-    startTask.mutate(id, { onSuccess: () => setStartOpen(false) });
   }
 
   function handleComplete() {
@@ -135,18 +81,14 @@ export default function TaskDetailPage() {
     );
   }
 
-  const canRestart =
-    task.status === "in_progress" &&
-    task.latestRunStatus != null &&
-    (task.latestRunStatus === "failed" || task.latestRunStatus === "cancelled");
-
   const canComplete = task.status === "in_progress" && task.latestRunStatus === "completed";
 
   const canCloseDelivered =
-    task.status === "backlog" ||
-    (task.status === "in_progress" &&
-      task.latestRunStatus != null &&
-      ENDED_RUN_STATUSES.has(task.latestRunStatus));
+    task.storyRun == null &&
+    (task.status === "backlog" ||
+      (task.status === "in_progress" &&
+        task.latestRunStatus != null &&
+        isTerminalRunStatus(task.latestRunStatus)));
 
   const sp = task.softwareProject;
   const Icon = sp.type === "repo_group" ? Layers : GitBranch;
@@ -169,48 +111,6 @@ export default function TaskDetailPage() {
     </Button>
   );
 
-  // A disabled native <button> receives no pointer events (`disabled:pointer-events-none`), so the
-  // Tooltip's hover trigger is a wrapping <span>: hovering where the button sits still reaches it.
-  function renderStartTrigger(testId: string, label: string) {
-    const button = (
-      <Button
-        data-testid={testId}
-        size="sm"
-        onClick={() => setStartOpen(true)}
-        disabled={startDisabled}
-        aria-describedby={startDisabled ? startReasonId : undefined}
-      >
-        <Play className="size-4" />
-        {label}
-      </Button>
-    );
-    if (!startDisabled) return button;
-    return (
-      <Tooltip>
-        <TooltipTrigger data-testid={`${testId}-tooltip-trigger`} render={<span className="inline-flex" />}>
-          {button}
-        </TooltipTrigger>
-        <TooltipContent data-testid="task-start-blocked-tooltip">
-          {specReason && (
-            <p data-testid="task-start-spec-reason" className="font-medium">
-              {specReason}
-            </p>
-          )}
-          {isBlocked && (
-            <>
-              <p className="font-medium">Blocked by</p>
-              <ul className="list-disc pl-4">
-                {(chainQuery.data?.blockedBy ?? []).map((blocker) => (
-                  <li key={`${blocker.itemType}-${blocker.itemId}`}>{blocker.title}</li>
-                ))}
-              </ul>
-            </>
-          )}
-        </TooltipContent>
-      </Tooltip>
-    );
-  }
-
   return (
     <div className="min-w-0 space-y-6 p-4 md:p-6 max-w-3xl">
       <Link
@@ -228,7 +128,9 @@ export default function TaskDetailPage() {
             {task.title}
           </h2>
           <div className="flex flex-wrap items-center gap-2">
-            <span data-testid="task-detail-status">{statusBadge(task.status)}</span>
+            <span data-testid="task-detail-status">
+              <TaskStatusBadge status={task.status} storyRun={task.storyRun} linkRun />
+            </span>
             <span
               data-testid="task-software-project-chip"
               className="inline-flex items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-1 text-xs font-medium"
@@ -245,11 +147,24 @@ export default function TaskDetailPage() {
         <MarkdownViewer content={task.description} maxHeight="max-h-72" />
       </div>
 
+      {task.status === "backlog" && task.storyRun == null && (
+        <p data-testid="task-runs-with-story" className="text-sm text-muted-foreground">
+          {parentStory?.latestRun != null && !isTerminalRunStatus(parentStory.latestRun.status) ? (
+            <>
+              This Task joins its <Link to={backTo} className="underline">Story</Link>'s next run.
+            </>
+          ) : (
+            <>
+              A Task runs with its Story. Start a run from the <Link to={backTo} className="underline">Story</Link>.
+            </>
+          )}
+        </p>
+      )}
+
       <div className="flex flex-wrap gap-2 pt-2 border-t">
         {task.status === "backlog" && (
           <>
             <Authorized require="canOperate">
-              {renderStartTrigger("task-start-button", "Start")}
               {closeDeliveredButton}
             </Authorized>
             <Authorized require="canAdmin">
@@ -276,7 +191,6 @@ export default function TaskDetailPage() {
         )}
         {task.status === "in_progress" && (
           <Authorized require="canOperate">
-            {canRestart && renderStartTrigger("task-restart-button", "Restart")}
             <Button
               data-testid="task-complete-button"
               size="sm"
@@ -290,43 +204,6 @@ export default function TaskDetailPage() {
           </Authorized>
         )}
       </div>
-      {startDisabled && (task.status === "backlog" || canRestart) && (
-        <div data-testid="task-start-reason" className="space-y-2 text-sm text-muted-foreground">
-          <div id={startReasonId} className="space-y-1">
-            {specReason && (
-              <p>
-                {specReason}.
-                {openDesignRunId && (
-                  <>
-                    {" "}A{" "}
-                    <Link to={`/runs/${openDesignRunId}`} className="underline">
-                      {parentStory?.specUnderRevision ? "revision run" : "Story Design run"}
-                    </Link>{" "}
-                    is {parentStory?.specUnderRevision ? "reworking" : "drafting"} it.
-                  </>
-                )}
-              </p>
-            )}
-            {isBlocked && (
-              <p>Blocked by: {(chainQuery.data?.blockedBy ?? []).map((blocker) => blocker.title).join(", ")}</p>
-            )}
-          </div>
-          {parentStory && parentStory.specVersion == null && !openDesignRunId && (
-            <Authorized require="canOperate">
-              <Button
-                data-testid="task-design-story-button"
-                size="sm"
-                variant="outline"
-                onClick={() => designStory.mutate(parentStory.id)}
-                disabled={designStory.isPending}
-              >
-                <Sparkles className="size-4" />
-                {designStory.isPending ? "Starting..." : "Design Story"}
-              </Button>
-            </Authorized>
-          )}
-        </div>
-      )}
       {completeTask.isError && (
         <p className="text-sm text-destructive">Failed to complete.</p>
       )}
@@ -374,37 +251,6 @@ export default function TaskDetailPage() {
               disabled={deleteTask.isPending}
             >
               {deleteTask.isPending ? "Deleting..." : "Delete"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog
-        open={startOpen}
-        onOpenChange={(open) => {
-          setStartOpen(open);
-          if (!open) startTask.reset();
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Start Task Delivery</DialogTitle>
-            <DialogDescription>
-              This will create a workflow run for &ldquo;{task.title}&rdquo; using the selected
-              repository. Continue?
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            {startTask.isError && (
-              <p data-testid="start-task-error" className="text-sm text-destructive mr-auto">
-                {apiErrorMessage(startTask.error, "Failed to start. Check that the repository is valid.")}
-              </p>
-            )}
-            <Button variant="ghost" onClick={() => setStartOpen(false)}>
-              Cancel
-            </Button>
-            <Button data-testid="start-task-confirm" onClick={handleStart} disabled={startTask.isPending}>
-              {startTask.isPending ? "Starting..." : "Start Run"}
             </Button>
           </DialogFooter>
         </DialogContent>

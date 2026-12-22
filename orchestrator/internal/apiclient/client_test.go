@@ -108,6 +108,28 @@ func TestUpdateWorkflowRunStatus(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestPutEdgeStates(t *testing.T) {
+	runID, edgeA, edgeB := uuid.New(), uuid.New(), uuid.New()
+
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPut, r.Method)
+		assert.Equal(t, "/internal/runs/"+runID.String()+"/edge-states", r.URL.Path)
+		assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		assert.JSONEq(t, fmt.Sprintf(
+			`{"edges":[{"templateEdgeId":"%s","state":"arrived"},{"templateEdgeId":"%s","state":"not_yet"}]}`,
+			edgeA, edgeB), string(body))
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	err := client.PutEdgeStates(context.Background(), runID, []state.EdgeStateEntry{
+		{TemplateEdgeID: edgeA, State: "arrived"},
+		{TemplateEdgeID: edgeB, State: "not_yet"},
+	})
+	require.NoError(t, err)
+}
+
 func TestGetGraphRuntime(t *testing.T) {
 	runID := uuid.New()
 	snapshot := `{"nodes":[],"edges":[]}`
@@ -128,17 +150,23 @@ func TestGetGraphRuntime(t *testing.T) {
 func TestGetBranchCleanupPlan_DecodesTheJavaShapedBody(t *testing.T) {
 	runID := uuid.New()
 	repoID := uuid.New()
+	webID := uuid.New()
+	taskID := uuid.New()
 
 	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodGet, r.Method)
 		assert.Equal(t, "/internal/runs/"+runID.String()+"/branch-cleanup-plan", r.URL.Path)
-		fmt.Fprintf(w, `{"repos":[{"gitRepoId":"%s","ownerRepo":"acme/api","defaultBranch":"main"}]}`, repoID)
+		fmt.Fprintf(w, `{"repos":[{"gitRepoId":"%s","ownerRepo":"acme/api","defaultBranch":"main","mergedTaskIds":["%s"]},
+			{"gitRepoId":"%s","ownerRepo":"acme/web","defaultBranch":"main","mergedTaskIds":[]}]}`, repoID, taskID, webID)
 	})
 
 	plan, err := client.GetBranchCleanupPlan(context.Background(), runID)
 	require.NoError(t, err)
 	assert.Equal(t, BranchCleanupPlanResponse{
-		Repos: []BranchCleanupPlanRepo{{GitRepoID: repoID, OwnerRepo: "acme/api", DefaultBranch: "main"}},
+		Repos: []BranchCleanupPlanRepo{
+			{GitRepoID: repoID, OwnerRepo: "acme/api", DefaultBranch: "main", MergedTaskIDs: []uuid.UUID{taskID}},
+			{GitRepoID: webID, OwnerRepo: "acme/web", DefaultBranch: "main", MergedTaskIDs: []uuid.UUID{}},
+		},
 	}, plan)
 }
 
@@ -1090,4 +1118,21 @@ func TestGateFinalize_TheContextStillBoundsTheCall(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestGetNodeDecision_ConflictIsNonRetryableWithTheBody(t *testing.T) {
+	refusal := "Cannot finish with 'built': x"
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "true", r.URL.Query().Get("enforce"))
+		w.WriteHeader(http.StatusConflict)
+		w.Write([]byte(refusal))
+	})
+
+	_, err := client.GetNodeDecision(context.Background(), uuid.New(), uuid.New())
+
+	appErr, ok := err.(*temporal.ApplicationError)
+	require.Truef(t, ok, "want the *ApplicationError itself, got %T: %v", err, err)
+	assert.True(t, appErr.NonRetryable())
+	assert.Equal(t, DecisionRefusedType, appErr.Type())
+	assert.Equal(t, refusal, appErr.Message())
 }

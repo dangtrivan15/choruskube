@@ -4,11 +4,14 @@ import static org.assertj.core.api.Assertions.*;
 
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.model.GraphTemplate;
+import com.choruskube.core.model.TemplateNode;
+import com.choruskube.core.model.enums.EdgeKind;
 import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.NodeDefinitionRepository;
 import com.choruskube.core.repository.TemplateEdgeRepository;
 import com.choruskube.core.repository.TemplateNodeRepository;
 import com.choruskube.core.service.GraphValidationService;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -40,7 +43,7 @@ class BaseRoadmapProvisionerSeederTest extends SharedContextTest {
         assertThat(template).isPresent();
         assertThat(template.get().getGraphId()).isEqualTo("roadmap-provisioner");
         assertThat(template.get().getVersion()).isEqualTo(BaseRoadmapProvisionerSeeder.VERSION);
-        assertThat(BaseRoadmapProvisionerSeeder.VERSION).isEqualTo(19);
+        assertThat(BaseRoadmapProvisionerSeeder.VERSION).isEqualTo(20);
     }
 
     @Test
@@ -131,10 +134,10 @@ class BaseRoadmapProvisionerSeederTest extends SharedContextTest {
     }
 
     @Test
-    void templateHasTwoNodesAndTwoEdges() {
+    void templateHasThreeNodesAndThreeEdges() {
         var template = templateRepo.findByName("Roadmap Provisioner").orElseThrow();
-        assertThat(templateNodeRepo.findByGraphTemplateId(template.getId())).hasSize(2);
-        assertThat(edgeRepo.findByGraphTemplateId(template.getId())).hasSize(2);
+        assertThat(templateNodeRepo.findByGraphTemplateId(template.getId())).hasSize(3);
+        assertThat(edgeRepo.findByGraphTemplateId(template.getId())).hasSize(3);
     }
 
     @Test
@@ -149,33 +152,34 @@ class BaseRoadmapProvisionerSeederTest extends SharedContextTest {
     @Test
     void edgesHaveCorrectConditions() {
         var template = templateRepo.findByName("Roadmap Provisioner").orElseThrow();
+        var nodes = templateNodeRepo.findByGraphTemplateId(template.getId());
+        var labels = nodes.stream().collect(Collectors.toMap(TemplateNode::getId, TemplateNode::getLabel));
         var edges = edgeRepo.findByGraphTemplateId(template.getId());
 
-        // One unconditional edge (Analyzer → Human Gate)
-        assertThat(edges.stream().filter(e -> e.getCondition() == null).count()).isEqualTo(1);
-        // One rejected edge (Human Gate → Analyzer)
-        assertThat(edges.stream()
-                        .filter(e -> "rejected".equals(e.getCondition()))
-                        .count())
-                .isEqualTo(1);
-        // No "approved" edge at all — v13 makes "approved" a terminal_decisions entry
-        // instead, not an edge to a third node.
-        assertThat(edges.stream()
-                        .filter(e -> "approved".equals(e.getCondition()))
-                        .count())
-                .isEqualTo(0);
+        assertThat(edges).hasSize(3);
+        assertThat(edges).anySatisfy(e -> {
+            assertThat(labels.get(e.getSourceNodeId())).isEqualTo("roadmap_analyzer");
+            assertThat(labels.get(e.getTargetNodeId())).isEqualTo("roadmap_human_gate");
+            assertThat(e.getCondition()).isNull();
+            assertThat(e.getKind()).isEqualTo(EdgeKind.forward);
+        });
+        assertThat(edges).anySatisfy(e -> {
+            assertThat(labels.get(e.getSourceNodeId())).isEqualTo("roadmap_human_gate");
+            assertThat(labels.get(e.getTargetNodeId())).isEqualTo("roadmap_analyzer");
+            assertThat(e.getCondition()).isEqualTo("rejected");
+            assertThat(e.getKind()).isEqualTo(EdgeKind.send_back);
+        });
+        assertThat(edges).anySatisfy(e -> {
+            assertThat(labels.get(e.getSourceNodeId())).isEqualTo("roadmap_human_gate");
+            assertThat(labels.get(e.getTargetNodeId())).isEqualTo("end");
+            assertThat(e.getCondition()).isEqualTo("approved");
+            assertThat(e.getKind()).isEqualTo(EdgeKind.end);
+        });
     }
 
     @Test
     void seededTemplatePassesGraphValidation() {
-        // RunService.startRun() runs every graph through GraphValidationService before
-        // allowing a run to start — a template that seeds successfully but fails this
-        // check can never actually be run. Rule 3 (terminal node check) predates the
-        // terminal_decisions capability and originally only recognized a literal
-        // zero-outgoing-edge node as terminal, which this template's gate (approved has no
-        // edge, only terminal_decisions; rejected loops back to the analyzer) never has —
-        // exercising the real seeded template here, not just its DB rows in isolation,
-        // is what would have caught that gap.
+        // RunService.startRun() validates every graph; exercise the real seeded template, not just its rows.
         var template = templateRepo.findByName("Roadmap Provisioner").orElseThrow();
         var nodes = templateNodeRepo.findByGraphTemplateId(template.getId());
         var edges = edgeRepo.findByGraphTemplateId(template.getId());
@@ -186,7 +190,7 @@ class BaseRoadmapProvisionerSeederTest extends SharedContextTest {
     }
 
     @Test
-    void humanGateHasTerminalDecisionsAndMaterializeConfig() throws Exception {
+    void humanGateMaterializesAndHasNoTerminalDecisions() throws Exception {
         var template = templateRepo.findByName("Roadmap Provisioner").orElseThrow();
         var humanGate = templateNodeRepo.findByGraphTemplateId(template.getId()).stream()
                 .filter(n -> "roadmap_human_gate".equals(n.getLabel()))
@@ -198,7 +202,7 @@ class BaseRoadmapProvisionerSeederTest extends SharedContextTest {
         // the exact text written by the seeder is not what comes back on read.
         var objectMapper = new com.fasterxml.jackson.databind.ObjectMapper();
         var configOverrides = objectMapper.readTree(humanGate.getConfigOverrides());
-        assertThat(configOverrides.get("terminal_decisions").toString()).isEqualTo("[\"approved\"]");
+        assertThat(configOverrides.has("terminal_decisions")).isFalse();
         assertThat(configOverrides.get("materialize").asText()).isEqualTo("roadmap_candidates");
         assertThat(humanGate.getRequiredInputArtifacts()).contains("roadmap_candidates.json");
     }

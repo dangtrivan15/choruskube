@@ -218,6 +218,7 @@ describe("statusTone", () => {
     ["awaiting_retry", "warning"],
     ["paused", "accent"],
     ["cancelled", "neutral"],
+    ["blocked", "neutral"],
     ["pending", "neutral"],
     ["some_future_status", "neutral"],
   ];

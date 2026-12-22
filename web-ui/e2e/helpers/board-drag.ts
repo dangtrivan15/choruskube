@@ -11,6 +11,8 @@ export interface BoardDrag {
   target: Locator;
   /** Matches the response of the write this card's drop sends. */
   isWrite: (response: Response) => boolean;
+  /** How long to wait for that write; a drop the board refuses on its own sends none. */
+  writeTimeoutMs?: number;
 }
 
 /**
@@ -21,7 +23,7 @@ export interface BoardDrag {
  * Any other pick-up is cancelled with Escape, which reaches `onDragCancel`, never `onDragEnd`.
  */
 export async function dragBoardCard(
-  { card, grip, target, isWrite }: BoardDrag,
+  { card, grip, target, isWrite, writeTimeoutMs = 30_000 }: BoardDrag,
   attempts = 3,
 ): Promise<Response> {
   const page = card.page();
@@ -60,7 +62,7 @@ export async function dragBoardCard(
       targetBox.y + Math.min(40, targetBox.height / 2),
       { steps: 10 },
     );
-    const write = page.waitForResponse(isWrite, { timeout: 30_000 });
+    const write = page.waitForResponse(isWrite, { timeout: writeTimeoutMs });
     write.catch(() => {});
     await page.mouse.up();
     return await write;

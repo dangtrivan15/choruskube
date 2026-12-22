@@ -6,7 +6,8 @@ import java.util.UUID;
 
 /**
  * @param autopilotId set when the Autopilot started this run, null when a person did
- * @param storySpecVersion the Story spec version a Task Delivery run planned against; null on other runs
+ * @param storySpecVersion the Story spec version an older per-Task run planned against; no run started now
+ *     sets it
  */
 public record RunSummary(
         UUID id,

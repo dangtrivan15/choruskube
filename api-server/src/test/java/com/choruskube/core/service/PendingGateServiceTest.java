@@ -50,7 +50,8 @@ class PendingGateServiceTest {
                 new com.choruskube.core.scope.NoOpScopeProvider(),
                 new DecisionOptionsResolver(),
                 Mockito.mock(RoadmapCandidatesArtifactResolver.class),
-                new EscalationContextResolver(artifactResolutionService, artifactService));
+                new EscalationContextResolver(artifactResolutionService, artifactService),
+                null); // storyRunTasks
     }
 
     /** The two IDs a test needs to stub {@code artifactService.getArtifactContent(...)}. */
@@ -350,7 +351,8 @@ class PendingGateServiceTest {
                 new com.choruskube.core.scope.NoOpScopeProvider(),
                 new DecisionOptionsResolver(),
                 Mockito.mock(RoadmapCandidatesArtifactResolver.class),
-                new EscalationContextResolver(mockResolutionService, artifactService));
+                new EscalationContextResolver(mockResolutionService, artifactService),
+                null); // storyRunTasks
 
         String snapshot = """
                 {"nodes": [{"template_node_id": "%s", "label": "Gate"}], "edges": []}
@@ -649,5 +651,92 @@ class PendingGateServiceTest {
         assertThat(gates)
                 .singleElement()
                 .satisfies(g -> assertThat(g.escalation().category()).isEqualTo("environment"));
+    }
+
+    /** impl → review → final, with the Supervisor's generated edges as the seeders store them. */
+    private record SupervisorTemplate(UUID runId, UUID impl, UUID review, UUID supervisor, UUID finalGate) {
+        String snapshot() {
+            return """
+                    {"nodes": [
+                      {"template_node_id": "%1$s", "label": "impl", "executor_type": "ai"},
+                      {"template_node_id": "%2$s", "label": "review", "executor_type": "ai"},
+                      {"template_node_id": "%3$s", "label": "supervisor", "executor_type": "human", "config_overrides": {"routing_hub": true}},
+                      {"template_node_id": "%4$s", "label": "final_approval", "executor_type": "human"}
+                    ], "edges": [
+                      {"source_node_id": "%1$s", "target_node_id": "%2$s", "kind": "forward"},
+                      {"source_node_id": "%2$s", "target_node_id": "%4$s", "condition": "approved", "kind": "forward"},
+                      {"source_node_id": "%1$s", "target_node_id": "%3$s", "condition": "escalate", "kind": "escalate"},
+                      {"source_node_id": "%2$s", "target_node_id": "%3$s", "condition": "escalate", "kind": "escalate"},
+                      {"source_node_id": "%3$s", "target_node_id": "%1$s", "condition": "route:impl", "kind": "re_route"},
+                      {"source_node_id": "%3$s", "target_node_id": "%2$s", "condition": "route:review", "kind": "re_route"},
+                      {"source_node_id": "%3$s", "target_node_id": "%4$s", "condition": "route:final_approval", "kind": "re_route"}
+                    ]}
+                    """.formatted(impl, review, supervisor, finalGate);
+        }
+    }
+
+    private SupervisorTemplate supervisorTemplate() {
+        return new SupervisorTemplate(
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+    }
+
+    private NodeExecution exec(SupervisorTemplate t, UUID node, NodeExecutionStatus status) {
+        NodeExecution e = new NodeExecution();
+        e.setId(UUID.randomUUID());
+        e.setWorkflowRunId(t.runId());
+        e.setTemplateNodeId(node);
+        e.setStatus(status);
+        e.setIteration(1);
+        e.setResult("output of " + node);
+        return e;
+    }
+
+    private PendingGateResponse gateView(SupervisorTemplate t, NodeExecution gate, NodeExecution... others) {
+        WorkflowRun run = new WorkflowRun();
+        run.setId(t.runId());
+        run.setName("Supervisor run");
+        run.setStatus(WorkflowRunStatus.awaiting_human);
+        List<NodeExecution> all = new java.util.ArrayList<>(List.of(others));
+        all.add(gate);
+        Mockito.when(execRepo.findAll(ArgumentMatchers.<Specification<NodeExecution>>any()))
+                .thenReturn(List.of(gate));
+        Mockito.when(runRepo.findAllById(Mockito.anyCollection())).thenReturn(List.of(run));
+        Mockito.when(execRepo.findByWorkflowRunIdIn(Mockito.anyCollection())).thenReturn(all);
+        Mockito.when(snapshotBuilder.buildSnapshotForRun(run)).thenReturn(t.snapshot());
+        return service.getPendingGates().get(0);
+    }
+
+    @Test
+    void theSupervisorsGateShowsItsEscalationAndNoPredecessorOutputs() {
+        SupervisorTemplate t = supervisorTemplate();
+        NodeExecution impl = exec(t, t.impl(), NodeExecutionStatus.completed);
+        NodeExecution review = exec(t, t.review(), NodeExecutionStatus.completed);
+        review.setDecision("escalate");
+        review.setLabel("review");
+        Mockito.when(artifactResolutionService.resolveEscalatingExecution(t.runId()))
+                .thenReturn(review);
+
+        PendingGateResponse gate =
+                gateView(t, exec(t, t.supervisor(), NodeExecutionStatus.awaiting_human), impl, review);
+
+        assertThat(gate.predecessorOutputs()).isEmpty();
+        assertThat(gate.escalation()).isNotNull();
+        assertThat(gate.escalation().escalatorExecId()).isEqualTo(review.getId());
+    }
+
+    @Test
+    void aGateTheSupervisorCanRouteToDoesNotListTheSupervisorAsAnInput() {
+        SupervisorTemplate t = supervisorTemplate();
+        NodeExecution review = exec(t, t.review(), NodeExecutionStatus.completed);
+        NodeExecution supervisor = exec(t, t.supervisor(), NodeExecutionStatus.completed);
+        supervisor.setDecision("route:final_approval");
+
+        PendingGateResponse gate =
+                gateView(t, exec(t, t.finalGate(), NodeExecutionStatus.awaiting_human), review, supervisor);
+
+        assertThat(gate.predecessorOutputs())
+                .extracting(p -> p.nodeExecutionId())
+                .containsExactly(review.getId());
+        assertThat(gate.escalation()).isNull();
     }
 }

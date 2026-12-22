@@ -78,6 +78,7 @@ class DefaultRoadmapCandidateMaterializerTest {
                 Instant.now(),
                 null,
                 false,
+                null,
                 null);
     }
 
@@ -101,7 +102,8 @@ class DefaultRoadmapCandidateMaterializerTest {
                 0L,
                 Instant.now(),
                 Instant.now(),
-                "medium");
+                "medium",
+                null);
     }
 
     private static MilestoneResponse milestoneResponse(UUID id, String name) {

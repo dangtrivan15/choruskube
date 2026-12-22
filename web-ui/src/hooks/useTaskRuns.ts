@@ -3,9 +3,8 @@ import { api } from "@/lib/api";
 import type { PageResponse, PaginationParams, RunSummary } from "@/lib/types";
 
 /**
- * Full run history for a Task (every run a Task ever launched
- * remains queryable via `task_id`, not just the latest one). Backed by
- * GET /api/v1/tasks/{id}/runs.
+ * Full run history for a Task (its own runs and the story runs whose set held
+ * it, not just the latest one). Backed by GET /api/v1/tasks/{id}/runs.
  */
 export function useTaskRuns(taskId: string | undefined, pagination?: PaginationParams) {
   return useQuery({

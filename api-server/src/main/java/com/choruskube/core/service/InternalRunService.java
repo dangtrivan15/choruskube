@@ -2,6 +2,7 @@ package com.choruskube.core.service;
 
 import com.choruskube.core.dto.*;
 import com.choruskube.core.exception.BadRequestException;
+import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.ForbiddenException;
 import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.model.*;
@@ -60,8 +61,8 @@ public class InternalRunService {
     private final MilestoneService milestoneService;
     private final TaskSettlementService taskSettlement;
     private final GateRecheckService gateRecheck;
-    private final StoryConflictRecorder storyConflictRecorder;
     private final RunStorageScope runStorageScope;
+    private final StoryRunTaskService storyRunTasks;
 
     @Value("${artifact.enforcement.mode:warn}")
     private String artifactEnforcementMode;
@@ -96,8 +97,8 @@ public class InternalRunService {
             MilestoneService milestoneService,
             TaskSettlementService taskSettlement,
             GateRecheckService gateRecheck,
-            StoryConflictRecorder storyConflictRecorder,
-            RunStorageScope runStorageScope) {
+            RunStorageScope runStorageScope,
+            StoryRunTaskService storyRunTasks) {
         this.runRepo = runRepo;
         this.execRepo = execRepo;
         this.logRepo = logRepo;
@@ -127,8 +128,8 @@ public class InternalRunService {
         this.milestoneService = milestoneService;
         this.taskSettlement = taskSettlement;
         this.gateRecheck = gateRecheck;
-        this.storyConflictRecorder = storyConflictRecorder;
         this.runStorageScope = runStorageScope;
+        this.storyRunTasks = storyRunTasks;
     }
 
     public NodeExecutionResponse createNodeExecution(UUID runId, InternalCreateNodeExecutionRequest req) {
@@ -162,6 +163,11 @@ public class InternalRunService {
         // and never reveals whether another run's objects exist.
         runStorageScope.requireContainedRefs(exec.getWorkflowRunId(), req.artifactRefs());
 
+        if (exec.getStatus() == NodeExecutionStatus.invalidated) {
+            log.info("Ignoring {} for node execution {} of run {}: it was replaced", req.status(), nodeExecId, runId);
+            return toNodeExecResponse(exec);
+        }
+
         // A retried gate-open write can land after a reviewer's approval claimed the gate. Applied,
         // it reopens a finalizing gate, and the finalize steps then fail the node.
         if ("awaiting_human".equals(req.status()) && exec.getStatus() == NodeExecutionStatus.finalizing) {
@@ -173,7 +179,7 @@ public class InternalRunService {
         // where the AI node must provide a reason. Human nodes approved without feedback
         // legitimately have no result text.
         if ("completed".equals(req.status())
-                && "rejected".equals(exec.getDecision())
+                && DecisionOptionsResolver.REJECTED_DECISION.equals(exec.getDecision())
                 && (req.result() == null || req.result().isBlank())) {
             throw new IllegalArgumentException("Cannot mark rejected node completed with empty result");
         }
@@ -203,13 +209,12 @@ public class InternalRunService {
 
         exec = execRepo.save(exec);
 
-        WorkflowRun run =
-                runRepo.findById(runId).orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId));
+        runRepo.findById(runId).orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId));
         if ("failed".equals(status)) {
             voidApprovalOfFailedGate(exec);
         }
-        if ("completed".equals(status)) {
-            storyConflictRecorder.onNodeCompleted(run, exec);
+        if ("invalidated".equals(status)) {
+            voidApprovalsOfReplacedGate(exec);
         }
         eventPublisher.publishNodeStatusChanged(runId, nodeExecId, status);
         return toNodeExecResponse(exec);
@@ -221,6 +226,27 @@ public class InternalRunService {
             gateRecheck.voidForFailedGate(failed.getWorkflowRunId(), failed.getTemplateNodeId(), failed.getId());
         } catch (RuntimeException e) {
             log.error("Could not void the approval of failed node execution {}: {}", failed.getId(), e.getMessage(), e);
+        }
+    }
+
+    /** Left live, a replaced gate's claimed approval would block approving its replacement. */
+    private void voidApprovalsOfReplacedGate(NodeExecution replaced) {
+        try {
+            gateRecheck.voidForReplacedGate(
+                    replaced.getWorkflowRunId(), replaced.getTemplateNodeId(), replaced.getId());
+        } catch (RuntimeException e) {
+            log.error(
+                    "Could not void the approvals of replaced node execution {}: {}",
+                    replaced.getId(),
+                    e.getMessage(),
+                    e);
+        }
+    }
+
+    private void requireNotReplaced(NodeExecution exec) {
+        if (exec.getStatus() == NodeExecutionStatus.invalidated) {
+            throw new ConflictException(
+                    "Node execution " + exec.getId() + " was replaced by newer work; its decision is not recorded");
         }
     }
 
@@ -345,16 +371,16 @@ public class InternalRunService {
         Instant now = Instant.now();
         String status = req.status();
         if ("running".equals(status) && run.getStartedAt() == null) run.setStartedAt(now);
-        if ("completed".equals(status) || "failed".equals(status) || "cancelled".equals(status)) {
+        if (WorkflowRunStatusGroups.TERMINAL.contains(requested)) {
             run.setCompletedAt(now);
         }
 
         runRepo.save(run);
-        if ("completed".equals(status) || "failed".equals(status) || "cancelled".equals(status)) {
+        if (WorkflowRunStatusGroups.TERMINAL.contains(requested)) {
             gateRecheck.voidLiveForRun(runId, GateRecheckService.RUN_ENDED);
         }
         taskSettlement.closeIfSettledBy(run);
-        runService.announceEndedStoryDesign(run);
+        runService.announceEndedStoryRun(run);
         eventPublisher.publishRunStatusChanged(runId, status);
 
         if ("completed".equals(status)) {
@@ -443,11 +469,13 @@ public class InternalRunService {
 
             List<GraphRuntimeSnapshotResponse.RuntimeEdge> edges = new ArrayList<>();
             for (JsonNode e : snapshot.path("edges")) {
+                JsonNode kind = e.path("kind");
                 edges.add(new GraphRuntimeSnapshotResponse.RuntimeEdge(
                         UUID.fromString(e.get("template_edge_id").asText()),
                         UUID.fromString(e.get("source_node_id").asText()),
                         UUID.fromString(e.get("target_node_id").asText()),
-                        e.path("condition").asText(null)));
+                        e.path("condition").asText(null),
+                        kind.isNull() || kind.isMissingNode() ? null : EdgeKind.valueOf(kind.asText())));
             }
 
             Map<String, Object> inputs = Map.of();
@@ -649,6 +677,9 @@ public class InternalRunService {
                 UUID current = queue.poll();
                 if (edges != null) {
                     for (var edge : edges) {
+                        if (DecisionOptionsResolver.isSupervisorEdge(edge)) {
+                            continue;
+                        }
                         UUID tgtId = UUID.fromString(edge.get("target_node_id").asText());
                         if (tgtId.equals(current)) {
                             UUID srcId =
@@ -690,9 +721,18 @@ public class InternalRunService {
     }
 
     public String submitDecision(UUID runId, UUID nodeExecId, String decision) {
+        return submitDecision(runId, nodeExecId, decision, null);
+    }
+
+    /**
+     * Stores the node's decision. {@code storyCommitCheck} is the driver's report that a Story run's
+     * commit check passed for this execution; a commit-check node's {@code passed} needs it.
+     */
+    public String submitDecision(UUID runId, UUID nodeExecId, String decision, @Nullable String storyCommitCheck) {
         NodeExecution exec = execRepo.findById(nodeExecId)
                 .orElseThrow(() -> new NotFoundException("Node execution not found: " + nodeExecId));
 
+        requireNotReplaced(exec);
         DecisionsWithSnapshot dws = buildValidDecisionsWithSnapshot(runId, exec);
         List<String> validConditions = dws.validConditions();
 
@@ -711,6 +751,8 @@ public class InternalRunService {
                 .findFirst()
                 .orElse(decision);
 
+        refuseIfTaskCheckFails(runId, exec, dws.snapshot(), canonical);
+        refuseUncheckedPass(runId, exec, dws.snapshot(), canonical, storyCommitCheck);
         exec.setDecision(canonical);
         execRepo.save(exec);
 
@@ -740,6 +782,7 @@ public class InternalRunService {
             throw new NotFoundException("Node execution not found in run " + runId + ": " + nodeExecId);
         }
 
+        requireNotReplaced(exec);
         String previous = exec.getDecision();
         if (previous == null) {
             return null;
@@ -779,10 +822,54 @@ public class InternalRunService {
         }
     }
 
-    public String getDecision(UUID runId, UUID nodeExecId) {
+    /**
+     * The stored decision. With {@code enforce}, a stored decision the run's Task set no longer
+     * allows is refused: a blocker can appear between the write and the orchestrator's read, and
+     * only the orchestrator's read may fail the node on it.
+     */
+    public String getDecision(UUID runId, UUID nodeExecId, boolean enforce) {
         NodeExecution exec = execRepo.findById(nodeExecId)
                 .orElseThrow(() -> new NotFoundException("Node execution not found: " + nodeExecId));
-        return exec.getDecision();
+        String decision = exec.getDecision();
+        if (enforce && decision != null) {
+            refuseIfTaskCheckFails(
+                    runId, exec, buildValidDecisionsWithSnapshot(runId, exec).snapshot(), decision);
+        }
+        return decision;
+    }
+
+    /**
+     * A driver or Worker older than the commit check reports {@code passed} without running it, so
+     * the pass is refused unless the check reported one. Logged on the node too: an older driver
+     * does not print the refusal.
+     */
+    private void refuseUncheckedPass(
+            UUID runId, NodeExecution exec, JsonNode snapshot, String decision, @Nullable String storyCommitCheck) {
+        JsonNode config =
+                decisionOptionsResolver.findNodeConfigOverrides(snapshot.get("nodes"), exec.getTemplateNodeId());
+        if (!StoryRunConfig.checksCommits(config) || !"passed".equals(decision) || "passed".equals(storyCommitCheck)) {
+            return;
+        }
+        String refusal = "Cannot finish with 'passed': the story commit check reported no pass for this execution,"
+                + " so the agent image or the Worker that ran it predates the check. Upgrade the agent image and the"
+                + " Worker, then retry this node.";
+        ExecutionLog log = new ExecutionLog();
+        log.setNodeExecutionId(exec.getId());
+        log.setLevel(LogLevel.error);
+        log.setMessage(refusal);
+        logRepo.save(log);
+        eventPublisher.publishNodeLogsUpdated(runId, exec.getId());
+        throw new ConflictException(refusal);
+    }
+
+    private void refuseIfTaskCheckFails(UUID runId, NodeExecution exec, JsonNode snapshot, String decision) {
+        JsonNode config =
+                decisionOptionsResolver.findNodeConfigOverrides(snapshot.get("nodes"), exec.getTemplateNodeId());
+        if (StoryRunConfig.checksTasks(config)) {
+            storyRunTasks.refusalOf(runId, decision).ifPresent(refusal -> {
+                throw new ConflictException(refusal);
+            });
+        }
     }
 
     /**
@@ -877,6 +964,17 @@ public class InternalRunService {
      */
     @Transactional
     public TaskResponse createTask(UUID runId, UUID epicId, UUID storyId, InternalCreateTaskRequest req) {
+        return createTask(runId, epicId, storyId, req, false);
+    }
+
+    /**
+     * {@link #createTask(UUID, UUID, UUID, InternalCreateTaskRequest)}, with the new Task joining
+     * the calling Story run's set as {@code planned} when {@code joinRunSet}, in the same
+     * transaction.
+     */
+    @Transactional
+    public TaskResponse createTask(
+            UUID runId, UUID epicId, UUID storyId, InternalCreateTaskRequest req, boolean joinRunSet) {
         WorkflowRun run =
                 runRepo.findById(runId).orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId));
         Story story =
@@ -885,8 +983,15 @@ public class InternalRunService {
             throw new NotFoundException("Story " + storyId + " does not belong to epic " + epicId);
         }
         UUID softwareProjectId = resolveSoftwareProjectIdFromRun(run);
-        return taskService.create(
+        TaskResponse created = taskService.create(
                 storyId, new TaskRequest(req.title(), req.description(), req.priority()), runId, softwareProjectId);
+        if (!joinRunSet) {
+            return created;
+        }
+        storyRunTasks.join(runId, created.id());
+        eventPublisher.publishStoryTasksChanged(runId);
+        return created.withStoryRun(
+                storyRunTasks.liveRowsOf(List.of(created.id())).get(created.id()));
     }
 
     /**
@@ -909,8 +1014,8 @@ public class InternalRunService {
 
     /**
      * Reads the Roadmap Graph View for the Epic that owns the calling run's own triggering Task
-     * (or a Story Design run's Story) — lets an agent fetch its dependency context with no Epic ID
-     * at all, resolving it through {@link #resolveTriggeringEpicId} at request time rather
+     * (or a story run's Story) — lets an agent fetch its dependency context
+     * with no Epic ID at all, resolving it through {@link #resolveTriggeringEpicId} at request time rather
      * than relying on a client-side default computed once at pod start. {@code nodeExecId} is the
      * authenticated identifier on this route — {@code InternalAuthFilter} matches the caller's
      * JOB_SECRET against it — and is verified against {@code runId} before any resolution
@@ -939,10 +1044,10 @@ public class InternalRunService {
 
     /**
      * Resolves the Epic that owns the run's triggering Task ({@code run.task_id -> Task.story_id
-     * -> Story.epic_id}) or, for a Story Design run, its Story ({@code run.story_id ->
-     * Story.epic_id}). Empty when the run was started from neither. Shared by {@link
-     * #getGraphForTriggeringTask} and {@code RoadmapProposalValidator}'s scope rules, so both agree
-     * on which Epic a roadmap extension may anchor into.
+     * -> Story.epic_id}) or, for a run of a Story, its Story ({@code run.story_id -> Story.epic_id}).
+     * Empty when the run was started from neither. Shared by {@link #getGraphForTriggeringTask} and
+     * {@code RoadmapProposalValidator}'s scope rules, so both agree on which Epic a roadmap
+     * extension may anchor into.
      */
     @Transactional(readOnly = true)
     public Optional<UUID> resolveTriggeringEpicId(UUID runId) {
@@ -965,28 +1070,6 @@ public class InternalRunService {
         Epic epic = epicRepo.findById(story.getEpicId())
                 .orElseThrow(() -> new NotFoundException("Epic not found for story " + story.getId()));
         return Optional.of(epic.getId());
-    }
-
-    /**
-     * Updates a Task's status on behalf of an agent pod reporting a run's outcome.
-     * See {@link #createEpic} for why these internal endpoints exist; scoped the same way as
-     * {@link #createStory}/{@link #createTask} via the run's resolved software project. {@code
-     * request.runId()}, if supplied, is the run being reported ON (verified against the Task's
-     * most recent linked run) — separate from this method's own {@code runId}, which identifies
-     * the calling agent pod for auth/scoping purposes; in the common case these are the same run.
-     */
-    @Transactional
-    public TaskResponse updateTaskStatus(UUID runId, UUID nodeExecId, UUID taskId, TaskStatusUpdateRequest request) {
-        NodeExecution exec = execRepo.findById(nodeExecId)
-                .orElseThrow(() -> new NotFoundException("Node execution not found: " + nodeExecId));
-
-        NodeExecutionUtil.requireInRun(exec, runId);
-
-        WorkflowRun run =
-                runRepo.findById(runId).orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId));
-        UUID softwareProjectId = resolveSoftwareProjectIdFromRun(run);
-        return taskService.updateStatusInternal(
-                taskId, request.status(), runId, softwareProjectId, request.runId(), request.note());
     }
 
     @Transactional(readOnly = true)
@@ -1199,7 +1282,9 @@ public class InternalRunService {
             for (var edge : edges) {
                 if (edge.get("source_node_id").asText().equals(templateNodeId.toString())
                         && edge.has("condition")
-                        && !edge.get("condition").isNull()) {
+                        && !edge.get("condition").isNull()
+                        // Taken only by escalating or routing, so not a decision the node must make.
+                        && !DecisionOptionsResolver.isSupervisorEdge(edge)) {
                     return true;
                 }
             }
@@ -1211,9 +1296,9 @@ public class InternalRunService {
 
     /**
      * Builds the internal/agent-facing (`/internal/**`) view of a node execution. Always leaves
-     * {@code requiredArtifacts}/{@code candidateBreakdown}/{@code escalation} null — those are
-     * human-gate UI concerns (Approvals dashboard, Run Detail page); an agent reads its own inputs
-     * from the workspace, not this DTO.
+     * {@code requiredArtifacts}/{@code candidateBreakdown}/{@code escalation}/{@code
+     * storyTaskDeletions} null — those are human-gate UI concerns (Approvals dashboard, Run Detail
+     * page); an agent reads its own inputs from the workspace, not this DTO.
      */
     private NodeExecutionResponse toNodeExecResponse(NodeExecution e) {
         UUID[] edges = e.getTraversedEdgeIds();
@@ -1237,7 +1322,31 @@ public class InternalRunService {
                 edgeList,
                 null,
                 null,
+                null,
+                null,
                 null);
+    }
+
+    private static final Set<String> EDGE_STATES = Set.of("arrived", "wont_come", "not_yet");
+
+    @Transactional
+    public void updateEdgeStates(UUID runId, InternalEdgeStatesRequest req) {
+        List<EdgeStateEntry> edges = req.edges() == null ? List.of() : req.edges();
+        for (EdgeStateEntry e : edges) {
+            if (e == null || e.templateEdgeId() == null || e.state() == null || !EDGE_STATES.contains(e.state())) {
+                throw new BadRequestException("Edge state must be one of arrived, wont_come, not_yet");
+            }
+        }
+        String states;
+        try {
+            states = objectMapper.writeValueAsString(edges);
+        } catch (JsonProcessingException e) {
+            throw new BadRequestException("Edge states could not be serialized");
+        }
+        if (runRepo.setEdgeStates(runId, states) == 0) {
+            throw new NotFoundException("Workflow run not found: " + runId);
+        }
+        eventPublisher.publishEdgeStatesChanged(runId);
     }
 
     public void setTraversedEdges(UUID runId, UUID nodeExecId, InternalSetTraversedEdgesRequest req) {

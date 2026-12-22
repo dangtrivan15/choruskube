@@ -62,8 +62,8 @@ public class ArtifactResolutionService {
      * highest completed iteration) or several ({@code newest_of} + {@code alias}, resolved to
      * the most recently completed of them that recorded output, and exposed under the alias).
      *
-     * @return List of resolved artifact groups; {@code List.of()} for the Supervisor when nothing
-     *     has escalated yet; or {@code null} if no declarations exist (legacy mode).
+     * @return List of resolved artifact groups; {@code List.of()} for the Supervisor when no
+     *     escalation still stands; or {@code null} if no declarations exist (legacy mode).
      */
     public List<ResolvedArtifactGroup> resolveRequiredArtifacts(UUID templateNodeId, UUID runId) {
         List<DeclaredGroup> groups = resolveDeclaredGroups(templateNodeId, runId);
@@ -228,13 +228,26 @@ public class ArtifactResolutionService {
 
     /**
      * The execution that paged the Supervisor: the most recently completed execution whose
-     * decision is {@code escalate}. Selection is by {@code completed_at}, not iteration — the
-     * Supervisor is re-entered many times per run and the relevant escalation is the one that just
-     * happened, not the highest-numbered one.
+     * decision is {@code escalate} and that still stands. Selection is by {@code completed_at},
+     * not iteration — the Supervisor is re-entered many times per run and the relevant escalation
+     * is the one that just happened, not the highest-numbered one.
+     *
+     * <p>An escalation stops standing once its node has a later execution in the run, whatever
+     * that execution's status: the orchestrator withdraws an escalation when its node runs again on
+     * newer input.
      */
     NodeExecution resolveEscalatingExecution(UUID runId) {
-        return nodeExecutionRepo.findByWorkflowRunIdAndStatus(runId, NodeExecutionStatus.completed).stream()
+        List<NodeExecution> executions = nodeExecutionRepo.findByWorkflowRunId(runId);
+        // By iteration, not completed_at: a newer execution still pending or running has no
+        // completed_at, yet its escalation was already withdrawn when it was created.
+        Map<UUID, Integer> latestIteration = new HashMap<>();
+        for (NodeExecution e : executions) {
+            latestIteration.merge(e.getTemplateNodeId(), e.getIteration(), Math::max);
+        }
+        return executions.stream()
+                .filter(e -> e.getStatus() == NodeExecutionStatus.completed)
                 .filter(e -> DecisionOptionsResolver.ESCALATE_DECISION.equalsIgnoreCase(e.getDecision()))
+                .filter(e -> e.getIteration() == latestIteration.get(e.getTemplateNodeId()))
                 .max(Comparator.comparing(
                         NodeExecution::getCompletedAt, Comparator.nullsFirst(Comparator.naturalOrder())))
                 .orElse(null);
@@ -343,18 +356,18 @@ public class ArtifactResolutionService {
     /**
      * Passthrough arm: attachments from the human gate whose decision routed back to this node.
      *
-     * <p>Two ways a human gate can have routed work here, and the two arms below are genuinely
-     * alternative — neither shares a precondition with the other:
+     * <p>Two arms find that gate, and either alone admits it:
      *
      * <ul>
-     *   <li>An ordinary gate fires an edge, which the orchestrator records in {@code
-     *       traversed_edge_ids}, so that case is an exact lookup rather than a re-evaluation of
-     *       edge conditions, gated on the deciding node being human (see {@link #isHumanGate}) to
-     *       exclude AI nodes that happen to share a traversed edge id space.
-     *   <li>The Supervisor fires no edge at all, so it is matched instead on its {@code
-     *       route:<label>} decision string, structurally confirmed by requiring the deciding
-     *       execution's template node id to actually be the template's routing hub — not merely
-     *       inferred from the decision string shape.
+     *   <li>A human gate's fired edges, which the orchestrator records in {@code
+     *       traversed_edge_ids}: an exact lookup rather than a re-evaluation of edge conditions,
+     *       gated on the deciding node being human (see {@link #isHumanGate}) to exclude AI nodes
+     *       that happen to share a traversed edge id space. The Supervisor's {@code re_route} edge
+     *       is one of these.
+     *   <li>The Supervisor's {@code route:<label>} decision, confirmed by requiring the deciding
+     *       execution's template node id to be the template's routing hub. The orchestrator records
+     *       fired edges best-effort, so without this arm a failed record would drop the Supervisor's
+     *       guidance for the node it routed to.
      * </ul>
      */
     private void collectRoutingGateArtifacts(UUID runId, NodeExecution exec, Map<String, String> artifacts) {
@@ -380,9 +393,6 @@ public class ArtifactResolutionService {
             }
 
             // This node's own label, needed to recognise the Supervisor's route:<label> decision.
-            // The Supervisor fires no edge, so a node it routed to — including one with no inbound
-            // edges at all, e.g. the template's entrypoint — has nothing in traversed_edge_ids to
-            // match; the decision string is the only record of where it sent the run.
             String myLabel = null;
             Set<UUID> humanNodeIds = new HashSet<>();
             JsonNode nodes = snapshot.get("nodes");
@@ -437,8 +447,8 @@ public class ArtifactResolutionService {
 
     /**
      * {@code reviewerType} is written only by {@code InternalRunService.writeReviewHistory}, which
-     * the orchestrator calls solely for a node in a loop group, so a gate outside one (Task
-     * Delivery's Await Story Revision, the Supervisor) is known as human only by the run's graph.
+     * the orchestrator calls solely for a node in a loop group, so a gate outside one (the
+     * Supervisor) is known as human only by the run's graph.
      */
     private static boolean isHumanGate(NodeExecution exec, Set<UUID> humanNodeIds) {
         if (exec.getReviewerType() != null) {

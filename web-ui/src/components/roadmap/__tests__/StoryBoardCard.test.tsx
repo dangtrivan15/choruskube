@@ -119,6 +119,15 @@ describe("StoryBoardCard", () => {
     expect(mockApi.get).toHaveBeenCalledWith("/stories/story-1/tasks");
   });
 
+  it("notes the story run a Task is in", async () => {
+    mockApi.get.mockResolvedValue([makeTask({ storyRun: { runId: "1a2b3c4d-9", state: "started" } })]);
+    renderWithProviders(<StoryBoardCard story={makeStory()} />);
+    await userEvent.setup().click(screen.getByTestId("story-board-card-expand"));
+    await waitFor(() =>
+      expect(screen.getByTestId("story-board-card-task-run-state")).toHaveTextContent("· started in run 1a2b3c4d")
+    );
+  });
+
   it("shows a blocked badge on a Task whose readiness is BLOCKED", async () => {
     mockApi.get.mockResolvedValue([makeTask({ readiness: "BLOCKED" })]);
     renderWithProviders(<StoryBoardCard story={makeStory()} />);

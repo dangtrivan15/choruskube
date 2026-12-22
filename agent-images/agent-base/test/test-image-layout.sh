@@ -29,7 +29,7 @@ stage() {
 in_stage() { stage "$1" "$2" | grep -x -F -e "$3" >/dev/null 2>&1; }
 froms() { grep '^FROM ' "$1" || true; }
 
-TOOLS="report-result fetch-github-token check-decision list-decisions send-heartbeat send-callback record-base artifact create-proposal list-proposals register-pr check-prs update-proposal create-story create-task create-dependency create-milestone get-roadmap-graph propose-roadmap update-task-status run-all-tests harvest-junit.js heavy-job-shim system_prompt.md session-loop sanitize-clone"
+TOOLS="report-result fetch-github-token check-decision list-decisions send-heartbeat send-callback record-base artifact create-proposal list-proposals register-pr check-prs update-proposal create-story create-task create-dependency create-milestone get-roadmap-graph propose-roadmap update-task-status list-story-tasks story-commit-check run-all-tests harvest-junit.js heavy-job-shim system_prompt.md session-loop sanitize-clone"
 
 if [ ! -f "$BASE_DF" ]; then
   fail "agent-base/Dockerfile exists ($BASE_DF)"
@@ -80,7 +80,7 @@ for t in $TOOLS; do
   if stage "$BASE_DF" agent-base | grep -E "^COPY( --[a-z]+=[^ ]+)* $t( |$)" >/dev/null 2>&1; then fail "$t not copied by agent-base"; else ok "$t not copied by agent-base"; fi
   if grep -E "^COPY( --[a-z]+=[^ ]+)* $t( |$)" "$CC_DF" >/dev/null 2>&1; then fail "$t not copied by claude-code"; else ok "$t not copied by claude-code"; fi
 done
-[ "$n" = 26 ] && ok "26 tool files checked" || fail "tool count $n"
+[ "$n" = 28 ] && ok "28 tool files checked" || fail "tool count $n"
 
 in_stage "$BASE_DF" agent-base-files 'COPY session-tree-lib.sh /usr/local/lib/choruskube/session-tree-lib.sh' \
   && ok "agent-base-files ships the session loop's tree helpers off PATH" || fail "session-tree-lib.sh copy"
@@ -207,6 +207,18 @@ has "$WF" '          targets: choruskube-dev' && has "$WF" '            chorusku
 # The mock runtime is a test addition: only the e2e image may carry it.
 if ! grep -q 'agent-runtime-mock' "$ROOT/agent-images/claude-code/Dockerfile"; then ok "production claude-code Dockerfile does not install agent-runtime-mock"; else fail "production Dockerfile installs agent-runtime-mock"; fi
 if grep -q 'agent-runtime-mock' "$ROOT/agent-images/claude-code-e2e/Dockerfile"; then ok "e2e Dockerfile installs agent-runtime-mock"; else fail "e2e Dockerfile lacks agent-runtime-mock"; fi
+
+# Story-run prompts name a Task branch choruskube-run-<run id>-task-<task id>; the Worker's branch clean-up lists by that prefix.
+SP="$ROOT/agent-images/agent-base/system_prompt.md"
+if grep -q -F 'Story runs: Task worktrees and branches' "$SP" && grep -q -F -e '-b choruskube-run-<run id>-task-<task id> HEAD' "$SP" \
+  && grep -q -F '/workspace/worktrees/<clone dir>/<task id>' "$SP" \
+  && grep -q -F 'git -C <clone> fetch origin <task branch>:<task branch>' "$SP"; then
+  ok "system prompt fixes the Task branch and worktree names, and how a later node re-creates a worktree"
+else
+  fail "system prompt Task branch/worktree names"
+fi
+
+if ! grep -q -F 'update-task-status --status' "$SP"; then ok "system prompt names no retired update-task-status --status form"; else fail "system prompt still names update-task-status --status"; fi
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

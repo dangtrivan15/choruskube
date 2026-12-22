@@ -1,7 +1,5 @@
 package com.choruskube.core.controller;
 
-import static org.hamcrest.Matchers.hasKey;
-import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -9,49 +7,35 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.choruskube.core.SharedContextTest;
+import com.choruskube.core.StoryRunFixtures;
 import com.choruskube.core.StorySpecFixtures;
-import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.config.OrgSecurity;
-import com.choruskube.core.config.TaskDeliveryGraph;
 import com.choruskube.core.dto.EpicRequest;
 import com.choruskube.core.dto.EpicResponse;
 import com.choruskube.core.dto.RunResponse;
 import com.choruskube.core.dto.StoryRequest;
 import com.choruskube.core.dto.StoryResponse;
-import com.choruskube.core.dto.TaskRequest;
-import com.choruskube.core.dto.TaskResponse;
 import com.choruskube.core.model.GitRepo;
-import com.choruskube.core.model.NodeExecution;
-import com.choruskube.core.model.StoryConflict;
-import com.choruskube.core.model.TemplateNode;
 import com.choruskube.core.model.WorkflowRun;
-import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
 import com.choruskube.core.repository.GitRepoRepository;
-import com.choruskube.core.repository.GraphTemplateRepository;
-import com.choruskube.core.repository.NodeExecutionRepository;
-import com.choruskube.core.repository.StoryConflictRepository;
-import com.choruskube.core.repository.TemplateNodeRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import com.choruskube.core.service.EpicService;
 import com.choruskube.core.service.RunEventPublisher;
-import com.choruskube.core.service.StoryDesignService;
+import com.choruskube.core.service.StoryRunService;
 import com.choruskube.core.service.StoryService;
 import com.choruskube.core.service.TaskService;
 import com.choruskube.core.util.RepoNameUtil;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowStub;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
-import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -63,9 +47,6 @@ class StorySpecControllerTest extends SharedContextTest {
 
     @Autowired
     private MockMvc mockMvc;
-
-    @Autowired
-    private ObjectMapper objectMapper;
 
     @Autowired
     private GitRepoRepository gitRepoRepo;
@@ -80,22 +61,10 @@ class StorySpecControllerTest extends SharedContextTest {
     private TaskService taskService;
 
     @Autowired
-    private StoryDesignService storyDesignService;
+    private StoryRunService storyRunService;
 
     @Autowired
     private WorkflowRunRepository runRepo;
-
-    @Autowired
-    private GraphTemplateRepository templateRepo;
-
-    @Autowired
-    private TemplateNodeRepository templateNodeRepo;
-
-    @Autowired
-    private NodeExecutionRepository execRepo;
-
-    @Autowired
-    private StoryConflictRepository conflictRepo;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -188,71 +157,10 @@ class StorySpecControllerTest extends SharedContextTest {
     }
 
     @Test
-    void design_returns201WithTheRun() throws Exception {
-        StoryResponse story = makeStory("spec-design-201", "Widget backend");
-
-        mockMvc.perform(post("/api/v1/stories/" + story.id() + "/design"))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.id").exists())
-                .andExpect(jsonPath("$.name").value("Design: Widget backend"))
-                .andExpect(jsonPath("$.status").value("pending"));
-    }
-
-    @Test
-    void design_whenSpecExists_returns409() throws Exception {
-        StoryResponse story = makeStory("spec-design-409", "Story");
-        approveSpec(story.id());
-
-        mockMvc.perform(post("/api/v1/stories/" + story.id() + "/design")).andExpect(status().isConflict());
-    }
-
-    @Test
-    void design_belowCanOperatePermission_returns403() throws Exception {
-        when(orgSecurity.canOperate()).thenReturn(false);
-        StoryResponse story = makeStory("spec-design-forbidden", "Story");
-
-        mockMvc.perform(post("/api/v1/stories/" + story.id() + "/design")).andExpect(status().isForbidden());
-    }
-
-    @Test
-    void revise_blankGuidance_returns400() throws Exception {
-        StoryResponse story = makeStory("spec-revise-blank", "Story");
-        approveSpec(story.id());
-
-        mockMvc.perform(post("/api/v1/stories/" + story.id() + "/revise")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("guidance", "  "))))
-                .andExpect(status().isBadRequest());
-    }
-
-    @Test
-    void revise_returns201WithTheRevisionRun() throws Exception {
-        StoryResponse story = makeStory("spec-revise-201", "Story");
-        approveSpec(story.id());
-
-        mockMvc.perform(post("/api/v1/stories/" + story.id() + "/revise")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("guidance", "Use a hard cutoff"))))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.name").value("Revise spec v1: Story"));
-    }
-
-    @Test
-    void revise_belowCanOperatePermission_returns403() throws Exception {
-        when(orgSecurity.canOperate()).thenReturn(false);
-        StoryResponse story = makeStory("spec-revise-forbidden", "Story");
-
-        mockMvc.perform(post("/api/v1/stories/" + story.id() + "/revise")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("guidance", "G"))))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
     void getStory_reportsSpecVersionAndOpenRevision() throws Exception {
         StoryResponse story = makeStory("spec-story-fields", "Story");
         approveSpec(story.id());
-        RunResponse revision = storyDesignService.startRevision(story.id(), "Tighten it");
+        RunResponse revision = storyRunService.start(story.id());
 
         mockMvc.perform(get("/api/v1/stories/" + story.id()))
                 .andExpect(status().isOk())
@@ -265,7 +173,9 @@ class StorySpecControllerTest extends SharedContextTest {
     void getStory_completedButUnrecordedRevision_staysUnderRevision() throws Exception {
         StoryResponse story = makeStory("spec-story-unrecorded", "Story");
         approveSpec(story.id());
-        RunResponse revision = storyDesignService.startRevision(story.id(), "Tighten it");
+        RunResponse revision = storyRunService.start(story.id());
+        entityManager.flush();
+        StoryRunFixtures.approvePlan(jdbc, revision.id());
         WorkflowRun run = runRepo.findById(revision.id()).orElseThrow();
         run.setStatus(WorkflowRunStatus.completed);
         runRepo.saveAndFlush(run);
@@ -275,16 +185,13 @@ class StorySpecControllerTest extends SharedContextTest {
                 .andExpect(jsonPath("$.specVersion").value(1))
                 .andExpect(jsonPath("$.specUnderRevision").value(true))
                 .andExpect(jsonPath("$.openDesignRunId").value(revision.id().toString()));
-        mockMvc.perform(post("/api/v1/stories/" + story.id() + "/revise")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("guidance", "Again"))))
-                .andExpect(status().isConflict());
+        mockMvc.perform(post("/api/v1/stories/" + story.id() + "/run")).andExpect(status().isConflict());
     }
 
     @Test
     void getStory_initialDesignOpen_isNotUnderRevision() throws Exception {
         StoryResponse story = makeStory("spec-story-initial", "Story");
-        RunResponse design = storyDesignService.startDesign(story.id());
+        RunResponse design = storyRunService.start(story.id());
 
         mockMvc.perform(get("/api/v1/stories/" + story.id()))
                 .andExpect(status().isOk())
@@ -299,7 +206,7 @@ class StorySpecControllerTest extends SharedContextTest {
         StoryResponse designed = storyService.create(epic.id(), new StoryRequest("Designed", "D"));
         StoryResponse designing = storyService.create(epic.id(), new StoryRequest("Designing", "D"));
         approveSpec(designed.id());
-        RunResponse design = storyDesignService.startDesign(designing.id());
+        RunResponse design = storyRunService.start(designing.id());
 
         mockMvc.perform(get("/api/v1/epics/" + epic.id() + "/stories"))
                 .andExpect(status().isOk())
@@ -315,68 +222,11 @@ class StorySpecControllerTest extends SharedContextTest {
                         .value(1));
     }
 
-    @Test
-    void conflicts_listsOpenConflictsWithTheirTask() throws Exception {
-        StoryResponse story = makeStory("spec-conflicts", "Story");
-        TaskResponse task = taskService.create(story.id(), new TaskRequest("Add health check", "D"));
-        approveSpec(story.id());
-        WorkflowRun taskRun = taskRun(task.id());
-        StoryConflict open = conflict(story.id(), taskRun, false);
-        conflict(story.id(), taskRun, true);
-
-        mockMvc.perform(get("/api/v1/stories/" + story.id() + "/conflicts"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].id").value(open.getId().toString()))
-                .andExpect(jsonPath("$[0].taskRunId").value(taskRun.getId().toString()))
-                .andExpect(jsonPath("$[0].taskId").value(task.id().toString()))
-                .andExpect(jsonPath("$[0].taskTitle").value("Add health check"))
-                .andExpect(jsonPath("$[0].raisedAgainstVersion").value(1))
-                .andExpect(jsonPath("$[0]", hasKey("revisionRunStatus")))
-                .andExpect(jsonPath("$[0].revisionRunStatus").value(nullValue()))
-                .andExpect(jsonPath("$[0].createdAt").exists())
-                .andExpect(jsonPath("$[0].report").doesNotExist());
-    }
-
     // ---- helpers ----
 
     private void approveSpec(UUID storyId) {
         entityManager.flush();
         StorySpecFixtures.approve(jdbc, storyId);
-    }
-
-    private WorkflowRun taskRun(UUID taskId) {
-        WorkflowRun run = new WorkflowRun();
-        run.setGraphTemplateId(templateRepo
-                .findFirstByGraphIdOrderByVersionDesc(GraphIds.FEATURE_DEVELOPMENT)
-                .orElseThrow()
-                .getId());
-        run.setStatus(WorkflowRunStatus.awaiting_human);
-        run.setTaskId(taskId);
-        return runRepo.saveAndFlush(run);
-    }
-
-    private StoryConflict conflict(UUID storyId, WorkflowRun taskRun, boolean released) {
-        TemplateNode anyNode = templateNodeRepo.findByGraphTemplateId(taskRun.getGraphTemplateId()).stream()
-                .findFirst()
-                .orElseThrow();
-        NodeExecution analyze = new NodeExecution();
-        analyze.setWorkflowRunId(taskRun.getId());
-        analyze.setTemplateNodeId(anyNode.getId());
-        analyze.setLabel(TaskDeliveryGraph.ANALYZE);
-        analyze.setStatus(NodeExecutionStatus.completed);
-        analyze.setIteration(released ? 1 : 2);
-        analyze = execRepo.saveAndFlush(analyze);
-        StoryConflict c = new StoryConflict();
-        c.setStoryId(storyId);
-        c.setTaskRunId(taskRun.getId());
-        c.setAnalyzeNodeExecutionId(analyze.getId());
-        c.setRaisedAgainstVersion(1);
-        c.setReport("The spec is wrong about X.");
-        if (released) {
-            c.setReleasedAt(java.time.Instant.now());
-        }
-        return conflictRepo.saveAndFlush(c);
     }
 
     private StoryResponse makeStory(String slug, String title) {

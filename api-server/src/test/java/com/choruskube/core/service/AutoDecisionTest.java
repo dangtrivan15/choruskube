@@ -77,8 +77,8 @@ class AutoDecisionTest {
                 null,
                 null,
                 null,
-                mock(StoryConflictRecorder.class),
-                mock(RunStorageScope.class));
+                mock(RunStorageScope.class),
+                mock(StoryRunTaskService.class));
     }
 
     private NodeExecution stubExec() {

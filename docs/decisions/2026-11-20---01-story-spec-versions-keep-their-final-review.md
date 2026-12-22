@@ -1,6 +1,8 @@
 # Story spec versions keep their final review
 
-**Status:** current
+**Status:** current; its backfill of versions recorded before it is retired with Story revisions, which story runs
+([2026-12-19---01](2026-12-19---01-story-runs.md)) replace: `V49__story_spec_version_review_captured.sql` marks
+each such version captured with no final review, so retention no longer keeps its run's tree
 
 ## Context
 

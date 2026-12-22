@@ -4,6 +4,7 @@ import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.NodeDefinition;
 import com.choruskube.core.model.TemplateEdge;
 import com.choruskube.core.model.TemplateNode;
+import com.choruskube.core.model.enums.EdgeKind;
 import com.choruskube.core.model.enums.ExecutorType;
 import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.NodeDefinitionRepository;
@@ -26,7 +27,7 @@ public class BaseRoadmapProvisionerSeeder implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(BaseRoadmapProvisionerSeeder.class);
 
     static final String GRAPH_ID = GraphIds.ROADMAP_PROVISIONER;
-    static final int VERSION = 19;
+    static final int VERSION = 20;
 
     private static final String TEMPLATE_NAME = "Roadmap Provisioner";
 
@@ -193,9 +194,8 @@ public class BaseRoadmapProvisionerSeeder implements ApplicationRunner {
 
     private final GraphTemplateRepository templateRepo;
     private final NodeDefinitionRepository nodeDefRepo;
-    private final TemplateNodeRepository templateNodeRepo;
-    private final TemplateEdgeRepository edgeRepo;
     private final ObjectMapper objectMapper;
+    private final TemplateWriter writer;
 
     public BaseRoadmapProvisionerSeeder(
             GraphTemplateRepository templateRepo,
@@ -205,9 +205,8 @@ public class BaseRoadmapProvisionerSeeder implements ApplicationRunner {
             ObjectMapper objectMapper) {
         this.templateRepo = templateRepo;
         this.nodeDefRepo = nodeDefRepo;
-        this.templateNodeRepo = templateNodeRepo;
-        this.edgeRepo = edgeRepo;
         this.objectMapper = objectMapper;
+        this.writer = new TemplateWriter(templateRepo, nodeDefRepo, templateNodeRepo, edgeRepo);
     }
 
     @Override
@@ -276,36 +275,27 @@ public class BaseRoadmapProvisionerSeeder implements ApplicationRunner {
                 humanGate,
                 "roadmap_human_gate",
                 false,
-                "{\"loop_group\": \"proposal-review\",\"terminal_decisions\":[\"approved\"],\"materialize\":\"roadmap_candidates\"}",
+                "{\"loop_group\": \"proposal-review\",\"materialize\":\"roadmap_candidates\"}",
                 "[{\"template_node_label\":\"roadmap_analyzer\",\"artifacts\":[{\"name\":\"roadmap_analysis.md\",\"description\":\"Analysis of roadmap proposals for human review\"},"
                         + "{\"name\":\"roadmap_candidates.json\",\"description\":\"Structured candidate Epic/Story/Task breakdown for human review\"}]}]");
 
         // Create edges
         // Analyzer → Human Gate (unconditional)
-        createEdge(template, tnAnalyzer, tnHumanGate, null);
+        createEdge(template, tnAnalyzer, tnHumanGate, null, EdgeKind.forward);
         // Human Gate → Analyzer (rejected — loops back with review history)
-        createEdge(template, tnHumanGate, tnAnalyzer, "rejected");
-        // Human Gate "approved" has no outgoing edge — it's a terminal_decisions
-        // entry instead, so the run completes right here.
+        createEdge(template, tnHumanGate, tnAnalyzer, "rejected", EdgeKind.send_back);
+        createEdge(template, tnHumanGate, writer.end(template), "approved", EdgeKind.end);
+        writer.finish();
 
         log.info(
-                "BaseRoadmapProvisionerSeeder: seeded template graphId='{}' v{}: 2 node definitions, 2 template nodes, 2 edges",
+                "BaseRoadmapProvisionerSeeder: seeded template graphId='{}' v{}: 2 node definitions, 3 template nodes (End included), 3 edges",
                 GRAPH_ID,
                 VERSION);
     }
 
     private NodeDefinition createNodeDef(
             String name, ExecutorType executorType, String promptTemplate, int timeoutSeconds) {
-        NodeDefinition nd = new NodeDefinition();
-        nd.setName(name);
-        nd.setExecutorType(executorType);
-        nd.setPromptTemplate(promptTemplate);
-        nd.setTimeoutSeconds(timeoutSeconds);
-        nd.setSkills("[]");
-        nd.setInputSpec("{}");
-        nd.setOutputSpec("{}");
-        nd.setSecrets("[]");
-        return nodeDefRepo.save(nd);
+        return writer.nodeDef(name, executorType, promptTemplate, timeoutSeconds, null, null);
     }
 
     private TemplateNode createNode(
@@ -320,23 +310,11 @@ public class BaseRoadmapProvisionerSeeder implements ApplicationRunner {
             boolean entrypoint,
             String configOverrides,
             String requiredInputArtifacts) {
-        TemplateNode tn = new TemplateNode();
-        tn.setGraphTemplateId(template.getId());
-        tn.setNodeDefinitionId(nd.getId());
-        tn.setLabel(label);
-        tn.setEntrypoint(entrypoint);
-        tn.setConfigOverrides(configOverrides);
-        tn.setRequiredInputArtifacts(requiredInputArtifacts);
-        return templateNodeRepo.save(tn);
+        return writer.node(template, nd, label, entrypoint, configOverrides, requiredInputArtifacts);
     }
 
     private TemplateEdge createEdge(
-            GraphTemplate template, TemplateNode source, TemplateNode target, String condition) {
-        TemplateEdge te = new TemplateEdge();
-        te.setGraphTemplateId(template.getId());
-        te.setSourceNodeId(source.getId());
-        te.setTargetNodeId(target.getId());
-        te.setCondition(condition);
-        return edgeRepo.save(te);
+            GraphTemplate template, TemplateNode source, TemplateNode target, String condition, EdgeKind kind) {
+        return writer.edge(template, source, target, condition, kind);
     }
 }

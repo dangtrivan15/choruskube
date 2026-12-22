@@ -75,12 +75,6 @@ public class TaskController {
     }
 
     @PreAuthorize("@orgSecurity.canOperate()")
-    @PostMapping("/api/v1/tasks/{id}/start")
-    public TaskResponse start(@PathVariable UUID id) {
-        return service.start(id);
-    }
-
-    @PreAuthorize("@orgSecurity.canOperate()")
     @PatchMapping("/api/v1/tasks/{id}/complete")
     public TaskResponse complete(@PathVariable UUID id) {
         return service.complete(id);

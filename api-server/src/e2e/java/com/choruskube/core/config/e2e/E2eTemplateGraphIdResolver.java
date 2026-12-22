@@ -13,12 +13,9 @@ import org.springframework.stereotype.Component;
 @Profile("e2e")
 public class E2eTemplateGraphIdResolver implements TemplateGraphIdResolver {
 
-    public static final String STORY_DESIGN_COPY = "e2e-story-design";
-    public static final String TASK_DELIVERY_COPY = "e2e-task-delivery";
+    public static final String STORY_RUN_COPY = "e2e-story-run";
 
-    private static final Map<String, String> MOCK_COPIES = Map.of(
-            GraphIds.STORY_DESIGN, STORY_DESIGN_COPY,
-            GraphIds.TASK_DELIVERY, TASK_DELIVERY_COPY);
+    private static final Map<String, String> MOCK_COPIES = Map.of(GraphIds.STORY_RUN, STORY_RUN_COPY);
 
     @Override
     public String resolve(String graphId) {

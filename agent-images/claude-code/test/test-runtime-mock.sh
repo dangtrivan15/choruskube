@@ -79,38 +79,21 @@ run_rt env
   && [ "$(r .error)" = "mock runtime: the prompt names no scenario (a line 'mock-runtime: <scenario> [args]')" ] \
   && ok "run without a directive writes an error result" || fail "run without a directive ($(cat "$RESULT" 2>/dev/null))"
 
-# story_spec_draft
+# success
 rm -rf "$WS/out"/*
-write_req $'Some preamble\nmock-runtime: story_spec_draft\nmore'
+write_req $'Some preamble\nmock-runtime: success\nmore'
 run_rt env
-[ "$(r .outcome)" = completed ] && [ "$(r .final_text)" = "mock story_spec_draft done" ] \
+[ "$(r .outcome)" = completed ] && [ "$(r .final_text)" = "mock success done" ] \
   && [ "$(r .session_id)" = "mock-session-exec-1" ] && [ "$(r .turns)" = 1 ] && [ "$(r .cost_usd)" = 0 ] \
-  && [ "$(r .error)" = null ] && [ -s "$WS/out/story_spec.md" ] \
-  && ok "run story_spec_draft writes out/story_spec.md and completes" || fail "story_spec_draft ($(cat "$RESULT" 2>/dev/null) $(cat "$TESTDIR/stderr"))"
+  && [ "$(r .error)" = null ] && [ -s "$WS/out/result.txt" ] \
+  && ok "run success writes out/result.txt and completes" || fail "success ($(cat "$RESULT" 2>/dev/null) $(cat "$TESTDIR/stderr"))"
 
-# analyze, iteration 2
-mkdir -p "$WS/in/run_input"
-printf '## Context\n\nx\n\n## Requirements\n\ny\n' > "$WS/in/run_input/story_spec.md"
-rm -f "$TESTDIR/decision"
-write_req $'mock-runtime: analyze\n[e2e-analyze:needs_spec]' 2
+# never reads config.json: the request's iteration drives the scenario, not the file's
+jq -n '{iteration: 9}' > "$WS/config.json"
+write_req "mock-runtime: flaky --succeed-after 2" 1
 run_rt env
-[ "$(r .outcome)" = completed ] && [ "$(cat "$TESTDIR/decision")" = planned ] \
-  && ok "run analyze with iteration 2 decides planned" || fail "analyze iteration 2 ($(cat "$TESTDIR/decision" 2>/dev/null) $(cat "$TESTDIR/stderr"))"
-
-# analyze, marker from TASK_TITLE
-rm -f "$TESTDIR/decision"
-write_req "mock-runtime: analyze" 1
-run_rt env TASK_TITLE='Do it [e2e-analyze:needs_spec]'
-[ "$(r .outcome)" = completed ] && [ "$(cat "$TESTDIR/decision")" = needs_spec ] \
-  && ok "run analyze reads [e2e-analyze:needs_spec] from TASK_TITLE on iteration 1" || fail "analyze TASK_TITLE ($(cat "$TESTDIR/decision" 2>/dev/null) $(cat "$TESTDIR/stderr"))"
-
-# never reads config.json
-jq -n '{iteration: 9, prompt: "[e2e-analyze:story_conflict]", task_context: {task_title: "[e2e-analyze:story_conflict]"}}' > "$WS/config.json"
-rm -f "$TESTDIR/decision"
-write_req "mock-runtime: analyze" 1
-run_rt env TASK_TITLE=''
-[ "$(r .outcome)" = completed ] && [ "$(cat "$TESTDIR/decision")" = planned ] \
-  && ok "run never reads /workspace/config.json" || fail "config.json read ($(cat "$TESTDIR/decision" 2>/dev/null) $(r .error))"
+[ "$(r .outcome)" = error ] && [[ "$(r .error)" == *"iteration 1 < 2"* ]] \
+  && ok "run never reads /workspace/config.json" || fail "config.json read ($(cat "$RESULT" 2>/dev/null) $(cat "$TESTDIR/stderr"))"
 rm -f "$WS/config.json"
 
 # quota_park

@@ -225,7 +225,11 @@ test('settings deny edits to the other repos and running claude', async () => {
   const deny = s.permissions.deny;
   const betaPath = join(root, 'beta').slice(1);
   const alphaPath = join(root, 'alpha').slice(1);
-  assert.deepEqual(deny, [...['Edit', 'Write', 'NotebookEdit'].map((t) => `${t}(//${betaPath}/**)`), 'Bash(claude:*)']);
+  assert.deepEqual(deny, [
+    ...['Edit', 'Write', 'NotebookEdit'].map((t) => `${t}(//${betaPath}/**)`),
+    ...['Edit', 'Write', 'NotebookEdit'].map((t) => `${t}(//workspace/worktrees/beta/**)`),
+    'Bash(claude:*)',
+  ]);
   assert.equal(JSON.stringify(deny).includes(alphaPath), false);
   c.child.stdin.end();
   await c.exited;

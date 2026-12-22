@@ -127,24 +127,6 @@ export function useDeleteTask(storyId: string) {
   });
 }
 
-export function useStartTask() {
-  const queryClient = useQueryClient();
-  const { addEntry } = useActivityFeed();
-  return useMutation({
-    mutationFn: (id: string) => api.post<TaskResponse>(`/tasks/${id}/start`),
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ["tasks", data.id] });
-      queryClient.invalidateQueries({ queryKey: ["tasks", data.id, "runs"] });
-      queryClient.invalidateQueries({ queryKey: ["stories"] });
-      queryClient.invalidateQueries({ queryKey: ["epics"] });
-      addEntry(showMutationToast("Task workflow started", "success"));
-    },
-    onError: () => {
-      addEntry(showMutationToast("Failed to start task", "error"));
-    },
-  });
-}
-
 export function useCompleteTask() {
   const queryClient = useQueryClient();
   const { addEntry } = useActivityFeed();
@@ -164,8 +146,8 @@ export function useCompleteTask() {
 
 /**
  * Close a Task as delivered elsewhere: starts its Delivery check run, which marks the Task done
- * once every listed pull request is verified merged. Invalidates the same keys as
- * `useStartTask`, since the response is a Task with a new latest run.
+ * once every listed pull request is verified merged. Invalidates the Task, its Story and Epic,
+ * since the response is a Task with a new latest run.
  */
 export function useCloseTaskAsDelivered() {
   const queryClient = useQueryClient();

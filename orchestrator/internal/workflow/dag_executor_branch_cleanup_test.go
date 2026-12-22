@@ -1,7 +1,9 @@
 package workflow
 
 import (
+	"context"
 	"fmt"
+	"reflect"
 	"sync"
 	"time"
 
@@ -67,18 +69,19 @@ func (s *DAGExecutorTestSuite) assertCleanupPlanned(runID uuid.UUID) {
 }
 
 // TestBranchCleanupRunsOnTheWorkerQueue proves the plan runs on the workflow's own queue and the
-// Worker step runs on the run's Worker queue with the plan's repos and the run's id.
+// Worker step runs on the run's Worker queue with the plan's repos, merged Tasks included, and the
+// run's id.
 func (s *DAGExecutorTestSuite) TestBranchCleanupRunsOnTheWorkerQueue() {
 	runID, _ := s.branchCleanupRun()
 	starts := s.recordStarts(nil)
 	repoID := uuid.New()
 	plan := activity.BranchCleanupPlan{Repos: []activity.BranchCleanupRepo{
-		{GitRepoID: repoID, OwnerRepo: "acme/app", DefaultBranch: "main"},
+		{GitRepoID: repoID, OwnerRepo: "acme/app", DefaultBranch: "main", MergedTaskIDs: []uuid.UUID{uuid.New()}},
 	}}
 	s.cleanupPlan = plan
 
 	s.env.OnActivity("CleanupRunBranches", mock.Anything, mock.MatchedBy(func(p activity.BranchCleanupParams) bool {
-		return p.RunID == runID && len(p.Repos) == 1 && p.Repos[0] == plan.Repos[0]
+		return p.RunID == runID && reflect.DeepEqual(p.Repos, plan.Repos)
 	})).Return(activity.BranchCleanupResult{}, nil).Once()
 
 	s.env.ExecuteWorkflow(DAGExecutorWorkflow, DAGExecutorParams{
@@ -96,6 +99,62 @@ func (s *DAGExecutorTestSuite) TestBranchCleanupRunsOnTheWorkerQueue() {
 	stepInfos, _ := starts.of("CleanupRunBranches")
 	s.Require().Len(stepInfos, 1)
 	s.Equal("fleet-acme", stepInfos[0].TaskQueue)
+}
+
+// recordCleanupParams stubs the Worker step for a one-repo plan and returns a reader of the
+// params it was called with.
+func (s *DAGExecutorTestSuite) recordCleanupParams() func() []activity.BranchCleanupParams {
+	s.cleanupPlan = activity.BranchCleanupPlan{Repos: []activity.BranchCleanupRepo{
+		{GitRepoID: uuid.New(), OwnerRepo: "acme/app", DefaultBranch: "main"},
+	}}
+	var mu sync.Mutex
+	var got []activity.BranchCleanupParams
+	s.env.OnActivity("CleanupRunBranches", mock.Anything, mock.Anything).
+		Return(func(_ context.Context, p activity.BranchCleanupParams) (activity.BranchCleanupResult, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			got = append(got, p)
+			return activity.BranchCleanupResult{}, nil
+		})
+	return func() []activity.BranchCleanupParams {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]activity.BranchCleanupParams(nil), got...)
+	}
+}
+
+// TestCleanupAsksForACompletedRunsTaskBranches: a completed run tells the Worker so, which lets it
+// delete the run's Task branches whatever they compare as.
+func (s *DAGExecutorTestSuite) TestCleanupAsksForACompletedRunsTaskBranches() {
+	runID, statuses := s.branchCleanupRun()
+	params := s.recordCleanupParams()
+
+	s.env.ExecuteWorkflow(DAGExecutorWorkflow, DAGExecutorParams{
+		RunID: runID, GraphVersion: 1, WorkerTaskQueue: "fleet-acme",
+	})
+
+	s.True(s.env.IsWorkflowCompleted())
+	s.NoError(s.env.GetWorkflowError())
+	s.Equal("completed", statuses()[len(statuses())-1])
+	got := params()
+	s.Require().Len(got, 1)
+	s.Equal(runID, got[0].RunID)
+	s.True(got[0].RunCompleted)
+}
+
+// TestABlockedRunPlansNoBranchCleanup: the API plans cleanup only for a completed run, so a
+// blocked run asks for none and keeps every branch.
+func (s *DAGExecutorTestSuite) TestABlockedRunPlansNoBranchCleanup() {
+	runID, _, rows := s.blockedEndRun("blocked", false)
+	s.cleanupPlan = activity.BranchCleanupPlan{Repos: []activity.BranchCleanupRepo{
+		{GitRepoID: uuid.New(), OwnerRepo: "acme/app", DefaultBranch: "main"},
+	}}
+
+	s.runDAG(runID)
+
+	s.Equal("blocked", rows.finalRunStatus())
+	s.env.AssertActivityNotCalled(s.T(), "PlanBranchCleanup", mock.Anything, mock.Anything)
+	s.env.AssertActivityNotCalled(s.T(), "CleanupRunBranches", mock.Anything, mock.Anything)
 }
 
 // TestBranchCleanupWorkerStepTimeouts pins the Worker step's activity options: the SDK's

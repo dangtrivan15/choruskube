@@ -17,6 +17,9 @@ import java.util.UUID;
  *
  * <p>{@code priority} mirrors {@code EpicResponse}/{@code StoryResponse}'s own string-valued
  * {@code priority} field — never null; a Task with no explicit priority reads back {@code "medium"}.
+ *
+ * <p>{@code storyRun} is the Task's row in the live Story run whose set holds it, on every read;
+ * {@code null} when no live run holds it.
  */
 public record TaskResponse(
         UUID id,
@@ -33,4 +36,26 @@ public record TaskResponse(
         long totalRunCount,
         Instant createdAt,
         Instant updatedAt,
-        String priority) {}
+        String priority,
+        @Nullable TaskStoryRun storyRun) {
+
+    public TaskResponse withStoryRun(@Nullable TaskStoryRun storyRun) {
+        return new TaskResponse(
+                id,
+                storyId,
+                title,
+                description,
+                status,
+                softwareProject,
+                repos,
+                latestRunId,
+                latestRunStatus,
+                readiness,
+                recentRuns,
+                totalRunCount,
+                createdAt,
+                updatedAt,
+                priority,
+                storyRun);
+    }
+}

@@ -338,8 +338,7 @@ class ArtifactResolutionServiceTest {
         escalator.setCompletedAt(Instant.parse("2026-08-14T10:00:00Z"));
 
         Mockito.when(templateNodeRepo.findById(hubNodeId)).thenReturn(Optional.of(hub));
-        Mockito.when(nodeExecutionRepo.findByWorkflowRunIdAndStatus(runId, NodeExecutionStatus.completed))
-                .thenReturn(List.of(escalator));
+        Mockito.when(nodeExecutionRepo.findByWorkflowRunId(runId)).thenReturn(List.of(escalator));
 
         List<ResolvedArtifactGroup> result = service.resolveRequiredArtifacts(hubNodeId, runId);
 
@@ -366,8 +365,7 @@ class ArtifactResolutionServiceTest {
         hub.setConfigOverrides("{\"routing_hub\": true}");
 
         Mockito.when(templateNodeRepo.findById(hubNodeId)).thenReturn(Optional.of(hub));
-        Mockito.when(nodeExecutionRepo.findByWorkflowRunIdAndStatus(runId, NodeExecutionStatus.completed))
-                .thenReturn(List.of());
+        Mockito.when(nodeExecutionRepo.findByWorkflowRunId(runId)).thenReturn(List.of());
 
         List<ResolvedArtifactGroup> result = service.resolveRequiredArtifacts(hubNodeId, runId);
 
@@ -378,8 +376,11 @@ class ArtifactResolutionServiceTest {
     void resolveEscalatingExecution_selectsGreatestCompletedAtNotHighestIteration() {
         UUID runId = UUID.randomUUID();
 
+        // Each fixture is its own node: the resolver skips an escalation whose node has a later iteration, so with
+        // one templateNodeId shared, the iteration-5 row would supersede the other instead of competing on time.
         NodeExecution earlierButHigherIteration = new NodeExecution();
         earlierButHigherIteration.setId(UUID.randomUUID());
+        earlierButHigherIteration.setTemplateNodeId(UUID.randomUUID());
         earlierButHigherIteration.setDecision("escalate");
         earlierButHigherIteration.setStatus(NodeExecutionStatus.completed);
         earlierButHigherIteration.setIteration(5);
@@ -387,12 +388,13 @@ class ArtifactResolutionServiceTest {
 
         NodeExecution laterButLowerIteration = new NodeExecution();
         laterButLowerIteration.setId(UUID.randomUUID());
+        laterButLowerIteration.setTemplateNodeId(UUID.randomUUID());
         laterButLowerIteration.setDecision("escalate");
         laterButLowerIteration.setStatus(NodeExecutionStatus.completed);
         laterButLowerIteration.setIteration(1);
         laterButLowerIteration.setCompletedAt(Instant.parse("2026-08-14T12:00:00Z"));
 
-        Mockito.when(nodeExecutionRepo.findByWorkflowRunIdAndStatus(runId, NodeExecutionStatus.completed))
+        Mockito.when(nodeExecutionRepo.findByWorkflowRunId(runId))
                 .thenReturn(List.of(earlierButHigherIteration, laterButLowerIteration));
 
         NodeExecution result = service.resolveEscalatingExecution(runId);
@@ -415,8 +417,8 @@ class ArtifactResolutionServiceTest {
         implementExec.setTemplateNodeId(implementNodeId);
         implementExec.setStatus(NodeExecutionStatus.running);
 
-        // Supervisor completed with decision route:implement — it fires no edge, so this must be
-        // matched by decision string, not traversed_edge_ids.
+        // Supervisor completed with decision route:implement and no fired edge recorded, so this
+        // must be matched by decision string, not traversed_edge_ids.
         NodeExecution supervisorExec = new NodeExecution();
         supervisorExec.setId(UUID.randomUUID());
         supervisorExec.setWorkflowRunId(runId);
@@ -695,10 +697,10 @@ class ArtifactResolutionServiceTest {
     @Test
     void resolveInputArtifactManifest_humanGateWithoutLoopGroup_passesItsAttachmentsOn() {
         // A gate outside any loop group never gets a review-history row, so production leaves its
-        // reviewerType null: Task Delivery's Await Story Revision resumes Analyze this way.
+        // reviewerType null: a human gate that resumes an earlier node passes its attachments on this way.
         ManifestFixture f = new ManifestFixture();
         f.gateWithoutReviewHistoryRoutedHere(
-                "await_story_revision",
+                "supervisor",
                 "human",
                 "{\"human_guidance.md\":\"system/runs/r/gate-attachments/g2/human_guidance.md\"}");
         f.stub();
@@ -706,9 +708,7 @@ class ArtifactResolutionServiceTest {
         InputArtifactManifest manifest = service.resolveInputArtifactManifest(f.runId, f.execId);
 
         assertThat(manifest.artifacts())
-                .containsEntry(
-                        "await_story_revision/human_guidance.md",
-                        "system/runs/r/gate-attachments/g2/human_guidance.md");
+                .containsEntry("supervisor/human_guidance.md", "system/runs/r/gate-attachments/g2/human_guidance.md");
         assertThat(manifest.required()).isEmpty();
     }
 

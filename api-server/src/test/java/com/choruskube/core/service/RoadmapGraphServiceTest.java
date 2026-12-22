@@ -9,6 +9,8 @@ import static org.mockito.Mockito.verify;
 
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.StorySpecFixtures;
+import com.choruskube.core.TaskRunFixtures;
+import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.dto.CreateDependencyRequest;
 import com.choruskube.core.dto.EpicRequest;
 import com.choruskube.core.dto.EpicResponse;
@@ -21,14 +23,11 @@ import com.choruskube.core.dto.TaskResponse;
 import com.choruskube.core.exception.ForbiddenException;
 import com.choruskube.core.model.GitRepo;
 import com.choruskube.core.model.Task;
-import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.BlockerDirection;
 import com.choruskube.core.model.enums.Readiness;
 import com.choruskube.core.model.enums.WorkItemStatus;
-import com.choruskube.core.model.enums.WorkflowRunStatus;
 import com.choruskube.core.repository.GitRepoRepository;
 import com.choruskube.core.repository.TaskRepository;
-import com.choruskube.core.repository.WorkflowRunRepository;
 import com.choruskube.core.util.RepoNameUtil;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowStub;
@@ -66,9 +65,6 @@ public class RoadmapGraphServiceTest extends SharedContextTest {
 
     @Autowired
     private GitRepoRepository gitRepoRepo;
-
-    @Autowired
-    private WorkflowRunRepository runRepo;
 
     @Autowired
     private TaskRepository taskRepo;
@@ -571,9 +567,11 @@ public class RoadmapGraphServiceTest extends SharedContextTest {
         StoryResponse story = makeStory(epic.id(), "Story");
         TaskResponse task = makeTask(story.id(), "Task");
 
+        UUID templateId = TaskRunFixtures.templateId(jdbc, GraphIds.TASK_DELIVERY);
         for (int i = 0; i < 7; i++) {
-            TaskResponse started = taskService.start(task.id());
-            markRunTerminal(started.latestRunId(), WorkflowRunStatus.failed);
+            entityManager.flush();
+            TaskRunFixtures.linkRun(jdbc, task.id(), templateId, "failed");
+            entityManager.clear();
             taskService.updateStatus(task.id(), com.choruskube.core.model.enums.WorkItemStatus.backlog, null, null);
         }
 
@@ -654,16 +652,9 @@ public class RoadmapGraphServiceTest extends SharedContextTest {
         org.mockito.Mockito.verify(authService, org.mockito.Mockito.never()).checkOrgAccess("task", blockingInB.id());
     }
 
-    private void markRunTerminal(UUID runId, WorkflowRunStatus status) {
-        WorkflowRun run = runRepo.findById(runId).orElseThrow();
-        run.setStatus(status);
-        runRepo.saveAndFlush(run);
-    }
-
     private void markTaskDone(UUID taskId) {
-        // Writes status directly rather than going through start()/complete(): some callers mark a
-        // task done while its own blocker is still open, on purpose, to set up a multi-step chain —
-        // a scenario TaskService.start() now rejects outright.
+        // Writes status directly rather than going through complete(): some callers mark a
+        // task done while its own blocker is still open, on purpose, to set up a multi-step chain.
         Task t = taskRepo.findById(taskId).orElseThrow();
         t.setStatus(WorkItemStatus.done);
         taskRepo.saveAndFlush(t);

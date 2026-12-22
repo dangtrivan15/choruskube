@@ -48,16 +48,25 @@ test.describe("Human Gates", () => {
     await expect(runMonitorPage.gateFeedbackInput).toBeVisible();
   });
 
-  test("reject button requires feedback text", async ({ runMonitorPage, parkedGateRun }) => {
+  test("reject button requires feedback text", async ({ runMonitorPage, parkedGateRun, api }) => {
     await runMonitorPage.goto(parkedGateRun.id);
     await runMonitorPage.selectNode("review_gate");
 
     // Reject button should be disabled when feedback is empty
     await expect(runMonitorPage.gateRejectButton).toBeDisabled();
+    await expect(runMonitorPage.gateFeedbackHint).toHaveText("Add feedback to enable Reject.");
 
     // After typing feedback, reject should become enabled — never clicked: the gate is shared.
     await runMonitorPage.gateFeedbackInput.fill("Needs revision");
     await expect(runMonitorPage.gateRejectButton).toBeEnabled();
+    await expect(runMonitorPage.gateFeedbackHint).toHaveCount(0);
+
+    // The API refuses a blank rejection before it touches the gate, so the shared gate still waits.
+    const gate = await api.waitForGate(parkedGateRun.id, "review_gate");
+    await expect(api.signalNode(parkedGateRun.id, gate.id, { decision: "rejected", feedback: "  " })).rejects.toThrow(
+      /→ 400:.*A rejection needs feedback/,
+    );
+    expect((await api.waitForGate(parkedGateRun.id, "review_gate")).id).toBe(gate.id);
   });
 
   test("approve gate advances the workflow", async ({ runMonitorPage, api }) => {

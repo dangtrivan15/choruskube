@@ -9,6 +9,7 @@ import com.choruskube.core.exception.QuotaExceededException;
 import com.choruskube.core.model.Autopilot;
 import com.choruskube.core.model.Epic;
 import com.choruskube.core.model.Story;
+import com.choruskube.core.model.StoryRunTask;
 import com.choruskube.core.model.Task;
 import com.choruskube.core.model.WorkItemDependency;
 import com.choruskube.core.model.WorkflowRun;
@@ -20,6 +21,7 @@ import com.choruskube.core.repository.AutopilotRepository;
 import com.choruskube.core.repository.EpicRepository;
 import com.choruskube.core.repository.RunPullRequestRepository;
 import com.choruskube.core.repository.StoryRepository;
+import com.choruskube.core.repository.StoryRunTaskRepository;
 import com.choruskube.core.repository.TaskRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import java.time.Duration;
@@ -51,9 +53,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.Assert;
 
 /**
- * The Autopilot: a standing controller that starts READY Tasks unattended, and designs each Story
- * before it reaches that Story's Tasks. No terminal state — an empty ready frontier means idle, not
- * finished.
+ * The Autopilot: a standing controller that starts a story run on each startable Story, unattended.
+ * No terminal state — an empty frontier means idle, not finished.
  *
  * <p><strong>Which row this is acting on is never decided here.</strong> It comes from {@link
  * AutopilotResolver} — one Autopilot per installation in core, one per organisation
@@ -106,11 +107,11 @@ public class AutopilotService {
     private final StoryRepository storyRepo;
     private final TaskRepository taskRepo;
     private final RunPullRequestRepository prRepo;
+    private final StoryRunTaskRepository storyRunTaskRepo;
     private final EpicReadinessAssembler readinessAssembler;
     private final AutopilotCandidateSource candidateSource;
     private final AutopilotSlotCounter slotCounter;
-    private final TaskService taskService;
-    private final StoryDesignService storyDesignService;
+    private final StoryRunService storyRunService;
     private final StorySpecService specService;
     private final RunEventPublisher eventPublisher;
     private final ApplicationEventPublisher applicationEventPublisher;
@@ -149,11 +150,11 @@ public class AutopilotService {
             StoryRepository storyRepo,
             TaskRepository taskRepo,
             RunPullRequestRepository prRepo,
+            StoryRunTaskRepository storyRunTaskRepo,
             EpicReadinessAssembler readinessAssembler,
             AutopilotCandidateSource candidateSource,
             AutopilotSlotCounter slotCounter,
-            TaskService taskService,
-            StoryDesignService storyDesignService,
+            StoryRunService storyRunService,
             StorySpecService specService,
             RunEventPublisher eventPublisher,
             ApplicationEventPublisher applicationEventPublisher,
@@ -174,11 +175,11 @@ public class AutopilotService {
         this.storyRepo = storyRepo;
         this.taskRepo = taskRepo;
         this.prRepo = prRepo;
+        this.storyRunTaskRepo = storyRunTaskRepo;
         this.readinessAssembler = readinessAssembler;
         this.candidateSource = candidateSource;
         this.slotCounter = slotCounter;
-        this.taskService = taskService;
-        this.storyDesignService = storyDesignService;
+        this.storyRunService = storyRunService;
         this.specService = specService;
         this.eventPublisher = eventPublisher;
         this.applicationEventPublisher = applicationEventPublisher;
@@ -238,7 +239,7 @@ public class AutopilotService {
             case awaiting_retry -> new RunClass(false, Settle.FAILURE, Bucket.NEEDS_ATTENTION);
             case completed -> new RunClass(false, Settle.SUCCESS, Bucket.NONE);
             case failed -> new RunClass(false, Settle.FAILURE, Bucket.NONE);
-            case cancelled -> new RunClass(false, Settle.NEUTRAL, Bucket.NONE);
+            case cancelled, blocked -> new RunClass(false, Settle.NEUTRAL, Bucket.NONE);
         };
     }
 
@@ -587,9 +588,8 @@ public class AutopilotService {
     }
 
     /**
-     * Phase 3. Starts Tasks and Story designs until the slots run out, the frontier empties, or
-     * something goes wrong — each start its own top-level transaction, with two re-reads in front of
-     * it.
+     * Phase 3. Starts story runs until the slots run out, the frontier empties, or something goes
+     * wrong — each start its own top-level transaction, with two re-reads in front of it.
      *
      * <p>The re-reads exist because phase 2's answers are already history by the time the second
      * container starts. Engagement, so a Disengage takes effect <em>during</em> a pass rather than
@@ -636,10 +636,8 @@ public class AutopilotService {
             }
             try {
                 switch (item) {
-                    case AutopilotFrontierItem.TaskItem t ->
-                        taskService.startForAutopilot(t.task().getId(), autopilotId);
-                    case AutopilotFrontierItem.DesignStoryItem d ->
-                        storyDesignService.startDesignForAutopilot(d.story().getId(), autopilotId);
+                    case AutopilotFrontierItem.StoryRunItem run ->
+                        storyRunService.startForAutopilot(run.story().getId(), autopilotId);
                 }
                 started.add(item.id());
                 remaining--;
@@ -674,9 +672,8 @@ public class AutopilotService {
 
     private static String describe(AutopilotFrontierItem item) {
         return switch (item) {
-            case AutopilotFrontierItem.TaskItem t -> "Task '" + t.task().getTitle() + "'";
-            case AutopilotFrontierItem.DesignStoryItem d ->
-                "the design of Story '" + d.story().getTitle() + "'";
+            case AutopilotFrontierItem.StoryRunItem run ->
+                "Story '" + run.story().getTitle() + "'";
         };
     }
 
@@ -747,83 +744,74 @@ public class AutopilotService {
     }
 
     /**
-     * The ordered ready frontier plus the structural facts the why-idle report needs. Counts are
-     * carried out of the pass because recomputing them would mean a second readiness sweep.
+     * The ordered frontier plus the structural facts the why-idle report needs. Counts are carried
+     * out of the pass because recomputing them would mean a second readiness sweep.
      *
-     * @param waitingOnDesignCount backlog Tasks READY by their dependencies but held by their
-     *     Story's design — whether that design is in flight or not yet started
+     * @param awaitingRunCount Stories a start would act on, startable or not ({@link
+     *     StoryRunEligibility#awaitsRun})
      */
     private record Frontier(
             List<AutopilotFrontierItem> items,
-            int backlogTaskCount,
-            int waitingOnDesignCount,
-            int totalTaskCount,
+            int storyCount,
+            int awaitingRunCount,
             List<String> emptyContainerReasons,
             List<AutopilotTaskRef> heldTasks,
-            List<HeldStory> heldStories,
-            Map<UUID, Story> storiesById) {
+            List<HeldStory> heldStories) {
 
         /** What a disengaged Autopilot reports: it will start nothing, so it has no frontier. */
-        static final Frontier EMPTY = new Frontier(List.of(), 0, 0, 0, List.of(), List.of(), List.of(), Map.of());
+        static final Frontier EMPTY = new Frontier(List.of(), 0, 0, List.of(), List.of(), List.of());
     }
 
     /**
-     * The Story half of the frontier: designs to start, and Stories a finished design run holds.
+     * The Story half of the frontier: Stories to start, Stories a finished run holds, and how many
+     * await a run either way.
      *
-     * @param started the swept Stories with an approved spec or an open design run, and their Epics
+     * @param started the swept Stories with an approved spec version or a live run, and their Epics
      */
-    private record DesignSweep(List<AutopilotFrontierItem> designable, List<HeldStory> held, Set<UUID> started) {
+    private record StorySweep(
+            List<AutopilotFrontierItem> startable, List<HeldStory> held, int awaiting, Set<UUID> started) {
 
-        static final DesignSweep NONE = new DesignSweep(List.of(), List.of(), Set.of());
+        static final StorySweep NONE = new StorySweep(List.of(), List.of(), 0, Set.of());
     }
 
     /**
-     * A Story whose newest design run failed or was cancelled. Reported beside held Tasks and named
-     * one by one in {@code whyIdle}: the Autopilot will not design it again, so only a human can.
+     * A Story whose newest story run failed or was cancelled. Reported beside held Tasks and named
+     * one by one in {@code whyIdle}: the Autopilot will not start it again, so only a person can.
      */
     private record HeldStory(Story story, WorkflowRun run) {
 
         AutopilotTaskRef ref() {
             return new AutopilotTaskRef(
                     null,
-                    "Design: " + story.getTitle(),
+                    runTitle(story),
                     run.getId(),
                     run.getStatus().name(),
                     story.getId(),
                     story.getEpicId(),
-                    AutopilotTaskRef.KIND_DESIGN_STORY);
+                    AutopilotTaskRef.KIND_STORY);
         }
 
         String reason() {
             String outcome = run.getStatus() == WorkflowRunStatus.failed ? "failed" : "was cancelled";
-            return "Story design run " + run.getId() + " for '" + story.getTitle() + "' " + outcome
-                    + " — design it again from the Story page or delete the run";
+            return "Story run " + run.getId() + " for '" + story.getTitle() + "' " + outcome
+                    + " — start it again from the Story page";
         }
     }
 
-    /** One candidate Epic as the sweep read it, kept for the design pass that follows. */
+    /** One candidate Epic as the sweep read it, kept for the Story pass that follows. */
     private record SweptEpic(
             EpicReadinessAssembler.EpicCandidates candidates, EpicReadinessAssembler.Assembly assembly) {}
 
-    /**
-     * Every startable Task in a candidate Epic ({@link EpicReadinessAssembler#isStartable} —
-     * backlog, READY, and under a designed Story), plus every designable Story ({@link
-     * StoryDesignEligibility}), ordered. The Task predicate is shared with the Epic list's {@code
-     * readyItemCount}, so the board's "N ready" badge names exactly this frontier's Tasks.
-     */
+    /** Every startable Story in a candidate Epic ({@link StoryRunEligibility#isStartable}), ordered. */
     private Frontier computeFrontier(UUID autopilotId) {
         Map<UUID, Epic> epicsById = new HashMap<>();
         Map<UUID, Story> storiesById = new HashMap<>();
         Map<UUID, Readiness> readinessById = new HashMap<>();
         List<WorkItemDependency> edges = new ArrayList<>();
         Map<UUID, String> emptyContainerLabels = new LinkedHashMap<>();
-        List<AutopilotFrontierItem> items = new ArrayList<>();
         List<Task> inProgress = new ArrayList<>();
         List<SweptEpic> swept = new ArrayList<>();
         Set<UUID> startedIds = new HashSet<>();
-        int backlogCount = 0;
-        int waitingOnDesignCount = 0;
-        int totalCount = 0;
 
         for (UUID epicId : candidateSource.candidateEpicIds(autopilotId)) {
             Epic epic = epicRepo.findById(epicId).orElse(null);
@@ -847,25 +835,12 @@ public class AutopilotService {
                     emptyContainerLabels.put(story.getId(), "Story '" + story.getTitle() + "'");
                 }
                 for (Task task : tasks) {
-                    totalCount++;
                     if (task.getStatus() == WorkItemStatus.in_progress) {
                         inProgress.add(task);
                     }
-                    // The backlog test appears twice on purpose: here it drives backlogCount (the
-                    // denominator the why-idle report quotes), while isStartable is the authority
-                    // on what actually joins the frontier.
                     if (task.getStatus() != WorkItemStatus.backlog) {
                         startedIds.add(story.getId());
                         startedIds.add(epicId);
-                        continue;
-                    }
-                    backlogCount++;
-                    if (EpicReadinessAssembler.isStartable(task, assembly)) {
-                        items.add(new AutopilotFrontierItem.TaskItem(task));
-                    } else if (assembly.readinessById().get(task.getId()) == Readiness.READY
-                            && EpicReadinessAssembler.notStartableReason(task, assembly)
-                                    .isPresent()) {
-                        waitingOnDesignCount++;
                     }
                 }
             }
@@ -873,70 +848,64 @@ public class AutopilotService {
                 emptyContainerLabels.put(epicId, "Epic '" + epic.getTitle() + "'");
             }
         }
-        DesignSweep design = sweepStoryDesign(swept, edges);
-        items.addAll(design.designable());
-        startedIds.addAll(design.started());
+        StorySweep stories = sweepStories(swept);
+        startedIds.addAll(stories.started());
 
-        items.sort(TaskOrderingStrategy.itemComparator(epicsById, storiesById, startedIds));
+        List<AutopilotFrontierItem> items = new ArrayList<>(stories.startable());
+        items.sort(TaskOrderingStrategy.itemComparator(epicsById, startedIds));
         return new Frontier(
                 items,
-                backlogCount,
-                waitingOnDesignCount,
-                totalCount,
+                storiesById.size(),
+                stories.awaiting(),
                 emptyContainerReasons(emptyContainerLabels, edges, readinessById),
                 heldTasks(inProgress, storiesById),
-                design.held(),
-                storiesById);
+                stories.held());
     }
 
-    /**
-     * At most three queries for the whole sweep rather than per Epic. Versions are read for every
-     * Story that blocks something as well, since a blocker in another Epic is not among the swept
-     * Stories and its approved spec is what lets the Story it blocks be designed.
-     */
-    private DesignSweep sweepStoryDesign(List<SweptEpic> swept, List<WorkItemDependency> edges) {
+    /** Three queries for the whole sweep rather than per Epic. */
+    private StorySweep sweepStories(List<SweptEpic> swept) {
         Set<UUID> storyIds = new HashSet<>();
         swept.forEach(epic -> epic.candidates().stories().forEach(story -> storyIds.add(story.getId())));
         if (storyIds.isEmpty()) {
-            return DesignSweep.NONE;
+            return StorySweep.NONE;
         }
-        Map<UUID, Integer> versions = specService.currentVersions(StoryDesignEligibility.versionIds(storyIds, edges));
-        Set<UUID> undesigned =
-                storyIds.stream().filter(id -> !versions.containsKey(id)).collect(Collectors.toSet());
-        Set<UUID> openDesign = undesigned.isEmpty() ? Set.of() : specService.storiesWithOpenDesignRun(undesigned);
-        Set<UUID> mayBeHeld =
-                undesigned.stream().filter(id -> !openDesign.contains(id)).collect(Collectors.toSet());
-        Map<UUID, WorkflowRun> latestRuns = mayBeHeld.isEmpty() ? Map.of() : specService.latestDesignRuns(mayBeHeld);
+        Set<UUID> live = storyRunService.storiesWithLiveRun(storyIds);
+        Map<UUID, WorkflowRun> latestRuns = storyRunService.latestStoryRuns(storyIds);
+        Set<UUID> approved = specService.currentVersions(storyIds).keySet();
 
-        List<AutopilotFrontierItem> designable = new ArrayList<>();
+        List<AutopilotFrontierItem> startable = new ArrayList<>();
         List<HeldStory> held = new ArrayList<>();
         Set<UUID> started = new HashSet<>();
+        int awaiting = 0;
         for (SweptEpic epic : swept) {
             for (Story story : epic.candidates().stories()) {
-                if (versions.containsKey(story.getId()) || openDesign.contains(story.getId())) {
+                if (approved.contains(story.getId()) || live.contains(story.getId())) {
                     started.add(story.getId());
                     started.add(story.getEpicId());
                 }
-                StoryDesignEligibility.holdingRun(story, epic.candidates(), versions, openDesign, latestRuns)
-                        .ifPresent(run -> held.add(new HeldStory(story, run)));
-                if (StoryDesignEligibility.isDesignable(
-                        story, epic.candidates(), epic.assembly(), versions, openDesign, latestRuns)) {
-                    designable.add(new AutopilotFrontierItem.DesignStoryItem(story));
+                if (!StoryRunEligibility.awaitsRun(story, epic.candidates(), live)) {
+                    continue;
+                }
+                awaiting++;
+                StoryRunEligibility.holdingRun(story, latestRuns).ifPresent(run -> held.add(new HeldStory(story, run)));
+                if (StoryRunEligibility.isStartable(story, epic.candidates(), epic.assembly(), live, latestRuns)) {
+                    startable.add(new AutopilotFrontierItem.StoryRunItem(story));
                 }
             }
         }
-        return new DesignSweep(designable, List.copyOf(held), Set.copyOf(started));
+        return new StorySweep(startable, List.copyOf(held), awaiting, Set.copyOf(started));
     }
 
     /**
      * Tasks the Autopilot can see but can never start: {@code in_progress}, with their most recent
-     * run finished. The frontier only ever considers {@code backlog} Tasks, so one of these stays
-     * put however long the Autopilot runs — and via the containment cascade it blocks every Task
-     * beneath it, which is why they are reported rather than silently skipped.
+     * run finished. A story run plans only {@code backlog} Tasks, so one of these stays put however
+     * long the Autopilot runs — and via the containment cascade it blocks every Task beneath it,
+     * which is why they are reported rather than silently skipped.
      *
      * <p>The finished-run test is {@code WorkflowRunStatusGroups.TERMINAL}, the same set {@code
-     * DefaultTaskService}'s re-open guard uses, so a Task named here is exactly a Task that
-     * re-opening would accept rather than reject.
+     * DefaultTaskService}'s re-open guard uses, and a live story run holding the Task counts as its
+     * run as it does for that guard: a Task named here is exactly a Task that re-opening would
+     * accept rather than reject.
      *
      * <p>A Task with no run at all is left out: neither re-open nor start accepts one, so naming it
      * would offer an action that cannot be taken.
@@ -945,16 +914,21 @@ public class AutopilotService {
         if (inProgress.isEmpty()) {
             return List.of();
         }
+        List<UUID> ids = inProgress.stream().map(Task::getId).toList();
         Map<UUID, WorkflowRun> latestByTask = new HashMap<>();
-        for (WorkflowRun run : runRepo.findByTaskIdInOrderByCreatedAtDesc(
-                inProgress.stream().map(Task::getId).toList())) {
+        for (WorkflowRun run : runRepo.findByTaskIdInOrderByCreatedAtDesc(ids)) {
             // Newest first is the query's contract, so the first row seen for a Task is its latest.
             latestByTask.putIfAbsent(run.getTaskId(), run);
         }
+        Set<UUID> inALiveStoryRun = storyRunTaskRepo.findInLiveRuns(ids, WorkflowRunStatusGroups.ACTIVE).stream()
+                .map(StoryRunTask::getTaskId)
+                .collect(Collectors.toSet());
         List<AutopilotTaskRef> held = new ArrayList<>();
         for (Task task : inProgress) {
             WorkflowRun latest = latestByTask.get(task.getId());
-            if (latest == null || !WorkflowRunStatusGroups.TERMINAL.contains(latest.getStatus())) {
+            if (latest == null
+                    || !WorkflowRunStatusGroups.TERMINAL.contains(latest.getStatus())
+                    || inALiveStoryRun.contains(task.getId())) {
                 continue;
             }
             held.add(new AutopilotTaskRef(
@@ -1119,9 +1093,9 @@ public class AutopilotService {
     }
 
     /**
-     * @param excludedIds Tasks, and Stories whose design, this pass already started. They are
-     *     filtered out of {@code nextUp} rather than re-read, because the frontier they came from is
-     *     phase 2's and was swept before any of them moved.
+     * @param excludedIds Stories this pass already started. They are filtered out of {@code
+     *     nextUp} rather than re-read, because the frontier they came from is phase 2's and was
+     *     swept before any of them moved.
      * @param notes findings from the tick that produced this snapshot — quota back-pressure, a
      *     failed start — which have no other route into {@code whyIdle}
      * @param inFlight scope-wide slot occupancy from {@link AutopilotSlotCounter} — counts a
@@ -1144,7 +1118,7 @@ public class AutopilotService {
         List<AutopilotTaskRef> nextUp = frontier.items().stream()
                 .filter(item -> !excludedIds.contains(item.id()))
                 .limit(NEXT_UP_LIMIT)
-                .map(item -> nextUpRef(item, frontier.storiesById()))
+                .map(AutopilotService::nextUpRef)
                 .toList();
 
         // Both buckets are named from the same batch, rather than one findById per run per bucket.
@@ -1158,7 +1132,7 @@ public class AutopilotService {
                 slots,
                 awaitingHuman,
                 nextUp,
-                whyIdle(autopilot, live, frontier, nextUp, inFlight, slots, awaitingHuman, notes),
+                whyIdle(autopilot, live, frontier, excludedIds.size(), nextUp, inFlight, slots, awaitingHuman, notes),
                 refsFor(live, Bucket.AWAITING_YOU, subjects),
                 refsFor(live, Bucket.NEEDS_ATTENTION, subjects),
                 Stream.concat(
@@ -1179,6 +1153,7 @@ public class AutopilotService {
             Autopilot autopilot,
             List<WorkflowRun> live,
             Frontier frontier,
+            int startedThisPass,
             List<AutopilotTaskRef> nextUp,
             int inFlight,
             int slots,
@@ -1204,28 +1179,23 @@ public class AutopilotService {
         frontier.heldStories().forEach(held -> reasons.add(held.reason()));
         reasons.addAll(frontier.emptyContainerReasons());
         if (nextUp.isEmpty() && slots > 0) {
-            if (frontier.totalTaskCount() == 0) {
-                reasons.add("No Tasks on the roadmap");
-            } else if (frontier.backlogTaskCount() == 0) {
-                reasons.add("No Tasks in backlog — every Task is started or done");
-            } else {
-                reasons.add(noReadyWorkReason(frontier.backlogTaskCount(), frontier.waitingOnDesignCount()));
-            }
+            reasons.add(noStartableStoryReason(frontier, startedThisPass));
         }
         return List.copyOf(reasons);
     }
 
-    /** The board shows a Task waiting on its Story's design as READY, so it is never called blocked here. */
-    private static String noReadyWorkReason(int backlog, int waitingOnDesign) {
-        int blocked = backlog - waitingOnDesign;
-        if (waitingOnDesign == 0) {
-            return "No ready work — all " + backlog + " backlog Task(s) are blocked";
+    /**
+     * A Story whose backlog work has a live run of its own, this pass's starts included, is being
+     * worked on: saying it waits on a blocker or a person would send someone looking for nothing.
+     */
+    private static String noStartableStoryReason(Frontier frontier, int startedThisPass) {
+        if (frontier.storyCount() == 0) {
+            return "No Stories on the roadmap";
         }
-        if (blocked == 0) {
-            return "No ready work — all " + backlog + " backlog Task(s) wait on Story design";
+        if (frontier.awaitingRunCount() - startedThisPass <= 0) {
+            return "No Story has backlog work left to start";
         }
-        return "No ready work — " + blocked + " backlog Task(s) are blocked and " + waitingOnDesign
-                + " wait on Story design";
+        return "No startable Story — every Story with backlog work waits on a blocker or a human";
     }
 
     /**
@@ -1292,27 +1262,22 @@ public class AutopilotService {
         return List.copyOf(reasons);
     }
 
-    private static AutopilotTaskRef nextUpRef(AutopilotFrontierItem item, Map<UUID, Story> storiesById) {
+    private static AutopilotTaskRef nextUpRef(AutopilotFrontierItem item) {
         return switch (item) {
-            case AutopilotFrontierItem.TaskItem(Task task) ->
-                new AutopilotTaskRef(
-                        task.getId(),
-                        task.getTitle(),
-                        null,
-                        task.getStatus().name(),
-                        task.getStoryId(),
-                        epicIdOf(storiesById.get(task.getStoryId())),
-                        AutopilotTaskRef.KIND_TASK);
-            case AutopilotFrontierItem.DesignStoryItem(Story story) ->
+            case AutopilotFrontierItem.StoryRunItem(Story story) ->
                 new AutopilotTaskRef(
                         null,
-                        story.getTitle(),
+                        runTitle(story),
                         null,
-                        "design",
+                        story.getStage().name(),
                         story.getId(),
                         story.getEpicId(),
-                        AutopilotTaskRef.KIND_DESIGN_STORY);
+                        AutopilotTaskRef.KIND_STORY);
         };
+    }
+
+    private static String runTitle(Story story) {
+        return "Run: " + story.getTitle();
     }
 
     private static UUID epicIdOf(Story story) {
@@ -1326,9 +1291,8 @@ public class AutopilotService {
     private record RunSubjects(Map<UUID, Task> tasksById, Map<UUID, Story> storiesById) {}
 
     /**
-     * A run with a {@code story_id} and no {@code task_id} is a Story Design run — only those carry
-     * a Story — so it is named after its Story, and parked at Approve Story Spec it is the Story
-     * waiting on you.
+     * A run with a {@code story_id} and no {@code task_id} is a Story's own run — a Task's run carries
+     * no Story — so it is named after its Story, whichever template it runs.
      */
     private static List<AutopilotTaskRef> refsFor(List<WorkflowRun> live, Bucket bucket, RunSubjects subjects) {
         return live.stream()
@@ -1338,12 +1302,12 @@ public class AutopilotService {
                         Story story = subjects.storiesById().get(run.getStoryId());
                         return new AutopilotTaskRef(
                                 null,
-                                story == null ? null : "Design: " + story.getTitle(),
+                                story == null ? null : runTitle(story),
                                 run.getId(),
                                 run.getStatus().name(),
                                 run.getStoryId(),
                                 epicIdOf(story),
-                                AutopilotTaskRef.KIND_DESIGN_STORY);
+                                AutopilotTaskRef.KIND_STORY);
                     }
                     Task task = subjects.tasksById().get(run.getTaskId());
                     UUID storyId = task == null ? null : task.getStoryId();

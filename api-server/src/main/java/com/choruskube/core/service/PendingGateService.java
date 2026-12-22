@@ -7,6 +7,7 @@ import com.choruskube.core.dto.PredecessorOutput;
 import com.choruskube.core.dto.ResolvedArtifactGroup;
 import com.choruskube.core.dto.RoadmapCandidatesDocument;
 import com.choruskube.core.model.NodeExecution;
+import com.choruskube.core.model.StoryRunConfig;
 import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.repository.NodeExecutionRepository;
@@ -40,6 +41,7 @@ public class PendingGateService {
     private final DecisionOptionsResolver decisionOptionsResolver;
     private final RoadmapCandidatesArtifactResolver candidatesArtifactResolver;
     private final EscalationContextResolver escalationContextResolver;
+    private final StoryRunTaskService storyRunTasks;
 
     public PendingGateService(
             NodeExecutionRepository execRepo,
@@ -51,7 +53,8 @@ public class PendingGateService {
             ScopeProvider scopeProvider,
             DecisionOptionsResolver decisionOptionsResolver,
             RoadmapCandidatesArtifactResolver candidatesArtifactResolver,
-            EscalationContextResolver escalationContextResolver) {
+            EscalationContextResolver escalationContextResolver,
+            StoryRunTaskService storyRunTasks) {
         this.execRepo = execRepo;
         this.runRepo = runRepo;
         this.snapshotBuilder = snapshotBuilder;
@@ -62,6 +65,7 @@ public class PendingGateService {
         this.decisionOptionsResolver = decisionOptionsResolver;
         this.candidatesArtifactResolver = candidatesArtifactResolver;
         this.escalationContextResolver = escalationContextResolver;
+        this.storyRunTasks = storyRunTasks;
     }
 
     private static final List<NodeExecutionStatus> GATE_STATUSES = List.of(NodeExecutionStatus.awaiting_human);
@@ -135,6 +139,7 @@ public class PendingGateService {
         List<PredecessorOutput> predecessorOutputs = List.of();
         List<String> decisionOptions = List.of();
         EscalationContext escalation = null;
+        boolean seedsTaskSet = false;
 
         {
             try {
@@ -166,9 +171,12 @@ public class PendingGateService {
                 // RunService's validator and the agent's list-decisions endpoint use, so the
                 // three cannot drift.
                 decisionOptions = decisionOptionsResolver.resolve(snapshot, exec.getTemplateNodeId());
+                seedsTaskSet = StoryRunConfig.seedsTaskSet(
+                        decisionOptionsResolver.findNodeConfigOverrides(nodesArr, exec.getTemplateNodeId()));
 
-                // The Supervisor has no inbound edges, so predecessorOutputs above is empty for
-                // it — this is the replacement context, built only when this gate IS the hub.
+                // The walk above skips escalate edges, the only ones into the Supervisor, so its
+                // predecessorOutputs is empty — this is the replacement context, built only when this
+                // gate IS the hub.
                 JsonNode hub = decisionOptionsResolver.findRoutingHub(snapshot);
                 if (hub != null
                         && hub.get("template_node_id")
@@ -187,6 +195,11 @@ public class PendingGateService {
         RoadmapCandidatesDocument candidateBreakdown =
                 candidatesArtifactResolver.resolve(run.getId(), requiredArtifacts);
 
+        StoryRunTaskService.PlanReview planReview =
+                seedsTaskSet && exec.getStatus() == NodeExecutionStatus.awaiting_human
+                        ? storyRunTasks.reviewAt(run.getId(), requiredArtifacts)
+                        : null;
+
         return new PendingGateResponse(
                 exec.getId(),
                 run.getId(),
@@ -201,7 +214,9 @@ public class PendingGateService {
                 requiredArtifacts,
                 decisionOptions,
                 candidateBreakdown,
-                escalation);
+                escalation,
+                planReview == null ? null : planReview.deletions(),
+                planReview == null ? null : planReview.blockers());
     }
 
     private List<PredecessorOutput> findPredecessorOutputs(
@@ -213,6 +228,9 @@ public class PendingGateService {
         // Find direct predecessors (one level)
         Set<UUID> predecessorNodeIds = new LinkedHashSet<>();
         for (JsonNode edge : edgesArr) {
+            if (DecisionOptionsResolver.isSupervisorEdge(edge)) {
+                continue;
+            }
             UUID tgtId = UUID.fromString(edge.get("target_node_id").asText());
             if (tgtId.equals(targetNodeId)) {
                 UUID srcId = UUID.fromString(edge.get("source_node_id").asText());

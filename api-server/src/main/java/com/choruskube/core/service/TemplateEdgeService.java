@@ -77,6 +77,7 @@ public class TemplateEdgeService {
         edge.setSourceNodeId(req.sourceNodeId());
         edge.setTargetNodeId(req.targetNodeId());
         edge.setCondition(req.condition());
+        edge.setKind(req.kind());
         return edge;
     }
 
@@ -86,6 +87,7 @@ public class TemplateEdgeService {
                 edge.getGraphTemplateId(),
                 edge.getSourceNodeId(),
                 edge.getTargetNodeId(),
-                edge.getCondition());
+                edge.getCondition(),
+                edge.getKind());
     }
 }

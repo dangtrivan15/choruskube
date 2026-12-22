@@ -3,11 +3,9 @@ package com.choruskube.core.config.e2e;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.choruskube.core.SharedContextTest;
-import com.choruskube.core.config.BaseStoryDesignSeeder;
-import com.choruskube.core.config.BaseTaskDeliverySeeder;
+import com.choruskube.core.config.BaseStoryRunSeeder;
 import com.choruskube.core.config.GraphIds;
-import com.choruskube.core.config.StoryDesignGraph;
-import com.choruskube.core.config.TaskDeliveryGraph;
+import com.choruskube.core.config.StoryRunGraph;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.TemplateEdge;
 import com.choruskube.core.model.TemplateNode;
@@ -41,8 +39,6 @@ import org.springframework.transaction.annotation.Transactional;
 class E2eTestDataSeederTest extends SharedContextTest {
 
     private static final String MOCK = "mock-runtime:";
-
-    private static final Set<String> NO_PR_LABELS = Set.of(TaskDeliveryGraph.IMPLEMENT, TaskDeliveryGraph.CODE_REVIEW);
 
     @Autowired
     private GraphTemplateRepository templateRepo;
@@ -83,49 +79,28 @@ class E2eTestDataSeederTest extends SharedContextTest {
     @Test
     void serverStartedTemplatesResolveToSeededCopies() {
         E2eTemplateGraphIdResolver resolver = new E2eTemplateGraphIdResolver();
-        for (String graphId : List.of(GraphIds.STORY_DESIGN, GraphIds.TASK_DELIVERY)) {
-            assertThat(templateRepo.findFirstByGraphIdOrderByVersionDesc(resolver.resolve(graphId)))
-                    .as("the copy %s resolves to", graphId)
-                    .isPresent();
-        }
+        assertThat(templateRepo.findFirstByGraphIdOrderByVersionDesc(resolver.resolve(GraphIds.STORY_RUN)))
+                .as("the copy the Story Run resolves to")
+                .isPresent();
     }
 
     @Test
-    void storyDesignCopyIsTheProductionGraphWithTheMockAgent() throws Exception {
-        GraphTemplate copy = copy(E2eTemplateGraphIdResolver.STORY_DESIGN_COPY);
-        GraphTemplate production = production(GraphIds.STORY_DESIGN);
+    void storyRunCopyResolvesAndMocksEveryAgentNode() throws Exception {
+        assertThat(new E2eTemplateGraphIdResolver().resolve(GraphIds.STORY_RUN))
+                .isEqualTo(E2eTemplateGraphIdResolver.STORY_RUN_COPY);
+        GraphTemplate copy = copy(E2eTemplateGraphIdResolver.STORY_RUN_COPY);
+        GraphTemplate production = production(GraphIds.STORY_RUN);
 
-        assertTemplateMatches(copy, production, BaseStoryDesignSeeder.INPUT_SCHEMA);
+        assertTemplateMatches(copy, production, BaseStoryRunSeeder.INPUT_SCHEMA);
+        // Test keeps production's config, its commit check included: the mock Build records a
+        // commit every tested HEAD contains.
         assertConfigsMatch(
                 copy,
                 production,
                 Map.of(
-                        StoryDesignGraph.DRAFT, MOCK + " story_spec_draft",
-                        StoryDesignGraph.REVIEW,
-                                MOCK + " story_spec_review --expect-input draft_story_spec/story_spec.md"));
-        assertRunsOnlyTheMockRuntimeAndValidates(copy);
-    }
-
-    @Test
-    void taskDeliveryCopyIsTheProductionGraphWithTheMockAgent() throws Exception {
-        GraphTemplate copy = copy(E2eTemplateGraphIdResolver.TASK_DELIVERY_COPY);
-        GraphTemplate production = production(GraphIds.TASK_DELIVERY);
-
-        assertTemplateMatches(copy, production, BaseTaskDeliverySeeder.INPUT_SCHEMA);
-        // Test keeps production's command: the seeded repos declare no test command, which
-        // run-all-tests reports as a pass.
-        assertConfigsMatch(
-                copy,
-                production,
-                Map.of(
-                        TaskDeliveryGraph.ANALYZE, MOCK + " analyze --expect-input run_input/story_spec.md",
-                        TaskDeliveryGraph.TASK_SPEC_REVIEW,
-                                MOCK + " task_spec_review --expect-input plan/plan.md"
-                                        + " --expect-input plan/task_spec.md",
-                        TaskDeliveryGraph.IMPLEMENT,
-                                MOCK + " success --artifact summary.md --expect-input plan/plan.md",
-                        TaskDeliveryGraph.CODE_REVIEW,
-                                MOCK + " gate_approve --artifact review.md --expect-input plan/plan.md"));
+                        StoryRunGraph.PLAN, MOCK + " story_plan --story-id {run.story_id} --epic-id {run.epic_id}",
+                        StoryRunGraph.BUILD, MOCK + " story_build --probe-check --expect-input plan/plan.md",
+                        StoryRunGraph.REVIEW, MOCK + " story_review --expect-input build/summary.md"));
         assertRunsOnlyTheMockRuntimeAndValidates(copy);
     }
 
@@ -153,21 +128,28 @@ class E2eTestDataSeederTest extends SharedContextTest {
     @Test
     void sessionTemplatesRunTheProbeOnEveryAgentNodeAndValidate() throws Exception {
         String probe = MOCK + " session_probe {node.label}";
-        assertSessionTemplate("e2e-session-reuse", Set.of(List.of("first", "second", "null")), Map.of());
+        assertSessionTemplate(
+                "e2e-session-reuse",
+                Set.of(List.of("first", "second", "null", "forward"), List.of("second", "end", "null", "end")),
+                Map.of());
         assertSessionTemplate(
                 "e2e-session-parallel",
                 Set.of(
-                        List.of("start", "left", "null"),
-                        List.of("start", "right", "null"),
-                        List.of("left", "join", "null"),
-                        List.of("right", "join", "null")),
+                        List.of("start", "left", "null", "forward"),
+                        List.of("start", "right", "null", "forward"),
+                        List.of("left", "join", "null", "forward"),
+                        List.of("right", "join", "null", "forward"),
+                        List.of("join", "end", "null", "end")),
                 Map.of(
                         "left", probe + " --hold {run.hold}",
                         "right", probe + " --hold {run.hold}"));
-        assertSessionTemplate("e2e-session-idle", Set.of(List.of("probe", "hold", "null")), Map.of());
+        assertSessionTemplate(
+                "e2e-session-idle",
+                Set.of(List.of("probe", "hold", "null", "forward"), List.of("hold", "end", "null", "end")),
+                Map.of());
         assertSessionTemplate(
                 "e2e-session-hold",
-                Set.of(List.of("first", "second", "null")),
+                Set.of(List.of("first", "second", "null", "forward"), List.of("second", "end", "null", "end")),
                 Map.of(
                         "first", probe + " --hold {run.first_hold}",
                         "second", probe + " --hold {run.second_hold}"));
@@ -182,6 +164,157 @@ class E2eTestDataSeederTest extends SharedContextTest {
                 .isEqualTo(ExecutorType.human);
         assertHoldInputs("e2e-session-parallel", "hold");
         assertHoldInputs("e2e-session-hold", "first_hold", "second_hold");
+    }
+
+    @Test
+    void sessionUnevenIsAJoinOfAShortAndALongBranch() throws Exception {
+        assertSessionTemplate(
+                "e2e-session-uneven",
+                Set.of(
+                        List.of("start", "short", "null", "forward"),
+                        List.of("start", "long_head", "null", "forward"),
+                        List.of("short", "join", "null", "forward"),
+                        List.of("long_head", "long_tail", "null", "forward"),
+                        List.of("long_tail", "join", "null", "forward"),
+                        List.of("join", "end", "null", "end")),
+                Map.of("long_head", MOCK + " session_probe {node.label} --hold 15"));
+    }
+
+    @Test
+    void blockedEndDecidesBlockedOnAnAgentNode() throws Exception {
+        GraphTemplate t = copy("e2e-blocked-end");
+        TemplateNode decide = nodesByLabel(t).get("decide");
+
+        assertThat(nodeDefRepo
+                        .findById(decide.getNodeDefinitionId())
+                        .orElseThrow()
+                        .getExecutorType())
+                .isEqualTo(ExecutorType.ai);
+        assertThat(objectMapper
+                        .readTree(decide.getConfigOverrides())
+                        .path("prompt_template")
+                        .asText())
+                .isEqualTo(MOCK + " gate_approve --decision blocked");
+        assertThat(edgesOf(t))
+                .isEqualTo(Set.of(
+                        List.of("decide", "end", "approved", "end"), List.of("decide", "end", "blocked", "end")));
+        assertThat(nodesByLabel(t).keySet()).containsExactlyInAnyOrder("decide", "end");
+    }
+
+    @Test
+    void supervisorRouteEscalatesThroughItsStoredEdge() throws Exception {
+        GraphTemplate t = copy("e2e-supervisor-route");
+        Map<String, TemplateNode> nodes = nodesByLabel(t);
+        TemplateNode triage = nodes.get("triage");
+
+        assertThat(nodeDefRepo
+                        .findById(triage.getNodeDefinitionId())
+                        .orElseThrow()
+                        .getExecutorType())
+                .isEqualTo(ExecutorType.ai);
+        assertThat(objectMapper
+                        .readTree(triage.getConfigOverrides())
+                        .path("prompt_template")
+                        .asText())
+                .isEqualTo(MOCK + " gate_approve --decision escalate --artifact escalation.md");
+        assertThat(nodeDefRepo
+                        .findById(nodes.get("done").getNodeDefinitionId())
+                        .orElseThrow()
+                        .getName())
+                .isEqualTo("mock-success");
+        assertThat(objectMapper
+                        .readTree(nodes.get("supervisor").getConfigOverrides())
+                        .path("routing_hub")
+                        .asBoolean())
+                .isTrue();
+        assertThat(edgesOf(t))
+                .isEqualTo(Set.of(
+                        List.of("triage", "done", "approved", "forward"),
+                        List.of("done", "end", "null", "end"),
+                        List.of("triage", "supervisor", "escalate", "escalate"),
+                        List.of("supervisor", "triage", "route:triage", "re_route"),
+                        List.of("supervisor", "done", "route:done", "re_route")));
+    }
+
+    @Test
+    void supervisorWithdrawnRunsTheEscalatedNodeAgainWhenTheGateSendsItsFeederBack() throws Exception {
+        GraphTemplate t = copy("e2e-supervisor-withdrawn");
+        Map<String, TemplateNode> nodes = nodesByLabel(t);
+        TemplateNode triage = nodes.get("triage");
+
+        assertThat(nodeDefRepo
+                        .findById(triage.getNodeDefinitionId())
+                        .orElseThrow()
+                        .getExecutorType())
+                .isEqualTo(ExecutorType.ai);
+        assertThat(objectMapper
+                        .readTree(triage.getConfigOverrides())
+                        .path("prompt_template")
+                        .asText())
+                .as("escalates on its first pass only")
+                .isEqualTo(MOCK + " gate_approve --decision escalate --escalate-after 2 --escalate-decision approved"
+                        + " --artifact escalation.md");
+        assertThat(nodeDefRepo
+                        .findById(nodes.get("review").getNodeDefinitionId())
+                        .orElseThrow()
+                        .getExecutorType())
+                .as("the spec decides when draft runs again")
+                .isEqualTo(ExecutorType.human);
+        assertThat(edgesOf(t))
+                .isEqualTo(Set.of(
+                        List.of("start", "draft", "null", "forward"),
+                        List.of("draft", "triage", "null", "forward"),
+                        List.of("draft", "review", "null", "forward"),
+                        List.of("triage", "finish", "approved", "forward"),
+                        List.of("review", "finish", "approved", "forward"),
+                        List.of("review", "draft", "rejected", "send_back"),
+                        List.of("finish", "end", "null", "end"),
+                        List.of("triage", "supervisor", "escalate", "escalate"),
+                        List.of("supervisor", "start", "route:start", "re_route"),
+                        List.of("supervisor", "draft", "route:draft", "re_route"),
+                        List.of("supervisor", "triage", "route:triage", "re_route"),
+                        List.of("supervisor", "review", "route:review", "re_route"),
+                        List.of("supervisor", "finish", "route:finish", "re_route")));
+    }
+
+    @Test
+    void multiRepoPipelineFansOutThroughOneNode() {
+        Set<List<String>> edges = edgesOf(copy("e2e-multi-repo-pipeline"));
+
+        assertThat(edges)
+                .contains(
+                        List.of("review_gate", "fan_out", "approved", "forward"),
+                        List.of("fan_out", "implement_repo_1", "null", "forward"),
+                        List.of("fan_out", "implement_repo_2", "null", "forward"),
+                        List.of("code_review", "fan_out", "rejected", "send_back"),
+                        List.of("review_gate", "spec_node", "rejected", "send_back"));
+    }
+
+    @Test
+    void everyE2eTemplateDeclaresKindsAndValidates() {
+        List<GraphTemplate> templates = templateRepo.findAll().stream()
+                .filter(t -> t.getVersion() == E2eTestDataSeeder.VERSION
+                        && t.getGraphId().startsWith("e2e-"))
+                .toList();
+
+        assertThat(templates.size())
+                .as("the e2e templates at the current version")
+                .isGreaterThanOrEqualTo(30);
+        for (GraphTemplate t : templates) {
+            List<TemplateEdge> edges = edgeRepo.findByGraphTemplateId(t.getId());
+            assertThat(edges).as(t.getGraphId()).allSatisfy(e -> assertThat(e.getKind())
+                    .as("%s edge kind", t.getGraphId())
+                    .isNotNull());
+            assertThat(templateNodeRepo.findByGraphTemplateId(t.getId()))
+                    .as("%s End nodes", t.getGraphId())
+                    .filteredOn(n -> "end".equals(n.getLabel()))
+                    .hasSizeLessThanOrEqualTo(1);
+            assertThat(graphValidationService
+                            .validate(templateNodeRepo.findByGraphTemplateId(t.getId()), edges)
+                            .errors())
+                    .as(t.getGraphId())
+                    .isEmpty();
+        }
     }
 
     private void assertHoldInputs(String graphId, String... names) throws Exception {
@@ -275,11 +408,6 @@ class E2eTestDataSeederTest extends SharedContextTest {
                         .as(label)
                         .isEqualTo(command);
                 copyConfig.remove("prompt_template");
-                if (NO_PR_LABELS.contains(label)) {
-                    assertThat(copyConfig.path("needs_pr").asText()).as(label).isEqualTo("false");
-                    copyConfig.remove("needs_pr");
-                    productionConfig.remove("needs_pr");
-                }
             }
             assertThat(copyConfig).as(label).isEqualTo(productionConfig);
         }
@@ -330,7 +458,8 @@ class E2eTestDataSeederTest extends SharedContextTest {
                 .map((TemplateEdge e) -> List.of(
                         labelById.get(e.getSourceNodeId()),
                         labelById.get(e.getTargetNodeId()),
-                        String.valueOf(e.getCondition())))
+                        String.valueOf(e.getCondition()),
+                        String.valueOf(e.getKind())))
                 .collect(Collectors.toSet());
     }
 }

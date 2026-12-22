@@ -14,8 +14,7 @@ import java.util.regex.Pattern;
 final class DeliveryPrompts {
 
     enum SpecSource {
-        FEATURE_DEVELOPMENT,
-        TASK_DELIVERY
+        FEATURE_DEVELOPMENT
     }
 
     // A slot is a whole `<<NAME>>` line, replaced together with its newline: a passage must end in a
@@ -35,7 +34,6 @@ final class DeliveryPrompts {
     private static Map<String, String> passages(SpecSource source) {
         return switch (source) {
             case FEATURE_DEVELOPMENT -> FEATURE_DEVELOPMENT_PASSAGES;
-            case TASK_DELIVERY -> TASK_DELIVERY_PASSAGES;
         };
     }
 
@@ -925,152 +923,5 @@ final class DeliveryPrompts {
             entry("ESCALATION_SCOPE", """
                     Do not push speculative commits when you escalate. The spec is already approved by
                     this point — do not re-litigate its design choices outside the merged-run case above.
-                    """));
-
-    private static final Map<String, String> TASK_DELIVERY_PASSAGES = Map.ofEntries(
-            entry("OPENING", """
-                    You are implementing one Task of a Story, following the Task's plan and the
-                    Story's approved spec. The Task may span multiple repositories.
-                    """),
-            entry("SPEC_DOCUMENTS", """
-                    Up to three documents describe the work:
-
-                    - `plan.md`, the Task plan — your actionable task list. Its first line,
-                      `Realises: <sections>`, names the story spec sections this Task
-                      delivers; the rest gives task ordering, cross-repo sync points,
-                      expected changed files, file-level test cases, migrations, and
-                      verification commands. EXECUTE it step by step.
-                    - `task_spec.md`, the Task spec — present only when this Task needed a
-                      design of its own: context, approach, architecture, technical
-                      decisions, caveats, testing strategy and manual operations for this
-                      Task. A human approved it together with the plan.
-                    - the story spec — the Story's design, approved once for all of its
-                      Tasks.
-
-                    When `plan.md` is ambiguous about intent, read `task_spec.md` first, when
-                    present, then the story spec sections its `Realises:` line names. If
-                    `plan.md` conflicts with them (e.g., a file path that does not fit the
-                    architecture, or a migration that contradicts a Technical Decision), follow
-                    the specs' intent and document the discrepancy in your summary.
-
-                    Below, "the spec" means `task_spec.md` when it is present, and otherwise the
-                    story spec cut to what concerns the sections that `plan.md`'s `Realises:`
-                    line names; the rest of the story spec is context here.
-                    """),
-            entry("SPEC_INPUTS", """
-                    - `/workspace/in/plan/plan.md` — the Task plan described above. Always
-                      present. It and the two specs below are the authoritative copies:
-                      read them from these paths rather than searching object storage or
-                      the run log for them.
-                    - `/workspace/in/plan/task_spec.md` — the Task spec. Present only if
-                      this Task needed one.
-                    - `/workspace/in/run_input/story_spec.md` — the story spec. Always
-                      present.
-                    """),
-            entry("GATE_INPUTS", """
-                    - `/workspace/in/<gate_label>/<filename>` — any files a human
-                      attached at a gate, such as `approve_task_spec` when this Task
-                      needed a Task spec. Present only if they attached something.
-                      Guidance a reviewer types when sending work back — from a human
-                      gate or the Supervisor — arrives the same way, as
-                      `human_guidance.md`; when such a file is present it is direction
-                      from the reviewer, so honor it.
-                    """),
-            entry("UNSETTLED_PLAN", """
-                    If the plan is unimplementable as written and neither `task_spec.md` nor the
-                    story spec settles the correct reading, escalate (`category: uncertainty`)
-                    rather than implement a guess. If delivering the plan would contradict the
-                    story spec, escalate as well and name the story spec section in
-                    `escalation.md`: only Analyze raises a Story conflict, once the Supervisor
-                    routes the Task back to it.
-                    """),
-            entry("ROUTING_SOURCE", """
-                    Take each decision from whichever spec states it: `task_spec.md`, or a story
-                    spec section that `plan.md`'s `Realises:` line names. The Story's other Tasks
-                    graduate the rest of the story spec. When a decision earns a durable home,
-                    route the spec's content by whether it accumulates:
-                    """),
-            entry("ROUTING_FUTURE_WORK", """
-                      - The Task spec's Future-work caveats -> the roadmap proposal (see "Proposing
-                                               deferred work to the roadmap" below). Never file a GitHub
-                                               issue for one yourself: each proposed Task gets its own
-                                               issue when Final Approval approves it, and that issue
-                                               closes with the Task. Accepted caveats live only in the PR
-                                               body. Do not create a new docs/ surface for either
-                    """),
-            entry("ROUTING_DISCARD", """
-                      - Testing Strategy, Manual Operations and plan.md
-                                            -> discard; they are execution scaffolding
-                    """),
-            entry("ROADMAP_SOURCE", """
-                    Only `task_spec.md` decided what this Task defers, and the human approved it
-                    with that spec. After every repo's implementation is done, write ONE proposal
-                    for the whole run containing every Caveat tagged Future work in
-                    `task_spec.md`, placed as its "Proposed as" line says, and nothing else except
-                    the additions below; without a `task_spec.md`, propose only those additions.
-                    The story spec's Future-work caveats are not this run's to propose: they were
-                    proposed when the Story spec was approved. If this run's change completed a
-                    Future-work caveat after all, leave it out and say so in the PR body.
-                    """),
-            entry("PR_SPEC_SOURCE", """
-                         "The specification" below is `task_spec.md` when it is present;
-                         otherwise it is the story spec, cut to what concerns the
-                         sections that `plan.md`'s `Realises:` line names.
-
-                    """),
-            entry("REVIEW_TARGET", """
-                    ## What you check the change against
-
-                    Check the change against this Task's plan, `/workspace/in/plan/plan.md`, and
-                    against its Task spec, `/workspace/in/plan/task_spec.md`, when that is
-                    present. The story spec, `/workspace/in/run_input/story_spec.md`, is context
-                    only: it says why the Task exists, and the sections named on `plan.md`'s
-                    `Realises:` line are the part of it this Task delivers. Below, "the spec"
-                    and "the specification" mean `task_spec.md` when it is present, and
-                    otherwise the story spec cut to what concerns those sections.
-
-                    When a `human_guidance.md` input names entries from the story spec's
-                    Revisions, the Story's design changed after this Task was planned. For this
-                    round, those entries are the check target: confirm the change honours each
-                    one, and fix it where it does not.
-
-                    By the time code reaches you, the plan is settled — do not re-litigate its
-                    design choices. If the implementation is structurally irrecoverable within
-                    the plan, escalate (`uncertainty`). If the Task's plan no longer holds — it
-                    contradicts the story spec, or main moved and a merged run changed what the
-                    plan relies on or made a decision it contradicts — escalate
-                    (`review_conflict`) and cite what changed. Do not rewrite the plan yourself:
-                    only Analyze raises a Story conflict, once the Supervisor routes the Task
-                    back to it.
-                    """),
-            entry("REVIEW_SPEC_INPUTS", """
-                    - `/workspace/in/plan/plan.md` — this Task's plan. Always present.
-                    - `/workspace/in/plan/task_spec.md` — this Task's spec. Present only
-                      if the Task needed one.
-                    - `/workspace/in/run_input/story_spec.md` — the story spec, as
-                      context; see "What you check the change against" above.
-                    """),
-            entry("ROADMAP_REVIEW_SOURCE", """
-                    Implement turns the Task spec's Future-work caveats into a roadmap proposal;
-                    you review it and own the copy Final Approval reads. Skip this section when
-                    `/workspace/in/implement/roadmap_candidates.json` is absent and you have
-                    nothing to add.
-                    """),
-            entry("ROADMAP_SPEC_ENTRY_FIX", """
-                    - An entry approved with the spec: keep it when its caveat is one of
-                      `task_spec.md`'s, unless the change already did it; then remove it.
-                    - An entry that proposes one of the story spec's Future-work caveats again,
-                      whatever its Origin line says: remove it. Those caveats were proposed when
-                      the Story spec was approved, so it is a duplicate. Where a PR body's Known
-                      limitations table marks that caveat `proposed to the roadmap (pending Final
-                      Approval)`, set the cell back to the caveat's own Disposition, `Future work`,
-                      with `gh pr edit` (through `ask_repos` when the run has several repos),
-                      and leave the rest of the body unchanged.
-                    """),
-            entry("ESCALATION_SCOPE", """
-                    Do not push speculative commits when you escalate. The plan and the spec are
-                    settled by this point — do not re-litigate their design choices unless the plan
-                    no longer holds: it contradicts the story spec, or the merged-run case above
-                    applies (see "What you check the change against").
                     """));
 }

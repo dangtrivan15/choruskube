@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import RunListPage from "@/pages/RunListPage";
 
@@ -71,6 +72,14 @@ describe("RunListPage", () => {
     renderWithProviders(<RunListPage />);
 
     expect(screen.getByTestId("start-run-button")).toBeInTheDocument();
+  });
+
+  it("filters the run list by blocked", async () => {
+    renderWithProviders(<RunListPage />);
+
+    await userEvent.click(screen.getByTestId("run-list-status-filter"));
+
+    expect(await screen.findByRole("option", { name: "Blocked" })).toBeInTheDocument();
   });
 
   it("hides Start Run button for viewers", () => {

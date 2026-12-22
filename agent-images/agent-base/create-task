@@ -4,8 +4,13 @@
 # Usage: create-task --epic-id UUID --story-id UUID --title TITLE --description DESC [--priority LEVEL]
 #
 # Creates a new Task nested under the given Story. A Task is the leaf of the
-# Epic -> Story -> Task work hierarchy — it is the only level that can be
-# started as a workflow run (via the public API's Start action).
+# Epic -> Story -> Task work hierarchy; it is delivered by its Story's run.
+#
+# A workflow that reviews roadmap changes at a gate refuses this (HTTP 403);
+# describe the Task in a proposal for propose-roadmap instead. One exception:
+# in a Story run, Build and Review may create a Task in their own run's Story.
+# That Task joins the run's Task set as "planned", and the response's
+# "storyRun" field shows it ({"runId": ..., "state": "planned"}).
 #
 # Options:
 #   --epic-id UUID          Ancestor Epic UUID (required)

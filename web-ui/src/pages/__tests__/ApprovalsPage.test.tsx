@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders } from "@/__tests__/test-utils";
+import { createTestHookWrapper, renderWithProviders } from "@/__tests__/test-utils";
 import ApprovalsPage from "@/pages/ApprovalsPage";
 import { MAX_GATE_FEEDBACK_LENGTH } from "@/lib/decisions";
 
@@ -12,6 +12,12 @@ vi.mock("@/hooks/usePendingGates", () => ({
     mutate: vi.fn(),
     isPending: false,
   }),
+}));
+
+vi.mock("@/hooks/useStompSubscription", () => ({ useStompSubscription: vi.fn() }));
+
+vi.mock("@/hooks/useRuns", () => ({
+  useReviewHistory: vi.fn(() => ({ data: [], isLoading: false })),
 }));
 
 vi.mock("@/hooks/usePendingGatesSubscription", () => ({
@@ -36,6 +42,7 @@ vi.mock("@/components/runs/ArtifactList", () => ({
   ),
 }));
 
+import { useStompSubscription } from "@/hooks/useStompSubscription";
 import { usePendingGates } from "@/hooks/usePendingGates";
 import { useArtifacts } from "@/hooks/useArtifacts";
 
@@ -786,5 +793,94 @@ describe("ApprovalsPage", () => {
       await user.paste("a".repeat(MAX_GATE_FEEDBACK_LENGTH + 1));
       expect(textarea.value).toHaveLength(MAX_GATE_FEEDBACK_LENGTH);
     });
+  });
+
+  it("shows a gate's deletions and blockers on its card", () => {
+    mockUsePendingGates.mockReturnValue({
+      data: { content: [
+        {
+          nodeExecutionId: "exec-1",
+          runId: "run-1",
+          runStatus: "awaiting_human",
+          runName: "Story run",
+          nodeLabel: "approve_plan",
+          iteration: 1,
+          timeoutSeconds: null,
+          waitingSince: null,
+          status: "awaiting_human",
+          predecessorOutputs: [],
+          storyTaskDeletions: [{ taskId: "t1", title: "Old Task", reason: "not mentioned by the plan" }],
+          storyTaskBlockers: [
+            { taskId: "t2", title: "Kept", blockingType: "task", blockingId: "x", blockingTitle: "Other" },
+          ],
+        },
+      ], totalElements: 1, totalPages: 1, number: 0, size: 20, first: true, last: true, empty: false },
+      isLoading: false,
+      isError: false,
+    });
+
+    renderWithProviders(<ApprovalsPage />);
+
+    const card = screen.getByTestId("gate-card");
+    expect(within(card).getByTestId("gate-story-task-deletions")).toBeInTheDocument();
+    expect(within(card).getByTestId("gate-story-task-blockers")).toBeInTheDocument();
+  });
+
+  const gateRow = {
+    nodeExecutionId: "exec-1",
+    runId: "run-1",
+    runStatus: "awaiting_human",
+    runName: "Story run",
+    nodeLabel: "approve_plan",
+    iteration: 1,
+    timeoutSeconds: null,
+    waitingSince: null,
+    status: "awaiting_human",
+    predecessorOutputs: [
+      { templateNodeId: "p", label: "Plan", result: "r", artifactRefs: "{}", nodeExecutionId: "px" },
+    ],
+  };
+  const pageOf = (content: unknown[]) => ({
+    data: { content, totalElements: content.length, totalPages: 1, number: 0, size: 20, first: true, last: true, empty: false },
+    isLoading: false,
+    isError: false,
+  });
+
+  it("orders a card's deletions, then blockers, then predecessor outputs", () => {
+    mockUsePendingGates.mockReturnValue(
+      pageOf([
+        {
+          ...gateRow,
+          storyTaskDeletions: [{ taskId: "t1", title: "Old Task", reason: "gone" }],
+          storyTaskBlockers: [{ taskId: "t2", title: "Kept", blockingType: "task", blockingId: "x", blockingTitle: "Other" }],
+        },
+      ])
+    );
+    renderWithProviders(<ApprovalsPage />);
+    const dels = screen.getByTestId("gate-story-task-deletions");
+    const blks = screen.getByTestId("gate-story-task-blockers");
+    const outputs = screen.getByText(/Previous Step Output/);
+    const follows = (a: HTMLElement, b: HTMLElement) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(dels, blks)).toBe(true);
+    expect(follows(blks, outputs)).toBe(true);
+  });
+
+  it("refetches the pending gates on roadmap events while a shown gate lists deletions", () => {
+    mockUsePendingGates.mockReturnValue(pageOf([{ ...gateRow, storyTaskDeletions: [] }]));
+    const { wrapper, queryClient } = createTestHookWrapper();
+    queryClient.setQueryData(["pending-gates", {}], {});
+    render(<ApprovalsPage />, { wrapper });
+    expect(useStompSubscription).toHaveBeenCalledWith("/topic/roadmap-items", expect.any(Function));
+    const onMessage = vi.mocked(useStompSubscription).mock.lastCall![1];
+    onMessage({ body: "{}" } as Parameters<typeof onMessage>[0]);
+    expect(queryClient.getQueryState(["pending-gates", {}])?.isInvalidated).toBe(true);
+  });
+
+  it("subscribes to nothing while no shown gate lists deletions", () => {
+    mockUsePendingGates.mockReturnValue(pageOf([gateRow]));
+    renderWithProviders(<ApprovalsPage />);
+    expect(useStompSubscription).toHaveBeenCalledWith(null, expect.any(Function));
+    expect(useStompSubscription).not.toHaveBeenCalledWith("/topic/roadmap-items", expect.any(Function));
   });
 });

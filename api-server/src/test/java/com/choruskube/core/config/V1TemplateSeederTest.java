@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.*;
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.TemplateNode;
+import com.choruskube.core.model.enums.EdgeKind;
 import com.choruskube.core.model.enums.ExecutorType;
 import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.NodeDefinitionRepository;
@@ -42,11 +43,9 @@ class V1TemplateSeederTest extends SharedContextTest {
         var template = templateRepo.findByGraphIdAndVersion(
                 GraphIds.FEATURE_DEVELOPMENT, BaseFeatureDevSeeder.CURRENT_VERSION);
         assertThat(template).isPresent();
-        // v37 removes every need_human_decision:* edge (7 of them) in favor of the
-        // edgeless Supervisor routing hub: 8 template nodes, 12 edges (down from 19).
         assertThat(templateNodeRepo.findByGraphTemplateId(template.get().getId()))
-                .hasSize(8);
-        assertThat(edgeRepo.findByGraphTemplateId(template.get().getId())).hasSize(12);
+                .hasSize(9);
+        assertThat(edgeRepo.findByGraphTemplateId(template.get().getId())).hasSize(24);
     }
 
     @Test
@@ -68,7 +67,7 @@ class V1TemplateSeederTest extends SharedContextTest {
     }
 
     /**
-     * Rows with this name, minus those another template's nodes use: Task Delivery reuses Feature
+     * Rows with this name, minus those another template's nodes use: a template may reuse Feature
      * Development's node names. A row no template uses still counts, so a leaked re-seed is caught.
      */
     private long featureDevNodeDefsNamed(String name) {
@@ -198,7 +197,8 @@ class V1TemplateSeederTest extends SharedContextTest {
                 .orElseThrow();
 
         var outgoing = edges.stream()
-                .filter(e -> e.getSourceNodeId().equals(specReview.getId()))
+                .filter(e ->
+                        e.getKind() != EdgeKind.escalate && e.getSourceNodeId().equals(specReview.getId()))
                 .toList();
         assertThat(outgoing).hasSize(2);
 
@@ -308,7 +308,8 @@ class V1TemplateSeederTest extends SharedContextTest {
                 .orElseThrow();
 
         var outgoing = edges.stream()
-                .filter(e -> e.getSourceNodeId().equals(codeReview.getId()))
+                .filter(e ->
+                        e.getKind() != EdgeKind.escalate && e.getSourceNodeId().equals(codeReview.getId()))
                 .toList();
         assertThat(outgoing).hasSize(2);
         // revised self-loops back to code_review
@@ -346,21 +347,51 @@ class V1TemplateSeederTest extends SharedContextTest {
     }
 
     @Test
-    void v37SupervisorHasNoEdges() {
+    void supervisorHasOnlyItsGeneratedEdges() {
         var template = templateRepo
                 .findByGraphIdAndVersion(GraphIds.FEATURE_DEVELOPMENT, BaseFeatureDevSeeder.CURRENT_VERSION)
                 .orElseThrow();
         var nodes = templateNodeRepo.findByGraphTemplateId(template.getId());
         var edges = edgeRepo.findByGraphTemplateId(template.getId());
+        var labels = nodes.stream().collect(Collectors.toMap(TemplateNode::getId, TemplateNode::getLabel));
         var hubId = nodes.stream()
                 .filter(n -> n.getLabel().equals("supervisor"))
                 .findFirst()
                 .orElseThrow()
                 .getId();
 
-        assertThat(edges)
-                .noneMatch(e ->
-                        e.getSourceNodeId().equals(hubId) || e.getTargetNodeId().equals(hubId));
+        var escalates =
+                edges.stream().filter(e -> e.getTargetNodeId().equals(hubId)).toList();
+        assertThat(escalates).allSatisfy(e -> {
+            assertThat(e.getKind()).isEqualTo(EdgeKind.escalate);
+            assertThat(e.getCondition()).isEqualTo("escalate");
+        });
+        assertThat(escalates.stream().map(e -> labels.get(e.getSourceNodeId())))
+                .containsExactlyInAnyOrder("draft_spec_and_plan", "spec_review", "implement", "code_review");
+
+        var routes =
+                edges.stream().filter(e -> e.getSourceNodeId().equals(hubId)).toList();
+        assertThat(routes).allSatisfy(e -> assertThat(e.getKind()).isEqualTo(EdgeKind.re_route));
+        assertThat(routes.stream().map(e -> labels.get(e.getTargetNodeId())))
+                .containsExactlyInAnyOrder(
+                        "draft_spec_and_plan",
+                        "spec_review",
+                        "approve_spec_and_plan",
+                        "implement",
+                        "test",
+                        "code_review",
+                        "final_approval");
+        assertThat(routes)
+                .allSatisfy(e -> assertThat(e.getCondition()).isEqualTo("route:" + labels.get(e.getTargetNodeId())));
+    }
+
+    @Test
+    void everyEdgeDeclaresAKind() {
+        var template = templateRepo
+                .findByGraphIdAndVersion(GraphIds.FEATURE_DEVELOPMENT, BaseFeatureDevSeeder.CURRENT_VERSION)
+                .orElseThrow();
+        assertThat(edgeRepo.findByGraphTemplateId(template.getId()))
+                .allSatisfy(e -> assertThat(e.getKind()).isNotNull());
     }
 
     @Test
@@ -435,7 +466,7 @@ class V1TemplateSeederTest extends SharedContextTest {
     }
 
     @Test
-    void finalApprovalRereviewsBackToCodeReviewOnly() {
+    void finalApprovalRereviewsOrEndsTheRun() {
         var template = templateRepo
                 .findByGraphIdAndVersion(GraphIds.FEATURE_DEVELOPMENT, BaseFeatureDevSeeder.CURRENT_VERSION)
                 .orElseThrow();
@@ -450,27 +481,26 @@ class V1TemplateSeederTest extends SharedContextTest {
                 .filter(n -> "code_review".equals(n.getLabel()))
                 .findFirst()
                 .orElseThrow();
+        var end = nodes.stream()
+                .filter(n -> "end".equals(n.getLabel()))
+                .findFirst()
+                .orElseThrow();
 
         var outgoing = edges.stream()
                 .filter(e -> e.getSourceNodeId().equals(finalApproval.getId()))
                 .toList();
-        // v35: rereview → code_review is the ONLY real outgoing edge.
-        // `approved` no longer routes to a Push & Create PR node — it's declared as a
-        // terminal_decisions entry on this node's config_overrides instead, ending the run.
-        assertThat(outgoing).hasSize(1);
-        assertThat(outgoing.stream()
-                        .filter(e -> "rereview".equals(e.getCondition())
-                                && e.getTargetNodeId().equals(codeReview.getId()))
-                        .count())
-                .isEqualTo(1);
-        assertThat(finalApproval.getConfigOverrides()).contains("\"terminal_decisions\": [\"approved\"]");
-        // Final Approval must NOT have a redraft edge — once spec is approved,
-        // discarding the implementation entirely is rare enough not to be routable.
-        assertThat(outgoing.stream()
-                        .filter(e -> "redraft".equals(e.getCondition()))
-                        .count())
-                .as("final_approval must not have a redraft edge")
-                .isZero();
+        assertThat(outgoing).hasSize(2);
+        assertThat(outgoing).anySatisfy(e -> {
+            assertThat(e.getCondition()).isEqualTo("rereview");
+            assertThat(e.getTargetNodeId()).isEqualTo(codeReview.getId());
+            assertThat(e.getKind()).isEqualTo(EdgeKind.send_back);
+        });
+        assertThat(outgoing).anySatisfy(e -> {
+            assertThat(e.getCondition()).isEqualTo("approved");
+            assertThat(e.getTargetNodeId()).isEqualTo(end.getId());
+            assertThat(e.getKind()).isEqualTo(EdgeKind.end);
+        });
+        assertThat(finalApproval.getConfigOverrides()).doesNotContain("terminal_decisions");
     }
 
     @Test
@@ -505,7 +535,8 @@ class V1TemplateSeederTest extends SharedContextTest {
                 .orElseThrow();
 
         var outgoing = edges.stream()
-                .filter(e -> e.getSourceNodeId().equals(implement.getId()))
+                .filter(e ->
+                        e.getKind() != EdgeKind.escalate && e.getSourceNodeId().equals(implement.getId()))
                 .toList();
         // v24: Implement has exactly one unconditional outbound edge → Code Review.
         // The api-server auto-sets decision="no_decision" for completed nodes
@@ -521,9 +552,8 @@ class V1TemplateSeederTest extends SharedContextTest {
 
     @Test
     void latestSeededVersionMatchesCurrentVersion() {
-        // TaskService.start() resolves the Feature Dev template via
-        // findFirstByGraphIdOrderByVersionDesc, so the highest-versioned seeded
-        // row IS the default new runs use.
+        // New runs resolve the Feature Dev template via findFirstByGraphIdOrderByVersionDesc,
+        // so the highest-versioned seeded row IS the default they use.
         var latest = templateRepo
                 .findFirstByGraphIdOrderByVersionDesc(GraphIds.FEATURE_DEVELOPMENT)
                 .orElseThrow();
@@ -834,8 +864,8 @@ class V1TemplateSeederTest extends SharedContextTest {
     void currentVersionIsSeeded() {
         // Rolling version tripwire: rewrite it and bump the literal whenever CURRENT_VERSION
         // changes, so a template edit that forgets the bump cannot ship silently.
-        assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(58);
-        assertThat(templateRepo.findByGraphIdAndVersion(GraphIds.FEATURE_DEVELOPMENT, 58))
+        assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(59);
+        assertThat(templateRepo.findByGraphIdAndVersion(GraphIds.FEATURE_DEVELOPMENT, 59))
                 .isPresent();
         for (String gate : List.of("approve_spec_and_plan", "final_approval", "supervisor")) {
             assertThat(timeoutSecondsFor(gate)).as(gate).isEqualTo(604800);
@@ -979,12 +1009,19 @@ class V1TemplateSeederTest extends SharedContextTest {
     }
 
     @Test
-    void nodeAndEdgeCountsUnchangedAtV43() {
+    void nodeAndEdgeCountsAtV59() {
         var template = templateRepo
                 .findByGraphIdAndVersion(GraphIds.FEATURE_DEVELOPMENT, BaseFeatureDevSeeder.CURRENT_VERSION)
                 .orElseThrow();
-        assertThat(templateNodeRepo.findByGraphTemplateId(template.getId())).hasSize(8);
-        assertThat(edgeRepo.findByGraphTemplateId(template.getId())).hasSize(12);
+        assertThat(templateNodeRepo.findByGraphTemplateId(template.getId())).hasSize(9);
+        var edges = edgeRepo.findByGraphTemplateId(template.getId());
+        assertThat(edges).hasSize(24).allSatisfy(e -> assertThat(e.getKind()).isNotNull());
+        assertThat(edges.stream().filter(e -> e.getKind() == EdgeKind.escalate)).hasSize(4);
+        assertThat(edges.stream().filter(e -> e.getKind() == EdgeKind.re_route)).hasSize(7);
+        assertThat(edges.stream().filter(e -> e.getKind() == EdgeKind.end)).hasSize(1);
+        assertThat(edges.stream().filter(e -> e.getKind() == EdgeKind.send_back))
+                .hasSize(6);
+        assertThat(edges.stream().filter(e -> e.getKind() == EdgeKind.forward)).hasSize(6);
     }
 
     @Test

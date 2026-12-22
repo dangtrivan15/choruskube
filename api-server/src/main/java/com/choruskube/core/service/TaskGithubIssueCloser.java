@@ -12,6 +12,8 @@ import com.choruskube.core.util.RepoNameUtil;
 import io.temporal.client.WorkflowExecutionAlreadyStarted;
 import io.temporal.client.WorkflowOptions;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -26,9 +28,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Closes a done Task's linked GitHub issue, best-effort: starts a workflow after the completion
- * commits, and a Worker of the run's Fleet makes the GitHub call — waiting, not failing, while no
- * Worker is live. A failed start is logged and never retried.
+ * Closes a done or deleted Task's linked GitHub issue, best-effort: starts a workflow after the
+ * caller's transaction commits, and a Worker of the run's Fleet makes the GitHub call — waiting,
+ * not failing, while no Worker is live. A failed start is logged and never retried.
  */
 @Component
 public class TaskGithubIssueCloser {
@@ -37,6 +39,11 @@ public class TaskGithubIssueCloser {
     static final String WORKFLOW_ID_PREFIX = "choruskube-task-issue-close-";
 
     private static final Logger log = LoggerFactory.getLogger(TaskGithubIssueCloser.class);
+
+    /** A deleted Task's open issue, read before the delete cascades its linkage away. */
+    public record CapturedIssue(UUID taskId, UUID gitRepoId, int issueNumber) {}
+
+    private record Start(CloseTaskIssueWorkflowInput input, String namespace) {}
 
     private final TaskGithubIssueRepository taskGithubIssueRepository;
     private final GitRepoRepository gitRepoRepo;
@@ -83,9 +90,50 @@ public class TaskGithubIssueCloser {
         });
     }
 
-    private void startClose(UUID taskId, UUID runId) {
-        record Start(CloseTaskIssueWorkflowInput input, String namespace) {}
+    /** The open issue linkages of {@code taskIds}, to read in the transaction that deletes those Tasks. */
+    public List<CapturedIssue> capture(Collection<UUID> taskIds) {
+        if (taskIds.isEmpty()) {
+            return List.of();
+        }
+        return taskGithubIssueRepository.findByTaskIdInAndState(taskIds, GithubIssueState.open).stream()
+                .map(i -> new CapturedIssue(i.getTaskId(), i.getGitRepoId(), i.getIssueNumber()))
+                .toList();
+    }
 
+    /**
+     * Starts the close of each captured issue once the caller's transaction commits, from the
+     * captured values alone: by then the delete has cascaded the linkage away, so nothing is
+     * recorded closed. Each start is best-effort on its own, like {@link #closeAfterCommit}'s.
+     */
+    public void closeCapturedAfterCommit(List<CapturedIssue> issues, UUID runId) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw new IllegalStateException("closeCapturedAfterCommit requires an active transaction");
+        }
+        if (issues.isEmpty()) {
+            return;
+        }
+        List<CapturedIssue> captured = List.copyOf(issues);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                for (CapturedIssue issue : captured) {
+                    // An exception thrown here reaches the request whose deletion already committed.
+                    try {
+                        Start start = requiresNewTx.execute(
+                                status -> prepare(issue.taskId(), runId, issue.gitRepoId(), issue.issueNumber(), true));
+                        launch(start);
+                    } catch (Exception e) {
+                        log.warn(
+                                "Failed to start the GitHub issue close for deleted Task {}: {}",
+                                issue.taskId(),
+                                e.getMessage());
+                    }
+                }
+            }
+        });
+    }
+
+    private void startClose(UUID taskId, UUID runId) {
         // REQUIRES_NEW: the completion's transaction has already committed, and a placement
         // implementation may demand one of its own.
         Optional<Start> start = requiresNewTx.execute(status -> {
@@ -94,24 +142,31 @@ public class TaskGithubIssueCloser {
                 return Optional.<Start>empty();
             }
             TaskGithubIssue issue = linkage.get();
-            GitRepo gitRepo = gitRepoRepo
-                    .findById(issue.getGitRepoId())
-                    .orElseThrow(() -> new NotFoundException("GitRepo not found: " + issue.getGitRepoId()));
-            RunPlacement placement = placements.placeFor(runId);
-            return Optional.of(new Start(
-                    new CloseTaskIssueWorkflowInput(
-                            taskId,
-                            runId,
-                            RepoNameUtil.deriveOwnerRepoName(gitRepo.getUrl()),
-                            issue.getIssueNumber(),
-                            placement.taskQueue()),
-                    placement.namespace()));
+            return Optional.of(prepare(taskId, runId, issue.getGitRepoId(), issue.getIssueNumber(), false));
         });
-        if (start == null || start.isEmpty()) {
-            return;
+        if (start != null && start.isPresent()) {
+            launch(start.get());
         }
-        Start s = start.get();
+    }
 
+    private Start prepare(UUID taskId, UUID runId, UUID gitRepoId, int issueNumber, boolean skipRecord) {
+        GitRepo gitRepo = gitRepoRepo
+                .findById(gitRepoId)
+                .orElseThrow(() -> new NotFoundException("GitRepo not found: " + gitRepoId));
+        RunPlacement placement = placements.placeFor(runId);
+        return new Start(
+                new CloseTaskIssueWorkflowInput(
+                        taskId,
+                        runId,
+                        RepoNameUtil.deriveOwnerRepoName(gitRepo.getUrl()),
+                        issueNumber,
+                        placement.taskQueue(),
+                        skipRecord),
+                placement.namespace());
+    }
+
+    private void launch(Start s) {
+        UUID taskId = s.input().taskId();
         WorkflowOptions options = WorkflowOptions.newBuilder()
                 .setWorkflowId(WORKFLOW_ID_PREFIX + taskId)
                 .setTaskQueue(orchestratorTaskQueue)
@@ -128,7 +183,7 @@ public class TaskGithubIssueCloser {
         log.info(
                 "Started GitHub issue close for Task {} (run {}) in namespace {} on Worker queue {}",
                 taskId,
-                runId,
+                s.input().runId(),
                 s.namespace(),
                 s.input().workerTaskQueue());
     }

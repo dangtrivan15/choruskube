@@ -191,6 +191,9 @@ type Node struct {
 	NeedDecision    bool // true if node has conditional edges and is AI type
 	NeedsPR         bool // true if node must open/register a PR before finishing (config_overrides.needs_pr)
 	RepoSessions    bool // true if the agent runs one agent session per repo (config_overrides.repo_sessions)
+	// StoryCommitCheck asks the driver to check, after a passing script, that every Task of the Story
+	// run's set is merged with its commit on the tested branch (config_overrides.story_commit_check).
+	StoryCommitCheck bool
 	// Runtime and ModelVendor are the run's agent runtime and model vendor, copied from the
 	// run inputs; "" = the run recorded none.
 	Runtime     string
@@ -443,6 +446,9 @@ func (a *Activities) FetchPodLogs(_ context.Context, _ FetchPodLogsParams) (stri
 
 // --- Activity: GetNodeDecision ---
 
+// DecisionRefusedType types the error of a stored decision the API refuses to release.
+const DecisionRefusedType = apiclient.DecisionRefusedType
+
 type GetNodeDecisionParams struct {
 	RunID           uuid.UUID
 	NodeExecutionID uuid.UUID
@@ -483,4 +489,18 @@ func (a *Activities) SetTraversedEdges(ctx context.Context, params SetTraversedE
 		return err
 	}
 	return a.client.SetTraversedEdges(ctx, params.RunID, params.NodeExecutionID, params.EdgeIDs)
+}
+
+// --- Activity: ReportEdgeStates ---
+
+type ReportEdgeStatesParams struct {
+	RunID uuid.UUID
+	Edges []state.EdgeStateEntry
+}
+
+func (a *Activities) ReportEdgeStates(ctx context.Context, params ReportEdgeStatesParams) error {
+	if err := guardRun(ctx, params.RunID); err != nil {
+		return err
+	}
+	return a.client.PutEdgeStates(ctx, params.RunID, params.Edges)
 }

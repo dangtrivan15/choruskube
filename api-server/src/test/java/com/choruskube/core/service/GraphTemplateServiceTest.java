@@ -153,13 +153,14 @@ class GraphTemplateServiceTest {
 
     @SuppressWarnings("unchecked")
     @Test
-    void list_marksTemplatesOnlyAStoryOrATaskStarts() {
+    void list_marksRetiredAndRoadmapStartedTemplates() {
         when(repo.findAll(any(Specification.class)))
                 .thenReturn(List.of(
                         makeTemplate("Feature Development", "feature-development", 53),
                         makeTemplate("Story Design", "story-design", 2),
                         makeTemplate("Task Delivery", "task-delivery", 2),
                         makeTemplate("Delivery Check", "delivery-check", 1),
+                        makeTemplate("Story Run", "story-run", 1),
                         makeTemplate("Story Design copy", "story-design-copy", 1)));
 
         List<GraphTemplateResponse> result = service.list(true);
@@ -168,9 +169,10 @@ class GraphTemplateServiceTest {
                 .extracting(GraphTemplateResponse::graphId, GraphTemplateResponse::standaloneStartRefusal)
                 .containsExactly(
                         tuple("feature-development", null),
-                        tuple("story-design", "Starts from a Story: use Design Story on the Story's page."),
-                        tuple("task-delivery", "Starts from a Task: use Start on the Task's page."),
+                        tuple("story-design", RoadmapOnlyTemplates.RETIRED_REASON),
+                        tuple("task-delivery", RoadmapOnlyTemplates.RETIRED_REASON),
                         tuple("delivery-check", "Starts from a Task: use Close as delivered on the Task's page."),
+                        tuple("story-run", "Starts from a Story: use Start run on the Story's page."),
                         tuple("story-design-copy", null));
     }
 
@@ -190,9 +192,9 @@ class GraphTemplateServiceTest {
         assertThat(result)
                 .extracting(GraphTemplateResponse::graphId, GraphTemplateResponse::standaloneStartRefusal)
                 .containsExactly(
-                        tuple("story-design", "Starts from a Story: use Design Story on the Story's page."),
-                        tuple("story-design-copy", "Starts from a Story: use Design Story on the Story's page."),
-                        tuple("task-delivery", "Starts from a Task: use Start on the Task's page."));
+                        tuple("story-design", RoadmapOnlyTemplates.RETIRED_REASON),
+                        tuple("story-design-copy", RoadmapOnlyTemplates.RETIRED_REASON),
+                        tuple("task-delivery", RoadmapOnlyTemplates.RETIRED_REASON));
     }
 
     // --- update ---

@@ -21,17 +21,18 @@ import org.springframework.beans.factory.annotation.Autowired;
 class RepoSessionsTemplatesTest extends SharedContextTest {
 
     private static final Map<String, Integer> LATEST_VERSION = Map.of(
-            GraphIds.STORY_DESIGN, BaseStoryDesignSeeder.VERSION,
-            GraphIds.TASK_DELIVERY, BaseTaskDeliverySeeder.VERSION,
             GraphIds.FEATURE_DEVELOPMENT, BaseFeatureDevSeeder.CURRENT_VERSION,
-            GraphIds.ROADMAP_PROVISIONER, BaseRoadmapProvisionerSeeder.VERSION);
+            GraphIds.ROADMAP_PROVISIONER, BaseRoadmapProvisionerSeeder.VERSION,
+            GraphIds.STORY_RUN, BaseStoryRunSeeder.VERSION);
+
+    private static final String IMPLEMENT = "implement";
+    private static final String CODE_REVIEW = "code_review";
 
     /** The node in each template that explores the repos before writing. */
     private static final Map<String, String> EXPLORING_NODE = Map.ofEntries(
-            entry(GraphIds.STORY_DESIGN, StoryDesignGraph.DRAFT),
-            entry(GraphIds.TASK_DELIVERY, TaskDeliveryGraph.ANALYZE),
             entry(GraphIds.FEATURE_DEVELOPMENT, "draft_spec_and_plan"),
-            entry(GraphIds.ROADMAP_PROVISIONER, "roadmap_analyzer"));
+            entry(GraphIds.ROADMAP_PROVISIONER, "roadmap_analyzer"),
+            entry(GraphIds.STORY_RUN, StoryRunGraph.PLAN));
 
     /**
      * A command that changes a repo or runs `gh`: with several repos, only that repo's session may run it. Matched
@@ -149,10 +150,8 @@ class RepoSessionsTemplatesTest extends SharedContextTest {
     @Test
     void exploringAndImplementPromptsNameAskRepos() {
         List<SeededNode> nodes = new ArrayList<>(exploringNodes());
-        latestNodes().stream()
-                .filter(n -> n.label().equals(TaskDeliveryGraph.IMPLEMENT))
-                .forEach(nodes::add);
-        assertThat(nodes).as("four exploring nodes and two Implement nodes").hasSize(6);
+        latestNodes().stream().filter(n -> n.label().equals(IMPLEMENT)).forEach(nodes::add);
+        assertThat(nodes).as("three exploring nodes and one Implement node").hasSize(4);
         assertThat(nodes).allSatisfy(n -> assertThat(n.collapsedPrompt())
                 .as("%s: the root loads a deferred tool only by searching for its name", n.name())
                 .contains("`ask_repos`"));
@@ -182,7 +181,7 @@ class RepoSessionsTemplatesTest extends SharedContextTest {
         softly.assertThat(governed)
                 .as("Code Review's fix-up is among the passages checked")
                 .filteredOn(w -> w.contains("/code_review: **Code fixes go to git"))
-                .hasSize(2);
+                .hasSize(1);
         softly.assertAll();
     }
 
@@ -211,10 +210,9 @@ class RepoSessionsTemplatesTest extends SharedContextTest {
     @Test
     void implementKeepsRepoWorkInThePerRepoList() {
         SoftAssertions softly = new SoftAssertions();
-        List<SeededNode> implement = latestNodes().stream()
-                .filter(n -> n.label().equals(TaskDeliveryGraph.IMPLEMENT))
-                .toList();
-        assertThat(implement).hasSize(2);
+        List<SeededNode> implement =
+                latestNodes().stream().filter(n -> n.label().equals(IMPLEMENT)).toList();
+        assertThat(implement).hasSize(1);
         for (SeededNode n : implement) {
             int start = n.prompt().indexOf("For each repo:\n");
             assertThat(start).as("%s has a per-repo list", n.name()).isNotNegative();
@@ -235,12 +233,12 @@ class RepoSessionsTemplatesTest extends SharedContextTest {
     @Test
     void prSectionsRunGhInEachReposSessionAndRegisterPrAtTheRoot() {
         Map<String, String> prSection = Map.of(
-                TaskDeliveryGraph.IMPLEMENT, "## Opening and updating pull requests",
-                TaskDeliveryGraph.CODE_REVIEW, "**Keeping pull requests current.**");
+                IMPLEMENT, "## Opening and updating pull requests",
+                CODE_REVIEW, "**Keeping pull requests current.**");
         List<SeededNode> nodes = latestNodes().stream()
                 .filter(n -> prSection.containsKey(n.label()))
                 .toList();
-        assertThat(nodes).as("two Implement and two Code Review nodes").hasSize(4);
+        assertThat(nodes).as("one Implement and one Code Review node").hasSize(2);
         assertThat(nodes).allSatisfy(n -> {
             String heading = prSection.get(n.label());
             String section = PASSAGE_START

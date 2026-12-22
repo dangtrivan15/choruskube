@@ -30,7 +30,7 @@ function escapeRegex(s: string): string {
 
 test.describe("Task issue close", () => {
   test("completing a Task closes its linked GitHub issue from the Worker only", async ({ page, api }) => {
-    test.setTimeout(420_000);
+    test.setTimeout(600_000);
 
     const reposPage = await api.listGitRepos();
     const mockRepo = seededRepos(reposPage.content).find((r) => r.url.endsWith("/mock-repo"));
@@ -46,6 +46,7 @@ test.describe("Task issue close", () => {
       title: uniqueName("E2E Issue Close Anchor"),
       description: "Anchor Epic for task-issue-close E2E coverage.",
       softwareProjectId: group.id,
+      priority: "low",
     });
     const story = await api.createStory(epic.id, {
       title: uniqueName("E2E Issue Close Anchor Story"),
@@ -79,14 +80,13 @@ test.describe("Task issue close", () => {
     expect(finished.status).toBe("completed");
 
     // mock-agent.sh titles the new Epic "Mock New Initiative Epic " + the anchor Epic's id. Its
-    // Task has no dependency edge, so it is startable straight away.
+    // Story's run delivers its Task.
     const epics = await api.listEpicsForProject(group.id);
     const newEpic = epics.find((e) => e.title === `Mock New Initiative Epic ${epic.id}`);
     expect(newEpic).toBeTruthy();
     const graph = await api.getGraph(newEpic!.id);
     const task = graph.tasks.find((t) => t.title === "Mock New Initiative Task");
     expect(task).toBeTruthy();
-    await api.approveStorySpec(task!.storyId);
 
     const ownerRepo = ownerRepoOf(mockRepo.url);
     // Any issue number, not the filing stub's 4242, so a change to that stub keeps this passing.
@@ -97,14 +97,9 @@ test.describe("Task issue close", () => {
     };
     const before = (await findWireMockRequests(thisRepoCloses)).length;
 
-    // Cancel only once the run is "running": an earlier cancel is overwritten by the
-    // orchestrator's own "running" report, and completeTask would then find the run still active.
-    const started = await api.startTask(task!.id);
-    const latestRunId = started.latestRunId!;
-    await api.waitForRunStatus(latestRunId, ["running"], 15_000);
-    await api.cancelRun(latestRunId);
-
-    const completed = await api.completeTask(task!.id);
+    const storyRun = await api.runStoryToFinalApproval(task!.storyId);
+    await api.finishStoryRun(storyRun.id);
+    const completed = await api.waitForTaskStatus(task!.id, ["done"]);
     expect(completed.status).toBe("done");
 
     // The close is a workflow started after the completion commits, so it lands asynchronously.
@@ -128,7 +123,7 @@ test.describe("Task issue close", () => {
     }
 
     // No cleanup: the anchor Epic and what the gate materializes onto it stay in the project,
-    // and the started/completed Task means the RepoGroup itself can't be cleanly deleted either —
+    // and the delivered Task means the RepoGroup itself can't be cleanly deleted either —
     // same reasoning as roadmap-extension-gate.spec.ts's shared workerRepo project. uniqueName()
     // keeps this test's fixtures from colliding with another test's.
   });

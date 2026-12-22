@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import ReadinessBadge from "@/components/roadmap/ReadinessBadge";
 import PriorityBadge from "@/components/roadmap/PriorityBadge";
 import { roadmapLevelMeta } from "@/lib/roadmapLevel";
+import { storyRunNote } from "@/lib/storyRuns";
 import TruncatedText from "@/components/ui/TruncatedText";
 import { cn } from "@/lib/utils";
 
@@ -125,6 +126,11 @@ export default function StoryBoardCard({ story }: Props) {
                 <span data-testid="story-board-card-task-status" className="text-muted-foreground">
                   {task.status}
                 </span>
+                {task.storyRun && (
+                  <span data-testid="story-board-card-task-run-state" className="text-muted-foreground">
+                    {storyRunNote(task.storyRun)}
+                  </span>
+                )}
               </div>
             </div>
           ))}

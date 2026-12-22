@@ -119,11 +119,31 @@ type ExecutionLogEntry struct {
 	Timestamp       time.Time
 }
 
+// EdgeKind is a template edge's declared role; the values match the api-server's EdgeKind names.
+type EdgeKind string
+
+const (
+	EdgeForward  EdgeKind = "forward"
+	EdgeSendBack EdgeKind = "send_back"
+	EdgeEscalate EdgeKind = "escalate"
+	EdgeReRoute  EdgeKind = "re_route"
+	EdgeEnd      EdgeKind = "end"
+)
+
 type SnapshotEdge struct {
 	TemplateEdgeID uuid.UUID `json:"templateEdgeId"`
 	SourceNodeID   uuid.UUID `json:"sourceNodeId"`
 	TargetNodeID   uuid.UUID `json:"targetNodeId"`
 	Condition      *string   `json:"condition"`
+	// Kind is empty for an edge stored before kinds existed (JSON null).
+	Kind EdgeKind `json:"kind"`
+}
+
+// EdgeStateEntry is one template edge's derived state as the api-server stores it; field names
+// match its JSON, which no compile-time check spans.
+type EdgeStateEntry struct {
+	TemplateEdgeID uuid.UUID `json:"templateEdgeId"`
+	State          string    `json:"state"`
 }
 
 // --- Param types (used by apiclient and activities) ---

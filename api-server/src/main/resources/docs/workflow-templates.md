@@ -78,13 +78,13 @@ to run against) is **not** part of the template — it is selected at run-start 
 
 When you click **Start Run**, the **Start Run dialog** prompts you to:
 
-1. **Choose a Workflow Template** — select from the list of available templates. Story Design and
-   Task Delivery appear disabled, each with where to start it instead: a Story Design run starts
-   from a Story, and a Task Delivery run from a Task.
+1. **Choose a Workflow Template** — select from the list of available templates. Story Run and
+   Delivery Check appear disabled, each with where to start it instead: a story run starts from a
+   Story, and a Delivery Check from a Task's **Close as delivered**.
 2. **Select a Git Repository or Repository Group** — choose which codebase(s) the workflow operates on.
 
-Starting a run from a Task's detail view on the **Roadmap** page needs no choice: it runs the Task
-Delivery template and links the run to that Task automatically — see
+Starting a run from a Story's detail view on the **Roadmap** page needs no choice: it runs the
+Story Run template and links the run to that Story automatically — see
 [Roadmap](roadmap-and-proposals).
 
 The dialog validates that all required fields are filled before enabling the **Start** button.

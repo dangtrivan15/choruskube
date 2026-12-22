@@ -80,8 +80,8 @@ func TestFindEntryNodes(t *testing.T) {
 			{TemplateNodeID: nodeC, Label: "C"},
 		},
 		Edges: []state.SnapshotEdge{
-			{SourceNodeID: nodeA, TargetNodeID: nodeB},
-			{SourceNodeID: nodeA, TargetNodeID: nodeC},
+			{SourceNodeID: nodeA, TargetNodeID: nodeB, Kind: state.EdgeForward},
+			{SourceNodeID: nodeA, TargetNodeID: nodeC, Kind: state.EdgeForward},
 		},
 	}
 
@@ -114,8 +114,8 @@ func TestGetPredecessorNodeIDs(t *testing.T) {
 
 	snap := &state.GraphRuntimeSnapshot{
 		Edges: []state.SnapshotEdge{
-			{SourceNodeID: nodeA, TargetNodeID: nodeC},
-			{SourceNodeID: nodeB, TargetNodeID: nodeC},
+			{SourceNodeID: nodeA, TargetNodeID: nodeC, Kind: state.EdgeForward},
+			{SourceNodeID: nodeB, TargetNodeID: nodeC, Kind: state.EdgeForward},
 		},
 	}
 
@@ -125,139 +125,124 @@ func TestGetPredecessorNodeIDs(t *testing.T) {
 	assert.Contains(t, preds, nodeB)
 }
 
-func TestFindReadyNodes_AllPredecessorsCompleted(t *testing.T) {
-	nodeA := makeNodeID()
-	nodeB := makeNodeID()
-	nodeC := makeNodeID()
-
-	snap := &state.GraphRuntimeSnapshot{
-		Nodes: []state.SnapshotNode{
-			{TemplateNodeID: nodeA, Label: "A"},
-			{TemplateNodeID: nodeB, Label: "B"},
-			{TemplateNodeID: nodeC, Label: "C"},
-		},
-		Edges: []state.SnapshotEdge{
-			{SourceNodeID: nodeA, TargetNodeID: nodeC},
-			{SourceNodeID: nodeB, TargetNodeID: nodeC},
-		},
+func readyIDs(ready []state.SnapshotNode) []uuid.UUID {
+	var ids []uuid.UUID
+	for _, node := range ready {
+		ids = append(ids, node.TemplateNodeID)
 	}
-
-	nodeStates := map[uuid.UUID]string{
-		nodeA: "completed",
-		nodeB: "completed",
-		nodeC: "pending",
-	}
-
-	ready := FindReadyNodes(snap, nodeStates, nil)
-	assert.Len(t, ready, 1)
-	assert.Equal(t, nodeC, ready[0].TemplateNodeID)
+	return ids
 }
 
-func TestFindReadyNodes_NotAllPredecessorsCompleted(t *testing.T) {
-	nodeA := makeNodeID()
-	nodeB := makeNodeID()
-	nodeC := makeNodeID()
-
+// An uneven join, start → a → join beside start → b → c → join: join waits while running b can still
+// reach c, and runs once c completes into it.
+func TestFindReadyNodesWaitsForAForwardInputThatCanStillArrive(t *testing.T) {
+	start, a, b, c, join := makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID()
 	snap := &state.GraphRuntimeSnapshot{
 		Nodes: []state.SnapshotNode{
-			{TemplateNodeID: nodeA, Label: "A"},
-			{TemplateNodeID: nodeB, Label: "B"},
-			{TemplateNodeID: nodeC, Label: "C"},
+			{TemplateNodeID: start, Label: "start", IsEntrypoint: true},
+			{TemplateNodeID: a, Label: "a"},
+			{TemplateNodeID: b, Label: "b"},
+			{TemplateNodeID: c, Label: "c"},
+			{TemplateNodeID: join, Label: "join"},
 		},
 		Edges: []state.SnapshotEdge{
-			{SourceNodeID: nodeA, TargetNodeID: nodeC},
-			{SourceNodeID: nodeB, TargetNodeID: nodeC},
+			{SourceNodeID: start, TargetNodeID: a, Kind: state.EdgeForward},
+			{SourceNodeID: start, TargetNodeID: b, Kind: state.EdgeForward},
+			{SourceNodeID: a, TargetNodeID: join, Kind: state.EdgeForward},
+			{SourceNodeID: b, TargetNodeID: c, Kind: state.EdgeForward},
+			{SourceNodeID: c, TargetNodeID: join, Kind: state.EdgeForward},
 		},
 	}
-
-	nodeStates := map[uuid.UUID]string{
-		nodeA: "completed",
-		nodeB: "running",
-		nodeC: "pending",
+	nodes := map[uuid.UUID]*nodeTracker{
+		start: {status: "completed", completedAt: 1, firedTo: []uuid.UUID{a, b}},
+		a:     {status: "completed", activatedAt: 1, completedAt: 2, firedTo: []uuid.UUID{join}},
+		b:     {status: "running", activatedAt: 1},
+		join:  {status: "pending", activatedAt: 2},
 	}
 
-	ready := FindReadyNodes(snap, nodeStates, nil)
-	assert.Len(t, ready, 0)
+	assert.Empty(t, FindReadyNodes(snap, nodes), "b can still reach c, join's other input")
+
+	nodes[b] = &nodeTracker{status: "completed", activatedAt: 1, completedAt: 3, firedTo: []uuid.UUID{c}}
+	nodes[c] = &nodeTracker{status: "completed", activatedAt: 3, completedAt: 4, firedTo: []uuid.UUID{join}}
+	assert.Equal(t, []uuid.UUID{join}, readyIDs(FindReadyNodes(snap, nodes)))
 }
 
-func TestFindReadyNodes_OnlyPendingNodesReturned(t *testing.T) {
-	nodeA := makeNodeID()
-	nodeB := makeNodeID()
-
+// join's forward inputs are a, which completed into it, and b, which completed elsewhere. x, which
+// can send work back into join, is pending, and the Supervisor, pending, could route to b: neither
+// holds join, nor anything else pending.
+func TestFindReadyNodesIgnoresSendBackAndSupervisorEdges(t *testing.T) {
+	a, b, join, x, hub := makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID()
 	snap := &state.GraphRuntimeSnapshot{
 		Nodes: []state.SnapshotNode{
-			{TemplateNodeID: nodeA, Label: "A"},
-			{TemplateNodeID: nodeB, Label: "B"},
+			{TemplateNodeID: a, Label: "a", ExecutorType: "ai"},
+			{TemplateNodeID: b, Label: "b", ExecutorType: "ai"},
+			{TemplateNodeID: join, Label: "join", ExecutorType: "ai"},
+			{TemplateNodeID: x, Label: "x", ExecutorType: "ai"},
+			{TemplateNodeID: hub, Label: "supervisor", ExecutorType: "human",
+				ConfigOverrides: map[string]interface{}{"routing_hub": true}},
 		},
 		Edges: []state.SnapshotEdge{
-			{SourceNodeID: nodeA, TargetNodeID: nodeB},
+			{SourceNodeID: a, TargetNodeID: join, Kind: state.EdgeForward},
+			{SourceNodeID: b, TargetNodeID: join, Condition: strPtr("yes"), Kind: state.EdgeForward},
+			{SourceNodeID: x, TargetNodeID: join, Condition: strPtr("revise"), Kind: state.EdgeSendBack},
+			{SourceNodeID: hub, TargetNodeID: b, Condition: strPtr("route:b"), Kind: state.EdgeReRoute},
+			{SourceNodeID: hub, TargetNodeID: join, Condition: strPtr("route:join"), Kind: state.EdgeReRoute},
+			{SourceNodeID: b, TargetNodeID: hub, Condition: strPtr("escalate"), Kind: state.EdgeEscalate},
 		},
 	}
-
-	nodeStates := map[uuid.UUID]string{
-		nodeA: "running",
-		nodeB: "pending",
+	nodes := map[uuid.UUID]*nodeTracker{
+		a:    {status: "completed", completedAt: 1, firedTo: []uuid.UUID{join}},
+		b:    {status: "completed", completedAt: 2},
+		join: {status: "pending", activatedAt: 1},
+		x:    {status: "pending"},
+		hub:  {status: "pending"},
 	}
 
-	ready := FindReadyNodes(snap, nodeStates, nil)
-	assert.Len(t, ready, 0)
+	assert.Equal(t, []uuid.UUID{join, x, hub}, readyIDs(FindReadyNodes(snap, nodes)))
 }
 
-func TestFindReadyNodes_SelfLoopDoesNotBlock(t *testing.T) {
-	// Regression: v23 self-iterating reviews (spec_review / code_review) have a
-	// `revised` self-loop. When the node is freshly activated as pending, it must
-	// not gate on its own pending status.
-	pred := makeNodeID()
-	node := makeNodeID()
-
+// The first pass is done; the Supervisor has routed s, still running, then j, pending. s's work reaches x
+// only, whose next run needs a, whose next run needs e, an entrypoint whose one input is j: it can reach only
+// j's next pass, so j does not wait for p, which could send work back to it.
+func TestFindReadyNodesDoesNotWaitForWorkThroughAnEntrypointOnlyTheJoinFeeds(t *testing.T) {
+	e, a, s, b, x, p, j, hub := makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID(),
+		makeNodeID(), makeNodeID(), makeNodeID()
+	fwd := func(from, to uuid.UUID) state.SnapshotEdge {
+		return state.SnapshotEdge{SourceNodeID: from, TargetNodeID: to, Kind: state.EdgeForward}
+	}
 	snap := &state.GraphRuntimeSnapshot{
 		Nodes: []state.SnapshotNode{
-			{TemplateNodeID: pred, Label: "pred"},
-			{TemplateNodeID: node, Label: "loopy"},
+			{TemplateNodeID: e, Label: "e", ExecutorType: "ai", IsEntrypoint: true},
+			{TemplateNodeID: a, Label: "a", ExecutorType: "ai"},
+			{TemplateNodeID: s, Label: "s", ExecutorType: "ai"},
+			{TemplateNodeID: b, Label: "b", ExecutorType: "ai"},
+			{TemplateNodeID: x, Label: "x", ExecutorType: "ai"},
+			{TemplateNodeID: p, Label: "p", ExecutorType: "ai"},
+			{TemplateNodeID: j, Label: "j", ExecutorType: "ai"},
+			{TemplateNodeID: hub, Label: "supervisor", ExecutorType: "human",
+				ConfigOverrides: map[string]interface{}{"routing_hub": true}},
 		},
 		Edges: []state.SnapshotEdge{
-			{SourceNodeID: pred, TargetNodeID: node},
-			{SourceNodeID: node, TargetNodeID: node, Condition: strPtr("revised")},
+			fwd(e, a), fwd(e, s), fwd(e, b), fwd(a, x), fwd(s, x), fwd(x, p), fwd(j, e),
+			{SourceNodeID: p, TargetNodeID: j, Condition: strPtr("back"), Kind: state.EdgeSendBack},
+			{SourceNodeID: p, TargetNodeID: hub, Condition: strPtr("escalate"), Kind: state.EdgeEscalate},
+			{SourceNodeID: b, TargetNodeID: hub, Condition: strPtr("escalate"), Kind: state.EdgeEscalate},
+			{SourceNodeID: hub, TargetNodeID: s, Condition: strPtr("route:s"), Kind: state.EdgeReRoute},
+			{SourceNodeID: hub, TargetNodeID: j, Condition: strPtr("route:j"), Kind: state.EdgeReRoute},
 		},
 	}
-
-	nodeStates := map[uuid.UUID]string{
-		pred: "completed",
-		node: "pending",
+	nodes := map[uuid.UUID]*nodeTracker{
+		e:   {status: "completed", completedAt: 1, firedTo: []uuid.UUID{a, s, b}},
+		a:   {status: "completed", activatedAt: 1, completedAt: 2, firedTo: []uuid.UUID{x}},
+		x:   {status: "completed", activatedAt: 2, completedAt: 4, firedTo: []uuid.UUID{p}},
+		p:   {status: "completed", activatedAt: 4, completedAt: 5, firedTo: []uuid.UUID{hub}},
+		s:   {status: "running", activatedAt: 6},
+		b:   {status: "completed", activatedAt: 1, completedAt: 7, firedTo: []uuid.UUID{hub}},
+		hub: {status: "completed", activatedAt: 7, completedAt: 8, firedTo: []uuid.UUID{j}},
+		j:   {status: "pending", activatedAt: 8},
 	}
 
-	ready := FindReadyNodes(snap, nodeStates, nil)
-	assert.Len(t, ready, 1)
-	assert.Equal(t, node, ready[0].TemplateNodeID)
-}
-
-func TestFindReadyNodes_SelfLoopStillGatedByOtherPredecessor(t *testing.T) {
-	// Self-edges are ignored but real predecessors still gate readiness.
-	predA := makeNodeID()
-	predB := makeNodeID()
-	node := makeNodeID()
-
-	snap := &state.GraphRuntimeSnapshot{
-		Nodes: []state.SnapshotNode{
-			{TemplateNodeID: predA, Label: "A"},
-			{TemplateNodeID: predB, Label: "B"},
-			{TemplateNodeID: node, Label: "loopy"},
-		},
-		Edges: []state.SnapshotEdge{
-			{SourceNodeID: predA, TargetNodeID: node},
-			{SourceNodeID: predB, TargetNodeID: node},
-			{SourceNodeID: node, TargetNodeID: node, Condition: strPtr("revised")},
-		},
-	}
-
-	nodeStates := map[uuid.UUID]string{
-		predA: "completed",
-		predB: "running",
-		node:  "pending",
-	}
-
-	ready := FindReadyNodes(snap, nodeStates, nil)
-	assert.Len(t, ready, 0)
+	assert.Equal(t, []uuid.UUID{j}, readyIDs(FindReadyNodes(snap, nodes)))
 }
 
 // --- EvaluateEdges ---
@@ -268,7 +253,7 @@ func TestEvaluateEdges_UnconditionalAlwaysFires(t *testing.T) {
 
 	snap := &state.GraphRuntimeSnapshot{
 		Edges: []state.SnapshotEdge{
-			{SourceNodeID: nodeA, TargetNodeID: nodeB, Condition: nil},
+			{SourceNodeID: nodeA, TargetNodeID: nodeB, Condition: nil, Kind: state.EdgeForward},
 		},
 	}
 
@@ -286,8 +271,8 @@ func TestEvaluateEdges_ConditionalMatchesCaseInsensitive(t *testing.T) {
 	edgeAB := uuid.New()
 	snap := &state.GraphRuntimeSnapshot{
 		Edges: []state.SnapshotEdge{
-			{TemplateEdgeID: edgeAB, SourceNodeID: nodeA, TargetNodeID: nodeB, Condition: strPtr("approved")},
-			{TemplateEdgeID: uuid.New(), SourceNodeID: nodeA, TargetNodeID: nodeC, Condition: strPtr("rejected")},
+			{TemplateEdgeID: edgeAB, SourceNodeID: nodeA, TargetNodeID: nodeB, Condition: strPtr("approved"), Kind: state.EdgeForward},
+			{TemplateEdgeID: uuid.New(), SourceNodeID: nodeA, TargetNodeID: nodeC, Condition: strPtr("rejected"), Kind: state.EdgeForward},
 		},
 	}
 
@@ -307,9 +292,9 @@ func TestEvaluateEdges_MixedConditionalAndUnconditional(t *testing.T) {
 	edgeALog := uuid.New()
 	snap := &state.GraphRuntimeSnapshot{
 		Edges: []state.SnapshotEdge{
-			{TemplateEdgeID: edgeAB, SourceNodeID: nodeA, TargetNodeID: nodeB, Condition: strPtr("approved")},
-			{TemplateEdgeID: uuid.New(), SourceNodeID: nodeA, TargetNodeID: nodeC, Condition: strPtr("rejected")},
-			{TemplateEdgeID: edgeALog, SourceNodeID: nodeA, TargetNodeID: nodeLog, Condition: nil},
+			{TemplateEdgeID: edgeAB, SourceNodeID: nodeA, TargetNodeID: nodeB, Condition: strPtr("approved"), Kind: state.EdgeForward},
+			{TemplateEdgeID: uuid.New(), SourceNodeID: nodeA, TargetNodeID: nodeC, Condition: strPtr("rejected"), Kind: state.EdgeForward},
+			{TemplateEdgeID: edgeALog, SourceNodeID: nodeA, TargetNodeID: nodeLog, Condition: nil, Kind: state.EdgeForward},
 		},
 	}
 
@@ -329,7 +314,7 @@ func TestEvaluateEdges_NoMatchError(t *testing.T) {
 
 	snap := &state.GraphRuntimeSnapshot{
 		Edges: []state.SnapshotEdge{
-			{SourceNodeID: nodeA, TargetNodeID: nodeB, Condition: strPtr("approved")},
+			{SourceNodeID: nodeA, TargetNodeID: nodeB, Condition: strPtr("approved"), Kind: state.EdgeForward},
 		},
 	}
 
@@ -349,127 +334,6 @@ func TestEvaluateEdges_NoEdgesIsTerminal(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, targets)
 	assert.Empty(t, firedEdgeIDs)
-}
-
-func TestEvaluateEdges_TerminalDecisionMatches(t *testing.T) {
-	humanGate := makeNodeID()
-	rejectedTarget := makeNodeID()
-
-	snap := &state.GraphRuntimeSnapshot{
-		Nodes: []state.SnapshotNode{
-			{
-				TemplateNodeID: humanGate,
-				Label:          "roadmap_human_gate",
-				ConfigOverrides: map[string]interface{}{
-					"terminal_decisions": []interface{}{"approved"},
-				},
-			},
-		},
-		Edges: []state.SnapshotEdge{
-			{SourceNodeID: humanGate, TargetNodeID: rejectedTarget, Condition: strPtr("rejected")},
-		},
-	}
-
-	targets, firedEdgeIDs, err := EvaluateEdges(snap, humanGate, "approved")
-	require.NoError(t, err)
-	assert.Empty(t, targets)
-	assert.Empty(t, firedEdgeIDs)
-}
-
-func TestEvaluateEdges_TerminalDecisionMatchesCaseInsensitive(t *testing.T) {
-	humanGate := makeNodeID()
-	rejectedTarget := makeNodeID()
-
-	snap := &state.GraphRuntimeSnapshot{
-		Nodes: []state.SnapshotNode{
-			{
-				TemplateNodeID: humanGate,
-				Label:          "roadmap_human_gate",
-				ConfigOverrides: map[string]interface{}{
-					"terminal_decisions": []interface{}{"Approved"},
-				},
-			},
-		},
-		Edges: []state.SnapshotEdge{
-			{SourceNodeID: humanGate, TargetNodeID: rejectedTarget, Condition: strPtr("rejected")},
-		},
-	}
-
-	targets, firedEdgeIDs, err := EvaluateEdges(snap, humanGate, "approved")
-	require.NoError(t, err)
-	assert.Empty(t, targets)
-	assert.Empty(t, firedEdgeIDs)
-}
-
-func TestEvaluateEdges_TerminalDecisionNoMatchStillErrors(t *testing.T) {
-	humanGate := makeNodeID()
-	rejectedTarget := makeNodeID()
-
-	snap := &state.GraphRuntimeSnapshot{
-		Nodes: []state.SnapshotNode{
-			{
-				TemplateNodeID: humanGate,
-				Label:          "roadmap_human_gate",
-				ConfigOverrides: map[string]interface{}{
-					"terminal_decisions": []interface{}{"approved"},
-				},
-			},
-		},
-		Edges: []state.SnapshotEdge{
-			{SourceNodeID: humanGate, TargetNodeID: rejectedTarget, Condition: strPtr("rejected")},
-		},
-	}
-
-	_, _, err := EvaluateEdges(snap, humanGate, "gibberish")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no matching edge for result: gibberish")
-}
-
-func TestEvaluateEdges_RealEdgeWinsOverTerminalDecisionForSameDecisionString(t *testing.T) {
-	// A decision string that appears in both a real outgoing edge condition and the
-	// node's terminal_decisions config must route via the edge — the terminal check
-	// only ever runs when nothing matched a real edge (see EvaluateEdges: `hasConditional
-	// && len(targets) == 0`). This locks that precedence in as intentional.
-	humanGate := makeNodeID()
-	approvedTarget := makeNodeID()
-
-	snap := &state.GraphRuntimeSnapshot{
-		Nodes: []state.SnapshotNode{
-			{
-				TemplateNodeID: humanGate,
-				Label:          "roadmap_human_gate",
-				ConfigOverrides: map[string]interface{}{
-					"terminal_decisions": []interface{}{"approved"},
-				},
-			},
-		},
-		Edges: []state.SnapshotEdge{
-			{SourceNodeID: humanGate, TargetNodeID: approvedTarget, Condition: strPtr("approved")},
-		},
-	}
-
-	targets, firedEdgeIDs, err := EvaluateEdges(snap, humanGate, "approved")
-	require.NoError(t, err)
-	assert.Equal(t, []uuid.UUID{approvedTarget}, targets)
-	assert.NotEmpty(t, firedEdgeIDs)
-}
-
-func TestEvaluateEdges_NoTerminalDecisionsKeyUnchanged(t *testing.T) {
-	humanGate := makeNodeID()
-	rejectedTarget := makeNodeID()
-
-	snap := &state.GraphRuntimeSnapshot{
-		Nodes: []state.SnapshotNode{
-			{TemplateNodeID: humanGate, Label: "roadmap_human_gate"},
-		},
-		Edges: []state.SnapshotEdge{
-			{SourceNodeID: humanGate, TargetNodeID: rejectedTarget, Condition: strPtr("rejected")},
-		},
-	}
-
-	_, _, err := EvaluateEdges(snap, humanGate, "approved")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no matching edge for result: approved")
 }
 
 // --- GetNodeByID ---
@@ -502,8 +366,8 @@ func TestHasConditionalEdges_WithConditional(t *testing.T) {
 
 	snap := &state.GraphRuntimeSnapshot{
 		Edges: []state.SnapshotEdge{
-			{SourceNodeID: nodeA, TargetNodeID: nodeB, Condition: strPtr("approved")},
-			{SourceNodeID: nodeA, TargetNodeID: nodeC, Condition: strPtr("rejected")},
+			{SourceNodeID: nodeA, TargetNodeID: nodeB, Condition: strPtr("approved"), Kind: state.EdgeForward},
+			{SourceNodeID: nodeA, TargetNodeID: nodeC, Condition: strPtr("rejected"), Kind: state.EdgeForward},
 		},
 	}
 
@@ -516,7 +380,7 @@ func TestHasConditionalEdges_OnlyUnconditional(t *testing.T) {
 
 	snap := &state.GraphRuntimeSnapshot{
 		Edges: []state.SnapshotEdge{
-			{SourceNodeID: nodeA, TargetNodeID: nodeB, Condition: nil},
+			{SourceNodeID: nodeA, TargetNodeID: nodeB, Condition: nil, Kind: state.EdgeForward},
 		},
 	}
 
@@ -540,8 +404,8 @@ func TestHasConditionalEdges_MixedEdges(t *testing.T) {
 
 	snap := &state.GraphRuntimeSnapshot{
 		Edges: []state.SnapshotEdge{
-			{SourceNodeID: nodeA, TargetNodeID: nodeB, Condition: strPtr("approved")},
-			{SourceNodeID: nodeA, TargetNodeID: nodeC, Condition: nil},
+			{SourceNodeID: nodeA, TargetNodeID: nodeB, Condition: strPtr("approved"), Kind: state.EdgeForward},
+			{SourceNodeID: nodeA, TargetNodeID: nodeC, Condition: nil, Kind: state.EdgeForward},
 		},
 	}
 
@@ -558,10 +422,10 @@ func TestEvaluateEdges_ImplementBypassRouting(t *testing.T) {
 
 	snap := &state.GraphRuntimeSnapshot{
 		Edges: []state.SnapshotEdge{
-			{SourceNodeID: implement, TargetNodeID: test, Condition: strPtr("test")},
-			{SourceNodeID: implement, TargetNodeID: humanBypass, Condition: strPtr("request_test_bypass")},
-			{SourceNodeID: humanBypass, TargetNodeID: codeReview, Condition: strPtr("approved")},
-			{SourceNodeID: humanBypass, TargetNodeID: test, Condition: strPtr("rejected")},
+			{SourceNodeID: implement, TargetNodeID: test, Condition: strPtr("test"), Kind: state.EdgeForward},
+			{SourceNodeID: implement, TargetNodeID: humanBypass, Condition: strPtr("request_test_bypass"), Kind: state.EdgeForward},
+			{SourceNodeID: humanBypass, TargetNodeID: codeReview, Condition: strPtr("approved"), Kind: state.EdgeForward},
+			{SourceNodeID: humanBypass, TargetNodeID: test, Condition: strPtr("rejected"), Kind: state.EdgeForward},
 		},
 	}
 
@@ -598,16 +462,18 @@ func TestHasConditionalEdges_ImplementWithBypass(t *testing.T) {
 
 	snap := &state.GraphRuntimeSnapshot{
 		Edges: []state.SnapshotEdge{
-			{SourceNodeID: implement, TargetNodeID: test, Condition: strPtr("test")},
-			{SourceNodeID: implement, TargetNodeID: humanBypass, Condition: strPtr("request_test_bypass")},
+			{SourceNodeID: implement, TargetNodeID: test, Condition: strPtr("test"), Kind: state.EdgeForward},
+			{SourceNodeID: implement, TargetNodeID: humanBypass, Condition: strPtr("request_test_bypass"), Kind: state.EdgeForward},
 		},
 	}
 
 	assert.True(t, HasConditionalEdges(snap, implement))
 }
 
-// --- Supervisor routing hub: escalate / route:<label> ---
+// --- Supervisor: escalate and re_route edges ---
 
+// hubSnapshot is code_review --approved--> final_approval, with the Supervisor's generated edges:
+// code_review --escalate--> supervisor, and supervisor --route:<label>--> each other node.
 func hubSnapshot(t *testing.T) (*state.GraphRuntimeSnapshot, uuid.UUID, uuid.UUID, uuid.UUID) {
 	t.Helper()
 	ai := uuid.New()
@@ -621,70 +487,376 @@ func hubSnapshot(t *testing.T) (*state.GraphRuntimeSnapshot, uuid.UUID, uuid.UUI
 				ConfigOverrides: map[string]interface{}{"routing_hub": true}},
 		},
 		Edges: []state.SnapshotEdge{
-			{TemplateEdgeID: uuid.New(), SourceNodeID: ai, TargetNodeID: target, Condition: strPtr("approved")},
+			{TemplateEdgeID: uuid.New(), SourceNodeID: ai, TargetNodeID: target, Condition: strPtr("approved"), Kind: state.EdgeForward},
+			{TemplateEdgeID: uuid.New(), SourceNodeID: ai, TargetNodeID: hub, Condition: strPtr("escalate"), Kind: state.EdgeEscalate},
+			{TemplateEdgeID: uuid.New(), SourceNodeID: hub, TargetNodeID: ai, Condition: strPtr("route:code_review"), Kind: state.EdgeReRoute},
+			{TemplateEdgeID: uuid.New(), SourceNodeID: hub, TargetNodeID: target, Condition: strPtr("route:final_approval"), Kind: state.EdgeReRoute},
 		},
 	}
 	return snap, ai, target, hub
 }
 
-func TestEvaluateEdges_EscalateRoutesToHubWithoutFiringAnEdge(t *testing.T) {
-	snap, ai, _, hub := hubSnapshot(t)
+// The Supervisor's edges reach every node; letting them gate would hold every node on a paged
+// Supervisor, and the Supervisor on every agent.
+func TestFindReadyNodesIsNotGatedBySupervisorEdges(t *testing.T) {
+	snap, ai, target, hub := hubSnapshot(t)
 
-	targets, fired, err := EvaluateEdges(snap, ai, "escalate")
+	assert.Equal(t, []uuid.UUID{ai}, GetPredecessorNodeIDs(snap, target))
+	assert.Empty(t, GetPredecessorNodeIDs(snap, hub))
 
-	require.NoError(t, err)
-	assert.Equal(t, []uuid.UUID{hub}, targets)
-	assert.Empty(t, fired, "escalation fires no edge — there is none")
+	ready := FindReadyNodes(snap, map[uuid.UUID]*nodeTracker{ai: {status: "running"}, hub: {status: "pending"}})
+	assert.Equal(t, []uuid.UUID{hub}, readyIDs(ready))
 }
 
-func TestEvaluateEdges_HubRoutesToNamedLabel(t *testing.T) {
-	snap, _, target, hub := hubSnapshot(t)
-
-	targets, fired, err := EvaluateEdges(snap, hub, "route:final_approval")
-
-	require.NoError(t, err)
-	assert.Equal(t, []uuid.UUID{target}, targets)
-	assert.Empty(t, fired)
-}
-
-// The hub has zero outgoing edges, so the len(outgoing)==0 early return would treat it as a
-// run terminus and silently end the run. The route branch must be evaluated first.
-func TestEvaluateEdges_HubIsNotMistakenForATerminalNode(t *testing.T) {
-	snap, _, _, hub := hubSnapshot(t)
-
-	targets, _, err := EvaluateEdges(snap, hub, "route:code_review")
-
-	require.NoError(t, err)
-	require.Len(t, targets, 1)
-}
-
-func TestEvaluateEdges_HubRejectsUnknownLabel(t *testing.T) {
-	snap, _, _, hub := hubSnapshot(t)
-
-	_, _, err := EvaluateEdges(snap, hub, "route:does_not_exist")
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "does_not_exist")
-}
-
-func TestEvaluateEdges_EscalateWithoutHubIsAnError(t *testing.T) {
-	snap, ai, _, _ := hubSnapshot(t)
-	snap.Nodes = snap.Nodes[:2] // drop the hub
-
-	_, _, err := EvaluateEdges(snap, ai, "escalate")
-
-	require.Error(t, err)
-}
-
-func TestFindReadyNodes_ForceReadySkipsPredecessorGating(t *testing.T) {
-	snap, ai, target, _ := hubSnapshot(t)
-	states := map[uuid.UUID]string{
-		ai:     "running", // would normally block `target`
-		target: "pending",
+func TestEscalateFiresOnlyTheEscalateEdges(t *testing.T) {
+	a, b, sup := makeNodeID(), makeNodeID(), makeNodeID()
+	escalateEdge := uuid.New()
+	snap := &state.GraphRuntimeSnapshot{
+		Edges: []state.SnapshotEdge{
+			{TemplateEdgeID: uuid.New(), SourceNodeID: a, TargetNodeID: b, Kind: state.EdgeForward},
+			{TemplateEdgeID: escalateEdge, SourceNodeID: a, TargetNodeID: sup, Condition: strPtr("escalate"), Kind: state.EdgeEscalate},
+		},
 	}
 
-	assert.Empty(t, FindReadyNodes(snap, states, nil))
-	ready := FindReadyNodes(snap, states, map[uuid.UUID]bool{target: true})
-	require.Len(t, ready, 1)
-	assert.Equal(t, target, ready[0].TemplateNodeID)
+	targets, fired, err := EvaluateEdges(snap, a, "Escalate")
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{sup}, targets)
+	assert.Equal(t, []uuid.UUID{escalateEdge}, fired)
+
+	targets, _, err = EvaluateEdges(snap, a, "")
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{b}, targets, "an escalate edge never fires on any other decision")
+}
+
+func TestEscalateWithoutAnEscalateEdgeIsAnError(t *testing.T) {
+	a, b := makeNodeID(), makeNodeID()
+	snap := &state.GraphRuntimeSnapshot{
+		Edges: []state.SnapshotEdge{
+			{SourceNodeID: a, TargetNodeID: b, Kind: state.EdgeForward},
+		},
+	}
+
+	_, _, err := EvaluateEdges(snap, a, "escalate")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "escalate")
+}
+
+func TestSupervisorRoutesThroughItsReRouteEdge(t *testing.T) {
+	sup, a, b := makeNodeID(), makeNodeID(), makeNodeID()
+	toB := uuid.New()
+	snap := &state.GraphRuntimeSnapshot{
+		Nodes: []state.SnapshotNode{
+			{TemplateNodeID: sup, Label: "supervisor", ExecutorType: "human",
+				ConfigOverrides: map[string]interface{}{"routing_hub": true}},
+			{TemplateNodeID: a, Label: "a"},
+			{TemplateNodeID: b, Label: "b"},
+		},
+		Edges: []state.SnapshotEdge{
+			{TemplateEdgeID: uuid.New(), SourceNodeID: sup, TargetNodeID: a, Condition: strPtr("route:a"), Kind: state.EdgeReRoute},
+			{TemplateEdgeID: toB, SourceNodeID: sup, TargetNodeID: b, Condition: strPtr("route:b"), Kind: state.EdgeReRoute},
+		},
+	}
+
+	targets, fired, err := EvaluateEdges(snap, sup, "ROUTE:b")
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{b}, targets)
+	assert.Equal(t, []uuid.UUID{toB}, fired)
+}
+
+func TestEndEdgeIsReturnedAsATarget(t *testing.T) {
+	a, end := makeNodeID(), makeNodeID()
+	toEnd := uuid.New()
+	snap := &state.GraphRuntimeSnapshot{
+		Edges: []state.SnapshotEdge{
+			{TemplateEdgeID: toEnd, SourceNodeID: a, TargetNodeID: end, Condition: strPtr("approved"), Kind: state.EdgeEnd},
+		},
+	}
+
+	targets, fired, err := EvaluateEdges(snap, a, "approved")
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{end}, targets)
+	assert.Equal(t, []uuid.UUID{toEnd}, fired)
+}
+
+// An end edge is one more edge of the node's decision table: it matches only its own decision,
+// case-insensitively, and leaves the node's other edges to theirs.
+func TestEvaluateEdges_EndEdgeMatchesOnlyItsOwnDecision(t *testing.T) {
+	gate, creator, end := makeNodeID(), makeNodeID(), makeNodeID()
+	toEnd, toCreator := uuid.New(), uuid.New()
+	snap := &state.GraphRuntimeSnapshot{
+		Edges: []state.SnapshotEdge{
+			{TemplateEdgeID: toEnd, SourceNodeID: gate, TargetNodeID: end, Condition: strPtr("approved"), Kind: state.EdgeEnd},
+			{TemplateEdgeID: toCreator, SourceNodeID: gate, TargetNodeID: creator, Condition: strPtr("rejected"), Kind: state.EdgeForward},
+		},
+	}
+
+	targets, fired, err := EvaluateEdges(snap, gate, "Approved")
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{end}, targets)
+	assert.Equal(t, []uuid.UUID{toEnd}, fired)
+
+	targets, fired, err = EvaluateEdges(snap, gate, "rejected")
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{creator}, targets)
+	assert.Equal(t, []uuid.UUID{toCreator}, fired)
+}
+
+func TestUnmatchedDecisionIsAnErrorEvenWithEndEdges(t *testing.T) {
+	a, b, end := makeNodeID(), makeNodeID(), makeNodeID()
+	snap := &state.GraphRuntimeSnapshot{
+		Edges: []state.SnapshotEdge{
+			{SourceNodeID: a, TargetNodeID: end, Condition: strPtr("approved"), Kind: state.EdgeEnd},
+			{SourceNodeID: a, TargetNodeID: end, Condition: strPtr("blocked"), Kind: state.EdgeEnd},
+			{SourceNodeID: a, TargetNodeID: b, Condition: strPtr("rejected"), Kind: state.EdgeForward},
+		},
+	}
+
+	_, _, err := EvaluateEdges(snap, a, "maybe")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no matching edge for result: maybe")
+}
+
+func TestHasConditionalEdgesIgnoresSupervisorEdges(t *testing.T) {
+	a, b, sup := makeNodeID(), makeNodeID(), makeNodeID()
+	snap := &state.GraphRuntimeSnapshot{
+		Edges: []state.SnapshotEdge{
+			{SourceNodeID: a, TargetNodeID: b, Kind: state.EdgeForward},
+			{SourceNodeID: a, TargetNodeID: sup, Condition: strPtr("escalate"), Kind: state.EdgeEscalate},
+			{SourceNodeID: sup, TargetNodeID: a, Condition: strPtr("route:a"), Kind: state.EdgeReRoute},
+		},
+	}
+
+	assert.False(t, HasConditionalEdges(snap, a))
+}
+
+func TestHasConditionalEdgesCountsEndAndSendBackEdges(t *testing.T) {
+	a, end := makeNodeID(), makeNodeID()
+	endOnly := &state.GraphRuntimeSnapshot{
+		Edges: []state.SnapshotEdge{
+			{SourceNodeID: a, TargetNodeID: end, Condition: strPtr("approved"), Kind: state.EdgeEnd},
+		},
+	}
+	sendBackOnly := &state.GraphRuntimeSnapshot{
+		Edges: []state.SnapshotEdge{
+			{SourceNodeID: a, TargetNodeID: a, Condition: strPtr("revised"), Kind: state.EdgeSendBack},
+		},
+	}
+
+	assert.True(t, HasConditionalEdges(endOnly, a))
+	assert.True(t, HasConditionalEdges(sendBackOnly, a))
+}
+
+func TestHasUndeclaredEdges(t *testing.T) {
+	a, b := makeNodeID(), makeNodeID()
+	declared := &state.GraphRuntimeSnapshot{
+		Edges: []state.SnapshotEdge{
+			{SourceNodeID: a, TargetNodeID: b, Kind: state.EdgeForward},
+			{SourceNodeID: b, TargetNodeID: a, Condition: strPtr("rejected"), Kind: state.EdgeSendBack},
+		},
+	}
+	undeclared := &state.GraphRuntimeSnapshot{
+		Edges: []state.SnapshotEdge{
+			{SourceNodeID: a, TargetNodeID: b, Kind: state.EdgeForward},
+			{SourceNodeID: b, TargetNodeID: a, Condition: strPtr("rejected")},
+		},
+	}
+
+	assert.False(t, HasUndeclaredEdges(declared))
+	assert.True(t, HasUndeclaredEdges(undeclared))
+	assert.False(t, HasUndeclaredEdges(&state.GraphRuntimeSnapshot{}))
+}
+
+func TestIsEndNodeNeedsAJSONTrue(t *testing.T) {
+	assert.True(t, IsEndNode(state.SnapshotNode{ConfigOverrides: map[string]interface{}{"end": true}}))
+	assert.False(t, IsEndNode(state.SnapshotNode{ConfigOverrides: map[string]interface{}{"end": "true"}}))
+	assert.False(t, IsEndNode(state.SnapshotNode{ConfigOverrides: map[string]interface{}{"end": false}}))
+	assert.False(t, IsEndNode(state.SnapshotNode{Label: "end"}))
+}
+
+// --- DeriveEdgeStates ---
+
+// s fans out to a and b; a decided "left", so its edge to c fired and its edge to d never will. b is
+// still running, so its edge to End can still come, and arrives once b completes: End has no pass.
+func TestDeriveEdgeStatesArrivedNotYetWontCome(t *testing.T) {
+	s, a, b, c, d, end := makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID()
+	sa, sb, ac, ad, bEnd := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	snap := &state.GraphRuntimeSnapshot{
+		Nodes: []state.SnapshotNode{
+			{TemplateNodeID: s, Label: "s", IsEntrypoint: true},
+			{TemplateNodeID: a, Label: "a"},
+			{TemplateNodeID: b, Label: "b"},
+			{TemplateNodeID: c, Label: "c"},
+			{TemplateNodeID: d, Label: "d"},
+			{TemplateNodeID: end, Label: "end", ConfigOverrides: map[string]interface{}{EndKey: true}},
+		},
+		Edges: []state.SnapshotEdge{
+			{TemplateEdgeID: sa, SourceNodeID: s, TargetNodeID: a, Kind: state.EdgeForward},
+			{TemplateEdgeID: sb, SourceNodeID: s, TargetNodeID: b, Kind: state.EdgeForward},
+			{TemplateEdgeID: ac, SourceNodeID: a, TargetNodeID: c, Condition: strPtr("left"), Kind: state.EdgeForward},
+			{TemplateEdgeID: ad, SourceNodeID: a, TargetNodeID: d, Condition: strPtr("right"), Kind: state.EdgeForward},
+			{TemplateEdgeID: bEnd, SourceNodeID: b, TargetNodeID: end, Kind: state.EdgeEnd},
+		},
+	}
+	nodes := map[uuid.UUID]*nodeTracker{
+		s: {status: "completed", completedAt: 1, firedTo: []uuid.UUID{a, b}, firedEdges: []uuid.UUID{sa, sb}},
+		a: {status: "completed", activatedAt: 1, completedAt: 2, firedTo: []uuid.UUID{c}, firedEdges: []uuid.UUID{ac}},
+		b: {status: "running", activatedAt: 1},
+		c: {status: "pending", activatedAt: 2},
+	}
+
+	assert.Equal(t, map[uuid.UUID]EdgeState{
+		sa: EdgeArrived, sb: EdgeArrived, ac: EdgeArrived, ad: EdgeWontCome, bEnd: EdgeNotYet,
+	}, DeriveEdgeStates(snap, nodes))
+
+	nodes[b] = &nodeTracker{status: "completed", activatedAt: 1, completedAt: 3,
+		firedTo: []uuid.UUID{end}, firedEdges: []uuid.UUID{bEnd}}
+	assert.Equal(t, EdgeArrived, DeriveEdgeStates(snap, nodes)[bEnd])
+}
+
+// s completed into t's first pass; r then sent the work back, so t's current pass was activated after
+// s's completion. s's edge fed an earlier pass, and nothing live can run s again.
+func TestDeriveEdgeStatesTreatsAnEarlierPassAsNotArrived(t *testing.T) {
+	s, tt, r, end := makeNodeID(), makeNodeID(), makeNodeID(), makeNodeID()
+	st, tr, rt, rEnd := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	snap := &state.GraphRuntimeSnapshot{
+		Nodes: []state.SnapshotNode{
+			{TemplateNodeID: s, Label: "s", IsEntrypoint: true},
+			{TemplateNodeID: tt, Label: "t"},
+			{TemplateNodeID: r, Label: "r"},
+			{TemplateNodeID: end, Label: "end", ConfigOverrides: map[string]interface{}{EndKey: true}},
+		},
+		Edges: []state.SnapshotEdge{
+			{TemplateEdgeID: st, SourceNodeID: s, TargetNodeID: tt, Kind: state.EdgeForward},
+			{TemplateEdgeID: tr, SourceNodeID: tt, TargetNodeID: r, Kind: state.EdgeForward},
+			{TemplateEdgeID: rt, SourceNodeID: r, TargetNodeID: tt, Condition: strPtr("revise"), Kind: state.EdgeSendBack},
+			{TemplateEdgeID: rEnd, SourceNodeID: r, TargetNodeID: end, Condition: strPtr("done"), Kind: state.EdgeEnd},
+		},
+	}
+	nodes := map[uuid.UUID]*nodeTracker{
+		s:  {status: "completed", completedAt: 1, firedTo: []uuid.UUID{tt}, firedEdges: []uuid.UUID{st}},
+		tt: {status: "pending", activatedAt: 3},
+		r:  {status: "completed", activatedAt: 2, completedAt: 3, firedTo: []uuid.UUID{tt}, firedEdges: []uuid.UUID{rt}},
+	}
+
+	assert.Equal(t, map[uuid.UUID]EdgeState{
+		st: EdgeWontCome, tr: EdgeNotYet, rt: EdgeArrived, rEnd: EdgeNotYet,
+	}, DeriveEdgeStates(snap, nodes))
+}
+
+// p's second pass reached gate g while g's approval was being applied, so g kept its pass and
+// dropped p's input: p's edge never arrived into the pass g decides on.
+func TestDeriveEdgeStatesTreatsADroppedInputAsNotArrived(t *testing.T) {
+	p, g, next := makeNodeID(), makeNodeID(), makeNodeID()
+	pg, gNext := uuid.New(), uuid.New()
+	snap := &state.GraphRuntimeSnapshot{
+		Nodes: []state.SnapshotNode{
+			{TemplateNodeID: p, Label: "p", IsEntrypoint: true},
+			{TemplateNodeID: g, Label: "g", ExecutorType: "human"},
+			{TemplateNodeID: next, Label: "next"},
+		},
+		Edges: []state.SnapshotEdge{
+			{TemplateEdgeID: pg, SourceNodeID: p, TargetNodeID: g, Kind: state.EdgeForward},
+			{TemplateEdgeID: gNext, SourceNodeID: g, TargetNodeID: next, Condition: strPtr("approved"), Kind: state.EdgeForward},
+		},
+	}
+	nodes := map[uuid.UUID]*nodeTracker{
+		p: {status: "completed", activatedAt: 1, completedAt: 2, firedTo: []uuid.UUID{g}, firedEdges: []uuid.UUID{pg}},
+		g: {status: "awaiting_human", activatedAt: 1},
+	}
+	assert.Equal(t, EdgeArrived, DeriveEdgeStates(snap, nodes)[pg], "taken in while g still waited")
+
+	nodes[g].dropped = []uuid.UUID{p}
+	assert.Equal(t, map[uuid.UUID]EdgeState{pg: EdgeWontCome, gNext: EdgeNotYet}, DeriveEdgeStates(snap, nodes))
+}
+
+// supervised is a --> b --> End with a Supervisor: a and b each escalate to it, and it routes to
+// either.
+type supervised struct {
+	snap                           *state.GraphRuntimeSnapshot
+	a, b, hub, end                 uuid.UUID
+	ab, bEnd, aEsc, bEsc, toA, toB uuid.UUID
+}
+
+func newSupervised() supervised {
+	s := supervised{a: makeNodeID(), b: makeNodeID(), hub: makeNodeID(), end: makeNodeID(),
+		ab: uuid.New(), bEnd: uuid.New(), aEsc: uuid.New(), bEsc: uuid.New(), toA: uuid.New(), toB: uuid.New()}
+	s.snap = &state.GraphRuntimeSnapshot{
+		Nodes: []state.SnapshotNode{
+			{TemplateNodeID: s.a, Label: "a", ExecutorType: "ai", IsEntrypoint: true},
+			{TemplateNodeID: s.b, Label: "b", ExecutorType: "ai"},
+			{TemplateNodeID: s.hub, Label: "supervisor", ExecutorType: "human",
+				ConfigOverrides: map[string]interface{}{RoutingHubKey: true}},
+			{TemplateNodeID: s.end, Label: "end", ConfigOverrides: map[string]interface{}{EndKey: true}},
+		},
+		Edges: []state.SnapshotEdge{
+			{TemplateEdgeID: s.ab, SourceNodeID: s.a, TargetNodeID: s.b, Kind: state.EdgeForward},
+			{TemplateEdgeID: s.bEnd, SourceNodeID: s.b, TargetNodeID: s.end, Kind: state.EdgeEnd},
+			{TemplateEdgeID: s.aEsc, SourceNodeID: s.a, TargetNodeID: s.hub, Condition: strPtr(EscalateDecision), Kind: state.EdgeEscalate},
+			{TemplateEdgeID: s.bEsc, SourceNodeID: s.b, TargetNodeID: s.hub, Condition: strPtr(EscalateDecision), Kind: state.EdgeEscalate},
+			{TemplateEdgeID: s.toA, SourceNodeID: s.hub, TargetNodeID: s.a, Condition: strPtr("route:a"), Kind: state.EdgeReRoute},
+			{TemplateEdgeID: s.toB, SourceNodeID: s.hub, TargetNodeID: s.b, Condition: strPtr("route:b"), Kind: state.EdgeReRoute},
+		},
+	}
+	return s
+}
+
+// a is running and the Supervisor was never paged: a can still escalate, so the Supervisor may still
+// route anywhere. b has yet to run, so its escalation can still come too.
+func TestDeriveEdgeStatesAnIdleSupervisorCanStillBePaged(t *testing.T) {
+	s := newSupervised()
+	nodes := map[uuid.UUID]*nodeTracker{s.a: {status: "running"}}
+
+	assert.Equal(t, map[uuid.UUID]EdgeState{
+		s.ab: EdgeNotYet, s.bEnd: EdgeNotYet, s.aEsc: EdgeNotYet, s.bEsc: EdgeNotYet, s.toA: EdgeNotYet, s.toB: EdgeNotYet,
+	}, DeriveEdgeStates(s.snap, nodes))
+}
+
+// Every AI node completed without escalating: nothing can page the Supervisor any more.
+func TestDeriveEdgeStatesNoEscalationLeftMeansNoRoute(t *testing.T) {
+	s := newSupervised()
+	nodes := map[uuid.UUID]*nodeTracker{
+		s.a: {status: "completed", completedAt: 1, firedTo: []uuid.UUID{s.b}, firedEdges: []uuid.UUID{s.ab}},
+		s.b: {status: "completed", activatedAt: 1, completedAt: 2, firedTo: []uuid.UUID{s.end}, firedEdges: []uuid.UUID{s.bEnd}},
+	}
+
+	assert.Equal(t, map[uuid.UUID]EdgeState{
+		s.ab: EdgeArrived, s.bEnd: EdgeArrived, s.aEsc: EdgeWontCome, s.bEsc: EdgeWontCome, s.toA: EdgeWontCome, s.toB: EdgeWontCome,
+	}, DeriveEdgeStates(s.snap, nodes))
+}
+
+// a escalated, and the Supervisor awaits its decision: the escalation arrived, and either route can
+// still come.
+func TestDeriveEdgeStatesAPagedSupervisorCanRouteAnywhere(t *testing.T) {
+	s := newSupervised()
+	nodes := map[uuid.UUID]*nodeTracker{
+		s.a:   {status: "completed", completedAt: 1, firedTo: []uuid.UUID{s.hub}, firedEdges: []uuid.UUID{s.aEsc}},
+		s.hub: {status: "awaiting_human", activatedAt: 1},
+	}
+
+	states := DeriveEdgeStates(s.snap, nodes)
+	assert.Equal(t, EdgeArrived, states[s.aEsc])
+	assert.Equal(t, EdgeNotYet, states[s.toA])
+	assert.Equal(t, EdgeNotYet, states[s.toB])
+}
+
+// The Supervisor routed a's escalation to b. While b runs it can escalate again, so the route not
+// taken can still come; once b completes without escalating, it can't.
+func TestDeriveEdgeStatesARouteTakenLeavesTheOthersOnlyWhileAnEscalationCanCome(t *testing.T) {
+	s := newSupervised()
+	nodes := map[uuid.UUID]*nodeTracker{
+		s.a:   {status: "completed", completedAt: 1, firedTo: []uuid.UUID{s.hub}, firedEdges: []uuid.UUID{s.aEsc}},
+		s.hub: {status: "completed", activatedAt: 1, completedAt: 2, firedTo: []uuid.UUID{s.b}, firedEdges: []uuid.UUID{s.toB}},
+		s.b:   {status: "running", activatedAt: 2},
+	}
+
+	states := DeriveEdgeStates(s.snap, nodes)
+	assert.Equal(t, EdgeArrived, states[s.toB])
+	assert.Equal(t, EdgeNotYet, states[s.bEsc])
+	assert.Equal(t, EdgeNotYet, states[s.toA], "b can still escalate")
+
+	nodes[s.b] = &nodeTracker{status: "completed", activatedAt: 2, completedAt: 3,
+		firedTo: []uuid.UUID{s.end}, firedEdges: []uuid.UUID{s.bEnd}}
+	assert.Equal(t, map[uuid.UUID]EdgeState{
+		s.ab: EdgeWontCome, s.bEnd: EdgeArrived, s.aEsc: EdgeArrived, s.bEsc: EdgeWontCome, s.toA: EdgeWontCome, s.toB: EdgeArrived,
+	}, DeriveEdgeStates(s.snap, nodes))
 }

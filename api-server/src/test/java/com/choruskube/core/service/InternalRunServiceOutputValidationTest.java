@@ -30,6 +30,7 @@ class InternalRunServiceOutputValidationTest {
     private NodeDefinitionRepository nodeDefinitionRepo;
     private ArtifactService artifactService;
     private RunStorageScope runStorageScope;
+    private GraphSnapshotBuilder snapshotBuilder;
 
     @BeforeEach
     void setUp() {
@@ -40,13 +41,14 @@ class InternalRunServiceOutputValidationTest {
         nodeDefinitionRepo = Mockito.mock(NodeDefinitionRepository.class);
         artifactService = Mockito.mock(ArtifactService.class);
         runStorageScope = Mockito.mock(RunStorageScope.class);
+        snapshotBuilder = Mockito.mock(GraphSnapshotBuilder.class);
         // templateNodeRepo returns empty by default → enforceOutputSpec exits early (no NPE)
         Mockito.when(templateNodeRepo.findById(Mockito.any())).thenReturn(Optional.empty());
         service = new InternalRunService(
                 runRepo,
                 execRepo,
                 null,
-                null,
+                snapshotBuilder,
                 eventPublisher,
                 new ObjectMapper(),
                 null,
@@ -72,8 +74,8 @@ class InternalRunServiceOutputValidationTest {
                 null,
                 null,
                 null,
-                Mockito.mock(StoryConflictRecorder.class),
-                runStorageScope);
+                runStorageScope,
+                Mockito.mock(StoryRunTaskService.class));
     }
 
     private NodeExecution stubExec(UUID id) {
@@ -346,5 +348,37 @@ class InternalRunServiceOutputValidationTest {
 
         assertThatCode(() -> service.updateNodeExecutionStatus(exec.getWorkflowRunId(), execId, req))
                 .doesNotThrowAnyException();
+    }
+
+    @Test
+    void completingANodeWhoseOnlyConditionIsEscalateDefaultsToNoDecision() throws Exception {
+        UUID execId = UUID.randomUUID();
+        NodeExecution exec = stubExec(execId);
+        Mockito.when(execRepo.save(Mockito.any())).thenAnswer(inv -> inv.getArgument(0));
+        String node = exec.getTemplateNodeId().toString();
+        Mockito.when(snapshotBuilder.buildSnapshotForRun(Mockito.any()))
+                .thenReturn("{\"edges\":[{\"source_node_id\":\"" + node + "\",\"target_node_id\":\"" + UUID.randomUUID()
+                        + "\",\"condition\":\"escalate\",\"kind\":\"escalate\"}]}");
+
+        var req = new InternalUpdateNodeExecutionRequest("completed", "done", null, null, null, null, null);
+        service.updateNodeExecutionStatus(exec.getWorkflowRunId(), execId, req);
+
+        assertThat(exec.getDecision()).isEqualTo("no_decision");
+    }
+
+    @Test
+    void completingANodeWithAForwardConditionLeavesTheDecisionToTheAgent() throws Exception {
+        UUID execId = UUID.randomUUID();
+        NodeExecution exec = stubExec(execId);
+        Mockito.when(execRepo.save(Mockito.any())).thenAnswer(inv -> inv.getArgument(0));
+        String node = exec.getTemplateNodeId().toString();
+        Mockito.when(snapshotBuilder.buildSnapshotForRun(Mockito.any()))
+                .thenReturn("{\"edges\":[{\"source_node_id\":\"" + node + "\",\"target_node_id\":\"" + UUID.randomUUID()
+                        + "\",\"condition\":\"approved\",\"kind\":\"forward\"}]}");
+
+        var req = new InternalUpdateNodeExecutionRequest("completed", "done", null, null, null, null, null);
+        service.updateNodeExecutionStatus(exec.getWorkflowRunId(), execId, req);
+
+        assertThat(exec.getDecision()).isNull();
     }
 }

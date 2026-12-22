@@ -15,6 +15,8 @@ import HumanGatePanel from "./HumanGatePanel";
 import FinalizingPanel from "./FinalizingPanel";
 import { useGateStamps } from "@/hooks/useGateStamps";
 import { latestStampFor } from "@/lib/gateStamps";
+import { isFlowEdge } from "@/lib/edgeKinds";
+import { useRefetchOnRoadmapEvents } from "@/hooks/useStoryRuns";
 import { mergeMethodOf } from "@/lib/mergeOnApproval";
 import ArtifactBrowser from "./ArtifactBrowser";
 import ResultViewerDialog from "./ResultViewerDialog";
@@ -58,7 +60,7 @@ function findPredecessorOutputs(
   const predecessorNodeIds = [
     ...new Set(
       run.graphSnapshot.edges
-        .filter((e) => e.target_node_id === nodeId)
+        .filter((e) => e.target_node_id === nodeId && isFlowEdge(e))
         .map((e) => e.source_node_id)
     ),
   ];
@@ -81,11 +83,10 @@ function findPredecessorOutputs(
 /**
  * Valid decision values for a human gate, read verbatim from the graph
  * snapshot's server-computed `decision_options` field (the same
- * `DecisionOptionsResolver` union of outgoing edge conditions and
- * `terminal_decisions` that backs `PendingGateResponse.decisionOptions`).
- * Not re-derived here — an edges-only re-derivation previously silently
- * dropped decisions like the Roadmap Provisioner's edge-less "approved"
- * terminal decision.
+ * `DecisionOptionsResolver` result that backs `PendingGateResponse.decisionOptions`):
+ * the node's outgoing edge conditions, without `blocked` on a human node.
+ * Not re-derived here — an edges-only re-derivation would surface the plan
+ * gate's own `blocked` edge as a button.
  */
 function findDecisionOptions(run: RunResponse, nodeId: string): string[] {
   return findSnapshotNode(run, nodeId)?.decision_options ?? [];
@@ -100,7 +101,7 @@ function findDecisionOptions(run: RunResponse, nodeId: string): string[] {
 function findTriggerDecision(run: RunResponse, nodeId: string): string | null {
   if (!run.graphSnapshot) return null;
   const predecessorNodeIds = run.graphSnapshot.edges
-    .filter((e) => e.target_node_id === nodeId)
+    .filter((e) => e.target_node_id === nodeId && isFlowEdge(e))
     .map((e) => e.source_node_id);
   const predExecs = run.nodeExecutions
     .filter((ne) => predecessorNodeIds.includes(ne.templateNodeId))
@@ -362,6 +363,10 @@ function CompletedPanel({
 export default function DetailPanel({ run, nodeId, onClose }: DetailPanelProps) {
   const snapshotNode = findSnapshotNode(run, nodeId);
   const latestExec = findLatestExecution(run, nodeId);
+  useRefetchOnRoadmapEvents(
+    ["runs", run.id],
+    latestExec?.status === "awaiting_human" && latestExec.storyTaskDeletions != null
+  );
 
   if (!snapshotNode) {
     return (
@@ -438,8 +443,8 @@ export default function DetailPanel({ run, nodeId, onClose }: DetailPanelProps) 
                 ? { method: mergeMethod, pullRequests: run.pullRequests ?? [] }
                 : null
             }
-            storyId={run.task?.storyId ?? null}
-            epicId={run.task?.epicId ?? null}
+            storyTaskDeletions={latestExec.storyTaskDeletions}
+            storyTaskBlockers={latestExec.storyTaskBlockers}
           />
         )}
 

@@ -53,28 +53,21 @@ export class RoadmapPage {
   // Story detail — the Spec panel (StorySpecPanel.tsx)
   readonly storySpecPanel: Locator;
   readonly storySpecEmpty: Locator;
-  readonly storySpecDesignButton: Locator;
-  readonly storySpecDesignInProgress: Locator;
-  readonly storySpecReviseButton: Locator;
+  readonly storyStartRunButton: Locator;
+  readonly storyStartRunConfirm: Locator;
+  readonly storyRunLive: Locator;
+  readonly storyRunLastBlocked: Locator;
   readonly storySpecVersionSelect: Locator;
-  readonly storySpecRevisionBanner: Locator;
-  /** Conflicts whose revision run ended without a new version. */
-  readonly storySpecStrandedConflicts: Locator;
-  readonly storySpecReviseGuidance: Locator;
-  readonly storySpecReviseSubmit: Locator;
 
   // Task detail
   readonly taskDetailTitle: Locator;
   readonly taskDetailStatus: Locator;
-  readonly taskStartButton: Locator;
-  readonly taskRestartButton: Locator;
   readonly taskCompleteButton: Locator;
   readonly taskEditButton: Locator;
   readonly taskDeleteButton: Locator;
   readonly taskRunHistoryList: Locator;
-  readonly taskStartReason: Locator;
-  readonly taskDesignStoryButton: Locator;
   readonly taskCloseDeliveredButton: Locator;
+  readonly taskRunsWithStory: Locator;
   readonly backToStoryLink: Locator;
 
   // Create Epic dialog
@@ -116,7 +109,6 @@ export class RoadmapPage {
   readonly deleteEpicConfirmButton: Locator;
   readonly deleteStoryConfirmButton: Locator;
   readonly deleteTaskConfirmButton: Locator;
-  readonly startTaskConfirmButton: Locator;
 
   // Close as delivered dialog
   readonly closeDeliveredDialog: Locator;
@@ -180,26 +172,20 @@ export class RoadmapPage {
 
     this.storySpecPanel = page.getByTestId("story-spec-panel");
     this.storySpecEmpty = page.getByTestId("story-spec-empty");
-    this.storySpecDesignButton = page.getByTestId("story-spec-design-button");
-    this.storySpecDesignInProgress = page.getByTestId("story-spec-design-in-progress");
-    this.storySpecReviseButton = page.getByTestId("story-spec-revise-button");
+    this.storyStartRunButton = page.getByTestId("story-start-run-button");
+    this.storyStartRunConfirm = page.getByTestId("story-start-run-confirm");
+    this.storyRunLive = page.getByTestId("story-run-live");
+    this.storyRunLastBlocked = page.getByTestId("story-run-last-blocked");
     this.storySpecVersionSelect = page.getByTestId("story-spec-version-select");
-    this.storySpecRevisionBanner = page.getByTestId("story-spec-revision-banner");
-    this.storySpecStrandedConflicts = page.getByTestId("story-spec-stranded-conflicts");
-    this.storySpecReviseGuidance = page.getByTestId("story-spec-revise-guidance");
-    this.storySpecReviseSubmit = page.getByTestId("story-spec-revise-submit");
 
     this.taskDetailTitle = page.getByTestId("task-detail-title");
     this.taskDetailStatus = page.getByTestId("task-detail-status");
-    this.taskStartButton = page.getByTestId("task-start-button");
-    this.taskRestartButton = page.getByTestId("task-restart-button");
     this.taskCompleteButton = page.getByTestId("task-complete-button");
     this.taskEditButton = page.getByTestId("task-edit-button");
     this.taskDeleteButton = page.getByTestId("task-delete-button");
     this.taskRunHistoryList = page.getByTestId("task-run-history-list");
-    this.taskStartReason = page.getByTestId("task-start-reason");
-    this.taskDesignStoryButton = page.getByTestId("task-design-story-button");
     this.taskCloseDeliveredButton = page.getByTestId("task-close-delivered-button");
+    this.taskRunsWithStory = page.getByTestId("task-runs-with-story");
     this.backToStoryLink = page.getByRole("link", { name: "Back to Story" });
 
     // Create Epic dialog
@@ -249,7 +235,6 @@ export class RoadmapPage {
     this.deleteEpicConfirmButton = page.getByTestId("delete-epic-confirm");
     this.deleteStoryConfirmButton = page.getByTestId("delete-story-confirm");
     this.deleteTaskConfirmButton = page.getByTestId("delete-task-confirm");
-    this.startTaskConfirmButton = page.getByTestId("start-task-confirm");
 
     this.closeDeliveredDialog = page.getByTestId("task-close-delivered-dialog");
     this.closeDeliveredPullRequests = page.getByTestId("task-close-delivered-prs");

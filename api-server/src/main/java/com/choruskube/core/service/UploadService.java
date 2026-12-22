@@ -1,8 +1,6 @@
 package com.choruskube.core.service;
 
 import com.choruskube.core.exception.BadRequestException;
-import com.choruskube.core.exception.NotFoundException;
-import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -236,26 +234,6 @@ public class UploadService {
             return false;
         }
         return name.equals(sanitiseFilename(name));
-    }
-
-    /**
-     * Replaces a run input in place. The workflow handed its pods the input keys once, at start, and
-     * each pod downloads by key, so every node that runs after this reads the new content.
-     */
-    public void overwriteRunInput(UUID runId, String fileName, String content) {
-        WorkflowRun run =
-                runRepo.findById(runId).orElseThrow(() -> new NotFoundException("Workflow run not found: " + runId));
-        String objectKey = readRefs(run.getInputArtifactRefs()).get(fileName);
-        if (objectKey == null) {
-            throw new IllegalStateException("Run " + runId + " has no input " + fileName + " to overwrite");
-        }
-        s3Client.putObject(
-                PutObjectRequest.builder()
-                        .bucket(bucket)
-                        .key(objectKey)
-                        .contentType("text/markdown")
-                        .build(),
-                RequestBody.fromString(content, StandardCharsets.UTF_8));
     }
 
     /**

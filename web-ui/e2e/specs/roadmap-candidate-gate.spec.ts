@@ -56,7 +56,7 @@ test.describe("Roadmap Provisioner candidate gate", () => {
     // run always supplies one (CLAUDE.md: "git_repo_id is a run input, not a template
     // field"). Without it, DefaultRoadmapCandidateMaterializer silently skips the
     // candidate (caught, logged, and rolled into the "N skipped" count) and the run
-    // still completes via the terminal_decisions edge, so this must be supplied here or
+    // still completes through the gate's `approved` end edge, so this must be supplied here or
     // the Epic below is never created. Single-repo SoftwareProjects share the git_repo's id.
     const runName = uniqueName("cg-edit");
     const run = await api.startRun({
@@ -93,15 +93,15 @@ test.describe("Roadmap Provisioner candidate gate", () => {
     }
   });
 
-  test("run page sidebar shows Approve for the edge-less terminal-decision gate and approving materializes the breakdown", async ({
+  test("run page sidebar shows Approve for the gate whose approval ends the run and approving materializes the breakdown", async ({
     api,
     runMonitorPage,
     workerRepo,
   }) => {
     // Regression coverage for the bug this fix addresses: the run page's right
     // sidebar previously derived decision buttons from graph edges alone, so the
-    // Roadmap Provisioner's edge-less "approved via terminal_decisions" gate
-    // silently lost its Approve button here — while the Approvals page (which
+    // Roadmap Provisioner's gate, whose `approved` then led to no node (it now
+    // leads to End), silently lost its Approve button here — while the Approvals page (which
     // trusts the server-computed decision_options from PendingGateService)
     // rendered it correctly. See human-gates.spec.ts for the equivalent
     // run-page-sidebar coverage against a gate with a real "approved" edge,

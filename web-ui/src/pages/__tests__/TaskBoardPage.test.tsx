@@ -17,6 +17,16 @@ vi.mock("@/lib/api", () => ({
 }));
 import { api } from "@/lib/api";
 
+vi.mock("@/lib/toast-messages", () => ({
+  showMutationToast: vi.fn((message: string, variant: string) => ({
+    id: "mock-toast-id",
+    timestamp: Date.now(),
+    message,
+    variant,
+  })),
+}));
+import { showMutationToast } from "@/lib/toast-messages";
+
 const mockApi = api as unknown as {
   get: ReturnType<typeof vi.fn>;
   getPage: ReturnType<typeof vi.fn>;
@@ -149,13 +159,13 @@ describe("TaskBoardPage", () => {
   });
 
   it("a successful drag calls the status-update mutation and the card ends up in the new column", async () => {
-    const task = makeTask({ id: "task-1", title: "Movable Task", status: "backlog" });
+    const task = makeTask({ id: "task-1", title: "Movable Task", status: "in_progress" });
     // 1st call: initial load. 2nd call: the refetch `onSettled` triggers after the
     // mutation resolves — reflects the server's new persisted status, like a real backend would.
     mockApi.getPage
       .mockResolvedValueOnce(makePage([task]))
-      .mockResolvedValueOnce(makePage([{ ...task, status: "in_progress" }]));
-    mockApi.patch.mockResolvedValueOnce({ ...task, status: "in_progress" });
+      .mockResolvedValueOnce(makePage([{ ...task, status: "done" }]));
+    mockApi.patch.mockResolvedValueOnce({ ...task, status: "done" });
 
     renderWithProviders(<TaskBoardPage />);
 
@@ -163,21 +173,21 @@ describe("TaskBoardPage", () => {
     expect(dndState.onDragEnd).toBeDefined();
 
     dndState.onDragEnd!({
-      active: { id: "task-1", data: { current: { status: "backlog" } } },
-      over: { id: "in_progress" },
+      active: { id: "task-1", data: { current: { status: "in_progress" } } },
+      over: { id: "done" },
     });
 
     await waitFor(() =>
-      expect(mockApi.patch).toHaveBeenCalledWith("/tasks/task-1/status", { status: "in_progress" })
+      expect(mockApi.patch).toHaveBeenCalledWith("/tasks/task-1/status", { status: "done" })
     );
 
     await waitFor(() =>
       expect(
-        within(screen.getByTestId("board-column-in_progress")).getByText("Movable Task")
+        within(screen.getByTestId("board-column-done")).getByText("Movable Task")
       ).toBeInTheDocument()
     );
     expect(
-      within(screen.getByTestId("board-column-backlog")).queryByText("Movable Task")
+      within(screen.getByTestId("board-column-in_progress")).queryByText("Movable Task")
     ).not.toBeInTheDocument();
   });
 
@@ -197,7 +207,7 @@ describe("TaskBoardPage", () => {
   });
 
   it("a failed mutation rolls the card back to its original column", async () => {
-    const task = makeTask({ id: "task-1", title: "Rollback Task", status: "backlog" });
+    const task = makeTask({ id: "task-1", title: "Rollback Task", status: "in_progress" });
     mockApi.getPage.mockResolvedValue(makePage([task]));
     mockApi.patch.mockRejectedValueOnce(new Error("boom"));
 
@@ -205,22 +215,41 @@ describe("TaskBoardPage", () => {
     await waitFor(() => expect(screen.getByText("Rollback Task")).toBeInTheDocument());
 
     dndState.onDragEnd!({
-      active: { id: "task-1", data: { current: { status: "backlog" } } },
-      over: { id: "in_progress" },
+      active: { id: "task-1", data: { current: { status: "in_progress" } } },
+      over: { id: "done" },
     });
 
     await waitFor(() =>
-      expect(mockApi.patch).toHaveBeenCalledWith("/tasks/task-1/status", { status: "in_progress" })
+      expect(mockApi.patch).toHaveBeenCalledWith("/tasks/task-1/status", { status: "done" })
     );
 
     await waitFor(() =>
       expect(
-        within(screen.getByTestId("board-column-backlog")).getByText("Rollback Task")
+        within(screen.getByTestId("board-column-in_progress")).getByText("Rollback Task")
       ).toBeInTheDocument()
     );
     expect(
-      within(screen.getByTestId("board-column-in_progress")).queryByText("Rollback Task")
+      within(screen.getByTestId("board-column-done")).queryByText("Rollback Task")
     ).not.toBeInTheDocument();
+  });
+
+  it("a backlog card dropped on In Progress sends nothing and says how a Task starts", async () => {
+    const task = makeTask({ id: "task-1", title: "Backlog Task", status: "backlog" });
+    mockApi.getPage.mockResolvedValue(makePage([task]));
+
+    renderWithProviders(<TaskBoardPage />);
+    await waitFor(() => expect(screen.getByText("Backlog Task")).toBeInTheDocument());
+
+    dndState.onDragEnd!({
+      active: { id: "task-1", data: { current: { status: "backlog" } } },
+      over: { id: "in_progress" },
+    });
+
+    expect(showMutationToast).toHaveBeenCalledWith(
+      "A Task starts with its Story's run: start a run from the Story's page.",
+      "info"
+    );
+    expect(mockApi.patch).not.toHaveBeenCalled();
   });
 
   it("a roadmap-items STOMP message triggers a refetch", async () => {

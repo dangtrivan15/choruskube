@@ -196,6 +196,21 @@ for action in $(jq -r '.test_actions // [] | .[]' "$cfg"); do
         { mkdir -p "$SB/workspace/out" && touch "$SB/workspace/out/$id"; } 2> /dev/null && echo out=writable || echo out=not-writable
       } >> "$rec/observed"
       ;;
+    leave_task_worktree)
+      git -C "$repo" worktree add -q "$SB/workspace/worktrees/repo/11111111-1111-1111-1111-111111111111" \
+        -b choruskube-run-r1-task-11111111-1111-1111-1111-111111111111 HEAD
+      echo work > "$SB/workspace/worktrees/repo/11111111-1111-1111-1111-111111111111/task.txt"
+      git -C "$repo" worktree add -q "$repo/stray-wt" -b stray HEAD
+      ;;
+    observe_task_worktree)
+      {
+        [ -e "$SB/workspace/worktrees" ] && echo worktrees-dir=kept || echo worktrees-dir=gone
+        [ -e "$repo/stray-wt" ] && echo stray-wt=kept || echo stray-wt=gone
+        echo "worktree-list=$(git -C "$repo" worktree list | wc -l | tr -d ' ')"
+        git -C "$repo" rev-parse --verify --quiet refs/heads/choruskube-run-r1-task-11111111-1111-1111-1111-111111111111 >/dev/null \
+          && echo task-branch=kept || echo task-branch=gone
+      } >> "$rec/observed"
+      ;;
     leave_tmp_shared)
       echo mine > "$SB/tmp/shared/mine"
       echo mine > "$SB/tmp/foo"
@@ -1687,6 +1702,19 @@ run_loop "$SB" JOB_SECRET=first-secret
   && grep -q -x -F "session-loop: could not acknowledge node exec-1 (HTTP 503); running it on the pod's secret" "$SB/loop.out" \
   && ok "the pod's own secret: an ack that keeps failing is retried with back-off, then the first node runs on that secret" \
   || fail "pod secret, ack 503 (rc=$LOOP_RC, $(routes "$SB"), sleeps: $(tr '\n' ' ' < "$SB/sleeps" 2>/dev/null): $(cat "$SB/loop.out"))"
+
+# --- Test 58: a Task worktree, a stray in-clone worktree and the Task branch do not reach the next node ---
+SB=$(new_sandbox task-worktree)
+with_repo "$SB"
+REPO_CFG=$(jq -n --arg u "file://$SB/origin.git" '{repo_url: $u}')
+start_stub "$SB" "$(jq -n --argjson w2 "$(work exec-2 '{}' "$(jq -c '. + {test_actions: ["step3", "observe_task_worktree"]}' <<< "$REPO_CFG")")" \
+  '{hello: [{status: 204}], release: [{status: 204}], ack: [{status: 204}], work: [$w2, {status: 410}]}')"
+node_config exec-1 "$(jq -c '. + {test_actions: ["step3", "leave_task_worktree"]}' <<< "$REPO_CFG")" > "$SB/workspace/config.json"
+run_loop "$SB"
+observed "$SB" exec-2 "worktrees-dir=gone" && observed "$SB" exec-2 "stray-wt=gone" \
+  && observed "$SB" exec-2 "worktree-list=1" && observed "$SB" exec-2 "task-branch=gone" \
+  && ok "a node's Task worktrees and Task branch are gone for the next node; the clone lists only its main tree" \
+  || fail "worktree cleanup ($(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
 
 # --- Test 14: the tools a node runs read the config the loop wrote ---
 # Each names the mounted config only as CHORUSKUBE_CONFIG's fallback; a bare read would hand a

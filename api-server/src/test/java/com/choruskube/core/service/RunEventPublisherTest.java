@@ -55,6 +55,14 @@ class RunEventPublisherTest {
     }
 
     @Test
+    void blockedRunRefreshesPendingGatesAndTheRoadmapBridge() {
+        publisher.publishRunStatusChanged(RUN_ID, "blocked");
+
+        verify(feedPublisher).pendingGatesChanged(eq(RUN_ID), any(RunEvent.class));
+        verify(feedPublisher).roadmapItemChanged(eq("workflow_run"), eq(RUN_ID), any(RoadmapItemEvent.class));
+    }
+
+    @Test
     void publishRunStatusChanged_completed_sendsToRunAndRoadmapItems_notPendingGates() {
         publisher.publishRunStatusChanged(RUN_ID, "completed");
 
@@ -78,6 +86,13 @@ class RunEventPublisherTest {
         publisher.publishNodeStatusChanged(RUN_ID, NODE_EXEC_ID, "awaiting_human");
 
         verify(messagingTemplate).convertAndSend(eq("/topic/runs/" + RUN_ID), any(RunEvent.class));
+        verify(feedPublisher).pendingGatesChanged(eq(RUN_ID), any(RunEvent.class));
+    }
+
+    @Test
+    void invalidatedNodeRefreshesPendingGates() {
+        publisher.publishNodeStatusChanged(RUN_ID, NODE_EXEC_ID, "invalidated");
+
         verify(feedPublisher).pendingGatesChanged(eq(RUN_ID), any(RunEvent.class));
     }
 
@@ -148,6 +163,20 @@ class RunEventPublisherTest {
 
         fireAfterCommit();
         verify(feedPublisher).roadmapItemChanged(eq("story"), eq(TASK_ID), any(RoadmapItemEvent.class));
+    }
+
+    /** Its statuses are none a roadmap toast maps, so a board refetches on every move without a toast. */
+    @Test
+    void publishTaskStoryRunChanged_isATaskKeyedRoadmapEventSentAfterCommit() {
+        TransactionSynchronizationManager.initSynchronization();
+
+        publisher.publishTaskStoryRunChanged(TASK_ID, "built");
+        verify(feedPublisher, never()).roadmapItemChanged(any(), any(), any());
+
+        fireAfterCommit();
+        verify(feedPublisher)
+                .roadmapItemChanged("task", TASK_ID, new RoadmapItemEvent("task_story_run_changed", TASK_ID, "built"));
+        verifyNoInteractions(messagingTemplate);
     }
 
     @Test

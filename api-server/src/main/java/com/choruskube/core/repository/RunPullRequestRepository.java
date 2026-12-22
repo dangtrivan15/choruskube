@@ -13,6 +13,15 @@ public interface RunPullRequestRepository extends JpaRepository<RunPullRequest, 
 
     List<RunPullRequest> findByWorkflowRunId(UUID workflowRunId);
 
+    /**
+     * Whether a run's work landed: it registered at least one pull request and every one merged. At
+     * least one, because a run that opened none has nothing whose merge says the work landed.
+     */
+    default boolean everyPullRequestMerged(UUID workflowRunId) {
+        List<RunPullRequest> pullRequests = findByWorkflowRunId(workflowRunId);
+        return !pullRequests.isEmpty() && pullRequests.stream().allMatch(pr -> pr.getMergedAt() != null);
+    }
+
     Optional<RunPullRequest> findByWorkflowRunIdAndPrUrl(UUID workflowRunId, String prUrl);
 
     /**

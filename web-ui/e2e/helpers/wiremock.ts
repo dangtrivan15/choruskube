@@ -7,6 +7,10 @@
 
 const DEFAULT_WIREMOCK_URL = "http://localhost:28085";
 
+function wireMockUrl(): string {
+  return process.env.E2E_WIREMOCK_URL ?? DEFAULT_WIREMOCK_URL;
+}
+
 export interface WireMockLoggedRequest {
   url: string;
   method: string;
@@ -40,8 +44,7 @@ export async function findWireMockRequests(filter: {
     ...rest,
     ...(bodyContains !== undefined ? { bodyPatterns: [{ contains: bodyContains }] } : {}),
   };
-  const base = process.env.E2E_WIREMOCK_URL ?? DEFAULT_WIREMOCK_URL;
-  const res = await fetch(`${base}/__admin/requests/find`, {
+  const res = await fetch(`${wireMockUrl()}/__admin/requests/find`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(query),
@@ -56,6 +59,35 @@ export async function findWireMockRequests(filter: {
     headers: r.headers ?? {},
     body: r.body ?? "",
   }));
+}
+
+/**
+ * Adds one stub mapping (WireMock's own mapping JSON) and returns its id, for
+ * `removeWireMockStub`. A stub outlives the spec that added it, so remove it in a `finally`;
+ * give it a URL only this spec's run can request, since every other spec shares the server.
+ */
+export async function addWireMockStub(mapping: object): Promise<string> {
+  const res = await fetch(`${wireMockUrl()}/__admin/mappings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(mapping),
+  });
+  if (!res.ok) {
+    throw new Error(`WireMock stub creation failed: HTTP ${res.status}`);
+  }
+  const body = (await res.json()) as { id?: string };
+  if (!body.id) {
+    throw new Error("WireMock answered a created stub without its id");
+  }
+  return body.id;
+}
+
+/** Removes a stub `addWireMockStub` added. */
+export async function removeWireMockStub(id: string): Promise<void> {
+  const res = await fetch(`${wireMockUrl()}/__admin/mappings/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!res.ok) {
+    throw new Error(`WireMock stub removal failed: HTTP ${res.status}`);
+  }
 }
 
 /** Case-insensitive header lookup: HTTP header names are case-insensitive, but WireMock's

@@ -72,6 +72,12 @@ function mapRunEvent(event: RunEvent): ToastConfig | null {
           variant: "info",
           actionUrl: `/runs/${event.runId}`,
         };
+      case "blocked":
+        return {
+          message: `Run blocked`,
+          variant: "info",
+          actionUrl: `/runs/${event.runId}`,
+        };
       default:
         return null;
     }
@@ -122,6 +128,12 @@ function mapRoadmapItemEvent(event: RoadmapItemEvent): ToastConfig | null {
         return {
           message: "Linked run cancelled",
           variant: "warning",
+          actionUrl: "/roadmap",
+        };
+      case "blocked":
+        return {
+          message: "Linked run blocked",
+          variant: "info",
           actionUrl: "/roadmap",
         };
       default:

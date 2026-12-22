@@ -16,13 +16,13 @@ import org.springframework.data.repository.query.Param;
 public interface TaskRepository extends JpaRepository<Task, UUID>, JpaSpecificationExecutor<Task> {
     List<Task> findByStoryIdOrderByCreatedAtDesc(UUID storyId);
 
+    List<Task> findByStoryIdOrderByCreatedAtAsc(UUID storyId);
+
     /**
-     * {@code SELECT ... FOR UPDATE} on one Task, held until the surrounding transaction ends. Used
-     * by every path that starts a workflow run for a Task, so the manual Start button and the
-     * Autopilot tick serialise against each other: under READ COMMITTED both would otherwise read
-     * the Task as {@code backlog}, both pass the status guard, and both commit — two agent
-     * containers for one Task. The Autopilot's own tick lease does not cover this, since it is
-     * keyed on the Autopilot and only serialises pass against pass.
+     * {@code SELECT ... FOR UPDATE} on one Task, held until the surrounding transaction ends. Every
+     * path that moves a Task's status takes it — a story run's moves and settlement, a Delivery
+     * Check start, a person's complete, re-open and delete — so two of them cannot both read the
+     * old status, both pass their guard, and both commit.
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Task> findWithLockById(UUID id);

@@ -51,7 +51,7 @@ nodes:
   - id: github-followups
     type: compute/function
     displayName: Branch cleanup and issue close
-    description: Run-branch cleanup after a run completes, and the short workflow that closes a done Task's issue; both execute on the Worker.
+    description: Run-branch cleanup after a run completes, with a completed story run's merged Tasks' branches, and the short workflow that closes a done Task's issue; both execute on the Worker.
     args:
       runtime: Go
     codeRefs:

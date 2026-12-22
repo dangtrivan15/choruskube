@@ -5,6 +5,7 @@ import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.NodeDefinition;
 import com.choruskube.core.model.TemplateEdge;
 import com.choruskube.core.model.TemplateNode;
+import com.choruskube.core.model.enums.EdgeKind;
 import com.choruskube.core.model.enums.ExecutorType;
 import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.NodeDefinitionRepository;
@@ -72,7 +73,9 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
     // instead of per-repo Task subagents.
     // v58: node models, per-iteration models and the ask_repos prompt sentence name a tier (deep,
     // fast) instead of a vendor model name.
-    static final int CURRENT_VERSION = 58;
+    // v59: every edge declares its kind; the Supervisor's escalate and route edges are stored rows; Final Approval's
+    // approval reaches End.
+    static final int CURRENT_VERSION = 59;
 
     private static final String TEMPLATE_NAME = "Feature Development";
 
@@ -721,9 +724,8 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
 
     private final GraphTemplateRepository templateRepo;
     private final NodeDefinitionRepository nodeDefRepo;
-    private final TemplateNodeRepository templateNodeRepo;
-    private final TemplateEdgeRepository edgeRepo;
     private final ObjectMapper objectMapper;
+    private final TemplateWriter writer;
 
     public BaseFeatureDevSeeder(
             GraphTemplateRepository templateRepo,
@@ -733,9 +735,8 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
             ObjectMapper objectMapper) {
         this.templateRepo = templateRepo;
         this.nodeDefRepo = nodeDefRepo;
-        this.templateNodeRepo = templateNodeRepo;
-        this.edgeRepo = edgeRepo;
         this.objectMapper = objectMapper;
+        this.writer = new TemplateWriter(templateRepo, nodeDefRepo, templateNodeRepo, edgeRepo);
     }
 
     @Override
@@ -812,16 +813,14 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
         nodeDefRepo.save(codeReview);
         defs.put("Code Review", codeReview);
 
-        // The Supervisor: the template's single routing hub. It has no edges — every AI node
-        // reaches it via the implicit `escalate` decision and it leaves via `route:<label>`.
+        // The Supervisor: the template's single routing hub. It has no declared edges; the
+        // writer stores its escalate and route:<label> edges when the template is finished.
         // Nothing about it is Feature-Dev-specific; it is the platform primitive.
         defs.put(
                 "Supervisor",
                 createNodeDef("Supervisor", ExecutorType.human, null, ExecutorType.human.maxTimeoutSeconds()));
 
-        // Terminal node (v35): its `approved` decision is declared via
-        // terminal_decisions in seedTemplate() instead of routing to a
-        // now-retired Push & Create PR node.
+        // Its `approved` decision is an `end` edge to End (see seedTemplate()).
         defs.put(
                 "Final Approval",
                 createNodeDef("Final Approval", ExecutorType.human, null, ExecutorType.human.maxTimeoutSeconds()));
@@ -843,20 +842,21 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
         template = templateRepo.save(template);
 
         // v37 layout. The graph is the happy path and nothing else; every exception route left
-        // the topology and is handled by the edgeless [Supervisor] node (config_overrides
-        // routing_hub), which any AI node pages with `escalate` and which leaves via
-        // `route:<label>` to any node.
+        // the topology and is handled by the [Supervisor] node (config_overrides routing_hub),
+        // which any AI node pages with `escalate` and which leaves via `route:<label>` to any
+        // node but End.
         //
         //   [Draft S&P] → [Spec Review] ⇄ revised → [Approve S&P] ─approved→ [Implement]
         //                                             ├─rereview→ [Spec Review]
         //                                             └─redraft → [Draft S&P]
         //   [Implement] → [Code Review] ⇄ revised ─approved→ [Test]
-        //   [Test] ├─passed→ [Final Approval] ├─approved→ (terminal — run ends)
+        //   [Test] ├─passed→ [Final Approval] ├─approved→ [End]
         //          │                          └─rereview→ [Code Review]
         //          └─failed→ [Implement]      (a code-caused failure is a mechanical retry;
         //                                      only Code Review judging it environmental escalates)
         //
-        //   [Supervisor]  no edges. escalate ↑ from any AI node, route:<label> ↓ to any node.
+        //   [Supervisor]  no declared edges; the writer stores escalate ↑ from each AI node and
+        //                 route:<label> ↓ to every node but End.
 
         TemplateNode tnDraftSpecAndPlan = createNode(
                 template,
@@ -936,62 +936,44 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
                         + "{\"template_node_label\":\"implement\",\"artifacts\":[{\"name\":\"roadmap_candidates.json\",\"description\":\"Implement's latest roadmap proposal (only present if one was proposed)\",\"required\":false}]}]");
         TemplateNode tnSupervisor =
                 createNode(template, nodeDefs.get("Supervisor"), "supervisor", false, "{\"routing_hub\": true}");
-        // Terminal node (v35): `approved` has no outgoing edge — it's a
-        // terminal_decisions entry that ends the run instead of
-        // routing to the now-retired Push & Create PR node.
         TemplateNode tnFinalApproval = createNode(
                 template,
                 nodeDefs.get("Final Approval"),
                 "final_approval",
                 false,
-                "{\"loop_group\": \"impl-review\", \"terminal_decisions\": [\"approved\"], \"materialize\": \"roadmap_extension\", \"merge_pull_requests\": \"squash\", \"drift_recheck\": {\"route\": \"rereview\", \"stamp\": \"always\"}}",
+                "{\"loop_group\": \"impl-review\", \"materialize\": \"roadmap_extension\", \"merge_pull_requests\": \"squash\", \"drift_recheck\": {\"route\": \"rereview\", \"stamp\": \"always\"}}",
                 "[{\"template_node_label\":\"implement\",\"artifacts\":[{\"name\":\"summary.md\",\"description\":\"Implementation summary describing changes made\",\"required\":true},{\"name\":\"roadmap_candidates.json\",\"description\":\"Proposed roadmap extension (optional)\",\"required\":false}]},"
                         + "{\"template_node_label\":\"code_review\",\"artifacts\":[{\"name\":\"review.md\",\"description\":\"Code review findings and approve/reject recommendation\",\"required\":true},{\"name\":\"roadmap_candidates.json\",\"description\":\"Reviewed roadmap proposal (optional; the newer of this and Implement's copy is used)\",\"required\":false}]}]");
 
-        // Create edges. v37: the graph is happy-path-only. Review nodes still self-loop on
-        // `revised` (find AND fix in one session), but every human-escalation edge is gone —
-        // escalation now leaves the topology entirely via the Supervisor's implicit
-        // `escalate`/`route:<label>` decisions (see the [Supervisor] comment above), so the
-        // Supervisor itself gets no createEdge calls at all. Approve Spec & Plan still splits
-        // its rejection action into `rereview` (re-run Spec Review with human guidance) and
-        // `redraft` (full re-author). Final Approval gets only `rereview` — once a spec is
-        // approved, discarding the implementation entirely is rare enough not to be a
-        // routable action.
+        // The Supervisor's escalate and re_route edges are not written here: writer.finish()
+        // generates them. Final Approval sends back only on `rereview`: once a spec is approved,
+        // discarding the implementation is not a routable action.
         // Spec-review loop
-        createEdge(template, tnDraftSpecAndPlan, tnSpecReview, null);
-        createEdge(template, tnSpecReview, tnApproveSpecAndPlan, "approved");
-        createEdge(template, tnSpecReview, tnSpecReview, "revised");
-        createEdge(template, tnApproveSpecAndPlan, tnImplement, "approved");
-        createEdge(template, tnApproveSpecAndPlan, tnSpecReview, "rereview");
-        createEdge(template, tnApproveSpecAndPlan, tnDraftSpecAndPlan, "redraft");
+        createEdge(template, tnDraftSpecAndPlan, tnSpecReview, null, EdgeKind.forward);
+        createEdge(template, tnSpecReview, tnApproveSpecAndPlan, "approved", EdgeKind.forward);
+        createEdge(template, tnSpecReview, tnSpecReview, "revised", EdgeKind.send_back);
+        createEdge(template, tnApproveSpecAndPlan, tnImplement, "approved", EdgeKind.forward);
+        createEdge(template, tnApproveSpecAndPlan, tnSpecReview, "rereview", EdgeKind.send_back);
+        createEdge(template, tnApproveSpecAndPlan, tnDraftSpecAndPlan, "redraft", EdgeKind.send_back);
         // Impl-review loop
-        createEdge(template, tnImplement, tnCodeReview, null);
-        createEdge(template, tnCodeReview, tnCodeReview, "revised");
-        createEdge(template, tnCodeReview, tnTest, "approved");
-        createEdge(template, tnTest, tnFinalApproval, "passed");
-        createEdge(template, tnTest, tnImplement, "failed");
-        // No `approved` edge for tnFinalApproval: it's a terminal_decisions entry
-        // (declared on tnFinalApproval's config-overrides above) that ends the run.
-        createEdge(template, tnFinalApproval, tnCodeReview, "rereview");
+        createEdge(template, tnImplement, tnCodeReview, null, EdgeKind.forward);
+        createEdge(template, tnCodeReview, tnCodeReview, "revised", EdgeKind.send_back);
+        createEdge(template, tnCodeReview, tnTest, "approved", EdgeKind.forward);
+        createEdge(template, tnTest, tnFinalApproval, "passed", EdgeKind.forward);
+        createEdge(template, tnTest, tnImplement, "failed", EdgeKind.send_back);
+        createEdge(template, tnFinalApproval, tnCodeReview, "rereview", EdgeKind.send_back);
+        createEdge(template, tnFinalApproval, writer.end(template), "approved", EdgeKind.end);
+        writer.finish();
 
         log.info(
-                "BaseFeatureDevSeeder: seeded template graphId='{}' v{}: 8 template nodes, 12 edges (node defs shared)",
+                "BaseFeatureDevSeeder: seeded template graphId='{}' v{}: 9 nodes, 24 edges (node defs shared)",
                 GRAPH_ID,
                 version);
     }
 
     private NodeDefinition createNodeDef(
             String name, ExecutorType executorType, String promptTemplate, int timeoutSeconds) {
-        NodeDefinition nd = new NodeDefinition();
-        nd.setName(name);
-        nd.setExecutorType(executorType);
-        nd.setPromptTemplate(promptTemplate);
-        nd.setTimeoutSeconds(timeoutSeconds);
-        nd.setSkills("[]");
-        nd.setInputSpec("{}");
-        nd.setOutputSpec("{}");
-        nd.setSecrets("[]");
-        return nodeDefRepo.save(nd);
+        return writer.nodeDef(name, executorType, promptTemplate, timeoutSeconds, null, null);
     }
 
     private TemplateNode createNode(
@@ -1006,23 +988,11 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
             boolean entrypoint,
             String configOverrides,
             String requiredInputArtifacts) {
-        TemplateNode tn = new TemplateNode();
-        tn.setGraphTemplateId(template.getId());
-        tn.setNodeDefinitionId(nd.getId());
-        tn.setLabel(label);
-        tn.setEntrypoint(entrypoint);
-        tn.setConfigOverrides(configOverrides);
-        tn.setRequiredInputArtifacts(requiredInputArtifacts);
-        return templateNodeRepo.save(tn);
+        return writer.node(template, nd, label, entrypoint, configOverrides, requiredInputArtifacts);
     }
 
     private TemplateEdge createEdge(
-            GraphTemplate template, TemplateNode source, TemplateNode target, String condition) {
-        TemplateEdge te = new TemplateEdge();
-        te.setGraphTemplateId(template.getId());
-        te.setSourceNodeId(source.getId());
-        te.setTargetNodeId(target.getId());
-        te.setCondition(condition);
-        return edgeRepo.save(te);
+            GraphTemplate template, TemplateNode source, TemplateNode target, String condition, EdgeKind kind) {
+        return writer.edge(template, source, target, condition, kind);
     }
 }

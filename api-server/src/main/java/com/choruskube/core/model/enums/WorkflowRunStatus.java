@@ -8,5 +8,6 @@ public enum WorkflowRunStatus {
     failed,
     cancelled,
     awaiting_human,
-    awaiting_retry
+    awaiting_retry,
+    blocked
 }

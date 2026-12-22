@@ -32,8 +32,8 @@ public class WorkflowRun {
     private UUID taskId;
 
     /**
-     * Set only on Story Design runs; Task runs carry {@code taskId}. The query for completed
-     * design runs with no recorded version treats any run with this set as one.
+     * Set only on a Story's own runs; Task runs carry {@code taskId}. The query for completed runs
+     * whose plan is not yet recorded as a version treats any run with this set as one.
      */
     @Column(name = "story_id")
     private UUID storyId;
@@ -77,6 +77,10 @@ public class WorkflowRun {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "input_artifact_refs", columnDefinition = "jsonb", nullable = false)
     private String inputArtifactRefs = "{}";
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "edge_states", columnDefinition = "jsonb")
+    private String edgeStates;
 
     @Column(name = "started_at")
     private Instant startedAt;
@@ -242,5 +246,13 @@ public class WorkflowRun {
 
     public void setDeletedAt(Instant deletedAt) {
         this.deletedAt = deletedAt;
+    }
+
+    public String getEdgeStates() {
+        return edgeStates;
+    }
+
+    public void setEdgeStates(String edgeStates) {
+        this.edgeStates = edgeStates;
     }
 }

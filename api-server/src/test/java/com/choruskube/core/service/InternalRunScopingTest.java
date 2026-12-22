@@ -4,10 +4,8 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.choruskube.core.dto.CreateRunPullRequestRequest;
-import com.choruskube.core.dto.TaskStatusUpdateRequest;
 import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.model.NodeExecution;
-import com.choruskube.core.model.enums.WorkItemStatus;
 import com.choruskube.core.repository.GitRepoRepository;
 import com.choruskube.core.repository.NodeExecutionRepository;
 import com.choruskube.core.repository.RunPullRequestRepository;
@@ -94,20 +92,6 @@ class InternalRunScopingTest {
     }
 
     @Test
-    void updateTaskStatus_execBelongsToDifferentRun_throwsNotFoundAndDoesNotTouchTask() {
-        stubForeignExec();
-        InternalRunService service = newInternalRunService();
-
-        var req = new TaskStatusUpdateRequest(WorkItemStatus.done, null, null);
-
-        assertThatThrownBy(() -> service.updateTaskStatus(runId, foreignExecId, UUID.randomUUID(), req))
-                .isInstanceOf(NotFoundException.class)
-                .hasMessage("Node execution not found: " + foreignExecId);
-
-        verifyNoInteractions(taskService);
-    }
-
-    @Test
     void getGraph_execBelongsToDifferentRun_throwsNotFound() {
         stubForeignExec();
         InternalRunService service = newInternalRunService();
@@ -162,7 +146,7 @@ class InternalRunScopingTest {
                 null, // milestoneService
                 null, // taskSettlement
                 null, // gateRecheck
-                mock(StoryConflictRecorder.class),
-                runStorageScope);
+                runStorageScope,
+                mock(StoryRunTaskService.class));
     }
 }

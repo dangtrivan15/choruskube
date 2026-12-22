@@ -113,7 +113,13 @@ Worker uses the PAT. The full precedence and the registry login are in
 > longer read: rename it to `model-credential-anthropic`, or delete it if that file already
 > holds the token. `./scripts/setup.sh` points at a leftover one when you keep the folder.
 
-Approving the Final Approval of Feature Development or Task Delivery merges the run's
+> **Upgrading an install with open runs?** Finish or cancel every open run before
+> upgrading: a run started before the upgrade cannot continue after it. A template without
+> declared edge kinds cannot start a run; the seeded templates are re-seeded with them, and
+> Story Design and Task Delivery are retired in favour of one story run per Story. Upgrade
+> the Worker and agent images with the API server: an older one fails a story run's Test.
+
+Approving the Final Approval of Feature Development or a story run merges the run's
 registered pull requests, so the credential needs write access to repository contents and pull
 requests (App: *Contents* and *Pull requests* read/write; classic PAT: `repo`) —
 the same access agents already use to push branches and open PRs — plus *Workflows*

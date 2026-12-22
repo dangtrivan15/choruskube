@@ -71,6 +71,11 @@ public class GateStamp {
     @Column(name = "issue_requests", columnDefinition = "jsonb")
     private String issueRequests;
 
+    /** JSON array of the Task ids the click listed for deletion; null when none was recorded. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "story_task_deletions", columnDefinition = "jsonb")
+    private String storyTaskDeletions;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -177,6 +182,14 @@ public class GateStamp {
 
     public void setVoidReason(String voidReason) {
         this.voidReason = voidReason;
+    }
+
+    public String getStoryTaskDeletions() {
+        return storyTaskDeletions;
+    }
+
+    public void setStoryTaskDeletions(String storyTaskDeletions) {
+        this.storyTaskDeletions = storyTaskDeletions;
     }
 
     public Instant getCreatedAt() {

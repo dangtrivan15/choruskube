@@ -29,20 +29,19 @@ interface TaskRefListProps {
   refs: AutopilotTaskRef[];
   emptyLabel: string;
   /**
-   * Held refs link to their work item — the Task, or for a design the Story — not to the run they
-   * name: that run is already finished, and the control that clears the hold (Restart, or Design
-   * again) lives on the work item.
+   * Held refs link to their work item — the Task, or the Story — not to the run they name:
+   * that run is already finished, and the control that clears the hold lives on the work item.
    */
   linkTo?: "run" | "item";
 }
 
 /**
- * Where a Task or Story Design ref leads. The Story route needs the Epic, so a design ref whose
+ * Where a Task or Story ref leads. The Story route needs the Epic, so a Story ref whose
  * Epic is unknown falls back to its run, and to no link at all without one.
  */
 function refHref(ref: AutopilotTaskRef, linkTo: "run" | "item"): string | null {
   if (linkTo === "run" && ref.runId) return `/runs/${ref.runId}`;
-  if (ref.kind === "design_story") {
+  if (ref.kind === "story") {
     if (ref.epicId && ref.storyId) return `/roadmap/epics/${ref.epicId}/stories/${ref.storyId}`;
     return ref.runId ? `/runs/${ref.runId}` : null;
   }
@@ -65,7 +64,7 @@ function TaskRefList({ testId, refs, emptyLabel, linkTo = "run" }: TaskRefListPr
         const href = refHref(ref, linkTo);
         return (
           <li
-            // A design ref has no taskId; its Story id stands in.
+            // A Story ref has no taskId; its Story id stands in.
             key={`${ref.kind}-${ref.taskId ?? ref.storyId}-${ref.runId}`}
             className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5 text-sm"
           >
@@ -330,7 +329,7 @@ export default function AutopilotPage() {
             <TaskRefList
               testId="autopilot-held-tasks"
               refs={status.heldTasks}
-              emptyLabel="No Tasks left in progress by a finished run."
+              emptyLabel="Nothing held by a finished run."
               linkTo="item"
             />
           </section>

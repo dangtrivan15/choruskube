@@ -28,6 +28,8 @@ COPY --chmod=0755 create-milestone /usr/local/bin/create-milestone
 COPY --chmod=0755 get-roadmap-graph /usr/local/bin/get-roadmap-graph
 COPY --chmod=0755 propose-roadmap /usr/local/bin/propose-roadmap
 COPY --chmod=0755 update-task-status /usr/local/bin/update-task-status
+COPY --chmod=0755 list-story-tasks /usr/local/bin/list-story-tasks
+COPY --chmod=0755 story-commit-check /usr/local/bin/story-commit-check
 COPY --chmod=0755 run-all-tests /usr/local/bin/run-all-tests
 COPY harvest-junit.js /usr/local/bin/harvest-junit.js
 COPY system_prompt.md /usr/local/share/choruskube/system_prompt.md

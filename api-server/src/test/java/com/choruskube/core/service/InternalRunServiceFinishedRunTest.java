@@ -130,6 +130,29 @@ class InternalRunServiceFinishedRunTest extends SharedContextTest {
     }
 
     @Test
+    void blockedWriteFinishesTheRun() {
+        WorkflowRun run = liveRun();
+
+        internalRunService.updateRunStatus(run.getId(), new InternalUpdateRunStatusRequest("blocked"));
+        internalRunService.updateRunStatus(run.getId(), new InternalUpdateRunStatusRequest("running"));
+
+        WorkflowRun reloaded = reload(run);
+        assertThat(reloaded.getStatus()).isEqualTo(WorkflowRunStatus.blocked);
+        assertThat(reloaded.getCompletedAt()).isNotNull();
+    }
+
+    @Test
+    void aBlockedRunRefusesAUserCancel() {
+        WorkflowRun run = endedRun(WorkflowRunStatus.blocked);
+
+        assertThatThrownBy(() -> runService.cancelRun(run.getId()))
+                .isInstanceOf(ValidationException.class)
+                .extracting(e -> ((ValidationException) e).getErrors())
+                .asList()
+                .anyMatch(m -> m.toString().contains("already blocked"));
+    }
+
+    @Test
     void aRunTheWorkflowAlreadyCompleted_refusesALaterCancel() {
         WorkflowRun run = liveRun();
         internalRunService.updateRunStatus(run.getId(), new InternalUpdateRunStatusRequest("completed"));

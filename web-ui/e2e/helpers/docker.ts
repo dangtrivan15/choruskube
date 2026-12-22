@@ -3,7 +3,7 @@
  * actually launched: `specs/workload-lifetime.spec.ts` (container/volume/staging-dir reclaim),
  * `specs/agent-run-scope.spec.ts` (an agent's real `JOB_SECRET`, presented from inside its container) and
  * `specs/agent-session.spec.ts` (which pod served which node, when a warm pod ended, and what a
- * Worker restart does to it).
+ * Worker restart does to it) and `specs/story-run.spec.ts` (what Test's driver printed).
  *
  * The REST API has no route for raw container/volume inspection -- the Worker's Docker executor
  * is the only thing that ever talks to the daemon directly (see
@@ -475,6 +475,23 @@ export async function sessionIdleSeconds(container: string): Promise<number | nu
   ]);
   const value = stdout.trim().split("=")[1];
   return value ? Number(value) : null;
+}
+
+/**
+ * Every line the run's agent containers printed. A script node's driver reports some outcomes, such
+ * as a passing story commit check, only there: never in the node's execution log or its artifacts.
+ */
+export async function agentLogLinesForRun(runId: string): Promise<string[]> {
+  const lines: string[] = [];
+  for (const { name } of await agentContainersForRun(runId)) {
+    try {
+      const { stdout, stderr } = await run("docker", ["logs", name], { maxBuffer: 64 * 1024 * 1024 });
+      lines.push(...`${stdout}\n${stderr}`.split("\n").map((line) => line.trim()));
+    } catch {
+      // Gone since the listing: the janitor reclaimed it.
+    }
+  }
+  return lines;
 }
 
 /** The lines a warm pod's session loop logged, oldest first: they say when and why its session ended. */

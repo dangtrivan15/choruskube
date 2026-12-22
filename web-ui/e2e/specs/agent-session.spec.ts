@@ -174,6 +174,19 @@ test.describe("Warm agent pods", () => {
     expect((await agentContainersForRun(run.id)).map((c) => c.hostname).sort()).toEqual([...branchPods].sort());
   });
 
+  test("an uneven join runs each node once", async ({ api, cloneableProject }) => {
+    test.setTimeout(360_000);
+    const started = await startSessionRun(api, "e2e-session-uneven", cloneableProject);
+    const run = await api.waitForRunStatus(started.id, FINISHED, 300_000);
+    expect(run.status).toBe("completed");
+    for (const label of ["start", "short", "long_head", "long_tail", "join"]) {
+      expect(
+        run.nodeExecutions.filter((ne) => ne.label === label).map((ne) => ne.status),
+        `${label} runs exactly once`,
+      ).toEqual(["completed"]);
+    }
+  });
+
   test("idle pod ends", async ({ api, cloneableProject }) => {
     test.setTimeout(240_000);
     const started = await startSessionRun(api, "e2e-session-idle", cloneableProject);

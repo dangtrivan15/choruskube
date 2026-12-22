@@ -5,12 +5,10 @@ import com.choruskube.core.dto.CandidateEpicProposal;
 import com.choruskube.core.dto.CandidateMilestone;
 import com.choruskube.core.dto.CandidateStoryProposal;
 import com.choruskube.core.dto.CandidateTaskProposal;
-import com.choruskube.core.dto.ResolvedArtifactEntry;
 import com.choruskube.core.dto.ResolvedArtifactGroup;
 import com.choruskube.core.dto.RoadmapCandidatesDocument;
 import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.model.Epic;
-import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.Story;
 import com.choruskube.core.model.Task;
 import com.choruskube.core.model.enums.Priority;
@@ -20,9 +18,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
-import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -110,7 +106,8 @@ public class RoadmapCandidatesArtifactResolver {
         if (requiredArtifacts == null) {
             return null;
         }
-        for (ResolvedArtifactGroup group : newestFirst(producersOf(requiredArtifacts))) {
+        for (ResolvedArtifactGroup group :
+                ArtifactProducers.newestWriting(ARTIFACT_FILENAME, requiredArtifacts, nodeExecutionRepository)) {
             String content;
             try {
                 content = artifactService.getArtifactContent(runId, group.nodeExecutionId(), ARTIFACT_FILENAME);
@@ -140,33 +137,6 @@ public class RoadmapCandidatesArtifactResolver {
             }
         }
         return null;
-    }
-
-    private static List<ResolvedArtifactGroup> producersOf(List<ResolvedArtifactGroup> groups) {
-        return groups.stream()
-                .filter(g -> g.nodeExecutionId() != null)
-                .filter(g ->
-                        g.artifacts().stream().map(ResolvedArtifactEntry::name).anyMatch(ARTIFACT_FILENAME::equals))
-                .toList();
-    }
-
-    /** Most recently completed first; the stable sort keeps declaration order for ties. */
-    private List<ResolvedArtifactGroup> newestFirst(List<ResolvedArtifactGroup> producers) {
-        if (producers.size() < 2) {
-            return producers;
-        }
-        Map<UUID, Instant> completedAt = new HashMap<>();
-        for (NodeExecution exec : nodeExecutionRepository.findAllById(
-                producers.stream().map(ResolvedArtifactGroup::nodeExecutionId).toList())) {
-            if (exec.getCompletedAt() != null) {
-                completedAt.put(exec.getId(), exec.getCompletedAt());
-            }
-        }
-        List<ResolvedArtifactGroup> sorted = new ArrayList<>(producers);
-        sorted.sort(Comparator.comparing(
-                (ResolvedArtifactGroup g) -> completedAt.get(g.nodeExecutionId()),
-                Comparator.nullsLast(Comparator.<Instant>reverseOrder())));
-        return sorted;
     }
 
     /**

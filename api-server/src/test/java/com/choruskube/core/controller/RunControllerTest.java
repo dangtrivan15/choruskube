@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.choruskube.core.SharedContextTest;
+import com.choruskube.core.TemplateEnds;
 import com.choruskube.core.model.GitRepo;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.NodeDefinition;
@@ -28,6 +29,7 @@ import com.choruskube.core.repository.TaskRepository;
 import com.choruskube.core.repository.TemplateEdgeRepository;
 import com.choruskube.core.repository.TemplateNodeRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
+import com.choruskube.core.service.RoadmapOnlyTemplates;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.temporal.client.WorkflowOptions;
@@ -40,6 +42,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -126,7 +129,8 @@ public class RunControllerTest extends SharedContextTest {
         tn.setLabel("Test Node");
         tn.setConfigOverrides("{}");
         tn.setEntrypoint(true);
-        templateNodeRepo.save(tn);
+        tn = templateNodeRepo.save(tn);
+        TemplateEnds.endAfter(templateNodeRepo, templateEdgeRepo, template, tn, null);
 
         Map<String, Object> body = Map.of("graphTemplateId", template.getId());
 
@@ -140,8 +144,18 @@ public class RunControllerTest extends SharedContextTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"story-design, Starts from a Story", "task-delivery, Starts from a Task"})
+    @ValueSource(strings = {"story-design", "task-delivery"})
+    void startRun_retiredTemplate_isRefused(String graphId) throws Exception {
+        assertStartRefused(graphId, RoadmapOnlyTemplates.RETIRED_REASON);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"story-run, Starts from a Story: use Start run", "delivery-check, Starts from a Task: use Close"})
     void startRun_roadmapStartedTemplate_isRefused(String graphId, String reason) throws Exception {
+        assertStartRefused(graphId, reason);
+    }
+
+    private void assertStartRefused(String graphId, String reason) throws Exception {
         GraphTemplate template = graphTemplateRepo
                 .findFirstByGraphIdOrderByVersionDesc(graphId)
                 .orElseGet(() -> {
@@ -187,7 +201,8 @@ public class RunControllerTest extends SharedContextTest {
         tn.setLabel("Test Node");
         tn.setConfigOverrides("{}");
         tn.setEntrypoint(true);
-        templateNodeRepo.save(tn);
+        tn = templateNodeRepo.save(tn);
+        TemplateEnds.endAfter(templateNodeRepo, templateEdgeRepo, template, tn, null);
 
         Map<String, Object> body = Map.of("graphTemplateId", template.getId(), "name", "Add dark mode");
 
@@ -316,6 +331,20 @@ public class RunControllerTest extends SharedContextTest {
                 .andExpect(jsonPath("$.task.status").value("in_progress"))
                 .andExpect(jsonPath("$.task.softwareProject.name").value("my-api-repo"))
                 .andExpect(jsonPath("$.task.softwareProject.type").value("git_repo"));
+    }
+
+    @Test
+    void getRunCarriesEdgeStates() throws Exception {
+        GraphTemplate template = createTemplate("Edge States Template", "edge-states-template");
+        WorkflowRun run = createRun(template);
+        UUID edgeId = UUID.randomUUID();
+        run.setEdgeStates("[{\"templateEdgeId\":\"" + edgeId + "\",\"state\":\"wont_come\"}]");
+        runRepo.save(run);
+
+        mockMvc.perform(get("/api/v1/runs/" + run.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.edgeStates[0].templateEdgeId").value(edgeId.toString()))
+                .andExpect(jsonPath("$.edgeStates[0].state").value("wont_come"));
     }
 
     // -----------------------------------------------------------------------
@@ -447,6 +476,7 @@ public class RunControllerTest extends SharedContextTest {
         edge.setSourceNodeId(source.getId());
         edge.setTargetNodeId(target.getId());
         edge.setCondition(condition);
+        edge.setKind(com.choruskube.core.model.enums.EdgeKind.forward);
         return templateEdgeRepo.save(edge);
     }
 
@@ -525,12 +555,12 @@ public class RunControllerTest extends SharedContextTest {
         GraphTemplate template = createTemplate("Terminal Decision Gate Template", "terminal-decision-gate-template");
         NodeDefinition nodeDef = createHumanGateNodeDefinition("terminal-decision-gate");
 
-        // Mirrors the Roadmap Provisioner's human gate: "approved" ends the run via
-        // terminal_decisions with no corresponding graph edge, only "rejected" is a real edge.
-        TemplateNode gate = createTemplateNode(
-                template, nodeDef, "Roadmap Human Gate", "{\"terminal_decisions\":[\"approved\"]}", true);
+        // Mirrors the Roadmap Provisioner's human gate: "approved" is an end edge to End, and
+        // "rejected" is the forward edge.
+        TemplateNode gate = createTemplateNode(template, nodeDef, "Roadmap Human Gate", "{}", true);
         TemplateNode rejectedNext = createTemplateNode(template, nodeDef, "After Reject", "{}", false);
         createTemplateEdge(template, gate, rejectedNext, "rejected");
+        TemplateEnds.endAfter(templateNodeRepo, templateEdgeRepo, template, gate, "approved");
 
         WorkflowRun run = new WorkflowRun();
         run.setGraphTemplateId(template.getId());
@@ -554,9 +584,7 @@ public class RunControllerTest extends SharedContextTest {
         List<String> fromRunDetail = decisionOptionsFromRunDetail(runDetail, gate.getId());
         List<String> fromPendingGates = decisionOptionsFromPendingGates(pendingGates, exec.getId());
 
-        // This is the exact shape that was silently broken on the run-detail side before this
-        // fix (edge-less "approved", only "rejected" as a real edge) while already working on
-        // the pending-gates side.
+        // Both views read the same edge conditions, in edge order.
         assertEquals(List.of("rejected", "approved"), fromRunDetail);
         assertEquals(fromPendingGates, fromRunDetail);
     }

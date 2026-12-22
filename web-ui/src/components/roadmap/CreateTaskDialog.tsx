@@ -18,7 +18,7 @@ interface Props {
   onOpenChange: (open: boolean) => void;
 }
 
-/** Create a Task under a Story. A Task is the only startable unit of work. */
+/** Create a Task under a Story. A Task is delivered by its Story's run. */
 export default function CreateTaskDialog({ storyId, open, onOpenChange }: Props) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -55,8 +55,8 @@ export default function CreateTaskDialog({ storyId, open, onOpenChange }: Props)
         <DialogHeader>
           <DialogTitle>New Task</DialogTitle>
           <DialogDescription>
-            Add a Task under this Story. Once created, it can be started as a
-            workflow run scoped to the Epic's software project.
+            Add a Task under this Story. A Task is delivered by its Story's run,
+            started from the Story's page.
           </DialogDescription>
         </DialogHeader>
 

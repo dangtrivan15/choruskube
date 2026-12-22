@@ -18,13 +18,13 @@ import org.springframework.jdbc.core.JdbcTemplate;
  *
  * <p>Such a class registers what it creates and calls {@link #deleteAll()} from {@code @AfterEach}.
  *
- * <p>The delete order is dictated by foreign keys, and two of them are easy to get wrong:
+ * <p>The delete order is dictated by foreign keys, and these are easy to get wrong:
  *
  * <ul>
- *   <li>{@code workflow_run.task_id} is a plain reference with no {@code ON DELETE} rule, so runs
- *       must go before the Epic delete cascades away their Tasks.
- *   <li>{@code repo_group_member.git_repo_id} likewise, so membership rows must go before the
- *       {@code software_project} rows on either end of them.
+ *   <li>{@code workflow_run.task_id} is {@code ON DELETE SET NULL}, so the Epic delete would orphan
+ *       a Task's runs rather than remove them; runs must go first.
+ *   <li>{@code repo_group_member.git_repo_id} is a plain reference with no {@code ON DELETE} rule,
+ *       so membership rows must go before the {@code software_project} rows on either end of them.
  *   <li>A run tracked directly (one with no {@code task_id} at all, e.g. a MockMvc flow that
  *       posts straight to a gate) must be deleted before the {@code software_project} rows its
  *       {@code run_pull_request} children point at — its own cascade reaches {@code
@@ -86,8 +86,8 @@ public final class CommittedFixtureCleaner {
                             + ") OR blocked_item_id IN (" + tasksUnderEpics + ")",
                     concat(epics, epics));
             jdbc.update("DELETE FROM workflow_run WHERE task_id IN (" + tasksUnderEpics + ")", epics);
-            // workflow_run.story_id is ON DELETE SET NULL, so the Epic cascade would orphan a Story
-            // Design run rather than remove it.
+            // workflow_run.story_id is ON DELETE SET NULL, so the Epic cascade would orphan a story
+            // run rather than remove it.
             jdbc.update(
                     "DELETE FROM workflow_run WHERE story_id IN (SELECT id FROM story WHERE epic_id IN ("
                             + placeholders(epicIds) + "))",

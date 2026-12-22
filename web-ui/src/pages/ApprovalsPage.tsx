@@ -30,6 +30,9 @@ import ArtifactList from "@/components/runs/ArtifactList";
 import FileUploadZone from "@/components/runs/FileUploadZone";
 import RoadmapCandidateReview from "@/components/runs/RoadmapCandidateReview";
 import EscalationGatePanel from "@/components/runs/EscalationGatePanel";
+import StoryTaskDeletionList from "@/components/runs/StoryTaskDeletionList";
+import StoryTaskBlockerCallout from "@/components/runs/StoryTaskBlockerCallout";
+import { useRefetchOnRoadmapEvents } from "@/hooks/useStoryRuns";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
 import { isEscalationGate, MAX_GATE_FEEDBACK_LENGTH } from "@/lib/decisions";
@@ -48,6 +51,7 @@ export default function ApprovalsPage() {
   const { data: pageData, isLoading, isError } = usePendingGates(pagination);
   const gates = pageData?.content;
   usePendingGatesSubscription();
+  useRefetchOnRoadmapEvents(["pending-gates"], gates?.some((g) => g.storyTaskDeletions != null) ?? false);
 
   return (
     <PageShell>
@@ -192,6 +196,9 @@ function GateCard({ gate }: { gate: PendingGateResponse }) {
         />
       ) : (
         <>
+          <StoryTaskDeletionList deletions={gate.storyTaskDeletions} />
+          <StoryTaskBlockerCallout blockers={gate.storyTaskBlockers} />
+
           {/* Predecessor outputs */}
           {gate.predecessorOutputs.length > 0 && (
             <>

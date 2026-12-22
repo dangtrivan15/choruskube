@@ -53,8 +53,8 @@ export function parseEscalationCategory(category: string | null | undefined): Ga
 
 /**
  * Whether every decision option for this gate is a Supervisor routing target
- * (`route:<label>`). The Supervisor has no inbound edges and can name any node in
- * the template as a target — potentially seven or more — so one button per option
+ * (`route:<label>`). Escalate edges enter the Supervisor and it can name any
+ * node in the template as a target — potentially seven or more — so one button per option
  * (`DecisionButtons`) is unusable here. Callers should render `EscalationGatePanel`'s
  * target picker instead of the normal feedback/decision-buttons flow.
  */

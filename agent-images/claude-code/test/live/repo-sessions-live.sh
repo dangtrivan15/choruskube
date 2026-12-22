@@ -558,6 +558,24 @@ check_sigterm() {
   verdict "SIGTERM to the root mid-call leaves no repo session or Bash job behind"
 }
 
+# Residual until run by hand: whether the Agent tool accepts a `cwd` outside the session's project
+# directory under --dangerously-skip-permissions, which story runs rely on for Task worktrees.
+check_subagent_worktree_cwd() {
+  local ws="$W/wtcwd" out="$W/wtcwd/session.jsonl" wt="$W/wtcwd/worktrees/alpha/task1"
+  mkdir -p "$ws/repo/alpha"
+  printf 'one\n' > "$ws/repo/alpha/a.txt"
+  init_repo "$ws/repo/alpha"
+  git -C "$ws/repo/alpha" worktree add -q -b task1 "$wt"
+  launch "$ws/repo/alpha" "$out" 8 AskUserQuestion "Use the Agent tool exactly once, passing cwd $wt, and ask the subagent to create the file marker.txt in its working directory containing x. Then reply DONE."
+  await "$PID" 240
+  expect_clean_exit "$out"
+  # The input field's name is unverified, so the pass condition is the subagent's effect; print the input to learn it.
+  echo "Agent tool-use input: $(jq -c 'select(.type == "assistant") | .message.content[]? | select(.type == "tool_use" and .name == "Agent") | .input' "$out" | head -1 | cut -c1-300)"
+  [ -f "$wt/marker.txt" ] || problem "the subagent did not write marker.txt in the worktree"
+  [ ! -e "$ws/repo/alpha/marker.txt" ] || problem "marker.txt landed in the session's own checkout"
+  verdict "a subagent started with a cwd in a worktree outside the project directory works there"
+}
+
 # Run last: a path the proxy refuses fails a check only if claude reached for it.
 check_no_blocked_paths() {
   local served
@@ -570,7 +588,7 @@ check_no_blocked_paths() {
 }
 
 echo "claude $VERSION ($CLAUDE), model $MODEL, fixtures in $W"
-for CHECK in ${LIVE_CHECKS:-check_repo_deny check_abs_deny check_shims check_shim_wait check_ask_repos check_background check_sigterm check_no_blocked_paths}; do
+for CHECK in ${LIVE_CHECKS:-check_repo_deny check_abs_deny check_shims check_shim_wait check_ask_repos check_background check_sigterm check_subagent_worktree_cwd check_no_blocked_paths}; do
   "$CHECK"
 done
 CHECK=""

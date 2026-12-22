@@ -4,22 +4,24 @@
 
 ### From the Roadmap Page
 
-1. Navigate to **Roadmap**, open the Epic and Story that contain the Task you want to implement,
-   and open that Task's detail view.
-2. Click **Start** on the Task. It is disabled with a reason until the Task's Story has an approved
-   spec — click **Design** on the Story first.
-3. Confirm in the **Start Task Delivery** dialog — the workflow is Task Delivery and the target
-   **Git Repository** (or Repository Group) comes from the Task's Epic.
-4. The run is automatically linked to the Task that started it, and appears in that Task's run
-   history.
+Two templates start only from the Roadmap:
+
+- **Story Run** — navigate to **Roadmap**, open the Epic and the Story you want to deliver, and
+  click **Start run** on the Story. Confirm in the **Start a story run** dialog: the target **Git
+  Repository** (or Repository Group) comes from the Story's Epic. The run plans the Story, then
+  builds, reviews and tests every Task in the plan. It is linked to the Story, and appears in the
+  run history of each Task it works on.
+- **Delivery Check** — click **Close as delivered** on a Task whose work merged outside ChorusKube,
+  and list its pull requests. The run checks that each one is merged and closes the Task.
 
 ### From the Runs Page
 
 1. Navigate to **Runs** in the sidebar.
 2. Click the **Start** button in the top-right corner.
 3. Fill in the **Start Run** dialog — template and repository — then click **Start**. A run
-   started this way is not linked to any Task. Story Design and Task Delivery are listed but
-   disabled, each with where it starts from: they run only from a Story or a Task.
+   started this way is not linked to any Story or Task. Story Run and Delivery Check are listed but
+   disabled, each with where it starts from. An upgraded install also lists the older templates
+   that story runs replaced, disabled and marked retired.
 
 ### Selecting a Git Repository
 

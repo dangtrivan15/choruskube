@@ -84,10 +84,9 @@ test.describe("Roadmap Board", () => {
       softwareProjectId: cloneableProject.id,
     });
     const story = await api.createStory(epic.id, { title: "Unblocked story", description: "desc" });
-    // Backlog work under a designed Story, or the Epic has nothing startable and the toggle below
-    // hides the very card this spec drags.
+    // Backlog work, or the Epic has nothing startable and the toggle below hides the very card this
+    // spec drags.
     await api.createTask(story.id, { title: "Unblocked task", description: "desc" });
-    await api.approveStorySpec(story.id);
 
     try {
       await roadmapBoardPage.goto();

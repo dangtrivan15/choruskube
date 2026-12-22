@@ -8,6 +8,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.StorySpecFixtures;
+import com.choruskube.core.TaskRunFixtures;
+import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.config.OrgSecurity;
 import com.choruskube.core.dto.CreateDependencyRequest;
 import com.choruskube.core.dto.EpicRequest;
@@ -178,7 +180,7 @@ public class StoryControllerTest extends SharedContextTest {
         EpicResponse epic = makeEpic("https://github.com/test/story-update-conflict.git");
         StoryResponse story = makeStory(epic.id(), "S");
         var task = taskService.create(story.id(), new TaskRequest("T", "D"));
-        taskService.start(task.id());
+        linkRunOf(task.id());
 
         var body = Map.of("title", "New Title", "description", "New Desc");
 
@@ -203,7 +205,7 @@ public class StoryControllerTest extends SharedContextTest {
         EpicResponse epic = makeEpic("https://github.com/test/story-delete-conflict.git");
         StoryResponse story = makeStory(epic.id(), "S");
         var task = taskService.create(story.id(), new TaskRequest("T", "D"));
-        taskService.start(task.id());
+        linkRunOf(task.id());
 
         mockMvc.perform(delete("/api/v1/stories/" + story.id())).andExpect(status().isConflict());
     }
@@ -323,7 +325,7 @@ public class StoryControllerTest extends SharedContextTest {
         EpicResponse epic = makeEpic("https://github.com/test/story-stage-started-task.git");
         StoryResponse story = makeStory(epic.id(), "Stage Story Started Task");
         var task = taskService.create(story.id(), new TaskRequest("T", "D"));
-        taskService.start(task.id());
+        linkRunOf(task.id());
 
         mockMvc.perform(patch("/api/v1/stories/" + story.id() + "/stage")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -548,6 +550,12 @@ public class StoryControllerTest extends SharedContextTest {
     }
 
     // --- helpers ---
+
+    private void linkRunOf(UUID taskId) {
+        entityManager.flush();
+        TaskRunFixtures.linkRun(jdbc, taskId, TaskRunFixtures.templateId(jdbc, GraphIds.TASK_DELIVERY), "running");
+        entityManager.clear();
+    }
 
     private EpicResponse makeEpic(String url) {
         GitRepo r = new GitRepo();

@@ -80,6 +80,8 @@ class WorkerNodeExecutionControllerTest {
                 null,
                 null,
                 null,
+                null,
+                null,
                 null);
     }
 

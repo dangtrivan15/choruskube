@@ -25,7 +25,7 @@ export interface RunSummary {
   /** Set when the Autopilot started this run, null when a person did. */
   autopilotId: string | null;
   softwareProject: SoftwareProjectRef | null;
-  /** The Story spec version a Task Delivery run planned against; `null` on every other run. */
+  /** The Story spec version an older per-Task run planned against; no run started now sets it. */
   storySpecVersion: number | null;
 }
 
@@ -74,10 +74,75 @@ export interface RunResponse {
   /** Set when the Autopilot started this run, null when a person did. */
   autopilotId: string | null;
   softwareProject: SoftwareProjectRef | null;
-  /** The Story spec version a Task Delivery run planned against; `null` on every other run. */
+  /** The Story spec version an older per-Task run planned against; no run started now sets it. */
   storySpecVersion: number | null;
   /** When retention deleted this run's stored artifacts; `null` while they are still kept. */
   artifactsExpiredAt: string | null;
+  /** Each template edge's derived state as the orchestrator last reported it; empty before any report. */
+  edgeStates?: EdgeStateEntry[];
+  /** Set when the run has a Story and no Task; `null` otherwise, or when that Story or its Epic is gone. */
+  story?: RunStorySummary | null;
+}
+
+export type EdgeKind = "forward" | "send_back" | "escalate" | "re_route" | "end";
+export type EdgeState = "arrived" | "wont_come" | "not_yet";
+export interface EdgeStateEntry {
+  templateEdgeId: string;
+  state: EdgeState;
+}
+
+export type StoryTaskState = "planned" | "started" | "built" | "merged";
+
+export interface StoryRunTaskBranch {
+  repo: string;
+  branch: string;
+  sha: string;
+}
+
+/** One Task's row in a Story run's set. */
+export interface StoryRunTaskResponse {
+  taskId: string;
+  title: string;
+  state: StoryTaskState;
+  branches: StoryRunTaskBranch[];
+  note: string | null;
+  updatedAt: string;
+}
+
+/** A Task approving a Story run's plan would delete. */
+export interface StoryTaskDeletion {
+  taskId: string;
+  title: string;
+  reason: string;
+}
+
+/** Unfinished work outside a Story that a Task, the Story or its Epic waits on; `taskId`/`title` are null when the Story or Epic waits. */
+export interface StoryTaskBlocker {
+  taskId: string | null;
+  title: string | null;
+  blockingType: "task" | "story" | "epic";
+  blockingId: string;
+  /** Null for an item deleted since it was read. */
+  blockingTitle: string | null;
+}
+
+export interface RunStorySummary {
+  id: string;
+  title: string;
+  epicId: string;
+  epicTitle: string;
+}
+
+/** A Task's row in the live Story run whose set holds it. */
+export interface TaskStoryRunRef {
+  runId: string;
+  state: StoryTaskState;
+}
+
+/** A Story's newest run of the Story Run template, any status. */
+export interface StoryRunRef {
+  id: string;
+  status: string;
 }
 
 export interface GraphSnapshot {
@@ -102,6 +167,8 @@ export interface SnapshotEdge {
   source_node_id: string;
   target_node_id: string;
   condition: string | null;
+  /** The edge's declared kind; `null` or absent on a template that declares none. */
+  kind?: EdgeKind | null;
 }
 
 export interface ResolvedArtifactEntry {
@@ -158,6 +225,10 @@ export interface NodeExecutionResponse {
    * an older API pod during a rolling deploy may omit it.
    */
   escalation?: EscalationContext | null;
+  /** Tasks approving this gate deletes; `null` unless it seeds a Story run's Task set. */
+  storyTaskDeletions?: StoryTaskDeletion[] | null;
+  /** What approving would leave waiting outside the Story; `null` exactly when `storyTaskDeletions` is. */
+  storyTaskBlockers?: StoryTaskBlocker[] | null;
 }
 
 export interface ExecutionLogResponse {
@@ -240,7 +311,9 @@ export interface RunEvent {
     | "node_status_changed"
     | "node_logs_updated"
     | "run_pull_request_created"
-    | "run_artifacts_expired";
+    | "run_artifacts_expired"
+    | "edge_states_changed"
+    | "story_tasks_changed";
   runId: string;
   nodeExecutionId: string | null;
   status: string | null;
@@ -425,10 +498,14 @@ export interface PendingGateResponse {
   candidateBreakdown: RoadmapCandidatesDocument | null;
   /**
    * Why this run was escalated to the Supervisor, or absent/`null` for an
-   * ordinary gate — the Supervisor has no inbound edges, so
-   * `predecessorOutputs` carries no context for it; this is the replacement.
+   * ordinary gate — the Supervisor is entered by escalate edges, which carry
+   * no predecessor output, so `predecessorOutputs` holds no context for it; this is the replacement.
    */
   escalation?: EscalationContext | null;
+  /** Tasks approving this gate deletes; `null` unless it seeds a Story run's Task set. */
+  storyTaskDeletions?: StoryTaskDeletion[] | null;
+  /** What approving would leave waiting outside the Story; `null` exactly when `storyTaskDeletions` is. */
+  storyTaskBlockers?: StoryTaskBlocker[] | null;
 }
 
 export interface PendingGateCountResponse {
@@ -701,7 +778,7 @@ export interface StoryResponse {
   targetDate: string | null;
   readiness: Readiness | null;
   /**
-   * How many of this Story's Tasks can be started right now — still `backlog` and unblocked. Use
+   * How many of this Story's Tasks are ready: still `backlog` and unblocked. Use
    * this, not `readiness`, to ask "is there work to pick up here": a Story with no blockers stays
    * `READY` after all its Tasks have shipped, so `readiness === "READY"` alone would present a
    * finished Story as somewhere to start. Populated on exactly the paths `readiness` is, and
@@ -711,15 +788,18 @@ export interface StoryResponse {
   progress: WorkItemProgress;
   createdAt: string;
   updatedAt: string;
-  /** The approved spec's current version; `null` until a Story Design run is first approved. */
+  /** The approved spec's current version; `null` until the Story's first run records its plan. */
   specVersion: number | null;
-  /** A spec exists AND a design run is open on it — its Tasks cannot start until it completes. */
+  /** A spec exists AND a run of the Story is open on it. */
   specUnderRevision: boolean;
   /**
-   * The open Story Design run, if any. With `specVersion == null` it is the first design; with a
-   * version it is a revision (`specUnderRevision`).
+   * The Story's open run, if any, a completed one included while its approved plan is still to be
+   * recorded. With `specVersion == null` it is the Story's first run; with a version, a later one
+   * (`specUnderRevision`).
    */
   openDesignRunId: string | null;
+  /** The Story's newest Story Run, any status; `null` when it has none. */
+  latestRun?: StoryRunRef | null;
 }
 
 /** `GET /stories/{id}/spec` and `GET /stories/{id}/spec/versions/{v}`. */
@@ -728,13 +808,8 @@ export interface StorySpecResponse {
   version: number;
   content: string;
   approvedAt: string;
-  /** The Story Design run that produced this version; `null` if it was recorded without one. */
+  /** The run whose approved plan or spec this version records; `null` if it was recorded without one. */
   runId: string | null;
-}
-
-/** `POST /stories/{id}/revise` body. `guidance` is required, non-blank, at most 20000 chars. */
-export interface StoryReviseRequest {
-  guidance: string;
 }
 
 /** One row of `GET /stories/{id}/spec/versions`. */
@@ -742,23 +817,6 @@ export interface StorySpecVersionSummary {
   version: number;
   approvedAt: string;
   runId: string | null;
-}
-
-/**
- * An open conflict a Task run raised against its Story's spec (`GET /stories/{id}/conflicts`).
- * `revisionRunId` is set once a revision run has been started to answer it, and stays set if that
- * run ends without a new version. `revisionRunStatus` is that run's status, `null` when there is no
- * run or it was deleted.
- */
-export interface StoryConflictResponse {
-  id: string;
-  taskRunId: string;
-  taskId: string | null;
-  taskTitle: string | null;
-  raisedAgainstVersion: number;
-  revisionRunId: string | null;
-  revisionRunStatus: string | null;
-  createdAt: string;
 }
 
 export interface StoryStageUpdateRequest {
@@ -823,6 +881,8 @@ export interface TaskResponse {
    * `PATCH /tasks/{id}/priority` yet — set only at create time.
    */
   priority: Priority;
+  /** The Task's row in the live Story run whose set holds it; `null` when no such run exists. */
+  storyRun?: TaskStoryRunRef | null;
 }
 
 /**
@@ -1052,7 +1112,7 @@ export interface BlockingChainResponse {
  * Matches the backend RoadmapItemEvent record.
  * - `itemType` is `"epic_changed"` / `"story_changed"` / `"task_changed"` for a
  *   lifecycle change on that item, `"run_status_changed"` for the bridge event
- *   published when a Task's linked run reaches a terminal status (`itemId` is
+ *   published when any run reaches a terminal status (`itemId` is
  *   `null` in that case — see RunEventPublisher.publishRunStatusChanged), or
  *   `"dependency_changed"` for a blocking-dependency edge create/delete (Roadmap
  *   Graph View) — in that case `itemId` is the `work_item_dependency` row's own
@@ -1061,7 +1121,8 @@ export interface BlockingChainResponse {
  *   Milestone / Release" feature) — nothing publishes it today; Milestone
  *   rename/delete propagates only via client-side query invalidation plus the
  *   existing Epic-list refetch, and assigning an Epic already emits
- *   `"epic_changed"`.
+ *   `"epic_changed"`. `"task_story_run_changed"`: a Task's row in a Story run changed;
+ *   `status` is the new `StoryTaskState`, or `"removed"` when the row left the set.
  * - `status` is the item's new `work_item_status` (`backlog`/`in_progress`/`done`),
  *   `"deleted"` on delete, the run's terminal status for the bridge event, or
  *   `"created"`/`"deleted"` for a dependency-changed event.
@@ -1073,7 +1134,8 @@ export interface RoadmapItemEvent {
     | "task_changed"
     | "run_status_changed"
     | "dependency_changed"
-    | "milestone_changed";
+    | "milestone_changed"
+    | "task_story_run_changed";
   itemId: string | null;
   status: string;
 }
@@ -1526,8 +1588,8 @@ export interface OrgAiCredentialResponse {
 }
 
 /**
- * One item in an Autopilot status list. `kind: "design_story"` is a Story's design rather than a
- * Task: it has no `taskId`, and `storyId` names the Story.
+ * One item in an Autopilot status list. `kind: "story"` is a Story rather than a Task: it has no
+ * `taskId`, and `storyId` names the Story.
  */
 export interface AutopilotTaskRef {
   taskId: string | null;
@@ -1537,7 +1599,7 @@ export interface AutopilotTaskRef {
   storyId: string | null;
   /** The Story's Epic — the Story route needs it. `null` only when the Story could not be read. */
   epicId: string | null;
-  kind: "task" | "design_story";
+  kind: "task" | "story";
 }
 
 export interface AutopilotStatus {

@@ -46,12 +46,26 @@ export class RunMonitorPage {
   readonly gateFeedbackInput: Locator;
   readonly gateApproveButton: Locator;
   readonly gateRejectButton: Locator;
+  /** Names the decisions that stay disabled until feedback is typed. */
+  readonly gateFeedbackHint: Locator;
   readonly gateRereviewButton: Locator;
   readonly gateRedraftButton: Locator;
   /** Pre-approval callout on a merge-configured gate, listing the PRs approval will merge. */
   readonly mergeNotice: Locator;
   /** Merged/Open/Closed badge on a pull-request link — one per PR shown. */
   readonly pullRequestStates: Locator;
+
+  /** The Approve Plan gate's list of Tasks that approval deletes. */
+  readonly gateStoryTaskDeletions: Locator;
+  /** The Approve Plan gate's warning that approval ends the run blocked. */
+  readonly gateStoryTaskBlockers: Locator;
+
+  // Story run
+  /** The run summary's "Tasks N of M merged" chip; clicking it opens the checklist. */
+  readonly storyTasksChip: Locator;
+  readonly storyTaskRows: Locator;
+  /** The DAG's End node. */
+  readonly endNode: Locator;
 
   // Execution logs
   readonly executionLogs: Locator;
@@ -102,7 +116,13 @@ export class RunMonitorPage {
 
     this.gateFeedbackInput = page.getByTestId("gate-feedback-input");
     this.gateApproveButton = page.getByTestId("gate-approve-button");
+    this.gateStoryTaskDeletions = page.getByTestId("gate-story-task-deletions");
+    this.gateStoryTaskBlockers = page.getByTestId("gate-story-task-blockers");
+    this.storyTasksChip = page.getByTestId("run-summary-story-tasks");
+    this.storyTaskRows = page.getByTestId("story-task-row");
+    this.endNode = page.locator('[data-testid="dag-node"][data-end="true"]');
     this.gateRejectButton = page.getByTestId("gate-reject-button");
+    this.gateFeedbackHint = page.getByTestId("gate-feedback-hint");
     // v23 spec gate actions — see DecisionButtons.tsx for the mapping
     this.gateRereviewButton = page.getByTestId("gate-rereview-button");
     this.gateRedraftButton = page.getByTestId("gate-redraft-button");
@@ -123,6 +143,13 @@ export class RunMonitorPage {
     this.artifactViewerDialog = page.getByTestId("artifact-viewer-dialog");
     this.artifactViewerContent = page.getByTestId("artifact-viewer-content");
     this.artifactFileSwitcher = page.getByTestId("artifact-file-switcher");
+  }
+
+  /** One edge of the DAG by declared kind and condition. */
+  dagEdge(kind: string, condition: string): Locator {
+    return this.page.locator(
+      `[data-testid="dag-edge"][data-edge-kind="${kind}"][data-condition="${condition}"]`,
+    );
   }
 
   async goto(runId: string) {

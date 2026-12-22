@@ -21,7 +21,7 @@
     "--mcp-config",
     "<RS_DIR>/mcp.json",
     "--settings",
-    "{\"permissions\":{\"deny\":[\"Edit(/<SB>/workspace/repo/**)\",\"Write(/<SB>/workspace/repo/**)\",\"NotebookEdit(/<SB>/workspace/repo/**)\",\"Bash(claude:*)\"]}}",
+    "{\"permissions\":{\"deny\":[\"Edit(/<SB>/workspace/repo/**)\",\"Write(/<SB>/workspace/repo/**)\",\"NotebookEdit(/<SB>/workspace/repo/**)\",\"Edit(/<SB>/workspace/worktrees/**)\",\"Write(/<SB>/workspace/worktrees/**)\",\"NotebookEdit(/<SB>/workspace/worktrees/**)\",\"Bash(claude:*)\"]}}",
     "--system-prompt",
     "<see claude-1.arg-23.txt>"
   ],

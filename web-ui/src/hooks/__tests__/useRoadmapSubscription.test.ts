@@ -28,6 +28,7 @@ vi.mock("@stomp/stompjs", () => {
   return { Client: MockClient };
 });
 
+import { toast } from "sonner";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 
 describe("useRoadmapSubscription", () => {
@@ -96,5 +97,21 @@ describe("useRoadmapSubscription", () => {
     });
 
     expect(queryClient.getQueryState(graphQueryKey)?.isInvalidated).toBe(true);
+  });
+
+  it("refetches a Task, without a toast, when its story-run state changes", () => {
+    const { wrapper, queryClient } = createTestHookWrapper();
+    queryClient.setQueryData(["tasks", "t1"], { id: "t1" });
+    const toastSpies = [vi.spyOn(toast, "info"), vi.spyOn(toast, "success"), vi.spyOn(toast, "error"), vi.spyOn(toast, "warning")];
+
+    renderHook(() => useRoadmapSubscription(), { wrapper });
+
+    const subscribeCallback = mockSubscribe.mock.calls[0][1];
+    subscribeCallback({
+      body: JSON.stringify({ itemType: "task_story_run_changed", itemId: "t1", status: "built" }),
+    });
+
+    expect(queryClient.getQueryState(["tasks", "t1"])?.isInvalidated).toBe(true);
+    for (const spy of toastSpies) expect(spy).not.toHaveBeenCalled();
   });
 });

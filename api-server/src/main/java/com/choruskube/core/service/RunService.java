@@ -15,6 +15,7 @@ import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.model.enums.PullRequestMergeMethod;
 import com.choruskube.core.model.enums.RoadmapMaterializeMode;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
+import com.choruskube.core.model.enums.WorkflowRunStatusGroups;
 import com.choruskube.core.observability.AuditSink;
 import com.choruskube.core.observability.UsageSink;
 import com.choruskube.core.repository.*;
@@ -27,6 +28,7 @@ import com.choruskube.core.util.NodeExecutionUtil;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -65,6 +67,8 @@ public class RunService {
             "attachmentRefs must be a JSON object of file names to object keys";
     private static final String ATTACHMENT_REFS_NOT_CONTAINED =
             "attachmentRefs must name objects inside this run's storage";
+    private static final String REJECTION_NEEDS_FEEDBACK =
+            "A rejection needs feedback: say what the next pass should change";
 
     private final WorkflowRunRepository runRepo;
     private final NodeExecutionRepository execRepo;
@@ -105,9 +109,9 @@ public class RunService {
     private final TaskSettlementService taskSettlement;
     private final GateRecheckService gateRecheck;
     private final GateFinalizeService gateFinalize;
-    private final StorySpecService storySpecService;
     private final AgentRuntimeCatalog runtimeCatalog;
     private final RuntimeCapabilityPreflight runtimeCapabilityPreflight;
+    private final StoryRunTaskService storyRunTasks;
 
     @Value("${temporal.task-queue}")
     private String taskQueue;
@@ -152,9 +156,9 @@ public class RunService {
             TaskSettlementService taskSettlement,
             GateRecheckService gateRecheck,
             @Lazy GateFinalizeService gateFinalize,
-            StorySpecService storySpecService,
             AgentRuntimeCatalog runtimeCatalog,
-            RuntimeCapabilityPreflight runtimeCapabilityPreflight) {
+            RuntimeCapabilityPreflight runtimeCapabilityPreflight,
+            StoryRunTaskService storyRunTasks) {
         this.runRepo = runRepo;
         this.execRepo = execRepo;
         this.edgeRepo = edgeRepo;
@@ -194,9 +198,9 @@ public class RunService {
         this.taskSettlement = taskSettlement;
         this.gateRecheck = gateRecheck;
         this.gateFinalize = gateFinalize;
-        this.storySpecService = storySpecService;
         this.runtimeCatalog = runtimeCatalog;
         this.runtimeCapabilityPreflight = runtimeCapabilityPreflight;
+        this.storyRunTasks = storyRunTasks;
     }
 
     @Transactional
@@ -444,7 +448,7 @@ public class RunService {
         runRepo.save(run);
         gateRecheck.voidLiveForRun(id, GateRecheckService.RUN_ENDED);
         taskSettlement.closeIfSettledBy(run);
-        announceEndedStoryDesign(run);
+        announceEndedStoryRun(run);
         auditSink.record(AuditSink.RUN_CANCELLED, "workflow_run", id, null);
 
         // Mark any non-terminal node executions as skipped so they don't
@@ -466,19 +470,26 @@ public class RunService {
     }
 
     /**
-     * A Story's pages read "Design in progress" off its open design run, and a design run that fails
-     * or is cancelled stops being open with no Story write to announce it. A completed one is
-     * announced when its version is recorded.
+     * A Story's pages read its open run and its newest story run's status, and a run that fails, is
+     * cancelled or ends blocked changes them with no Story write to announce it. A completed one is
+     * announced when its version is recorded, or now when it has no approved plan to record.
      */
-    void announceEndedStoryDesign(WorkflowRun run) {
-        if (run.getStoryId() == null
-                || (run.getStatus() != WorkflowRunStatus.failed && run.getStatus() != WorkflowRunStatus.cancelled)) {
+    void announceEndedStoryRun(WorkflowRun run) {
+        if (run.getStoryId() == null || !announcedOnEnd(run)) {
             return;
         }
         storyRepo
                 .findById(run.getStoryId())
                 .ifPresent(story -> eventPublisher.publishRoadmapItemChanged(
                         "story", story.getId(), story.getStage().name()));
+    }
+
+    private boolean announcedOnEnd(WorkflowRun run) {
+        return switch (run.getStatus()) {
+            case failed, cancelled, blocked -> true;
+            case completed -> execRepo.findApprovedPlanPasses(run.getId()).isEmpty();
+            default -> false;
+        };
     }
 
     public void retryNode(UUID runId, UUID nodeExecId) {
@@ -533,9 +544,7 @@ public class RunService {
     }
 
     private void rejectIfTerminal(WorkflowRun run, String action) {
-        if (run.getStatus() == WorkflowRunStatus.completed
-                || run.getStatus() == WorkflowRunStatus.failed
-                || run.getStatus() == WorkflowRunStatus.cancelled) {
+        if (WorkflowRunStatusGroups.TERMINAL.contains(run.getStatus())) {
             throw new ValidationException(List.of("Cannot " + action + " a run that is already " + run.getStatus()));
         }
     }
@@ -544,14 +553,6 @@ public class RunService {
         WorkflowRun run = findRunOrThrow(runId);
         authService.checkOrgAccess("workflow_run", runId);
         return decideGate(run, findGateInRun(runId, nodeExecId), request);
-    }
-
-    /**
-     * A decision the system makes on a run's behalf: the claim and validation a reviewer's decision
-     * gets, with no caller to authorize. Off-request it must run inside {@link RunScopeBinder}.
-     */
-    public SignalResponse decideGateAsSystem(UUID runId, UUID nodeExecId, SignalRequest request) {
-        return decideGate(findRunOrThrow(runId), findGateInRun(runId, nodeExecId), request);
     }
 
     private NodeExecution findGateInRun(UUID runId, UUID nodeExecId) {
@@ -568,14 +569,14 @@ public class RunService {
         // Every decision's refs are checked first, so a refusal leaves the gate as it was.
         ObjectNode reviewerRefs = parseAttachmentRefs(runId, request.attachmentRefs());
 
-        // Ahead of the async hand-over and the claim, so a refusal leaves the gate as it was.
-        Optional<SignalResponse> rerouted = recheckStoryVersion(run, exec, request, reviewerRefs);
-        if (rerouted.isPresent()) {
-            return rerouted.get();
-        }
-
         JsonNode snapshot = readSnapshot(run);
         String decision = validateDecisionAgainstEdges(snapshot, exec.getTemplateNodeId(), request.decision());
+        // The gate's completed write refuses a rejection without a reason; signalled anyway, the
+        // workflow gives up on the gate and the run stalls with it unfinished.
+        if (DecisionOptionsResolver.REJECTED_DECISION.equals(decision)
+                && (request.feedback() == null || request.feedback().isBlank())) {
+            throw new BadRequestException(REJECTION_NEEDS_FEEDBACK);
+        }
 
         if ("approved".equalsIgnoreCase(decision) && needsFinalizing(snapshot, exec.getTemplateNodeId())) {
             // A gate opened before the workflow always marked gates async has no finalizer to drive
@@ -599,13 +600,24 @@ public class RunService {
             if (mode.isPresent()) {
                 requireValidRoadmap(runId, mode.get(), doc);
             }
+            List<UUID> storyTaskDeletions = null;
+            if (StoryRunConfig.seedsTaskSet(nodeConfig)) {
+                StoryRunTaskService.PlanReview review = storyRunTasks.reviewAt(runId, exec.getTemplateNodeId());
+                if (!review.violations().isEmpty()) {
+                    throw new ValidationException(review.violations());
+                }
+                storyTaskDeletions = review.deletions().stream()
+                        .map(StoryTaskDeletion::taskId)
+                        .toList();
+            }
             return gateFinalize.requestApproval(
                     run,
                     exec,
                     request,
                     snapshot,
                     DriftRecheckConfig.fromConfigOverrides(nodeConfig).orElse(null),
-                    doc);
+                    doc,
+                    storyTaskDeletions);
         }
 
         // Of two concurrent submissions (double-click, two open tabs, a client retry), only the one
@@ -642,68 +654,6 @@ public class RunService {
         return SignalResponse.signaled();
     }
 
-    /**
-     * A Task run's approval at a gate with {@code story_version_recheck}: refused while its Story's
-     * spec is under revision; when the spec moved since the run planned, turned into the gate's
-     * re-check route with the current spec and guidance naming the new Revisions entries, after
-     * which a human approves again. Empty when the approval proceeds as it is.
-     */
-    private Optional<SignalResponse> recheckStoryVersion(
-            WorkflowRun run, NodeExecution exec, SignalRequest request, ObjectNode reviewerRefs) {
-        // A gate no longer awaiting is refused by the claim; writing first would replace the
-        // guidance a reviewer's decision left at this execution.
-        if (exec.getStatus() != NodeExecutionStatus.awaiting_human
-                || run.getTaskId() == null
-                || !"approved".equalsIgnoreCase(request.decision())) {
-            return Optional.empty();
-        }
-        Optional<StoryVersionStale> stale = storyVersionStale(run, exec.getTemplateNodeId(), readSnapshot(run));
-        if (stale.isEmpty()) {
-            return Optional.empty();
-        }
-        if (stale.get().revisionRunId() != null) {
-            throw new ConflictException(stale.get().reason());
-        }
-
-        UUID runId = run.getId();
-        int planned = stale.get().planned();
-        StorySpecVersion current = stale.get().current();
-        String guidance = storyVersionGuidance(planned, current.getVersion());
-        if (request.feedback() != null && !request.feedback().isBlank()) {
-            guidance += "\n\n## Reviewer's note with the approval\n\n" + request.feedback();
-        }
-        uploadService.overwriteRunInput(runId, StorySpecLifecycleService.SPEC_FILE, current.getContent());
-        // A fresh object per attempt: of two submissions at one gate the claim loser would
-        // otherwise overwrite the winner's guidance with its own feedback.
-        String guidanceRefs = uploadService.uploadGateText(
-                storagePrefixResolver.storagePrefixForRun(runId),
-                runId,
-                exec.getId(),
-                UUID.randomUUID(),
-                StorySpecLifecycleService.GUIDANCE_FILE,
-                guidance);
-        decideGate(
-                run,
-                exec,
-                new SignalRequest(
-                        stale.get().route(), guidance, mergeAttachmentRefs(guidanceRefs, reviewerRefs), null));
-        // Recorded only once the round is under way: recorded for a round that never started, it
-        // would let the next approval skip that round. Unrecorded, the next approval re-runs it.
-        try {
-            runRepo.setStorySpecVersion(runId, current.getVersion());
-        } catch (RuntimeException e) {
-            logger.error(
-                    "Could not record Story spec v{} on run {}: {}", current.getVersion(), runId, e.getMessage(), e);
-        }
-        logger.info(
-                "Approval of gate {} of run {} became '{}': {}",
-                exec.getId(),
-                runId,
-                stale.get().route(),
-                stale.get().reason());
-        return Optional.of(SignalResponse.rerouted(stale.get().reason()));
-    }
-
     private ObjectNode parseAttachmentRefs(UUID runId, String attachmentRefs) {
         if (attachmentRefs == null || attachmentRefs.isBlank()) {
             return objectMapper.createObjectNode();
@@ -717,8 +667,8 @@ public class RunService {
         if (!(refs instanceof ObjectNode object && allValuesAreText(object))) {
             throw new ValidationException(List.of(ATTACHMENT_REFS_NOT_AN_OBJECT));
         }
-        // Checked before the story-version re-check, the claim, requestApproval or the signal, so
-        // a forged attachment never reaches either gate record write.
+        // Checked before the claim, requestApproval or the signal, so a forged attachment never
+        // reaches either gate record write.
         for (JsonNode value : object) {
             if (!runStorageScope.contains(runId, value.asText())) {
                 throw new ValidationException(List.of(ATTACHMENT_REFS_NOT_CONTAINED));
@@ -734,74 +684,6 @@ public class RunService {
             }
         }
         return true;
-    }
-
-    /** The reviewer's attachments beside the guidance file; a reviewer file of that name never replaces it. */
-    private String mergeAttachmentRefs(String guidanceRefs, ObjectNode reviewerRefs) {
-        try {
-            ObjectNode merged = (ObjectNode) objectMapper.readTree(guidanceRefs);
-            reviewerRefs.fields().forEachRemaining(ref -> {
-                if (!StorySpecLifecycleService.GUIDANCE_FILE.equals(ref.getKey())) {
-                    merged.set(ref.getKey(), ref.getValue());
-                }
-            });
-            return objectMapper.writeValueAsString(merged);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Failed to merge attachment refs", e);
-        }
-    }
-
-    /**
-     * Why an approval at this gate by a Task's run must not apply as it is: set {@code
-     * revisionRunId} while the Story's spec is under revision, otherwise the spec moved from {@code
-     * planned} to {@code current}.
-     */
-    record StoryVersionStale(UUID revisionRunId, String route, int planned, StorySpecVersion current) {
-
-        String reason() {
-            return revisionRunId != null
-                    ? "The Story spec is under revision (run " + revisionRunId + "); approve after it completes."
-                    : "The Story spec moved from v" + planned + " to v" + current.getVersion()
-                            + " since this Task planned.";
-        }
-    }
-
-    /**
-     * The one story-version test every path applying an approval asks, so a held approval re-applied
-     * by the workflow is judged exactly as a human's click. Empty for a gate without {@code
-     * story_version_recheck}, a run without a Task, or a spec unchanged since the run planned.
-     */
-    Optional<StoryVersionStale> storyVersionStale(WorkflowRun run, UUID gateTemplateNodeId, JsonNode snapshot) {
-        if (run.getTaskId() == null) {
-            return Optional.empty();
-        }
-        Optional<StoryVersionRecheckConfig> recheck = StoryVersionRecheckConfig.fromConfigOverrides(
-                decisionOptionsResolver.findNodeConfigOverrides(snapshot.get("nodes"), gateTemplateNodeId));
-        if (recheck.isEmpty()) {
-            return Optional.empty();
-        }
-        UUID storyId = taskRepo.findById(run.getTaskId()).map(Task::getStoryId).orElse(null);
-        if (storyId == null) {
-            return Optional.empty();
-        }
-        String route = recheck.get().route();
-        Optional<WorkflowRun> revision = storySpecService.openDesignRun(storyId);
-        if (revision.isPresent()) {
-            return Optional.of(new StoryVersionStale(revision.get().getId(), route, 0, null));
-        }
-        Optional<StorySpecVersion> current = storySpecService.current(storyId);
-        Integer planned = run.getStorySpecVersion();
-        if (current.isEmpty() || planned == null || current.get().getVersion() <= planned) {
-            return Optional.empty();
-        }
-        return Optional.of(new StoryVersionStale(null, route, planned, current.get()));
-    }
-
-    static String storyVersionGuidance(int planned, int current) {
-        return String.format(
-                "The Story spec moved from v%d to v%d since this Task planned. Read the Revisions entries for v%d"
-                        + " through v%d in /workspace/in/run_input/story_spec.md and check this change against them.",
-                planned, current, planned + 1, current);
     }
 
     /**
@@ -832,7 +714,7 @@ public class RunService {
 
     /**
      * Whether approving this gate leaves work to finish after the click: merging or verifying pull
-     * requests, a roadmap write or a re-check.
+     * requests, a roadmap write, a re-check, or seeding a Story run's Task set.
      */
     boolean needsFinalizing(JsonNode snapshot, UUID templateNodeId) {
         JsonNode config = decisionOptionsResolver.findNodeConfigOverrides(snapshot.get("nodes"), templateNodeId);
@@ -840,7 +722,8 @@ public class RunService {
                 && (config.has(PullRequestMergeMethod.CONFIG_KEY)
                         || PullRequestVerificationConfig.verifiesMerged(config)
                         || config.has(RoadmapMaterializeMode.CONFIG_KEY)
-                        || config.has(DriftRecheckConfig.CONFIG_KEY));
+                        || config.has(DriftRecheckConfig.CONFIG_KEY)
+                        || StoryRunConfig.seedsTaskSet(config));
     }
 
     static String nodeLabel(JsonNode snapshot, UUID templateNodeId) {
@@ -861,8 +744,7 @@ public class RunService {
     }
 
     /**
-     * Validates a decision against the union of a node's outgoing edge conditions and its
-     * configured {@code terminal_decisions}, via {@link DecisionOptionsResolver}.
+     * Validates a decision against a node's outgoing edge conditions, via {@link DecisionOptionsResolver}.
      * Returns the canonical (case-matched) decision string.
      */
     String validateDecisionAgainstEdges(JsonNode snapshot, UUID templateNodeId, String decision) {
@@ -960,8 +842,8 @@ public class RunService {
         }
     }
 
-    /** The write step's result: its note for the gate, plus the issues to hand the Worker. */
-    record MaterializationOutcome(String note, List<TaskIssueTarget> issueTargets) {}
+    /** The write step's result: its note for the gate, the issues to hand the Worker and the Tasks it created. */
+    record MaterializationOutcome(String note, List<TaskIssueTarget> issueTargets, List<UUID> createdTaskIds) {}
 
     /**
      * Performs a runnable plan's materialization and builds its result note. Not idempotent. No
@@ -969,7 +851,8 @@ public class RunService {
      */
     MaterializationOutcome materializeForWorker(UUID runId, MaterializationPlan plan) {
         MaterializationSummary summary = roadmapCandidateMaterializer.materialize(runId, plan.source(), plan.mode());
-        return new MaterializationOutcome(noteFor(plan.mode(), summary), summary.issueTargets());
+        return new MaterializationOutcome(
+                noteFor(plan.mode(), summary), summary.issueTargets(), summary.createdTaskIds());
     }
 
     private static String noteFor(RoadmapMaterializeMode mode, MaterializationSummary summary) {
@@ -1032,8 +915,8 @@ public class RunService {
      * Package-private method for review history — no org check.
      * Called from InternalRunService (same package).
      *
-     * <p>A Story Design run's loop history spans all of its Story's runs, so a revision's reviewer
-     * sees why earlier versions were decided and does not silently reverse them.
+     * <p>A Story's run's loop history spans all of its Story's runs, so a later run's reviewer sees
+     * why earlier versions were decided and does not silently reverse them.
      */
     List<ReviewHistoryResponse> getReviewHistoryInternal(UUID runId, String loopGroup) {
         List<NodeExecution> reviews;
@@ -1242,6 +1125,7 @@ public class RunService {
         // execution. `snapshotJson` is null when the snapshot build above failed; findRoutingHub
         // tolerates that and returns null.
         JsonNode routingHub = decisionOptionsResolver.findRoutingHub(snapshotJson);
+        JsonNode snapshotNodes = snapshotJson != null ? snapshotJson.get("nodes") : null;
 
         List<NodeExecutionResponse> execResponses = execs.stream()
                 .map(e -> {
@@ -1273,6 +1157,11 @@ public class RunService {
                                     .equals(e.getTemplateNodeId().toString());
                     EscalationContext escalation =
                             isRoutingHubExec ? escalationContextResolver.resolve(run.getId()) : null;
+                    StoryRunTaskService.PlanReview planReview = isGateStatus
+                                    && StoryRunConfig.seedsTaskSet(decisionOptionsResolver.findNodeConfigOverrides(
+                                            snapshotNodes, e.getTemplateNodeId()))
+                            ? storyRunTasks.reviewAt(run.getId(), requiredArtifacts)
+                            : null;
                     return new NodeExecutionResponse(
                             e.getId(),
                             e.getTemplateNodeId(),
@@ -1292,7 +1181,9 @@ public class RunService {
                             edgeList,
                             requiredArtifacts,
                             candidateBreakdown,
-                            escalation);
+                            escalation,
+                            planReview == null ? null : planReview.deletions(),
+                            planReview == null ? null : planReview.blockers());
                 })
                 .toList();
         List<RunPullRequestResponse> pullRequests;
@@ -1339,7 +1230,31 @@ public class RunService {
                 run.getAutopilotId(),
                 softwareProjectRef,
                 run.getStorySpecVersion(),
-                run.getArtifactsExpiredAt());
+                run.getArtifactsExpiredAt(),
+                parseEdgeStates(run),
+                buildStorySummary(run));
+    }
+
+    private @Nullable RunStorySummary buildStorySummary(WorkflowRun run) {
+        if (run.getStoryId() == null || run.getTaskId() != null) {
+            return null;
+        }
+        return storyRepo
+                .findById(run.getStoryId())
+                .flatMap(story -> epicRepo.findById(story.getEpicId())
+                        .map(epic ->
+                                new RunStorySummary(story.getId(), story.getTitle(), epic.getId(), epic.getTitle())))
+                .orElse(null);
+    }
+
+    private List<EdgeStateEntry> parseEdgeStates(WorkflowRun run) {
+        if (run.getEdgeStates() == null) return List.of();
+        try {
+            return objectMapper.readValue(run.getEdgeStates(), new TypeReference<List<EdgeStateEntry>>() {});
+        } catch (JsonProcessingException e) {
+            logger.warn("Unreadable edge states on run {}: {}", run.getId(), e.getMessage());
+            return List.of();
+        }
     }
 
     private @Nullable String extractPromptText(@Nullable GraphTemplate template, @Nullable String inputsJson) {

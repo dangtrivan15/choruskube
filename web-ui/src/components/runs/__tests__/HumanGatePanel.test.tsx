@@ -36,12 +36,6 @@ vi.mock("@/hooks/useArtifacts", () => ({
   useArtifactsForGroups: vi.fn(() => []),
 }));
 
-vi.mock("../AwaitStoryRevisionNotice", () => ({
-  default: ({ runId, storyId, epicId }: { runId: string; storyId: string | null; epicId: string | null }) => (
-    <div data-testid="await-story-revision-notice">{`${runId} ${storyId} ${epicId}`}</div>
-  ),
-}));
-
 vi.mock("../ArtifactList", () => ({
   default: ({ groups }: { runId: string; groups: unknown[] }) => (
     <div data-testid="artifact-list-mock">ArtifactList ({groups.length} groups)</div>
@@ -119,6 +113,17 @@ describe("HumanGatePanel", () => {
     renderWithProviders(<HumanGatePanel {...defaultProps} />);
 
     expect(screen.getByText("Reject").closest("button")).toBeDisabled();
+    expect(screen.getByTestId("gate-feedback-hint")).toHaveTextContent("Add feedback to enable Reject.");
+  });
+
+  it("keeps Reject disabled while the feedback is only whitespace", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<HumanGatePanel {...defaultProps} />);
+
+    await user.type(screen.getByTestId("gate-feedback-input"), "   ");
+
+    expect(screen.getByText("Reject").closest("button")).toBeDisabled();
+    expect(screen.getByTestId("gate-feedback-hint")).toBeInTheDocument();
   });
 
   it("enables Reject button when feedback is provided", async () => {
@@ -129,6 +134,7 @@ describe("HumanGatePanel", () => {
     await user.type(textarea, "feedback text");
 
     expect(screen.getByText("Reject").closest("button")).not.toBeDisabled();
+    expect(screen.queryByTestId("gate-feedback-hint")).not.toBeInTheDocument();
   });
 
   it("renders predecessor outputs when provided", () => {
@@ -740,28 +746,6 @@ describe("HumanGatePanel", () => {
     });
   });
 
-  describe("await story revision notice", () => {
-    it("explains the wait on the await_story_revision gate, naming the run's Story", () => {
-      renderWithProviders(
-        <HumanGatePanel
-          {...defaultProps}
-          nodeLabel="await_story_revision"
-          decisionOptions={["resume"]}
-          storyId="story-1"
-          epicId="epic-1"
-        />
-      );
-
-      expect(screen.getByTestId("await-story-revision-notice")).toHaveTextContent("run-1 story-1 epic-1");
-    });
-
-    it("is absent on any other gate", () => {
-      renderWithProviders(<HumanGatePanel {...defaultProps} storyId="story-1" epicId="epic-1" />);
-
-      expect(screen.queryByTestId("await-story-revision-notice")).not.toBeInTheDocument();
-    });
-  });
-
   describe("held approval notice", () => {
     const stamp: GateStampResponse = {
       id: "stamp-1",
@@ -789,6 +773,44 @@ describe("HumanGatePanel", () => {
       renderWithProviders(<HumanGatePanel {...defaultProps} />);
 
       expect(screen.queryByTestId("gate-held-notice")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("story task deletions", () => {
+    const del = { taskId: "t1", title: "Old Task", reason: "not mentioned by the plan" };
+    const blk = {
+      taskId: "t1",
+      title: "Kept Task",
+      blockingType: "task" as const,
+      blockingId: "x1",
+      blockingTitle: "Outside work",
+    };
+    const doc = { milestones: [], epics: [], dependencies: [] };
+    const follows = (a: HTMLElement, b: HTMLElement) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+    it("shows the deletions before the candidate breakdown", () => {
+      renderWithProviders(
+        <HumanGatePanel {...defaultProps} storyTaskDeletions={[del]} candidateBreakdown={doc} />
+      );
+      expect(
+        follows(screen.getByTestId("gate-story-task-deletions"), screen.getByTestId("roadmap-candidate-review"))
+      ).toBe(true);
+    });
+
+    it("renders no deletion callout when storyTaskDeletions is absent", () => {
+      renderWithProviders(<HumanGatePanel {...defaultProps} />);
+      expect(screen.queryByTestId("gate-story-task-deletions")).toBeNull();
+      expect(screen.queryByTestId("gate-story-task-blockers")).toBeNull();
+    });
+
+    it("shows the blocked warning after the deletions", () => {
+      renderWithProviders(
+        <HumanGatePanel {...defaultProps} storyTaskDeletions={[del]} storyTaskBlockers={[blk]} />
+      );
+      expect(
+        follows(screen.getByTestId("gate-story-task-deletions"), screen.getByTestId("gate-story-task-blockers"))
+      ).toBe(true);
     });
   });
 });

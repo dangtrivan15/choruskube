@@ -1,9 +1,9 @@
 # Autopilot — unattended roadmap dispatch
 
-A contributor-facing description of the standing control loop that starts READY Tasks
-without a human clicking Start. For the platform-wide picture see
+A contributor-facing description of the standing control loop that starts story runs on
+startable Stories without a human clicking Start run. For the platform-wide picture see
 [ARCHITECTURE.md](../../ARCHITECTURE.md); this document covers only the Autopilot and
-assumes you already know what a Task, a run and a graph template are.
+assumes you already know what a Story, a Task, a run and a graph template are.
 
 ## What it is, and what it deliberately is not
 
@@ -12,10 +12,10 @@ and no terminal state: an empty ready frontier means *idle*, not *finished*, so
 approving three parked gates repopulates the frontier and the next tick resumes with no
 user action.
 
-It removes exactly one step — "pick a READY Task, or a Story that needs designing, and press
-Start". It **never** approves a human gate, resumes a parked run, merges a pull request, or
-retries a failed run. Those stay human decisions, permanently. The goal is that human attention is the only
-thing the system is ever waiting on.
+It removes exactly one step — "pick a startable Story and press Start run". It **never**
+approves a human gate, resumes a parked run, merges a pull request, or retries a failed run.
+Those stay human decisions, permanently. The goal is that human attention is the only thing
+the system is ever waiting on.
 
 Two consequences of that framing shape everything below:
 
@@ -83,7 +83,7 @@ flowchart TD
         RN1["renewLease"]
         P2["<b>2 PLAN</b> — read-only tx<br/>maxParallel · live runs · readiness sweep · ordering"]
         RN2["renewLease"]
-        P3["<b>3 START</b> — no surrounding tx<br/>one top-level tx per startForAutopilot<br/>renew + re-check engaged + re-check slots per item"]
+        P3["<b>3 START</b> — no surrounding tx<br/>one top-level tx per StoryRunService.startForAutopilot<br/>renew + re-check engaged + re-check slots per item"]
         P4["<b>4 REPORT</b> — read-only tx<br/>fresh re-read of row and runs → publish"]
         P1 -->|PROCEED| RN1 --> P2 --> RN2 --> P3 --> P4
         P1 -->|DISENGAGED| STOP1["return, publish nothing"]
@@ -101,7 +101,7 @@ flowchart TD
 |---|---|---|---|
 | 1 SETTLE | `settle` | `writes` template (read-write) | The counter must be durable before anything is started |
 | 2 PLAN | `plan` | `reads` template, `setReadOnly(true)` | Hibernate switches to MANUAL flush, so a readiness sweep cannot dirty a row on its way past; transactional at all only to avoid borrowing and returning a pooled connection for each of ~2 queries per candidate Epic |
-| 3 START | `start` | none of its own; each `startForAutopilot` is its own top-level `@Transactional` | A failed start rolls back only itself, and there is no parent snapshot that predates the runs it commits |
+| 3 START | `start` | none of its own; each `StoryRunService.startForAutopilot` is its own top-level `@Transactional` | A failed start rolls back only itself, and there is no parent snapshot that predates the runs it commits |
 | 4 REPORT | `report` | `reads` template, read-only | Must observe phase 3's commits and any disengage that landed mid-pass |
 
 The phase boundaries are `TransactionTemplate` fields rather than `@Transactional`
@@ -145,82 +145,71 @@ costs one scheduler interval, a queued one piles instances up behind a slow tick
 
 ### The frontier
 
-A Task is eligible when its Epic is returned by `AutopilotCandidateSource`, its own
-status is `backlog`, and its readiness is `READY` — where readiness is computed by
-[`EpicReadinessAssembler`](../../api-server/src/main/java/com/choruskube/core/service/EpicReadinessAssembler.java),
-the same component the board reads through, including the containment cascade (a Task is
-BLOCKED if its own chain, its Story's chain, or its Epic's chain has an unsatisfied
-ancestor). One definition of "ready", used by the board, the manual Start button and the
-Autopilot alike. It includes the Story's spec: a Task whose Story has no approved spec, or has
-an open Story Design run, is not READY, with the reason `Story spec not approved yet` or
-`Story spec under revision`.
+The frontier holds Stories, and each item is one story run to start. A Story is **startable**
+([`StoryRunEligibility#isStartable`](../../api-server/src/main/java/com/choruskube/core/service/StoryRunEligibility.java))
+when its Epic is returned by `AutopilotCandidateSource` and:
 
-The frontier also holds a second kind of item, **Design Story**. See
-[Designing Stories forward](#designing-stories-forward).
+- it has no live run of its own, of any template — read with the predicate of the per-Story
+  live-run index, so it names exactly the Stories a second start would be refused for;
+- it is neither done nor rolled out;
+- it has no Tasks, or has one in `backlog`: a Story with no Tasks gets them from its run's plan;
+- neither it, its Epic, nor any of its open Tasks waits on unfinished work outside the Story
+  ([`StoryBlockers`](../../api-server/src/main/java/com/choruskube/core/service/StoryBlockers.java));
+- its newest run of the Story Run template neither failed nor was cancelled.
+
+A blocker counts as satisfied only once it is done, never because it has an approved plan: a
+run builds on what its blockers merged, so dependent Stories run one after another. Blocker
+statuses come from
+[`EpicReadinessAssembler`](../../api-server/src/main/java/com/choruskube/core/service/EpicReadinessAssembler.java),
+the same component the board reads through, including blockers in other Epics.
+
+A Story whose newest story run failed or was cancelled is **held**: the Autopilot does not
+start it, and the status response lists it with a reason. Starting it again on every tick
+would undo a person's cancel, or retry a broken run until the failure breaker trips; a person
+releases it by starting the Story by hand. A `blocked` run never holds: the blocker rule starts
+the Story again once what it waited on is done. Runs of other templates never hold. See
+[2026-12-19---01](../decisions/2026-12-19---01-story-runs.md).
 
 Ordering comes from
-[`TaskOrderingStrategy.comparator`](../../api-server/src/main/java/com/choruskube/core/service/TaskOrderingStrategy.java).
-It picks an Epic, then a Story inside that Epic, then a Task inside that Story, so every
-Task of the chosen Epic sorts ahead of any other Epic's, and the Autopilot finishes one
-Epic before it starts the next one of equal rank.
+[`TaskOrderingStrategy.itemComparator`](../../api-server/src/main/java/com/choruskube/core/service/TaskOrderingStrategy.java).
+It picks an Epic, then a Story inside that Epic, so every Story of the chosen Epic sorts
+ahead of any other Epic's, and the Autopilot finishes one Epic before it starts the next one
+of equal rank. The order of a Story's Tasks is the build order of its approved plan, inside
+the run.
 
 | Level | Keys, in order |
 |---|---|
 | Epic | priority desc → target date asc, nulls last → started first → `created_at` → `id` |
 | Story (within its Epic) | priority desc → target date asc, nulls last → started first → `created_at` → `id` |
-| Task (within its Story) | priority desc → `created_at`, nulls last → `id` |
 
 - `Priority` is declared `low, medium, high`, so every priority comparison is explicitly
   reversed; a null priority ranks as `medium`. Undated work is not urgent work
   (`LocalDate.MAX`).
-- **Started** means one of the Epic's or Story's Tasks is past `backlog`, or the Story has
-  an approved spec or an open design run (a completed run whose spec is not yet recorded
-  included), and an Epic is started when any of its Stories is. The Task rows come from
-  the frontier sweep, the spec and design-run facts from the design sweep, which reads
-  them anyway to find designable Stories. It survives a run parking on a human gate. A
-  Story whose only design run failed or was cancelled is held, not started. See
-  [2026-11-02---01](../decisions/2026-11-02---01-design-work-counts-as-started.md).
+- **Started** means one of the Story's Tasks is past `backlog`, or the Story has a recorded
+  plan version or a live run of any template, and an Epic is started when any of its Stories
+  is. It survives a run parking on a human gate. See
+  [2026-11-02---01](../decisions/2026-11-02---01-design-work-counts-as-started.md), whose
+  design-run part [2026-12-19---01](../decisions/2026-12-19---01-story-runs.md) replaced with
+  a live run of any template.
 - **A target date ranks above started.** The date is the user's explicit signal; started
   is only inferred from progress.
-- **Each level ends on its own `id`, not on a Task key.** With three priority levels a
-  tie is the common case, and a tie broken by Task age interleaves Epics one Task at a
-  time. The trailing ids also make the pick deterministic across ticks and replicas,
-  which matters because `maxParallel` defaults to 1: with every prior key tied, which
-  Task is picked is the entire user-visible behaviour of a tick.
+- **Each level ends on its own `id`.** With three priority levels a tie is the common case,
+  and a tie broken by Story age would interleave Epics one Story at a time. The trailing ids
+  also make the pick deterministic across ticks and replicas, which matters because
+  `maxParallel` defaults to 1: with every prior key tied, which Story is picked is the entire
+  user-visible behaviour of a tick.
 
-When the chosen Epic has nothing READY — its next Task waits on a run parked at a human
-gate — the Autopilot starts the next Epic's Task rather than leaving the slot idle.
+When the chosen Epic has no startable Story — its next Story waits on a blocker, or on a run
+parked at a human gate — the Autopilot starts the next Epic's Story rather than leaving the
+slot idle.
 
-Explicit priority was chosen over critical-path ordering (prefer the Task that unblocks
+Explicit priority was chosen over critical-path ordering (prefer the work that unblocks
 the most downstream work) even though critical-path is throughput-optimal, because it
 cannot be predicted by looking at the board without mentally computing downstream
 fan-out. For something that runs unattended, predictability is worth more than a few
 percent of throughput; finishing one Epic at a time captures most of the practical
 benefit anyway. See
 [2026-10-31---02-autopilot-finishes-an-epic-before-the-next](../decisions/2026-10-31---02-autopilot-finishes-an-epic-before-the-next.md).
-
-### Designing Stories forward
-
-A Task starts only once its Story has an approved spec, so the Autopilot settles a Story's
-design *before* it reaches the Story's Tasks rather than reacting when a Task turns out to be
-blocked. A Story is **designable** when it has no approved spec version, no open Story Design run,
-no Tasks or at least one backlog Task (a spec is read only by a Task still to run), and every Story
-or Epic it depends on is done *or has an approved spec*: design waits for a
-blocker's design, not its merged code, and a story conflict catches any later drift. A Story
-whose newest design run failed or was cancelled is **held**, not designable, and appears in the
-status response with a reason. Redesigning it each tick would undo a human's cancel and spend the
-failure breaker on a broken design; a human releases it by designing the Story by hand or deleting
-the run.
-
-A designable Story is ranked by the Epic, then Story, ordering above, at its Story's position and
-ahead of its own Tasks. Within the focused Epic it counts as ready work, so the tick stays in that
-Epic and designs the Story rather than moving on. A design run is stamped with the Autopilot's id and then counts like a
-Task run: it occupies a slot while active, counts toward `maxAwaitingHuman` while it waits at
-Approve Story Spec, and settles into the breaker. Those two ceilings also bound how far ahead it
-designs. A revision run started for a Task's story conflict inherits that Task run's attribution,
-unless a human's Revise answers the conflict first: that revision carries no Autopilot id, so it
-holds no slot and does not count toward `maxAwaitingHuman`.
-See [2026-11-01---01-design-per-story-deliver-per-task](../decisions/2026-11-01---01-design-per-story-deliver-per-task.md).
 
 ### `maxParallel` counts live agent pods only
 
@@ -238,6 +227,9 @@ decisions, which is worse. Phase 2's `slots` is spent downward only, so **loweri
 `maxParallel` mid-pass takes effect immediately while **raising** it does nothing until
 the next tick — acting on a ceiling that is too low costs one scheduler interval, acting
 on one that is too high costs agent containers nobody authorised.
+
+A story run takes one slot while it runs, so `maxParallel` counts Stories, each building up
+to `max_parallel_tasks` Tasks in its one pod.
 
 ### `maxAwaitingHuman` is a second, independent ceiling — a throttle, never a disengage
 
@@ -277,9 +269,9 @@ names the three worlds:
 
 | Mode | Authorization call | `contextId` | Callers |
 |---|---|---|---|
-| `PUBLIC` | `checkOrgAccess(type, id)` — request-scoped | `null` | list/graph/timeline read paths, `TaskService.start` |
+| `PUBLIC` | `checkOrgAccess(type, id)` — request-scoped | `null` | list/graph/timeline read paths |
 | `INTERNAL_RUN` | `assertSameOrg(type, id, "workflow_run", contextId)` | the calling run | the `/internal/**` agent paths |
-| `AUTOPILOT` | `assertSameOrg(type, id, "autopilot", contextId)` | the Autopilot | `AutopilotService.computeFrontier`, `TaskService.startForAutopilot` |
+| `AUTOPILOT` | `assertSameOrg(type, id, "autopilot", contextId)` | the Autopilot | `AutopilotService.computeFrontier`, `StoryRunService.startForAutopilot` |
 
 `AUTOPILOT` exists because the timer thread has neither a request context nor a calling
 run: org is derived from the data instead of from a caller's token. Two call sites fail
@@ -293,73 +285,78 @@ request-scoped listing.
 ## The start path
 
 Phase 3 calls
-[`TaskService.startForAutopilot`](../../api-server/src/main/java/com/choruskube/core/service/TaskService.java),
-which shares its body with the manual `start()` through a private `startCore`. The
-shared part is what makes the two entry points safe against each other.
+[`StoryRunService.startForAutopilot`](../../api-server/src/main/java/com/choruskube/core/service/StoryRunService.java),
+which shares its body with the manual `start()` (`POST /api/v1/stories/{id}/run`) through a
+private `start(storyId, autopilotId)`. The shared part is what makes the two entry points safe
+against each other.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant AP as AutopilotService (phase 3)
-    participant TS as DefaultTaskService
+    participant SR as StoryRunService
     participant DB as PostgreSQL
     participant RS as RunService
-    participant U as User (Start button)
+    participant U as User (Start run button)
 
-    AP->>TS: startForAutopilot(taskId, autopilotId) — plain @Transactional
-    TS->>TS: assertSameOrg("task", taskId, "autopilot", autopilotId)
-    TS->>TS: requireReady(task, AUTOPILOT, autopilotId)
-    Note over TS,DB: startCore — both entry points converge here
-    TS->>DB: findWithLockById(taskId) — PESSIMISTIC_WRITE
-    DB-->>TS: row locked
+    AP->>SR: startForAutopilot(storyId, autopilotId) — plain @Transactional
+    SR->>SR: assertSameOrg("story", storyId, "autopilot", autopilotId)
+    Note over SR,DB: start(storyId, autopilotId) — both entry points converge here
+    SR->>DB: findWithLockById(storyId) — PESSIMISTIC_WRITE
+    DB-->>SR: row locked
 
-    U->>TS: POST /tasks/{id}/start → start(taskId)
-    TS->>TS: checkOrgAccess + requireReady(task, PUBLIC, null)
-    TS->>DB: findWithLockById(taskId)
+    U->>SR: POST /stories/{id}/run → start(storyId)
+    SR->>SR: checkOrgAccess("story", storyId)
+    SR->>DB: findWithLockById(storyId)
     Note right of DB: blocks on the row lock
 
-    TS->>TS: entityManager.refresh(locked)
-    TS->>TS: status guard: backlog ✓
-    TS->>RS: startRun(request) — performs the run-quota check itself
-    RS-->>TS: RunResponse
-    TS->>DB: run.taskId = task, run.autopilotId = id, save
-    TS->>DB: task.status = in_progress
-    TS->>DB: commit → row lock released
+    SR->>SR: entityManager.refresh(story)
+    SR->>SR: open-run guard: none ✓
+    SR->>SR: requireStartable — eligibility over fresh reads (Autopilot only)
+    SR->>RS: startRun(request) — performs the run-quota check itself
+    RS-->>SR: RunResponse
+    SR->>DB: run.storyId = story, run.autopilotId = id, save
+    SR->>DB: commit → row lock released
 
-    DB-->>TS: manual path acquires the lock
-    TS->>TS: entityManager.refresh(locked) → status now in_progress
-    TS->>TS: status guard: most recent run is not terminal
-    TS-->>U: ConflictException → HTTP 409
+    DB-->>SR: manual path acquires the lock
+    SR->>SR: entityManager.refresh(story)
+    SR->>SR: open-run guard: the Story has a live run
+    SR-->>U: ConflictException → HTTP 409
 ```
 
-Three details are easy to remove by accident:
+Four details are easy to remove by accident:
 
-- **The row lock is on the Task, and it is what resolves the race.** Nothing upstream
+- **The row lock is on the Story, and it is what resolves the race.** Nothing upstream
   covers it: the tick lease is keyed on `autopilot.id` and serialises pass against pass,
   and the manual path takes no lease at all. Under READ COMMITTED both starters would
-  otherwise read `backlog`, both pass the status guard, and both commit — two agent
-  containers for one Task.
+  otherwise find no open run and both pass the guard. The loser would then fail on the
+  per-Story live-run index at commit: a database error rather than the 409 the tick reads as a
+  lost race, so it would count toward the failure breaker.
 - **`entityManager.refresh` is not defensive.** The locking finder returns the instance
-  *already in the persistence context*, still carrying the status read before the lock
-  was granted — precisely the value the winner invalidated while the loser queued. Only
-  an explicit refresh re-reads it. (This is the one thing `EntityManager` is injected
-  into `DefaultTaskService` for; Spring Data has no `refresh`.)
+  *already in the persistence context*, still carrying the state read before the lock
+  was granted — precisely the state the winner invalidated while the loser queued. Only
+  an explicit refresh re-reads it, and the run's `story_request` is composed from it.
+- **The open-run guard also holds a completed run.** Until the reconciler records a completed
+  run's plan as the Story's next version, the Story counts as having an open run: a run started
+  in that gap would plan without the plan the finished run approved. A completed run with no plan
+  to record (no Approve Plan approval after a Plan pass, as when the Supervisor routes Plan
+  straight to Build) holds nothing: the guard, the reconciler and retention read the one rule the
+  record reads (`WorkflowRunRepository.RECORDABLE`), so no Story waits on a run that cannot record.
 - **The attribution is stamped on a re-fetch.** `CreateRunRequest` carries neither
-  `task_id` nor `autopilot_id`, so both are set on the run after `startRun` returns.
+  `story_id` nor `autopilot_id`, so both are set on the run after `startRun` returns.
   `autopilotId` is `null` for a manual start, and that null is how the Autopilot tells
   its own in-flight work from a human's.
 
+An Autopilot start also checks the Story again once it holds the lock. The sweep read its
+blockers, Tasks and runs before the lock, so `requireStartable` runs the sweep's eligibility
+predicate (`StoryRunEligibility#isStartable`) over fresh reads. A blocker or a held run added
+since the sweep ends the start with a `ConflictException`; otherwise the Autopilot would
+restart a run a human just cancelled.
+
 The resulting `ConflictException` reaches the caller as **409** via
 `GlobalExceptionHandler`. When the Autopilot is the loser, phase 3 treats that 409 as
-"the roadmap moved under the plan" and continues with the next Task — see below.
-
-A Story design start takes the same lock on the Story row, and checks the Story again once it
-holds it. The design sweep read its blockers, spec versions and design runs before the lock, so
-[`StoryDesignService#requireDesignable`](../../api-server/src/main/java/com/choruskube/core/service/StoryDesignService.java)
-runs the sweep's eligibility predicate over fresh reads. A blocker or a held design run added
-since the sweep ends the start with a `ConflictException`, which the tick records as a note
-without touching the breaker; otherwise the Autopilot would restart a design a human just
-cancelled.
+"the roadmap moved under the plan", records it as a `whyIdle` note without touching the
+breaker, and continues with the next Story — see below.
 
 ## Failure model
 
@@ -376,11 +373,12 @@ that silently occupies no slot and settles as nothing.
 | `awaiting_retry` | ❌ | **FAILURE** | `needsAttention` |
 | `completed` | ❌ | SUCCESS | — |
 | `failed` | ❌ | **FAILURE** | — |
-| `cancelled` | ❌ | NEUTRAL | — |
+| `cancelled`, `blocked` | ❌ | NEUTRAL | — |
 
 `cancelled` is neutral because a human cancelling a run is not the Autopilot failing —
 and it must not leave stale failure credit behind either, so it settles with no effect on
-the counter.
+the counter. `blocked` is neutral too: the run's work waits on work outside its Story, which
+is not a platform fault, and the Story is started again once that work is done.
 
 ### Settle and the breaker
 
@@ -435,9 +433,9 @@ it learned.
 | Signal | Handling | Why |
 |---|---|---|
 | `QuotaExceededException` | end the pass, add a `whyIdle` note, breaker untouched | back-pressure: the work is fine, only the moment is wrong |
-| `ConflictException` from a start | skip that Task, continue the pass | the Task is no longer the backlog/READY Task the frontier was swept for — someone clicked Start, or a dependency was added. Three lost races would otherwise disengage for no reason |
+| `ConflictException` from a start | skip that Story, continue the pass | the Story is no longer the startable Story the frontier was swept for — someone started it, a blocker was added, or its run was cancelled since the sweep. Three lost races would otherwise disengage for no reason |
 | lease loss on renew | abandon the pass silently | this instance simply stopped being the one allowed to do the work |
-| `cancelled` run | settles, counter unchanged | a human cancelling is not a platform fault |
+| `cancelled` or `blocked` run | settles, counter unchanged | a human cancelling is not a platform fault, and a blocked Story is started again once its blocker is done |
 | a scope that cannot be bound (throw from the binder) | propagates, skipping `settle` entirely | a platform fault must not spend an installation's failure budget |
 
 `QuotaExceededException` lives in
@@ -452,10 +450,22 @@ A Task is done when its work has merged, and the Autopilot's frontier only advan
 Tasks close. Closing is not a separate process watching for merges. It is the last step
 of the state change that finishes the run.
 [`TaskSettlementService`](../../api-server/src/main/java/com/choruskube/core/service/TaskSettlementService.java)
-marks the Task done inside the same transaction that moves its run to a terminal status.
+settles a run's Tasks inside the same transaction that moves the run to a terminal status.
 Both places that do that call it: the orchestrator's status report
-(`InternalRunService.updateRunStatus`) and a human's cancel (`RunService.cancelRun`). The
-Task closes only when all of these hold:
+(`InternalRunService.updateRunStatus`) and a human's cancel (`RunService.cancelRun`).
+
+A story run has no Task of its own, so it settles its whole Task set
+([`StoryRunTaskService#settle`](../../api-server/src/main/java/com/choruskube/core/service/StoryRunTaskService.java)):
+
+- **the run registered at least one pull request, and every one has merged:** each Task merged
+  in the run is done, and its linked issue closes after commit. A Task the run started or
+  built but did not merge goes back to `backlog`;
+- **any other finish** (`blocked` included): every Task the run started, built or merged goes
+  back to `backlog`.
+
+Settlement keys on the pull requests, not on the run's status, so a run cancelled after every
+pull request merged still closes its merged Tasks. A run with a Task of its own closes that Task
+only when all of these hold:
 
 - the run is the Task's latest run;
 - the Task is still `in_progress`;
@@ -463,7 +473,7 @@ Task closes only when all of these hold:
 
 Any other case is left alone, so a repeated report is a no-op.
 
-A Task whose work merged outside ChorusKube closes by the same rule. Closing it as delivered
+A Task whose work merged outside ChorusKube closes by that rule. Closing it as delivered
 starts a Delivery Check run with the named pull requests registered on it. The run's one gate
 approves itself as it opens and has the Worker verify each pull request is merged into its
 repository's default branch, recording it as merged. The run's finish then settles the Task here
@@ -486,7 +496,8 @@ re-read pull requests that could never change anything. Its timeouts were the on
 disengaging the Autopilot. The full reasoning is in
 [2026-10-08---04](../decisions/2026-10-08---04-task-closes-with-its-run.md).
 
-A hand merge outside Final Approval no longer closes a Task. Close such a Task by hand.
+A hand merge outside Final Approval no longer closes a Task. Close such a Task with
+**Close as delivered**, which starts that Delivery Check.
 
 ## Extension points
 
@@ -587,7 +598,7 @@ first-writes can leave an orphan row, and handing the scheduler both would mean 
 over one scope, each counting the other's containers as free capacity.
 
 `"autopilot"` is the resource-type string used by the ownership event and by
-`assertSameOrg("task", taskId, "autopilot", autopilotId)`; a downstream implementation has
+`assertSameOrg("story", storyId, "autopilot", autopilotId)`; a downstream implementation has
 to recognise it.
 
 ## API and realtime
@@ -606,17 +617,21 @@ not satisfy the security-annotation completeness test).
 
 All five return `AutopilotStatusResponse` (`engaged`, `maxParallel`, `maxAwaitingHuman`,
 `inFlight`, `slots`, `awaitingHuman`, `nextUp`, `whyIdle`, `awaitingYou`, `needsAttention`,
-`consecutiveFailures`, `disengagedReason`, `lastTickAt`), with `AutopilotTaskRef(taskId,
-title, runId, status)` in the three lists. `runId` is null in `nextUp`, and `status`
-follows it: the Task's own status where there is no run, the run's status where there is.
+`heldTasks`, `consecutiveFailures`, `disengagedReason`, `lastTickAt`), with
+`AutopilotTaskRef(taskId, title, runId, status, storyId, epicId, kind)` in the four lists. A
+`kind = "story"` item is a Story's own run and has no `taskId`: `nextUp` holds only those, one
+per Story the next tick would start. `runId` is null in `nextUp`, and `status` follows it: the
+item's own status where there is no run, the run's status where there is. `heldTasks` lists
+the Tasks a finished run left `in_progress` and the Stories a failed or cancelled story run
+holds.
 `awaitingHuman` is scope-wide occupancy of the `maxAwaitingHuman` ceiling through
 `AutopilotSlotCounter`, not the size of the (attribution-scoped) `awaitingYou` list.
 
 `whyIdle` is the trust-critical field. An unattended dispatcher that has stopped for a
-structural reason — at capacity, nothing ready, an Epic with no Tasks blocking everything
-downstream, a run stuck in `pending` holding a slot, a registered pull request with no
-number, which Final Approval can never merge — has to read differently from one that has
-silently died.
+structural reason — at capacity, no startable Story, a Story held by its failed or cancelled
+run, an Epic with no Tasks blocking everything downstream, a run stuck in `pending` holding a
+slot, a registered pull request with no number, which Final Approval can never merge — has to
+read differently from one that has silently died.
 
 The same payload is published over STOMP to **`/topic/autopilot`** on every engage,
 disengage, update, and **every tick** (including ticks that started
@@ -653,7 +668,7 @@ unprotected, which is exactly how two instances break `maxParallel`.
 
 **`startForAutopilot` is not `REQUIRES_NEW`.** It was, while the tick was one long
 transaction wrapped around every start. It is now plain `@Transactional`, because the
-tick calls it from no transaction at all, one top-level transaction per Task: there is no
+tick calls it from no transaction at all, one top-level transaction per Story: there is no
 parent to poison, and no parent whose snapshot predates the commits. Re-adding
 `REQUIRES_NEW` would recreate the nesting that caused both problems, on a second pooled
 connection nothing needs.
@@ -696,10 +711,11 @@ confirm the stop worked — and the starts committed on their own connections.
 | [`AutopilotResolver.java`](../../api-server/src/main/java/com/choruskube/core/service/AutopilotResolver.java) | Which row a caller means |
 | [`AutopilotScopeBinder.java`](../../api-server/src/main/java/com/choruskube/core/service/AutopilotScopeBinder.java) | Scope boundary around one pass |
 | [`AutopilotCandidateSource.java`](../../api-server/src/main/java/com/choruskube/core/service/AutopilotCandidateSource.java) | Which Epics are in scope |
-| [`TaskSettlementService.java`](../../api-server/src/main/java/com/choruskube/core/service/TaskSettlementService.java) | Closes a Task in the transaction that finishes its run |
-| [`DefaultTaskService.java`](../../api-server/src/main/java/com/choruskube/core/service/DefaultTaskService.java) | `start` / `startForAutopilot` / `startCore` — row lock, refresh, attribution |
-| [`EpicReadinessAssembler.java`](../../api-server/src/main/java/com/choruskube/core/service/EpicReadinessAssembler.java) | One definition of "ready", shared with the board |
-| [`TaskOrderingStrategy.java`](../../api-server/src/main/java/com/choruskube/core/service/TaskOrderingStrategy.java) | The frontier comparator |
+| [`TaskSettlementService.java`](../../api-server/src/main/java/com/choruskube/core/service/TaskSettlementService.java) | Settles a run's Tasks, a story run's whole set included, in the transaction that finishes the run |
+| [`StoryRunService.java`](../../api-server/src/main/java/com/choruskube/core/service/StoryRunService.java) | `start` / `startForAutopilot` — row lock on the Story, refresh, re-check, attribution |
+| [`StoryRunEligibility.java`](../../api-server/src/main/java/com/choruskube/core/service/StoryRunEligibility.java) | What makes a Story startable or held |
+| [`EpicReadinessAssembler.java`](../../api-server/src/main/java/com/choruskube/core/service/EpicReadinessAssembler.java) | Dependency statuses, shared with the board |
+| [`TaskOrderingStrategy.java`](../../api-server/src/main/java/com/choruskube/core/service/TaskOrderingStrategy.java) | The frontier comparator, `itemComparator` |
 | [`AutopilotController.java`](../../api-server/src/main/java/com/choruskube/core/controller/AutopilotController.java) | The five endpoints |
 | [`AutopilotPage.tsx`](../../web-ui/src/pages/AutopilotPage.tsx) / [`useAutopilot.ts`](../../web-ui/src/hooks/useAutopilot.ts) | The control surface and its live subscription |
 

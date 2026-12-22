@@ -32,9 +32,10 @@ When the orchestrator dispatches an AI Agent Node, the Worker that picks it up:
 ### The Pod Between Nodes
 
 A pod can serve several nodes of its run, one at a time. Between them it is cleaned: leftover
-processes and containers are stopped, `/workspace/in` and `/workspace/out` are emptied, `$HOME` is
-restored apart from its download caches, and each repo is reset to its remote branch. Git-ignored
-files in a repo, such as build outputs and `node_modules`, are kept. A pod with nothing to do for
+processes and containers are stopped, `/workspace/in`, `/workspace/out` and a story run's Task
+worktrees under `/workspace/worktrees` are emptied, `$HOME` is restored apart from its download
+caches, and each repo is reset to its remote branch. Git-ignored files in a repo, such as build
+outputs and `node_modules`, are kept. A pod with nothing to do for
 5 minutes ends itself, and the run's next node then gets a new pod.
 
 ### Reading Context: config.json

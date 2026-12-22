@@ -94,35 +94,40 @@ test.describe("Roadmap Graph status colors and legend fidelity", () => {
     api,
     cloneableProject,
   }) => {
-    test.setTimeout(300_000);
+    test.setTimeout(480_000);
     const epic = await api.createEpic({
       title: uniqueName("E2E Status Colors Epic"),
       description: "desc",
       softwareProjectId: cloneableProject.id,
+      priority: "low",
     });
-    const story = await api.createStory(epic.id, { title: "Status Colors Story", description: "desc" });
-    const backlogTask = await api.createTask(story.id, {
+    // One Story per status: a Story's run delivers all of its Tasks together.
+    const [backlogStory, inProgressStory, doneStory] = await Promise.all(
+      ["Backlog", "In Progress", "Done"].map((label) =>
+        api.createStory(epic.id, { title: uniqueName(`Status Colors ${label} Story`), description: "desc" }),
+      ),
+    );
+    const backlogTask = await api.createTask(backlogStory.id, {
       title: uniqueName("Backlog Task"),
       description: "desc",
     });
-    const inProgressTask = await api.createTask(story.id, {
+    const inProgressTask = await api.createTask(inProgressStory.id, {
       title: uniqueName("In Progress Task"),
       description: "desc",
     });
-    const doneTask = await api.createTask(story.id, { title: uniqueName("Done Task"), description: "desc" });
+    const doneTask = await api.createTask(doneStory.id, { title: uniqueName("Done Task"), description: "desc" });
 
-    await api.approveStorySpec(story.id);
-    await api.startTask(inProgressTask.id);
-
-    // Get doneTask to "done" without depending on its Task-triggered run
-    // actually completing — completeTask only requires the Task's most recent
-    // linked run to be terminal, not specifically "completed". Cancel only once
-    // it is "running": an earlier cancel is overwritten by the orchestrator's
-    // dispatch callback, which writes run status with no terminal-state guard.
-    const started = await api.startTask(doneTask.id);
-    await api.waitForRunStatus(started.latestRunId!, ["running"], 15_000);
-    await api.cancelRun(started.latestRunId!);
-    await api.completeTask(doneTask.id);
+    // The In Progress Story waits at final approval; the Done Story's run is approved to completion.
+    // allSettled: one run's failure must not leave the other orphaned mid-flight.
+    const runs = await Promise.allSettled([
+      api.runStoryToFinalApproval(inProgressStory.id),
+      (async () => {
+        const run = await api.runStoryToFinalApproval(doneStory.id);
+        await api.finishStoryRun(run.id);
+        await api.waitForTaskStatus(doneTask.id, ["done"]);
+      })(),
+    ]);
+    for (const r of runs) if (r.status === "rejected") throw r.reason;
 
     await roadmapGraphPage.goto(epic.id);
 
@@ -144,7 +149,7 @@ test.describe("Roadmap Graph status colors and legend fidelity", () => {
     expect(darkInProgressColor).not.toBe(inProgressColor);
     expect(darkDoneColor).not.toBe(doneColor);
 
-    // No cleanup: starting inProgressTask/doneTask has moved them out of
+    // No cleanup: the two story runs have moved inProgressTask/doneTask out of
     // "backlog", and DefaultEpicService#delete refuses to delete an Epic with
     // any started descendant Task — the uniqueName() titles keep this fixture
     // from colliding with concurrent runs.

@@ -24,8 +24,10 @@ import com.choruskube.core.model.DriftRecheckConfig.StampMode;
 import com.choruskube.core.model.GateStamp;
 import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.PullRequestVerificationConfig;
+import com.choruskube.core.model.StoryRunConfig;
 import com.choruskube.core.model.TaskGithubIssue;
 import com.choruskube.core.model.WorkflowRun;
+import com.choruskube.core.model.enums.EdgeKind;
 import com.choruskube.core.model.enums.GateStampStatus;
 import com.choruskube.core.model.enums.GithubIssueState;
 import com.choruskube.core.model.enums.NodeExecutionStatus;
@@ -45,6 +47,7 @@ import com.choruskube.core.service.PullRequestMergeService.MergeOutcome;
 import com.choruskube.core.service.PullRequestMergeService.MergePlan;
 import com.choruskube.core.service.PullRequestMergeService.WorkerPrResult;
 import com.choruskube.core.util.NodeExecutionUtil;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -72,9 +75,9 @@ import org.springframework.util.Assert;
  * The click claims the gate and records the approval as a {@code finalizing} {@link GateStamp}; the
  * workflow then calls plan, then either complete directly (the one-step protocol, for a gate that
  * writes no roadmap) or materialize followed by complete (the split protocol: this service writes
- * the roadmap and the run's Worker files its GitHub issues) — or hold or refuse instead. A Temporal
- * retry may repeat any step after it already succeeded, so each one answers a repeat with the
- * result it gave the first time and changes nothing twice.
+ * the roadmap or seeds a Story run's Task set, and the run's Worker files its GitHub issues) — or
+ * hold or refuse instead. A Temporal retry may repeat any step after it already succeeded, so each
+ * one answers a repeat with the result it gave the first time and changes nothing twice.
  */
 @Service
 public class GateFinalizeService {
@@ -91,6 +94,14 @@ public class GateFinalizeService {
     static final String START_FAILED = "Could not start finalizing the approval. Approve again to retry.";
     static final String MATERIALIZATION_STOPPED =
             "Writing the approved roadmap stopped partway, so some items may be missing.";
+    static final String SEED_FAILED = "Seeding this run's Task set failed";
+    static final String PLAN_NOT_APPLIED =
+            "The approved Task plan was not applied: this run's Task set is unchanged and no Task was deleted.";
+    static final String SEED_STOPPED = "Applying the approved plan stopped partway, so this run's Task set and"
+            + " the approved changes may be incomplete.";
+    static final String ENDED_BLOCKED = "Ended as blocked: ";
+
+    private static final String BLOCKED = "blocked";
 
     /**
      * The largest serialized size of the issue requests a materialize response hands to the
@@ -113,6 +124,7 @@ public class GateFinalizeService {
     private final TaskRepository taskRepo;
     private final TaskGithubIssueRepository taskGithubIssueRepo;
     private final RunService runService;
+    private final StoryRunTaskService storyRunTasks;
     private final GateRecheckService gateRecheck;
     private final GateDriftCheckService drift;
     private final PullRequestMergeService merge;
@@ -134,6 +146,7 @@ public class GateFinalizeService {
             TaskRepository taskRepo,
             TaskGithubIssueRepository taskGithubIssueRepo,
             RunService runService,
+            StoryRunTaskService storyRunTasks,
             GateRecheckService gateRecheck,
             GateDriftCheckService drift,
             PullRequestMergeService merge,
@@ -153,6 +166,7 @@ public class GateFinalizeService {
         this.taskRepo = taskRepo;
         this.taskGithubIssueRepo = taskGithubIssueRepo;
         this.runService = runService;
+        this.storyRunTasks = storyRunTasks;
         this.gateRecheck = gateRecheck;
         this.drift = drift;
         this.merge = merge;
@@ -168,14 +182,19 @@ public class GateFinalizeService {
         this.tx = new TransactionTemplate(transactionManager);
     }
 
-    /** The approve click on an async gate: claim, record, hand to the workflow, reply. */
+    /**
+     * The approve click on an async gate: claim, record, hand to the workflow, reply. {@code
+     * storyTaskDeletions} is the deletion list the gate showed for a Story run's plan, stored on the
+     * approval so the seed deletes only Tasks someone saw listed; null for any other gate.
+     */
     public SignalResponse requestApproval(
             WorkflowRun run,
             NodeExecution gate,
             SignalRequest request,
             JsonNode snapshot,
             DriftRecheckConfig recheckOrNull,
-            RoadmapCandidatesDocument approvedCandidates) {
+            RoadmapCandidatesDocument approvedCandidates,
+            List<UUID> storyTaskDeletions) {
         UUID runId = run.getId();
         String label = RunService.nodeLabel(snapshot, gate.getTemplateNodeId());
         StampMode mode = recheckOrNull == null ? StampMode.always : recheckOrNull.stamp();
@@ -190,8 +209,13 @@ public class GateFinalizeService {
             gateRecheck.voidLeftBehind(runId, gate.getTemplateNodeId(), gate.getId());
             // Hibernate flushes inserts before updates, and only one live approval per gate may exist.
             stampRepo.flush();
-            return gateRecheck.begin(
+            GateStamp begun = gateRecheck.begin(
                     runId, gate, label, mode, request.feedback(), request.attachmentRefs(), approvedCandidates);
+            if (storyTaskDeletions != null) {
+                begun.setStoryTaskDeletions(writeJson(storyTaskDeletions));
+                stampRepo.save(begun);
+            }
+            return begun;
         });
         try {
             runService.signalGate(
@@ -231,12 +255,7 @@ public class GateFinalizeService {
         }
         WorkflowRun run = run(runId);
         JsonNode snapshot = runService.readSnapshot(run);
-        // Re-applied past a moved or revising Story spec, it would merge what no one re-checked against it.
-        Optional<String> reason = gateRecheck
-                .reasonNotToReapply(held.get(), snapshot)
-                .or(() -> runService
-                        .storyVersionStale(run, gate.getTemplateNodeId(), snapshot)
-                        .map(RunService.StoryVersionStale::reason));
+        Optional<String> reason = gateRecheck.reasonNotToReapply(held.get(), snapshot);
         if (reason.isPresent()) {
             gateRecheck.voidStamp(held.get().getId(), reason.get(), gateExecId);
             // A reviewer who claimed the gate meanwhile has published finalizing; this would overwrite it.
@@ -302,12 +321,6 @@ public class GateFinalizeService {
         requireFinalizing(gate, stamp);
         WorkflowRun run = run(runId);
         JsonNode snapshot = runService.readSnapshot(run);
-        // Again here: a revision or a new spec version can land between the approval and its merge.
-        Optional<RunService.StoryVersionStale> storyStale =
-                runService.storyVersionStale(run, gate.getTemplateNodeId(), snapshot);
-        if (storyStale.isPresent()) {
-            return refusedPlan(storyStale.get().reason());
-        }
         JsonNode config = nodeConfig(snapshot, gate);
 
         Optional<RoadmapMaterializeMode> mode = RoadmapMaterializeMode.fromConfigOverrides(config);
@@ -318,6 +331,13 @@ public class GateFinalizeService {
                         runService.prepareMaterialization(runId, mode.get(), gateRecheck.approvedCandidates(stamp));
             } catch (ValidationException e) {
                 return refusedPlan("The approved roadmap proposal is invalid: " + String.join("; ", e.getErrors()));
+            }
+        }
+        boolean seeds = StoryRunConfig.seedsTaskSet(config);
+        if (seeds) {
+            List<String> violations = storyRunTasks.planViolationsAt(runId, gate.getTemplateNodeId());
+            if (!violations.isEmpty()) {
+                return refusedPlan("The approved Task plan is invalid: " + String.join("; ", violations));
             }
         }
 
@@ -363,7 +383,7 @@ public class GateFinalizeService {
         }
         // Sends the orchestrator down the split write-then-file protocol. It must be true whenever
         // complete would refuse a one-step completion, or the approval can never finish.
-        boolean writesRoadmap = mode.isPresent() && materializationPlan.runnable();
+        boolean writesRoadmap = (mode.isPresent() && materializationPlan.runnable()) || seeds;
         return new PlanResponse(PROCEED, null, compares, prs, mergeMethod, writesRoadmap, verifyOnly);
     }
 
@@ -436,9 +456,10 @@ public class GateFinalizeService {
     }
 
     /**
-     * The write step of the split protocol: writes the approved roadmap at most once and hands
-     * back the GitHub issues it wants filed for the run's Worker, never calling GitHub itself. A
-     * repeat returns the stored requests rather than writing again.
+     * The write step of the split protocol: writes the approved roadmap at most once, then seeds a
+     * Story run's Task set from the approved plan, and hands back the GitHub issues it wants filed
+     * for the run's Worker, never calling GitHub itself. A repeat returns the stored requests rather
+     * than writing again.
      */
     public MaterializeResponse materialize(UUID runId, UUID gateExecId, UUID approvalId, List<PrResultItem> merges) {
         // Each step commits on its own, the same reason complete does: inside a caller's
@@ -463,42 +484,76 @@ public class GateFinalizeService {
         }
 
         Optional<RoadmapMaterializeMode> mode = RoadmapMaterializeMode.fromConfigOverrides(config);
-        if (mode.isEmpty()) {
+        boolean seeds = StoryRunConfig.seedsTaskSet(config);
+        if (mode.isEmpty() && !seeds) {
             return storeIssueRequestsOnce(approvalId, null, List.of());
         }
+        String stopped = seeds ? SEED_STOPPED : MATERIALIZATION_STOPPED;
         if (stamp.getMaterializedAt() != null) {
             // Claimed by an earlier attempt that never stored anything: a crash after the claim,
             // or this attempt losing a race to one still running. Either way, writing again would
             // duplicate the roadmap, so this is the same "stopped partway" outcome as a crash.
-            return storeIssueRequestsOnce(approvalId, MATERIALIZATION_STOPPED, List.of());
+            return storeIssueRequestsOnce(approvalId, stopped, List.of());
         }
 
-        RunService.MaterializationPlan plan =
-                runService.prepareMaterialization(runId, mode.get(), gateRecheck.approvedCandidates(stamp));
-        if (!plan.runnable()) {
+        RunService.MaterializationPlan plan = mode.isPresent()
+                ? runService.prepareMaterialization(runId, mode.get(), gateRecheck.approvedCandidates(stamp))
+                : null;
+        boolean writes = plan != null && plan.runnable();
+        if (!writes && !seeds) {
             return storeIssueRequestsOnce(approvalId, plan.fixedNote(), List.of());
         }
+        // A seed claims too, with or without a roadmap to write: a repeat must never delete again.
         if (!Boolean.TRUE.equals(tx.execute(s -> claimMaterialization(approvalId)))) {
-            return storeIssueRequestsOnce(approvalId, MATERIALIZATION_STOPPED, List.of());
+            return storeIssueRequestsOnce(approvalId, stopped, List.of());
         }
 
-        String note;
-        List<TaskIssueTarget> targets;
-        try {
-            RunService.MaterializationOutcome outcome = runService.materializeForWorker(runId, plan);
-            note = outcome.note();
-            targets = outcome.issueTargets();
-        } catch (RuntimeException e) {
-            // Already claimed, so no retry writes it again; the note is the reviewer's only trace.
-            log.error("Writing the approved roadmap of run {} stopped partway: {}", runId, e.getMessage(), e);
-            note = MATERIALIZATION_STOPPED;
-            targets = List.of();
+        String note = plan == null ? null : plan.fixedNote();
+        List<TaskIssueTarget> targets = List.of();
+        List<UUID> createdTaskIds = List.of();
+        boolean writeStopped = false;
+        if (writes) {
+            try {
+                RunService.MaterializationOutcome outcome = runService.materializeForWorker(runId, plan);
+                note = outcome.note();
+                targets = outcome.issueTargets();
+                createdTaskIds = outcome.createdTaskIds();
+            } catch (RuntimeException e) {
+                // Already claimed, so no retry writes it again; the note is the reviewer's only trace.
+                log.error("Writing the approved roadmap of run {} stopped partway: {}", runId, e.getMessage(), e);
+                note = MATERIALIZATION_STOPPED;
+                writeStopped = true;
+            }
+        }
+        if (seeds) {
+            // The plan's deletions can rest on Tasks the stopped write never created, so none of it applies.
+            note = RunService.appendNote(
+                    note, writeStopped ? PLAN_NOT_APPLIED : seed(runId, gate, stamp, createdTaskIds));
         }
         List<IssueRequest> requests = targets.stream()
                 .map(t -> new IssueRequest(
                         t.taskId(), t.gitRepoId(), t.ownerRepo(), t.title(), cutToGithubBodyLimit(t.body())))
                 .toList();
         return storeIssueRequestsOnce(approvalId, note, requests);
+    }
+
+    /**
+     * Seeds the run's Task set in a transaction of its own, after the roadmap write's per-item ones,
+     * and returns the gate's note. Only the Tasks the click listed on the approval may be deleted.
+     */
+    private String seed(UUID runId, NodeExecution gate, GateStamp stamp, List<UUID> createdTaskIds) {
+        try {
+            List<UUID> listed = stamp.getStoryTaskDeletions() == null
+                    ? null
+                    : objectMapper.readValue(stamp.getStoryTaskDeletions(), new TypeReference<List<UUID>>() {});
+            return storyRunTasks
+                    .seedAtPlanApproval(runId, gate.getTemplateNodeId(), createdTaskIds, listed)
+                    .note();
+        } catch (JsonProcessingException | RuntimeException e) {
+            // Already claimed, so no retry seeds again; the note is the reviewer's only trace.
+            log.error("Seeding the Task set of run {} at approval {} failed", runId, stamp.getId(), e);
+            return SEED_FAILED;
+        }
     }
 
     /** {@code requests} is cut to {@link #ISSUE_HANDOVER_BUDGET_BYTES} so a repeat always answers from storage. */
@@ -554,6 +609,15 @@ public class GateFinalizeService {
             return objectMapper.writeValueAsString(requests);
         } catch (Exception e) {
             throw new IllegalStateException("Could not serialize this approval's issue requests", e);
+        }
+    }
+
+    private String writeJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (Exception e) {
+            throw new IllegalStateException(
+                    "Could not serialize " + value.getClass().getSimpleName(), e);
         }
     }
 
@@ -614,6 +678,10 @@ public class GateFinalizeService {
             throw new ConflictException("Approval " + approvalId
                     + " approved a roadmap that was never written; only the materialize step writes it");
         }
+        if (StoryRunConfig.seedsTaskSet(config)) {
+            throw new ConflictException("Approval " + approvalId
+                    + " approved a Task plan that was never applied; only the materialize step seeds the Task set");
+        }
         String approved = runService.validateDecisionAgainstEdges(snapshot, gate.getTemplateNodeId(), "approved");
 
         return tx.execute(status -> {
@@ -639,7 +707,9 @@ public class GateFinalizeService {
     /**
      * The split protocol's completion: the roadmap is already written, so this only links each
      * filed issue to its task and notes any that were not filed, inside the same transaction that
-     * records the decision and consumes the approval — so a repeat links nothing twice.
+     * records the decision and consumes the approval — so a repeat links nothing twice. A seeding
+     * gate whose run's set waits on unfinished work outside its Story records {@code blocked}
+     * instead of {@code approved}, judged from live state, naming each blocker.
      */
     private StepResult completeSplit(
             UUID runId,
@@ -663,7 +733,16 @@ public class GateFinalizeService {
                 resultByTask.putIfAbsent(item.taskId(), item);
             }
         }
-        String approved = runService.validateDecisionAgainstEdges(snapshot, gate.getTemplateNodeId(), "approved");
+        List<String> blockers = StoryRunConfig.seedsTaskSet(nodeConfig(snapshot, gate))
+                ? storyRunTasks.outsideBlockerItems(runId)
+                : List.of();
+        String decision = blockers.isEmpty()
+                ? runService.validateDecisionAgainstEdges(snapshot, gate.getTemplateNodeId(), "approved")
+                : blockedEndCondition(snapshot, gate.getTemplateNodeId())
+                        .orElseThrow(() -> new ConflictException("Gate " + gateExecId
+                                + " has no 'blocked' edge to End, so an approval whose Tasks wait on work"
+                                + " outside the Story cannot end the run"));
+        String blockedNote = blockers.isEmpty() ? null : ENDED_BLOCKED + String.join("; ", blockers);
 
         return tx.execute(status -> {
             GateStamp locked = lock(approvalId);
@@ -696,14 +775,32 @@ public class GateFinalizeService {
             String roadmapNote = locked.getMaterializationNote();
             String result = RunService.appendNote(
                     RunService.appendNote(
-                            RunService.appendNote(withFeedback(gate.getResult(), locked.getFeedback()), mergeNote),
-                            roadmapNote),
-                    issueNote);
+                            RunService.appendNote(
+                                    RunService.appendNote(
+                                            withFeedback(gate.getResult(), locked.getFeedback()), mergeNote),
+                                    roadmapNote),
+                            issueNote),
+                    blockedNote);
             String attachments = attachmentsOf(locked);
-            recordOnGate(gateExecId, approved, result, attachments);
+            recordOnGate(gateExecId, decision, result, attachments);
             gateRecheck.consume(approvalId);
             return new StepResult(COMPLETED, result, attachments, null);
         });
+    }
+
+    /**
+     * The condition of the gate's {@code end} edge for {@code blocked}, as the template spells it.
+     * Read from the snapshot directly: the decision options never offer {@code blocked} to a person.
+     */
+    private static Optional<String> blockedEndCondition(JsonNode snapshot, UUID gateTemplateNodeId) {
+        for (JsonNode edge : snapshot.path("edges")) {
+            if (gateTemplateNodeId.toString().equals(edge.path("source_node_id").asText())
+                    && EdgeKind.end.name().equals(edge.path("kind").asText())
+                    && BLOCKED.equalsIgnoreCase(edge.path("condition").asText())) {
+                return Optional.of(edge.path("condition").asText());
+            }
+        }
+        return Optional.empty();
     }
 
     /**

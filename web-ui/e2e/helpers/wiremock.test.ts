@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { findWireMockRequests, headerOf } from "./wiremock";
+import { addWireMockStub, findWireMockRequests, headerOf, removeWireMockStub } from "./wiremock";
 
 describe("findWireMockRequests", () => {
   afterEach(() => {
@@ -98,5 +98,56 @@ describe("findWireMockRequests", () => {
 describe("headerOf", () => {
   it("returns undefined for a header the request never carried", () => {
     expect(headerOf({ url: "", method: "GET", headers: {}, body: "" }, "User-Agent")).toBeUndefined();
+  });
+});
+
+describe("addWireMockStub", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("addWireMockStub posts the mapping and returns its id", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      new Response(JSON.stringify({ id: "3f1c0b8e-0000-4000-8000-000000000001", request: {} }), { status: 201 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const mapping = { priority: 1, request: { method: "GET", url: "/x" }, response: { status: 200, body: "[]" } };
+
+    const id = await addWireMockStub(mapping);
+
+    expect(id).toBe("3f1c0b8e-0000-4000-8000-000000000001");
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toMatch(/\/__admin\/mappings$/);
+    expect(init!.method).toBe("POST");
+    expect(JSON.parse(init!.body as string)).toEqual(mapping);
+  });
+
+  it("throws when WireMock refuses the mapping", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 422 })));
+
+    await expect(addWireMockStub({})).rejects.toThrow(/HTTP 422/);
+  });
+});
+
+describe("removeWireMockStub", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("removeWireMockStub deletes by id", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response("", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await removeWireMockStub("3f1c0b8e-0000-4000-8000-000000000001");
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toMatch(/\/__admin\/mappings\/3f1c0b8e-0000-4000-8000-000000000001$/);
+    expect(init!.method).toBe("DELETE");
+  });
+
+  it("throws when WireMock has no such mapping", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 404 })));
+
+    await expect(removeWireMockStub("nope")).rejects.toThrow(/HTTP 404/);
   });
 });

@@ -1,5 +1,6 @@
 package com.choruskube.core.dto;
 
+import com.choruskube.core.model.enums.EdgeKind;
 import jakarta.annotation.Nullable;
 import java.util.List;
 import java.util.Map;
@@ -60,5 +61,10 @@ public record GraphRuntimeSnapshotResponse(
             boolean isEntrypoint,
             String outputSpec) {}
 
-    public record RuntimeEdge(UUID templateEdgeId, UUID sourceNodeId, UUID targetNodeId, String condition) {}
+    public record RuntimeEdge(
+            UUID templateEdgeId,
+            UUID sourceNodeId,
+            UUID targetNodeId,
+            String condition,
+            @Nullable EdgeKind kind) {}
 }

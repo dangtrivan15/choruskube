@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -10,9 +11,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/temporal"
-	"go.temporal.io/sdk/workflow"
 
 	"github.com/dangtrivan15/choruskube/orchestrator/internal/activity"
+	"github.com/dangtrivan15/choruskube/orchestrator/internal/state"
 )
 
 // nodeRows fakes the api-server's node_execution rows for one run. Like the real table it
@@ -36,6 +37,12 @@ type nodeRows struct {
 	statuses    []activity.UpdateNodeExecStatusParams
 	runStatuses []string
 	decisions   map[rowKey]string
+	// decisionReads and decisionWrites are the executions whose decision was read or set, in order.
+	decisionReads  []uuid.UUID
+	decisionWrites []uuid.UUID
+	// jobsDeleted is every execution whose workload was deleted, in order.
+	jobsDeleted []uuid.UUID
+	logs        []activity.WriteExecutionLogParams
 	runLog      []activity.AppendRunLogParams
 	// failing names the executions whose agent step fails.
 	failing map[rowKey]bool
@@ -111,6 +118,7 @@ func (r *nodeRows) runLogOf(label string) []string {
 func (r *nodeRows) decision(_ context.Context, p activity.GetNodeDecisionParams) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.decisionReads = append(r.decisionReads, p.NodeExecutionID)
 	key, ok := r.keyOf[p.NodeExecutionID]
 	if !ok {
 		return "", fmt.Errorf("node execution not found: %s", p.NodeExecutionID)
@@ -119,6 +127,27 @@ func (r *nodeRows) decision(_ context.Context, p activity.GetNodeDecisionParams)
 		return d, nil
 	}
 	return "no_decision", nil
+}
+
+func (r *nodeRows) setDecision(_ context.Context, p activity.SetNodeDecisionParams) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.decisionWrites = append(r.decisionWrites, p.NodeExecutionID)
+	return nil
+}
+
+func (r *nodeRows) deleteJob(_ context.Context, p activity.DeleteAgentJobParams) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.jobsDeleted = append(r.jobsDeleted, p.NodeExecutionID)
+	return nil
+}
+
+func (r *nodeRows) writeLog(_ context.Context, p activity.WriteExecutionLogParams) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.logs = append(r.logs, p)
+	return nil
 }
 
 func (r *nodeRows) updateStatus(_ context.Context, p activity.UpdateNodeExecStatusParams) error {
@@ -167,6 +196,57 @@ func (r *nodeRows) finishOrder() []uuid.UUID {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]uuid.UUID(nil), r.finished...)
+}
+
+// statusesOf is every status written for exec, in order.
+func (r *nodeRows) statusesOf(exec uuid.UUID) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var statuses []string
+	for _, p := range r.statuses {
+		if p.NodeExecutionID == exec {
+			statuses = append(statuses, p.Status)
+		}
+	}
+	return statuses
+}
+
+// decisionReadsOf is every execution of node whose decision was read, in order.
+func (r *nodeRows) decisionReadsOf(node uuid.UUID) []uuid.UUID {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var execs []uuid.UUID
+	for _, exec := range r.decisionReads {
+		if r.keyOf[exec].node == node {
+			execs = append(execs, exec)
+		}
+	}
+	return execs
+}
+
+func (r *nodeRows) writtenDecisions() []uuid.UUID {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]uuid.UUID(nil), r.decisionWrites...)
+}
+
+func (r *nodeRows) deletedJobs() []uuid.UUID {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]uuid.UUID(nil), r.jobsDeleted...)
+}
+
+// logsOf is exec's execution log, as "level: message" in the order it was written.
+func (r *nodeRows) logsOf(exec uuid.UUID) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var lines []string
+	for _, p := range r.logs {
+		if p.NodeExecutionID == exec {
+			lines = append(lines, p.Level+": "+p.Message)
+		}
+	}
+	return lines
 }
 
 func (r *nodeRows) failures(exec uuid.UUID) []string {
@@ -219,26 +299,70 @@ func (s *DAGExecutorTestSuite) fakeNodeRows(runID uuid.UUID, snapshot string, he
 
 	s.env.OnActivity("InitRunLog", mock.Anything, mock.Anything).Return(nil).Maybe()
 	s.env.OnActivity("AppendRunLog", mock.Anything, mock.Anything).Return(r.appendRunLog).Maybe()
-	s.env.OnActivity("WriteExecutionLog", mock.Anything, mock.Anything).Return(nil).Maybe()
+	s.env.OnActivity("WriteExecutionLog", mock.Anything, mock.Anything).Return(r.writeLog).Maybe()
 	s.env.OnActivity("SetTraversedEdges", mock.Anything, mock.Anything).Return(nil).Maybe()
-	s.env.OnActivity("SetNodeDecision", mock.Anything, mock.Anything).Return(nil).Maybe()
+	s.env.OnActivity("SetNodeDecision", mock.Anything, mock.Anything).Return(r.setDecision).Maybe()
 	s.env.OnActivity("LoadPredecessorInputs", mock.Anything, mock.Anything).Return(map[string]string{}, nil).Maybe()
 	s.env.OnActivity("LoadRequiredInputArtifacts", mock.Anything, mock.Anything).Return(activity.LoadRequiredInputArtifactsResult{}, nil).Maybe()
 	s.env.OnActivity("LoadReviewHistoryJSON", mock.Anything, mock.Anything).Return("[]", nil).Maybe()
 	s.env.OnActivity("FetchPodLogs", mock.Anything, mock.Anything).Return("", nil).Maybe()
-	s.env.OnActivity("DeleteAgentJob", mock.Anything, mock.Anything).Return(nil).Maybe()
+	s.env.OnActivity("DeleteAgentJob", mock.Anything, mock.Anything).Return(r.deleteJob).Maybe()
 	s.env.OnActivity("CleanupRunBranches", mock.Anything, mock.Anything).Return(activity.BranchCleanupResult{}, nil).Maybe()
 	return r
+}
+
+// withSupervisorEdges adds the edges a template's Supervisor is given when the template is saved:
+// an `escalate` edge from every agent node to it, and a `route:<label>` edge from it to every
+// other node but End.
+func (s *DAGExecutorTestSuite) withSupervisorEdges(snapshot string) string {
+	var doc map[string]interface{}
+	s.Require().NoError(json.Unmarshal([]byte(snapshot), &doc))
+	nodes, _ := doc["nodes"].([]interface{})
+	edges, _ := doc["edges"].([]interface{})
+	marked := func(n map[string]interface{}, key string) bool {
+		co, _ := n["configOverrides"].(map[string]interface{})
+		return co[key] == true
+	}
+
+	hub := ""
+	for _, raw := range nodes {
+		if n := raw.(map[string]interface{}); marked(n, RoutingHubKey) {
+			hub = n["templateNodeId"].(string)
+		}
+	}
+	s.Require().NotEmpty(hub, "the snapshot declares no Supervisor")
+	for _, raw := range nodes {
+		n := raw.(map[string]interface{})
+		id := n["templateNodeId"].(string)
+		if id == hub {
+			continue
+		}
+		if t := n["executorType"]; t == "ai" || t == "both" {
+			edges = append(edges, map[string]interface{}{
+				"sourceNodeId": id, "targetNodeId": hub, "condition": EscalateDecision, "kind": "escalate"})
+		}
+		if !marked(n, EndKey) {
+			edges = append(edges, map[string]interface{}{
+				"sourceNodeId": hub, "targetNodeId": id, "condition": "route:" + n["label"].(string), "kind": "re_route"})
+		}
+	}
+	doc["edges"] = edges
+	out, err := json.Marshal(doc)
+	s.Require().NoError(err)
+	return string(out)
 }
 
 // diamond is start → {a, b} → join, every edge unconditional and every node an AI node.
 type diamond struct {
 	runID, start, a, b, join uuid.UUID
-	rows                     *nodeRows
+	// edges are start→a, start→b, a→join and b→join, in snapshot order.
+	edges [4]uuid.UUID
+	rows  *nodeRows
 }
 
 func (s *DAGExecutorTestSuite) newDiamond() diamond {
-	d := diamond{runID: s.dagRunID(), start: uuid.New(), a: uuid.New(), b: uuid.New(), join: uuid.New()}
+	d := diamond{runID: s.dagRunID(), start: uuid.New(), a: uuid.New(), b: uuid.New(), join: uuid.New(),
+		edges: [4]uuid.UUID{uuid.New(), uuid.New(), uuid.New(), uuid.New()}}
 	snapshot := `{
 		"nodes": [
 			{"templateNodeId": "` + d.start.String() + `", "label": "start", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true},
@@ -247,10 +371,10 @@ func (s *DAGExecutorTestSuite) newDiamond() diamond {
 			{"templateNodeId": "` + d.join.String() + `", "label": "join", "executorType": "ai", "timeoutSeconds": 1800}
 		],
 		"edges": [
-			{"sourceNodeId": "` + d.start.String() + `", "targetNodeId": "` + d.a.String() + `"},
-			{"sourceNodeId": "` + d.start.String() + `", "targetNodeId": "` + d.b.String() + `"},
-			{"sourceNodeId": "` + d.a.String() + `", "targetNodeId": "` + d.join.String() + `"},
-			{"sourceNodeId": "` + d.b.String() + `", "targetNodeId": "` + d.join.String() + `"}
+			{"templateEdgeId": "` + d.edges[0].String() + `", "sourceNodeId": "` + d.start.String() + `", "targetNodeId": "` + d.a.String() + `", "kind": "forward"},
+			{"templateEdgeId": "` + d.edges[1].String() + `", "sourceNodeId": "` + d.start.String() + `", "targetNodeId": "` + d.b.String() + `", "kind": "forward"},
+			{"templateEdgeId": "` + d.edges[2].String() + `", "sourceNodeId": "` + d.a.String() + `", "targetNodeId": "` + d.join.String() + `", "kind": "forward"},
+			{"templateEdgeId": "` + d.edges[3].String() + `", "sourceNodeId": "` + d.b.String() + `", "targetNodeId": "` + d.join.String() + `", "kind": "forward"}
 		]
 	}`
 	d.rows = s.fakeNodeRows(d.runID, snapshot, nil)
@@ -279,26 +403,64 @@ func (s *DAGExecutorTestSuite) TestFanInJoinIsCreatedAndRunOnce() {
 	s.Equal("completed", d.rows.finalRunStatus())
 }
 
+// TestEdgeStatesAreReportedWhenTheyChange: the run reports its edge states each time a completion
+// changes them, and only then, ending with every edge of the finished diamond arrived.
+func (s *DAGExecutorTestSuite) TestEdgeStatesAreReportedWhenTheyChange() {
+	d := s.newDiamond()
+
+	s.runDAG(d.runID)
+
+	reports := s.reportedEdgeStates()
+	s.Require().NotEmpty(reports)
+	for i, report := range reports {
+		s.Equal(d.runID, report.RunID)
+		if i > 0 {
+			s.NotEqual(reports[i-1].Edges, report.Edges, "report %d repeats the one before it", i)
+		}
+	}
+	var allArrived []state.EdgeStateEntry
+	for _, id := range d.edges {
+		allArrived = append(allArrived, state.EdgeStateEntry{TemplateEdgeID: id, State: "arrived"})
+	}
+	s.Equal(allArrived, reports[len(reports)-1].Edges)
+	s.Equal("completed", d.rows.finalRunStatus())
+}
+
+// TestAFailedEdgeStateReportLeavesTheRunGoing: edge states are only displayed, so a report the API
+// refuses is logged and the run completes as it would have.
+func (s *DAGExecutorTestSuite) TestAFailedEdgeStateReportLeavesTheRunGoing() {
+	d := s.newDiamond()
+	s.edgeReportErr = temporal.NewNonRetryableApplicationError("api error 500", "APIError", nil)
+
+	s.runDAG(d.runID)
+
+	s.NotEmpty(s.reportedEdgeStates())
+	s.Equal([]uuid.UUID{d.rows.row(d.join, 1)}, d.rows.ranWith(d.join))
+	s.Equal("completed", d.rows.finalRunStatus())
+}
+
 // TestFanInJoinInsideALoopIsCreatedOncePerPass: a join re-activated by a loop is pending at
 // iteration 2 when its second predecessor fires. That activation must leave it alone too; it
 // would otherwise create iteration 1 again, a row the first pass already holds.
 func (s *DAGExecutorTestSuite) TestFanInJoinInsideALoopIsCreatedOncePerPass() {
 	runID := s.dagRunID()
-	start, a, b, join := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	start, a, b, join, end := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	snapshot := `{
 		"nodes": [
 			{"templateNodeId": "` + start.String() + `", "label": "start", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true},
 			{"templateNodeId": "` + a.String() + `", "label": "a", "executorType": "ai", "timeoutSeconds": 1800},
 			{"templateNodeId": "` + b.String() + `", "label": "b", "executorType": "ai", "timeoutSeconds": 1800},
-			{"templateNodeId": "` + join.String() + `", "label": "join", "executorType": "ai", "timeoutSeconds": 1800, "configOverrides": {"terminal_decisions": ["approved"]}}
+			{"templateNodeId": "` + join.String() + `", "label": "join", "executorType": "ai", "timeoutSeconds": 1800},
+			` + endNodeJSON(end) + `
 		],
 		"edges": [
-			{"sourceNodeId": "` + start.String() + `", "targetNodeId": "` + a.String() + `"},
-			{"sourceNodeId": "` + start.String() + `", "targetNodeId": "` + b.String() + `"},
-			{"sourceNodeId": "` + a.String() + `", "targetNodeId": "` + join.String() + `"},
-			{"sourceNodeId": "` + b.String() + `", "targetNodeId": "` + join.String() + `"},
-			{"sourceNodeId": "` + join.String() + `", "targetNodeId": "` + a.String() + `", "condition": "rejected"},
-			{"sourceNodeId": "` + join.String() + `", "targetNodeId": "` + b.String() + `", "condition": "rejected"}
+			{"sourceNodeId": "` + start.String() + `", "targetNodeId": "` + a.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + start.String() + `", "targetNodeId": "` + b.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + a.String() + `", "targetNodeId": "` + join.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + b.String() + `", "targetNodeId": "` + join.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + join.String() + `", "targetNodeId": "` + a.String() + `", "condition": "rejected", "kind": "send_back"},
+			{"sourceNodeId": "` + join.String() + `", "targetNodeId": "` + b.String() + `", "condition": "rejected", "kind": "send_back"},
+			{"sourceNodeId": "` + join.String() + `", "targetNodeId": "` + end.String() + `", "condition": "approved", "kind": "end"}
 		]
 	}`
 	rows := s.fakeNodeRows(runID, snapshot, nil)
@@ -314,32 +476,35 @@ func (s *DAGExecutorTestSuite) TestFanInJoinInsideALoopIsCreatedOncePerPass() {
 	s.Equal("completed", rows.finalRunStatus())
 }
 
-// TestSupervisorRouteToAPendingTargetStillBypassesItsPredecessors: final_approval is already
-// pending, activated by code_review and waiting on test, when the Supervisor routes to it.
-// The route creates nothing, but it must still release final_approval from waiting on test,
-// which this graph holds running for an hour.
-func (s *DAGExecutorTestSuite) TestSupervisorRouteToAPendingTargetStillBypassesItsPredecessors() {
+// TestSupervisorRouteToAPendingTargetWaitsForItsRunningPredecessor: final_approval is already
+// pending, activated by code_review and waiting on test, when the Supervisor routes to it. The route
+// creates nothing and releases nothing: final_approval still waits for test, which this graph holds
+// running for an hour.
+func (s *DAGExecutorTestSuite) TestSupervisorRouteToAPendingTargetWaitsForItsRunningPredecessor() {
 	runID := s.dagRunID()
 	implement, codeReview, test, triage := uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	finalApproval, supervisor := uuid.New(), uuid.New()
+	finalApproval, supervisor, end := uuid.New(), uuid.New(), uuid.New()
 	execSupervisor := uuid.New()
 	snapshot := `{
 		"nodes": [
 			{"templateNodeId": "` + implement.String() + `", "label": "implement", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true},
 			{"templateNodeId": "` + codeReview.String() + `", "label": "code_review", "executorType": "ai", "timeoutSeconds": 1800},
-			{"templateNodeId": "` + test.String() + `", "label": "test", "executorType": "ai", "timeoutSeconds": 7200, "configOverrides": {"terminal_decisions": ["no_decision"]}},
+			{"templateNodeId": "` + test.String() + `", "label": "test", "executorType": "ai", "timeoutSeconds": 7200},
 			{"templateNodeId": "` + triage.String() + `", "label": "triage", "executorType": "ai", "timeoutSeconds": 1800},
 			{"templateNodeId": "` + finalApproval.String() + `", "label": "final_approval", "executorType": "ai", "timeoutSeconds": 1800},
-			{"templateNodeId": "` + supervisor.String() + `", "label": "supervisor", "executorType": "human", "timeoutSeconds": 3600, "configOverrides": {"routing_hub": true}}
+			{"templateNodeId": "` + supervisor.String() + `", "label": "supervisor", "executorType": "human", "timeoutSeconds": 3600, "configOverrides": {"routing_hub": true}},
+			` + endNodeJSON(end) + `
 		],
 		"edges": [
-			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + codeReview.String() + `"},
-			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + test.String() + `"},
-			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + triage.String() + `"},
-			{"sourceNodeId": "` + codeReview.String() + `", "targetNodeId": "` + finalApproval.String() + `"},
-			{"sourceNodeId": "` + test.String() + `", "targetNodeId": "` + finalApproval.String() + `", "condition": "approved"}
+			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + codeReview.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + test.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + implement.String() + `", "targetNodeId": "` + triage.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + codeReview.String() + `", "targetNodeId": "` + finalApproval.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + test.String() + `", "targetNodeId": "` + finalApproval.String() + `", "condition": "approved", "kind": "forward"},
+			{"sourceNodeId": "` + test.String() + `", "targetNodeId": "` + end.String() + `", "condition": "no_decision", "kind": "end"}
 		]
 	}`
+	snapshot = s.withSupervisorEdges(snapshot)
 	// Workflow-clock order: code_review activates final_approval at once; triage escalates a
 	// minute later; test finishes an hour in.
 	rows := s.fakeNodeRows(runID, snapshot, map[uuid.UUID]time.Duration{
@@ -361,8 +526,7 @@ func (s *DAGExecutorTestSuite) TestSupervisorRouteToAPendingTargetStillBypassesI
 	s.Equal([]int{1}, rows.createAttempts(finalApproval), "the route reuses the pending execution")
 	s.Equal([]uuid.UUID{rows.row(finalApproval, 1)}, rows.ranWith(finalApproval))
 	order := rows.finishOrder()
-	s.Less(indexOf(order, finalApproval), indexOf(order, test),
-		"final_approval runs while test is still running: the Supervisor's route released it")
+	s.Less(indexOf(order, test), indexOf(order, finalApproval), "final_approval waits for test")
 	s.Equal("completed", rows.finalRunStatus())
 }
 
@@ -385,7 +549,7 @@ func (s *DAGExecutorTestSuite) refusedTargetRun() (runID, nodeA, nodeB uuid.UUID
 			{"templateNodeId": "` + nodeB.String() + `", "label": "B", "executorType": "ai", "timeoutSeconds": 1800}
 		],
 		"edges": [
-			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `"}
+			{"sourceNodeId": "` + nodeA.String() + `", "targetNodeId": "` + nodeB.String() + `", "kind": "forward"}
 		]
 	}`
 	rows = s.fakeNodeRows(runID, snapshot, nil)
@@ -438,63 +602,37 @@ func (s *DAGExecutorTestSuite) TestRefusedTargetCreateRecordsTheFailureInTheRunL
 	s.Equal("completed: ", entries[2])
 }
 
-// failedTarget is entry → {target, side, triage}; side → hand --approved--> target. target runs as
-// soon as entry completes, since hand is not activated yet, and fails. side holds a minute, so
-// hand is activated only after that; triage holds two, so a decision it reaches comes later still.
-// handHold, when set, keeps hand running that long. target is also a self-looping review node
-// (--rejected--> target) whose model depends on its review pass.
+// failedTarget is entry → {target, triage}. target runs as soon as entry completes and fails;
+// triage holds two minutes, so a decision it reaches comes later. target is also a self-looping
+// review node (--rejected--> target) whose model depends on its review pass.
 type failedTarget struct {
-	runID, entry, target, side, hand, triage, supervisor uuid.UUID
-	rows                                                 *nodeRows
+	runID, entry, target, triage, supervisor uuid.UUID
+	rows                                     *nodeRows
 }
 
-func (s *DAGExecutorTestSuite) newFailedTarget(handHold time.Duration) failedTarget {
-	f := failedTarget{runID: s.dagRunID(), entry: uuid.New(), target: uuid.New(), side: uuid.New(),
-		hand: uuid.New(), triage: uuid.New(), supervisor: uuid.New()}
+func (s *DAGExecutorTestSuite) newFailedTarget() failedTarget {
+	f := failedTarget{runID: s.dagRunID(), entry: uuid.New(), target: uuid.New(), triage: uuid.New(),
+		supervisor: uuid.New()}
+	end := uuid.New()
 	snapshot := `{
 		"nodes": [
 			{"templateNodeId": "` + f.entry.String() + `", "label": "entry", "executorType": "ai", "timeoutSeconds": 1800, "isEntrypoint": true},
-			{"templateNodeId": "` + f.target.String() + `", "label": "target", "executorType": "ai", "timeoutSeconds": 1800, "model": "static-model", "configOverrides": {"model_first_iteration": "first-pass-model", "model_subsequent_iteration": "later-pass-model", "terminal_decisions": ["no_decision"]}},
-			{"templateNodeId": "` + f.side.String() + `", "label": "side", "executorType": "ai", "timeoutSeconds": 1800},
-			{"templateNodeId": "` + f.hand.String() + `", "label": "hand", "executorType": "ai", "timeoutSeconds": 7200, "configOverrides": {"terminal_decisions": ["no_decision"]}},
+			{"templateNodeId": "` + f.target.String() + `", "label": "target", "executorType": "ai", "timeoutSeconds": 1800, "model": "static-model", "configOverrides": {"model_first_iteration": "first-pass-model", "model_subsequent_iteration": "later-pass-model"}},
 			{"templateNodeId": "` + f.triage.String() + `", "label": "triage", "executorType": "ai", "timeoutSeconds": 1800},
-			{"templateNodeId": "` + f.supervisor.String() + `", "label": "supervisor", "executorType": "human", "timeoutSeconds": 3600, "configOverrides": {"routing_hub": true}}
+			{"templateNodeId": "` + f.supervisor.String() + `", "label": "supervisor", "executorType": "human", "timeoutSeconds": 3600, "configOverrides": {"routing_hub": true}},
+			` + endNodeJSON(end) + `
 		],
 		"edges": [
-			{"sourceNodeId": "` + f.entry.String() + `", "targetNodeId": "` + f.target.String() + `"},
-			{"sourceNodeId": "` + f.entry.String() + `", "targetNodeId": "` + f.side.String() + `"},
-			{"sourceNodeId": "` + f.entry.String() + `", "targetNodeId": "` + f.triage.String() + `"},
-			{"sourceNodeId": "` + f.side.String() + `", "targetNodeId": "` + f.hand.String() + `"},
-			{"sourceNodeId": "` + f.hand.String() + `", "targetNodeId": "` + f.target.String() + `", "condition": "approved"},
-			{"sourceNodeId": "` + f.target.String() + `", "targetNodeId": "` + f.target.String() + `", "condition": "rejected"}
+			{"sourceNodeId": "` + f.entry.String() + `", "targetNodeId": "` + f.target.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + f.entry.String() + `", "targetNodeId": "` + f.triage.String() + `", "kind": "forward"},
+			{"sourceNodeId": "` + f.target.String() + `", "targetNodeId": "` + f.target.String() + `", "condition": "rejected", "kind": "send_back"},
+			{"sourceNodeId": "` + f.target.String() + `", "targetNodeId": "` + end.String() + `", "condition": "no_decision", "kind": "end"}
 		]
 	}`
-	held := map[uuid.UUID]time.Duration{f.side: time.Minute, f.triage: 2 * time.Minute}
-	if handHold > 0 {
-		held[f.hand] = handHold
-	}
-	f.rows = s.fakeNodeRows(f.runID, snapshot, held)
+	snapshot = s.withSupervisorEdges(snapshot)
+	f.rows = s.fakeNodeRows(f.runID, snapshot, map[uuid.UUID]time.Duration{f.triage: 2 * time.Minute})
 	f.rows.failing[rowKey{f.target, 1}] = true
 	return f
-}
-
-// TestOrdinaryPredecessorLeavesAFailedTargetToItsOperator: target failed before hand, its other
-// predecessor, completed. hand's activation creates nothing and fails nothing: target waits for
-// its operator, and retrying it runs it once more.
-func (s *DAGExecutorTestSuite) TestOrdinaryPredecessorLeavesAFailedTargetToItsOperator() {
-	f := s.newFailedTarget(0)
-	f.rows.decisions[rowKey{f.hand, 1}] = "approved"
-	s.env.RegisterDelayedCallback(func() {
-		s.env.SignalWorkflow(SignalRetryNode, RetryNodeSignal{TemplateNodeID: f.target.String()})
-	}, time.Hour)
-
-	s.runDAG(f.runID)
-
-	s.Empty(f.rows.failures(f.rows.row(f.hand, 1)), "hand is not failed for target's failure")
-	s.Equal([]int{1, 2}, f.rows.createAttempts(f.target), "only the operator's retry creates target again")
-	s.Equal([]uuid.UUID{f.rows.row(f.target, 1), f.rows.row(f.target, 2)}, f.rows.ranWith(f.target))
-	s.Contains(f.rows.runStatuses, "awaiting_retry")
-	s.Equal("completed", f.rows.finalRunStatus())
 }
 
 // routeToFailedTarget has triage escalate two minutes in and the Supervisor route to target.
@@ -513,9 +651,9 @@ func (s *DAGExecutorTestSuite) routeToFailedTarget(f failedTarget) {
 
 // TestSupervisorRouteToAFailedTargetRunsItAgain: triage escalates after target failed, and the
 // Supervisor routes to target. The route runs it again as an operator retry would: at the next
-// iteration but the same review pass, released from hand, which is still running.
+// iteration but the same review pass.
 func (s *DAGExecutorTestSuite) TestSupervisorRouteToAFailedTargetRunsItAgain() {
-	f := s.newFailedTarget(time.Hour)
+	f := s.newFailedTarget()
 	s.routeToFailedTarget(f)
 
 	s.runDAG(f.runID)
@@ -525,51 +663,15 @@ func (s *DAGExecutorTestSuite) TestSupervisorRouteToAFailedTargetRunsItAgain() {
 	s.Equal([]uuid.UUID{f.rows.row(f.target, 1), f.rows.row(f.target, 2)}, f.rows.ranWith(f.target))
 	s.Equal("first-pass-model", f.rows.model(f.target, 1))
 	s.Equal("first-pass-model", f.rows.model(f.target, 2), "a re-run of the first review pass is not a second pass")
-	order := f.rows.finishOrder()
-	s.Less(indexOf(order, f.target), indexOf(order, f.hand), "target re-runs while hand is still running")
 	s.NotContains(f.rows.runStatuses, "awaiting_retry")
 	s.Equal("completed", f.rows.finalRunStatus())
-}
-
-// TestActivateTargetOnceVersionCheckAdmitsPreMarkerHistories pins the range the pending-target
-// skip passes to GetVersion for "activate-target-once". Its minimum must stay DefaultVersion: a
-// history recorded before the marker created the join twice, and must still replay.
-func (s *DAGExecutorTestSuite) TestActivateTargetOnceVersionCheckAdmitsPreMarkerHistories() {
-	d := s.newDiamond()
-	// Not .Maybe(): AfterTest's AssertExpectations is what fails a fan-in that skips this call.
-	s.env.OnGetVersion("activate-target-once", workflow.DefaultVersion, workflow.Version(1)).Return(workflow.Version(1)).Once()
-
-	s.runDAG(d.runID)
-
-	s.Equal([]int{1}, d.rows.createAttempts(d.join))
-	s.Equal("completed", d.rows.finalRunStatus())
-}
-
-// TestPreMarkerHistoryKeepsTheDuplicateActivation: under DefaultVersion, which a history recorded
-// before the marker reads, the second activation schedules the join's create again and ignores
-// its refusal, exactly as such a history recorded it. Changing either replays as non-determinism.
-func (s *DAGExecutorTestSuite) TestPreMarkerHistoryKeepsTheDuplicateActivation() {
-	d := s.newDiamond()
-	s.env.OnGetVersion("activate-target-once", workflow.DefaultVersion, workflow.Version(1)).Return(workflow.DefaultVersion)
-
-	s.runDAG(d.runID)
-
-	// The second create is retried by the activity's own policy, three attempts in all.
-	s.Equal([]int{1, 1, 1, 1}, d.rows.createAttempts(d.join))
-	s.Equal([]uuid.UUID{uuid.Nil}, d.rows.ranWith(d.join), "the join runs under the nil id the ignored refusal left")
-	for _, pred := range []uuid.UUID{d.a, d.b} {
-		for _, msg := range d.rows.failures(d.rows.row(pred, 1)) {
-			s.False(strings.Contains(msg, "activate"), "no predecessor is failed for the refused create: %s", msg)
-		}
-	}
-	s.Equal("failed", d.rows.finalRunStatus())
 }
 
 // TestSupervisorRouteToAFailedLaterReviewPassKeepsIt: target's first pass completes "rejected",
 // so its self-loop runs a second review pass, which fails. The Supervisor's re-run of it is still
 // the second pass, not a first one.
 func (s *DAGExecutorTestSuite) TestSupervisorRouteToAFailedLaterReviewPassKeepsIt() {
-	f := s.newFailedTarget(time.Hour)
+	f := s.newFailedTarget()
 	f.rows.failing[rowKey{f.target, 1}] = false
 	f.rows.failing[rowKey{f.target, 2}] = true
 	f.rows.decisions[rowKey{f.target, 1}] = "rejected"

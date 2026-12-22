@@ -168,7 +168,6 @@ class RunServiceRunQuotaTest {
                 null, // taskSettlement
                 mock(GateRecheckService.class),
                 mock(GateFinalizeService.class),
-                null, // storySpecService
                 new com.choruskube.core.runtime.AgentRuntimeCatalog(
                         new com.choruskube.core.runtime.AgentRuntimeProperties(
                                 "claude-code",
@@ -176,7 +175,8 @@ class RunServiceRunQuotaTest {
                                         "claude-code",
                                         new com.choruskube.core.runtime.AgentRuntimeProperties.Entry(
                                                 "anthropic", java.util.List.of("repo_sessions"))))),
-                new com.choruskube.core.runtime.RuntimeCapabilityPreflight(snapshotBuilder));
+                new com.choruskube.core.runtime.RuntimeCapabilityPreflight(snapshotBuilder),
+                null); // storyRunTasks
     }
 
     @AfterEach

@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.tuple;
 
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.StorySpecFixtures;
+import com.choruskube.core.TaskRunFixtures;
 import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.dto.CreateDependencyRequest;
 import com.choruskube.core.dto.DependencyEdgeResponse;
@@ -20,7 +21,6 @@ import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.ForbiddenException;
 import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.model.GitRepo;
-import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.RunPullRequest;
 import com.choruskube.core.model.Task;
 import com.choruskube.core.model.TaskGithubIssue;
@@ -29,7 +29,6 @@ import com.choruskube.core.model.enums.GithubIssueState;
 import com.choruskube.core.model.enums.Readiness;
 import com.choruskube.core.model.enums.WorkItemStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
-import com.choruskube.core.repository.AutopilotRepository;
 import com.choruskube.core.repository.GitRepoRepository;
 import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.RunPullRequestRepository;
@@ -38,20 +37,15 @@ import com.choruskube.core.repository.TaskRepository;
 import com.choruskube.core.repository.WorkItemDependencyRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import com.choruskube.core.util.RepoNameUtil;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowStub;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -61,13 +55,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.annotation.Transactional;
-import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
-import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
-import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
-import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 @Transactional
 public class DefaultTaskServiceTest extends SharedContextTest {
@@ -103,9 +92,6 @@ public class DefaultTaskServiceTest extends SharedContextTest {
     private RunPullRequestRepository prRepo;
 
     @Autowired
-    private AutopilotRepository autopilotRepo;
-
-    @Autowired
     private TaskGithubIssueRepository taskGithubIssueRepository;
 
     @Autowired
@@ -119,9 +105,6 @@ public class DefaultTaskServiceTest extends SharedContextTest {
 
     @MockitoBean
     private S3Client s3Client;
-
-    @MockitoSpyBean
-    private StorySpecService specService;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -228,8 +211,7 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         StoryResponse story = makeStory(r.getId());
         TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
 
-        TaskResponse started = service.start(task.id());
-        assertThat(started.status()).isEqualTo("in_progress");
+        linkRun(task.id(), "running");
 
         assertThatThrownBy(() -> service.update(task.id(), new TaskRequest("New", "D")))
                 .isInstanceOf(ConflictException.class);
@@ -254,7 +236,7 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         GitRepo r = makeRepo("https://github.com/test/task-delete-blocked.git");
         StoryResponse story = makeStory(r.getId());
         TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        service.start(task.id());
+        linkRun(task.id(), "running");
 
         assertThatThrownBy(() -> service.delete(task.id())).isInstanceOf(ConflictException.class);
     }
@@ -264,7 +246,7 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         GitRepo r = makeRepo("https://github.com/test/task-delete-keeps-run.git");
         StoryResponse story = makeStory(r.getId());
         TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        UUID runId = service.start(task.id()).latestRunId();
+        UUID runId = linkRun(task.id(), "running");
         markRunTerminal(runId, WorkflowRunStatus.cancelled);
         service.updateStatus(task.id(), WorkItemStatus.backlog, null, null);
 
@@ -277,310 +259,7 @@ public class DefaultTaskServiceTest extends SharedContextTest {
                 .containsOnlyNulls();
     }
 
-    @Test
-    void start_backlogTask_createsRunAndTransitionsToInProgress() {
-        GitRepo r = makeRepo("https://github.com/test/task-start.git");
-        StoryResponse story = makeStory(r.getId());
-        TaskResponse task = service.create(story.id(), new TaskRequest("Add health check", "Desc"));
-
-        TaskResponse started = service.start(task.id());
-
-        assertThat(started.status()).isEqualTo("in_progress");
-        assertThat(started.latestRunId()).isNotNull();
-
-        WorkflowRun run = runRepo.findById(started.latestRunId()).orElseThrow();
-        assertThat(run.getTaskId()).isEqualTo(task.id());
-    }
-
-    @Test
-    void start_composesFeatureRequestWithParentStoryAndEpic() throws Exception {
-        GitRepo r = makeRepo("https://github.com/test/task-feature-request-enriched.git");
-        EpicResponse epic = epicService.create(
-                new EpicRequest("Ship the widget", "Epic desc", "Because customers asked for it", r.getId()), null);
-        StoryResponse story = designedStory(epic.id(), "Widget backend", "Story desc");
-        TaskResponse task = service.create(story.id(), new TaskRequest("Add health check", "Task desc"));
-
-        TaskResponse started = service.start(task.id());
-
-        String featureRequest = featureRequestOf(started);
-        assertThat(featureRequest).contains("Add health check", "Task desc");
-        assertThat(featureRequest).contains("Widget backend", "Story desc");
-        assertThat(featureRequest).contains("Ship the widget", "Epic desc", "Because customers asked for it");
-    }
-
-    @Test
-    void start_taskSectionRemainsLead() throws Exception {
-        GitRepo r = makeRepo("https://github.com/test/task-feature-request-lead.git");
-        EpicResponse epic =
-                epicService.create(new EpicRequest("Epic title", "Epic desc", "Motivation", r.getId()), null);
-        StoryResponse story = designedStory(epic.id(), "Story title", "Story desc");
-        TaskResponse task = service.create(story.id(), new TaskRequest("Task title", "Task desc"));
-
-        TaskResponse started = service.start(task.id());
-
-        assertThat(featureRequestOf(started)).startsWith("## Task title");
-        assertThat(featureRequestOf(started)).contains("## Parent context");
-    }
-
-    @Test
-    void start_omitsBlankParentFields() throws Exception {
-        GitRepo r = makeRepo("https://github.com/test/task-feature-request-blank.git");
-        // Epic motivation null, Story description blank — neither should surface as a literal
-        // "null" or an empty header; the fields that ARE present must still come through.
-        EpicResponse epic = epicService.create(new EpicRequest("Epic title", "Epic desc", null, r.getId()), null);
-        StoryResponse story = designedStory(epic.id(), "Story title", "");
-        TaskResponse task = service.create(story.id(), new TaskRequest("Task title", "Task desc"));
-
-        TaskResponse started = service.start(task.id());
-
-        String featureRequest = featureRequestOf(started);
-        assertThat(featureRequest).doesNotContain("null");
-        // No blank description body between the two headers: the Story subsection is exactly the
-        // header with nothing else, directly followed by the Epic header.
-        assertThat(featureRequest).contains("### Story: Story title\n\n### Epic: Epic title");
-        assertThat(featureRequest).contains("Epic desc");
-    }
-
-    @Test
-    void start_autopilotPath_isAlsoEnriched() throws Exception {
-        GitRepo r = makeRepo("https://github.com/test/task-feature-request-autopilot.git");
-        EpicResponse epic =
-                epicService.create(new EpicRequest("Epic title", "Epic desc", "Motivation", r.getId()), null);
-        StoryResponse story = designedStory(epic.id(), "Story title", "Story desc");
-        TaskResponse task = service.create(story.id(), new TaskRequest("Task title", "Task desc"));
-
-        TaskResponse started = service.startForAutopilot(task.id(), makeAutopilot());
-
-        String featureRequest = featureRequestOf(started);
-        assertThat(featureRequest).startsWith("## Task title");
-        assertThat(featureRequest).contains("### Story: Story title", "Story desc");
-        assertThat(featureRequest).contains("### Epic: Epic title", "Epic desc", "Motivation");
-    }
-
-    /** Re-fetches the started run and pulls its {@code feature_request} input back out of the
-     * persisted {@code inputs} JSON — {@link WorkflowRun#getInputs()} returns that JSON as a raw
-     * string, not a parsed structure. */
-    private String featureRequestOf(TaskResponse started) throws Exception {
-        WorkflowRun run = runRepo.findById(started.latestRunId()).orElseThrow();
-        return new ObjectMapper()
-                .readTree(run.getInputs())
-                .get("feature_request")
-                .asText();
-    }
-
-    @Test
-    void start_manualPath_leavesAttributionNull() {
-        // autopilot_id is the attribution column that tells the Autopilot which in-flight runs are
-        // its own (slot accounting) and which failures count against it. A human-driven start must
-        // never claim one of its slots.
-        GitRepo r = makeRepo("https://github.com/test/task-manual-no-attribution.git");
-        StoryResponse story = makeStory(r.getId());
-        TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-
-        TaskResponse started = service.start(task.id());
-
-        assertThat(runRepo.findById(started.latestRunId()).orElseThrow().getAutopilotId())
-                .isNull();
-    }
-
-    @Test
-    void start_blockedTask_throwsConflictNamingTheBlocker() {
-        // Readiness is enforced, not merely displayed: starting a blocked Task
-        // would clone a base branch missing its blocker's work. Supersedes the earlier
-        // characterization that blocking was informational only. The escape hatch is editing the
-        // dependency, not bypassing this check.
-        GitRepo r = makeRepo("https://github.com/test/task-start-gated.git");
-        StoryResponse story = makeStory(r.getId());
-        TaskResponse blocker = service.create(story.id(), new TaskRequest("Set up the schema", "D"));
-        TaskResponse task = service.create(story.id(), new TaskRequest("Blocked task", "D"));
-        dependencyService.create(new CreateDependencyRequest("task", blocker.id(), "task", task.id()));
-
-        assertThatThrownBy(() -> service.start(task.id()))
-                .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("Set up the schema");
-
-        assertThat(service.get(task.id()).status()).isEqualTo("backlog");
-    }
-
-    @Test
-    void start_blockedSolelyByBlockedStory_throwsConflictNamingStorysBlocker() {
-        // describeBlockers walks the Task, its Story, AND its Epic (not just the Task itself): a
-        // Task with no direct blocker of its own can still be BLOCKED purely through the
-        // containment cascade from its own Story, and the rejection must still name that Story's
-        // actual root-cause blocker rather than falling back to a generic message.
-        GitRepo r = makeRepo("https://github.com/test/task-start-story-gated.git");
-        EpicResponse epic = epicService.create(new EpicRequest("Epic", "Epic desc", null, r.getId()), null);
-        StoryResponse otherStory = storyService.create(epic.id(), new StoryRequest("Other Story", "D"));
-        TaskResponse storyBlocker = service.create(otherStory.id(), new TaskRequest("Fix the schema migration", "D"));
-        StoryResponse blockedStory = designedStory(epic.id(), "Blocked Story", "D");
-        dependencyService.create(new CreateDependencyRequest("task", storyBlocker.id(), "story", blockedStory.id()));
-        TaskResponse task = service.create(blockedStory.id(), new TaskRequest("Task under blocked story", "D"));
-
-        assertThatThrownBy(() -> service.start(task.id()))
-                .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("Fix the schema migration");
-
-        assertThat(service.get(task.id()).status()).isEqualTo("backlog");
-    }
-
-    @Test
-    void start_afterBlockerDone_succeeds() {
-        GitRepo r = makeRepo("https://github.com/test/task-start-ungated.git");
-        StoryResponse story = makeStory(r.getId());
-        TaskResponse blocker = service.create(story.id(), new TaskRequest("Prerequisite", "D"));
-        TaskResponse task = service.create(story.id(), new TaskRequest("Dependent task", "D"));
-        dependencyService.create(new CreateDependencyRequest("task", blocker.id(), "task", task.id()));
-        markDone(blocker.id());
-
-        TaskResponse started = service.start(task.id());
-
-        assertThat(started.status()).isEqualTo("in_progress");
-        assertThat(started.latestRunId()).isNotNull();
-    }
-
-    // ── Story design gates the start ─────────────────────────────────────────
-
-    @Test
-    void start_storyWithoutSpec_conflictNamesReason() {
-        GitRepo r = makeRepo("https://github.com/test/task-start-undesigned.git");
-        StoryResponse story = makeUndesignedStory(r.getId());
-        TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-
-        assertThatThrownBy(() -> service.start(task.id()))
-                .isInstanceOf(ConflictException.class)
-                .hasMessage("Cannot start this Task: Story spec not approved yet");
-
-        assertThat(service.get(task.id()).status()).isEqualTo("backlog");
-        assertThat(service.listRuns(task.id(), PageRequest.of(0, 20)).getContent())
-                .isEmpty();
-    }
-
-    @Test
-    void start_storyUnderRevision_conflictNamesReason() {
-        GitRepo r = makeRepo("https://github.com/test/task-start-under-revision.git");
-        StoryResponse story = makeStory(r.getId());
-        TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        designRun(story.id(), WorkflowRunStatus.running);
-
-        assertThatThrownBy(() -> service.start(task.id()))
-                .isInstanceOf(ConflictException.class)
-                .hasMessage("Cannot start this Task: Story spec under revision");
-
-        assertThat(service.get(task.id()).status()).isEqualTo("backlog");
-    }
-
-    @Test
-    void start_retriggerWhileStoryUnderRevision_conflicts() {
-        GitRepo r = makeRepo("https://github.com/test/task-retrigger-under-revision.git");
-        StoryResponse story = makeStory(r.getId());
-        TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        TaskResponse firstStart = service.start(task.id());
-        markRunTerminal(firstStart.latestRunId(), WorkflowRunStatus.failed);
-        designRun(story.id(), WorkflowRunStatus.awaiting_human);
-
-        assertThatThrownBy(() -> service.start(task.id()))
-                .isInstanceOf(ConflictException.class)
-                .hasMessage("Cannot start this Task: Story spec under revision");
-
-        assertThat(service.listRuns(task.id(), PageRequest.of(0, 20)).getContent())
-                .hasSize(1);
-    }
-
-    @Test
-    void start_revisionOpenedAfterTheReadinessCheck_isRefusedUnderTheLockBeforeStaging() {
-        GitRepo r = makeRepo("https://github.com/test/task-start-revision-after-readiness.git");
-        StoryResponse story = makeStory(r.getId());
-        TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        designRun(story.id(), WorkflowRunStatus.running);
-        Mockito.doReturn(Set.of()).when(specService).storiesWithOpenDesignRun(ArgumentMatchers.any());
-
-        assertThatThrownBy(() -> service.start(task.id()))
-                .isInstanceOf(ConflictException.class)
-                .hasMessage("Cannot start this Task: Story spec under revision");
-
-        Mockito.verify(specService).storiesWithOpenDesignRun(ArgumentMatchers.any());
-        Mockito.verify(s3Client, Mockito.never())
-                .putObject(ArgumentMatchers.any(PutObjectRequest.class), ArgumentMatchers.any(RequestBody.class));
-        assertThat(service.listRuns(task.id(), PageRequest.of(0, 20)).getContent())
-                .isEmpty();
-        assertThat(service.get(task.id()).status()).isEqualTo("backlog");
-    }
-
-    @Test
-    void start_blockedTaskOnUndesignedStory_namesTheBlockerFirst() {
-        GitRepo r = makeRepo("https://github.com/test/task-start-blocked-undesigned.git");
-        StoryResponse story = makeUndesignedStory(r.getId());
-        TaskResponse blocker = service.create(story.id(), new TaskRequest("Set up the schema", "D"));
-        TaskResponse task = service.create(story.id(), new TaskRequest("Blocked task", "D"));
-        dependencyService.create(new CreateDependencyRequest("task", blocker.id(), "task", task.id()));
-
-        assertThatThrownBy(() -> service.start(task.id()))
-                .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("Set up the schema");
-    }
-
-    @Test
-    void start_usesTaskDeliveryTemplate_andStagesStorySpec() throws Exception {
-        GitRepo r = makeRepo("https://github.com/test/task-start-task-delivery.git");
-        StoryResponse story = makeStory(r.getId());
-        TaskResponse task = service.create(story.id(), new TaskRequest("Add health check", "D"));
-
-        TaskResponse started = service.start(task.id());
-
-        WorkflowRun run = runRepo.findById(started.latestRunId()).orElseThrow();
-        GraphTemplate template = templateRepo.findById(run.getGraphTemplateId()).orElseThrow();
-        assertThat(template.getGraphId()).isEqualTo(GraphIds.TASK_DELIVERY);
-        JsonNode refs = new ObjectMapper().readTree(run.getInputArtifactRefs());
-        assertThat(refs.get("story_spec.md").asText())
-                .isEqualTo("system/runs/" + run.getId() + "/inputs/story_spec.md");
-        assertThat(run.getStorySpecVersion()).isEqualTo(1);
-        assertThat(stagedText("story_spec.md")).isEqualTo("# Story spec (test fixture)");
-        assertThat(run.getStoryId()).isNull();
-        assertThat(featureRequestOf(started)).startsWith("## Add health check");
-    }
-
-    @Test
-    void start_refusedByStartRun_discardsTheStagedSpecAndRethrows() {
-        GitRepo r = makeRepo("https://github.com/test/task-start-refused-discards-staging.git");
-        StoryResponse story = makeStory(r.getId());
-        TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        RuntimeException refusal = new RuntimeException("storage down");
-        Mockito.when(s3Client.copyObject(ArgumentMatchers.any(CopyObjectRequest.class)))
-                .thenThrow(refusal);
-
-        assertThatThrownBy(() -> service.start(task.id()))
-                .hasMessageContaining("Failed to move staged attachments into run scope")
-                .hasRootCause(refusal);
-
-        ArgumentCaptor<PutObjectRequest> staged = ArgumentCaptor.forClass(PutObjectRequest.class);
-        Mockito.verify(s3Client, Mockito.atLeastOnce())
-                .putObject(staged.capture(), ArgumentMatchers.any(RequestBody.class));
-        ArgumentCaptor<DeleteObjectRequest> deleted = ArgumentCaptor.forClass(DeleteObjectRequest.class);
-        Mockito.verify(s3Client, Mockito.atLeastOnce()).deleteObject(deleted.capture());
-        assertThat(deleted.getAllValues())
-                .extracting(DeleteObjectRequest::key)
-                .containsExactlyElementsOf(staged.getAllValues().stream()
-                        .map(PutObjectRequest::key)
-                        .toList());
-    }
-
-    @Test
-    void start_stagesTheStorysCurrentVersion() throws Exception {
-        GitRepo r = makeRepo("https://github.com/test/task-start-current-version.git");
-        StoryResponse story = makeStory(r.getId());
-        approve(story.id());
-        jdbc.update(
-                "UPDATE story_spec_version SET content = ? WHERE story_id = ? AND version = 2",
-                "# Story spec v2",
-                story.id());
-        TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-
-        TaskResponse started = service.start(task.id());
-
-        assertThat(runRepo.findById(started.latestRunId()).orElseThrow().getStorySpecVersion())
-                .isEqualTo(2);
-        assertThat(stagedText("story_spec.md")).isEqualTo("# Story spec v2");
-    }
+    // ── Run DTOs ─────────────────────────────────────────
 
     @Test
     void runDtos_carryTheStorySpecVersionTheRunPlannedAgainst() {
@@ -590,7 +269,8 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         String title = "Spec v2 " + UUID.randomUUID().toString().substring(0, 8);
         TaskResponse task = service.create(story.id(), new TaskRequest(title, "D"));
 
-        UUID runId = service.start(task.id()).latestRunId();
+        UUID runId = linkRun(task.id(), "running");
+        jdbc.update("UPDATE workflow_run SET story_spec_version = 2, name = ? WHERE id = ?", title, runId);
 
         assertThat(service.listRuns(task.id(), PageRequest.of(0, 20)).getContent())
                 .extracting(RunSummary::storySpecVersion)
@@ -602,55 +282,11 @@ public class DefaultTaskServiceTest extends SharedContextTest {
     }
 
     @Test
-    void startForAutopilot_undesignedStory_conflicts() {
-        GitRepo r = makeRepo("https://github.com/test/task-autopilot-undesigned.git");
-        StoryResponse story = makeUndesignedStory(r.getId());
-        TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        UUID autopilotId = makeAutopilot();
-
-        assertThatThrownBy(() -> service.startForAutopilot(task.id(), autopilotId))
-                .isInstanceOf(ConflictException.class)
-                .hasMessage("Cannot start this Task: Story spec not approved yet");
-
-        assertThat(service.get(task.id()).status()).isEqualTo("backlog");
-    }
-
-    @Test
-    void start_whileActiveRunExists_throwsConflict() {
-        GitRepo r = makeRepo("https://github.com/test/task-start-active.git");
-        StoryResponse story = makeStory(r.getId());
-        TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        service.start(task.id());
-
-        // The most recent run is still pending (non-terminal) — re-triggering must be rejected.
-        assertThatThrownBy(() -> service.start(task.id())).isInstanceOf(ConflictException.class);
-    }
-
-    @Test
-    void start_afterMostRecentRunTerminal_restartsAndKeepsBothRunsInHistory() {
-        GitRepo r = makeRepo("https://github.com/test/task-restart.git");
-        StoryResponse story = makeStory(r.getId());
-        TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        TaskResponse afterFirstStart = service.start(task.id());
-        markRunTerminal(afterFirstStart.latestRunId(), WorkflowRunStatus.failed);
-
-        TaskResponse afterRestart = service.start(task.id());
-
-        assertThat(afterRestart.latestRunId()).isNotEqualTo(afterFirstStart.latestRunId());
-
-        Page<RunSummary> history = service.listRuns(task.id(), PageRequest.of(0, 20));
-        assertThat(history.getContent()).hasSize(2);
-        assertThat(history.getContent().get(0).id()).isEqualTo(afterRestart.latestRunId());
-        assertThat(history.getContent().get(1).id()).isEqualTo(afterFirstStart.latestRunId());
-    }
-
-    @Test
     void aSecondUnfinishedRunForOneTask_isRefusedByTheDatabase() {
         GitRepo r = makeRepo("https://github.com/test/task-one-live-run.git");
         StoryResponse story = makeStory(r.getId());
         TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        WorkflowRun live =
-                runRepo.findById(service.start(task.id()).latestRunId()).orElseThrow();
+        WorkflowRun live = runRepo.findById(linkRun(task.id(), "running")).orElseThrow();
 
         // Written straight through the repository, deliberately going around startCore's row lock
         // and its most-recent-run guard: this asserts the SCHEMA refuses a second unfinished run,
@@ -669,7 +305,7 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         GitRepo r = makeRepo("https://github.com/test/task-complete-blocked.git");
         StoryResponse story = makeStory(r.getId());
         TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        service.start(task.id());
+        linkRun(task.id(), "running");
 
         assertThatThrownBy(() -> service.complete(task.id())).isInstanceOf(ConflictException.class);
     }
@@ -679,8 +315,8 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         GitRepo r = makeRepo("https://github.com/test/task-complete-ok.git");
         StoryResponse story = makeStory(r.getId());
         TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        TaskResponse started = service.start(task.id());
-        markRunTerminal(started.latestRunId(), WorkflowRunStatus.completed);
+        UUID runId = linkRun(task.id(), "running");
+        markRunTerminal(runId, WorkflowRunStatus.completed);
 
         TaskResponse completed = service.complete(task.id());
 
@@ -703,9 +339,9 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         GitRepo r = makeRepo("https://github.com/test/task-pr-unmerged.git");
         StoryResponse story = makeStory(r.getId());
         TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        TaskResponse started = service.start(task.id());
-        registerPr(started.latestRunId(), r.getId(), "https://github.com/test/task-pr-unmerged/pull/1", null);
-        markRunTerminal(started.latestRunId(), WorkflowRunStatus.completed);
+        UUID runId = linkRun(task.id(), "running");
+        registerPr(runId, r.getId(), "https://github.com/test/task-pr-unmerged/pull/1", null);
+        markRunTerminal(runId, WorkflowRunStatus.completed);
 
         assertThatThrownBy(() -> service.complete(task.id()))
                 .isInstanceOf(ConflictException.class)
@@ -723,8 +359,8 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         GitRepo r = makeRepo("https://github.com/acme/task-issue-linked.git");
         StoryResponse story = makeStory(r.getId());
         TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        TaskResponse started = service.start(task.id());
-        markRunTerminal(started.latestRunId(), WorkflowRunStatus.completed);
+        UUID runId = linkRun(task.id(), "running");
+        markRunTerminal(runId, WorkflowRunStatus.completed);
         TaskGithubIssue linkage = makeLinkage(task.id(), r.getId(), 7, GithubIssueState.open);
 
         TaskResponse completed = service.complete(task.id());
@@ -740,8 +376,8 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         GitRepo r = makeRepo("https://github.com/acme/task-issue-none.git");
         StoryResponse story = makeStory(r.getId());
         TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        TaskResponse started = service.start(task.id());
-        markRunTerminal(started.latestRunId(), WorkflowRunStatus.completed);
+        UUID runId = linkRun(task.id(), "running");
+        markRunTerminal(runId, WorkflowRunStatus.completed);
 
         TaskResponse completed = service.complete(task.id());
 
@@ -753,8 +389,8 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         GitRepo r = makeRepo("https://github.com/acme/task-issue-already-closed.git");
         StoryResponse story = makeStory(r.getId());
         TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        TaskResponse started = service.start(task.id());
-        markRunTerminal(started.latestRunId(), WorkflowRunStatus.completed);
+        UUID runId = linkRun(task.id(), "running");
+        markRunTerminal(runId, WorkflowRunStatus.completed);
         makeLinkage(task.id(), r.getId(), 9, GithubIssueState.closed);
 
         TaskResponse completed = service.complete(task.id());
@@ -777,9 +413,9 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         GitRepo r = makeRepo("https://github.com/test/task-pr-merged.git");
         StoryResponse story = makeStory(r.getId());
         TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        TaskResponse started = service.start(task.id());
-        registerPr(started.latestRunId(), r.getId(), "https://github.com/test/task-pr-merged/pull/1", Instant.now());
-        markRunTerminal(started.latestRunId(), WorkflowRunStatus.completed);
+        UUID runId = linkRun(task.id(), "running");
+        registerPr(runId, r.getId(), "https://github.com/test/task-pr-merged/pull/1", Instant.now());
+        markRunTerminal(runId, WorkflowRunStatus.completed);
 
         TaskResponse completed = service.complete(task.id());
 
@@ -795,8 +431,8 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         GitRepo r = makeRepo("https://github.com/test/task-pr-none.git");
         StoryResponse story = makeStory(r.getId());
         TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        TaskResponse started = service.start(task.id());
-        markRunTerminal(started.latestRunId(), WorkflowRunStatus.completed);
+        UUID runId = linkRun(task.id(), "running");
+        markRunTerminal(runId, WorkflowRunStatus.completed);
 
         TaskResponse completed = service.complete(task.id());
 
@@ -813,15 +449,14 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         StoryResponse story = makeStory(r.getId());
         TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
 
-        TaskResponse firstRun = service.start(task.id());
-        registerPr(firstRun.latestRunId(), r.getId(), "https://github.com/test/task-pr-superseded/pull/1", null);
-        markRunTerminal(firstRun.latestRunId(), WorkflowRunStatus.failed);
+        UUID firstRun = linkRun(task.id(), "failed");
+        // Both rows share the transaction's now(); the older one must sort as the earlier run.
+        jdbc.update("UPDATE workflow_run SET created_at = created_at - interval '1 hour' WHERE id = ?", firstRun);
+        registerPr(firstRun, r.getId(), "https://github.com/test/task-pr-superseded/pull/1", null);
         service.updateStatus(task.id(), WorkItemStatus.backlog, null, "run failed");
 
-        TaskResponse secondRun = service.start(task.id());
-        registerPr(
-                secondRun.latestRunId(), r.getId(), "https://github.com/test/task-pr-superseded/pull/2", Instant.now());
-        markRunTerminal(secondRun.latestRunId(), WorkflowRunStatus.completed);
+        UUID secondRun = linkRun(task.id(), "completed");
+        registerPr(secondRun, r.getId(), "https://github.com/test/task-pr-superseded/pull/2", Instant.now());
 
         TaskResponse completed = service.complete(task.id());
 
@@ -856,7 +491,7 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         StoryResponse story = makeStory(r.getId());
         TaskResponse backlogTask = service.create(story.id(), new TaskRequest("Still Backlog", "D"));
         TaskResponse startedTask = service.create(story.id(), new TaskRequest("Started", "D"));
-        service.start(startedTask.id());
+        linkRun(startedTask.id(), "running");
 
         Page<TaskResponse> backlogPage = service.list(
                 WorkItemStatus.backlog,
@@ -886,19 +521,21 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         assertThat(page.getContent()).extracting(TaskResponse::readiness).containsOnlyNulls();
     }
 
-    // ── updateStatus / updateStatusInternal ─────────────────────────
+    // ── updateStatus ─────────────────────────
 
     @Test
-    void updateStatus_backlogToInProgress_delegatesToStartAndCreatesRun() {
+    void updateStatus_backlogToInProgress_isRefusedAndStartsNoRun() {
         GitRepo r = makeRepo("https://github.com/test/task-updatestatus-start.git");
         StoryResponse story = makeStory(r.getId());
         TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
 
-        TaskResponse updated =
-                service.updateStatus(task.id(), com.choruskube.core.model.enums.WorkItemStatus.in_progress, null, null);
+        assertThatThrownBy(() -> service.updateStatus(task.id(), WorkItemStatus.in_progress, null, null))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage(DefaultTaskService.START_THROUGH_STORY);
 
-        assertThat(updated.status()).isEqualTo("in_progress");
-        assertThat(updated.latestRunId()).isNotNull();
+        assertThat(service.get(task.id()).status()).isEqualTo("backlog");
+        assertThat(service.listRuns(task.id(), PageRequest.of(0, 20)).getContent())
+                .isEmpty();
     }
 
     @Test
@@ -906,8 +543,8 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         GitRepo r = makeRepo("https://github.com/test/task-updatestatus-done.git");
         StoryResponse story = makeStory(r.getId());
         TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        TaskResponse started = service.start(task.id());
-        markRunTerminal(started.latestRunId(), WorkflowRunStatus.completed);
+        UUID runId = linkRun(task.id(), "running");
+        markRunTerminal(runId, WorkflowRunStatus.completed);
 
         TaskResponse updated = service.updateStatus(
                 task.id(), com.choruskube.core.model.enums.WorkItemStatus.done, null, "agent-reported success");
@@ -920,8 +557,8 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         GitRepo r = makeRepo("https://github.com/test/task-updatestatus-done-mismatch.git");
         StoryResponse story = makeStory(r.getId());
         TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        TaskResponse started = service.start(task.id());
-        markRunTerminal(started.latestRunId(), WorkflowRunStatus.completed);
+        UUID runId = linkRun(task.id(), "running");
+        markRunTerminal(runId, WorkflowRunStatus.completed);
 
         assertThatThrownBy(() -> service.updateStatus(
                         task.id(), com.choruskube.core.model.enums.WorkItemStatus.done, UUID.randomUUID(), null))
@@ -933,8 +570,8 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         GitRepo r = makeRepo("https://github.com/test/task-updatestatus-reopen.git");
         StoryResponse story = makeStory(r.getId());
         TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        TaskResponse started = service.start(task.id());
-        markRunTerminal(started.latestRunId(), WorkflowRunStatus.failed);
+        UUID runId = linkRun(task.id(), "running");
+        markRunTerminal(runId, WorkflowRunStatus.failed);
 
         TaskResponse updated = service.updateStatus(
                 task.id(), com.choruskube.core.model.enums.WorkItemStatus.backlog, null, "agent-reported failure");
@@ -947,7 +584,7 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         GitRepo r = makeRepo("https://github.com/test/task-updatestatus-reopen-blocked.git");
         StoryResponse story = makeStory(r.getId());
         TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        service.start(task.id());
+        linkRun(task.id(), "running");
 
         assertThatThrownBy(() -> service.updateStatus(
                         task.id(), com.choruskube.core.model.enums.WorkItemStatus.backlog, null, null))
@@ -963,62 +600,6 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         assertThatThrownBy(() -> service.updateStatus(
                         task.id(), com.choruskube.core.model.enums.WorkItemStatus.done, null, null))
                 .isInstanceOf(com.choruskube.core.exception.InvalidStatusTransitionException.class);
-    }
-
-    @Test
-    void updateStatusInternal_inProgressToDone_succeeds() {
-        GitRepo r = makeRepo("https://github.com/test/task-updatestatus-internal-done.git");
-        StoryResponse story = makeStory(r.getId());
-        TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        TaskResponse started = service.start(task.id());
-        markRunTerminal(started.latestRunId(), WorkflowRunStatus.completed);
-
-        TaskResponse updated = service.updateStatusInternal(
-                task.id(),
-                com.choruskube.core.model.enums.WorkItemStatus.done,
-                UUID.randomUUID(),
-                r.getId(),
-                null,
-                "agent-reported success");
-
-        assertThat(updated.status()).isEqualTo("done");
-    }
-
-    @Test
-    void updateStatusInternal_backlogToInProgress_rejectedAsInvalidTransition() {
-        // Unlike the public updateStatus, the internal/agent mirror does NOT support
-        // backlog->in_progress: starting a Task creates a brand new workflow run, which isn't
-        // this endpoint's job (an agent reports the outcome of a run it is already inside).
-        GitRepo r = makeRepo("https://github.com/test/task-updatestatus-internal-invalid.git");
-        StoryResponse story = makeStory(r.getId());
-        TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-
-        assertThatThrownBy(() -> service.updateStatusInternal(
-                        task.id(),
-                        com.choruskube.core.model.enums.WorkItemStatus.in_progress,
-                        UUID.randomUUID(),
-                        r.getId(),
-                        null,
-                        null))
-                .isInstanceOf(com.choruskube.core.exception.InvalidStatusTransitionException.class);
-    }
-
-    @Test
-    void updateStatusInternal_outsideRunsSoftwareProject_throwsForbidden() {
-        GitRepo r1 = makeRepo("https://github.com/test/task-updatestatus-internal-proj-a.git");
-        GitRepo r2 = makeRepo("https://github.com/test/task-updatestatus-internal-proj-b.git");
-        StoryResponse story = makeStory(r1.getId());
-        TaskResponse task = service.create(story.id(), new TaskRequest("T", "D"));
-        service.start(task.id());
-
-        assertThatThrownBy(() -> service.updateStatusInternal(
-                        task.id(),
-                        com.choruskube.core.model.enums.WorkItemStatus.done,
-                        UUID.randomUUID(),
-                        r2.getId(),
-                        null,
-                        null))
-                .isInstanceOf(ForbiddenException.class);
     }
 
     // ── readiness — the flat list endpoint now populates the field the Roadmap
@@ -1123,6 +704,14 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         assertThat(history.getContent()).isEmpty();
     }
 
+    private UUID linkRun(UUID taskId, String runStatus) {
+        entityManager.flush();
+        UUID runId = TaskRunFixtures.linkRun(
+                jdbc, taskId, TaskRunFixtures.templateId(jdbc, GraphIds.TASK_DELIVERY), runStatus);
+        entityManager.clear();
+        return runId;
+    }
+
     private void markRunTerminal(UUID runId, WorkflowRunStatus status) {
         WorkflowRun run = runRepo.findById(runId).orElseThrow();
         run.setStatus(status);
@@ -1149,44 +738,9 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         return storyService.create(epic.id(), new StoryRequest("Story", "Story desc"));
     }
 
-    private StoryResponse designedStory(UUID epicId, String title, String description) {
-        StoryResponse story = storyService.create(epicId, new StoryRequest(title, description));
-        approve(story.id());
-        return story;
-    }
-
     private void approve(UUID storyId) {
         entityManager.flush();
         StorySpecFixtures.approve(jdbc, storyId);
-    }
-
-    private void designRun(UUID storyId, WorkflowRunStatus status) {
-        WorkflowRun run = new WorkflowRun();
-        run.setGraphTemplateId(templateRepo
-                .findFirstByGraphIdOrderByVersionDesc(GraphIds.STORY_DESIGN)
-                .orElseThrow()
-                .getId());
-        run.setStatus(status);
-        run.setStoryId(storyId);
-        runRepo.saveAndFlush(run);
-    }
-
-    private String stagedText(String fileName) throws Exception {
-        ArgumentCaptor<PutObjectRequest> requests = ArgumentCaptor.forClass(PutObjectRequest.class);
-        ArgumentCaptor<RequestBody> bodies = ArgumentCaptor.forClass(RequestBody.class);
-        Mockito.verify(s3Client, Mockito.atLeastOnce()).putObject(requests.capture(), bodies.capture());
-        for (int i = requests.getAllValues().size() - 1; i >= 0; i--) {
-            if (requests.getAllValues().get(i).key().endsWith("/" + fileName)) {
-                return new String(
-                        bodies.getAllValues()
-                                .get(i)
-                                .contentStreamProvider()
-                                .newStream()
-                                .readAllBytes(),
-                        StandardCharsets.UTF_8);
-            }
-        }
-        throw new AssertionError("Nothing staged as " + fileName);
     }
 
     private GitRepo makeRepo(String url) {
@@ -1194,15 +748,5 @@ public class DefaultTaskServiceTest extends SharedContextTest {
         r.setUrl(url);
         r.setName(RepoNameUtil.deriveOwnerRepoName(url));
         return gitRepoRepo.save(r);
-    }
-
-    // workflow_run.autopilot_id is a real FK into autopilot(id) — startForAutopilot needs a row
-    // that exists, not just a random UUID. AutopilotRepository exposes no entity save path (see its
-    // javadoc), so insertDefaults+engage is the only way to create one.
-    private UUID makeAutopilot() {
-        UUID id = UUID.randomUUID();
-        autopilotRepo.insertDefaults(id);
-        autopilotRepo.engage(id, Instant.now());
-        return id;
     }
 }

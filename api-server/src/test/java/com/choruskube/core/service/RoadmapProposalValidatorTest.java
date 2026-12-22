@@ -155,7 +155,7 @@ class RoadmapProposalValidatorTest extends SharedContextTest {
         return saveRun(projectP.getId(), null).getId();
     }
 
-    /** A Story Design run: it carries the Story it designs, never a Task. */
+    /** A story run: it carries its Story, never a Task. */
     private UUID storyRunUnderP() {
         WorkflowRun run = saveRun(projectP.getId(), null);
         run.setStoryId(storyP.getId());

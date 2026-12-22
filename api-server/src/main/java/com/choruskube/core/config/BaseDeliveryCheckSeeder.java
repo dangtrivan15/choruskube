@@ -2,6 +2,8 @@ package com.choruskube.core.config;
 
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.NodeDefinition;
+import com.choruskube.core.model.TemplateNode;
+import com.choruskube.core.model.enums.EdgeKind;
 import com.choruskube.core.model.enums.ExecutorType;
 import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.NodeDefinitionRepository;
@@ -32,7 +34,7 @@ public class BaseDeliveryCheckSeeder implements ApplicationRunner {
 
     // A stored version is never re-seeded: a change to the graph or the schema below reaches a
     // database only with a bump here.
-    static final int VERSION = 2;
+    static final int VERSION = 3;
 
     static final String TEMPLATE_NAME = "Delivery Check";
 
@@ -47,8 +49,7 @@ public class BaseDeliveryCheckSeeder implements ApplicationRunner {
             ]
             """;
 
-    static final String GATE_CONFIG = "{\"terminal_decisions\": [\"approved\"],"
-            + " \"verify_pull_requests_merged\": true, \"approve_on_arrival\": true}";
+    static final String GATE_CONFIG = "{\"verify_pull_requests_merged\": true, \"approve_on_arrival\": true}";
 
     private final GraphTemplateRepository templateRepo;
     private final TemplateWriter writer;
@@ -98,6 +99,8 @@ public class BaseDeliveryCheckSeeder implements ApplicationRunner {
 
         NodeDefinition confirm = writer.nodeDef(
                 "Confirm Delivery", ExecutorType.human, null, ExecutorType.human.maxTimeoutSeconds(), null, null);
-        writer.node(template, confirm, GATE_LABEL, true, GATE_CONFIG, null);
+        TemplateNode gate = writer.node(template, confirm, GATE_LABEL, true, GATE_CONFIG, null);
+        writer.edge(template, gate, writer.end(template), "approved", EdgeKind.end);
+        writer.finish();
     }
 }

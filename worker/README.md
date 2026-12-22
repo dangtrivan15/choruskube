@@ -289,8 +289,12 @@ variable cannot override a mounted secret.
 The Worker also uses the run's own token itself, not only to hand to the agent pod: to merge a
 gate's pull requests, to delete a completed run's branch once it is confirmed not ahead of its
 repo's default branch, and to file the GitHub issues a gate's approved roadmap extension asks for
-(an issue per new task, deduplicated by a hidden key so a retried step never files one twice). The
-merge and branch-deletion calls need Contents read/write on the repository; filing issues needs
+(an issue per new task, deduplicated by a hidden key so a retried step never files one twice).
+Beside a run's branch it deletes the run's Task branches (`choruskube-run-<runId>-task-<taskId>`):
+a completed run's merged Tasks' branches whatever they compare as, even when GitHub already
+deleted the run branch on merge, and any other only when it is not ahead of the default branch
+and the run branch was found. Only a completed run is cleaned up, so a blocked run keeps all its
+branches. The merge and branch-deletion calls need Contents read/write on the repository; filing issues needs
 Issues read/write — the local credential must carry it too, since the Worker files with whatever
 credential it holds. Every GitHub request the Worker makes identifies itself with
 `User-Agent: choruskube-worker`.

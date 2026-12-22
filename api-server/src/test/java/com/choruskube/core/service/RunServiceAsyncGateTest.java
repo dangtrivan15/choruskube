@@ -105,16 +105,14 @@ class RunServiceAsyncGateTest {
     private WorkflowRun run;
     private NodeExecution exec;
 
-    private static final String RECHECK_AND_MATERIALIZE_GATE = "{\"terminal_decisions\":[\"approved\"],"
+    private static final String RECHECK_AND_MATERIALIZE_GATE = "{"
             + "\"materialize\":\"roadmap_extension\",\"merge_pull_requests\":\"squash\","
             + "\"drift_recheck\":{\"route\":\"rereview\",\"stamp\":\"if_unchanged\"}}";
-    private static final String PLAIN_GATE = "{\"terminal_decisions\":[\"approved\"]}";
-    private static final String MERGE_ONLY_GATE =
-            "{\"terminal_decisions\":[\"approved\"],\"merge_pull_requests\":\"squash\"}";
-    private static final String RECHECK_ONLY_GATE = "{\"terminal_decisions\":[\"approved\"],"
-            + "\"drift_recheck\":{\"route\":\"rereview\",\"stamp\":\"if_unchanged\"}}";
-    private static final String MATERIALIZE_ONLY_GATE =
-            "{\"terminal_decisions\":[\"approved\"],\"materialize\":\"roadmap_extension\"}";
+    private static final String PLAIN_GATE = "{}";
+    private static final String MERGE_ONLY_GATE = "{\"merge_pull_requests\":\"squash\"}";
+    private static final String RECHECK_ONLY_GATE =
+            "{" + "\"drift_recheck\":{\"route\":\"rereview\",\"stamp\":\"if_unchanged\"}}";
+    private static final String MATERIALIZE_ONLY_GATE = "{\"materialize\":\"roadmap_extension\"}";
 
     @BeforeEach
     void setUp() {
@@ -162,9 +160,9 @@ class RunServiceAsyncGateTest {
                 null,
                 gateRecheck,
                 gateFinalize,
-                null, // storySpecService
                 null, // runtimeCatalog
-                null // runtimeCapabilityPreflight
+                null, // runtimeCapabilityPreflight
+                null // storyRunTasks
                 );
         lenient().when(workflowClients.clientFor(any())).thenReturn(workflowClient);
         lenient().when(workflowClient.newUntypedWorkflowStub("wf-1")).thenReturn(workflowStub);
@@ -180,7 +178,7 @@ class RunServiceAsyncGateTest {
         lenient()
                 .when(nodeExecutionClaimService.compareAndSetStatus(any(), any(), any()))
                 .thenReturn(1);
-        when(gateFinalize.requestApproval(any(), any(), any(), any(), any(), any()))
+        when(gateFinalize.requestApproval(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(SignalResponse.finalizing());
     }
 
@@ -190,10 +188,11 @@ class RunServiceAsyncGateTest {
         run.setStatus(WorkflowRunStatus.running);
         run.setExternalRunId("wf-1");
         when(runRepo.findById(runId)).thenReturn(Optional.of(run));
-        when(snapshotBuilder.buildSnapshotForRun(run))
-                .thenReturn("""
+        when(snapshotBuilder.buildSnapshotForRun(run)).thenReturn("""
                 {"nodes":[{"template_node_id":"%s","label":"final_approval","executor_type":"human","config_overrides":%s}],
-                 "edges":[{"source_node_id":"%s","target_node_id":"%s","condition":"rereview"}]}""".formatted(templateNodeId, nodeConfig, templateNodeId, UUID.randomUUID()));
+                 "edges":[{"source_node_id":"%s","target_node_id":"%s","condition":"rereview"},
+                  {"source_node_id":"%s","target_node_id":"%s","condition":"approved","kind":"end"}]}""".formatted(
+                templateNodeId, nodeConfig, templateNodeId, UUID.randomUUID(), templateNodeId, UUID.randomUUID()));
     }
 
     private String signalled() {
@@ -218,7 +217,8 @@ class RunServiceAsyncGateTest {
                         any(SignalRequest.class),
                         any(),
                         eq(new DriftRecheckConfig("rereview", StampMode.if_unchanged)),
-                        eq(edited));
+                        eq(edited),
+                        isNull());
         verifyNoInteractions(nodeExecutionClaimService, workflowStub);
     }
 
@@ -230,7 +230,7 @@ class RunServiceAsyncGateTest {
 
         service.signalHumanDecision(runId, nodeExecId, new SignalRequest("approved", null, null, null));
 
-        verify(gateFinalize).requestApproval(any(), any(), any(), any(), any(), eq(analyzed));
+        verify(gateFinalize).requestApproval(any(), any(), any(), any(), any(), eq(analyzed), isNull());
     }
 
     @Test
@@ -260,7 +260,7 @@ class RunServiceAsyncGateTest {
                 service.signalHumanDecision(runId, nodeExecId, new SignalRequest("rereview", "redo it", null, null));
 
         assertThat(response.outcome()).isEqualTo(SignalResponse.SIGNALED);
-        verify(gateFinalize, never()).requestApproval(any(), any(), any(), any(), any(), any());
+        verify(gateFinalize, never()).requestApproval(any(), any(), any(), any(), any(), any(), any());
         verify(nodeExecutionClaimService)
                 .compareAndSetStatus(nodeExecId, NodeExecutionStatus.awaiting_human, NodeExecutionStatus.running);
         verify(gateRecheck).voidPendingFor(runId, templateNodeId, GateRecheckService.REVIEWER_DECIDED);
@@ -275,7 +275,7 @@ class RunServiceAsyncGateTest {
                 service.signalHumanDecision(runId, nodeExecId, new SignalRequest("approved", null, null, null));
 
         assertThat(response.outcome()).isEqualTo(SignalResponse.SIGNALED);
-        verify(gateFinalize, never()).requestApproval(any(), any(), any(), any(), any(), any());
+        verify(gateFinalize, never()).requestApproval(any(), any(), any(), any(), any(), any(), any());
         assertThat(signalled()).contains("approved");
     }
 
@@ -343,7 +343,7 @@ class RunServiceAsyncGateTest {
                 service.signalHumanDecision(runId, nodeExecId, new SignalRequest("rereview", "redo it", null, null));
 
         assertThat(response.outcome()).isEqualTo(SignalResponse.SIGNALED);
-        verify(gateFinalize, never()).requestApproval(any(), any(), any(), any(), any(), any());
+        verify(gateFinalize, never()).requestApproval(any(), any(), any(), any(), any(), any(), any());
         assertThat(signalled()).contains("rereview").contains("approvalId=null");
     }
 

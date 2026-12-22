@@ -90,7 +90,7 @@ The following helper scripts are available on the PATH:
   current run's software project. `--priority` is one of `low`/`medium`/`high` (defaults
   to `medium`). `--milestone-id` assigns the Epic to an existing Milestone (see
   `create-milestone`). An Epic alone is not startable — chain create-story
-  and create-task below to produce a startable Task.
+  and create-task below to give it a startable Story.
 - `list-proposals` — List all Epics for the current run's software project.
 - `update-proposal --proposal-id UUID [--title T] [--description D] [--motivation M] [--milestone-id UUID]` —
   Update an existing Epic that has no descendant Task past backlog status. PATCH
@@ -101,10 +101,9 @@ The following helper scripts are available on the PATH:
   Create a Story under an Epic (the second level of the hierarchy). `--priority` is one of
   `low`/`medium`/`high` (defaults to `medium`).
 - `create-task --epic-id UUID --story-id UUID --title TITLE --description DESC [--priority LEVEL]` —
-  Create a Task under a Story — the leaf of the hierarchy, and the only level that can
-  later be started as a workflow run. A feature you propose is not startable until you
-  create both its Story and its Task. `--priority` is one of `low`/`medium`/`high`
-  (defaults to `medium`).
+  Create a Task under a Story — the leaf of the hierarchy; a Task is delivered by its
+  Story's run. A feature you propose needs both its Story and its Task. `--priority` is
+  one of `low`/`medium`/`high` (defaults to `medium`).
 - `create-dependency --blocking-type TYPE --blocking-id UUID --blocked-type TYPE --blocked-id UUID` —
   Declare that one Epic/Story/Task ("blocking") must complete before another
   ("blocked") is ready. Both items must already exist in this run's software project;
@@ -115,20 +114,23 @@ The following helper scripts are available on the PATH:
   --milestone-id` or `update-proposal --milestone-id`.
 
   In a workflow that reviews roadmap changes at a human gate (Feature Development,
-  Task Delivery, Story Design, Roadmap Provisioner), create-proposal, update-proposal, create-story, create-task,
-  create-dependency and create-milestone are rejected with HTTP 403 — use
-  `propose-roadmap` there. Never leave an Epic without a Story and a Task.
+  Story Run, Roadmap Provisioner), create-proposal, update-proposal, create-story, create-task,
+  create-dependency and create-milestone are rejected with HTTP 403 — except create-task
+  for this story run's own Story during Build and Review, which adds the Task to the run's
+  set. Use `propose-roadmap` there. Never leave an Epic without a Story and a Task.
 - `get-roadmap-graph [--epic-id UUID]` — Fetch an Epic's full Story/Task tree in one call,
   including each item's dependency-derived readiness (READY/BLOCKED) and each Task's
-  recent run history. `--epic-id` is optional for a Task-triggered run — when omitted,
-  the server resolves the Epic from this run's own triggering Task. Call this before
-  selecting a Task to work on, so you pick one that is actually READY rather than
-  blocked on an unfinished dependency.
-- `update-task-status --task-id UUID --status STATUS [--run-id UUID] [--note NOTE]` —
-  Reopen a Task for retry after a failed or aborted run (`--status backlog`). Do not
-  mark a Task done: a Task closes by itself once every pull request from its most
-  recent run is merged, which happens after your run has ended. Reporting `done` from
-  inside the run is rejected while its pull requests are still open.
+  recent run history. `--epic-id` is optional for a Task-triggered run or a story run —
+  when omitted, the server resolves the Epic from this run's own triggering Task or Story.
+  Each Task carries `storyRun`, `{runId, state}` of the live story run whose set holds it
+  (null otherwise). Call this before selecting a Task to work on, so you pick one that is
+  actually READY rather than blocked on an unfinished dependency.
+- `update-task-status --task-id ID --state started|built|merged [--branch REPO=BRANCH@SHA]… [--note TEXT]` —
+  In a Story run, move one Task of the run's set (see `list-story-tasks`) through its states
+  and record the branches built for it. Never report a Task done: a Task closes by itself
+  once every pull request from its run is merged, which happens after your run has ended.
+- `list-story-tasks` — Print this story run's Task set as JSON: each Task's state, branches
+  and note.
 - `register-pr --repo-id <uuid> --pr-url <url> [--pr-number <n>] [--title <t>] [--repo-name <name>]` —
   Register a pull request for tracking and display in the ChorusKube UI. Idempotent on
   `(run, pr_url)` — calling it twice with the same URL refreshes metadata in place.
@@ -157,6 +159,26 @@ The following helper scripts are available on the PATH:
 Run any command with `--help` for full usage details.
 Additional tools may be available in /usr/local/bin/ — run `ls /usr/local/bin/`
 to discover them, and use `<tool> --help` to learn what each one does.
+
+## Story runs: Task worktrees and branches
+
+In a story run, every Task is built in its own git worktree, on its own branch, created from the story branch the
+clone has checked out:
+
+- Create it in each clone the Task changes:
+  `git -C <clone> worktree add /workspace/worktrees/<clone dir>/<task id> -b choruskube-run-<run id>-task-<task id> HEAD`.
+  `<clone dir>` is the clone's directory name: `repo` in a single-repo run, the repo's folder under `/workspace/repo`
+  in a multi-repo run. Never branch a Task from the default branch: it must see the Tasks already merged.
+- Whoever builds the Task works only inside its worktree, and pushes its branch from there
+  (`git push --force-with-lease origin HEAD`) before the Task is reported `built`.
+- Land the Task on the story branch in the clone itself as one squashed commit whose message ends with the trailer
+  `ChorusKube-Task: <task id>`, push the story branch, then report the Task `merged` with that commit's sha.
+- Create worktrees nowhere else. `/workspace/worktrees` is emptied between nodes, so a later node re-creates a
+  worktree from the Task's pushed branch, `<task branch>` being `choruskube-run-<run id>-task-<task id>`:
+  `git -C <clone> fetch origin <task branch>:<task branch>`, then
+  `git -C <clone> worktree add /workspace/worktrees/<clone dir>/<task id> <task branch>`.
+  The clones are shallow: run `git -C <clone> fetch --unshallow origin` once before merging a branch fetched from
+  origin.
 
 ## Token Efficiency
 

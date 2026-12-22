@@ -62,7 +62,7 @@ test.describe("Run Lifecycle", () => {
       api,
     }) => {
       const templates = (await api.listTemplates()).content;
-      const roadmapOnly = ["story-design", "task-delivery"].map((graphId) => {
+      const roadmapOnly = ["story-run", "delivery-check"].map((graphId) => {
         const t = templates.find((c) => c.graphId === graphId);
         expect(t, `${graphId} should be seeded`).toBeDefined();
         expect(t!.standaloneStartRefusal, `${graphId} should carry its refusal`).toBeTruthy();
@@ -166,26 +166,25 @@ test.describe("Run Lifecycle", () => {
         title: longEpicTitle,
         description: "Testing breadcrumb truncation",
         softwareProjectId: cloneableProject.id,
+        priority: "low",
       });
       const story = await api.createStory(epic.id, {
         title: longStoryTitle,
         description: "desc",
       });
-      const task = await api.createTask(story.id, {
+      await api.createTask(story.id, {
         title: "Breadcrumb truncation task",
         description: "desc",
       });
 
-      await api.approveStorySpec(story.id);
-      const started = await api.startTask(task.id);
-      expect(started.latestRunId).not.toBeNull();
+      const started = await api.startStoryRun(story.id);
 
-      await runMonitorPage.goto(started.latestRunId!);
+      await runMonitorPage.goto(started.id);
 
       const breadcrumb = runMonitorPage.roadmapBreadcrumb;
       await expect(breadcrumb).toBeVisible();
       await expect(breadcrumb).toContainText(longStoryTitle);
-      await expect(breadcrumb).toContainText("Breadcrumb truncation task");
+      await expect(breadcrumb).toContainText(longEpicTitle);
       const box = await breadcrumb.boundingBox();
       expect(box).not.toBeNull();
       expect(box!.height).toBeLessThanOrEqual(32);
@@ -194,12 +193,19 @@ test.describe("Run Lifecycle", () => {
       // already-resting cursor before the tooltip assertion observes it (see
       // e2e/PARALLELISM.md's hover-under-concurrency section) — toPass() re-hovers on
       // each attempt rather than trusting a single hover-then-assert.
+      // The Epic crumb must keep a usable width beside the long Story leaf, not collapse to its icon.
+      const epicCrumb = runMonitorPage.page.getByTestId("roadmap-breadcrumb-epic");
+      expect((await epicCrumb.boundingBox())!.width).toBeGreaterThan(40);
       await expect(async () => {
-        await runMonitorPage.page.getByTestId("roadmap-breadcrumb-epic").hover();
+        await epicCrumb.hover();
         await expect(runMonitorPage.page.getByRole("tooltip")).toContainText(longEpicTitle);
       }).toPass({ timeout: 15_000 });
+      await expect(async () => {
+        await runMonitorPage.page.getByTestId("roadmap-breadcrumb-story").hover();
+        await expect(runMonitorPage.page.getByRole("tooltip")).toContainText(longStoryTitle);
+      }).toPass({ timeout: 15_000 });
 
-      // No cleanup: the started Task has left "backlog", and DefaultEpicService#delete refuses an
+      // No cleanup: the story run's Tasks have left "backlog", and DefaultEpicService#delete refuses an
       // Epic with any started descendant Task, to preserve run history. The uniqueName() titles
       // keep this fixture from colliding with other runs of this spec.
     });

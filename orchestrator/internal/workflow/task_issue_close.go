@@ -38,8 +38,9 @@ func taskIssueCloseAPIOptions() workflow.ActivityOptions {
 	}
 }
 
-// CloseTaskIssueWorkflow closes a completed Task's linked GitHub issue from the run's Worker, then
-// records it closed on the API. A refusal from GitHub completes the workflow with nothing recorded.
+// CloseTaskIssueWorkflow closes a completed or deleted Task's linked GitHub issue from the run's
+// Worker, then records a completed Task's issue closed on the API. A refusal from GitHub completes
+// the workflow with nothing recorded.
 func CloseTaskIssueWorkflow(ctx workflow.Context, p activity.CloseTaskIssueParams) error {
 	logger := workflow.GetLogger(ctx)
 	if p.WorkerTaskQueue == "" || p.IssueNumber <= 0 {
@@ -60,6 +61,10 @@ func CloseTaskIssueWorkflow(ctx workflow.Context, p activity.CloseTaskIssueParam
 	if res.Outcome != activity.TaskIssueClosed {
 		logger.Warn("task issue close refused", "taskID", p.TaskID, "issue", p.IssueNumber,
 			"outcome", res.Outcome, "status", res.Status)
+		return nil
+	}
+	// The deleted Task's linkage went with it, so the record step would only ever answer 404.
+	if p.SkipRecord {
 		return nil
 	}
 

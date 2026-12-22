@@ -57,36 +57,13 @@ public interface TaskService {
 
     void delete(UUID id);
 
-    /** Starts (or restarts, once the most recent run is terminal) a workflow run for this Task. */
-    TaskResponse start(UUID id);
-
-    /**
-     * {@link #start} for the Autopilot, and called ONLY by {@code AutopilotService}: same run, same
-     * readiness gate, same row lock — plus the {@code autopilot_id} attribution that lets the
-     * Autopilot recognise its own in-flight runs when counting slots. Never call it from a
-     * controller.
-     *
-     * <p>Differs from {@link #start} in two ways that both follow from the caller being a timer
-     * thread with no request context. Authorization asserts the Task and the Autopilot share an
-     * org rather than reading a tenant context, mirroring the agent path; and readiness is
-     * assembled through the Autopilot authorization mode, because the public mode resolves
-     * cross-Epic blockers via request-scoped {@code checkOrgAccess}.
-     *
-     * <p>It is an ordinary {@code @Transactional} method and must stay one. The Autopilot calls it
-     * from outside any transaction, once per Task, so each start is already top level: a failure
-     * rolls back only itself, and the tick observes the runs it started with a plain query rather
-     * than through a snapshot that predates them. {@code REQUIRES_NEW} here would recreate the
-     * nesting that made both of those problems, on a second pooled connection nothing needs.
-     */
-    TaskResponse startForAutopilot(UUID id, UUID autopilotId);
-
     /** Marks the Task done, gated on its most recent run being terminal. */
     TaskResponse complete(UUID id);
 
     /**
      * Validated-transition status write covering both success and failure outcomes
-     * for a request-scoped (checkOrgAccess-gated) caller: {@code backlog→in_progress} (delegates
-     * to {@link #start}), {@code in_progress→done} (delegates to {@link #complete}, after
+     * for a request-scoped (checkOrgAccess-gated) caller: {@code backlog→in_progress} is refused
+     * (a Task starts with its Story's run), {@code in_progress→done} (delegates to {@link #complete}, after
      * optionally verifying {@code runId} matches the Task's most recent linked run), and the new
      * {@code in_progress→backlog} "reopen" transition (requires the most recent run to be
      * terminal, mirroring {@link #complete}'s gate). Any other (current, target) pair throws
@@ -94,25 +71,6 @@ public interface TaskService {
      * recorded on the audit trail (not persisted as a column).
      */
     TaskResponse updateStatus(UUID id, WorkItemStatus target, UUID runId, String note);
-
-    /**
-     * Internal/agent mirror of {@link #updateStatus} for the {@code /internal/**} JOB_SECRET path:
-     * validated via {@code assertSameOrg}/project-match against
-     * {@code callingRunId}/{@code runSoftwareProjectId} instead of {@code checkOrgAccess}. Scoped
-     * to just {@code in_progress→done} and {@code in_progress→backlog} — an agent reports the
-     * outcome of a run it is already inside; it does not self-initiate a Task via this endpoint
-     * (that remains {@link #start}'s public-path-only contract, since starting creates a brand new
-     * workflow run). {@code outcomeRunId} is the optional run being reported on (defaults to
-     * whichever run is actually most recent when omitted); {@code note} is recorded on the audit
-     * trail.
-     */
-    TaskResponse updateStatusInternal(
-            UUID id,
-            WorkItemStatus target,
-            UUID callingRunId,
-            UUID runSoftwareProjectId,
-            UUID outcomeRunId,
-            String note);
 
     /** Full run history for this Task, newest first. */
     Page<RunSummary> listRuns(UUID id, Pageable pageable);

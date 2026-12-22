@@ -8,6 +8,7 @@ import com.choruskube.core.service.InternalRunService;
 import com.choruskube.core.service.NodeExecutionRepoBaseService;
 import com.choruskube.core.service.NodePlacementChecker;
 import com.choruskube.core.service.RunPullRequestService;
+import com.choruskube.core.service.StoryRunTaskService;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -27,6 +28,7 @@ public class InternalRunController {
     private final Optional<NodePlacementChecker> placementChecker;
     private final InternalRoadmapProposalService roadmapProposalService;
     private final NodeExecutionRepoBaseService repoBaseService;
+    private final StoryRunTaskService storyRunTaskService;
 
     public InternalRunController(
             InternalRunService service,
@@ -35,7 +37,8 @@ public class InternalRunController {
             BranchCleanupService branchCleanupService,
             Optional<NodePlacementChecker> placementChecker,
             InternalRoadmapProposalService roadmapProposalService,
-            NodeExecutionRepoBaseService repoBaseService) {
+            NodeExecutionRepoBaseService repoBaseService,
+            StoryRunTaskService storyRunTaskService) {
         this.service = service;
         this.runPullRequestService = runPullRequestService;
         this.artifactResolutionService = artifactResolutionService;
@@ -43,6 +46,7 @@ public class InternalRunController {
         this.placementChecker = placementChecker;
         this.roadmapProposalService = roadmapProposalService;
         this.repoBaseService = repoBaseService;
+        this.storyRunTaskService = storyRunTaskService;
     }
 
     @PostMapping("/{runId}/node-executions")
@@ -73,6 +77,12 @@ public class InternalRunController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void updateRunStatus(@PathVariable UUID runId, @RequestBody InternalUpdateRunStatusRequest request) {
         service.updateRunStatus(runId, request);
+    }
+
+    @PutMapping("/{runId}/edge-states")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void updateEdgeStates(@PathVariable UUID runId, @RequestBody InternalEdgeStatesRequest request) {
+        service.updateEdgeStates(runId, request);
     }
 
     @PostMapping("/{runId}/node-executions/{nodeExecId}/logs")
@@ -134,12 +144,16 @@ public class InternalRunController {
     @PutMapping("/{runId}/node-executions/{nodeExecId}/decision")
     public DecisionResponse submitDecision(
             @PathVariable UUID runId, @PathVariable UUID nodeExecId, @RequestBody SubmitDecisionRequest request) {
-        return new DecisionResponse(service.submitDecision(runId, nodeExecId, request.decision()));
+        return new DecisionResponse(
+                service.submitDecision(runId, nodeExecId, request.decision(), request.storyCommitCheck()));
     }
 
     @GetMapping("/{runId}/node-executions/{nodeExecId}/decision")
-    public DecisionResponse getDecision(@PathVariable UUID runId, @PathVariable UUID nodeExecId) {
-        return new DecisionResponse(service.getDecision(runId, nodeExecId));
+    public DecisionResponse getDecision(
+            @PathVariable UUID runId,
+            @PathVariable UUID nodeExecId,
+            @RequestParam(defaultValue = "false") boolean enforce) {
+        return new DecisionResponse(service.getDecision(runId, nodeExecId, enforce));
     }
 
     /**
@@ -163,7 +177,8 @@ public class InternalRunController {
      * images still running an older image during a rolling upgrade. {@code RunScopeInterceptor}
      * refuses a {@code nodeExecId} that does not belong to {@code runId} before any of these
      * handlers run; the six write routes below are additionally refused when that run's workflow
-     * reviews roadmap changes at a gate.
+     * reviews roadmap changes at a gate, except that a Story run's Build and Review may create a
+     * Task in the run's own Story.
      */
     @PostMapping("/{runId}/node-executions/{nodeExecId}/feature-proposals")
     @ResponseStatus(HttpStatus.CREATED)
@@ -210,8 +225,8 @@ public class InternalRunController {
             @PathVariable UUID epicId,
             @PathVariable UUID storyId,
             @Valid @RequestBody InternalCreateTaskRequest request) {
-        roadmapProposalService.assertAgentRoadmapWriteAllowed(runId, nodeExecId);
-        return service.createTask(runId, epicId, storyId, request);
+        boolean joinRunSet = roadmapProposalService.assertAgentTaskCreateAllowed(runId, nodeExecId, storyId);
+        return service.createTask(runId, epicId, storyId, request, joinRunSet);
     }
 
     /**
@@ -267,24 +282,25 @@ public class InternalRunController {
 
     /**
      * No Epic ID in the path; the Epic is derived server-side from the calling run's own
-     * triggering Task ({@code run.task_id -> Task -> Story -> Epic}), or a Story Design run's Story.
+     * triggering Task ({@code run.task_id -> Task -> Story -> Epic}), or a story run's Story.
      */
     @GetMapping("/{runId}/node-executions/{nodeExecId}/graph")
     public RoadmapGraphSnapshot getGraphForCurrentTask(@PathVariable UUID runId, @PathVariable UUID nodeExecId) {
         return service.getGraphForTriggeringTask(runId, nodeExecId);
     }
 
-    /**
-     * Agent-facing mirror of {@code PATCH /api/v1/tasks/{id}/status}, scoped by the calling run's
-     * project rather than a JWT-derived org.
-     */
-    @PatchMapping("/{runId}/node-executions/{nodeExecId}/tasks/{taskId}/status")
-    public TaskResponse updateTaskStatus(
+    @GetMapping("/{runId}/node-executions/{nodeExecId}/story-tasks")
+    public List<StoryRunTaskResponse> listStoryTasks(@PathVariable UUID runId, @PathVariable UUID nodeExecId) {
+        return storyRunTaskService.listForAgent(runId, nodeExecId);
+    }
+
+    @PutMapping("/{runId}/node-executions/{nodeExecId}/story-tasks/{taskId}")
+    public StoryRunTaskResponse moveStoryTask(
             @PathVariable UUID runId,
             @PathVariable UUID nodeExecId,
             @PathVariable UUID taskId,
-            @Valid @RequestBody TaskStatusUpdateRequest request) {
-        return service.updateTaskStatus(runId, nodeExecId, taskId, request);
+            @Valid @RequestBody StoryRunTaskUpdateRequest request) {
+        return storyRunTaskService.move(runId, nodeExecId, taskId, request);
     }
 
     @PostMapping("/{runId}/node-executions/{nodeExecId}/pull-requests")

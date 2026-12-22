@@ -8,15 +8,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.config.GraphIds;
 import com.choruskube.core.config.InternalAuthFilter;
-import com.choruskube.core.config.StoryDesignGraph;
+import com.choruskube.core.config.StoryRunGraph;
 import com.choruskube.core.model.Epic;
 import com.choruskube.core.model.GitRepo;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.NodeDefinition;
 import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.Story;
+import com.choruskube.core.model.TemplateEdge;
 import com.choruskube.core.model.TemplateNode;
 import com.choruskube.core.model.WorkflowRun;
+import com.choruskube.core.model.enums.EdgeKind;
 import com.choruskube.core.model.enums.ExecutorType;
 import com.choruskube.core.repository.EpicRepository;
 import com.choruskube.core.repository.GitRepoRepository;
@@ -24,6 +26,7 @@ import com.choruskube.core.repository.GraphTemplateRepository;
 import com.choruskube.core.repository.NodeDefinitionRepository;
 import com.choruskube.core.repository.NodeExecutionRepository;
 import com.choruskube.core.repository.StoryRepository;
+import com.choruskube.core.repository.TemplateEdgeRepository;
 import com.choruskube.core.repository.TemplateNodeRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import java.util.UUID;
@@ -67,6 +70,9 @@ class InternalRoadmapProposalControllerTest extends SharedContextTest {
 
     @Autowired
     private TemplateNodeRepository templateNodeRepo;
+
+    @Autowired
+    private TemplateEdgeRepository edgeRepo;
 
     @Autowired
     private GitRepoRepository gitRepoRepo;
@@ -119,6 +125,15 @@ class InternalRoadmapProposalControllerTest extends SharedContextTest {
         return templateNodeRepo.save(tn);
     }
 
+    private void link(GraphTemplate template, TemplateNode from, TemplateNode to) {
+        TemplateEdge edge = new TemplateEdge();
+        edge.setGraphTemplateId(template.getId());
+        edge.setSourceNodeId(from.getId());
+        edge.setTargetNodeId(to.getId());
+        edge.setKind(EdgeKind.forward);
+        edgeRepo.save(edge);
+    }
+
     private GraphTemplate makeTemplate(String graphId) {
         GraphTemplate t = new GraphTemplate();
         t.setGraphId(graphId);
@@ -154,13 +169,14 @@ class InternalRoadmapProposalControllerTest extends SharedContextTest {
         NodeDefinition analyzerDef = makeNodeDef("analyzer", ExecutorType.ai);
         NodeDefinition gateDef = makeNodeDef("gate", ExecutorType.human);
         TemplateNode analyzer = makeNode(template, analyzerDef, "analyzer", true, "{}", null);
-        makeNode(
+        TemplateNode gate = makeNode(
                 template,
                 gateDef,
                 "gate",
                 false,
-                "{\"terminal_decisions\":[\"approved\"],\"materialize\":\"roadmap_candidates\"}",
+                "{\"materialize\":\"roadmap_candidates\"}",
                 "[{\"template_node_label\":\"analyzer\",\"artifacts\":[{\"name\":\"roadmap_candidates.json\"}]}]");
+        link(template, analyzer, gate);
         WorkflowRun run = makeRun(template);
         NodeExecution exec = makeExec(run, analyzer, JOB_SECRET);
 
@@ -183,13 +199,14 @@ class InternalRoadmapProposalControllerTest extends SharedContextTest {
         NodeDefinition analyzerDef = makeNodeDef("analyzer", ExecutorType.ai);
         NodeDefinition gateDef = makeNodeDef("gate", ExecutorType.human);
         TemplateNode analyzer = makeNode(template, analyzerDef, "analyzer", true, "{}", null);
-        makeNode(
+        TemplateNode gate = makeNode(
                 template,
                 gateDef,
                 "gate",
                 false,
-                "{\"terminal_decisions\":[\"approved\"],\"materialize\":\"roadmap_candidates\"}",
+                "{\"materialize\":\"roadmap_candidates\"}",
                 "[{\"template_node_label\":\"analyzer\",\"artifacts\":[{\"name\":\"roadmap_candidates.json\"}]}]");
+        link(template, analyzer, gate);
         WorkflowRun run = makeRun(template);
         NodeExecution exec = makeExec(run, analyzer, JOB_SECRET);
 
@@ -212,13 +229,14 @@ class InternalRoadmapProposalControllerTest extends SharedContextTest {
         NodeDefinition analyzerDef = makeNodeDef("analyzer", ExecutorType.ai);
         NodeDefinition gateDef = makeNodeDef("gate", ExecutorType.human);
         TemplateNode analyzer = makeNode(template, analyzerDef, "analyzer", true, "{}", null);
-        makeNode(
+        TemplateNode gate = makeNode(
                 template,
                 gateDef,
                 "gate",
                 false,
-                "{\"terminal_decisions\":[\"approved\"],\"materialize\":\"roadmap_candidates\"}",
+                "{\"materialize\":\"roadmap_candidates\"}",
                 "[{\"template_node_label\":\"analyzer\",\"artifacts\":[{\"name\":\"roadmap_candidates.json\"}]}]");
+        link(template, analyzer, gate);
         WorkflowRun run = makeRun(template);
         NodeExecution exec = makeExec(run, analyzer, JOB_SECRET);
 
@@ -308,10 +326,10 @@ class InternalRoadmapProposalControllerTest extends SharedContextTest {
     }
 
     @Test
-    void validate_storyDesignRun_scopesNewItemsToTheStorysEpic() throws Exception {
+    void validate_storyRun_scopesNewItemsToTheStorysEpic() throws Exception {
         GitRepo project = new GitRepo();
-        project.setUrl("https://github.com/acme/story-design-proposal.git");
-        project.setName("acme/story-design-proposal");
+        project.setUrl("https://github.com/acme/story-run-proposal.git");
+        project.setName("acme/story-run-proposal");
         project.setSecrets("[]");
         project = gitRepoRepo.save(project);
         Epic epic = epicRepo.save(epic(project, "Story's Epic"));
@@ -319,18 +337,18 @@ class InternalRoadmapProposalControllerTest extends SharedContextTest {
         Epic otherEpic = epicRepo.save(epic(project, "Other Epic"));
         Story otherStory = storyRepo.save(story(otherEpic, "Other Story"));
 
-        GraphTemplate storyDesign = templateRepo
-                .findFirstByGraphIdOrderByVersionDesc(GraphIds.STORY_DESIGN)
+        GraphTemplate storyRun = templateRepo
+                .findFirstByGraphIdOrderByVersionDesc(GraphIds.STORY_RUN)
                 .orElseThrow();
-        TemplateNode draft = templateNodeRepo.findByGraphTemplateId(storyDesign.getId()).stream()
-                .filter(n -> StoryDesignGraph.DRAFT.equals(n.getLabel()))
+        TemplateNode plan = templateNodeRepo.findByGraphTemplateId(storyRun.getId()).stream()
+                .filter(n -> StoryRunGraph.PLAN.equals(n.getLabel()))
                 .findFirst()
                 .orElseThrow();
-        WorkflowRun run = makeRun(storyDesign);
+        WorkflowRun run = makeRun(storyRun);
         run.setStoryId(story.getId());
         run.setInputs("{\"software_project_id\":\"" + project.getId() + "\"}");
         run = runRepo.save(run);
-        NodeExecution exec = makeExec(run, draft, JOB_SECRET);
+        NodeExecution exec = makeExec(run, plan, JOB_SECRET);
         String route =
                 "/internal/runs/" + run.getId() + "/node-executions/" + exec.getId() + "/roadmap-proposal/validate";
 
@@ -340,7 +358,7 @@ class InternalRoadmapProposalControllerTest extends SharedContextTest {
                         .header("Authorization", "Bearer " + JOB_SECRET))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.mode").value("roadmap_extension"))
-                .andExpect(jsonPath("$.gateLabel").value(StoryDesignGraph.APPROVE))
+                .andExpect(jsonPath("$.gateLabel").value(StoryRunGraph.APPROVE_PLAN))
                 .andExpect(jsonPath("$.newTasks").value(2));
 
         mockMvc.perform(post(route)

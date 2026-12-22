@@ -64,6 +64,8 @@ public class DefaultEpicService implements EpicService {
     private final WorkItemDependencyService workItemDependencyService;
     private final EpicReadinessAssembler readinessAssembler;
     private final SoftwareProjectRefResolver softwareProjectRefResolver;
+    private final StoryRunService storyRunService;
+    private final StoryRunTaskService storyRunTasks;
 
     public DefaultEpicService(
             EpicRepository repo,
@@ -79,7 +81,9 @@ public class DefaultEpicService implements EpicService {
             ScopeProvider scopeProvider,
             WorkItemDependencyService workItemDependencyService,
             EpicReadinessAssembler readinessAssembler,
-            SoftwareProjectRefResolver softwareProjectRefResolver) {
+            SoftwareProjectRefResolver softwareProjectRefResolver,
+            StoryRunService storyRunService,
+            StoryRunTaskService storyRunTasks) {
         this.repo = repo;
         this.storyRepo = storyRepo;
         this.taskRepo = taskRepo;
@@ -94,6 +98,8 @@ public class DefaultEpicService implements EpicService {
         this.workItemDependencyService = workItemDependencyService;
         this.readinessAssembler = readinessAssembler;
         this.softwareProjectRefResolver = softwareProjectRefResolver;
+        this.storyRunService = storyRunService;
+        this.storyRunTasks = storyRunTasks;
     }
 
     @Override
@@ -226,6 +232,17 @@ public class DefaultEpicService implements EpicService {
     public void delete(UUID id) {
         Epic epic = findOrThrow(id);
         authService.checkOrgAccess("epic", id);
+        // A run start locks its Story before it records the run's Story, so the check below cannot
+        // miss a run that commits meanwhile; deleting the Epic would null that run's Story.
+        List<UUID> lockedStoryIds = storyRepo.findByEpicIdOrderByCreatedAtDesc(id).stream()
+                .map(Story::getId)
+                .sorted()
+                .toList();
+        lockedStoryIds.forEach(storyRepo::findWithLockById);
+        if (!storyRunService.storiesWithLiveRun(lockedStoryIds).isEmpty()) {
+            throw new ConflictException(
+                    "Cannot delete an Epic while a live story run holds one of its Stories; cancel the run first");
+        }
         if (hasStartedDescendantTasks(id)) {
             throw new ConflictException("Can only delete an Epic while all of its Tasks are still in backlog");
         }
@@ -245,9 +262,11 @@ public class DefaultEpicService implements EpicService {
         }
         if (!stories.isEmpty()) {
             Set<UUID> storyIds = stories.stream().map(Story::getId).collect(Collectors.toSet());
-            for (Task task : taskRepo.findByStoryIdIn(storyIds)) {
+            List<Task> tasks = taskRepo.findByStoryIdIn(storyIds);
+            for (Task task : tasks) {
                 workItemDependencyService.deleteAllReferencing(BlockableItemType.task, task.getId());
             }
+            storyRunTasks.announceRemovalOf(tasks.stream().map(Task::getId).toList());
         }
         repo.delete(epic);
         eventPublisher.publishRoadmapItemChanged("epic", id, "deleted");
@@ -482,8 +501,8 @@ public class DefaultEpicService implements EpicService {
      * {@link ReadinessAuthMode#PUBLIC} reads a request-scoped tenant context that an agent call
      * does not have, so {@link #listInternal} passes {@link ReadinessAuthMode#INTERNAL_RUN}.
      *
-     * <p>What counts is decided by {@link EpicReadinessAssembler#isStartable}, shared with the
-     * Autopilot's ready frontier: backlog Tasks that are READY under a designed Story. Stories and the Epic itself are
+     * <p>What counts is decided by {@link EpicReadinessAssembler#isStartable}: backlog Tasks
+     * that are READY. Stories and the Epic itself are
      * containers and never counted, so this figure and {@code progress.totalTasks} are two
      * statements about the same tier.
      */

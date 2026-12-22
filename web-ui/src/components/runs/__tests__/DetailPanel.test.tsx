@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createTestHookWrapper, renderWithProviders } from "@/__tests__/test-utils";
 import { useArtifacts } from "@/hooks/useArtifacts";
 import DetailPanel from "../DetailPanel";
+import { useStompSubscription } from "@/hooks/useStompSubscription";
 import type { GateStampResponse, RunResponse } from "@/lib/types";
 
 let mockGateStamps: GateStampResponse[] = [];
@@ -50,9 +51,7 @@ vi.mock("../ArtifactList", () => ({
   ),
 }));
 
-vi.mock("@/hooks/useStorySpec", () => ({
-  useStoryConflicts: vi.fn(() => ({ data: [] })),
-}));
+vi.mock("@/hooks/useStompSubscription", () => ({ useStompSubscription: vi.fn() }));
 
 vi.mock("@/hooks/useStorySubscription", () => ({
   useStorySubscription: vi.fn(),
@@ -140,38 +139,6 @@ describe("DetailPanel", () => {
 
     // HumanGatePanel renders Awaiting Review badge
     expect(screen.getByText("Awaiting Review")).toBeInTheDocument();
-  });
-
-  it("hands the await_story_revision gate its run's Story", () => {
-    const run = makeRun({
-      graphSnapshot: {
-        nodes: [
-          {
-            template_node_id: "node-1",
-            label: "await_story_revision",
-            executor_type: "human",
-            is_entrypoint: false,
-          },
-        ],
-        edges: [],
-      },
-      task: {
-        id: "task-1",
-        title: "Wire the payment form",
-        status: "in_progress",
-        softwareProject: null,
-        storyId: "story-1",
-        storyTitle: "Checkout",
-        epicId: "epic-1",
-        epicTitle: "Payments",
-      },
-    });
-    renderWithProviders(<DetailPanel run={run} nodeId="node-1" />);
-
-    expect(screen.getByRole("link", { name: /Open the Story/ })).toHaveAttribute(
-      "href",
-      "/roadmap/epics/epic-1/stories/story-1"
-    );
   });
 
   it("renders the merge-on-approval notice when the snapshot node declares merge_pull_requests", () => {
@@ -505,11 +472,9 @@ describe("DetailPanel", () => {
     expect(screen.getByText("Previous Step Output")).toBeInTheDocument();
   });
 
-  it("renders Approve for a Roadmap-Human-Gate-shaped node (terminal decision, no approved edge)", () => {
-    // Mirrors the Roadmap Provisioner's human gate: a single outgoing `rejected`
-    // edge plus `approved` only reachable via terminal_decisions — the server's
-    // decision_options field is the only source for "approved" here, since no
-    // edge carries that condition.
+  it("renders the server's decision options, not every outgoing edge condition", () => {
+    // The gate's `blocked` edge is not a decision a person can take: the server's
+    // decision_options leaves it out and the client does not re-derive the list.
     const run = makeRun({
       graphSnapshot: {
         nodes: [
@@ -518,12 +483,13 @@ describe("DetailPanel", () => {
             label: "Roadmap Human Gate",
             executor_type: "human",
             is_entrypoint: false,
-            config_overrides: { terminal_decisions: ["approved"] },
             decision_options: ["rejected", "approved"],
           },
         ],
         edges: [
           { template_edge_id: "edge-1", source_node_id: "node-1", target_node_id: "node-1", condition: "rejected" },
+          { template_edge_id: "edge-2", source_node_id: "node-1", target_node_id: "node-1", condition: "approved" },
+          { template_edge_id: "edge-3", source_node_id: "node-1", target_node_id: "node-1", condition: "blocked" },
         ],
       },
     });
@@ -532,9 +498,10 @@ describe("DetailPanel", () => {
 
     expect(screen.getByTestId("gate-approve-button")).toBeInTheDocument();
     expect(screen.getByTestId("gate-reject-button")).toBeInTheDocument();
+    expect(screen.queryByText("blocked")).toBeNull();
   });
 
-  it("renders Approve and Reject for a plain two-edge gate (regression, no terminal_decisions)", () => {
+  it("renders Approve and Reject for a plain two-edge gate (regression)", () => {
     const run = makeRun({
       graphSnapshot: {
         nodes: [
@@ -869,6 +836,59 @@ describe("DetailPanel", () => {
       );
       expect(screen.queryByText("report.md")).not.toBeInTheDocument();
       expect(useArtifacts).toHaveBeenLastCalledWith("run-1", "exec-1", false);
+    });
+  });
+
+  describe("plan gate", () => {
+    const del = { taskId: "t1", title: "Old Task", reason: "not mentioned by the plan" };
+    const blk = { taskId: "t2", title: "Kept", blockingType: "task" as const, blockingId: "x1", blockingTitle: "Outside" };
+    const planRun = () => {
+      const run = makeRun({
+        graphSnapshot: {
+          nodes: [
+            { template_node_id: "plan", label: "plan", executor_type: "ai", is_entrypoint: true },
+            { template_node_id: "supervisor", label: "supervisor", executor_type: "ai", is_entrypoint: false },
+            { template_node_id: "approve_plan", label: "approve_plan", executor_type: "human", is_entrypoint: false, decision_options: ["approved", "redraft"] },
+          ],
+          edges: [
+            { template_edge_id: "e1", source_node_id: "plan", target_node_id: "approve_plan", condition: "ready", kind: "forward" },
+            { template_edge_id: "e2", source_node_id: "supervisor", target_node_id: "approve_plan", condition: null, kind: "re_route" },
+          ],
+        },
+      });
+      const base = run.nodeExecutions[0];
+      run.nodeExecutions = [
+        { ...base, id: "x-plan", templateNodeId: "plan", status: "completed", result: "the plan", decision: "ready", completedAt: "2026-01-01T00:01:00Z" },
+        // Later than plan, and a decision that would raise a trigger banner if the re-route edge counted.
+        { ...base, id: "x-sup", templateNodeId: "supervisor", status: "completed", result: "sup", decision: "need_human_decision:review_conflict", completedAt: "2026-01-01T00:02:00Z" },
+        { ...base, id: "x-gate", templateNodeId: "approve_plan", status: "awaiting_human", storyTaskDeletions: [del], storyTaskBlockers: [blk] },
+      ];
+      return run;
+    };
+
+    it("passes the gate's deletions and lists only flow-edge predecessors", () => {
+      renderWithProviders(<DetailPanel run={planRun()} nodeId="approve_plan" />);
+      expect(screen.getByTestId("gate-story-task-deletions")).toBeInTheDocument();
+      expect(screen.getByText("Previous Step Output")).toBeInTheDocument();
+      expect(screen.queryByText("supervisor")).toBeNull();
+      expect(screen.getByTestId("gate-story-task-blockers")).toHaveTextContent("Kept waits on task Outside");
+      expect(screen.queryByText("Review conflict detected")).toBeNull();
+    });
+
+    it("refetches the run on roadmap events while the gate lists deletions", () => {
+      const { wrapper, queryClient } = createTestHookWrapper();
+      queryClient.setQueryData(["runs", "run-1"], {});
+      render(<DetailPanel run={planRun()} nodeId="approve_plan" />, { wrapper });
+      expect(useStompSubscription).toHaveBeenCalledWith("/topic/roadmap-items", expect.any(Function));
+      const onMessage = vi.mocked(useStompSubscription).mock.lastCall![1];
+      onMessage({ body: "{}" } as Parameters<typeof onMessage>[0]);
+      expect(queryClient.getQueryState(["runs", "run-1"])?.isInvalidated).toBe(true);
+    });
+
+    it("subscribes to nothing for a gate without deletions", () => {
+      renderWithProviders(<DetailPanel run={makeRun()} nodeId="node-1" />);
+      expect(useStompSubscription).toHaveBeenCalledWith(null, expect.any(Function));
+      expect(useStompSubscription).not.toHaveBeenCalledWith("/topic/roadmap-items", expect.any(Function));
     });
   });
 });

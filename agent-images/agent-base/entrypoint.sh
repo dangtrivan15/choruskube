@@ -73,8 +73,7 @@ NEED_DECISION=$(jq -r '.need_decision // false' "$CONFIG_FILE")
 NEED_PR=$(jq -r '.needs_pr // false' "$CONFIG_FILE")
 
 # Triggering Task's identity, present only for Task-started runs; Story/Epic may
-# each be empty even when TASK_ID is set. update-task-status defaults its --task-id
-# flag from TASK_ID; get-roadmap-graph takes no --task-id and, when --epic-id is
+# each be empty even when TASK_ID is set. get-roadmap-graph takes no --task-id and, when --epic-id is
 # omitted, resolves the Epic server-side from this run's Task rather than from EPIC_ID.
 export TASK_ID=$(jq -r '.task_context.task_id // empty' "$CONFIG_FILE")
 export TASK_TITLE=$(jq -r '.task_context.task_title // empty' "$CONFIG_FILE")
@@ -848,19 +847,46 @@ elif [ "$EXECUTOR_TYPE" = "script" ]; then
     echo "Script failed (exit $SCRIPT_EXIT)"
   fi
 
+  # A Task of the set that is unmerged, or merged without its commit on the tested branch, was
+  # never tested, so the pass cannot stand. The script's own test_report.md says every test
+  # passed: the miss goes there too.
+  # The api-server refuses this node's passed unless the decision reports the check's pass, so a
+  # driver or Worker that never ran the check cannot pass Test.
+  COMMIT_CHECK_REPORT=""
+  if [ "$SCRIPT_DECISION" = "passed" ] && [ "$(jq -r '.story_commit_check // false' "$CONFIG_FILE")" = "true" ]; then
+    COMMIT_CHECK_EXIT=0
+    COMMIT_CHECK_OUTPUT=$(story-commit-check 2>&1) || COMMIT_CHECK_EXIT=$?
+    [ -z "$COMMIT_CHECK_OUTPUT" ] || echo "$COMMIT_CHECK_OUTPUT"
+    SCRIPT_OUTPUT="${SCRIPT_OUTPUT}${COMMIT_CHECK_OUTPUT:+
+$COMMIT_CHECK_OUTPUT}"
+    if [ "$COMMIT_CHECK_EXIT" -ne 0 ]; then
+      SCRIPT_DECISION="failed"
+      echo "Story commit check failed (exit $COMMIT_CHECK_EXIT)"
+      if [ -f /workspace/out/test_report.md ]; then
+        printf '\n## Story commit check\n\n**Status:** FAILED\n\n%s\n' "$COMMIT_CHECK_OUTPUT" \
+          >> /workspace/out/test_report.md || true
+      fi
+    else
+      echo "Story commit check passed"
+      COMMIT_CHECK_REPORT="passed"
+    fi
+  fi
+
   # Submit decision via API (same endpoint as report-result for AI nodes)
   if [ -n "$API_SERVER_URL" ]; then
     REPORT_RESULT_URL="$API_SERVER_URL/internal/runs/$RUN_ID/node-executions/$NODE_EXECUTION_ID/decision"
+    DECISION_BODY=$(jq -nc --arg decision "$SCRIPT_DECISION" --arg check "$COMMIT_CHECK_REPORT" \
+        '{decision: $decision} + (if $check == "" then {} else {storyCommitCheck: $check} end)')
     DECISION_RESPONSE=$(curl -s -w "\n%{http_code}" -X PUT \
         "$REPORT_RESULT_URL" \
         -H "Content-Type: application/json" \
         -H "Authorization: Bearer $JOB_SECRET" \
-        -d "{\"decision\": \"$SCRIPT_DECISION\"}")
+        -d "$DECISION_BODY")
     DECISION_HTTP=$(echo "$DECISION_RESPONSE" | tail -1)
     if [ "$DECISION_HTTP" = "200" ]; then
       echo "Decision '$SCRIPT_DECISION' submitted successfully"
     else
-      echo "WARNING: Decision submission returned HTTP $DECISION_HTTP (non-fatal)"
+      echo "WARNING: Decision submission returned HTTP $DECISION_HTTP (non-fatal): $(echo "$DECISION_RESPONSE" | sed '$d')"
     fi
   fi
 

@@ -1,34 +1,23 @@
 #!/bin/bash
-# update-task-status — report a Task's outcome via the ChorusKube API server.
+# update-task-status — move one Task of a Story run's set through its states via the
+# ChorusKube API server.
 #
-# Usage: update-task-status --task-id UUID --status STATUS [--run-id UUID] [--note NOTE]
+# Usage: update-task-status --task-id ID --state started|built|merged [--branch REPO=BRANCH@SHA]… [--note TEXT]
 #
-# Reports a Task's status directly, the same way a human dragging a Board
-# card would — the change flows through the same service method and appears
-# live on the Board/Graph views immediately, without polling.
-#
-# Only these transitions are allowed via this endpoint (an agent reports the
-# outcome of a run it is already inside, so this does NOT support
-# backlog->in_progress — that's what Task-start already does, and it creates
-# a brand new workflow run rather than just recording an outcome):
-#   in_progress -> done      Task completed successfully
-#   in_progress -> backlog   Task's run failed/was aborted; reopen for retry
+# --state moves one Task of a Story run's set (see list-story-tasks) from
+# planned through started and built to merged, back to started for a rework,
+# and records the branches built for it.
 #
 # Options:
-#   --task-id UUID   Task UUID to update. Optional when this run was started
-#                    from a Task — defaults to $TASK_ID, which entrypoint.sh
-#                    exports from config.json's task_context for task-triggered
-#                    runs. Required (and must be passed explicitly) for a
-#                    manually-started run, where $TASK_ID is unset.
-#   --status STATUS  Target status: done | backlog (required)
-#   --run-id UUID    The run this outcome is being reported for (optional).
-#                    When supplied, it must match the Task's most recent
-#                    linked run, or the update is rejected (409) — this
-#                    guards against a stale/racing report. Defaults to the
-#                    calling run (RUN_ID) if omitted, since an agent is
-#                    almost always reporting on its own run.
-#   --note NOTE      Free-text outcome note, recorded on the audit trail
-#                    (optional).
+#   --task-id ID     The Task of the run's set to move. Required.
+#   --state STATE    Target state in the Story run: started | built | merged.
+#   --branch REPO=BRANCH@SHA
+#                    One per repo the Task touches: the repo's "name" in
+#                    config.json's repos, the branch and the commit.
+#                    REPO ends at the first "=", SHA starts after the last "@".
+#                    Each call replaces the Task's recorded branches, so none
+#                    clears them.
+#   --note TEXT      Free-text note, recorded on the Task's row (optional).
 #   -h, --help       Show this help message
 #
 # Environment:
@@ -36,27 +25,20 @@
 #   RUN_ID              — Workflow run UUID
 #   NODE_EXECUTION_ID   — Node execution UUID
 #   JOB_SECRET          — Bearer token for authentication
-#   TASK_ID             — Triggering Task's UUID (task-triggered runs only);
-#                          used as the default for --task-id when omitted
 #
 # Examples:
-#   # Report success for the run this agent is currently executing in
-#   update-task-status --task-id <uuid> --status done
-#
-#   # Report failure with a note, reopening the Task for retry
-#   update-task-status --task-id <uuid> --status backlog --note "tests failed on CI"
-#
-#   # Task-triggered run: --task-id omitted, defaults to $TASK_ID
-#   update-task-status --status done
+#   # Story run: a Task's squashed commit is on the story branch of two repos
+#   update-task-status --task-id <uuid> --state merged \
+#       --branch api=choruskube-run-<run id>@<sha> --branch web=choruskube-run-<run id>@<sha>
 #
 # Exit codes:
-#   0  Task status updated successfully (JSON response printed to stdout)
+#   0  Task moved (JSON response printed to stdout)
 #   1  Missing arguments, environment, or API error (including an invalid
-#      transition, returned by the server as HTTP 409)
+#      move, returned by the server as HTTP 409)
 set -euo pipefail
 
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
-    sed -n '2,/^set -euo pipefail$/{ /^set -euo pipefail$/d; s/^# \?//; p }' "$0"
+    sed -n '2,/^set -euo pipefail$/{ /^set -euo pipefail$/d; s/^# \{0,1\}//; p; }' "$0"
     exit 0
 fi
 
@@ -70,23 +52,35 @@ if [ -z "${RUN_ID:-}" ] || [ -z "${NODE_EXECUTION_ID:-}" ]; then
     exit 1
 fi
 
+USAGE="Usage: update-task-status --task-id ID --state started|built|merged [--branch REPO=BRANCH@SHA]… [--note TEXT]"
+
 TASK_ID_ARG=""
-STATUS=""
-RUN_ID_ARG=""
+STATE=""
 NOTE=""
+# Expanded as ${BRANCH_SPECS[@]+"${BRANCH_SPECS[@]}"}: bash before 4.4 calls an empty array unbound under set -u.
+BRANCH_SPECS=()
 
 while [ $# -gt 0 ]; do
+    case "$1" in
+        --task-id | --state | --branch | --note)
+            if [ $# -lt 2 ]; then
+                echo "ERROR: $1 needs a value." >&2
+                echo "$USAGE" >&2
+                exit 1
+            fi
+            ;;
+    esac
     case "$1" in
         --task-id)
             TASK_ID_ARG="$2"
             shift 2
             ;;
-        --status)
-            STATUS="$2"
+        --state)
+            STATE="$2"
             shift 2
             ;;
-        --run-id)
-            RUN_ID_ARG="$2"
+        --branch)
+            BRANCH_SPECS+=("$2")
             shift 2
             ;;
         --note)
@@ -95,52 +89,76 @@ while [ $# -gt 0 ]; do
             ;;
         *)
             echo "ERROR: Unknown argument: $1" >&2
-            echo "Usage: update-task-status --task-id UUID --status STATUS [--run-id UUID] [--note NOTE]" >&2
+            echo "$USAGE" >&2
             exit 1
             ;;
     esac
 done
 
-# Default --task-id to the triggering Task: $TASK_ID is exported by
-# entrypoint.sh from config.json's task_context for task-triggered runs, and is
-# unset for a manually-started run — in which case --task-id must be passed
-# explicitly or this fails clearly below rather than sending an empty id.
-EFFECTIVE_TASK_ID="${TASK_ID_ARG:-${TASK_ID:-}}"
+# send METHOD URL BODY FAILURE: prints the 200 response, or FAILURE with the code and body and exits 1.
+send() {
+    local response curl_exit http_code body
+    # Under set -e a bare $(curl ...) would exit with curl's transport code and no message.
+    set +e
+    response=$(curl -s -w "\n%{http_code}" -X "$1" \
+        -H "Content-Type: application/json" \
+        -H "Authorization: Bearer ${JOB_SECRET:-}" \
+        -d "$3" \
+        "$2")
+    curl_exit=$?
+    set -e
+    if [ "$curl_exit" -ne 0 ]; then
+        echo "ERROR: could not reach $API_SERVER_URL (curl exited $curl_exit)" >&2
+        exit 1
+    fi
+    http_code=$(echo "$response" | tail -1)
+    body=$(echo "$response" | sed '$d')
+    if [ "$http_code" != "200" ]; then
+        echo "ERROR: $4 (HTTP $http_code): $body" >&2
+        exit 1
+    fi
+    echo "$body"
+}
 
-if [ -z "$EFFECTIVE_TASK_ID" ]; then
-    echo "ERROR: no task id available — pass --task-id explicitly, or run this from a task-triggered run (\$TASK_ID unset)." >&2
-    echo "Usage: update-task-status --task-id UUID --status STATUS [--run-id UUID] [--note NOTE]" >&2
+if [ -z "$TASK_ID_ARG" ]; then
+    echo "ERROR: --task-id is required." >&2
+    echo "$USAGE" >&2
     exit 1
 fi
 
-if [ -z "$STATUS" ]; then
-    echo "ERROR: --status is required." >&2
-    echo "Usage: update-task-status --task-id UUID --status STATUS [--run-id UUID] [--note NOTE]" >&2
+if [ -z "$STATE" ]; then
+    echo "ERROR: --state is required." >&2
+    echo "$USAGE" >&2
     exit 1
 fi
 
-# Default --run-id to the calling run: an agent is almost always reporting on
-# its own run, and the server verifies it matches the Task's most recent
-# linked run either way.
-EFFECTIVE_RUN_ID="${RUN_ID_ARG:-$RUN_ID}"
+case "$STATE" in
+    started | built | merged) ;;
+    *)
+        echo "ERROR: unsupported --state '$STATE' (started, built or merged)." >&2
+        exit 1
+        ;;
+esac
+
+# REPO ends at the first "=" and SHA starts after the last "@", so a branch may hold either.
+BRANCHES='[]'
+for SPEC in ${BRANCH_SPECS[@]+"${BRANCH_SPECS[@]}"}; do
+    REPO="${SPEC%%=*}"
+    REST="${SPEC#*=}"
+    BRANCH="${REST%@*}"
+    SHA="${REST##*@}"
+    if [ "$REPO" = "$SPEC" ] || [ "$BRANCH" = "$REST" ] || [ -z "$REPO" ] || [ -z "$BRANCH" ] || [ -z "$SHA" ]; then
+        echo "ERROR: malformed --branch '$SPEC' (expected REPO=BRANCH@SHA)." >&2
+        exit 1
+    fi
+    BRANCHES=$(jq -c --arg repo "$REPO" --arg branch "$BRANCH" --arg sha "$SHA" \
+        '. + [{repo: $repo, branch: $branch, sha: $sha}]' <<<"$BRANCHES")
+done
 
 BODY=$(jq -n \
-    --arg status "$STATUS" \
-    --arg runId "$EFFECTIVE_RUN_ID" \
+    --arg state "$STATE" \
+    --argjson branches "$BRANCHES" \
     --arg note "$NOTE" \
-    '{status: $status} + (if $runId != "" then {runId: $runId} else {} end) + (if $note != "" then {note: $note} else {} end)')
-
-RESPONSE=$(curl -s -w "\n%{http_code}" -X PATCH \
-    -H "Content-Type: application/json" \
-    -H "Authorization: Bearer ${JOB_SECRET:-}" \
-    -d "$BODY" \
-    "$API_SERVER_URL/internal/runs/$RUN_ID/node-executions/$NODE_EXECUTION_ID/tasks/$EFFECTIVE_TASK_ID/status")
-HTTP_CODE=$(echo "$RESPONSE" | tail -1)
-BODY_RESPONSE=$(echo "$RESPONSE" | sed '$d')
-
-if [ "$HTTP_CODE" != "200" ]; then
-    echo "ERROR: Failed to update Task status (HTTP $HTTP_CODE): $BODY_RESPONSE" >&2
-    exit 1
-fi
-
-echo "$BODY_RESPONSE"
+    '{state: $state, branches: $branches} + (if $note != "" then {note: $note} else {} end)')
+send PUT "$API_SERVER_URL/internal/runs/$RUN_ID/node-executions/$NODE_EXECUTION_ID/story-tasks/$TASK_ID_ARG" \
+    "$BODY" "Failed to update the Task's state"

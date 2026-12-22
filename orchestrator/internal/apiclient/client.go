@@ -272,9 +272,10 @@ const BranchCleanupPlanRejectedType = "BranchCleanupPlanRejected"
 // BranchCleanupPlanRepo is one repo in a run's branch-cleanup plan, field for field the same as
 // the API server's BranchCleanupPlanResponse.Repo and the Worker's BranchCleanupRepo.
 type BranchCleanupPlanRepo struct {
-	GitRepoID     uuid.UUID `json:"gitRepoId"`
-	OwnerRepo     string    `json:"ownerRepo"`
-	DefaultBranch string    `json:"defaultBranch"`
+	GitRepoID     uuid.UUID   `json:"gitRepoId"`
+	OwnerRepo     string      `json:"ownerRepo"`
+	DefaultBranch string      `json:"defaultBranch"`
+	MergedTaskIDs []uuid.UUID `json:"mergedTaskIds,omitempty"`
 }
 
 // BranchCleanupPlanResponse mirrors the API server's BranchCleanupPlanResponse.
@@ -282,8 +283,8 @@ type BranchCleanupPlanResponse struct {
 	Repos []BranchCleanupPlanRepo `json:"repos"`
 }
 
-// GetBranchCleanupPlan reads which repos a completed run touched, and each one's owner/repo slug
-// and default branch, for the workflow to carry to the Worker's cleanup step. Makes no GitHub
+// GetBranchCleanupPlan reads which repos a completed run touched, and each one's owner/repo slug,
+// default branch and merged Tasks, for the workflow to carry to the Worker's cleanup step. Makes no GitHub
 // call and resolves no credential; the API answers only for a run whose status is "completed".
 func (c *Client) GetBranchCleanupPlan(ctx context.Context, runID uuid.UUID) (BranchCleanupPlanResponse, error) {
 	resp, err := c.doJSON(ctx, http.MethodGet, fmt.Sprintf("/internal/runs/%s/branch-cleanup-plan", runID), nil)
@@ -490,12 +491,22 @@ func (c *Client) GetJobSecretHash(ctx context.Context, runID, nodeExecID uuid.UU
 
 // --- Node Decision ---
 
+// DecisionRefusedType is the application error type of a stored decision the API refuses to
+// release: its message is the refusal text.
+const DecisionRefusedType = "DecisionRefused"
+
 // GetNodeDecision reads the validated decision for a node execution.
-// Returns empty string if no decision has been submitted yet.
+// Returns empty string if no decision has been submitted yet. A 409 is the API refusing a
+// decision the run's Task set no longer allows, so a retry gets the same answer: it comes back
+// as the *ApplicationError itself, since the SDK reads the retry class from the concrete type.
 func (c *Client) GetNodeDecision(ctx context.Context, runID, nodeExecID uuid.UUID) (string, error) {
-	path := fmt.Sprintf("/internal/runs/%s/node-executions/%s/decision", runID, nodeExecID)
+	path := fmt.Sprintf("/internal/runs/%s/node-executions/%s/decision?enforce=true", runID, nodeExecID)
 	body, err := c.doJSON(ctx, http.MethodGet, path, nil)
 	if err != nil {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusConflict {
+			return "", temporal.NewNonRetryableApplicationError(apiErr.Body, DecisionRefusedType, nil)
+		}
 		return "", fmt.Errorf("get node decision: %w", err)
 	}
 	var resp struct {
@@ -539,6 +550,21 @@ func (c *Client) SetTraversedEdges(ctx context.Context, runID, nodeExecID uuid.U
 	_, err := c.doJSON(ctx, http.MethodPut, path, reqBody)
 	if err != nil {
 		return fmt.Errorf("set traversed edges: %w", err)
+	}
+	return nil
+}
+
+// PutEdgeStates replaces the run's derived edge states, which the web UI draws on the run's graph.
+func (c *Client) PutEdgeStates(ctx context.Context, runID uuid.UUID, edges []state.EdgeStateEntry) error {
+	path := fmt.Sprintf("/internal/runs/%s/edge-states", runID)
+	if edges == nil {
+		edges = []state.EdgeStateEntry{}
+	}
+	reqBody := struct {
+		Edges []state.EdgeStateEntry `json:"edges"`
+	}{Edges: edges}
+	if _, err := c.doJSON(ctx, http.MethodPut, path, reqBody); err != nil {
+		return fmt.Errorf("put edge states: %w", err)
 	}
 	return nil
 }

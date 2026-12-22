@@ -38,7 +38,6 @@ import com.choruskube.core.model.DriftRecheckConfig;
 import com.choruskube.core.model.DriftRecheckConfig.StampMode;
 import com.choruskube.core.model.GateStamp;
 import com.choruskube.core.model.NodeExecution;
-import com.choruskube.core.model.StorySpecVersion;
 import com.choruskube.core.model.TaskGithubIssue;
 import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.GateStampStatus;
@@ -75,8 +74,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
@@ -115,6 +112,9 @@ class GateFinalizeServiceTest {
 
     @Mock
     private RunService runService;
+
+    @Mock
+    private StoryRunTaskService storyRunTasks;
 
     @Mock
     private GateRecheckService gateRecheck;
@@ -175,6 +175,7 @@ class GateFinalizeServiceTest {
             + "\"verify_pull_requests_merged\":true,\"approve_on_arrival\":true}";
     private static final String VERIFY_ONLY_GATE =
             "{\"terminal_decisions\":[\"approved\"],\"verify_pull_requests_merged\":true}";
+    private static final String SEED_GATE = "{\"materialize\":\"roadmap_extension\",\"story_task_set\":\"seed\"}";
 
     @BeforeEach
     void setUp() {
@@ -185,6 +186,7 @@ class GateFinalizeServiceTest {
                 taskRepo,
                 taskGithubIssueRepo,
                 runService,
+                storyRunTasks,
                 gateRecheck,
                 drift,
                 merge,
@@ -302,6 +304,7 @@ class GateFinalizeServiceTest {
                 new SignalRequest("approved", "ship it", REFS, null),
                 runService.readSnapshot(run),
                 new DriftRecheckConfig("rereview", StampMode.if_unchanged),
+                null,
                 null);
 
         assertThat(response.outcome()).isEqualTo(SignalResponse.FINALIZING);
@@ -330,6 +333,7 @@ class GateFinalizeServiceTest {
                         new SignalRequest("approved", null, null, null),
                         runService.readSnapshot(run),
                         null,
+                        null,
                         null))
                 .hasMessageContaining("temporal unavailable");
 
@@ -355,6 +359,7 @@ class GateFinalizeServiceTest {
                         new SignalRequest("approved", null, null, null),
                         runService.readSnapshot(run),
                         null,
+                        null,
                         null))
                 .isInstanceOf(GateClaimConflictException.class)
                 .hasMessageContaining("already deciding");
@@ -371,7 +376,13 @@ class GateFinalizeServiceTest {
         when(gateRecheck.begin(any(), any(), any(), any(), any(), any(), any())).thenReturn(stamp);
 
         service.requestApproval(
-                run, gate, new SignalRequest("approved", null, null, null), runService.readSnapshot(run), null, null);
+                run,
+                gate,
+                new SignalRequest("approved", null, null, null),
+                runService.readSnapshot(run),
+                null,
+                null,
+                null);
 
         InOrder order = inOrder(gateRecheck, stampRepo);
         order.verify(gateRecheck).voidPendingFor(runId, templateNodeId, GateRecheckService.REVIEWER_DECIDED);
@@ -397,16 +408,10 @@ class GateFinalizeServiceTest {
     }
 
     /** The reviewer's click publishes finalizing; an awaiting_human sent after it would show a stale gate. */
-    @ParameterizedTest
-    @ValueSource(strings = {"drift", "story"})
-    void claimHeld_reviewerClaimsTheGateWhileTheHeldApprovalIsVoided_publishesNothing(String cause) {
+    @Test
+    void claimHeld_reviewerClaimsTheGateWhileTheHeldApprovalIsVoided_publishesNothing() {
         GateStamp held = stubHeldAtOpenGate();
-        if (cause.equals("drift")) {
-            when(gateRecheck.reasonNotToReapply(eq(held), any())).thenReturn(Optional.of("escalated meanwhile"));
-        } else {
-            when(runService.storyVersionStale(eq(run), eq(templateNodeId), any()))
-                    .thenReturn(Optional.of(storyMoved(1, 2)));
-        }
+        when(gateRecheck.reasonNotToReapply(eq(held), any())).thenReturn(Optional.of("escalated meanwhile"));
         doAnswer(inv -> {
                     gate.setStatus(NodeExecutionStatus.finalizing);
                     return null;
@@ -468,74 +473,12 @@ class GateFinalizeServiceTest {
         verify(events, never()).publishNodeStatusChanged(any(), any(), any());
     }
 
-    private RunService.StoryVersionStale storyUnderRevision(UUID revisionRunId) {
-        return new RunService.StoryVersionStale(revisionRunId, "rereview", 0, null);
-    }
-
-    private RunService.StoryVersionStale storyMoved(int planned, int current) {
-        StorySpecVersion spec = new StorySpecVersion();
-        spec.setVersion(current);
-        spec.setContent("# Story spec v" + current);
-        return new RunService.StoryVersionStale(null, "rereview", planned, spec);
-    }
-
     private GateStamp stubHeldAtOpenGate() {
         gate.setStatus(NodeExecutionStatus.awaiting_human);
         GateStamp held = heldStamp();
         when(gateRecheck.findHeldFor(runId, templateNodeId)).thenReturn(Optional.of(held));
         when(gateRecheck.reasonNotToReapply(eq(held), any())).thenReturn(Optional.empty());
         return held;
-    }
-
-    @Test
-    void claimHeld_storyUnderRevision_voidsWithTheRevisionAndReturnsEmpty() {
-        GateStamp held = stubHeldAtOpenGate();
-        UUID revisionRunId = UUID.randomUUID();
-        when(runService.storyVersionStale(eq(run), eq(templateNodeId), any()))
-                .thenReturn(Optional.of(storyUnderRevision(revisionRunId)));
-
-        HeldClaim claim = service.claimHeld(runId, gateExecId);
-
-        assertThat(claim.approvalId()).isNull();
-        verify(gateRecheck)
-                .voidStamp(
-                        held.getId(),
-                        "The Story spec is under revision (run " + revisionRunId + "); approve after it completes.",
-                        gateExecId);
-        verify(events).publishNodeStatusChanged(runId, gateExecId, "awaiting_human");
-        verify(claims, never()).compareAndSetStatus(any(), any(), any());
-        verify(gateRecheck, never()).claimHeld(any(), any());
-    }
-
-    @Test
-    void claimHeld_storyVersionMoved_voidsWithTheVersionsAndReturnsEmpty() {
-        GateStamp held = stubHeldAtOpenGate();
-        when(runService.storyVersionStale(eq(run), eq(templateNodeId), any()))
-                .thenReturn(Optional.of(storyMoved(1, 2)));
-
-        HeldClaim claim = service.claimHeld(runId, gateExecId);
-
-        assertThat(claim.approvalId()).isNull();
-        verify(gateRecheck)
-                .voidStamp(held.getId(), "The Story spec moved from v1 to v2 since this Task planned.", gateExecId);
-        verify(events).publishNodeStatusChanged(runId, gateExecId, "awaiting_human");
-        verify(claims, never()).compareAndSetStatus(any(), any(), any());
-        verify(gateRecheck, never()).claimHeld(any(), any());
-    }
-
-    @Test
-    void claimHeld_storyVersionUnchanged_stillClaims() {
-        GateStamp held = stubHeldAtOpenGate();
-        when(runService.storyVersionStale(eq(run), eq(templateNodeId), any())).thenReturn(Optional.empty());
-        when(claims.compareAndSetStatus(gateExecId, NodeExecutionStatus.awaiting_human, NodeExecutionStatus.finalizing))
-                .thenReturn(1);
-        when(gateRecheck.claimHeld(runId, templateNodeId)).thenReturn(Optional.of(held));
-
-        HeldClaim claim = service.claimHeld(runId, gateExecId);
-
-        assertThat(claim.approvalId()).isEqualTo(held.getId());
-        verify(runService).storyVersionStale(eq(run), eq(templateNodeId), any());
-        verify(gateRecheck, never()).voidStamp(any(), any(), any());
     }
 
     @Test
@@ -766,19 +709,6 @@ class GateFinalizeServiceTest {
     }
 
     @Test
-    void plan_storyVersionMoved_refusedWithItsReason() {
-        when(runService.storyVersionStale(eq(run), eq(templateNodeId), any()))
-                .thenReturn(Optional.of(storyMoved(1, 2)));
-
-        PlanResponse plan = service.plan(runId, gateExecId, approvalId);
-
-        assertThat(plan.outcome()).isEqualTo(GateFinalizeService.REFUSED);
-        assertThat(plan.reason()).isEqualTo("The Story spec moved from v1 to v2 since this Task planned.");
-        verify(drift, never()).gather(any(), any(), any());
-        verify(merge, never()).planMerge(any(), any());
-    }
-
-    @Test
     void plan_approvalOfAnotherRun_isNotFound() {
         stamp.setWorkflowRunId(UUID.randomUUID());
 
@@ -838,7 +768,8 @@ class GateFinalizeServiceTest {
         when(runService.materializeForWorker(eq(runId), any()))
                 .thenReturn(new RunService.MaterializationOutcome(
                         "Roadmap extension approved: created 1 Epics",
-                        List.of(new TaskIssueTarget(taskId, targetRepoId, "acme/app", "Task 1", "body"))));
+                        List.of(new TaskIssueTarget(taskId, targetRepoId, "acme/app", "Task 1", "body")),
+                        List.of()));
 
         MaterializeResponse response = service.materialize(runId, gateExecId, approvalId, mergedRow());
 
@@ -859,7 +790,8 @@ class GateFinalizeServiceTest {
                 .thenReturn(new RunService.MaterializationOutcome(
                         "note",
                         List.of(new TaskIssueTarget(
-                                UUID.randomUUID(), UUID.randomUUID(), "acme/app", "Task 1", "body"))));
+                                UUID.randomUUID(), UUID.randomUUID(), "acme/app", "Task 1", "body")),
+                        List.of()));
 
         MaterializeResponse first = service.materialize(runId, gateExecId, approvalId, mergedRow());
         MaterializeResponse second = service.materialize(runId, gateExecId, approvalId, mergedRow());
@@ -881,6 +813,25 @@ class GateFinalizeServiceTest {
         assertThat(stamp.getMaterializationNote())
                 .isEqualTo("Writing the approved roadmap stopped partway, so some items may be missing.");
         verify(runService, never()).materializeForWorker(any(), any());
+    }
+
+    /** The plan's deletions may rely on Tasks the stopped write never created, so none of the plan applies. */
+    @Test
+    void materialize_aSeedGateWhoseRoadmapWriteStopped_appliesNothingOfThePlan() {
+        snapshot(SEED_GATE);
+        RoadmapCandidatesDocument doc = new RoadmapCandidatesDocument(null, List.of(), null);
+        when(gateRecheck.approvedCandidates(stamp)).thenReturn(doc);
+        when(runService.prepareMaterialization(runId, RoadmapMaterializeMode.roadmap_extension, doc))
+                .thenReturn(RunService.MaterializationPlan.runnable(RoadmapMaterializeMode.roadmap_extension, doc));
+        when(runService.materializeForWorker(eq(runId), any())).thenThrow(new IllegalStateException("write failed"));
+
+        MaterializeResponse response = service.materialize(runId, gateExecId, approvalId, List.of());
+
+        assertThat(response.issues()).isEmpty();
+        verify(storyRunTasks, never()).seedAtPlanApproval(any(), any(), any(), any());
+        assertThat(stamp.getMaterializationNote())
+                .startsWith("Writing the approved roadmap stopped partway")
+                .contains("The approved Task plan was not applied");
     }
 
     @Test
@@ -930,7 +881,8 @@ class GateFinalizeServiceTest {
             stamp.setIssueRequests(winnerJson);
             return new RunService.MaterializationOutcome(
                     "ignored",
-                    List.of(new TaskIssueTarget(UUID.randomUUID(), UUID.randomUUID(), "acme/app", "Mine", "b")));
+                    List.of(new TaskIssueTarget(UUID.randomUUID(), UUID.randomUUID(), "acme/app", "Mine", "b")),
+                    List.of());
         });
 
         MaterializeResponse response = service.materialize(runId, gateExecId, approvalId, mergedRow());
@@ -949,7 +901,9 @@ class GateFinalizeServiceTest {
         UUID targetRepoId = UUID.randomUUID();
         when(runService.materializeForWorker(eq(runId), any()))
                 .thenReturn(new RunService.MaterializationOutcome(
-                        "note", List.of(new TaskIssueTarget(taskId, targetRepoId, "acme/app", "Task 1", longBody))));
+                        "note",
+                        List.of(new TaskIssueTarget(taskId, targetRepoId, "acme/app", "Task 1", longBody)),
+                        List.of()));
 
         MaterializeResponse response = service.materialize(runId, gateExecId, approvalId, mergedRow());
 
@@ -969,7 +923,7 @@ class GateFinalizeServiceTest {
                     new TaskIssueTarget(UUID.randomUUID(), UUID.randomUUID(), "acme/app", "Task " + i, "x".repeat(50)));
         }
         when(runService.materializeForWorker(eq(runId), any()))
-                .thenReturn(new RunService.MaterializationOutcome("note", targets));
+                .thenReturn(new RunService.MaterializationOutcome("note", targets, List.of()));
 
         MaterializeResponse response = service.materialize(runId, gateExecId, approvalId, mergedRow());
 
@@ -1356,6 +1310,22 @@ class GateFinalizeServiceTest {
         assertThat(captor.getValue().getGitRepoId()).isEqualTo(splitRepoId);
         assertThat(captor.getValue().getIssueNumber()).isEqualTo(10);
         verify(runService, never()).prepareMaterialization(any(), any(), any());
+    }
+
+    /** The snapshot's only edge is {@code rereview}: with no {@code blocked} edge to End, nothing is recorded. */
+    @Test
+    void complete_split_aSeedGateWithABlockerButNoBlockedEdge_refuses() {
+        snapshot(SEED_GATE);
+        stamp.setIssueRequests("[]");
+        when(storyRunTasks.outsideBlockerItems(runId)).thenReturn(List.of("Task 'A' waits on task 'X' outside"));
+
+        assertThatThrownBy(() -> service.complete(runId, gateExecId, approvalId, List.of(), List.of()))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("no 'blocked' edge");
+
+        verify(execRepo, never()).save(any());
+        verify(gateRecheck, never()).consume(any());
+        verify(runService, never()).validateDecisionAgainstEdges(any(), any(), eq("blocked"));
     }
 
     @Test

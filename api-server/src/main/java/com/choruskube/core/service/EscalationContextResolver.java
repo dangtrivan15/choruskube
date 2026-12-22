@@ -9,10 +9,10 @@ import org.springframework.stereotype.Service;
 
 /**
  * Resolves a run's {@link EscalationContext}: the escalating execution (the most recent completed
- * {@code escalate} decision) plus its {@code escalation.md} front matter. Shared by {@link
- * PendingGateService} (the Approvals dashboard's pending-gate listing) and {@link RunService} (the
- * Run Detail page's per-node-execution response) so the two gate surfaces can never drift on how
- * this is built.
+ * {@code escalate} decision that still stands) plus its {@code escalation.md} front matter. Shared
+ * by {@link PendingGateService} (the Approvals dashboard's pending-gate listing) and {@link
+ * RunService} (the Run Detail page's per-node-execution response) so the two gate surfaces can
+ * never drift on how this is built.
  */
 @Service
 public class EscalationContextResolver {
@@ -30,7 +30,7 @@ public class EscalationContextResolver {
 
     /**
      * Resolves the escalating execution and its {@code escalation.md} front matter into an {@link
-     * EscalationContext}, or {@code null} if nothing has escalated in this run yet — a Supervisor
+     * EscalationContext}, or {@code null} if no escalation in this run still stands — a Supervisor
      * gate with no escalator is not rendered with a half-empty banner.
      *
      * <p>A missing or unreadable {@code escalation.md} degrades only {@code category}/{@code

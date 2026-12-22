@@ -6,7 +6,14 @@ import {
   type Edge,
 } from "@xyflow/react";
 import { getEdgeColor } from "@/lib/dagLayout";
+import {
+  edgeLabelText,
+  edgeStateGlyph,
+  edgeStateLabel,
+  edgeStrokeStyle,
+} from "@/lib/edgeKinds";
 import type { ElkPoint } from "@/lib/elkLayout";
+import type { EdgeKind, EdgeState } from "@/lib/types";
 
 export interface DagEdgeData {
   condition: string | null;
@@ -21,6 +28,8 @@ export interface DagEdgeData {
   isActive: boolean;
   points?: ElkPoint[];
   labelPosition?: { x: number; y: number };
+  kind?: EdgeKind | null;
+  state?: EdgeState | null;
   [key: string]: unknown;
 }
 
@@ -96,6 +105,11 @@ function DagEdge({
           { x: targetX, y: targetY },
         ];
 
+  const kind = data?.kind ?? null;
+  const state = data?.state ?? null;
+  const stroke = edgeStrokeStyle(kind, isActive);
+  const labelText = edgeLabelText(data?.condition ?? null, kind);
+
   const edgePath = buildOrthogonalPath(points, CORNER_RADIUS);
 
   const labelPos =
@@ -103,7 +117,13 @@ function DagEdge({
     (points.length > 0 ? points[Math.floor(points.length / 2)] : undefined);
 
   return (
-    <>
+    <g
+      data-testid="dag-edge"
+      data-edge-id={id}
+      data-edge-kind={kind ?? "undeclared"}
+      data-edge-state={state ?? "none"}
+      data-condition={data?.condition ?? undefined}
+    >
       <BaseEdge
         id={id}
         path={edgePath}
@@ -114,15 +134,17 @@ function DagEdge({
           // background via lower opacity + thinner stroke. `opacity` on the
           // path element propagates to the SVG markerEnd so the arrowhead
           // fades along with the line.
-          strokeWidth: isActive ? 2 : 1.25,
-          strokeDasharray: isActive ? "5 5" : undefined,
+          strokeWidth: stroke.strokeWidth,
+          strokeDasharray: stroke.strokeDasharray,
           animation: isActive ? "dagEdgeDash 0.5s linear infinite" : undefined,
           opacity: isActive ? 1 : isNegativeMuted ? 0.5 : 0.3,
         }}
       />
-      {data?.condition && labelPos && (
+      {(labelText || state) && labelPos && (
         <EdgeLabelRenderer>
           <div
+            data-testid="dag-edge-label"
+            data-edge-id={id}
             style={{
               position: "absolute",
               transform: `translate(-50%, -50%) translate(${labelPos.x}px,${labelPos.y}px)`,
@@ -130,11 +152,21 @@ function DagEdge({
             }}
             className="nodrag nopan rounded-md border bg-background px-1.5 py-0.5 text-[9px] font-medium text-muted-foreground shadow-sm"
           >
-            {data.condition}
+            {labelText && <span>{labelText}</span>}
+            {labelText && state && " "}
+            {state && (
+              <span
+                data-testid="dag-edge-state"
+                aria-label={edgeStateLabel(state)}
+                title={edgeStateLabel(state)}
+              >
+                {edgeStateGlyph(state)}
+              </span>
+            )}
           </div>
         </EdgeLabelRenderer>
       )}
-    </>
+    </g>
   );
 }
 

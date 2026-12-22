@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.tuple;
 
 import com.choruskube.core.CommittedFixtureCleaner;
 import com.choruskube.core.SharedContextTest;
-import com.choruskube.core.StorySpecFixtures;
 import com.choruskube.core.dto.AutopilotStatusResponse;
 import com.choruskube.core.dto.AutopilotTaskRef;
 import com.choruskube.core.dto.CreateDependencyRequest;
@@ -26,6 +25,7 @@ import com.choruskube.core.repository.WorkflowRunRepository;
 import com.choruskube.core.util.RepoNameUtil;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowStub;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -77,6 +77,9 @@ public class AutopilotServiceIntegrationTest extends SharedContextTest {
 
     @Autowired
     private AutopilotResolver autopilotResolver;
+
+    @Autowired
+    private StoryRunService storyRunService;
 
     @Autowired
     private TaskService taskService;
@@ -160,96 +163,77 @@ public class AutopilotServiceIntegrationTest extends SharedContextTest {
     }
 
     @Test
-    void tick_readyTask_startsItAndStampsAttribution() {
+    void tick_startableStory_startsAStoryRunAndStampsAttribution() {
         StoryResponse story = makeStory(makeRepo("autopilot-tick").getId());
-        TaskResponse task = taskService.create(story.id(), new TaskRequest("Ready", "D"));
+        TaskResponse task = taskService.create(story.id(), new TaskRequest("Backlog work", "D"));
         UUID autopilotId = engage();
 
         autopilotService.tick();
 
-        assertThat(taskService.get(task.id()).status()).isEqualTo("in_progress");
         List<WorkflowRun> runs = runsFor(autopilotId);
         assertThat(runs).hasSize(1);
-        assertThat(runs.getFirst().getTaskId()).isEqualTo(task.id());
+        assertThat(runs.getFirst().getStoryId()).isEqualTo(story.id());
+        assertThat(runs.getFirst().getTaskId()).isNull();
         assertThat(runs.getFirst().getStatus()).isEqualTo(WorkflowRunStatus.pending);
+        assertThat(taskService.get(task.id()).status())
+                .as("a story run claims a Task only once its Build starts it")
+                .isEqualTo("backlog");
     }
 
     @Test
-    void tickCurrentScope_whileDisengaged_startsReadyWorkOnDemand() {
+    void tickCurrentScope_whileDisengaged_startsStartableWorkOnDemand() {
         // The "Run tick now" button against real Postgres: the scheduler starts nothing on a
-        // disengaged Autopilot, but one manual pass launches the ready work — which is the only
+        // disengaged Autopilot, but one manual pass launches the startable work — which is the only
         // thing the button is for.
         StoryResponse story = makeStory(makeRepo("autopilot-manual-tick").getId());
-        TaskResponse task = taskService.create(story.id(), new TaskRequest("Ready", "D"));
+        taskService.create(story.id(), new TaskRequest("Backlog work", "D"));
         UUID autopilotId = engageThenDisengage();
 
         autopilotService.tickCurrentScope();
 
-        assertThat(taskService.get(task.id()).status()).isEqualTo("in_progress");
         List<WorkflowRun> runs = runsFor(autopilotId);
         assertThat(runs).hasSize(1);
-        assertThat(runs.getFirst().getTaskId()).isEqualTo(task.id());
+        assertThat(runs.getFirst().getStoryId()).isEqualTo(story.id());
         assertThat(runs.getFirst().getStatus()).isEqualTo(WorkflowRunStatus.pending);
     }
 
     @Test
-    void tick_taskUnderAnUndesignedStory_isNeverStarted() {
-        StoryResponse story =
-                makeUndesignedStory(makeRepo("autopilot-undesigned").getId());
-        TaskResponse task = taskService.create(story.id(), new TaskRequest("Waiting on design", "D"));
+    void aStoryWithALiveRunIsNotStartedAgain() {
+        StoryResponse story = makeStory(makeRepo("autopilot-live-run").getId());
+        taskService.create(story.id(), new TaskRequest("Backlog work", "D"));
         UUID autopilotId = engage();
-
-        autopilotService.tick();
-
-        assertThat(taskService.get(task.id()).status()).isEqualTo("backlog");
-        assertThat(runsFor(autopilotId)).noneMatch(run -> task.id().equals(run.getTaskId()));
-    }
-
-    @Test
-    void tick_startsStoryDesignRunStampedWithAutopilot() {
-        StoryResponse story = makeUndesignedStory(makeRepo("autopilot-design").getId());
-        TaskResponse task = taskService.create(story.id(), new TaskRequest("Waits on the design", "D"));
-        UUID autopilotId = engage();
-        // A free slot on the second tick, so only the open design run can keep it from designing again.
+        // A free slot on the second tick, so only the live run can keep the Story from starting again.
         setMaxParallel(autopilotId, 2);
 
         autopilotService.tick();
-
-        List<WorkflowRun> runs = runsFor(autopilotId);
-        assertThat(runs).hasSize(1);
-        WorkflowRun design = runs.getFirst();
-        assertThat(design.getStoryId()).isEqualTo(story.id());
-        assertThat(design.getTaskId()).isNull();
-        assertThat(design.getStatus()).isEqualTo(WorkflowRunStatus.pending);
-        assertThat(taskService.get(task.id()).status()).isEqualTo("backlog");
-
         autopilotService.tick();
 
         assertThat(runsFor(autopilotId))
-                .as("a Story with an open design run is not designed again")
+                .as("a Story with a live run is not started again")
                 .hasSize(1);
     }
 
     @Test
-    void tick_blockedTask_isNeverStarted() {
-        StoryResponse story = makeStory(makeRepo("autopilot-blocked").getId());
-        TaskResponse blocker = taskService.create(story.id(), new TaskRequest("Blocker", "D"));
-        TaskResponse blocked = taskService.create(story.id(), new TaskRequest("Blocked", "D"));
+    void tick_aStoryAnOutsideTaskBlocks_getsNoRun() {
+        UUID epicId = makeEpic(makeRepo("autopilot-blocked").getId());
+        StoryResponse first = storyIn(epicId, "First");
+        TaskResponse blocker = taskService.create(first.id(), new TaskRequest("Blocker", "D"));
+        StoryResponse second = storyIn(epicId, "Second");
+        TaskResponse blocked = taskService.create(second.id(), new TaskRequest("Blocked", "D"));
         dependencyService.create(new CreateDependencyRequest("task", blocker.id(), "task", blocked.id()));
         UUID autopilotId = engage();
+        setMaxParallel(autopilotId, 2);
 
         autopilotService.tick();
 
-        assertThat(taskService.get(blocked.id()).status()).isEqualTo("backlog");
-        assertThat(runsFor(autopilotId)).hasSize(1);
-        assertThat(runsFor(autopilotId).getFirst().getTaskId()).isEqualTo(blocker.id());
+        assertThat(runsFor(autopilotId)).extracting(WorkflowRun::getStoryId).containsExactly(first.id());
     }
 
     @Test
     void tick_slotHeldByAPendingRun_startsNothingMore() {
-        StoryResponse story = makeStory(makeRepo("autopilot-slots").getId());
-        taskService.create(story.id(), new TaskRequest("First", "D"));
-        taskService.create(story.id(), new TaskRequest("Second", "D"));
+        UUID epicId = makeEpic(makeRepo("autopilot-slots").getId());
+        taskService.create(storyIn(epicId, "First").id(), new TaskRequest("First", "D"));
+        taskService.create(storyIn(epicId, "Second").id(), new TaskRequest("Second", "D"));
         UUID autopilotId = engage();
 
         autopilotService.tick();
@@ -261,12 +245,12 @@ public class AutopilotServiceIntegrationTest extends SharedContextTest {
     }
 
     @Test
-    void tick_parkedRunFreesItsSlot_soTheNextTaskStarts() {
+    void tick_parkedRunFreesItsSlot_soTheNextStoryStarts() {
         // The whole point of the feature: a run waiting on a human dispatches no
         // workload, so holding its slot would idle the Autopilot for as long as the user is away.
-        StoryResponse story = makeStory(makeRepo("autopilot-parked").getId());
-        taskService.create(story.id(), new TaskRequest("First", "D"));
-        taskService.create(story.id(), new TaskRequest("Second", "D"));
+        UUID epicId = makeEpic(makeRepo("autopilot-parked").getId());
+        taskService.create(storyIn(epicId, "First").id(), new TaskRequest("First", "D"));
+        taskService.create(storyIn(epicId, "Second").id(), new TaskRequest("Second", "D"));
         UUID autopilotId = engage();
 
         autopilotService.tick();
@@ -278,14 +262,16 @@ public class AutopilotServiceIntegrationTest extends SharedContextTest {
         assertThat(status.inFlight())
                 .as("only the second, pending run occupies a slot")
                 .isEqualTo(1);
-        assertThat(status.awaitingYou()).extracting(AutopilotTaskRef::status).containsExactly("awaiting_human");
+        assertThat(status.awaitingYou())
+                .extracting(AutopilotTaskRef::status, AutopilotTaskRef::kind)
+                .containsExactly(tuple("awaiting_human", "story"));
     }
 
     @Test
-    void tick_pausedRunFreesItsSlot_soTheNextTaskStarts() {
-        StoryResponse story = makeStory(makeRepo("autopilot-paused").getId());
-        taskService.create(story.id(), new TaskRequest("First", "D"));
-        taskService.create(story.id(), new TaskRequest("Second", "D"));
+    void tick_pausedRunFreesItsSlot_soTheNextStoryStarts() {
+        UUID epicId = makeEpic(makeRepo("autopilot-paused").getId());
+        taskService.create(storyIn(epicId, "First").id(), new TaskRequest("First", "D"));
+        taskService.create(storyIn(epicId, "Second").id(), new TaskRequest("Second", "D"));
         UUID autopilotId = engage();
         int maxParallel = autopilotRepo.findById(autopilotId).orElseThrow().getMaxParallel();
 
@@ -313,39 +299,57 @@ public class AutopilotServiceIntegrationTest extends SharedContextTest {
     }
 
     @Test
-    void tick_taskLeftInProgressByACancelledRun_isReportedAsHeld() {
+    void tick_aStoryWhoseRunWasCancelled_isHeldAndNamed() {
         StoryResponse story = makeStory(makeRepo("autopilot-held").getId());
-        TaskResponse task = taskService.create(story.id(), new TaskRequest("Stranded", "D"));
+        taskService.create(story.id(), new TaskRequest("Backlog work", "D"));
         UUID autopilotId = engage();
 
         autopilotService.tick();
-        park(runsFor(autopilotId).getFirst(), WorkflowRunStatus.cancelled);
+        WorkflowRun cancelled = runsFor(autopilotId).getFirst();
+        park(cancelled, WorkflowRunStatus.cancelled);
         autopilotService.tick();
 
-        assertThat(taskService.get(task.id()).status())
-                .as("cancelling a run moves nothing, and the ready frontier only sweeps backlog Tasks")
-                .isEqualTo("in_progress");
-
+        assertThat(runsFor(autopilotId))
+                .as("a cancel is a person's decision, so the Autopilot does not start the Story again")
+                .hasSize(1);
         AutopilotStatusResponse status = autopilotService.getStatus();
         assertThat(status.heldTasks())
-                .extracting(AutopilotTaskRef::taskId, AutopilotTaskRef::status, AutopilotTaskRef::epicId)
-                .containsExactly(tuple(task.id(), "cancelled", story.epicId()));
+                .extracting(
+                        AutopilotTaskRef::storyId,
+                        AutopilotTaskRef::runId,
+                        AutopilotTaskRef::status,
+                        AutopilotTaskRef::epicId,
+                        AutopilotTaskRef::kind)
+                .containsExactly(tuple(story.id(), cancelled.getId(), "cancelled", story.epicId(), "story"));
         assertThat(status.whyIdle())
-                .as("naming the Task is the only thing that turns a silent stall into an action")
-                .anySatisfy(reason -> assertThat(reason).contains("'Stranded'"));
+                .as("naming the Story is the only thing that turns a silent stall into an action")
+                .contains("Story run " + cancelled.getId() + " for '" + story.title()
+                        + "' was cancelled — start it again from the Story page");
     }
 
     @Test
-    void tick_taskWithARunStillInFlight_isNotReportedAsHeld() {
+    void tick_aTaskALiveStoryRunStarted_isNotReportedAsHeld() {
+        // The Task's own older run was cancelled, and the story run the Autopilot started has since
+        // started it: in progress under a live run is the Autopilot working, not a Task stuck.
         StoryResponse story = makeStory(makeRepo("autopilot-not-held").getId());
-        taskService.create(story.id(), new TaskRequest("Working", "D"));
-        engage();
-
+        TaskResponse task = taskService.create(story.id(), new TaskRequest("Being built", "D"));
+        UUID autopilotId = engage();
         autopilotService.tick();
+        WorkflowRun storyRun = runsFor(autopilotId).getFirst();
+        insertOwnRun(
+                task.id(),
+                storyRun.getGraphTemplateId(),
+                "cancelled",
+                Instant.now().minus(Duration.ofHours(1)));
+        jdbc.update(
+                "INSERT INTO story_run_task (run_id, task_id, state) VALUES (?, ?, CAST('started' AS story_task_state))",
+                storyRun.getId(),
+                task.id());
+        jdbc.update("UPDATE task SET status = CAST('in_progress' AS work_item_status) WHERE id = ?", task.id());
 
-        assertThat(autopilotService.getStatus().heldTasks())
-                .as("in_progress with a live run is the Autopilot working, not a Task stuck")
-                .isEmpty();
+        AutopilotStatusResponse status = autopilotService.getStatus();
+
+        assertThat(status.heldTasks()).isEmpty();
     }
 
     @Test
@@ -376,10 +380,10 @@ public class AutopilotServiceIntegrationTest extends SharedContextTest {
 
     @Test
     void tick_threeFailedRuns_disengageWithAReason() {
-        StoryResponse story = makeStory(makeRepo("autopilot-breaker").getId());
-        taskService.create(story.id(), new TaskRequest("A", "D"));
-        taskService.create(story.id(), new TaskRequest("B", "D"));
-        taskService.create(story.id(), new TaskRequest("C", "D"));
+        UUID epicId = makeEpic(makeRepo("autopilot-breaker").getId());
+        taskService.create(storyIn(epicId, "A").id(), new TaskRequest("A", "D"));
+        taskService.create(storyIn(epicId, "B").id(), new TaskRequest("B", "D"));
+        taskService.create(storyIn(epicId, "C").id(), new TaskRequest("C", "D"));
         UUID autopilotId = engage();
         setMaxParallel(autopilotId, 3);
         autopilotService.tick();
@@ -408,7 +412,7 @@ public class AutopilotServiceIntegrationTest extends SharedContextTest {
     @Test
     void noMutationWaitsForAnInFlightPass() throws Exception {
         StoryResponse story = makeStory(makeRepo("autopilot-lease").getId());
-        TaskResponse task = taskService.create(story.id(), new TaskRequest("Work", "D"));
+        taskService.create(story.id(), new TaskRequest("Work", "D"));
         UUID autopilotId = engage();
         assertThat(autopilotRepo.acquireTickLease(autopilotId, "another-instance", 120))
                 .as("stand in for a pass that is running right now, on another instance")
@@ -429,7 +433,7 @@ public class AutopilotServiceIntegrationTest extends SharedContextTest {
             // holds a row lock on autopilot(id), so a start — whose foreign key needs FOR KEY
             // SHARE on exactly that row — still completes. Bounded, so a regression fails rather
             // than hangs.
-            assertThat(awaiting(pool.submit(() -> taskService.startForAutopilot(task.id(), autopilotId)), 20))
+            assertThat(awaiting(pool.submit(() -> storyRunService.startForAutopilot(story.id(), autopilotId)), 20))
                     .as("a start must still complete while a pass holds the lease")
                     .isNull();
         } finally {
@@ -504,7 +508,7 @@ public class AutopilotServiceIntegrationTest extends SharedContextTest {
     @Test
     void anExpiredLeaseIsReclaimedByTheNextPass() {
         StoryResponse story = makeStory(makeRepo("autopilot-stale-lease").getId());
-        TaskResponse task = taskService.create(story.id(), new TaskRequest("Work", "D"));
+        taskService.create(story.id(), new TaskRequest("Work", "D"));
         UUID autopilotId = engage();
         // A zero-second TTL is expired the moment the database's clock moves on.
         autopilotRepo.acquireTickLease(autopilotId, "instance-that-died", 0);
@@ -512,7 +516,7 @@ public class AutopilotServiceIntegrationTest extends SharedContextTest {
         autopilotService.tick();
 
         assertThat(runsFor(autopilotId)).hasSize(1);
-        assertThat(runsFor(autopilotId).getFirst().getTaskId()).isEqualTo(task.id());
+        assertThat(runsFor(autopilotId).getFirst().getStoryId()).isEqualTo(story.id());
         assertThat(autopilotRepo.findById(autopilotId).orElseThrow().getTickOwner())
                 .as("released at the end of the pass, so the next interval need not wait out a TTL")
                 .isNull();
@@ -758,16 +762,29 @@ public class AutopilotServiceIntegrationTest extends SharedContextTest {
                 .toList();
     }
 
-    private StoryResponse makeStory(UUID softwareProjectId) {
-        StoryResponse story = makeUndesignedStory(softwareProjectId);
-        StorySpecFixtures.approve(jdbc, story.id());
-        return story;
+    /** A run of the Task itself, which the Epic cascade in the cleaner removes by its task_id. */
+    private void insertOwnRun(UUID taskId, UUID templateId, String status, Instant createdAt) {
+        jdbc.update(
+                "INSERT INTO workflow_run (graph_template_id, status, task_id, created_at)"
+                        + " VALUES (?, CAST(? AS workflow_run_status), ?, CAST(? AS timestamptz))",
+                templateId,
+                status,
+                taskId,
+                createdAt.toString());
     }
 
-    private StoryResponse makeUndesignedStory(UUID softwareProjectId) {
+    private StoryResponse makeStory(UUID softwareProjectId) {
+        return storyIn(makeEpic(softwareProjectId), "Story");
+    }
+
+    private UUID makeEpic(UUID softwareProjectId) {
         EpicResponse epic = epicService.create(new EpicRequest("Epic", "Epic desc", null, softwareProjectId), null);
         cleaner.trackEpic(epic.id());
-        return storyService.create(epic.id(), new StoryRequest("Story", "Story desc"));
+        return epic.id();
+    }
+
+    private StoryResponse storyIn(UUID epicId, String title) {
+        return storyService.create(epicId, new StoryRequest(title, "Story desc"));
     }
 
     private GitRepo makeRepo(String slug) {

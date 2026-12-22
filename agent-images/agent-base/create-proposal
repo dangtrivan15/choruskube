@@ -12,7 +12,7 @@
 # it now operates on Epics, the top level of the Epic -> Story -> Task work
 # hierarchy, rather than the old flat feature-proposal model. An Epic created
 # here is not yet startable on its own — chain create-story and create-task
-# afterwards to produce a startable Task.
+# afterwards to give it a startable Story.
 #
 # Options:
 #   --title TITLE         Epic title (required, max 255 chars)

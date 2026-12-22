@@ -111,7 +111,7 @@ test.describe("Roadmap drill-down", () => {
 
     await roadmapPage.openTask(taskTitle);
     await expect(roadmapPage.taskDetailTitle).toContainText(taskTitle);
-    await expect(roadmapPage.taskStartButton).toBeVisible();
+    await expect(roadmapPage.taskRunsWithStory).toBeVisible();
     await expect(roadmapPage.page.getByTestId("level-badge-task")).toHaveText(/Task/);
 
     // Edit the Task's title/description and confirm the new values persist across reload.
@@ -136,7 +136,7 @@ test.describe("Roadmap drill-down", () => {
     });
   });
 
-  test("task detail shows Start button for a backlog task", async ({
+  test("task detail of a backlog task offers Edit and Delete and points to its Story", async ({
     roadmapPage,
     api,
     workerRepo,
@@ -160,7 +160,7 @@ test.describe("Roadmap drill-down", () => {
 
     await roadmapPage.page.goto(`/tasks/${task.id}`);
     await expect(roadmapPage.taskDetailTitle).toContainText(taskTitle);
-    await expect(roadmapPage.taskStartButton).toBeVisible();
+    await expect(roadmapPage.taskRunsWithStory).toBeVisible();
     await expect(roadmapPage.taskEditButton).toBeVisible();
     await expect(roadmapPage.taskDeleteButton).toBeVisible();
 
@@ -173,12 +173,13 @@ test.describe("Roadmap drill-down", () => {
     api,
     cloneableProject,
   }) => {
-    test.setTimeout(300_000);
+    test.setTimeout(480_000);
     const uniqueTitle = uniqueName("E2E Edit Guard");
     const epic = await api.createEpic({
       title: uniqueTitle,
       description: "Testing the edit affordance guard",
       softwareProjectId: cloneableProject.id,
+      priority: "low",
     });
     const story = await api.createStory(epic.id, {
       title: "Story for edit guard test",
@@ -188,8 +189,7 @@ test.describe("Roadmap drill-down", () => {
       title: uniqueName("Task for edit guard test"),
       description: "desc",
     });
-    await api.approveStorySpec(story.id);
-    await api.startTask(task.id);
+    await api.runStoryToFinalApproval(story.id);
 
     await roadmapPage.page.goto(`/tasks/${task.id}`);
     await expect(roadmapPage.taskDetailStatus).toHaveText(/in progress/);
@@ -199,7 +199,7 @@ test.describe("Roadmap drill-down", () => {
     await expect(roadmapPage.storyEditButton).not.toBeVisible();
 
     // No cleanup: DefaultEpicService#delete rejects an Epic with any started
-    // descendant Task, and that's permanent — starting `task` above means this
+    // descendant Task, and that's permanent — the Story's run above means this
     // Epic can never be deleted. `uniqueTitle` keeps it from affecting other specs.
   });
 
@@ -235,17 +235,24 @@ test.describe("Roadmap drill-down", () => {
     api,
     cloneableProject,
   }) => {
-    test.setTimeout(300_000);
+    test.setTimeout(480_000);
     const epic = await api.createEpic({
       title: uniqueName("E2E List Readiness Epic"),
       description: "desc",
       softwareProjectId: cloneableProject.id,
+      priority: "low",
     });
     const story = await api.createStory(epic.id, {
       title: uniqueName("List Readiness Story"),
       description: "desc",
     });
-    const blockingTask = await api.createTask(story.id, {
+    // The blocker has a Story of its own: a Story run delivers all of its Story's Tasks, and the
+    // blocked Task's own Story must stay unrun.
+    const blockingStory = await api.createStory(epic.id, {
+      title: uniqueName("List Readiness Blocking Story"),
+      description: "desc",
+    });
+    const blockingTask = await api.createTask(blockingStory.id, {
       title: uniqueName("List Readiness Blocking Task"),
       description: "desc",
     });
@@ -282,8 +289,9 @@ test.describe("Roadmap drill-down", () => {
       blockedItemType: "story",
       blockedItemId: blockedStory.id,
     });
-    // Before the page opens, so the approval's push cannot re-render it mid-assertion.
-    await api.approveStorySpec(story.id);
+    // Settle the blocker's run at its final approval before the page opens, so its pushes cannot
+    // re-render the page mid-assertion; its Task is still in progress, so it still blocks.
+    const blockingRun = await api.runStoryToFinalApproval(blockingStory.id);
 
     // Not the graph — the Epic detail page's flat Story list.
     await roadmapPage.goto();
@@ -298,25 +306,21 @@ test.describe("Roadmap drill-down", () => {
     await expect(roadmapPage.taskItemReadinessBadge(blockedTask.title)).toBeVisible();
     await expect(roadmapPage.taskItemReadinessBadge(blockingTask.title)).not.toBeVisible();
 
-    // Complete the blocking Task out-of-band (completeTask only needs a
-    // terminal run, not a completed one) and confirm the Task row's badge
-    // clears on the already-open Story detail page without a manual reload —
-    // exercises the realtime push-driven update flow.
-    const started = await api.startTask(blockingTask.id);
-    expect(started.latestRunId).not.toBeNull();
-    await api.waitForRunStatus(started.latestRunId!, ["running"], 15_000);
-    await api.cancelRun(started.latestRunId!);
-    await api.completeTask(blockingTask.id);
+    // Deliver the blocking Task through its Story's run and confirm the Task row's badge clears on
+    // the already-open Story detail page without a manual reload — exercises the realtime
+    // push-driven update flow.
+    await api.finishStoryRun(blockingRun.id);
+    await api.waitForTaskStatus(blockingTask.id, ["done"]);
 
     await expect(roadmapPage.taskItemReadinessBadge(blockedTask.title)).not.toBeVisible();
 
     await roadmapPage.page.goto(`/roadmap/epics/${epic.id}`);
     await expect(roadmapPage.storyItemReadinessBadge(blockedStory.title)).not.toBeVisible();
 
-    // No cleanup: starting blockingTask moved it out of backlog, and
+    // No cleanup: the blocking Story's run moved its Tasks out of backlog, and
     // DefaultEpicService#delete refuses to delete an Epic with any started
-    // descendant Task (see run-lifecycle.spec.ts's breadcrumb test) — the
-    // uniqueName() title keeps this fixture from colliding with concurrent runs.
+    // descendant Task — the uniqueName() title keeps this fixture from
+    // colliding with concurrent runs.
   });
 
   test("set an Epic's priority, then filter and sort the Roadmap list by priority", async ({
@@ -490,9 +494,6 @@ test.describe("Roadmap drill-down", () => {
       blockedItemType: "story",
       blockedItemId: blockedStory.id,
     });
-    // Only a designed Story's Tasks count as startable. Both are designed, so the blocked Epic can
-    // drop out only for being blocked.
-    await Promise.all([api.approveStorySpec(unblockedStory.id), api.approveStorySpec(blockedStory.id)]);
 
     await roadmapPage.goto();
     await expect(roadmapPage.epicItems.filter({ hasText: readyEpic.title })).toBeVisible();

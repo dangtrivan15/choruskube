@@ -1,1 +1,1 @@
-PUT http://api.invalid/internal/runs/r/node-executions/e/decision {"decision": "passed"}
+PUT http://api.invalid/internal/runs/r/node-executions/e/decision {"decision":"passed"}

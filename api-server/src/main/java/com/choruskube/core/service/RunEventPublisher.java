@@ -32,11 +32,14 @@ public class RunEventPublisher {
             RunEvent event = new RunEvent("run_status_changed", runId, null, status);
             messagingTemplate.convertAndSend("/topic/runs/" + runId, event);
 
-            if ("cancelled".equals(status) || "failed".equals(status)) {
+            if ("cancelled".equals(status) || "failed".equals(status) || "blocked".equals(status)) {
                 feedPublisher.pendingGatesChanged(runId, event);
             }
 
-            if ("completed".equals(status) || "failed".equals(status) || "cancelled".equals(status)) {
+            if ("completed".equals(status)
+                    || "failed".equals(status)
+                    || "cancelled".equals(status)
+                    || "blocked".equals(status)) {
                 RoadmapItemEvent bridgeEvent = new RoadmapItemEvent("run_status_changed", null, status);
                 feedPublisher.roadmapItemChanged("workflow_run", runId, bridgeEvent);
             }
@@ -47,6 +50,28 @@ public class RunEventPublisher {
     public void publishRunArtifactsExpired(UUID runId) {
         publishAfterCommit(() -> messagingTemplate.convertAndSend(
                 "/topic/runs/" + runId, new RunEvent("run_artifacts_expired", runId, null, null)));
+    }
+
+    /** After commit, so a page refetching on it already reads the stored states. */
+    public void publishEdgeStatesChanged(UUID runId) {
+        publishAfterCommit(() -> messagingTemplate.convertAndSend(
+                "/topic/runs/" + runId, new RunEvent("edge_states_changed", runId, null, null)));
+    }
+
+    /** After commit, so a page refetching on it already reads the moved Task. */
+    public void publishStoryTasksChanged(UUID runId) {
+        publishAfterCommit(() -> messagingTemplate.convertAndSend(
+                "/topic/runs/" + runId, new RunEvent("story_tasks_changed", runId, null, null)));
+    }
+
+    /**
+     * After commit, on the roadmap feed: a Task's row in a live story run moved to {@code state}, or
+     * is gone ({@code "removed"}). No toast maps this item type with these statuses, and none may:
+     * every move of every Task would raise one.
+     */
+    public void publishTaskStoryRunChanged(UUID taskId, String state) {
+        RoadmapItemEvent event = new RoadmapItemEvent("task_story_run_changed", taskId, state);
+        publishAfterCommit(() -> feedPublisher.roadmapItemChanged("task", taskId, event));
     }
 
     /**
@@ -113,6 +138,7 @@ public class RunEventPublisher {
                 || "finalizing".equals(status)
                 || "completed".equals(status)
                 || "failed".equals(status)
+                || "invalidated".equals(status)
                 || "signaled".equals(status)) {
             feedPublisher.pendingGatesChanged(runId, event);
         }

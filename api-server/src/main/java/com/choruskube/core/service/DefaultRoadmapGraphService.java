@@ -5,11 +5,15 @@ import com.choruskube.core.dto.RepoRef;
 import com.choruskube.core.dto.RoadmapGraphSnapshot;
 import com.choruskube.core.dto.RunSummary;
 import com.choruskube.core.dto.SoftwareProjectRef;
+import com.choruskube.core.dto.StoryLatestRun;
 import com.choruskube.core.dto.StoryResponse;
 import com.choruskube.core.dto.TaskResponse;
+import com.choruskube.core.dto.TaskStoryRun;
 import com.choruskube.core.model.Story;
 import com.choruskube.core.model.Task;
+import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.Readiness;
+import jakarta.annotation.Nullable;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -38,18 +42,24 @@ public class DefaultRoadmapGraphService implements RoadmapGraphService {
     // that scan N times over just to gather base data before this class's own single pass below.
     private final EpicReadinessAssembler readinessAssembler;
     private final StorySpecService specService;
+    private final StoryRunService storyRunService;
+    private final StoryRunTaskService storyRunTasks;
 
     public DefaultRoadmapGraphService(
             EpicService epicService,
             TaskService taskService,
             SoftwareProjectRefResolver softwareProjectRefResolver,
             EpicReadinessAssembler readinessAssembler,
-            StorySpecService specService) {
+            StorySpecService specService,
+            StoryRunService storyRunService,
+            StoryRunTaskService storyRunTasks) {
         this.epicService = epicService;
         this.taskService = taskService;
         this.softwareProjectRefResolver = softwareProjectRefResolver;
         this.readinessAssembler = readinessAssembler;
         this.specService = specService;
+        this.storyRunService = storyRunService;
+        this.storyRunTasks = storyRunTasks;
     }
 
     @Override
@@ -88,8 +98,9 @@ public class DefaultRoadmapGraphService implements RoadmapGraphService {
         EpicReadinessAssembler.EpicCandidates candidates = readinessAssembler.loadEpicCandidates(epicId);
         EpicReadinessAssembler.Assembly assembly = readinessAssembler.assemble(candidates, mode, contextId);
 
-        Map<UUID, StorySpecService.DesignState> designStates = specService.designStates(
-                candidates.stories().stream().map(Story::getId).toList());
+        List<UUID> storyIds = candidates.stories().stream().map(Story::getId).toList();
+        Map<UUID, StorySpecService.DesignState> designStates = specService.designStates(storyIds);
+        Map<UUID, WorkflowRun> latestRuns = storyRunService.latestStoryRuns(storyIds);
         List<StoryResponse> stories = candidates.stories().stream()
                 .map(s -> {
                     List<Task> storyTasks = candidates.tasksByStoryId().getOrDefault(s.getId(), List.of());
@@ -98,13 +109,19 @@ public class DefaultRoadmapGraphService implements RoadmapGraphService {
                             storyTasks,
                             assembly.readinessById().get(s.getId()),
                             EpicReadinessAssembler.startableCount(storyTasks, assembly),
-                            designStates.get(s.getId()));
+                            designStates.get(s.getId()),
+                            latestRuns.get(s.getId()));
                 })
                 .toList();
         boolean useInternalRunListing = usesInternalRunListing(mode);
-        List<TaskResponse> tasks = candidates.stories().stream()
+        List<Task> epicTasks = candidates.stories().stream()
                 .flatMap(s -> candidates.tasksByStoryId().getOrDefault(s.getId(), List.of()).stream())
-                .map(t -> toTaskResponse(t, assembly.readinessById().get(t.getId()), useInternalRunListing))
+                .toList();
+        Map<UUID, TaskStoryRun> storyRuns =
+                storyRunTasks.liveRowsOf(epicTasks.stream().map(Task::getId).toList());
+        List<TaskResponse> tasks = epicTasks.stream()
+                .map(t -> toTaskResponse(
+                        t, assembly.readinessById().get(t.getId()), useInternalRunListing, storyRuns.get(t.getId())))
                 .toList();
 
         return new RoadmapGraphSnapshot(epic, stories, tasks, assembly.dependencies(), assembly.externalBlockers());
@@ -130,7 +147,12 @@ public class DefaultRoadmapGraphService implements RoadmapGraphService {
     }
 
     private static StoryResponse toStoryResponse(
-            Story s, List<Task> tasks, Readiness readiness, Long readyTaskCount, StorySpecService.DesignState design) {
+            Story s,
+            List<Task> tasks,
+            Readiness readiness,
+            Long readyTaskCount,
+            StorySpecService.DesignState design,
+            WorkflowRun latestRun) {
         RollupCalculator.Rollup rollup = RollupCalculator.compute(tasks);
         return new StoryResponse(
                 s.getId(),
@@ -147,10 +169,12 @@ public class DefaultRoadmapGraphService implements RoadmapGraphService {
                 s.getUpdatedAt(),
                 design.specVersion(),
                 design.underRevision(),
-                design.openDesignRunId());
+                design.openDesignRunId(),
+                StoryLatestRun.of(latestRun));
     }
 
-    private TaskResponse toTaskResponse(Task t, Readiness readiness, boolean internal) {
+    private TaskResponse toTaskResponse(
+            Task t, Readiness readiness, boolean internal, @Nullable TaskStoryRun storyRun) {
         // Tolerates a soft-deleted project: its row is kept so linked Tasks stay readable, so one
         // such Task must not 404 the whole roadmap graph.
         SoftwareProjectRefResolver.Resolved project = softwareProjectRefResolver.resolve(t.getSoftwareProjectId());
@@ -183,6 +207,7 @@ public class DefaultRoadmapGraphService implements RoadmapGraphService {
                 page.getTotalElements(),
                 t.getCreatedAt(),
                 t.getUpdatedAt(),
-                t.getPriority().name());
+                t.getPriority().name(),
+                storyRun);
     }
 }

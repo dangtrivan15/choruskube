@@ -9,8 +9,8 @@ import { uniqueName, type GitRepo, type TestApiClient } from "../helpers/api-cli
  *
  * The verified projects are single-member RepoGroups over the seeded repos, not `workerRepo`: a
  * pull request must belong to a repository of the Task's project, and `workerRepo`'s URL is not on
- * github.com. Nothing here designs the Story — the delivery check skips the Story-design and
- * blocker checks a Task start applies.
+ * github.com. Nothing here runs the Story: closing a Task as delivered skips the blocker checks a
+ * story run applies.
  */
 
 /** A seeded repo's pull request URL, as a person would paste it from GitHub. */

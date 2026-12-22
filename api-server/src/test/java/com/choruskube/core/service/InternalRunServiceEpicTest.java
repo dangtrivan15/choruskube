@@ -127,8 +127,8 @@ class InternalRunServiceEpicTest {
                 milestoneService,
                 null,
                 null,
-                mock(StoryConflictRecorder.class),
-                mock(RunStorageScope.class));
+                mock(RunStorageScope.class),
+                mock(StoryRunTaskService.class));
     }
 
     @Test
@@ -293,6 +293,7 @@ class InternalRunServiceEpicTest {
                 null,
                 null,
                 false,
+                null,
                 null);
         when(storyService.create(eq(epicId), any(), eq(runId), eq(PROJECT_ID))).thenReturn(expected);
 
@@ -347,7 +348,8 @@ class InternalRunServiceEpicTest {
                 0L,
                 null,
                 null,
-                "medium");
+                "medium",
+                null);
         when(taskService.create(eq(storyId), any(), eq(runId), eq(PROJECT_ID))).thenReturn(expected);
 
         TaskResponse result = service.createTask(runId, epicId, storyId, req);
@@ -416,7 +418,7 @@ class InternalRunServiceEpicTest {
         verify(taskService, never()).create(any(), any(), any(), any());
     }
 
-    // ── getGraph / updateTaskStatus: agent-facing Roadmap Graph View mirror ──────
+    // ── getGraph: agent-facing Roadmap Graph View mirror ──────
 
     @Test
     void getGraph_delegatesToRoadmapGraphServiceWithRunIdAndResolvedSoftwareProjectId() {
@@ -560,50 +562,6 @@ class InternalRunServiceEpicTest {
         assertThatThrownBy(() -> service.getGraphForTriggeringTask(runId, nodeExecId))
                 .isInstanceOf(NotFoundException.class)
                 .hasMessageContaining("Epic not found for story " + storyId);
-    }
-
-    @Test
-    void updateTaskStatus_delegatesToTaskServiceWithRunIdAndResolvedSoftwareProjectId() {
-        UUID runId = UUID.randomUUID();
-        UUID nodeExecId = UUID.randomUUID();
-        UUID taskId = UUID.randomUUID();
-        UUID outcomeRunId = UUID.randomUUID();
-        WorkflowRun run = createRun(
-                runId, TEMPLATE_ID, "{\"software_project_id\":\"" + PROJECT_ID + "\",\"feature_request\":\"x\"}");
-        when(execRepo.findById(nodeExecId)).thenReturn(Optional.of(execInRun(nodeExecId, runId)));
-        when(runRepo.findById(runId)).thenReturn(Optional.of(run));
-        when(softwareProjectRepo.existsById(PROJECT_ID)).thenReturn(true);
-
-        var req = new com.choruskube.core.dto.TaskStatusUpdateRequest(
-                com.choruskube.core.model.enums.WorkItemStatus.done, outcomeRunId, "done via agent");
-        var expected = new TaskResponse(
-                taskId,
-                UUID.randomUUID(),
-                "Task title",
-                "Task desc",
-                "done",
-                new SoftwareProjectRef(PROJECT_ID, "git_repo", "name"),
-                List.of(),
-                null,
-                null,
-                null,
-                List.of(),
-                0L,
-                null,
-                null,
-                "medium");
-        when(taskService.updateStatusInternal(
-                        taskId,
-                        com.choruskube.core.model.enums.WorkItemStatus.done,
-                        runId,
-                        PROJECT_ID,
-                        outcomeRunId,
-                        "done via agent"))
-                .thenReturn(expected);
-
-        TaskResponse result = service.updateTaskStatus(runId, nodeExecId, taskId, req);
-
-        assertThat(result).isSameAs(expected);
     }
 
     // ── createEpic: milestoneId threading ──────────────────────────────
@@ -764,23 +722,6 @@ class InternalRunServiceEpicTest {
         epic.setId(epicId);
         epic.setSoftwareProjectId(projectId);
         return epic;
-    }
-
-    @Test
-    void updateTaskStatus_withUnknownRunId_throwsNotFound() {
-        UUID unknownRunId = UUID.randomUUID();
-        UUID nodeExecId = UUID.randomUUID();
-        // The execution must still resolve to unknownRunId so the run-scoping guard passes and
-        // the test reaches the run lookup it's actually asserting on.
-        when(execRepo.findById(nodeExecId)).thenReturn(Optional.of(execInRun(nodeExecId, unknownRunId)));
-        when(runRepo.findById(unknownRunId)).thenReturn(Optional.empty());
-
-        var req = new com.choruskube.core.dto.TaskStatusUpdateRequest(
-                com.choruskube.core.model.enums.WorkItemStatus.done, null, null);
-
-        assertThatThrownBy(() -> service.updateTaskStatus(unknownRunId, nodeExecId, UUID.randomUUID(), req))
-                .isInstanceOf(NotFoundException.class)
-                .hasMessageContaining("Workflow run not found");
     }
 
     /** A node execution belonging to {@code runId}, for satisfying the run-scoping guard. */

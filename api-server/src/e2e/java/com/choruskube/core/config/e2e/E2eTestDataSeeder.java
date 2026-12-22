@@ -1,16 +1,14 @@
 package com.choruskube.core.config.e2e;
 
-import com.choruskube.core.config.BaseStoryDesignSeeder;
-import com.choruskube.core.config.BaseTaskDeliverySeeder;
-import com.choruskube.core.config.StoryDesignGraph;
-import com.choruskube.core.config.TaskDeliveryGraph;
+import com.choruskube.core.config.BaseStoryRunSeeder;
+import com.choruskube.core.config.StoryRunGraph;
 import com.choruskube.core.config.TemplateWriter;
 import com.choruskube.core.dto.RepoGroupRequest;
 import com.choruskube.core.model.GitRepo;
 import com.choruskube.core.model.GraphTemplate;
 import com.choruskube.core.model.NodeDefinition;
-import com.choruskube.core.model.TemplateEdge;
 import com.choruskube.core.model.TemplateNode;
+import com.choruskube.core.model.enums.EdgeKind;
 import com.choruskube.core.model.enums.ExecutorType;
 import com.choruskube.core.repository.GitRepoRepository;
 import com.choruskube.core.repository.GraphTemplateRepository;
@@ -70,8 +68,8 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     // iterations) and human escalation gate with rereview back-edge
     // (self-detected-review-conflict feature).
     private static final String GRAPH_ID_REVIEW_CONFLICT_GATE = "e2e-review-conflict-gate";
-    // roadmap_candidate_gate: mirrors BaseRoadmapProvisionerSeeder's v13 production shape
-    // (analyzer -> human gate with terminal_decisions + materialize) using a script node
+    // roadmap_candidate_gate: mirrors BaseRoadmapProvisionerSeeder's production shape
+    // (analyzer -> materializing human gate whose approval ends the run) using a script node
     // in place of the real AI analyzer, so roadmap-candidate-gate.spec.ts can exercise the
     // structured candidate-breakdown gate without a live Claude call.
     private static final String GRAPH_ID_ROADMAP_CANDIDATE_GATE = "e2e-roadmap-candidate-gate";
@@ -79,11 +77,11 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     // via mock-agent.sh's "many_artifacts" scenario, for artifact-viewer-layout.spec.ts's
     // "content pane collapses when a node has many files" regression coverage.
     private static final String GRAPH_ID_MANY_ARTIFACTS = "e2e-many-artifacts";
-    // supervisor_node: a single entrypoint plus an edgeless human node declaring
-    // config_overrides.routing_hub — the Supervisor. It has no incoming or outgoing edges, so it
-    // is never dispatched by this template's own run; it exists purely so supervisor-node.spec.ts
-    // can assert the DAG renders it (pending, pinned outside the laid-out flow) from the graph
-    // snapshot alone, before any NodeExecution for it has ever been created.
+    // supervisor_node: a single script entrypoint plus a human node declaring
+    // config_overrides.routing_hub — the Supervisor. No AI node escalates to it, so this template's
+    // own run never dispatches it; supervisor-node.spec.ts asserts the DAG renders it (pending,
+    // laid out beside the flow, its edges drawn once it is selected) from the graph snapshot alone,
+    // before it has ever run.
     private static final String GRAPH_ID_SUPERVISOR = "e2e-supervisor-node";
     // check_prs_gate: a multi-repo template whose entrypoint runs mock-agent.sh's
     // "check_prs_gate" scenario (Part 2's E2E coverage note) — one repo is left unchanged but
@@ -122,12 +120,16 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     private static final String GRAPH_ID_SESSION_REUSE = "e2e-session-reuse";
     private static final String GRAPH_ID_SESSION_PARALLEL = "e2e-session-parallel";
     private static final String GRAPH_ID_SESSION_IDLE = "e2e-session-idle";
+    private static final String GRAPH_ID_SESSION_UNEVEN = "e2e-session-uneven";
+    private static final String GRAPH_ID_BLOCKED_END = "e2e-blocked-end";
+    private static final String GRAPH_ID_SUPERVISOR_ROUTE = "e2e-supervisor-route";
+    private static final String GRAPH_ID_SUPERVISOR_WITHDRAWN = "e2e-supervisor-withdrawn";
     private static final String GRAPH_ID_SESSION_HOLD = "e2e-session-hold";
 
     // run() early-returns when a template at the current VERSION already exists, so an edit
     // without a bump is a no-op against any environment whose database survived the
     // previous boot.
-    static final int VERSION = 16;
+    static final int VERSION = 18;
 
     private static final String E2E_REPO_URL = "https://github.com/e2e-test/mock-repo";
     private static final String E2E_SECONDARY_REPO_URL = "https://github.com/e2e-test/mock-frontend";
@@ -136,8 +138,6 @@ public class E2eTestDataSeeder implements ApplicationRunner {
 
     private final GraphTemplateRepository templateRepo;
     private final NodeDefinitionRepository nodeDefRepo;
-    private final TemplateNodeRepository templateNodeRepo;
-    private final TemplateEdgeRepository edgeRepo;
     private final GitRepoRepository gitRepoRepo;
     private final RepoGroupService repoGroupService;
     private final TemplateWriter writer;
@@ -157,8 +157,6 @@ public class E2eTestDataSeeder implements ApplicationRunner {
             RepoGroupService repoGroupService) {
         this.templateRepo = templateRepo;
         this.nodeDefRepo = nodeDefRepo;
-        this.templateNodeRepo = templateNodeRepo;
-        this.edgeRepo = edgeRepo;
         this.gitRepoRepo = gitRepoRepo;
         this.repoGroupService = repoGroupService;
         this.writer = new TemplateWriter(templateRepo, nodeDefRepo, templateNodeRepo, edgeRepo);
@@ -238,12 +236,17 @@ public class E2eTestDataSeeder implements ApplicationRunner {
 
         seedCheckPrsGateTemplate(mockSuccess, mockGate);
 
+        seedBlockedEnd();
+        seedSupervisorRoute(mockSuccess, mockGate);
+        seedSupervisorWithdrawn(mockSuccess, mockGate);
+
         seedRoadmapImperativeLinks(mockSuccess);
 
-        seedStoryDesignCopy();
-        seedTaskDeliveryCopy();
+        seedStoryRunCopy();
 
-        log.info("E2eTestDataSeeder: seeded 3 git repos, 1 repo group, 24 node definitions, and 24 E2E templates");
+        writer.finish();
+
+        log.info("E2eTestDataSeeder: seeded 4 git repos, 1 repo group, and 30 E2E templates");
     }
 
     private void seedDemoRepoGroup() {
@@ -315,7 +318,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 "E2E test: DinD isolation verification — checks docker ps isolation and API server reachability");
         t.setInputSchema(inputSchema);
         t.setSystem(false);
-        t = templateRepo.save(t);
+        t = writer.template(t);
 
         TemplateNode isolationStep =
                 createNode(t, mockDindIsolation, "dind-isolation-step", true, cmd("dind_isolation"));
@@ -323,9 +326,11 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 createNode(t, mockDindNetwork, "dind-network-step", false, cmd("dind_network_connectivity"));
 
         createEdge(t, isolationStep, networkStep, null);
+        endAfter(t, networkStep);
     }
 
-    // --- Multi-Repo Pipeline: spec -> review -> [impl_repo_1 || impl_repo_2] -> code_review -> create_prs ---
+    // --- Multi-Repo Pipeline: spec -> review -> fan_out -> [impl_repo_1 || impl_repo_2] -> code_review -> create_prs
+    // ---
 
     private void seedMultiRepoPipeline(NodeDefinition mockSuccess, NodeDefinition mockGate) {
         String inputSchema =
@@ -339,7 +344,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         t.setDescription("E2E test: multi-repo pipeline with parallel implementation and PR creation");
         t.setInputSchema(inputSchema);
         t.setSystem(false);
-        t = templateRepo.save(t);
+        t = writer.template(t);
 
         TemplateNode specNode = createNode(t, mockSuccess, "spec_node", true, cmd("success --artifact spec-done"));
         TemplateNode reviewGate = createNode(
@@ -349,6 +354,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 false,
                 "{}",
                 "[{\"template_node_label\":\"spec_node\",\"artifacts\":[{\"name\":\"spec-done\",\"description\":\"Mock spec artifact\"}]}]");
+        TemplateNode fanOut = createNode(t, mockSuccess, "fan_out", false, cmd("success --artifact fan-out-done"));
         TemplateNode implRepo1 = createNode(
                 t,
                 mockSuccess,
@@ -376,14 +382,15 @@ public class E2eTestDataSeeder implements ApplicationRunner {
 
         // Edges — fan-out to parallel implementation, fan-in to review
         createEdge(t, specNode, reviewGate, null);
-        createEdge(t, reviewGate, implRepo1, "approved");
-        createEdge(t, reviewGate, implRepo2, "approved");
-        createEdge(t, reviewGate, specNode, "rejected");
+        createEdge(t, reviewGate, fanOut, "approved");
+        createEdge(t, fanOut, implRepo1, null);
+        createEdge(t, fanOut, implRepo2, null);
+        createSendBack(t, reviewGate, specNode, "rejected");
         createEdge(t, implRepo1, codeReview, null); // fan-in
         createEdge(t, implRepo2, codeReview, null); // fan-in
         createEdge(t, codeReview, createPrs, "approved");
-        createEdge(t, codeReview, implRepo1, "rejected");
-        createEdge(t, codeReview, implRepo2, "rejected");
+        createSendBack(t, codeReview, fanOut, "rejected");
+        endAfter(t, createPrs);
     }
 
     // --- Claude via Worker: one real ExecutorType.ai node (real Claude Code, no mock agent) ---
@@ -398,8 +405,8 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         t.setSystem(true);
         t.setInputSchema(
                 "[{\"name\":\"git_repo_id\",\"label\":\"Git Repository\",\"type\":\"git_repo_id\",\"required\":true}]");
-        templateRepo.save(t);
-        createNode(t, ai, "ask_claude", true, "{\"max_turns\": 1}");
+        writer.template(t);
+        endAfter(t, createNode(t, ai, "ask_claude", true, "{\"max_turns\": 1}"));
         seedClaudeRepo();
     }
 
@@ -424,8 +431,8 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 "e2e-quota-park",
                 "E2E test: the mock runtime reports quota exhausted, the node parks, then resumes");
         t.setSystem(true);
-        templateRepo.save(t);
-        createNode(t, ai, "park_then_resume", true, "{}");
+        writer.template(t);
+        endAfter(t, createNode(t, ai, "park_then_resume", true, "{}"));
     }
 
     // --- Warm agent pods: each probe reports the traces earlier nodes left, then leaves its own ---
@@ -440,11 +447,9 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 GRAPH_ID_SESSION_REUSE,
                 "E2E test: two sequential agent nodes; the second runs on the first's warm pod",
                 "[" + projectInput + "]");
-        createEdge(
-                reuse,
-                createNode(reuse, probe, "first", true, "{}"),
-                createNode(reuse, probe, "second", false, "{}"),
-                null);
+        TemplateNode reuseSecond = createNode(reuse, probe, "second", false, "{}");
+        createEdge(reuse, createNode(reuse, probe, "first", true, "{}"), reuseSecond, null);
+        endAfter(reuse, reuseSecond);
 
         // A run's hold keeps both branches busy, so cancel-ends-every-pod finds them running.
         GraphTemplate parallel = createSessionTemplate(
@@ -461,17 +466,34 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         createEdge(parallel, start, right, null);
         createEdge(parallel, left, join, null);
         createEdge(parallel, right, join, null);
+        endAfter(parallel, join);
+
+        // long_head holds past short's finish, so join is pending while long_tail is not activated yet.
+        GraphTemplate uneven = createSessionTemplate(
+                GRAPH_ID_SESSION_UNEVEN,
+                "E2E test: a join whose second branch is one node longer and slower than its first",
+                "[" + projectInput + "]");
+        TemplateNode unevenStart = createNode(uneven, probe, "start", true, "{}");
+        TemplateNode shortBranch = createNode(uneven, probe, "short", false, "{}");
+        TemplateNode longHead =
+                createNode(uneven, probe, "long_head", false, mockAgentNode("session_probe {node.label} --hold 15"));
+        TemplateNode longTail = createNode(uneven, probe, "long_tail", false, "{}");
+        TemplateNode unevenJoin = createNode(uneven, probe, "join", false, "{}");
+        createEdge(uneven, unevenStart, shortBranch, null);
+        createEdge(uneven, unevenStart, longHead, null);
+        createEdge(uneven, shortBranch, unevenJoin, null);
+        createEdge(uneven, longHead, longTail, null);
+        createEdge(uneven, longTail, unevenJoin, null);
+        endAfter(uneven, unevenJoin);
 
         // The probe's pod idles while the run waits at the gate, until its idle limit ends it.
         GraphTemplate idle = createSessionTemplate(
                 GRAPH_ID_SESSION_IDLE,
                 "E2E test: an agent node, then a human gate its warm pod idles behind",
                 "[" + projectInput + "]");
-        createEdge(
-                idle,
-                createNode(idle, probe, "probe", true, "{}"),
-                createNode(idle, mockGate, "hold", false, "{}"),
-                null);
+        TemplateNode idleHold = createNode(idle, mockGate, "hold", false, "{}");
+        createEdge(idle, createNode(idle, probe, "probe", true, "{}"), idleHold, null);
+        endAfter(idle, idleHold);
 
         // second always runs on the pod first left; each holds as its run input says, so a spec can act
         // while either one is busy and then release it.
@@ -479,6 +501,8 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 GRAPH_ID_SESSION_HOLD,
                 "E2E test: two sequential agent nodes on one warm pod, each held as its run input says",
                 "[" + projectInput + "," + holdInput("first_hold") + "," + holdInput("second_hold") + "]");
+        TemplateNode holdSecond = createNode(
+                hold, probe, "second", false, mockAgentNode("session_probe {node.label} --hold {run.second_hold}"));
         createEdge(
                 hold,
                 createNode(
@@ -487,13 +511,9 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                         "first",
                         true,
                         mockAgentNode("session_probe {node.label} --hold {run.first_hold}")),
-                createNode(
-                        hold,
-                        probe,
-                        "second",
-                        false,
-                        mockAgentNode("session_probe {node.label} --hold {run.second_hold}")),
+                holdSecond,
                 null);
+        endAfter(hold, holdSecond);
     }
 
     /** Whole seconds, or "release": the probe then holds until a spec releases it through its pod. */
@@ -506,7 +526,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         GraphTemplate t = createTemplate(graphId, graphId, description);
         t.setInputSchema(inputSchema);
         t.setSystem(true);
-        return templateRepo.save(t);
+        return writer.template(t);
     }
 
     // --- Linear Pipeline: step_1 -> step_2 -> step_3 ---
@@ -534,6 +554,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
 
         createEdge(t, step1, step2, null);
         createEdge(t, step2, step3, null);
+        endAfter(t, step3);
     }
 
     // --- Parallel Fan-out: start -> {branch_a, branch_b, branch_c} -> merge ---
@@ -557,6 +578,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         createEdge(t, branchA, merge, null);
         createEdge(t, branchB, merge, null);
         createEdge(t, branchC, merge, null);
+        endAfter(t, merge);
     }
 
     // --- Human Gate: draft -> review_gate --(approved)--> publish / --(rejected)--> revise ---
@@ -579,6 +601,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         createEdge(t, draft, gate, null);
         createEdge(t, gate, publish, "approved");
         createEdge(t, gate, revise, "rejected");
+        endAfter(t, publish, revise);
     }
 
     // --- Conditional Routing: analyze -> router --(passed)--> deploy / --(failed)--> fix ---
@@ -597,6 +620,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         createEdge(t, analyze, router, null);
         createEdge(t, router, deploy, "passed");
         createEdge(t, router, fix, "failed");
+        endAfter(t, deploy, fix);
     }
 
     // --- Retry Loop: start -> flaky_task --(passed)--> done / --(failed)--> flaky_task ---
@@ -610,8 +634,9 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         TemplateNode done = createNode(t, mockSuccess, "done", false, cmd("success --artifact all-done"));
 
         createEdge(t, start, flaky, null);
-        createEdge(t, flaky, flaky, "failed");
+        createSendBack(t, flaky, flaky, "failed");
         createEdge(t, flaky, done, "passed");
+        endAfter(t, done);
     }
 
     // --- Failure Pipeline: a single entrypoint node that hangs until its node timeout ---
@@ -628,7 +653,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 "E2E test: entrypoint node hangs and is killed by its 60s node timeout — node status "
                         + "'failed', run parks in awaiting_retry");
 
-        createNode(t, mockHang, "failing_step", true, cmd("timeout"));
+        endAfter(t, createNode(t, mockHang, "failing_step", true, cmd("timeout")));
     }
 
     // --- Spec-and-Plan Gate (v23): draft -> approve_spec_and_plan
@@ -659,8 +684,9 @@ public class E2eTestDataSeeder implements ApplicationRunner {
 
         createEdge(t, draft, gate, null);
         createEdge(t, gate, implement, "approved");
-        createEdge(t, gate, draft, "rereview");
-        createEdge(t, gate, draft, "redraft");
+        createSendBack(t, gate, draft, "rereview");
+        createSendBack(t, gate, draft, "redraft");
+        endAfter(t, implement);
     }
 
     // --- Review Conflict + Human Gate: ai_review --(revised)--> ai_review (self-loop)
@@ -691,33 +717,30 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         TemplateNode done = createNode(t, mockSuccess, "done", false, cmd("success --artifact conflict-gate-done"));
 
         // AI node edges: self-loop on revised, approve out, escalate to human gate
-        createEdge(t, aiReview, aiReview, "revised");
+        createSendBack(t, aiReview, aiReview, "revised");
         createEdge(t, aiReview, done, "approved");
         createEdge(t, aiReview, humanGate, "need_human_decision:review_conflict");
 
         // Human gate edges: rereview sends back to AI, approve exits
-        createEdge(t, humanGate, aiReview, "rereview");
+        createSendBack(t, humanGate, aiReview, "rereview");
         createEdge(t, humanGate, done, "approved");
+        endAfter(t, done);
     }
 
     // --- Roadmap Candidate Gate: draft_candidates -> review_candidates
-    //       --(approved)--> [terminal_decisions, no downstream node]
-    //       --(rejected)--> draft_candidates (back-edge)
+    //       --(approved)--> end
+    //       --(rejected)--> draft_candidates (send_back)
     //
-    // Mirrors BaseRoadmapProvisionerSeeder's real "roadmap_analyzer" / "roadmap_human_gate"
-    // v13 shape: the analyzer node uploads roadmap_analysis.md + the structured
-    // roadmap_candidates.json that the human gate declares as required input
-    // artifacts; the gate's config_overrides carry the same "terminal_decisions": ["approved"]
-    // and "materialize": "roadmap_candidates" pair RunService.signalHumanDecision keys off of,
-    // so approving here drives the SAME deterministic materialization path a
-    // real Roadmap Provisioner run does — just with a script-node analyzer stand-in
-    // (mock-agent.sh's "roadmap_candidates" scenario) instead of a live Claude call.
+    // Mirrors BaseRoadmapProvisionerSeeder's "roadmap_analyzer" / "roadmap_human_gate" shape, with
+    // mock-agent.sh's "roadmap_candidates" scenario as the analyzer: the gate declares the same two
+    // input artifacts and "materialize": "roadmap_candidates", so approving it materializes the
+    // breakdown as a Roadmap Provisioner approval does, then follows its end edge.
 
     private void seedRoadmapCandidateGate(NodeDefinition mockSuccess, NodeDefinition mockGate) {
         GraphTemplate t = createTemplate(
                 GRAPH_ID_ROADMAP_CANDIDATE_GATE,
                 "e2e-roadmap-candidate-gate",
-                "E2E test: structured Roadmap Provisioner candidate-breakdown gate with terminal-decision materialization");
+                "E2E test: structured Roadmap Provisioner candidate-breakdown gate whose approval materializes and ends the run");
 
         TemplateNode analyzer = createNode(t, mockSuccess, "draft_candidates", true, cmd("roadmap_candidates"));
         TemplateNode gate = createNode(
@@ -725,14 +748,13 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 mockGate,
                 "review_candidates",
                 false,
-                "{\"terminal_decisions\":[\"approved\"],\"materialize\":\"roadmap_candidates\"}",
+                "{\"materialize\":\"roadmap_candidates\"}",
                 "[{\"template_node_label\":\"draft_candidates\",\"artifacts\":[{\"name\":\"roadmap_analysis.md\",\"description\":\"Mock roadmap analysis\"},"
                         + "{\"name\":\"roadmap_candidates.json\",\"description\":\"Structured candidate Epic/Story/Task breakdown\"}]}]");
 
         createEdge(t, analyzer, gate, null);
-        createEdge(t, gate, analyzer, "rejected");
-        // Human Gate "approved" has no outgoing edge — it's a terminal_decisions entry
-        // instead, so the run completes right here, same as production v13.
+        createSendBack(t, gate, analyzer, "rejected");
+        createEdgeToEnd(t, gate, "approved");
     }
 
     // --- Roadmap Extension Gate: mirrors Feature Development v45's Final Approval ---
@@ -758,7 +780,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         t.setInputSchema(
                 "[{\"name\":\"software_project_id\",\"label\":\"Software Project\",\"type\":\"software_project_id\",\"required\":true}]");
         t.setSystem(false);
-        t = templateRepo.save(t);
+        t = writer.template(t);
 
         TemplateNode draftExtension = createNode(
                 t,
@@ -771,14 +793,13 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 mockGate,
                 "final_approval",
                 false,
-                "{\"terminal_decisions\":[\"approved\"],\"materialize\":\"roadmap_extension\",\"merge_pull_requests\":\"squash\"}",
+                "{\"materialize\":\"roadmap_extension\",\"merge_pull_requests\":\"squash\"}",
                 "[{\"template_node_label\":\"draft_extension\",\"artifacts\":[{\"name\":\"result.txt\",\"description\":\"Mock extension result\"},"
                         + "{\"name\":\"roadmap_candidates.json\",\"description\":\"Proposed roadmap extension\",\"required\":false}]}]");
 
         createEdge(t, draftExtension, gate, null);
-        createEdge(t, gate, draftExtension, "rejected");
-        // Human Gate "approved" has no outgoing edge — it's a terminal_decisions entry instead,
-        // same as the roadmap-candidate-gate template above.
+        createSendBack(t, gate, draftExtension, "rejected");
+        createEdgeToEnd(t, gate, "approved");
     }
 
     // --- Merge on Approval: open_prs -> final_approval (merge_pull_requests: squash) ---
@@ -810,7 +831,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         t.setInputSchema(
                 "[{\"name\":\"software_project_id\",\"label\":\"Software Project\",\"type\":\"software_project_id\",\"required\":true}]");
         t.setSystem(false);
-        t = templateRepo.save(t);
+        t = writer.template(t);
 
         TemplateNode openPr = createNode(t, mockSuccess, "open_pr", true, cmd("drift_recheck --pr-number 7001"));
         TemplateNode gate = createNode(
@@ -818,11 +839,12 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 mockGate,
                 "final_approval",
                 false,
-                "{\"terminal_decisions\":[\"approved\"],\"merge_pull_requests\":\"squash\","
+                "{\"merge_pull_requests\":\"squash\","
                         + "\"drift_recheck\":{\"route\":\"rereview\",\"stamp\":\"always\"}}",
                 "[{\"template_node_label\":\"open_pr\",\"artifacts\":[{\"name\":\"result.txt\",\"description\":\"Mock result\"}]}]");
         createEdge(t, openPr, gate, null);
-        createEdge(t, gate, openPr, "rereview");
+        createSendBack(t, gate, openPr, "rereview");
+        createEdgeToEnd(t, gate, "approved");
     }
 
     private void seedMergeOnApprovalGate(
@@ -839,7 +861,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                         + "(fixture PR " + prNumber + ")");
         t.setInputSchema(inputSchema);
         t.setSystem(false);
-        t = templateRepo.save(t);
+        t = writer.template(t);
 
         TemplateNode openPrs =
                 createNode(t, mockSuccess, "open_prs", true, cmd("multi_repo_pr --pr-number " + prNumber));
@@ -848,13 +870,12 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 mockGate,
                 "final_approval",
                 false,
-                "{\"terminal_decisions\":[\"approved\"],\"merge_pull_requests\":\"squash\"}",
+                "{\"merge_pull_requests\":\"squash\"}",
                 "[{\"template_node_label\":\"open_prs\",\"artifacts\":[{\"name\":\"result.txt\",\"description\":\"Mock PR registration result\"}]}]");
 
         createEdge(t, openPrs, gate, null);
-        createEdge(t, gate, openPrs, "rejected");
-        // Human Gate "approved" has no outgoing edge — it's a terminal_decisions entry instead,
-        // same as the roadmap-extension-gate template above.
+        createSendBack(t, gate, openPrs, "rejected");
+        createEdgeToEnd(t, gate, "approved");
     }
 
     // --- Roadmap Imperative Links: single node driving the imperative agent write surface ---
@@ -864,7 +885,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     // calls create-proposal, create-story, create-task (--priority), create-dependency,
     // create-milestone, and update-proposal (--milestone-id) directly against the API server
     // — no roadmap_candidates.json artifact and no human gate, since nothing here is proposed
-    // for review. No edges: the single node is both entrypoint and terminal.
+    // for review. The single node is the entrypoint and goes straight to End.
 
     private void seedRoadmapImperativeLinks(NodeDefinition mockSuccess) {
         GraphTemplate t = createTemplate(
@@ -872,12 +893,12 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 "e2e-roadmap-imperative-links",
                 "E2E test: imperative agent write surface — create-task --priority, create-dependency, create-milestone, update-proposal --milestone-id");
 
-        createNode(t, mockSuccess, "create_links", true, cmd("roadmap_imperative_links"));
+        endAfter(t, createNode(t, mockSuccess, "create_links", true, cmd("roadmap_imperative_links")));
     }
 
     // --- Many Artifacts: single node producing many output files (artifact viewer layout) ---
     //
-    // Single-node, no edges: the entrypoint runs mock-agent.sh's "many_artifacts" scenario
+    // Single node, straight to End: the entrypoint runs mock-agent.sh's "many_artifacts" scenario
     // (writes 40 small distinct files to /workspace/out), giving artifact-viewer-layout.spec.ts
     // a node execution with a realistic-to-large artifact count to drive the file-switcher
     // pill row's bounded/scrollable layout via ArtifactBrowser's list.
@@ -888,30 +909,98 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 "e2e-many-artifacts",
                 "E2E test: single node producing many output files (artifact viewer layout regression)");
 
-        createNode(t, mockSuccess, "produce_files", true, cmd("many_artifacts --count 40"));
+        endAfter(t, createNode(t, mockSuccess, "produce_files", true, cmd("many_artifacts --count 40")));
     }
 
-    // --- Supervisor Node: start -> (no edges) <- supervisor (routing_hub) ---
+    // --- Supervisor Node: start -> end, supervisor (routing_hub) --route:start--> start ---
     //
     // Mirrors the production Feature Development template's Supervisor shape: a human node
     // labelled "supervisor" whose config_overrides is exactly {"routing_hub": true}, with no
-    // loop_group, no requiredInputArtifacts, and zero edges — GraphValidationService rejects any
-    // edge touching a routing_hub node. "start" is a normal mock-success entrypoint so the
-    // template is otherwise a valid, completable graph; the Supervisor is reachable only via the
-    // implicit `escalate` decision (AI-executor nodes only), which this all-script/human template
-    // never exercises. That keeps this template's coverage to what the harness can actually
-    // drive deterministically: the Supervisor rendering in the DAG, in "pending", pinned outside
-    // the laid-out flow, before it has ever run.
+    // loop_group and no requiredInputArtifacts. The writer gives it a re_route edge to "start";
+    // "start" is a script node, so nothing escalates to it and the Supervisor never runs here.
+    // That keeps this template's coverage to the Supervisor rendering in the DAG, in "pending",
+    // laid out beside the flow with its re_route edge, before it has ever run.
 
     private void seedSupervisorTemplate(NodeDefinition mockSuccess, NodeDefinition mockGate) {
         GraphTemplate t = createTemplate(
                 GRAPH_ID_SUPERVISOR,
                 "e2e-supervisor-node",
-                "E2E test: a template declaring an edgeless Supervisor (routing_hub) so the DAG can "
-                        + "be asserted to render it before it has ever run");
+                "E2E test: a template declaring a Supervisor (routing_hub) that never runs, so the DAG "
+                        + "can be asserted to render it before it has ever run");
 
-        createNode(t, mockSuccess, "start", true, cmd("success --artifact start-done"));
+        endAfter(t, createNode(t, mockSuccess, "start", true, cmd("success --artifact start-done")));
         createNode(t, mockGate, "supervisor", false, "{\"routing_hub\": true}");
+    }
+
+    // --- Blocked End: one agent node decides "blocked", which an end edge carries to End ---
+
+    private void seedBlockedEnd() {
+        NodeDefinition ai = createNodeDef("blocked-decider", ExecutorType.ai, "mock-runtime: gate_approve", 300);
+        GraphTemplate t = createTemplate(
+                GRAPH_ID_BLOCKED_END,
+                GRAPH_ID_BLOCKED_END,
+                "E2E test: an agent node decides blocked, and the run ends blocked");
+        t.setSystem(true);
+        t = writer.template(t);
+        TemplateNode decide = createNode(t, ai, "decide", true, mockAgentNode("gate_approve --decision blocked"));
+        createEdgeToEnd(t, decide, "approved");
+        createEdgeToEnd(t, decide, "blocked");
+    }
+
+    // --- Supervisor Route: triage escalates to the Supervisor, whose stored route edge leads on ---
+
+    private void seedSupervisorRoute(NodeDefinition mockSuccess, NodeDefinition mockGate) {
+        NodeDefinition ai =
+                createNodeDef("supervisor-route-triage", ExecutorType.ai, "mock-runtime: gate_approve", 300);
+        GraphTemplate t = createTemplate(
+                GRAPH_ID_SUPERVISOR_ROUTE,
+                GRAPH_ID_SUPERVISOR_ROUTE,
+                "E2E test: an agent node escalates, and the Supervisor's route edge leads to the node after it");
+        t.setSystem(true);
+        t = writer.template(t);
+        TemplateNode triage = createNode(
+                t, ai, "triage", true, mockAgentNode("gate_approve --decision escalate --artifact escalation.md"));
+        TemplateNode done = createNode(t, mockSuccess, "done", false, cmd("success --artifact done"));
+        createNode(t, mockGate, "supervisor", false, "{\"routing_hub\": true}");
+        createEdge(t, triage, done, "approved");
+        endAfter(t, done);
+    }
+
+    // --- Supervisor Withdrawn: start -> draft -> {triage, review} -> finish, review sending draft back ---
+    //
+    // triage escalates on its first pass and approves from its second: gate_approve submits
+    // --escalate-decision from --escalate-after's iteration on. review is a human gate, so draft runs
+    // again only when the spec sends it back, after the Supervisor's request has opened; triage's second
+    // pass then withdraws that request.
+
+    private void seedSupervisorWithdrawn(NodeDefinition mockSuccess, NodeDefinition mockGate) {
+        NodeDefinition ai =
+                createNodeDef("supervisor-withdrawn-triage", ExecutorType.ai, "mock-runtime: gate_approve", 300);
+        GraphTemplate t = createTemplate(
+                GRAPH_ID_SUPERVISOR_WITHDRAWN,
+                GRAPH_ID_SUPERVISOR_WITHDRAWN,
+                "E2E test: an escalated node runs again on newer input, and the Supervisor's request is withdrawn");
+        t.setSystem(true);
+        t = writer.template(t);
+        TemplateNode start = createNode(t, mockSuccess, "start", true, cmd("success --artifact start-done"));
+        TemplateNode draft = createNode(t, mockSuccess, "draft", false, cmd("success --artifact draft.md"));
+        TemplateNode triage = createNode(
+                t,
+                ai,
+                "triage",
+                false,
+                mockAgentNode("gate_approve --decision escalate --escalate-after 2 --escalate-decision approved"
+                        + " --artifact escalation.md"));
+        TemplateNode review = createNode(t, mockGate, "review", false, "{}");
+        TemplateNode finish = createNode(t, mockSuccess, "finish", false, cmd("success --artifact done"));
+        createNode(t, mockGate, "supervisor", false, "{\"routing_hub\": true}");
+        createEdge(t, start, draft, null);
+        createEdge(t, draft, triage, null);
+        createEdge(t, draft, review, null);
+        createEdge(t, triage, finish, "approved");
+        createEdge(t, review, finish, "approved");
+        createSendBack(t, review, draft, "rejected");
+        endAfter(t, finish);
     }
 
     // --- Check-PRs Gate: verify_and_gate --(approved)--> run_complete
@@ -940,7 +1029,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 "E2E test: multi-repo check-prs gate — one repo exempt at parity, one repo pushed + registered, then a human Final-Approval-style gate");
         t.setInputSchema(inputSchema);
         t.setSystem(false);
-        t = templateRepo.save(t);
+        t = writer.template(t);
 
         TemplateNode verifyAndGate = createNode(
                 t,
@@ -960,50 +1049,33 @@ public class E2eTestDataSeeder implements ApplicationRunner {
 
         createEdge(t, verifyAndGate, gate, null);
         createEdge(t, gate, runComplete, "approved");
-        createEdge(t, gate, verifyAndGate, "rejected");
+        createSendBack(t, gate, verifyAndGate, "rejected");
+        endAfter(t, runComplete);
     }
 
-    // --- Story Design and Task Delivery: the production graphs, with the mock agent in each agent node ---
+    // --- Story Run: the production graph, with the mock agent in each agent node ---
     //
-    // Server-started runs use these copies (E2eTemplateGraphIdResolver). Each keeps production's
+    // Server-started runs use this copy (E2eTemplateGraphIdResolver). It keeps production's
     // graph, input schema and prompt key, so a run resolves its Story's repos as it does for users.
 
-    private void seedStoryDesignCopy() {
+    // Test keeps production's config, its commit check included: the mock Build records each Task's
+    // commit as main's head, which every tested HEAD contains. Review keeps its PR check: Build has
+    // registered the run's PR by then.
+    private void seedStoryRunCopy() {
         GraphTemplate t = copyTemplate(
-                E2eTemplateGraphIdResolver.STORY_DESIGN_COPY,
-                BaseStoryDesignSeeder.INPUT_SCHEMA,
+                E2eTemplateGraphIdResolver.STORY_RUN_COPY,
+                BaseStoryRunSeeder.INPUT_SCHEMA,
                 "story_request",
-                "E2E test: Story Design with mock-agent.sh drafting and reviewing the Story spec");
-        StoryDesignGraph.seed(
+                "E2E test: Story Run with mock-agent.sh planning, building and reviewing; a Task title's"
+                        + " [e2e-plan:drop] marker drops it from the plan");
+        StoryRunGraph.seed(
                 writer,
                 t,
                 Map.of(
-                        StoryDesignGraph.DRAFT, mockAgentNode("story_spec_draft"),
-                        StoryDesignGraph.REVIEW,
-                                mockAgentNode("story_spec_review --expect-input draft_story_spec/story_spec.md")));
-    }
-
-    // Test keeps production's run-all-tests: the seeded repos declare no test command, which it
-    // reports as a pass.
-    private void seedTaskDeliveryCopy() {
-        GraphTemplate t = copyTemplate(
-                E2eTemplateGraphIdResolver.TASK_DELIVERY_COPY,
-                BaseTaskDeliverySeeder.INPUT_SCHEMA,
-                "feature_request",
-                "E2E test: Task Delivery with mock-agent.sh in every agent node; a Task title's"
-                        + " [e2e-analyze:<decision>] marker picks Analyze's decision");
-        TaskDeliveryGraph.seed(
-                writer,
-                t,
-                Map.of(
-                        TaskDeliveryGraph.ANALYZE, mockAgentNode("analyze --expect-input run_input/story_spec.md"),
-                        TaskDeliveryGraph.TASK_SPEC_REVIEW,
-                                mockAgentNode("task_spec_review --expect-input plan/plan.md"
-                                        + " --expect-input plan/task_spec.md"),
-                        TaskDeliveryGraph.IMPLEMENT,
-                                mockAgentNode("success --artifact summary.md --expect-input plan/plan.md", false),
-                        TaskDeliveryGraph.CODE_REVIEW,
-                                mockAgentNode("gate_approve --artifact review.md --expect-input plan/plan.md", false)));
+                        StoryRunGraph.PLAN,
+                                mockAgentNode("story_plan --story-id {run.story_id} --epic-id {run.epic_id}"),
+                        StoryRunGraph.BUILD, mockAgentNode("story_build --probe-check --expect-input plan/plan.md"),
+                        StoryRunGraph.REVIEW, mockAgentNode("story_review --expect-input build/summary.md")));
     }
 
     private GraphTemplate copyTemplate(String graphId, String inputSchema, String promptInputKey, String description) {
@@ -1014,8 +1086,8 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         t.setDescription(description);
         t.setInputSchema(inputSchema);
         t.setPromptInputKey(promptInputKey);
-        // Every org's Task starts and Story designs resolve to this copy, and a non-system
-        // template is readable only inside the org that owns it.
+        // Every org's Story and Task starts resolve to this copy, and a non-system template is
+        // readable only inside the org that owns it.
         t.setSystem(true);
         return writer.template(t);
     }
@@ -1037,16 +1109,8 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     }
 
     private NodeDefinition createNodeDef(String name, ExecutorType executorType, String promptTemplate, int timeout) {
-        NodeDefinition nd = new NodeDefinition();
-        nd.setName(name);
-        nd.setExecutorType(executorType);
+        NodeDefinition nd = writer.nodeDef(name, executorType, promptTemplate, timeout, null, null);
         nd.setImage(agentImage);
-        nd.setPromptTemplate(promptTemplate);
-        nd.setTimeoutSeconds(timeout);
-        nd.setSkills("[]");
-        nd.setInputSpec("{}");
-        nd.setOutputSpec("{}");
-        nd.setSecrets("[]");
         return nodeDefRepo.save(nd);
     }
 
@@ -1058,7 +1122,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         t.setDescription(description);
         t.setInputSchema("[]");
         t.setSystem(false);
-        return templateRepo.save(t);
+        return writer.template(t);
     }
 
     private TemplateNode createNode(
@@ -1073,23 +1137,27 @@ public class E2eTestDataSeeder implements ApplicationRunner {
             boolean entrypoint,
             String configOverrides,
             String requiredInputArtifacts) {
-        TemplateNode tn = new TemplateNode();
-        tn.setGraphTemplateId(template.getId());
-        tn.setNodeDefinitionId(nd.getId());
-        tn.setLabel(label);
-        tn.setEntrypoint(entrypoint);
-        tn.setConfigOverrides(configOverrides);
-        tn.setRequiredInputArtifacts(requiredInputArtifacts);
-        return templateNodeRepo.save(tn);
+        return writer.node(template, nd, label, entrypoint, configOverrides, requiredInputArtifacts);
     }
 
-    private TemplateEdge createEdge(
-            GraphTemplate template, TemplateNode source, TemplateNode target, String condition) {
-        TemplateEdge te = new TemplateEdge();
-        te.setGraphTemplateId(template.getId());
-        te.setSourceNodeId(source.getId());
-        te.setTargetNodeId(target.getId());
-        te.setCondition(condition);
-        return edgeRepo.save(te);
+    private void createEdge(GraphTemplate template, TemplateNode source, TemplateNode target, String condition) {
+        writer.edge(template, source, target, condition, EdgeKind.forward);
+    }
+
+    /** An edge back to a node that already ran (or to the same node). */
+    private void createSendBack(GraphTemplate template, TemplateNode source, TemplateNode target, String condition) {
+        writer.edge(template, source, target, condition, EdgeKind.send_back);
+    }
+
+    private void createEdgeToEnd(GraphTemplate template, TemplateNode source, String condition) {
+        writer.edge(template, source, writer.end(template), condition, EdgeKind.end);
+    }
+
+    /** Every path ends at End: each node that would otherwise be a sink gets one unconditional edge to it. */
+    private void endAfter(GraphTemplate template, TemplateNode... sinks) {
+        TemplateNode end = writer.end(template);
+        for (TemplateNode sink : sinks) {
+            writer.edge(template, sink, end, null, EdgeKind.end);
+        }
     }
 }

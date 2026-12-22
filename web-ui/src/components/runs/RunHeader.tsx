@@ -11,6 +11,7 @@ import {
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
 import { usePauseRun, useResumeRun, useCancelRun, useRenameRun } from "@/hooks/useRuns";
+import { isTerminalRunStatus } from "@/lib/runStatus";
 import { statusBadgeClass } from "@/lib/statusColors";
 import Authorized from "@/components/Authorized";
 import AutopilotRunBadge from "./AutopilotRunBadge";
@@ -37,7 +38,7 @@ export default function RunHeader({ run, compact = false }: RunHeaderProps) {
   // Set when "Rename" is chosen; consumed by the menu's `finalFocus` override below.
   const pendingRenameRef = useRef(false);
 
-  const isTerminal = ["completed", "failed", "cancelled"].includes(run.status);
+  const isTerminal = isTerminalRunStatus(run.status);
   const title = run.name ?? run.templateName;
 
   function startEditing() {

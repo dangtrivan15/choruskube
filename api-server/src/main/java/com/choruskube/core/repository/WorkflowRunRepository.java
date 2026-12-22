@@ -21,20 +21,27 @@ import org.springframework.transaction.annotation.Transactional;
 public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, UUID>, JpaSpecificationExecutor<WorkflowRun> {
 
     /**
-     * Closed runs whose tree retention may delete: not yet expired, and with no reader still due to
-     * read the tree — a design run whose version has not captured its review, or a completed design
-     * run not yet recorded as a version. Both expirable queries share it, so the skips cannot diverge.
+     * A completed story run {@code r} still to be recorded has the Plan pass its record reads; one
+     * without records nothing, so it holds no Story and its tree may expire. The hold, the
+     * reconciler's scan and retention all read this, so none can wait on a run the record refuses.
+     */
+    String RECORDABLE = "exists (select 1 from NodeExecution p where p.workflowRunId = r.id and "
+            + NodeExecutionRepository.APPROVED_PLAN_PASS + ")";
+
+    /**
+     * Closed runs whose tree retention may delete: not yet expired, and not a completed story run whose
+     * plan the record has still to read from that tree. Both expirable queries share it, so the skips
+     * cannot diverge.
      */
     String EXPIRABLE = """
             select r.id from WorkflowRun r
             where r.status in :terminal
               and r.completedAt is not null
               and r.artifactsExpiredAt is null
-              and not exists (select 1 from StorySpecVersion v where v.runId = r.id and v.reviewCapturedAt is null)
               and not (r.storyId is not null
                        and r.status = :#{T(com.choruskube.core.model.enums.WorkflowRunStatus).completed}
-                       and not exists (select 1 from StorySpecVersion v where v.runId = r.id))
-            """;
+                       and not exists (select 1 from StorySpecVersion v where v.runId = r.id)
+                       and\s""" + RECORDABLE + ")\n";
 
     @Query(EXPIRABLE + " and r.completedAt < :cutoff order by r.completedAt")
     List<UUID> findExpirable(
@@ -70,6 +77,27 @@ public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, UUID>,
     Page<WorkflowRun> findByTaskIdOrderByCreatedAtDesc(UUID taskId, Pageable pageable);
 
     /**
+     * The Task's own runs and the Story runs whose set holds it, newest first. One top-level
+     * {@code in} over a union keeps both arms on their task_id index; an {@code or} between them
+     * scans every run in the installation on each Task read.
+     */
+    @Query(value = """
+                    select r from WorkflowRun r
+                    where r.deletedAt is null
+                      and r.id in (select w.id from WorkflowRun w where w.taskId = :taskId
+                                   union all
+                                   select s.runId from StoryRunTask s where s.taskId = :taskId)
+                    order by r.createdAt desc
+                    """, countQuery = """
+                    select count(r) from WorkflowRun r
+                    where r.deletedAt is null
+                      and r.id in (select w.id from WorkflowRun w where w.taskId = :taskId
+                                   union all
+                                   select s.runId from StoryRunTask s where s.taskId = :taskId)
+                    """)
+    Page<WorkflowRun> findRunsOfTask(@Param("taskId") UUID taskId, Pageable pageable);
+
+    /**
      * Every run of several Tasks, newest first, so the Autopilot can find each one's most recent
      * run in a single query rather than one per Task. Ordering is the contract: callers take the
      * first row per {@code taskId} and rely on it being the latest.
@@ -79,9 +107,13 @@ public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, UUID>,
     List<WorkflowRun> findByStoryIdInAndStatusInAndDeletedAtIsNull(
             Collection<UUID> storyIds, Collection<WorkflowRunStatus> statuses);
 
+    List<WorkflowRun> findByTaskIdInAndStatusInAndDeletedAtIsNull(
+            Collection<UUID> taskIds, Collection<WorkflowRunStatus> statuses);
+
     /**
-     * A design run stays open past {@code completed} until its spec version is recorded: until
-     * then the Story shows no new version, and a start in that gap would revise a stale spec.
+     * A story run stays open past {@code completed} until its plan is recorded as a version: a start
+     * in that gap would plan without the plan the finished run approved. A run with no plan to record
+     * is not held.
      */
     @Query("""
             select r from WorkflowRun r
@@ -89,20 +121,38 @@ public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, UUID>,
               and r.deletedAt is null
               and (r.status in :active
                    or (r.status = :completed
-                       and not exists (select 1 from StorySpecVersion v where v.runId = r.id)))
-            """)
+                       and not exists (select 1 from StorySpecVersion v where v.runId = r.id)
+                       and\s""" + RECORDABLE + "))")
     List<WorkflowRun> findOpenDesignRuns(
             @Param("storyIds") Collection<UUID> storyIds,
             @Param("active") Collection<WorkflowRunStatus> active,
             @Param("completed") WorkflowRunStatus completed);
 
+    /**
+     * One row per Story that has one: its newest run of the template with {@code graphId}, any
+     * status. Native, so it filters soft-deleted runs itself.
+     */
+    @Query(value = """
+                    SELECT DISTINCT ON (r.story_id) r.*
+                    FROM workflow_run r
+                    JOIN graph_template g ON g.id = r.graph_template_id
+                    WHERE r.story_id IN (:storyIds)
+                      AND g.graph_id = :graphId
+                      AND r.task_id IS NULL
+                      AND r.deleted_at IS NULL
+                    ORDER BY r.story_id, r.created_at DESC, r.id DESC
+                    """, nativeQuery = true)
+    List<WorkflowRun> findNewestOfGraphPerStory(
+            @Param("storyIds") Collection<UUID> storyIds, @Param("graphId") String graphId);
+
+    /** Completed story runs whose approved plan is still to be recorded as their Story's next version. */
     @Query("""
             select r from WorkflowRun r
             where r.storyId is not null
               and r.status = :#{T(com.choruskube.core.model.enums.WorkflowRunStatus).completed}
               and r.deletedAt is null
               and not exists (select 1 from StorySpecVersion v where v.runId = r.id)
-            """)
+              and\s""" + RECORDABLE)
     List<WorkflowRun> findCompletedDesignRunsWithoutVersion();
 
     /**
@@ -138,7 +188,7 @@ public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, UUID>,
     @Query(
             value = "SELECT count(*) FROM workflow_run "
                     + "WHERE deleted_at IS NULL "
-                    + "  AND status NOT IN ('completed', 'failed', 'cancelled') "
+                    + "  AND status NOT IN ('completed', 'failed', 'cancelled', 'blocked') "
                     + "  AND inputs ->> 'software_project_id' = CAST(:id AS text)",
             nativeQuery = true)
     long countNonTerminalBySoftwareProjectId(@Param("id") UUID id);
@@ -291,12 +341,12 @@ public interface WorkflowRunRepository extends JpaRepository<WorkflowRun, UUID>,
             nativeQuery = true)
     List<TombstonedWorkflowRunRef> findTombstonedBatch(@Param("batchSize") int batchSize);
 
-    /**
-     * Column-targeted: written while the orchestrator updates the same run, a whole-entity save
-     * could write back a status it changed meanwhile.
-     */
+    /** Column-targeted: the run row's most frequent write, made while the orchestrator updates the same run, so a whole-entity save could write back a status it changed meanwhile. */
     @Transactional
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("UPDATE WorkflowRun r SET r.storySpecVersion = :version WHERE r.id = :id")
-    int setStorySpecVersion(@Param("id") UUID id, @Param("version") int version);
+    @Query(
+            value =
+                    "UPDATE workflow_run SET edge_states = CAST(:states AS jsonb) WHERE id = :id AND deleted_at IS NULL",
+            nativeQuery = true)
+    int setEdgeStates(@Param("id") UUID id, @Param("states") String states);
 }

@@ -69,6 +69,26 @@ describe("toast-messages", () => {
       expect(config?.variant).toBe("warning");
     });
 
+    it("maps run_status_changed -> blocked to an info toast, and the bridge event too", () => {
+      expect(
+        mapEventToToast({ type: "run_status_changed", runId: "r1", nodeExecutionId: null, status: "blocked" })
+      ).toMatchObject({ message: "Run blocked", variant: "info", actionUrl: "/runs/r1" });
+      expect(mapEventToToast({ itemType: "run_status_changed", itemId: "t1", status: "blocked" })).toMatchObject({
+        message: "Linked run blocked",
+        variant: "info",
+      });
+    });
+
+    it("raises no toast for story_tasks_changed or edge_states_changed", () => {
+      for (const type of ["story_tasks_changed", "edge_states_changed"] as const)
+        expect(mapEventToToast({ type, runId: "r1", nodeExecutionId: null, status: null })).toBeNull();
+    });
+
+    it("raises no toast for a Task's story-run state, whatever it is", () => {
+      for (const status of ["planned", "started", "built", "merged", "removed"])
+        expect(mapEventToToast({ itemType: "task_story_run_changed", itemId: "t1", status })).toBeNull();
+    });
+
     it("maps run_status_changed -> paused to info toast", () => {
       const event: RunEvent = {
         type: "run_status_changed",
