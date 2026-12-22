@@ -115,12 +115,17 @@ func (t *nodeTracker) nextIteration() int {
 	return max(t.iteration, t.voidedIteration) + 1
 }
 
-// liveRunStatus is a live run's status: awaiting_human while any gate waits, as opening one writes it, else
-// running. A gate whose approval is being applied counts as waiting: refused, the approval reopens the gate
-// with no write of the run's status.
-func liveRunStatus(nodes map[uuid.UUID]*nodeTracker) string {
+// liveRunStatus is a live run's status: awaiting_human while a gate waits for a person or is ready to open,
+// else running. A gate whose approval is being applied counts as waiting: refused, the approval reopens the
+// gate with nothing to write the run's status again. A pre-decided gate waits for no one.
+func liveRunStatus(nodes map[uuid.UUID]*nodeTracker, ready []state.SnapshotNode) string {
+	for _, node := range ready {
+		if node.ExecutorType == "human" && nodes[node.TemplateNodeID].preDecision == "" {
+			return "awaiting_human"
+		}
+	}
 	for _, t := range nodes {
-		if t.status == "awaiting_human" {
+		if t.status == "awaiting_human" && t.preDecision == "" {
 			return "awaiting_human"
 		}
 	}
@@ -186,6 +191,22 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 		activity.UpdateRunStatusParams{RunID: params.RunID, Status: "running"},
 	).Get(ctx, nil); err != nil {
 		return fmt.Errorf("update run status to running: %w", err)
+	}
+	// runStatus is the status last written. Every later write goes through setRunStatus, or a skipped
+	// write leaves the run reading a status it has left; a failed write makes it unknown, never skipped.
+	runStatus := "running"
+	setRunStatus := func(status string) {
+		if status == runStatus {
+			return
+		}
+		if err := workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
+			activity.UpdateRunStatusParams{RunID: params.RunID, Status: status},
+		).Get(ctx, nil); err != nil {
+			runStatus = ""
+			logger.Warn(fmt.Sprintf("failed to write run status %s", status), "runID", params.RunID, "err", err)
+			return
+		}
+		runStatus = status
 	}
 
 	// Step 1b: Initialize run log in object storage
@@ -301,9 +322,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 				break
 			}
 			paused = true
-			workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
-				activity.UpdateRunStatusParams{RunID: params.RunID, Status: "paused"},
-			).Get(ctx, nil)
+			setRunStatus("paused")
 		}
 
 		// When the run is paused, stamp running non-human nodes as "paused"
@@ -361,9 +380,6 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 			if cancelled {
 				logger.Info("Workflow cancelled while paused")
 			} else {
-				workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
-					activity.UpdateRunStatusParams{RunID: params.RunID, Status: liveRunStatus(nodes)},
-				).Get(ctx, nil)
 				logger.Info("Workflow resumed")
 			}
 		}
@@ -405,9 +421,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 
 			// Enter awaiting_retry mode
 			retryDeadline := workflow.Now(ctx).Add(7 * 24 * time.Hour)
-			workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
-				activity.UpdateRunStatusParams{RunID: params.RunID, Status: "awaiting_retry"},
-			).Get(ctx, nil)
+			setRunStatus("awaiting_retry")
 
 			// Log retry availability for each failed node
 			for _, failedID := range failedNodeIDs {
@@ -494,11 +508,6 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					activatedAt: tracker.activatedAt,
 				}
 
-				// Restore run status
-				workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
-					activity.UpdateRunStatusParams{RunID: params.RunID, Status: "running"},
-				).Get(ctx, nil)
-
 				workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
 					activity.WriteExecutionLogParams{
 						RunID: params.RunID, NodeExecutionID: execID, Level: "info",
@@ -574,11 +583,6 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 						preFeedback: signal.Feedback,
 					}
 
-					// Restore run status
-					workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
-						activity.UpdateRunStatusParams{RunID: params.RunID, Status: "running"},
-					).Get(ctx, nil)
-
 					workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
 						activity.WriteExecutionLogParams{
 							RunID: params.RunID, NodeExecutionID: execID, Level: "info",
@@ -624,6 +628,10 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 			continue
 		}
 
+		// A live run's status is written only here, once the pass has settled what runs and what waits.
+		// Written as a node completes instead, it misses the gate this pass opens, and flickers to running.
+		setRunStatus(liveRunStatus(nodes, readyNodes))
+
 		// FindRoutingHub is a scan over the snapshot's nodes; resolved once per fan-out
 		// pass here (a Supervisor's label doesn't vary per node) rather than inside the
 		// loop below, so every AI node in the batch shares the same lookup.
@@ -647,9 +655,6 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 						activity.UpdateNodeExecStatusParams{
 							RunID: params.RunID, NodeExecutionID: tracker.execID, Status: "awaiting_human",
 						},
-					).Get(ctx, nil)
-					workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
-						activity.UpdateRunStatusParams{RunID: params.RunID, Status: "awaiting_human"},
 					).Get(ctx, nil)
 
 					workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
@@ -688,9 +693,6 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 							RunID: params.RunID, NodeExecutionID: tracker.execID, Status: "awaiting_human",
 							FinalizeMode: finalizeMode,
 						},
-					).Get(ctx, nil)
-					workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
-						activity.UpdateRunStatusParams{RunID: params.RunID, Status: "awaiting_human"},
 					).Get(ctx, nil)
 
 					// Log: human gate waiting
@@ -1357,27 +1359,6 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					return
 				}
 
-				writeRunStatus := func(status string) {
-					if err := workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
-						activity.UpdateRunStatusParams{RunID: params.RunID, Status: status},
-					).Get(ctx, nil); err != nil {
-						workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
-							activity.WriteExecutionLogParams{
-								RunID: params.RunID, NodeExecutionID: tracker.execID, Level: "error",
-								Message: fmt.Sprintf("failed to restore run status to %s: %v", status, err),
-							},
-						).Get(ctx, nil)
-					}
-				}
-				runStatus := liveRunStatus(nodes)
-				writeRunStatus(runStatus)
-				// Replacing or withdrawing a waiting pass below can leave no gate waiting.
-				defer func() {
-					if now := liveRunStatus(nodes); now != runStatus {
-						writeRunStatus(now)
-					}
-				}()
-
 				// Log: human decision received
 				if snapshotNode.ExecutorType == "human" {
 					workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
@@ -1666,9 +1647,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 			selector.AddReceive(pauseCh, func(ch workflow.ReceiveChannel, more bool) {
 				ch.Receive(ctx, nil)
 				paused = true
-				workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
-					activity.UpdateRunStatusParams{RunID: params.RunID, Status: "paused"},
-				).Get(ctx, nil)
+				setRunStatus("paused")
 			})
 
 			// Also listen for cancel
@@ -1723,9 +1702,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 	}
 
 	reportEdgeStates(ctx, dbCtx, params.RunID, snap, nodes, reportedEdges)
-	workflow.ExecuteActivity(dbCtx, activities.UpdateWorkflowRunStatus,
-		activity.UpdateRunStatusParams{RunID: params.RunID, Status: finalStatus},
-	).Get(ctx, nil)
+	setRunStatus(finalStatus)
 
 	// Best-effort, fail-safe: once the run has completed, delete each repo's run and Task branches
 	// that are not ahead of its default branch, and its merged Tasks' branches whatever they

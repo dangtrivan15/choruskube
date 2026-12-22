@@ -16,6 +16,10 @@ vi.mock("@/hooks/usePendingGates", () => ({
 
 vi.mock("@/hooks/useStompSubscription", () => ({ useStompSubscription: vi.fn() }));
 
+vi.mock("@/hooks/useRuns", () => ({
+  useReviewHistory: vi.fn(() => ({ data: [], isLoading: false })),
+}));
+
 vi.mock("@/hooks/usePendingGatesSubscription", () => ({
   usePendingGatesSubscription: vi.fn(),
 }));

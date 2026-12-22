@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -32,8 +33,8 @@ func (r *runStatusAt) dispatchOf(node uuid.UUID) string {
 }
 
 // watchRunStatus records the run status last written at each gate's decision and at each node's
-// dispatch. It follows any expectation that must precede fakeNodeRows' catch-alls, since testify takes
-// the first matching one, so it is registered before fakeNodeRows.
+// dispatch. Registered before fakeNodeRows: testify takes the first matching expectation, and
+// fakeNodeRows' are catch-alls.
 func (s *DAGExecutorTestSuite) watchRunStatus(rows func() *nodeRows) *runStatusAt {
 	at := &runStatusAt{decisions: map[uuid.UUID]string{}, dispatch: map[uuid.UUID]string{}}
 	s.env.OnActivity("SetNodeDecision", mock.Anything, mock.Anything).
@@ -126,4 +127,70 @@ func (s *DAGExecutorTestSuite) TestResumedRunAwaitsAPersonWhileAGateWaits() {
 	s.Equal("awaiting_human", at.decisionOf(gate), "the gate still waited when the run resumed")
 	s.Equal("running", at.dispatchOf(j))
 	s.Equal("completed", rows.finalRunStatus())
+}
+
+// TestFailedLastGateBesideARunningBranchLeavesTheRunRunning: g, the run's only gate, times out a minute in
+// while b runs for ten. The failure leaves no gate waiting, so the run reads running while b runs on, not
+// awaiting a person until b completes.
+func (s *DAGExecutorTestSuite) TestFailedLastGateBesideARunningBranchLeavesTheRunRunning() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	start := g.node("start", entrypoint)
+	gate := uuid.New()
+	g.nodes = append(g.nodes, fmt.Sprintf(
+		`{"templateNodeId": "%s", "label": "g", "executorType": "human", "timeoutSeconds": 60}`, gate))
+	b := g.node("b", "")
+	g.edge(start, gate)
+	g.edge(start, b)
+	rows := s.fakeNodeRows(runID, g.json(), map[uuid.UUID]time.Duration{b: 10 * time.Minute})
+	var whileBRuns string
+	s.env.RegisterDelayedCallback(func() { whileBRuns = rows.finalRunStatus() }, 5*time.Minute)
+
+	s.runDAG(runID)
+
+	s.Equal([]string{"human gate timed out after 60s"}, rows.failures(rows.row(gate, 1)))
+	s.Equal("running", whileBRuns, "g failed while b still ran")
+	s.Equal([]string{"running", "awaiting_human", "running", "awaiting_retry", "failed"}, rows.runStatuses)
+}
+
+// TestReplacedGateWhoseNewPassOpensAtOnceWritesNoStatus: p's second pass replaces gate g's waiting pass, and
+// g's new pass opens in the same step. The run awaits a person throughout, so the replacement writes no
+// status: no running between the two passes, and nothing for the completions that leave the status as it was.
+func (s *DAGExecutorTestSuite) TestReplacedGateWhoseNewPassOpensAtOnceWritesNoStatus() {
+	g := &graphSpec{}
+	gate := g.gate("g")
+	c := newResent(s.dagRunID(), g, gate)
+	g.endOn(gate, "approved")
+	rows := s.fakeNodeRows(c.runID, g.json(), nil)
+	c.decide(rows)
+	s.env.RegisterDelayedCallback(func() {
+		g2 := rows.row(gate, 2)
+		rows.decisions[rowKey{gate, 2}] = "approved"
+		s.env.SignalWorkflow(SignalHumanDecisionPrefix+g2.String(),
+			HumanDecisionSignal{NodeExecutionID: g2.String(), Decision: "approved"})
+	}, 2*time.Minute)
+
+	s.runDAG(c.runID)
+
+	s.Equal([]int{1, 2}, rows.createAttempts(gate), "p's second pass replaced g's first")
+	s.Equal([]string{"awaiting_human", "invalidated"}, rows.statusesOf(rows.row(gate, 1)))
+	s.Equal([]string{"running", "awaiting_human", "completed"}, rows.runStatuses)
+}
+
+// TestUnchangedRunStatusIsNotWrittenAgain: a → b → c, all agent nodes. No completion changes the run's status,
+// so nothing is written between running and completed.
+func (s *DAGExecutorTestSuite) TestUnchangedRunStatusIsNotWrittenAgain() {
+	g := &graphSpec{}
+	runID := s.dagRunID()
+	a := g.node("a", entrypoint)
+	b := g.node("b", "")
+	c := g.node("c", "")
+	g.edge(a, b)
+	g.edge(b, c)
+	rows := s.fakeNodeRows(runID, g.json(), nil)
+
+	s.runDAG(runID)
+
+	s.Equal([]uuid.UUID{a, b, c}, rows.finishOrder())
+	s.Equal([]string{"running", "completed"}, rows.runStatuses)
 }
