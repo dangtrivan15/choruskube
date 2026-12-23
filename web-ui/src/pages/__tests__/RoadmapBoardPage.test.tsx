@@ -47,6 +47,16 @@ const mockApi = api as unknown as {
   patch: ReturnType<typeof vi.fn>;
 };
 
+vi.mock("@/lib/toast-messages", () => ({
+  showMutationToast: vi.fn((message: string, variant: string) => ({
+    id: "mock-toast-id",
+    timestamp: 0,
+    message,
+    variant,
+  })),
+}));
+import { showMutationToast } from "@/lib/toast-messages";
+
 // --- @/lib/stomp — capture the roadmap-items subscription callback -----
 const stompState = vi.hoisted(() => ({
   callback: undefined as ((msg: { body: string }) => void) | undefined,
@@ -144,7 +154,7 @@ beforeEach(() => {
 });
 
 describe("RoadmapBoardPage", () => {
-  it("renders three columns with Epics placed by stage", async () => {
+  it("renders four columns with Epics placed by stage", async () => {
     const epics = [
       makeEpic({ id: "epic-1", title: "Backlog Epic", stage: "backlog" }),
       makeEpic({ id: "epic-2", title: "In Progress Epic", stage: "in_progress" }),
@@ -165,6 +175,50 @@ describe("RoadmapBoardPage", () => {
     expect(
       within(screen.getByTestId("board-column-rolled_out")).getByText("Rolled Out Epic")
     ).toBeInTheDocument();
+  });
+
+  it("an Epic whose Tasks are all done shows in Done until it is rolled out", async () => {
+    const epics = [
+      makeEpic({ id: "epic-1", title: "Finished Epic", stage: "in_progress", progress: { totalTasks: 3, doneTasks: 3, startedTasks: 3 } }),
+      makeEpic({ id: "epic-2", title: "Shipped Epic", stage: "rolled_out", progress: { totalTasks: 3, doneTasks: 3, startedTasks: 3 } }),
+    ];
+    mockApi.getPage.mockResolvedValueOnce(makePage(epics));
+
+    renderWithProviders(<RoadmapBoardPage />);
+
+    await waitFor(() => expect(screen.getByTestId("roadmap-board")).toBeInTheDocument());
+    expect(within(screen.getByTestId("board-column-done")).getByText("Finished Epic")).toBeInTheDocument();
+    expect(within(screen.getByTestId("board-column-rolled_out")).getByText("Shipped Epic")).toBeInTheDocument();
+    expect(screen.getByTestId("board-column-count-in_progress")).toHaveTextContent("0");
+  });
+
+  it("a Done card dropped on In Progress is refused; dropped on Rolled Out it rolls out", async () => {
+    const epic = makeEpic({
+      id: "epic-1",
+      title: "Finished Epic",
+      stage: "backlog",
+      progress: { totalTasks: 3, doneTasks: 3, startedTasks: 3 },
+    });
+    mockApi.getPage.mockResolvedValue(makePage([epic]));
+    mockApi.patch.mockResolvedValueOnce({ ...epic, stage: "rolled_out" });
+
+    renderWithProviders(<RoadmapBoardPage />);
+    await waitFor(() => expect(screen.getByText("Finished Epic")).toBeInTheDocument());
+
+    dndState.onDragEnd!({
+      active: { id: "epic-1", data: { current: { stage: "backlog" } } },
+      over: { id: "in_progress" },
+    });
+    expect(mockApi.patch).not.toHaveBeenCalled();
+    expect(showMutationToast).toHaveBeenCalledWith(expect.stringContaining("Tasks are all done"), "info");
+
+    dndState.onDragEnd!({
+      active: { id: "epic-1", data: { current: { stage: "backlog" } } },
+      over: { id: "rolled_out" },
+    });
+    await waitFor(() =>
+      expect(mockApi.patch).toHaveBeenCalledWith("/epics/epic-1/stage", { stage: "rolled_out" })
+    );
   });
 
   it("expanding a card fetches and shows its Stories' mini progress", async () => {

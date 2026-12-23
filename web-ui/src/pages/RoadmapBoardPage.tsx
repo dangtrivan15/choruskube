@@ -10,7 +10,9 @@ import {
 } from "@dnd-kit/core";
 import { useEpics, useUpdateEpicStage, EPIC_BOARD_PAGINATION } from "@/hooks/useEpics";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
-import type { EpicResponse, EpicStage } from "@/lib/types";
+import { useActivityFeed } from "@/hooks/useActivityFeed";
+import { showMutationToast } from "@/lib/toast-messages";
+import { BOARD_LANES, DONE_DROP_REFUSED, boardDrop, boardLane, groupByLane } from "@/lib/boardLanes";
 import { parseFocusParams, focusToSearchParamsInit } from "@/lib/roadmapFocus";
 import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
@@ -19,21 +21,17 @@ import RoadmapReadyToggle from "@/components/roadmap/RoadmapReadyToggle";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
 import { Separator } from "@/components/ui/separator";
 
-const COLUMNS: { stage: EpicStage; label: string }[] = [
-  { stage: "backlog", label: "Backlog" },
-  { stage: "in_progress", label: "In Progress" },
-  { stage: "rolled_out", label: "Rolled Out" },
-];
-
 /**
- * Roadmap Board — a Kanban view of Epics grouped into columns by `stage`.
- * Dragging a card to a new column PATCHes the stage (see useUpdateEpicStage);
- * a drop back into the same column is a no-op and never calls the mutation.
+ * Roadmap Board — a Kanban view of Epics grouped into columns by `stage`. An
+ * Epic whose Tasks are all done shows in Done whatever its stage, until someone
+ * rolls it out (see `boardLane`). Dragging a card to a new column PATCHes the
+ * stage (see useUpdateEpicStage) as `boardDrop` allows.
  */
 export default function RoadmapBoardPage() {
   const [readyOnly, setReadyOnly] = useState(false);
   const { data: pageData, isLoading } = useEpics(undefined, EPIC_BOARD_PAGINATION, readyOnly);
   const updateStage = useUpdateEpicStage(readyOnly);
+  const { addEntry } = useActivityFeed();
   const [searchParams, setSearchParams] = useSearchParams();
   useRoadmapSubscription();
 
@@ -83,37 +81,20 @@ export default function RoadmapBoardPage() {
     // has actually rendered it.
   }, [focusedEpicId, epics]);
 
-  const byStage = useMemo(() => {
-    const groups: Record<EpicStage, EpicResponse[]> = {
-      backlog: [],
-      in_progress: [],
-      rolled_out: [],
-    };
-    const knownStages = new Set(COLUMNS.map((c) => c.stage));
-    for (const epic of epics ?? []) {
-      // `stage` is a Postgres enum extended via `ALTER TYPE ... ADD VALUE` (see CLAUDE.md); a
-      // value the backend has already shipped but this build predates (e.g. mid rolling-deploy)
-      // must not crash the whole app — skip it from the board rather than indexing `groups` with
-      // an unrecognized key.
-      if (!knownStages.has(epic.stage)) {
-        console.warn(`Roadmap Board: skipping epic ${epic.id} with unrecognized stage "${epic.stage}"`);
-        continue;
-      }
-      groups[epic.stage].push(epic);
-    }
-    return groups;
-  }, [epics]);
+  const byLane = useMemo(() => groupByLane(epics ?? [], "Roadmap Board", "epic"), [epics]);
 
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event;
     if (!over) return;
+    const epic = epics?.find((e) => e.id === String(active.id));
+    if (!epic) return;
 
-    const targetStage = over.id as EpicStage;
-    const currentStage = active.data.current?.stage as EpicStage | undefined;
-    // A drop back into the epic's own column must not call the mutation.
-    if (!currentStage || currentStage === targetStage) return;
-
-    updateStage.mutate({ id: String(active.id), stage: targetStage });
+    const drop = boardDrop(boardLane(epic.stage, epic.progress), String(over.id));
+    if (drop.kind === "refuse") {
+      addEntry(showMutationToast(DONE_DROP_REFUSED, "info"));
+    } else if (drop.kind === "move") {
+      updateStage.mutate({ id: epic.id, stage: drop.stage });
+    }
   }
 
   return (
@@ -131,8 +112,8 @@ export default function RoadmapBoardPage() {
 
       {isLoading && (
         <div className="mt-4 flex flex-1 gap-4">
-          {COLUMNS.map((c) => (
-            <Skeleton key={c.stage} className="h-full flex-1" />
+          {BOARD_LANES.map((c) => (
+            <Skeleton key={c.lane} className="h-full flex-1" />
           ))}
         </div>
       )}
@@ -140,12 +121,12 @@ export default function RoadmapBoardPage() {
       {!isLoading && (
         <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
           <div data-testid="roadmap-board" className="mt-4 flex flex-1 gap-4 overflow-x-auto">
-            {COLUMNS.map((c) => (
+            {BOARD_LANES.map((c) => (
               <BoardColumn
-                key={c.stage}
-                stage={c.stage}
+                key={c.lane}
+                lane={c.lane}
                 label={c.label}
-                epics={byStage[c.stage]}
+                epics={byLane[c.lane]}
                 readyOnly={readyOnly}
                 focusedEpicId={focusedEpicId}
                 focusedStoryId={focusedStoryId}

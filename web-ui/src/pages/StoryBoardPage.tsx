@@ -9,30 +9,27 @@ import {
 } from "@dnd-kit/core";
 import { useAllStories, useUpdateStoryStage, STORY_BOARD_PAGINATION } from "@/hooks/useStories";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
-import type { StoryResponse, StoryStage } from "@/lib/types";
+import { useActivityFeed } from "@/hooks/useActivityFeed";
+import { showMutationToast } from "@/lib/toast-messages";
+import { BOARD_LANES, DONE_DROP_REFUSED, boardDrop, boardLane, groupByLane } from "@/lib/boardLanes";
 import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
 import StoryBoardColumn from "@/components/roadmap/StoryBoardColumn";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
 
-const COLUMNS: { stage: StoryStage; label: string }[] = [
-  { stage: "backlog", label: "Backlog" },
-  { stage: "in_progress", label: "In Progress" },
-  { stage: "rolled_out", label: "Rolled Out" },
-];
-
 /**
  * Story Board — a Kanban view of Stories grouped into columns by `stage`.
  * Story has its own persisted board `stage`, mirroring the Epic board
- * exactly — separate from the read-time `status` rollup, unlike the Task
- * board (which maps its columns directly onto `TaskResponse.status`).
+ * exactly — unlike the Task board (which maps its columns directly onto
+ * `TaskResponse.status`). A Story whose Tasks are all done shows in Done
+ * whatever its stage, until someone rolls it out (see `boardLane`).
  * Dragging a card to a new column PATCHes the stage (see
- * useUpdateStoryStage); a drop back into the same column is a no-op and
- * never calls the mutation.
+ * useUpdateStoryStage) as `boardDrop` allows.
  */
 export default function StoryBoardPage() {
   const { data: pageData, isLoading } = useAllStories(undefined, STORY_BOARD_PAGINATION);
   const updateStage = useUpdateStoryStage();
+  const { addEntry } = useActivityFeed();
   useRoadmapSubscription();
 
   const sensors = useSensors(
@@ -41,37 +38,20 @@ export default function StoryBoardPage() {
   );
 
   const stories = pageData?.content;
-  const byStage = useMemo(() => {
-    const groups: Record<StoryStage, StoryResponse[]> = {
-      backlog: [],
-      in_progress: [],
-      rolled_out: [],
-    };
-    const knownStages = new Set(COLUMNS.map((c) => c.stage));
-    for (const story of stories ?? []) {
-      // `stage` is a Postgres enum extended via `ALTER TYPE ... ADD VALUE` (see CLAUDE.md); a
-      // value the backend has already shipped but this build predates (e.g. mid rolling-deploy)
-      // must not crash the whole app — skip it from the board rather than indexing `groups` with
-      // an unrecognized key.
-      if (!knownStages.has(story.stage)) {
-        console.warn(`Story Board: skipping story ${story.id} with unrecognized stage "${story.stage}"`);
-        continue;
-      }
-      groups[story.stage].push(story);
-    }
-    return groups;
-  }, [stories]);
+  const byLane = useMemo(() => groupByLane(stories ?? [], "Story Board", "story"), [stories]);
 
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event;
     if (!over) return;
+    const story = stories?.find((s) => s.id === String(active.id));
+    if (!story) return;
 
-    const targetStage = over.id as StoryStage;
-    const currentStage = active.data.current?.stage as StoryStage | undefined;
-    // A drop back into the story's own column must not call the mutation.
-    if (!currentStage || currentStage === targetStage) return;
-
-    updateStage.mutate({ id: String(active.id), stage: targetStage });
+    const drop = boardDrop(boardLane(story.stage, story.progress), String(over.id));
+    if (drop.kind === "refuse") {
+      addEntry(showMutationToast(DONE_DROP_REFUSED, "info"));
+    } else if (drop.kind === "move") {
+      updateStage.mutate({ id: story.id, stage: drop.stage });
+    }
   }
 
   return (
@@ -82,8 +62,8 @@ export default function StoryBoardPage() {
 
       {isLoading && (
         <div className="mt-4 flex flex-1 gap-4">
-          {COLUMNS.map((c) => (
-            <Skeleton key={c.stage} className="h-full flex-1" />
+          {BOARD_LANES.map((c) => (
+            <Skeleton key={c.lane} className="h-full flex-1" />
           ))}
         </div>
       )}
@@ -91,13 +71,8 @@ export default function StoryBoardPage() {
       {!isLoading && (
         <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
           <div data-testid="story-board" className="mt-4 flex flex-1 gap-4 overflow-x-auto">
-            {COLUMNS.map((c) => (
-              <StoryBoardColumn
-                key={c.stage}
-                stage={c.stage}
-                label={c.label}
-                stories={byStage[c.stage]}
-              />
+            {BOARD_LANES.map((c) => (
+              <StoryBoardColumn key={c.lane} lane={c.lane} label={c.label} stories={byLane[c.lane]} />
             ))}
           </div>
         </DndContext>

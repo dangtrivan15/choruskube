@@ -23,6 +23,16 @@ const mockApi = api as unknown as {
   patch: ReturnType<typeof vi.fn>;
 };
 
+vi.mock("@/lib/toast-messages", () => ({
+  showMutationToast: vi.fn((message: string, variant: string) => ({
+    id: "mock-toast-id",
+    timestamp: 0,
+    message,
+    variant,
+  })),
+}));
+import { showMutationToast } from "@/lib/toast-messages";
+
 // --- @/lib/stomp — capture the roadmap-items subscription callback -----
 const stompState = vi.hoisted(() => ({
   callback: undefined as ((msg: { body: string }) => void) | undefined,
@@ -101,7 +111,7 @@ beforeEach(() => {
 });
 
 describe("StoryBoardPage", () => {
-  it("renders three columns with Stories grouped by stage", async () => {
+  it("renders four columns with Stories grouped by stage", async () => {
     const stories = [
       makeStory({ id: "story-1", title: "Backlog Story", stage: "backlog" }),
       makeStory({ id: "story-2", title: "In Progress Story", stage: "in_progress" }),
@@ -122,6 +132,83 @@ describe("StoryBoardPage", () => {
     expect(
       within(screen.getByTestId("board-column-rolled_out")).getByText("Rolled Out Story")
     ).toBeInTheDocument();
+    expect(screen.getByTestId("board-column-count-done")).toHaveTextContent("0");
+  });
+
+  it("a Story whose Tasks are all done shows in Done whatever its stage, until it is rolled out", async () => {
+    const stories = [
+      makeStory({ id: "story-1", title: "Finished In Backlog", stage: "backlog", progress: { totalTasks: 2, doneTasks: 2, startedTasks: 2 } }),
+      makeStory({ id: "story-2", title: "Finished In Progress", stage: "in_progress", progress: { totalTasks: 1, doneTasks: 1, startedTasks: 1 } }),
+      makeStory({ id: "story-3", title: "Finished And Shipped", stage: "rolled_out", progress: { totalTasks: 1, doneTasks: 1, startedTasks: 1 } }),
+      makeStory({ id: "story-4", title: "Not Planned Yet", stage: "backlog", progress: { totalTasks: 0, doneTasks: 0, startedTasks: 0 } }),
+    ];
+    mockApi.getPage.mockResolvedValueOnce(makePage(stories));
+
+    renderWithProviders(<StoryBoardPage />);
+
+    await waitFor(() => expect(screen.getByTestId("story-board")).toBeInTheDocument());
+    const done = within(screen.getByTestId("board-column-done"));
+    expect(done.getByText("Finished In Backlog")).toBeInTheDocument();
+    expect(done.getByText("Finished In Progress")).toBeInTheDocument();
+    expect(screen.getByTestId("board-column-count-done")).toHaveTextContent("2");
+    expect(
+      within(screen.getByTestId("board-column-rolled_out")).getByText("Finished And Shipped")
+    ).toBeInTheDocument();
+    expect(within(screen.getByTestId("board-column-backlog")).getByText("Not Planned Yet")).toBeInTheDocument();
+    expect(screen.getByTestId("board-column-done-caption")).toBeInTheDocument();
+  });
+
+  it.each(["backlog", "in_progress"])(
+    "dropping a Done card on %s is refused with a toast and writes nothing",
+    async (target) => {
+      const story = makeStory({
+        id: "story-1",
+        title: "Finished Story",
+        stage: "in_progress",
+        progress: { totalTasks: 2, doneTasks: 2, startedTasks: 2 },
+      });
+      mockApi.getPage.mockResolvedValue(makePage([story]));
+
+      renderWithProviders(<StoryBoardPage />);
+      await waitFor(() => expect(screen.getByText("Finished Story")).toBeInTheDocument());
+
+      dndState.onDragEnd!({
+        active: { id: "story-1", data: { current: { stage: "in_progress" } } },
+        over: { id: target },
+      });
+
+      expect(mockApi.patch).not.toHaveBeenCalled();
+      expect(showMutationToast).toHaveBeenCalledWith(expect.stringContaining("Tasks are all done"), "info");
+      expect(within(screen.getByTestId("board-column-done")).getByText("Finished Story")).toBeInTheDocument();
+    }
+  );
+
+  it("dropping a Done card on Rolled Out rolls it out", async () => {
+    const story = makeStory({
+      id: "story-1",
+      title: "Finished Story",
+      stage: "backlog",
+      progress: { totalTasks: 2, doneTasks: 2, startedTasks: 2 },
+    });
+    mockApi.getPage
+      .mockResolvedValueOnce(makePage([story]))
+      .mockResolvedValueOnce(makePage([{ ...story, stage: "rolled_out" }]));
+    mockApi.patch.mockResolvedValueOnce({ ...story, stage: "rolled_out" });
+
+    renderWithProviders(<StoryBoardPage />);
+    await waitFor(() => expect(screen.getByText("Finished Story")).toBeInTheDocument());
+
+    dndState.onDragEnd!({
+      active: { id: "story-1", data: { current: { stage: "backlog" } } },
+      over: { id: "rolled_out" },
+    });
+
+    await waitFor(() =>
+      expect(mockApi.patch).toHaveBeenCalledWith("/stories/story-1/stage", { stage: "rolled_out" })
+    );
+    await waitFor(() =>
+      expect(within(screen.getByTestId("board-column-rolled_out")).getByText("Finished Story")).toBeInTheDocument()
+    );
   });
 
   it("an unrecognized stage is skipped from the board instead of crashing the page", async () => {

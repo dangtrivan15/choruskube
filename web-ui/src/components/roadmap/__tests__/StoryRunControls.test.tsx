@@ -7,12 +7,16 @@ import { ApiError } from "@/lib/api";
 import type { BlockingChainResponse, StoryResponse } from "@/lib/types";
 
 const mutate = vi.fn();
+const rollOut = vi.fn();
 let startState: { isPending: boolean; isError: boolean; error: unknown };
 let canOperate = true;
 let chain: Partial<BlockingChainResponse> | undefined;
 
 vi.mock("@/hooks/useStoryRuns", () => ({
   useStartStoryRun: () => ({ mutate, reset: vi.fn(), ...startState }),
+}));
+vi.mock("@/hooks/useStories", () => ({
+  useUpdateStoryStage: () => ({ mutate: rollOut, reset: vi.fn(), isPending: false, isError: false, error: null }),
 }));
 vi.mock("@/hooks/usePermission", () => ({
   usePermission: () => ({ canOperate }),
@@ -45,6 +49,7 @@ function story(overrides: Partial<StoryResponse> = {}): StoryResponse {
 
 beforeEach(() => {
   mutate.mockReset();
+  rollOut.mockReset();
   startState = { isPending: false, isError: false, error: null };
   chain = undefined;
   canOperate = true;
@@ -161,6 +166,77 @@ describe("StoryRunControls", () => {
     );
     expect(screen.getByTestId("story-start-run-button")).toBeInTheDocument();
     expect(screen.queryByTestId("story-run-live")).toBeNull();
+  });
+
+  it("on a Story whose Tasks are all done, Start offers the roll-out first", async () => {
+    renderWithProviders(
+      <StoryRunControls
+        story={story({
+          stage: "in_progress",
+          progress: { totalTasks: 3, doneTasks: 3, startedTasks: 3 },
+          latestRun: { id: "r4", status: "completed" },
+        })}
+      />,
+    );
+    await userEvent.click(screen.getByTestId("story-start-run-button"));
+    expect(screen.getByTestId("story-start-run-dialog")).toHaveTextContent(
+      "All 3 Tasks of this Story are done",
+    );
+    expect(screen.getByTestId("story-start-run-confirm")).toHaveTextContent(
+      "Start a new run anyway",
+    );
+    await userEvent.click(screen.getByTestId("story-start-run-roll-out"));
+    expect(rollOut).toHaveBeenCalledWith(
+      { id: "s1", stage: "rolled_out" },
+      expect.anything(),
+    );
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it("a finished Story can still start a new run", async () => {
+    renderWithProviders(
+      <StoryRunControls
+        story={story({ progress: { totalTasks: 1, doneTasks: 1, startedTasks: 1 } })}
+      />,
+    );
+    await userEvent.click(screen.getByTestId("story-start-run-button"));
+    expect(screen.getByTestId("story-start-run-dialog")).toHaveTextContent(
+      "The one Task of this Story is done",
+    );
+    await userEvent.click(screen.getByTestId("story-start-run-confirm"));
+    expect(mutate).toHaveBeenCalledWith("s1", expect.anything());
+    expect(rollOut).not.toHaveBeenCalled();
+  });
+
+  it("a rolled-out finished Story offers only a new run", async () => {
+    renderWithProviders(
+      <StoryRunControls
+        story={story({
+          stage: "rolled_out",
+          progress: { totalTasks: 2, doneTasks: 2, startedTasks: 2 },
+        })}
+      />,
+    );
+    await userEvent.click(screen.getByTestId("story-start-run-button"));
+    expect(screen.getByTestId("story-start-run-finished")).toHaveTextContent("It is rolled out.");
+    expect(screen.queryByTestId("story-start-run-roll-out")).toBeNull();
+    expect(screen.getByTestId("story-start-run-confirm")).toHaveTextContent(
+      "Start a new run anyway",
+    );
+  });
+
+  it("a Story with unfinished Tasks keeps the plain start dialog", async () => {
+    renderWithProviders(
+      <StoryRunControls
+        story={story({ progress: { totalTasks: 2, doneTasks: 1, startedTasks: 1 } })}
+      />,
+    );
+    await userEvent.click(screen.getByTestId("story-start-run-button"));
+    expect(screen.getByTestId("story-start-run-dialog")).toHaveTextContent(
+      "Start a story run",
+    );
+    expect(screen.queryByTestId("story-start-run-roll-out")).toBeNull();
+    expect(screen.getByTestId("story-start-run-confirm")).toHaveTextContent("Start run");
   });
 
   it("renders nothing for a viewer when there is nothing to explain", () => {
