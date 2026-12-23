@@ -3,10 +3,12 @@ import { RoadmapViewControls } from "./roadmap-view-controls.page";
 import { dragBoardCard } from "../helpers/board-drag";
 
 export type EpicStage = "backlog" | "in_progress" | "rolled_out";
+/** A column of the board: a stage, or Done, which holds Epics whose Tasks are all done. */
+export type EpicBoardLane = EpicStage | "done";
 
 /**
  * Page object for the Roadmap Board (/roadmap/board) — a Kanban view of
- * Epics grouped into Backlog / In Progress / Rolled Out columns by `stage`.
+ * Epics grouped into Backlog / In Progress / Done / Rolled Out columns.
  */
 export class RoadmapBoardPage {
   readonly page: Page;
@@ -43,7 +45,7 @@ export class RoadmapBoardPage {
     await expect(this.board).toBeVisible();
   }
 
-  column(stage: EpicStage): Locator {
+  column(stage: EpicBoardLane): Locator {
     return this.page.getByTestId(`board-column-${stage}`);
   }
 
@@ -70,7 +72,7 @@ export class RoadmapBoardPage {
   }
 
   /** Asserts the Epic card with `title` is currently rendered inside `stage`'s column. */
-  async expectCardInColumn(title: string, stage: EpicStage) {
+  async expectCardInColumn(title: string, stage: EpicBoardLane) {
     await expect(this.column(stage).getByText(title)).toBeVisible();
   }
 

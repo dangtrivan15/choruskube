@@ -2,35 +2,13 @@ import { describe, it, expect, vi } from "vitest";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
-import RollOutPrompt, { readyToRollOut } from "@/components/roadmap/RollOutPrompt";
-import type { EpicStage, WorkItemProgress } from "@/lib/types";
+import RollOutPrompt from "@/components/roadmap/RollOutPrompt";
+import type { WorkItemProgress } from "@/lib/types";
 
 const progress = (totalTasks: number, doneTasks: number): WorkItemProgress => ({
   totalTasks,
   doneTasks,
   startedTasks: doneTasks,
-});
-
-describe("readyToRollOut", () => {
-  const cases: { name: string; stage: EpicStage; progress: WorkItemProgress; expected: boolean }[] = [
-    { name: "every Task done and not yet shipped", stage: "backlog", progress: progress(4, 4), expected: true },
-    {
-      name: "every Task done while the board already says in progress",
-      stage: "in_progress",
-      progress: progress(2, 2),
-      expected: true,
-    },
-    { name: "already rolled out", stage: "rolled_out", progress: progress(4, 4), expected: false },
-    { name: "work still outstanding", stage: "backlog", progress: progress(4, 3), expected: false },
-    // An empty container has vacuously "no unfinished Tasks"; prompting to ship it would invite a
-    // shipped-but-empty Epic, which is exactly what EpicReadinessAssembler refuses to treat as
-    // satisfied. Emptiness is not completion.
-    { name: "no Tasks at all", stage: "backlog", progress: progress(0, 0), expected: false },
-  ];
-
-  it.each(cases)("is $expected for $name", ({ stage, progress: p, expected }) => {
-    expect(readyToRollOut(stage, p)).toBe(expected);
-  });
 });
 
 describe("RollOutPrompt", () => {

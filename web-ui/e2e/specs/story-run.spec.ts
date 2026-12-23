@@ -38,11 +38,15 @@ async function deleteEpicUnlessDelivered(api: TestApiClient, epicId: string): Pr
 }
 
 test.describe("Story run", () => {
-  test("a story run plans, builds, reviews, tests and merges, closing its Tasks", async ({
+  test("a story run plans, builds, reviews, tests and merges, closing its Tasks; the Story then waits in Done", async ({
     api,
     cloneableProject,
+    page,
+    storyBoardPage,
+    roadmapBoardPage,
+    roadmapPage,
   }) => {
-    test.setTimeout(480_000);
+    test.setTimeout(540_000);
     const epic = await epicOnProject(api, cloneableProject.id);
     let runId: string | null = null;
     const stubs: string[] = [];
@@ -142,6 +146,31 @@ test.describe("Story run", () => {
       for (const req of [...cleanup, ...droppedCompares]) {
         expect(headerOf(req, "User-Agent")).toBe("choruskube-worker");
       }
+
+      // Every Task is done and nothing has rolled the Story out, so the boards show it, and its Epic,
+      // in Done. Only Rolled Out takes it from there; Start offers that move before a new run.
+      await storyBoardPage.goto();
+      await storyBoardPage.expectCardInColumn(story.title, "done");
+      expect(
+        await storyBoardPage.dropCardOnColumn(story.title, "in_progress"),
+        "a Done card dropped on In Progress writes nothing",
+      ).toBeNull();
+      await expect(page.locator("[data-sonner-toast]").filter({ hasText: "Its Tasks are all done." })).toBeVisible();
+      await storyBoardPage.expectCardInColumn(story.title, "done");
+      await roadmapBoardPage.goto();
+      await roadmapBoardPage.expectCardInColumn(epic.title, "done");
+
+      await page.goto(`/roadmap/epics/${epic.id}/stories/${story.id}`);
+      await roadmapPage.storyStartRunButton.click();
+      await expect(roadmapPage.storyStartRunDialog).toContainText(
+        `All ${rows.length} Tasks of this Story are done`,
+      );
+      await expect(roadmapPage.storyStartRunConfirm).toHaveText("Start a new run anyway");
+      await roadmapPage.storyStartRunRollOut.click();
+      await expect(roadmapPage.storyStartRunDialog).toHaveCount(0);
+      await expect.poll(async () => (await api.getStory(story.id)).stage).toBe("rolled_out");
+      await storyBoardPage.goto();
+      await storyBoardPage.expectCardInColumn(story.title, "rolled_out");
     } finally {
       for (const id of stubs) await removeWireMockStub(id).catch(() => {});
       // Left open, the run would park at a gate for the rest of the suite.

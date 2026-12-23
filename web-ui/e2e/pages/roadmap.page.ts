@@ -55,6 +55,8 @@ export class RoadmapPage {
   readonly storySpecEmpty: Locator;
   readonly storyStartRunButton: Locator;
   readonly storyStartRunConfirm: Locator;
+  readonly storyStartRunDialog: Locator;
+  readonly storyStartRunRollOut: Locator;
   readonly storyRunLive: Locator;
   readonly storyRunLastBlocked: Locator;
   readonly storySpecVersionSelect: Locator;
@@ -174,6 +176,8 @@ export class RoadmapPage {
     this.storySpecEmpty = page.getByTestId("story-spec-empty");
     this.storyStartRunButton = page.getByTestId("story-start-run-button");
     this.storyStartRunConfirm = page.getByTestId("story-start-run-confirm");
+    this.storyStartRunDialog = page.getByTestId("story-start-run-dialog");
+    this.storyStartRunRollOut = page.getByTestId("story-start-run-roll-out");
     this.storyRunLive = page.getByTestId("story-run-live");
     this.storyRunLastBlocked = page.getByTestId("story-run-last-blocked");
     this.storySpecVersionSelect = page.getByTestId("story-spec-version-select");

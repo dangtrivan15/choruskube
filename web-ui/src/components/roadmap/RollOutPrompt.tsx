@@ -1,16 +1,8 @@
 import { Rocket } from "lucide-react";
 import Authorized from "@/components/Authorized";
 import { Button } from "@/components/ui/button";
+import { readyToRollOut } from "@/lib/boardLanes";
 import type { EpicStage, WorkItemProgress } from "@/lib/types";
-
-/**
- * Whether an item's Tasks are all finished while its stage still says otherwise — the one state
- * that used to be invisible: the detail page said "done" (a derived word), the board said
- * "Backlog" (the stored lane), and neither offered the move that would reconcile them.
- */
-export function readyToRollOut(stage: string, progress: WorkItemProgress): boolean {
-  return stage !== "rolled_out" && progress.totalTasks > 0 && progress.doneTasks === progress.totalTasks;
-}
 
 interface RollOutPromptProps {
   stage: EpicStage;

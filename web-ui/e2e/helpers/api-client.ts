@@ -173,6 +173,7 @@ export interface Story {
   title: string;
   description: string;
   status: string;
+  stage: "backlog" | "in_progress" | "rolled_out";
   priority: string;
   targetDate: string | null;
   progress: { totalTasks: number; doneTasks: number };

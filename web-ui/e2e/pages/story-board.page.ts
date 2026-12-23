@@ -1,13 +1,15 @@
-import { type Page, type Locator, expect } from "@playwright/test";
+import { type Page, type Locator, type Response, expect } from "@playwright/test";
 import { RoadmapViewControls } from "./roadmap-view-controls.page";
 import { dragBoardCard } from "../helpers/board-drag";
 
 export type StoryStage = "backlog" | "in_progress" | "rolled_out";
+/** A column of the board: a stage, or Done, which holds Stories whose Tasks are all done. */
+export type StoryBoardLane = StoryStage | "done";
 
 /**
  * Page object for the Story Board (/roadmap/board/stories) — a Kanban view
- * of Stories grouped into Backlog / In Progress / Rolled Out columns by
- * `stage`. Mirrors TaskBoardPage's page object structure.
+ * of Stories grouped into Backlog / In Progress / Done / Rolled Out columns.
+ * Mirrors TaskBoardPage's page object structure.
  */
 export class StoryBoardPage {
   readonly page: Page;
@@ -42,7 +44,7 @@ export class StoryBoardPage {
     await expect(this.board).toBeVisible();
   }
 
-  column(stage: StoryStage): Locator {
+  column(stage: StoryBoardLane): Locator {
     return this.page.getByTestId(`board-column-${stage}`);
   }
 
@@ -51,7 +53,7 @@ export class StoryBoardPage {
   }
 
   /** Asserts the Story card with `title` is currently rendered inside `stage`'s column. */
-  async expectCardInColumn(title: string, stage: StoryStage) {
+  async expectCardInColumn(title: string, stage: StoryBoardLane) {
     await expect(this.column(stage).getByText(title)).toBeVisible();
   }
 
@@ -74,5 +76,26 @@ export class StoryBoardPage {
       response.ok(),
       `PATCH stage of "${title}" -> ${targetStage}: ${response.status()}`,
     ).toBe(true);
+  }
+
+  /**
+   * Drags the Story card titled `title` onto the `targetStage` column and returns the stage write,
+   * or `null` when the board refuses the drop without sending one.
+   */
+  async dropCardOnColumn(title: string, targetStage: StoryStage): Promise<Response | null> {
+    const card = this.cardByTitle(title);
+    const storyId = await card.getAttribute("data-story-id");
+    expect(storyId, `data-story-id on "${title}"`).not.toBeNull();
+    return dragBoardCard({
+      card,
+      grip: card.getByTestId("story-board-card-progress"),
+      target: this.column(targetStage),
+      isWrite: (r) =>
+        r.request().method() === "PATCH" && r.url().endsWith(`/api/v1/stories/${storyId}/stage`),
+      writeTimeoutMs: 1_500,
+    }).catch((e: unknown) => {
+      if (e instanceof Error && e.name === "TimeoutError") return null;
+      throw e;
+    });
   }
 }
