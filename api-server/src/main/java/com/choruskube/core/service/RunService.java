@@ -67,6 +67,7 @@ public class RunService {
             "attachmentRefs must be a JSON object of file names to object keys";
     private static final String ATTACHMENT_REFS_NOT_CONTAINED =
             "attachmentRefs must name objects inside this run's storage";
+    private static final String ATTACHMENT_REFS_NOT_PLAIN = "attachmentRefs must name each file by a plain file name";
     private static final String REJECTION_NEEDS_FEEDBACK =
             "A rejection needs feedback: say what the next pass should change";
 
@@ -567,7 +568,7 @@ public class RunService {
         UUID nodeExecId = exec.getId();
 
         // Every decision's refs are checked first, so a refusal leaves the gate as it was.
-        ObjectNode reviewerRefs = parseAttachmentRefs(runId, request.attachmentRefs());
+        parseAttachmentRefs(runId, request.attachmentRefs());
 
         JsonNode snapshot = readSnapshot(run);
         String decision = validateDecisionAgainstEdges(snapshot, exec.getTemplateNodeId(), request.decision());
@@ -654,9 +655,9 @@ public class RunService {
         return SignalResponse.signaled();
     }
 
-    private ObjectNode parseAttachmentRefs(UUID runId, String attachmentRefs) {
+    private void parseAttachmentRefs(UUID runId, String attachmentRefs) {
         if (attachmentRefs == null || attachmentRefs.isBlank()) {
-            return objectMapper.createObjectNode();
+            return;
         }
         JsonNode refs;
         try {
@@ -668,13 +669,16 @@ public class RunService {
             throw new ValidationException(List.of(ATTACHMENT_REFS_NOT_AN_OBJECT));
         }
         // Checked before the claim, requestApproval or the signal, so a forged attachment never
-        // reaches either gate record write.
-        for (JsonNode value : object) {
-            if (!runStorageScope.contains(runId, value.asText())) {
+        // reaches either gate record write. Each name becomes a path below the next agent's inputs
+        // folder, so it is held to the same rule a run start applies to its input names.
+        for (Map.Entry<String, JsonNode> entry : object.properties()) {
+            if (!UploadService.isPlainFileName(entry.getKey())) {
+                throw new ValidationException(List.of(ATTACHMENT_REFS_NOT_PLAIN));
+            }
+            if (!runStorageScope.contains(runId, entry.getValue().asText())) {
                 throw new ValidationException(List.of(ATTACHMENT_REFS_NOT_CONTAINED));
             }
         }
-        return object;
     }
 
     private static boolean allValuesAreText(ObjectNode refs) {

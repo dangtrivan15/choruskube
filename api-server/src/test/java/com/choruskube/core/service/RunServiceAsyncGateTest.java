@@ -31,13 +31,19 @@ import com.choruskube.core.repository.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowStub;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -371,5 +377,111 @@ class RunServiceAsyncGateTest {
         verify(workflowStub).signal(eq("human-decision-" + nodeExecId), payload.capture());
         assertThat(objectMapper.writeValueAsString(payload.getValue())).doesNotContain("approvalId");
         verify(gateRecheck, never()).begin(any(), any(), any(), any(), any(), any(), isNull());
+    }
+
+    // ----------------------------
+    // attachmentRefs intake: refused before any claim, stamp, guidance write or signal
+    // ----------------------------
+
+    /** The reviewer-decision paths through {@code decideGate} that take a request's attachmentRefs. */
+    enum GatePath {
+        PLAIN_DECISION(PLAIN_GATE, "approved"),
+        SEND_BACK_FROM_A_FINALIZING_GATE(RECHECK_AND_MATERIALIZE_GATE, "rereview"),
+        FINALIZING_APPROVAL(RECHECK_AND_MATERIALIZE_GATE, "approved");
+
+        final String nodeConfig;
+        final String decision;
+
+        GatePath(String nodeConfig, String decision) {
+            this.nodeConfig = nodeConfig;
+            this.decision = decision;
+        }
+    }
+
+    private static final String NOT_PLAIN = "attachmentRefs must name each file by a plain file name";
+    private static final String NOT_AN_OBJECT = "attachmentRefs must be a JSON object of file names to object keys";
+    private static final String NOT_CONTAINED = "attachmentRefs must name objects inside this run's storage";
+
+    static Stream<Arguments> everyPathWithEveryNotPlainName() {
+        return Stream.of(GatePath.values())
+                .flatMap(path -> PlainFileNames.notPlain().map(name -> Arguments.of(path, name)));
+    }
+
+    static Stream<Arguments> everyPathWithEveryMalformedRefs() {
+        return Stream.of(GatePath.values()).flatMap(path -> Stream.of(
+                        "not json",
+                        "[]",
+                        "\"x\"",
+                        "null",
+                        "{\"a.md\":1}",
+                        "{\"a.md\":null}",
+                        "{\"a.md\":{\"b\":\"c\"}}")
+                .map(refs -> Arguments.of(path, refs)));
+    }
+
+    private void assertRefusedWithNoSideEffect(GatePath path, String refs, String message) {
+        stubRun(path.nodeConfig);
+
+        assertThatThrownBy(() -> service.signalHumanDecision(
+                        runId, nodeExecId, new SignalRequest(path.decision, "see attached", refs, null)))
+                .isInstanceOfSatisfying(ValidationException.class, e -> assertThat(e.getErrors())
+                        .containsExactly(message));
+
+        // gateFinalize covers both the approval stamp (requestApproval) and the guidance write (hold).
+        verifyNoInteractions(nodeExecutionClaimService, gateFinalize, gateRecheck, workflowStub, eventPublisher);
+        assertThat(exec.getStatus()).isEqualTo(NodeExecutionStatus.awaiting_human);
+    }
+
+    @ParameterizedTest(name = "{0}: {1}")
+    @MethodSource("everyPathWithEveryNotPlainName")
+    void nonPlainAttachmentName_isRefusedBeforeAnySideEffect(GatePath path, String name) throws Exception {
+        String refs = objectMapper.writeValueAsString(Map.of(name, "orgs/acme/runs/" + runId + "/gate/x"));
+
+        assertRefusedWithNoSideEffect(path, refs, NOT_PLAIN);
+        verify(runStorageScope, never()).contains(any(), any());
+    }
+
+    @ParameterizedTest(name = "{0}: {1}")
+    @MethodSource("everyPathWithEveryNotPlainName")
+    void nonPlainAttachmentName_besidePlainOnes_isStillRefused(GatePath path, String name) throws Exception {
+        Map<String, String> mixed = new LinkedHashMap<>();
+        mixed.put("a.md", "k1");
+        mixed.put(name, "k2");
+        mixed.put("b.md", "k3");
+
+        assertRefusedWithNoSideEffect(path, objectMapper.writeValueAsString(mixed), NOT_PLAIN);
+    }
+
+    @ParameterizedTest(name = "{0}: {1}")
+    @MethodSource("everyPathWithEveryMalformedRefs")
+    void malformedAttachmentRefs_areRefusedBeforeAnySideEffect(GatePath path, String refs) {
+        assertRefusedWithNoSideEffect(path, refs, NOT_AN_OBJECT);
+    }
+
+    @ParameterizedTest
+    @EnumSource(GatePath.class)
+    void attachmentOutsideTheRunsStorage_isRefusedBeforeAnySideEffect(GatePath path) {
+        when(runStorageScope.contains(runId, "foreign/key")).thenReturn(false);
+
+        assertRefusedWithNoSideEffect(path, "{\"a.md\":\"foreign/key\"}", NOT_CONTAINED);
+    }
+
+    @ParameterizedTest
+    @EnumSource(GatePath.class)
+    void plainContainedAttachmentNames_areAdmitted(GatePath path) throws Exception {
+        stubRun(path.nodeConfig);
+        Map<String, String> refs = new LinkedHashMap<>();
+        PlainFileNames.plain().forEach(n -> refs.put(n.getPayload(), "k-" + refs.size()));
+
+        SignalResponse response = service.signalHumanDecision(
+                runId, nodeExecId, new SignalRequest(path.decision, null, objectMapper.writeValueAsString(refs), null));
+
+        if (path == GatePath.FINALIZING_APPROVAL) {
+            assertThat(response.outcome()).isEqualTo(SignalResponse.FINALIZING);
+            verify(gateFinalize).requestApproval(any(), any(), any(), any(), any(), any(), any());
+        } else {
+            assertThat(response.outcome()).isEqualTo(SignalResponse.SIGNALED);
+            assertThat(signalled()).contains(path.decision);
+        }
     }
 }

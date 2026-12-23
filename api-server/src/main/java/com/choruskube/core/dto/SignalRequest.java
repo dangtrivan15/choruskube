@@ -13,8 +13,7 @@ import jakarta.validation.constraints.Size;
  * CandidateDependency}.
  *
  * <p>{@code feedback}'s {@code @Size} must equal the web-ui's {@code MAX_GATE_FEEDBACK_LENGTH}
- * (decisions.ts). Only the signal controller's {@code @Valid} applies it: a request the server builds
- * itself (a Story-version re-check, a Story-conflict release) can exceed it and must not be validated.
+ * (decisions.ts). Only the signal controller's {@code @Valid} applies it.
  */
 public record SignalRequest(
         @NotBlank String decision,

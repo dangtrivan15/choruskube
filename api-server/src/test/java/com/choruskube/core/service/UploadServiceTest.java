@@ -9,6 +9,7 @@ import com.choruskube.core.repository.WorkflowRunRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -577,6 +579,79 @@ class UploadServiceTest {
     @ValueSource(strings = {".", "..", "..."})
     void sanitise_dotsOnly_yieldsTheFilePlaceholder(String dotsOnly) {
         assertThat(UploadService.sanitiseFilename(dotsOnly)).isEqualTo("file");
+    }
+
+    // ----------------------------
+    // Round trip: every name the server hands an agent is plain
+    // ----------------------------
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                GateFinalizeService.GUIDANCE_FILE,
+                StoryRunService.SPEC_INPUT,
+                StorySpecLifecycleService.PLAN_FILE,
+                StorySpecLifecycleService.PLAN_REVIEW_FILE
+            })
+    void serverWrittenName_isPlain_andSurvivesTheSanitiser(String name) {
+        assertThat(UploadService.isPlainFileName(name)).isTrue();
+        assertThat(UploadService.sanitiseFilename(name)).isEqualTo(name);
+    }
+
+    @ParameterizedTest
+    @MethodSource("com.choruskube.core.service.PlainFileNames#all")
+    void gateUpload_namesEveryFilePlainly_andKeepsAPlainName(String original) throws Exception {
+        MockMultipartFile file = new MockMultipartFile("files", original, "text/plain", "x".getBytes());
+
+        String refs = uploadService.uploadGateFiles("acme", UUID.randomUUID(), UUID.randomUUID(), List.of(file));
+
+        assertOnlyPlainNames(refs, original);
+    }
+
+    @ParameterizedTest
+    @MethodSource("com.choruskube.core.service.PlainFileNames#all")
+    void gateText_namesTheFilePlainly_andKeepsAPlainName(String original) throws Exception {
+        assertOnlyPlainNames(
+                uploadService.uploadGateText("acme", UUID.randomUUID(), UUID.randomUUID(), original, "x"), original);
+        assertOnlyPlainNames(
+                uploadService.uploadGateText(
+                        "acme", UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), original, "x"),
+                original);
+    }
+
+    @ParameterizedTest
+    @MethodSource("com.choruskube.core.service.PlainFileNames#all")
+    void stagingUpload_namesEveryFilePlainly_andTheRunStartAdmitsIt(String original) throws Exception {
+        when(storagePrefixResolver.currentStoragePrefix()).thenReturn("acme");
+        MockMultipartFile file = new MockMultipartFile("files", original, "text/plain", "x".getBytes());
+
+        String refs = uploadService.uploadTempFiles("acme", List.of(file));
+
+        assertOnlyPlainNames(refs, original);
+        assertThat(uploadService.admitStagingRefs(refs)).hasSize(1);
+    }
+
+    @ParameterizedTest
+    @MethodSource("com.choruskube.core.service.PlainFileNames#all")
+    void stagedText_namesTheFilePlainly_andTheRunStartAdmitsIt(String original) throws Exception {
+        when(storagePrefixResolver.currentStoragePrefix()).thenReturn("acme");
+
+        String refs = uploadService.stageTexts(Map.of(original, "x"));
+
+        assertOnlyPlainNames(refs, original);
+        assertThat(uploadService.admitStagingRefs(refs)).hasSize(1);
+    }
+
+    /** {@code refs} names one file, plainly, and keeps {@code original} as it was if it was plain. */
+    private void assertOnlyPlainNames(String refs, String original) throws Exception {
+        List<String> names = new ArrayList<>();
+        objectMapper.readTree(refs).fieldNames().forEachRemaining(names::add);
+        assertThat(names).singleElement().satisfies(name -> {
+            assertThat(UploadService.isPlainFileName(name)).isTrue();
+            if (UploadService.isPlainFileName(original)) {
+                assertThat(name).isEqualTo(original);
+            }
+        });
     }
 
     // ----------------------------
