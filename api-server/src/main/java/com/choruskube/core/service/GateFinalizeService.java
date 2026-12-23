@@ -184,8 +184,9 @@ public class GateFinalizeService {
 
     /**
      * The approve click on an async gate: claim, record, hand to the workflow, reply. {@code
-     * storyTaskDeletions} is the deletion list the gate showed for a Story run's plan, stored on the
-     * approval so the seed deletes only Tasks someone saw listed; null for any other gate.
+     * storyTaskDeletions} is the deletion list the gate showed for a Story run's plan and the outside
+     * waits on it the reviewer confirmed, stored on the approval so the seed deletes only Tasks someone
+     * saw listed, with only the edges they confirmed; null for any other gate.
      */
     public SignalResponse requestApproval(
             WorkflowRun run,
@@ -194,7 +195,7 @@ public class GateFinalizeService {
             JsonNode snapshot,
             DriftRecheckConfig recheckOrNull,
             RoadmapCandidatesDocument approvedCandidates,
-            List<UUID> storyTaskDeletions) {
+            StoryRunTaskService.ListedDeletions storyTaskDeletions) {
         UUID runId = run.getId();
         String label = RunService.nodeLabel(snapshot, gate.getTemplateNodeId());
         StampMode mode = recheckOrNull == null ? StampMode.always : recheckOrNull.stamp();
@@ -212,7 +213,8 @@ public class GateFinalizeService {
             GateStamp begun = gateRecheck.begin(
                     runId, gate, label, mode, request.feedback(), request.attachmentRefs(), approvedCandidates);
             if (storyTaskDeletions != null) {
-                begun.setStoryTaskDeletions(writeJson(storyTaskDeletions));
+                begun.setStoryTaskDeletions(writeJson(storyTaskDeletions.taskIds()));
+                begun.setStoryTaskWaits(writeJson(storyTaskDeletions.confirmedWaits()));
                 stampRepo.save(begun);
             }
             return begun;
@@ -543,9 +545,10 @@ public class GateFinalizeService {
      */
     private String seed(UUID runId, NodeExecution gate, GateStamp stamp, List<UUID> createdTaskIds) {
         try {
-            List<UUID> listed = stamp.getStoryTaskDeletions() == null
+            StoryRunTaskService.ListedDeletions listed = stamp.getStoryTaskDeletions() == null
                     ? null
-                    : objectMapper.readValue(stamp.getStoryTaskDeletions(), new TypeReference<List<UUID>>() {});
+                    : new StoryRunTaskService.ListedDeletions(
+                            readIds(stamp.getStoryTaskDeletions()), readIds(stamp.getStoryTaskWaits()));
             return storyRunTasks
                     .seedAtPlanApproval(runId, gate.getTemplateNodeId(), createdTaskIds, listed)
                     .note();
@@ -554,6 +557,11 @@ public class GateFinalizeService {
             log.error("Seeding the Task set of run {} at approval {} failed", runId, stamp.getId(), e);
             return SEED_FAILED;
         }
+    }
+
+    /** A stored JSON array of ids; an approval recorded before a column existed has none. */
+    private List<UUID> readIds(String json) throws JsonProcessingException {
+        return json == null ? List.of() : objectMapper.readValue(json, new TypeReference<List<UUID>>() {});
     }
 
     /** {@code requests} is cut to {@link #ISSUE_HANDOVER_BUDGET_BYTES} so a repeat always answers from storage. */

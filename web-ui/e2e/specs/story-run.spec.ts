@@ -65,7 +65,9 @@ test.describe("Story run", () => {
       runId = run.id;
       const gate = await api.waitForGate(run.id, "approve_plan", 180_000);
       const atGate = (await api.getRun(run.id)).nodeExecutions.find((n) => n.id === gate.id)!;
-      expect(atGate.storyTaskDeletions).toEqual([{ taskId: c.id, title: c.title, reason: "e2e drop marker" }]);
+      expect(atGate.storyTaskDeletions).toEqual([
+        { taskId: c.id, title: c.title, reason: "e2e drop marker", waiting: [] },
+      ]);
       await api.signalNode(run.id, gate.id, { decision: "approved" });
 
       const fa = await api.waitForGate(run.id, "final_approval", 300_000);
@@ -174,6 +176,86 @@ test.describe("Story run", () => {
     } finally {
       for (const id of stubs) await removeWireMockStub(id).catch(() => {});
       // Left open, the run would park at a gate for the rest of the suite.
+      if (runId) await api.cancelRun(runId).catch(() => {});
+      await deleteEpicUnlessDelivered(api, epic.id);
+    }
+  });
+
+  test("approving a plan that deletes a Task other work waits on asks first, then deletes the wait with it", async ({
+    api,
+    cloneableProject,
+    runMonitorPage,
+  }) => {
+    test.setTimeout(300_000);
+    const epic = await epicOnProject(api, cloneableProject.id);
+    let runId: string | null = null;
+    try {
+      const s = await api.createStory(epic.id, {
+        title: uniqueName("E2E Story Run Dropping Story"),
+        description: "Story for story-run.spec.ts",
+      });
+      await api.createTask(s.id, {
+        title: uniqueName("E2E Story Run Kept Task"),
+        description: "Task for story-run.spec.ts",
+      });
+      const dropped = await api.createTask(s.id, {
+        title: `${uniqueName("E2E Story Run Waited-On Task")} [e2e-plan:drop]`,
+        description: "Task for story-run.spec.ts",
+      });
+      const other = await api.createStory(epic.id, {
+        title: uniqueName("E2E Story Run Waiting Story"),
+        description: "Story for story-run.spec.ts",
+      });
+      const waiting = await api.createTask(other.id, {
+        title: uniqueName("E2E Story Run Waiting Task"),
+        description: "Task for story-run.spec.ts",
+      });
+      const edge = await api.createDependency({
+        blockingItemType: "task",
+        blockingItemId: dropped.id,
+        blockedItemType: "task",
+        blockedItemId: waiting.id,
+      });
+
+      const run = await api.startStoryRun(s.id);
+      runId = run.id;
+      const gate = await api.waitForGate(run.id, "approve_plan", 180_000);
+      const atGate = (await api.getRun(run.id)).nodeExecutions.find((n) => n.id === gate.id)!;
+      expect(atGate.storyTaskDeletions).toEqual([
+        {
+          taskId: dropped.id,
+          title: dropped.title,
+          reason: "e2e drop marker",
+          waiting: [
+            {
+              dependencyId: edge.id,
+              type: "task",
+              id: waiting.id,
+              title: waiting.title,
+              parentType: "story",
+              parentId: other.id,
+              parentTitle: other.title,
+            },
+          ],
+        },
+      ]);
+
+      await runMonitorPage.goto(run.id);
+      await runMonitorPage.selectNode("approve_plan");
+      const page = runMonitorPage.page;
+      await expect(page.getByTestId("gate-story-task-waiter")).toHaveText(
+        `Task '${waiting.title}' in Story '${other.title}'`,
+      );
+      await runMonitorPage.approveGate();
+      const dialog = page.getByTestId("gate-outside-waits-dialog");
+      await expect(dialog).toContainText(waiting.title);
+      await page.getByTestId("gate-outside-waits-confirm").click();
+
+      await api.waitForNodeStatus(run.id, "approve_plan", ["completed"], 90_000);
+      await expect(api.getTask(dropped.id)).rejects.toThrow(/→ 404:/);
+      expect((await api.getGraph(epic.id)).dependencies.map((d) => d.id)).not.toContain(edge.id);
+      expect((await api.getTask(waiting.id)).status).toBe("backlog");
+    } finally {
       if (runId) await api.cancelRun(runId).catch(() => {});
       await deleteEpicUnlessDelivered(api, epic.id);
     }

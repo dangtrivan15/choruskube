@@ -7,6 +7,7 @@ import com.choruskube.core.dto.StoryTaskBlocker;
 import com.choruskube.core.dto.StoryTaskBranch;
 import com.choruskube.core.dto.StoryTaskDeletion;
 import com.choruskube.core.dto.StoryTaskPlan;
+import com.choruskube.core.dto.StoryTaskWaiter;
 import com.choruskube.core.dto.TaskStoryRun;
 import com.choruskube.core.exception.BadRequestException;
 import com.choruskube.core.exception.ConflictException;
@@ -17,6 +18,7 @@ import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.Story;
 import com.choruskube.core.model.StoryRunTask;
 import com.choruskube.core.model.Task;
+import com.choruskube.core.model.WorkItemDependency;
 import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.BlockableItemType;
 import com.choruskube.core.model.enums.ExecutorType;
@@ -31,6 +33,7 @@ import com.choruskube.core.repository.RunPullRequestRepository;
 import com.choruskube.core.repository.StoryRepository;
 import com.choruskube.core.repository.StoryRunTaskRepository;
 import com.choruskube.core.repository.TaskRepository;
+import com.choruskube.core.repository.WorkItemDependencyRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import com.choruskube.core.util.NodeExecutionUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -103,6 +106,7 @@ public class StoryRunTaskService {
     private final EpicRepository epicRepo;
     private final StoryTaskPlanResolver planResolver;
     private final WorkItemDependencyService dependencies;
+    private final WorkItemDependencyRepository dependencyRepo;
     private final TaskGithubIssueCloser issueCloser;
     private final AuditSink auditSink;
     private final TransactionTemplate tx;
@@ -115,6 +119,12 @@ public class StoryRunTaskService {
     private record Announcement(String what, Runnable send) {}
 
     private record Seeded(SeedOutcome outcome, List<Announcement> announcements) {}
+
+    /**
+     * What a plan approval recorded when it was clicked: the Tasks it may delete, and the dependency
+     * ids of the outside waits on them the reviewer confirmed deleting too.
+     */
+    public record ListedDeletions(List<UUID> taskIds, List<UUID> confirmedWaits) {}
 
     /**
      * Why approving the gate's plan would be wrong; the Tasks approving it would delete, and what it
@@ -159,6 +169,7 @@ public class StoryRunTaskService {
             EpicRepository epicRepo,
             StoryTaskPlanResolver planResolver,
             WorkItemDependencyService dependencies,
+            WorkItemDependencyRepository dependencyRepo,
             TaskGithubIssueCloser issueCloser,
             AuditSink auditSink,
             PlatformTransactionManager transactionManager) {
@@ -177,6 +188,7 @@ public class StoryRunTaskService {
         this.epicRepo = epicRepo;
         this.planResolver = planResolver;
         this.dependencies = dependencies;
+        this.dependencyRepo = dependencyRepo;
         this.issueCloser = issueCloser;
         this.auditSink = auditSink;
         this.tx = new TransactionTemplate(transactionManager);
@@ -464,6 +476,10 @@ public class StoryRunTaskService {
         return items;
     }
 
+    private static String capitalized(String type) {
+        return Character.toUpperCase(type.charAt(0)) + type.substring(1);
+    }
+
     /** {@code <kind> '<title>' (<id>)}, or {@code <kind> <id>} for an item deleted since it was read. */
     private static String named(String kind, UUID id, @Nullable String title) {
         return title == null ? kind + " " + id : kind + " '" + title + "' (" + id + ")";
@@ -502,10 +518,77 @@ public class StoryRunTaskService {
      */
     private List<StoryTaskDeletion> plannedDeletions(StorySet story, StoryTaskPlan plan) {
         Map<UUID, String> reasons = dropReasons(plan);
-        return leftOut(story, plan).stream()
-                .map(t ->
-                        new StoryTaskDeletion(t.getId(), t.getTitle(), reasons.getOrDefault(t.getId(), NOT_MENTIONED)))
+        List<Task> deleting = leftOut(story, plan);
+        Map<UUID, List<StoryTaskWaiter>> waiting = outsideWaiters(
+                story.storyId(), deleting.stream().map(Task::getId).toList());
+        return deleting.stream()
+                .map(t -> new StoryTaskDeletion(
+                        t.getId(),
+                        t.getTitle(),
+                        reasons.getOrDefault(t.getId(), NOT_MENTIONED),
+                        waiting.getOrDefault(t.getId(), List.of())))
                 .toList();
+    }
+
+    /**
+     * Per Task of {@code taskIds}, the work outside {@code storyId} that waits on it, oldest edge
+     * first: a Task of another Story, another Story, or an Epic. The gate's list and the seed's check
+     * both read it, so the waits a reviewer confirmed are the ones the seed compares against.
+     */
+    private Map<UUID, List<StoryTaskWaiter>> outsideWaiters(@Nullable UUID storyId, Collection<UUID> taskIds) {
+        if (storyId == null || taskIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, List<StoryTaskWaiter>> waiting = new HashMap<>();
+        dependencyRepo.findByBlockingItemTypeAndBlockingItemIdIn(BlockableItemType.task, taskIds).stream()
+                .sorted(Comparator.comparing(
+                                WorkItemDependency::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(WorkItemDependency::getId))
+                .forEach(edge -> waiterOf(storyId, edge)
+                        .ifPresent(w -> waiting.computeIfAbsent(edge.getBlockingItemId(), id -> new ArrayList<>())
+                                .add(w)));
+        return waiting;
+    }
+
+    /** What {@code edge} holds back, unless it sits inside {@code storyId} or no longer exists. */
+    private Optional<StoryTaskWaiter> waiterOf(UUID storyId, WorkItemDependency edge) {
+        UUID id = edge.getBlockedItemId();
+        return switch (edge.getBlockedItemType()) {
+            case task ->
+                taskRepo.findById(id)
+                        .filter(t -> !storyId.equals(t.getStoryId()))
+                        .map(t -> {
+                            Optional<Story> in =
+                                    Optional.ofNullable(t.getStoryId()).flatMap(storyRepo::findById);
+                            return new StoryTaskWaiter(
+                                    edge.getId(),
+                                    BlockableItemType.task.name(),
+                                    id,
+                                    t.getTitle(),
+                                    in.map(x -> BlockableItemType.story.name()).orElse(null),
+                                    in.map(Story::getId).orElse(null),
+                                    in.map(Story::getTitle).orElse(null));
+                        });
+            case story ->
+                storyId.equals(id)
+                        ? Optional.empty()
+                        : storyRepo.findById(id).map(st -> {
+                            Optional<Epic> in =
+                                    Optional.ofNullable(st.getEpicId()).flatMap(epicRepo::findById);
+                            return new StoryTaskWaiter(
+                                    edge.getId(),
+                                    BlockableItemType.story.name(),
+                                    id,
+                                    st.getTitle(),
+                                    in.map(x -> BlockableItemType.epic.name()).orElse(null),
+                                    in.map(Epic::getId).orElse(null),
+                                    in.map(Epic::getTitle).orElse(null));
+                        });
+            case epic ->
+                epicRepo.findById(id)
+                        .map(e -> new StoryTaskWaiter(
+                                edge.getId(), BlockableItemType.epic.name(), id, e.getTitle(), null, null, null));
+        };
     }
 
     /**
@@ -576,13 +659,14 @@ public class StoryRunTaskService {
      * and each Task this approval created under the Story, joins as {@code planned} only if it is in
      * the backlog when locked, since a run starts only a backlog Task; a row already there stays as
      * it is. Of the Tasks the click listed for deletion, each one still deletable is deleted with its
-     * dependency edges; with no list ({@code null}), nothing is deleted. After commit, a deleted
+     * dependency edges, unless work outside the Story waits on it through an edge the click did not
+     * confirm; with no list ({@code null}), nothing is deleted. After commit, a deleted
      * Task's open GitHub issue is closed and the changes are announced, each on its own.
      *
      * @throws IllegalStateException when the plan is no longer valid; nothing is then written
      */
     public SeedOutcome seedAtPlanApproval(
-            UUID runId, UUID gateTemplateNodeId, List<UUID> createdTaskIds, @Nullable List<UUID> listed) {
+            UUID runId, UUID gateTemplateNodeId, List<UUID> createdTaskIds, @Nullable ListedDeletions listed) {
         Optional<StoryTaskPlan> approved = planAt(runId, gateTemplateNodeId);
         Seeded seeded = tx.execute(status -> seed(runId, approved, createdTaskIds, listed));
         // Sent here, not from the transaction's after-commit hooks: thrown there, one failed send
@@ -598,7 +682,7 @@ public class StoryRunTaskService {
     }
 
     private Seeded seed(
-            UUID runId, Optional<StoryTaskPlan> approved, List<UUID> createdTaskIds, @Nullable List<UUID> listed) {
+            UUID runId, Optional<StoryTaskPlan> approved, List<UUID> createdTaskIds, @Nullable ListedDeletions listed) {
         List<String> violations = planViolations(readStorySet(runId), approved);
         if (!violations.isEmpty()) {
             throw new IllegalStateException("The approved Task plan is invalid: " + String.join("; ", violations));
@@ -619,7 +703,7 @@ public class StoryRunTaskService {
                 .filter(id -> created.stream().noneMatch(t -> t.getId().equals(id)))
                 .collect(Collectors.toCollection(ArrayList::new));
         joining.removeAll(set);
-        List<UUID> deletable = listed == null ? List.of() : listed;
+        List<UUID> deletable = listed == null ? List.of() : listed.taskIds();
         Map<UUID, Task> locked = lockInIdOrder(
                 Stream.concat(joining.stream(), deletable.stream()).toList());
         Set<UUID> busy = withLiveRunsOfTheirOwn(locked.keySet());
@@ -642,7 +726,23 @@ public class StoryRunTaskService {
                     () -> eventPublisher.publishTaskStoryRunChanged(taskId, StoryTaskState.planned.name())));
         }
 
-        List<Task> deleting = stillDeletable(runId, storyId, plan, deletable, locked, busy);
+        List<Task> deleting = new ArrayList<>();
+        List<String> unconfirmed = new ArrayList<>();
+        Set<UUID> confirmed = listed == null ? Set.of() : new HashSet<>(listed.confirmedWaits());
+        List<Task> candidates = stillDeletable(runId, storyId, plan, deletable, locked, busy);
+        Map<UUID, List<StoryTaskWaiter>> waiting =
+                outsideWaiters(storyId, candidates.stream().map(Task::getId).toList());
+        for (Task task : candidates) {
+            List<String> waits = waiting.getOrDefault(task.getId(), List.of()).stream()
+                    .filter(w -> !confirmed.contains(w.dependencyId()))
+                    .map(w -> named(capitalized(w.type()), w.id(), w.title()))
+                    .toList();
+            if (waits.isEmpty()) {
+                deleting.add(task);
+            } else {
+                unconfirmed.add("'" + task.getTitle() + "' (" + String.join(", ", waits) + " waits on it)");
+            }
+        }
         List<TaskGithubIssueCloser.CapturedIssue> closing =
                 issueCloser.capture(deleting.stream().map(Task::getId).toList());
         Map<UUID, String> reasons = dropReasons(plan);
@@ -683,6 +783,11 @@ public class StoryRunTaskService {
             note += "; nothing deleted: this approval recorded no list of Tasks to delete";
         } else if (!named.isEmpty()) {
             note += "; deleted " + named.size() + " Task(s) the plan leaves out: " + String.join(", ", named);
+        }
+        if (!unconfirmed.isEmpty()) {
+            note += "; did not delete " + unconfirmed.size()
+                    + " Task(s) that work outside this Story waits on, which the approval did not confirm: "
+                    + String.join(", ", unconfirmed);
         }
         return new Seeded(new SeedOutcome(note, closing), announcements);
     }

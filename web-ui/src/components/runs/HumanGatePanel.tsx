@@ -20,6 +20,8 @@ import TriggerBanner from "./TriggerBanner";
 import MergeOnApprovalNotice from "./MergeOnApprovalNotice";
 import HeldApprovalNotice from "./HeldApprovalNotice";
 import StoryTaskDeletionList from "./StoryTaskDeletionList";
+import OutsideWaitsConfirmDialog from "./OutsideWaitsConfirmDialog";
+import { useOutsideWaitConfirmation } from "@/hooks/useOutsideWaitConfirmation";
 import StoryTaskBlockerCallout from "./StoryTaskBlockerCallout";
 import { parseGateTrigger, isEscalationGate, MAX_GATE_FEEDBACK_LENGTH } from "@/lib/decisions";
 import { latestStampFor } from "@/lib/gateStamps";
@@ -115,7 +117,9 @@ export default function HumanGatePanel({
   const isV23Gate = options.includes("rereview") || options.includes("redraft");
   const isEscalation = isEscalationGate(options);
 
-  function handleSubmit(decision: string) {
+  const confirmation = useOutsideWaitConfirmation(storyTaskDeletions, handleSubmit);
+
+  function handleSubmit(decision: string, confirmedWaits?: string[]) {
     // For rereview/redraft/route:*, attach the typed guidance as `human_guidance.md` so
     // the next node reads it from /workspace/in/<gate_label>/human_guidance.md. The
     // existing `feedback` channel still goes to the signal payload (audit log).
@@ -134,6 +138,7 @@ export default function HumanGatePanel({
         feedback,
         files,
         ...(candidateBreakdown != null ? { editedCandidates } : {}),
+        ...(confirmedWaits !== undefined ? { confirmedWaits } : {}),
       },
       {
         onSuccess: () => {
@@ -322,9 +327,11 @@ export default function HumanGatePanel({
                 />
               )}
 
+              <OutsideWaitsConfirmDialog {...confirmation.dialog} />
+
               <DecisionButtons
                 options={options}
-                onSubmit={handleSubmit}
+                onSubmit={confirmation.decide}
                 isPending={signalMutation.isPending}
                 feedback={feedback}
                 trigger={trigger}

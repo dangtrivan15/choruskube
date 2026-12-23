@@ -76,6 +76,11 @@ public class GateStamp {
     @Column(name = "story_task_deletions", columnDefinition = "jsonb")
     private String storyTaskDeletions;
 
+    /** JSON array of the outside dependency ids the click confirmed deleting with those Tasks; null confirms none. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "story_task_waits", columnDefinition = "jsonb")
+    private String storyTaskWaits;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -190,6 +195,14 @@ public class GateStamp {
 
     public void setStoryTaskDeletions(String storyTaskDeletions) {
         this.storyTaskDeletions = storyTaskDeletions;
+    }
+
+    public String getStoryTaskWaits() {
+        return storyTaskWaits;
+    }
+
+    public void setStoryTaskWaits(String storyTaskWaits) {
+        this.storyTaskWaits = storyTaskWaits;
     }
 
     public Instant getCreatedAt() {

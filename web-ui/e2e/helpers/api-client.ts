@@ -121,7 +121,23 @@ export interface NodeExecution {
   label: string | null;
   errorMessage: string | null;
   // The Tasks approving this awaiting Approve Plan gate would delete; null on every other node.
-  storyTaskDeletions?: { taskId: string; title: string; reason: string }[] | null;
+  storyTaskDeletions?: StoryTaskDeletion[] | null;
+}
+
+/** A Task an Approve Plan gate would delete, with the work outside its Story that waits on it. */
+export interface StoryTaskDeletion {
+  taskId: string;
+  title: string;
+  reason: string;
+  waiting: {
+    dependencyId: string;
+    type: string;
+    id: string;
+    title: string;
+    parentType: string | null;
+    parentId: string | null;
+    parentTitle: string | null;
+  }[];
 }
 
 /** One Task of a Story run's set, with its state in that run — the backend's StoryRunTaskResponse. */

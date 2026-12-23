@@ -31,6 +31,8 @@ import FileUploadZone from "@/components/runs/FileUploadZone";
 import RoadmapCandidateReview from "@/components/runs/RoadmapCandidateReview";
 import EscalationGatePanel from "@/components/runs/EscalationGatePanel";
 import StoryTaskDeletionList from "@/components/runs/StoryTaskDeletionList";
+import OutsideWaitsConfirmDialog from "@/components/runs/OutsideWaitsConfirmDialog";
+import { useOutsideWaitConfirmation } from "@/hooks/useOutsideWaitConfirmation";
 import StoryTaskBlockerCallout from "@/components/runs/StoryTaskBlockerCallout";
 import { useRefetchOnRoadmapEvents } from "@/hooks/useStoryRuns";
 import PageHeader from "@/components/layout/PageHeader";
@@ -116,7 +118,9 @@ function GateCard({ gate }: { gate: PendingGateResponse }) {
   const options = gate.decisionOptions ?? LEGACY_DECISION_OPTIONS;
   const isEscalation = isEscalationGate(options);
 
-  function handleSubmit(decision: string) {
+  const confirmation = useOutsideWaitConfirmation(gate.storyTaskDeletions, handleSubmit);
+
+  function handleSubmit(decision: string, confirmedWaits?: string[]) {
     // rereview/redraft/route:* expect the typed guidance as `human_guidance.md` so the
     // next node reads it from /workspace/in/<gate_label>/human_guidance.md.
     let files = attachmentFiles;
@@ -135,6 +139,7 @@ function GateCard({ gate }: { gate: PendingGateResponse }) {
         feedback,
         files,
         ...(gate.candidateBreakdown != null ? { editedCandidates } : {}),
+        ...(confirmedWaits !== undefined ? { confirmedWaits } : {}),
       },
       {
         onSuccess: () => {
@@ -287,9 +292,10 @@ function GateCard({ gate }: { gate: PendingGateResponse }) {
             maxLength={MAX_GATE_FEEDBACK_LENGTH}
           />
           <FileUploadZone onFilesChange={setAttachmentFiles} disabled={signalMutation.isPending} />
+          <OutsideWaitsConfirmDialog {...confirmation.dialog} testIdPrefix="gate-card" />
           <DecisionButtons
             options={options}
-            onSubmit={handleSubmit}
+            onSubmit={confirmation.decide}
             isPending={signalMutation.isPending}
             feedback={feedback}
             testIdPrefix="gate-card"

@@ -42,6 +42,7 @@ export function useSignalFromDashboard() {
       feedback,
       files,
       editedCandidates,
+      confirmedWaits,
     }: {
       runId: string;
       nodeExecId: string;
@@ -49,6 +50,7 @@ export function useSignalFromDashboard() {
       feedback: string;
       files?: File[];
       editedCandidates?: RoadmapCandidatesDocument;
+      confirmedWaits?: string[];
     }) => {
       let attachmentRefs: string | undefined;
       if (files && files.length > 0) {
@@ -64,6 +66,7 @@ export function useSignalFromDashboard() {
         feedback,
         attachmentRefs,
         ...(editedCandidates !== undefined ? { editedCandidates } : {}),
+        ...(confirmedWaits !== undefined ? { confirmedWaits } : {}),
       });
     },
     onSuccess: (data) => {
