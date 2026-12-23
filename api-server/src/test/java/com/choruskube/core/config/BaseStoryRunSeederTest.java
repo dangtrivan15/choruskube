@@ -65,11 +65,11 @@ class BaseStoryRunSeederTest extends SharedContextTest {
                 .orElseThrow();
     }
 
-    // What VERSION 1 seeds: its prompts, node configs, input specs and graph. A stored version is
+    // What VERSION 2 seeds: its prompts, node configs, input specs and graph. A stored version is
     // never re-seeded, so a change here without a bump leaves existing databases on the old
     // template: bump VERSION and update both pins together.
-    private static final int PINNED_VERSION = 1;
-    private static final String PINNED_SHA256 = "f65529a4a5858d50e42940251d9801e6d5852a72ab22d24de231a8f3190a0e91";
+    private static final int PINNED_VERSION = 2;
+    private static final String PINNED_SHA256 = "863e0869990ee9ad2d4b9d168e44de797d809c9b92658d502d2737fdcf15cfd1";
 
     @Test
     void versionTripwire() throws Exception {

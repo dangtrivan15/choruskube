@@ -78,6 +78,33 @@ class StoryRunPromptConventionsTest {
     }
 
     @Test
+    void planOpensWithThePlansFirstScreenAndDrawsTheMechanism() {
+        assertThat(PLAN_PROMPT).contains(SpecFirstScreen.PLAN_AT_A_GLANCE);
+        assertThat(collapsed(PLAN_PROMPT))
+                .contains("the unnumbered `## At a glance` first")
+                .contains("Every diagram sits in a ```mermaid fence")
+                .contains("## Context — how the part this Story changes works today")
+                .contains("as one mermaid `flowchart`")
+                .contains("Mark each flaw where it sits, numbered ①, ②, ③")
+                .contains("mermaid `sequenceDiagram`")
+                .contains("It carries none of the flaw numbers");
+    }
+
+    @Test
+    void storyPullRequestsOpenWithAGitHubSafeCopyOfThePlansDiagram() {
+        assertThat(collapsed(BUILD_PROMPT))
+                .contains("The body opens with `## At a glance`")
+                .contains("the plan's At a glance diagram cut to the numbers this repo's change addresses")
+                .contains("without its edge ids and edge classes")
+                .contains("classDef added stroke-width:3px")
+                .contains("classDef removed stroke-dasharray:5 5")
+                .contains("classDef changed stroke-width:2px")
+                .contains("never a color")
+                .contains("departs from plan")
+                .contains("renumbered from ①");
+    }
+
+    @Test
     void planPromptExploresTheRepos() {
         assertThat(REPOSITORY_PARAGRAPH).contains("Repository workspace", "`ask_repos`");
         assertThat(PLAN_PROMPT).contains(REPOSITORY_PARAGRAPH);

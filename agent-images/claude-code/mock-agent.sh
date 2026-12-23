@@ -1089,7 +1089,30 @@ JSON
       '.[] | select(.id as $id | $plan.keep | any(. == $id)) | "- \(.title) (existing)"' <<< "$OPEN_TASKS")
     DROPPED=$(jq -r --argjson plan "$STORY_TASKS" \
       '.[] | select(.id as $id | $plan.drop | any(.id == $id)) | "- \(.title): e2e drop marker"' <<< "$OPEN_TASKS")
-    write_artifact "plan.md" "## Approach
+    write_artifact "plan.md" "## At a glance
+
+**What & why** — the mock plan builds the Story's kept Tasks, then one follow-up Task.
+
+\`\`\`mermaid
+flowchart LR
+  S[Story] --> K[Kept Tasks]
+  K e1@==> F[Follow-up Task]
+  class e1,F added
+  classDef added stroke-width:3px
+\`\`\`
+
+① the Story has no follow-up → the plan proposes one
+
+## Context
+
+\`\`\`mermaid
+flowchart LR
+  S[Story] --> K[Kept Tasks ①]
+\`\`\`
+
+① nothing follows the kept Tasks, so the Story ends with them.
+
+## Approach
 
 The mock plan builds the Story's kept Tasks, then one follow-up Task.
 
