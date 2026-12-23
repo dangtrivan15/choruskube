@@ -1,6 +1,7 @@
 # Approving a story plan deletes the Tasks the plan leaves out
 
-**Status:** current
+**Status:** current; its rule that every listed Task still deletable at the seed is deleted is superseded by
+[2026-12-23---03](2026-12-23---03-a-plan-approval-confirms-the-outside-waits-it-deletes.md)
 
 ## Context
 

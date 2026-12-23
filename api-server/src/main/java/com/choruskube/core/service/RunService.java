@@ -601,15 +601,24 @@ public class RunService {
             if (mode.isPresent()) {
                 requireValidRoadmap(runId, mode.get(), doc);
             }
-            List<UUID> storyTaskDeletions = null;
+            StoryRunTaskService.ListedDeletions storyTaskDeletions = null;
             if (StoryRunConfig.seedsTaskSet(nodeConfig)) {
                 StoryRunTaskService.PlanReview review = storyRunTasks.reviewAt(runId, exec.getTemplateNodeId());
                 if (!review.violations().isEmpty()) {
                     throw new ValidationException(review.violations());
                 }
-                storyTaskDeletions = review.deletions().stream()
-                        .map(StoryTaskDeletion::taskId)
-                        .toList();
+                Set<UUID> confirmed =
+                        request.confirmedWaits() == null ? Set.of() : new HashSet<>(request.confirmedWaits());
+                storyTaskDeletions = new StoryRunTaskService.ListedDeletions(
+                        review.deletions().stream()
+                                .map(StoryTaskDeletion::taskId)
+                                .toList(),
+                        review.deletions().stream()
+                                .flatMap(d -> d.waiting().stream())
+                                .map(StoryTaskWaiter::dependencyId)
+                                .filter(confirmed::contains)
+                                .distinct()
+                                .toList());
             }
             return gateFinalize.requestApproval(
                     run,

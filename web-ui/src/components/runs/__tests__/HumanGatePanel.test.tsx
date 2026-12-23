@@ -798,6 +798,73 @@ describe("HumanGatePanel", () => {
       ).toBe(true);
     });
 
+    describe("approving a plan whose deletions other work waits on", () => {
+      const waiter = {
+        dependencyId: "dep-1",
+        type: "task" as const,
+        id: "w1",
+        title: "Elsewhere",
+        parentType: "story" as const,
+        parentId: "s2",
+        parentTitle: "Another Story",
+      };
+      const waited = { ...del, waiting: [waiter] };
+
+      it("asks first, and sends the waits it showed once confirmed", async () => {
+        const user = userEvent.setup();
+        renderWithProviders(<HumanGatePanel {...defaultProps} storyTaskDeletions={[waited]} />);
+
+        await user.click(screen.getByText("Approve"));
+
+        expect(mockMutate).not.toHaveBeenCalled();
+        const dialog = screen.getByTestId("gate-outside-waits-dialog");
+        expect(dialog).toHaveTextContent("Approving deletes 1 Task that work outside this Story waits on");
+        expect(dialog).toHaveTextContent("Task 'Elsewhere' in Story 'Another Story'");
+
+        await user.click(screen.getByTestId("gate-outside-waits-confirm"));
+
+        expect(mockMutate).toHaveBeenCalledWith(
+          expect.objectContaining({ decision: "approved", confirmedWaits: ["dep-1"] }),
+          expect.objectContaining({ onSuccess: expect.any(Function) })
+        );
+      });
+
+      it("sends nothing when the reviewer cancels", async () => {
+        const user = userEvent.setup();
+        renderWithProviders(<HumanGatePanel {...defaultProps} storyTaskDeletions={[waited]} />);
+
+        await user.click(screen.getByText("Approve"));
+        await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+        expect(mockMutate).not.toHaveBeenCalled();
+        expect(screen.queryByTestId("gate-outside-waits-dialog")).toBeNull();
+      });
+
+      it("approves at once, confirming none, when nothing outside waits", async () => {
+        const user = userEvent.setup();
+        renderWithProviders(<HumanGatePanel {...defaultProps} storyTaskDeletions={[del]} />);
+
+        await user.click(screen.getByText("Approve"));
+
+        expect(screen.queryByTestId("gate-outside-waits-dialog")).toBeNull();
+        expect(mockMutate).toHaveBeenCalledWith(
+          expect.objectContaining({ decision: "approved", confirmedWaits: [] }),
+          expect.anything()
+        );
+      });
+
+      it("sends no confirmations with a decision other than approve", async () => {
+        const user = userEvent.setup();
+        renderWithProviders(<HumanGatePanel {...defaultProps} storyTaskDeletions={[waited]} />);
+
+        await user.type(screen.getByPlaceholderText("Provide feedback for the AI agent..."), "No");
+        await user.click(screen.getByText("Reject"));
+
+        expect(screen.queryByTestId("gate-outside-waits-dialog")).toBeNull();
+        expect(mockMutate.mock.calls[0][0]).not.toHaveProperty("confirmedWaits");
+      });
+    });
+
     it("renders no deletion callout when storyTaskDeletions is absent", () => {
       renderWithProviders(<HumanGatePanel {...defaultProps} />);
       expect(screen.queryByTestId("gate-story-task-deletions")).toBeNull();

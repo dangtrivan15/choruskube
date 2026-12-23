@@ -110,10 +110,24 @@ export interface StoryRunTaskResponse {
 }
 
 /** A Task approving a Story run's plan would delete. */
+/** Work outside a Story that waits on a Task approving its plan deletes; the edge `dependencyId` goes with the Task. */
+export interface StoryTaskWaiter {
+  dependencyId: string;
+  type: "task" | "story" | "epic";
+  id: string;
+  title: string;
+  /** The Story a Task sits in, or the Epic a Story sits in; null for an Epic. */
+  parentType: "story" | "epic" | null;
+  parentId: string | null;
+  parentTitle: string | null;
+}
+
 export interface StoryTaskDeletion {
   taskId: string;
   title: string;
   reason: string;
+  /** Absent from an API that predates it, which then keeps every Task something outside waits on. */
+  waiting?: StoryTaskWaiter[];
 }
 
 /** Unfinished work outside a Story that a Task, the Story or its Epic waits on; `taskId`/`title` are null when the Story or Epic waits. */

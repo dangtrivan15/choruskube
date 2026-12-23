@@ -37,6 +37,7 @@ import com.choruskube.core.dto.SignalRequest;
 import com.choruskube.core.dto.StoryTaskBlocker;
 import com.choruskube.core.dto.StoryTaskDeletion;
 import com.choruskube.core.dto.StoryTaskPlan;
+import com.choruskube.core.dto.StoryTaskWaiter;
 import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.ValidationException;
 import com.choruskube.core.model.DriftRecheckConfig.StampMode;
@@ -223,8 +224,8 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
 
         assertThat(gateOf(runService.getRun(runId)).storyTaskDeletions())
                 .containsExactly(
-                        new StoryTaskDeletion(b, "B", "folded into A"),
-                        new StoryTaskDeletion(c, "C", "not mentioned by the plan"));
+                        new StoryTaskDeletion(b, "B", "folded into A", List.of()),
+                        new StoryTaskDeletion(c, "C", "not mentioned by the plan", List.of()));
     }
 
     @Test
@@ -233,7 +234,7 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
         plan(keep(a), drop(c, "already shipped"));
 
         assertThat(gateOf(runService.getRun(runId)).storyTaskDeletions())
-                .containsExactly(new StoryTaskDeletion(b, "B", "not mentioned by the plan"));
+                .containsExactly(new StoryTaskDeletion(b, "B", "not mentioned by the plan", List.of()));
     }
 
     @Test
@@ -242,7 +243,7 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
         plan(keep(b));
 
         assertThat(gateOf(runService.getRun(runId)).storyTaskDeletions())
-                .containsExactly(new StoryTaskDeletion(c, "C", "not mentioned by the plan"));
+                .containsExactly(new StoryTaskDeletion(c, "C", "not mentioned by the plan", List.of()));
     }
 
     @Test
@@ -614,7 +615,7 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
         plan(keep(a));
 
         assertThat(gateOf(runService.getRun(runId)).storyTaskDeletions())
-                .containsExactly(new StoryTaskDeletion(b, "B", "not mentioned by the plan"));
+                .containsExactly(new StoryTaskDeletion(b, "B", "not mentioned by the plan", List.of()));
 
         approveWith(plan(keep(a)), null);
 
@@ -721,7 +722,11 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
         UUID gone = UUID.randomUUID();
 
         String note = storyRunTaskService
-                .seedAtPlanApproval(runId, approvePlan, List.of(gone), List.of())
+                .seedAtPlanApproval(
+                        runId,
+                        approvePlan,
+                        List.of(gone),
+                        new StoryRunTaskService.ListedDeletions(List.of(), List.of()))
                 .note();
 
         assertThat(note)
@@ -744,15 +749,146 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
         assertThat(states(runId)).isEmpty();
     }
 
+    // ── work outside the Story that waits on a Task the plan deletes ─────────────
+
+    /** Only what sits outside the Story is listed: the Task's own waits and edges inside the Story go unnamed. */
+    @Test
+    void aTaskThePlanDeletes_listsTheWorkOutsideTheStoryThatWaitsOnIt() {
+        UUID other = jdbc.queryForObject("SELECT story_id FROM task WHERE id = ?", UUID.class, taskOfAnotherStory);
+        dependency("task", c, "task", taskOfAnotherStory);
+        dependency("task", c, "story", other);
+        dependency("task", c, "epic", epicId);
+        dependency("task", c, "task", a);
+        dependency("task", c, "story", storyId);
+        dependency("task", taskOfAnotherStory, "task", c);
+        jdbc.update(
+                "UPDATE work_item_dependency SET created_at = now() + (CASE blocked_item_type"
+                        + " WHEN 'task' THEN interval '0 s' WHEN 'story' THEN interval '1 s' ELSE interval '2 s' END)"
+                        + " WHERE blocking_item_id = ?",
+                c);
+        plan(keep(a, b));
+
+        assertThat(gateOf(runService.getRun(runId)).storyTaskDeletions())
+                .containsExactly(new StoryTaskDeletion(
+                        c,
+                        "C",
+                        "not mentioned by the plan",
+                        List.of(
+                                new StoryTaskWaiter(
+                                        edge("task", c, "task", taskOfAnotherStory),
+                                        "task",
+                                        taskOfAnotherStory,
+                                        "Elsewhere",
+                                        "story",
+                                        other,
+                                        "Another Story"),
+                                new StoryTaskWaiter(
+                                        edge("task", c, "story", other),
+                                        "story",
+                                        other,
+                                        "Another Story",
+                                        "epic",
+                                        epicId,
+                                        "Epic"),
+                                new StoryTaskWaiter(
+                                        edge("task", c, "epic", epicId), "epic", epicId, "Epic", null, null, null))));
+    }
+
+    @Test
+    void aConfirmedOutsideWait_isDeletedWithItsTask() {
+        dependency(b, taskOfAnotherStory);
+        UUID wait = edge("task", b, "task", taskOfAnotherStory);
+        plan(keep(a, c), drop(b, "not needed"));
+
+        finalizeAfterTheClick(clickConfirming(List.of(wait)));
+
+        assertThat(taskRepo.existsById(b)).isFalse();
+        assertThat(edgeExists(wait)).isFalse();
+        assertThat(gate().getResult())
+                .isEqualTo("Plan approved: 2 Task(s) in this run's set; deleted 1 Task(s) the plan leaves out:"
+                        + " 'B' (not needed)");
+    }
+
+    /** An approval that confirms nothing, such as one sent without the field, keeps a Task something outside waits on. */
+    @Test
+    void anUnconfirmedOutsideWait_keepsItsTask_andTheNoteNamesIt() {
+        dependency(b, taskOfAnotherStory);
+        UUID wait = edge("task", b, "task", taskOfAnotherStory);
+        plan(keep(a), drop(b, "not needed"));
+
+        approveWith(plan(keep(a), drop(b, "not needed")), null);
+
+        assertThat(taskRepo.existsById(b)).isTrue();
+        assertThat(edgeExists(wait)).isTrue();
+        assertThat(taskRepo.existsById(c)).isFalse();
+        assertThat(states(runId)).containsOnly(entry(a, StoryTaskState.planned));
+        assertThat(gate().getResult())
+                .isEqualTo("Plan approved: 1 Task(s) in this run's set; deleted 1 Task(s) the plan leaves out:"
+                        + " 'C' (not mentioned by the plan); did not delete 1 Task(s) that work outside this Story"
+                        + " waits on, which the approval did not confirm: 'B' (Task 'Elsewhere' ("
+                        + taskOfAnotherStory + ") waits on it)");
+    }
+
+    /** No one confirmed a wait added after the click, so its Task survives the seed. */
+    @Test
+    void anOutsideWaitAddedAfterTheClick_keepsItsTask() {
+        plan(keep(a, c), drop(b, "not needed"));
+        UUID approvalId = clickConfirming(List.of());
+        dependency(b, taskOfAnotherStory);
+
+        finalizeAfterTheClick(approvalId);
+
+        assertThat(taskRepo.existsById(b)).isTrue();
+        assertThat(gate().getResult()).contains("did not delete 1 Task(s) that work outside this Story waits on");
+    }
+
+    /** The approval stores only waits the gate listed: an id it never showed confirms nothing. */
+    @Test
+    void theApprovalRecordsOnlyConfirmationsOfWaitsTheGateListed() {
+        dependency(b, taskOfAnotherStory);
+        UUID wait = edge("task", b, "task", taskOfAnotherStory);
+        plan(keep(a, c), drop(b, "not needed"));
+
+        UUID approvalId = clickConfirming(List.of(UUID.randomUUID(), wait, wait));
+
+        assertThat(jdbc.queryForObject(
+                        "SELECT story_task_waits::text FROM gate_stamp WHERE id = ?", String.class, approvalId))
+                .isEqualTo("[\"" + wait + "\"]");
+    }
+
+    /** An approval held from before waits were confirmed carries a deletion list and no confirmations. */
+    @Test
+    void anApprovalRecordedBeforeWaitsWereConfirmed_keepsOnlyTasksWaitedOn() {
+        dependency(b, taskOfAnotherStory);
+        plan(keep(a), drop(b, "not needed"));
+        UUID approvalId = approvalRecordedWithoutAList();
+        jdbc.update(
+                "UPDATE gate_stamp SET story_task_deletions = ?::jsonb WHERE id = ?",
+                "[\"" + b + "\", \"" + c + "\"]",
+                approvalId);
+
+        finalizeAfterTheClick(approvalId);
+
+        assertThat(taskRepo.existsById(b)).isTrue();
+        assertThat(taskRepo.existsById(c)).isFalse();
+    }
+
     /** The click, then plan, materialize and complete, as the workflow drives them. */
     private void approveWith(StoryTaskPlan plan, RoadmapCandidatesDocument proposal) {
         finalizeAfterTheClick(click(proposal));
     }
 
     private UUID click(RoadmapCandidatesDocument proposal) {
-        assertThat(runService
-                        .signalHumanDecision(runId, gateExec, new SignalRequest("approved", null, null, proposal))
-                        .outcome())
+        return clickWith(new SignalRequest("approved", null, null, proposal));
+    }
+
+    /** Approves as a reviewer who confirmed deleting {@code confirmedWaits} with the listed Tasks. */
+    private UUID clickConfirming(List<UUID> confirmedWaits) {
+        return clickWith(new SignalRequest("approved", null, null, null, confirmedWaits));
+    }
+
+    private UUID clickWith(SignalRequest request) {
+        assertThat(runService.signalHumanDecision(runId, gateExec, request).outcome())
                 .isEqualTo("finalizing");
         return stampRepo.findByWorkflowRunIdOrderByCreatedAtAsc(runId).get(0).getId();
     }
@@ -814,6 +950,21 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
                 blocking,
                 blockedType,
                 blocked);
+    }
+
+    private UUID edge(String blockingType, UUID blocking, String blockedType, UUID blocked) {
+        return jdbc.queryForObject(
+                "SELECT id FROM work_item_dependency WHERE blocking_item_type = ? AND blocking_item_id = ?"
+                        + " AND blocked_item_type = ? AND blocked_item_id = ?",
+                UUID.class,
+                blockingType,
+                blocking,
+                blockedType,
+                blocked);
+    }
+
+    private boolean edgeExists(UUID id) {
+        return jdbc.queryForObject("SELECT count(*) FROM work_item_dependency WHERE id = ?", Integer.class, id) > 0;
     }
 
     private void linkIssue(UUID task, int number) {

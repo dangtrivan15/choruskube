@@ -173,9 +173,10 @@ export function useSignalNode(runId: string) {
   const queryClient = useQueryClient();
   const { addEntry } = useActivityFeed();
   return useMutation({
-    mutationFn: async ({ nodeExecId, decision, feedback, files, editedCandidates }: {
+    mutationFn: async ({ nodeExecId, decision, feedback, files, editedCandidates, confirmedWaits }: {
       nodeExecId: string; decision: string; feedback: string; files?: File[];
       editedCandidates?: RoadmapCandidatesDocument;
+      confirmedWaits?: string[];
     }) => {
       let attachmentRefs: string | undefined;
       if (files && files.length > 0) {
@@ -189,6 +190,7 @@ export function useSignalNode(runId: string) {
       return api.post<SignalResponse | undefined>(`/runs/${runId}/nodes/${nodeExecId}/signal`, {
         decision, feedback, attachmentRefs,
         ...(editedCandidates !== undefined ? { editedCandidates } : {}),
+        ...(confirmedWaits !== undefined ? { confirmedWaits } : {}),
       });
     },
     onSuccess: (data) => {

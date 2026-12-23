@@ -28,4 +28,8 @@ public interface WorkItemDependencyRepository extends JpaRepository<WorkItemDepe
      */
     List<WorkItemDependency> findByBlockingItemIdInOrBlockedItemIdIn(
             Collection<UUID> blockingItemIds, Collection<UUID> blockedItemIds);
+
+    /** Every edge on which one of {@code blockingItemIds}, of {@code blockingItemType}, is the blocker. */
+    List<WorkItemDependency> findByBlockingItemTypeAndBlockingItemIdIn(
+            BlockableItemType blockingItemType, Collection<UUID> blockingItemIds);
 }

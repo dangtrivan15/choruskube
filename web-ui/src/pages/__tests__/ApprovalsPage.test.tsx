@@ -866,6 +866,42 @@ describe("ApprovalsPage", () => {
     expect(follows(blks, outputs)).toBe(true);
   });
 
+  it("asks before an approval deletes a Task other work waits on, then sends the waits it showed", async () => {
+    const mockMutate = vi.fn();
+    const { useSignalFromDashboard } = await import("@/hooks/usePendingGates");
+    (useSignalFromDashboard as ReturnType<typeof vi.fn>).mockReturnValue({ mutate: mockMutate, isPending: false });
+    mockUsePendingGates.mockReturnValue(
+      pageOf([
+        {
+          ...gateRow,
+          storyTaskDeletions: [
+            {
+              taskId: "t1",
+              title: "Old Task",
+              reason: "gone",
+              waiting: [
+                { dependencyId: "dep-1", type: "story", id: "s2", title: "Other Story", parentType: "epic", parentId: "e1", parentTitle: "Epic" },
+              ],
+            },
+          ],
+          storyTaskBlockers: [],
+        },
+      ])
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<ApprovalsPage />);
+
+    await user.click(screen.getByTestId("gate-card-approve-button"));
+    expect(mockMutate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("gate-card-outside-waits-dialog")).toHaveTextContent("Story 'Other Story' in Epic 'Epic'");
+
+    await user.click(screen.getByTestId("gate-card-outside-waits-confirm"));
+    expect(mockMutate).toHaveBeenCalledWith(
+      expect.objectContaining({ runId: "run-1", decision: "approved", confirmedWaits: ["dep-1"] }),
+      expect.anything()
+    );
+  });
+
   it("refetches the pending gates on roadmap events while a shown gate lists deletions", () => {
     mockUsePendingGates.mockReturnValue(pageOf([{ ...gateRow, storyTaskDeletions: [] }]));
     const { wrapper, queryClient } = createTestHookWrapper();
