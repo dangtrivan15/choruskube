@@ -365,12 +365,35 @@ for _ in $(seq 50); do kill -0 "$SPID" 2>/dev/null || break; sleep 0.1; done
   && ok "pulse: stop takes the in-flight sleep with it (no pkill)" || { [ -z "$SPID" ] || kill "$SPID" 2>/dev/null || true; fail "pulse: sleep survived the stop"; }
 
 # --- log_progress and parse_claude_output, exercised through the adapter ---
-# /dev/stderr is /proc/self/fd/2, so `2>/dev/null > /dev/stderr` would discard every line.
-grep -F "2>/dev/null > /dev/stderr" "$ADAPTER" >/dev/null && fail "log_progress redirect order discards output" || ok "log_progress redirect order preserved"
-EMITTED=$( ( echo '{"a":1}' | jq -r '.a' > /dev/stderr 2>/dev/null ) 2>&1 )
+# `2>/dev/null >&2` would discard every line; `> /dev/stderr` reopens fd 2, which a pod may deny.
+grep -F "2>/dev/null >&2" "$ADAPTER" >/dev/null && fail "log_progress redirect order discards output" || ok "log_progress redirect order preserved"
+grep -F "> /dev/stderr" "$ADAPTER" >/dev/null && fail "the adapter reopens /dev/stderr" || ok "the adapter never reopens /dev/stderr"
+EMITTED=$( ( echo '{"a":1}' | jq -r '.a' >&2 2>/dev/null ) 2>&1 )
 [ "$EMITTED" = "1" ] && ok "chosen redirect order emits to stderr" || fail "chosen redirect order emits to stderr"
-LP=$(bash -c 'source "$0"; log_progress "$1"' "$ADAPTER" '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/x"}}]}}' 2>&1 >/dev/null)
+LP_LINE='{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/x"}}]}}'
+LP=$(bash -c 'source "$0"; log_progress "$1"' "$ADAPTER" "$LP_LINE" 2>&1 >/dev/null)
 [ "$LP" = "  → Read /x" ] && ok "log_progress emits tool_use to stderr" || fail "log_progress: $LP"
+
+# with_socket_stderr CMD...: runs CMD with fd 2 one end of a socket pair and prints what reached it.
+# On Linux no user can reopen a socket through /proc/self/fd, as the agent user cannot reopen the pod's fd 2.
+with_socket_stderr() {
+  perl -MSocket -e '
+    socketpair(my $r, my $w, AF_UNIX, SOCK_STREAM, PF_UNSPEC) or die "socketpair: $!";
+    my $pid = fork // die "fork: $!";
+    if (!$pid) {
+      close $r; open(STDERR, ">&", $w) or die "dup: $!"; open(STDOUT, ">", "/dev/null") or die;
+      exec @ARGV or die "exec: $!";
+    }
+    close $w; local $/; my $out = <$r>; waitpid $pid, 0; print STDOUT (defined $out ? $out : "");
+  ' "$@"
+}
+LP_SOCK=$(with_socket_stderr bash -c 'source "$0"; log_progress "$1"' "$ADAPTER" "$LP_LINE")
+[ "$LP_SOCK" = "  → Read /x" ] && ok "log_progress reaches an fd 2 that cannot be reopened" || fail "log_progress through a socket fd 2: $LP_SOCK"
+if [ "$(uname -s)" = Linux ]; then
+  # The control: without it, a platform that can reopen the socket would let a regression pass.
+  CTRL=$(with_socket_stderr bash -c 'echo reopened > /dev/stderr')
+  [ "$CTRL" != "reopened" ] && ok "control: a socket fd 2 cannot be reopened" || fail "control: a socket fd 2 was reopened"
+fi
 
 run_parse() { # stream cost-before
   PARSE_RC=0

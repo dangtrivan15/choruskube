@@ -108,8 +108,8 @@ claude_rt_add_dir_args() {
   return 0
 }
 
-# /dev/stderr is /proc/self/fd/2, so the stdout redirect must come before 2>/dev/null:
-# the reverse order sends every progress line to /dev/null.
+# >&2 duplicates fd 2: reopening /dev/stderr is denied when the pod's fd 2 belongs to another user.
+# It must come before 2>/dev/null, or every progress line goes to /dev/null.
 log_progress() {
   local line="$1"
   local msg_type
@@ -125,12 +125,12 @@ log_progress() {
       elif .name == "Grep" then "  → Grep " + (.input.pattern // "")
       else "  → " + .name
       end
-    ' > /dev/stderr 2>/dev/null || true
+    ' >&2 2>/dev/null || true
   elif [ "$msg_type" = "result" ]; then
     echo "$line" | jq -r '
       "  ✓ Done: turns=" + (.num_turns // "?" | tostring) +
       " cost=$" + (.total_cost_usd // 0 | tostring)
-    ' > /dev/stderr 2>/dev/null || true
+    ' >&2 2>/dev/null || true
   fi
 }
 

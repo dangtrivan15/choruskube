@@ -367,8 +367,7 @@ sandbox_run() {
         done < "$dir/scenario/env"
     fi
 
-    # Output goes through a pipe, as in a pod: on Linux /dev/stderr reopens fd 2, and a
-    # reopened regular file is truncated by every `> /dev/stderr`.
+    # Output goes through a pipe, as in a pod.
     mkfifo "$dir/run.fifo" || return 1
     cat "$dir/run.fifo" > "$dir/run.log" &
     catpid=$!
