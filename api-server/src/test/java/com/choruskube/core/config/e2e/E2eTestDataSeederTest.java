@@ -299,7 +299,7 @@ class E2eTestDataSeederTest extends SharedContextTest {
 
         assertThat(templates.size())
                 .as("the e2e templates at the current version")
-                .isGreaterThanOrEqualTo(30);
+                .isGreaterThanOrEqualTo(31);
         for (GraphTemplate t : templates) {
             List<TemplateEdge> edges = edgeRepo.findByGraphTemplateId(t.getId());
             assertThat(edges).as(t.getGraphId()).allSatisfy(e -> assertThat(e.getKind())

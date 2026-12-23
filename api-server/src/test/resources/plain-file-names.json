@@ -1,0 +1,410 @@
+{
+  "_comment": "Example names for the plain-file-name rule. Read by PlainFileNameTableTest (UploadService.isPlainFileName) and by agent-images/agent-base/test/test-input-download.sh (the agent entrypoint's input-name check), so the two statements of the rule cannot drift apart unnoticed.",
+  "names": [
+    {
+      "label": "an ordinary file name",
+      "name": "a.md",
+      "plain": true
+    },
+    {
+      "label": "a name the server writes itself",
+      "name": "story_spec.md",
+      "plain": true
+    },
+    {
+      "label": "the drift-hold guidance file",
+      "name": "human_guidance.md",
+      "plain": true
+    },
+    {
+      "label": "the plan file",
+      "name": "plan.md",
+      "plain": true
+    },
+    {
+      "label": "the plan review file",
+      "name": "review.md",
+      "plain": true
+    },
+    {
+      "label": "an uploaded attachment",
+      "name": "reviewer-note.txt",
+      "plain": true
+    },
+    {
+      "label": "no extension",
+      "name": "file",
+      "plain": true
+    },
+    {
+      "label": "one character",
+      "name": "x",
+      "plain": true
+    },
+    {
+      "label": "every character class the rule allows",
+      "name": "A_Z-09.txt",
+      "plain": true
+    },
+    {
+      "label": "single dots between parts",
+      "name": "a.b.c",
+      "plain": true
+    },
+    {
+      "label": "a leading dot",
+      "name": ".hidden",
+      "plain": true
+    },
+    {
+      "label": "a trailing dot",
+      "name": "a.",
+      "plain": true
+    },
+    {
+      "label": "a leading hyphen",
+      "name": "-lead.txt",
+      "plain": true
+    },
+    {
+      "label": "a lone hyphen",
+      "name": "-",
+      "plain": true
+    },
+    {
+      "label": "a lone underscore",
+      "name": "_",
+      "plain": true
+    },
+    {
+      "label": "a long name",
+      "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.md",
+      "plain": true
+    },
+    {
+      "label": "the empty string",
+      "name": "",
+      "plain": false
+    },
+    {
+      "label": "a lone dot",
+      "name": ".",
+      "plain": false
+    },
+    {
+      "label": "a parent segment",
+      "name": "..",
+      "plain": false
+    },
+    {
+      "label": "only dots",
+      "name": "...",
+      "plain": false
+    },
+    {
+      "label": "a run of two dots inside",
+      "name": "a..b",
+      "plain": false
+    },
+    {
+      "label": "a leading run of two dots",
+      "name": "..a",
+      "plain": false
+    },
+    {
+      "label": "a trailing run of two dots",
+      "name": "a..",
+      "plain": false
+    },
+    {
+      "label": "a relative traversal",
+      "name": "../a",
+      "plain": false
+    },
+    {
+      "label": "a deep relative traversal",
+      "name": "../../../x/y",
+      "plain": false
+    },
+    {
+      "label": "a slash",
+      "name": "a/b",
+      "plain": false
+    },
+    {
+      "label": "an absolute path",
+      "name": "/a",
+      "plain": false
+    },
+    {
+      "label": "a trailing slash",
+      "name": "a/",
+      "plain": false
+    },
+    {
+      "label": "a backslash",
+      "name": "a\\b",
+      "plain": false
+    },
+    {
+      "label": "a drive-letter path",
+      "name": "C:\\a",
+      "plain": false
+    },
+    {
+      "label": "an embedded space",
+      "name": "a b",
+      "plain": false
+    },
+    {
+      "label": "a leading space",
+      "name": " a",
+      "plain": false
+    },
+    {
+      "label": "a trailing space",
+      "name": "a ",
+      "plain": false
+    },
+    {
+      "label": "a single quote",
+      "name": "a'b",
+      "plain": false
+    },
+    {
+      "label": "a double quote",
+      "name": "a\"b",
+      "plain": false
+    },
+    {
+      "label": "a backtick",
+      "name": "a`b`",
+      "plain": false
+    },
+    {
+      "label": "a command substitution shape",
+      "name": "a$(b)",
+      "plain": false
+    },
+    {
+      "label": "a variable expansion shape",
+      "name": "a${b}",
+      "plain": false
+    },
+    {
+      "label": "a semicolon",
+      "name": "a;b",
+      "plain": false
+    },
+    {
+      "label": "a pipe",
+      "name": "a|b",
+      "plain": false
+    },
+    {
+      "label": "an ampersand",
+      "name": "a&b",
+      "plain": false
+    },
+    {
+      "label": "a glob star",
+      "name": "a*b",
+      "plain": false
+    },
+    {
+      "label": "a glob question mark",
+      "name": "a?b",
+      "plain": false
+    },
+    {
+      "label": "a bracket expression",
+      "name": "a[b]",
+      "plain": false
+    },
+    {
+      "label": "braces",
+      "name": "a{b}",
+      "plain": false
+    },
+    {
+      "label": "angle brackets",
+      "name": "a<b>",
+      "plain": false
+    },
+    {
+      "label": "a lone tilde",
+      "name": "~",
+      "plain": false
+    },
+    {
+      "label": "a colon",
+      "name": "a:b",
+      "plain": false
+    },
+    {
+      "label": "an equals sign",
+      "name": "a=b",
+      "plain": false
+    },
+    {
+      "label": "a plus sign",
+      "name": "a+b",
+      "plain": false
+    },
+    {
+      "label": "a comma",
+      "name": "a,b",
+      "plain": false
+    },
+    {
+      "label": "an exclamation mark",
+      "name": "a!b",
+      "plain": false
+    },
+    {
+      "label": "a hash",
+      "name": "a#b",
+      "plain": false
+    },
+    {
+      "label": "an at sign",
+      "name": "a@b",
+      "plain": false
+    },
+    {
+      "label": "a percent-encoded slash",
+      "name": "a%2fb",
+      "plain": false
+    },
+    {
+      "label": "a jq lookup shape",
+      "name": "x\" // env.HOME // \"y",
+      "plain": false
+    },
+    {
+      "label": "a jq path shape",
+      "name": ".[\"a\"]",
+      "plain": false
+    },
+    {
+      "label": "an embedded newline",
+      "name": "a\nb",
+      "plain": false
+    },
+    {
+      "label": "a trailing newline",
+      "name": "a\n",
+      "plain": false
+    },
+    {
+      "label": "a carriage return",
+      "name": "a\rb",
+      "plain": false
+    },
+    {
+      "label": "a tab",
+      "name": "a\tb",
+      "plain": false
+    },
+    {
+      "label": "an embedded NUL",
+      "name": "a\u0000b",
+      "plain": false
+    },
+    {
+      "label": "a C0 control (SOH)",
+      "name": "a\u0001b",
+      "plain": false
+    },
+    {
+      "label": "an escape character",
+      "name": "a\u001bb",
+      "plain": false
+    },
+    {
+      "label": "DEL",
+      "name": "a\u007fb",
+      "plain": false
+    },
+    {
+      "label": "a C1 control (NEL)",
+      "name": "a\u0085b",
+      "plain": false
+    },
+    {
+      "label": "a no-break space",
+      "name": "a\u00a0b",
+      "plain": false
+    },
+    {
+      "label": "a zero-width space",
+      "name": "a\u200bb",
+      "plain": false
+    },
+    {
+      "label": "a right-to-left override",
+      "name": "a\u202eb",
+      "plain": false
+    },
+    {
+      "label": "a byte-order mark",
+      "name": "\ufeffa",
+      "plain": false
+    },
+    {
+      "label": "a precomposed accented letter",
+      "name": "\u00e9.md",
+      "plain": false
+    },
+    {
+      "label": "a combining accent",
+      "name": "e\u0301.md",
+      "plain": false
+    },
+    {
+      "label": "a fullwidth letter",
+      "name": "\uff21.md",
+      "plain": false
+    },
+    {
+      "label": "a dotless i",
+      "name": "\u0131.md",
+      "plain": false
+    },
+    {
+      "label": "the Kelvin sign",
+      "name": "\u212a.md",
+      "plain": false
+    },
+    {
+      "label": "a long s",
+      "name": "\u017f.md",
+      "plain": false
+    },
+    {
+      "label": "a character outside the BMP",
+      "name": "\ud83d\ude00.md",
+      "plain": false
+    },
+    {
+      "label": "a division slash",
+      "name": "a\u2215b",
+      "plain": false
+    },
+    {
+      "label": "a fullwidth solidus",
+      "name": "a\uff0fb",
+      "plain": false
+    },
+    {
+      "label": "a one-dot leader",
+      "name": "a\u2024b",
+      "plain": false
+    },
+    {
+      "label": "a two-dot leader",
+      "name": "\u2025",
+      "plain": false
+    }
+  ]
+}

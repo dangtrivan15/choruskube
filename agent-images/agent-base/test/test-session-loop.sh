@@ -146,7 +146,9 @@ new_sandbox() {
     -e "s#^DOCKER_SOCKET=.*#DOCKER_SOCKET=$sb/docker.sock#" \
     "$LOOP_SRC" > "$sb/session-loop"
   # The loop empties /tmp and /workspace: a path the sed missed would reach this host's own.
-  if sed "s#$sb#SANDBOX#g" "$sb/session-loop" | grep -n -E '(^|[^A-Za-z0-9_.-])/(tmp|workspace|proc|run)([/"[:space:]]|$)' >&2; then
+  # $HERE is masked too: it only sources session-tree-lib.sh, and sits under /workspace when
+  # this repo is checked out there, which would falsely abort.
+  if sed -e "s#$sb#SANDBOX#g" -e "s#$HERE#TESTDIR_HERE#g" "$sb/session-loop" | grep -n -E '(^|[^A-Za-z0-9_.-])/(tmp|workspace|proc|run)([/"[:space:]]|$)' >&2; then
     echo "ABORT: session-loop names a host path the sandbox does not cover" >&2
     exit 1
   fi

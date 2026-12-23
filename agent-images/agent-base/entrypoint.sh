@@ -308,12 +308,48 @@ runtime_import_session() {
 # fails the node instead of running without an input it never confirmed absent.
 
 mkdir -p "$WORKSPACE_IN"
-REQUIRED_KEYS=$(jq -r '.required_input_artifacts // [] | .[]' "$CONFIG_FILE" 2>/dev/null || true)
-INPUT_KEYS=$(jq -r '.input_artifacts // {} | keys[]' "$CONFIG_FILE" 2>/dev/null || true)
+# A key is read only as data, never spliced into a jq or shell program, or it would
+# run as code. Each key and value stays JSON-encoded until judged, so a newline cannot
+# split one key in two and a NUL cannot be dropped from the key that gets judged.
+INPUT_ENTRIES=$(jq -r '.input_artifacts // {} | to_entries | sort_by(.key) | .[] | (.key | @json) + "\t" + (.value | @json)' \
+  "$CONFIG_FILE" 2>/dev/null || true)
+REQUIRED_KEYS_JSON=$(jq -r '.required_input_artifacts // [] | .[] | @json' "$CONFIG_FILE" 2>/dev/null || true)
+
+# Whether JSON-encoded key $1 is "<label>/<file>" with each segment a plain file name
+# as UploadService.isPlainFileName judges one; a key that passes stays inside the
+# inputs folder. LC_ALL=C, or a range or class may match bytes of a non-ASCII letter.
+# test-input-download.sh pins this to the server's rule through plain-file-names.json.
+input_key_is_plain() (
+  export LC_ALL=C
+  plain='[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]+'
+  key_re="^\"($plain)/($plain)\"\$"
+  [[ "$1" =~ $key_re ]] || exit 1
+  for seg in "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"; do
+    [[ "$seg" == "." || "$seg" == *..* ]] && exit 1
+  done
+  exit 0
+)
+
+# Every key is judged before any transfer, so a config holding one refused key
+# downloads nothing.
+ADMITTED_KEYS=()
+ADMITTED_KEY_JSONS=()
+ADMITTED_PATHS=()
+while IFS=$'\t' read -r key_json value_json; do
+  [ -z "$key_json" ] && continue
+  if ! input_key_is_plain "$key_json"; then
+    # %q under LC_ALL=C escapes every control and non-ASCII byte left in the JSON form.
+    fail_node_before_run "input artifact name refused (not <label>/<file> with plain segments): $(LC_ALL=C printf '%q' "$key_json")"
+  fi
+  ADMITTED_KEY_JSONS+=("$key_json")
+  ADMITTED_KEYS+=("${key_json:1:${#key_json}-2}")
+  ADMITTED_PATHS+=("$(jq -r '.' <<< "$value_json")")
+done <<< "$INPUT_ENTRIES"
+
 INPUT_ERR_FILE="/tmp/input_artifact.err"
-while IFS= read -r key; do
-  [ -z "$key" ] && continue
-  MINIO_PATH=$(jq -r ".input_artifacts.\"$key\"" "$CONFIG_FILE")
+for i in "${!ADMITTED_KEYS[@]}"; do
+  key="${ADMITTED_KEYS[$i]}"
+  MINIO_PATH="${ADMITTED_PATHS[$i]}"
   DEST="${WORKSPACE_IN}/${key}"
   mkdir -p "$(dirname "$DEST")"
   : > "$INPUT_ERR_FILE" 2>/dev/null || true
@@ -322,7 +358,7 @@ while IFS= read -r key; do
   else
     INPUT_RC=$?
     if [ "$INPUT_RC" -eq 4 ]; then
-      if grep -qxF "$key" <<< "$REQUIRED_KEYS"; then
+      if LC_ALL=C grep -qxF -- "${ADMITTED_KEY_JSONS[$i]}" <<< "$REQUIRED_KEYS_JSON"; then
         echo "ERROR: required input artifact missing: $key ($MINIO_PATH)" >&2
         fail_node_before_run "required input artifact missing: $key ($MINIO_PATH)"
       else
@@ -334,7 +370,7 @@ while IFS= read -r key; do
       fail_node_before_run "input artifact could not be fetched: $key ($MINIO_PATH)${ERR_EXCERPT:+: $ERR_EXCERPT}"
     fi
   fi
-done <<< "$INPUT_KEYS"
+done
 rm -f "$INPUT_ERR_FILE"
 
 # Pull run log. Absent (exit 4) is normal on a run's first iteration; any other

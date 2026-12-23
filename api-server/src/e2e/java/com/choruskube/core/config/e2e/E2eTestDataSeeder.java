@@ -126,10 +126,14 @@ public class E2eTestDataSeeder implements ApplicationRunner {
     private static final String GRAPH_ID_SUPERVISOR_WITHDRAWN = "e2e-supervisor-withdrawn";
     private static final String GRAPH_ID_SESSION_HOLD = "e2e-session-hold";
 
+    // gate-attachment-names.spec.ts: an agent node expects the gate's attachment at
+    // review_gate/<file> below its inputs folder, so renaming the gate or the node breaks the spec.
+    private static final String GRAPH_ID_GATE_ATTACHMENT_INPUT = "e2e-gate-attachment-input";
+
     // run() early-returns when a template at the current VERSION already exists, so an edit
     // without a bump is a no-op against any environment whose database survived the
     // previous boot.
-    static final int VERSION = 18;
+    static final int VERSION = 19;
 
     private static final String E2E_REPO_URL = "https://github.com/e2e-test/mock-repo";
     private static final String E2E_SECONDARY_REPO_URL = "https://github.com/e2e-test/mock-frontend";
@@ -239,6 +243,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         seedBlockedEnd();
         seedSupervisorRoute(mockSuccess, mockGate);
         seedSupervisorWithdrawn(mockSuccess, mockGate);
+        seedGateAttachmentInput(mockSuccess, mockGate);
 
         seedRoadmapImperativeLinks(mockSuccess);
 
@@ -246,7 +251,7 @@ public class E2eTestDataSeeder implements ApplicationRunner {
 
         writer.finish();
 
-        log.info("E2eTestDataSeeder: seeded 4 git repos, 1 repo group, and 30 E2E templates");
+        log.info("E2eTestDataSeeder: seeded 4 git repos, 1 repo group, and 31 E2E templates");
     }
 
     private void seedDemoRepoGroup() {
@@ -964,6 +969,30 @@ public class E2eTestDataSeeder implements ApplicationRunner {
         createNode(t, mockGate, "supervisor", false, "{\"routing_hub\": true}");
         createEdge(t, triage, done, "approved");
         endAfter(t, done);
+    }
+
+    // --- Gate Attachment Input: draft -> review_gate --(approved)--> consume -> End ---
+
+    private void seedGateAttachmentInput(NodeDefinition mockSuccess, NodeDefinition mockGate) {
+        NodeDefinition ai = createNodeDef("gate-attachment-consumer", ExecutorType.ai, "mock-runtime: success", 300);
+        GraphTemplate t = createTemplate(
+                GRAPH_ID_GATE_ATTACHMENT_INPUT,
+                GRAPH_ID_GATE_ATTACHMENT_INPUT,
+                "E2E test: a gate decision's attachment names are plain file names, and an honest attachment"
+                        + " reaches the agent node after the gate");
+        t.setSystem(true);
+        t = writer.template(t);
+        TemplateNode draft = createNode(t, mockSuccess, "draft", true, cmd("success --artifact draft-output"));
+        TemplateNode gate = createNode(t, mockGate, "review_gate", false, "{}");
+        TemplateNode consume = createNode(
+                t,
+                ai,
+                "consume",
+                false,
+                mockAgentNode("success --artifact consumed --expect-input review_gate/reviewer-note.txt"));
+        createEdge(t, draft, gate, null);
+        createEdge(t, gate, consume, "approved");
+        endAfter(t, consume);
     }
 
     // --- Supervisor Withdrawn: start -> draft -> {triage, review} -> finish, review sending draft back ---
