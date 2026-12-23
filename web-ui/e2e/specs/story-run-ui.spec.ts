@@ -54,6 +54,20 @@ test.describe("Story run UI", () => {
         "arrived",
         { timeout: 30_000 },
       );
+      // The plan's first screen and Context reach the approver as drawn diagrams.
+      await runMonitorPage.selectNode("plan");
+      await runMonitorPage.artifactBrowserItems
+        .filter({ hasText: "plan.md" })
+        .click();
+      const planDiagrams =
+        runMonitorPage.artifactViewerContent.getByTestId("mermaid-diagram");
+      await expect(planDiagrams).toHaveCount(2);
+      for (const diagram of await planDiagrams.all()) {
+        await expect(diagram).toHaveAttribute("data-rendered", "true");
+        await expect(diagram.locator("svg")).toBeVisible();
+      }
+      await page.keyboard.press("Escape");
+      await expect(runMonitorPage.artifactViewerDialog).toBeHidden();
       await runMonitorPage.selectNode("approve_plan");
       await expect(runMonitorPage.gateStoryTaskDeletions).toContainText(
         drop.title,

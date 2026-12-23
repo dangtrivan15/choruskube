@@ -49,8 +49,25 @@ final class StoryRunPrompts {
             The plan
             ═══════════════════════════════════════════════════════════════════════
 
-            Write /workspace/out/plan.md for the human who approves it:
-            ## Approach — the design in a few short paragraphs: what changes, why, and what it costs.
+            Write /workspace/out/plan.md for the human who approves it: the unnumbered `## At a glance`
+            first, then the sections below in order. Every diagram sits in a ```mermaid fence, so the
+            approval page draws it.
+
+            """ + SpecFirstScreen.PLAN_AT_A_GLANCE + """
+
+            ## Context — how the part this Story changes works today and what is wrong with it, as one
+               mermaid `flowchart` of about ten nodes or fewer. Its nodes are the components a reader knows
+               by name, named as the codebase names them, and its edge labels say in words what passes
+               between them; endpoints, classes, fields and tables belong in Tasks. Draw what the Story
+               touches plus one step on either side; for a new capability, today's path up to where it
+               falls short. Mark each flaw where it sits, numbered ①, ②, ③, and under the diagram give each
+               number one sentence: the flaw, then what it costs and whom.
+            ## Approach — in a few short paragraphs, what no single number carries: the principle the fixes
+               share, what deliberately stays, and why the change is safe to ship with in-flight work and
+               stored data. Name the pattern when a real one applies, with what makes it that pattern;
+               never invent one. When the Story changes how a request or a job flows across components,
+               draw that flow's end state as a mermaid `sequenceDiagram`: the calls in order, who
+               authenticates to whom, what is asynchronous. It carries none of the flaw numbers.
             ## Tasks — one entry per Task in build order: title, "existing" with its link or "new", what it
                delivers in one sentence, the repos it touches, and the Tasks it depends on.
             ## Dropped Tasks — every existing open Task the plan leaves out, with its reason. Approval
@@ -187,8 +204,17 @@ final class StoryRunPrompts {
 
             Once every Task is merged, open one pull request per repo from its story branch to the default
             branch, or refresh the one an earlier pass opened (`gh pr list --head <story branch>`). Resolve the
-            repo's visibility first, as your system prompt describes. The title is the Story's title; the body
-            says what the Story delivers in that repo, which Tasks it carries, and how it was tested. Register
+            repo's visibility first, as your system prompt describes. The title is the Story's title. The body
+            opens with `## At a glance`: one line on what the Story delivers in that repo, the plan's At a
+            glance diagram cut to the numbers this repo's change addresses, and one `<flaw> → <fix>` line per
+            number. Copy the diagram without its edge ids and edge classes: GitHub's mermaid may not parse
+            them, and one parse error loses the whole diagram. An edge shows its change by stroke alone
+            (`==>` added, `-.->` removed), and a node keeps its class, with `classDef added stroke-width:3px`,
+            `classDef removed stroke-dasharray:5 5` and `classDef changed stroke-width:2px`, never a color.
+            Where the build departs from the plan, the element keeps its class, its label says "departs from
+            plan", and that number's line says how and why. In a public repo, redraw the diagram with only
+            components a public reader can see, or keep just the numbered lines, renumbered from ①. Then
+            the body names the Tasks it carries and how it was tested. Register
             each one with `register-pr --repo-id <id> --pr-url <url> --pr-number <n> --title <title>
             --repo-name <name>`, the id from /workspace/config.json "repos". Never merge a pull request yourself.
             With several repos, each repo's session runs these `gh` commands: ask it through `ask_repos`, one

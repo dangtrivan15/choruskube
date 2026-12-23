@@ -27,7 +27,9 @@ public class BaseStoryRunSeeder implements ApplicationRunner {
     // A stored version is never re-seeded: a change to StoryRunGraph, StoryRunPrompts or the
     // schema below reaches a database only with a bump here, so without one, existing databases
     // silently keep the old template while fresh ones get the new.
-    static final int VERSION = 1;
+    // v2: the plan opens with the spec's first screen (a before/after diagram with numbered fixes),
+    // Context and Approach draw the mechanism, and each story PR body opens with the plan's diagram.
+    static final int VERSION = 2;
 
     static final String TEMPLATE_NAME = "Story Run";
 

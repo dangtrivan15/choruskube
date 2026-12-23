@@ -1,14 +1,16 @@
 package com.choruskube.core.config;
 
 /**
- * The first screen every spec opens with. Changing this text means bumping the template that embeds
- * it: Feature Development (`BaseFeatureDevSeeder.CURRENT_VERSION`).
+ * The first screen every spec and every story plan opens with. Changing this text means bumping the
+ * templates that embed it: Feature Development (`BaseFeatureDevSeeder.CURRENT_VERSION`) for
+ * {@link #AT_A_GLANCE}, Story Run (`BaseStoryRunSeeder.VERSION`) for {@link #PLAN_AT_A_GLANCE}, and
+ * both for the opening they share.
  */
 final class SpecFirstScreen {
 
     private SpecFirstScreen() {}
 
-    static final String AT_A_GLANCE = """
+    private static final String OPENING = """
             ## At a glance
 
             The first screen your reviewer reads, and for most of them the only one. It
@@ -41,6 +43,9 @@ final class SpecFirstScreen {
             **Adds** — what the change adds to maintain, counted: services, tables, config
             keys, endpoints, dependencies. "Nothing new" is a valid answer.
 
+            """;
+
+    static final String AT_A_GLANCE = OPENING + """
             **Needs you** — one line per decision only the human can make, each a Caveat
             tagged "Needs human decision", at the number of the open question it answers
             on the diagram: the question, the options, and the default that approving
@@ -56,5 +61,22 @@ final class SpecFirstScreen {
             changes. Its numbers are the ones Context uses, and a Caveat that answers a
             flaw or an open question names that number, so a number means one thing
             everywhere in the spec.
+            """;
+
+    static final String PLAN_AT_A_GLANCE = OPENING + """
+            **Needs you** — one line per decision only the human can make, each also under
+            Risks, at the number of the open question it answers on the diagram: the
+            question, the options, and the default that approving accepts, as
+            `② <question> — A / B; approving accepts A`. With none, write
+            "Nothing — my calls are below".
+
+            **My calls** — each fork the plan settles, in one line: "X over Y — because Z".
+
+            **Not doing** — each part of the Story request the plan leaves out on purpose,
+            in one line with its reason. Dropped Tasks keep their own section.
+
+            The block fits one screen; when it does not, the Story is likely several
+            Stories. Its numbers are the ones Context uses, so a number means one thing
+            everywhere in the plan.
             """;
 }

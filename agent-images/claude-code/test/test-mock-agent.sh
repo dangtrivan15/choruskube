@@ -400,11 +400,16 @@ run_sr story_plan --story-id story-1 --epic-id epic-1
 [ "$(jq -c . "$SD_OUT/story_tasks.json" 2>/dev/null)" = '{"keep":["t-a","t-b"],"drop":[{"id":"t-c","reason":"e2e drop marker"}]}' ] \
   && ok "story_plan keeps the Story's unmarked backlog Tasks and drops the marked open ones" \
   || fail "story_plan keeps unmarked and drops marked Tasks (got $(cat "$SD_OUT/story_tasks.json" 2>/dev/null))"
-[ "$(grep '^## ' "$SD_OUT/plan.md" 2>/dev/null)" = "## Approach
+[ "$(grep '^## ' "$SD_OUT/plan.md" 2>/dev/null)" = "## At a glance
+## Context
+## Approach
 ## Tasks
 ## Dropped Tasks
-## Risks" ] && ok "story_plan writes plan.md with the plan's four sections in order" \
-  || fail "story_plan writes plan.md with the plan's four sections ($(grep '^## ' "$SD_OUT/plan.md" 2>/dev/null))"
+## Risks" ] && ok "story_plan writes plan.md with the plan's sections in order" \
+  || fail "story_plan writes plan.md with the plan's sections ($(grep '^## ' "$SD_OUT/plan.md" 2>/dev/null))"
+[ "$(grep -c '^```mermaid$' "$SD_OUT/plan.md" 2>/dev/null)" = 2 ] && grep -q 'K e1@==> F' "$SD_OUT/plan.md" \
+  && ok "story_plan draws At a glance and Context as mermaid flowcharts" \
+  || fail "story_plan draws At a glance and Context as mermaid flowcharts ($(cat "$SD_OUT/plan.md" 2>/dev/null))"
 [ "$(jq -c . "$SR_PROPOSAL" 2>/dev/null)" = '{"epics":[{"existingId":"epic-1","stories":[{"existingId":"story-1","tasks":[{"title":"Follow-up for story-1","description":"A follow-up Task proposed by the story_plan mock-agent scenario.","key":"follow-up","repoId":"repo-id-1"}]}]}]}' ] \
   && ok "story_plan proposes one follow-up Task under the Story, in the run's first repo" \
   || fail "story_plan proposes one follow-up Task under the Story (got $(cat "$SR_PROPOSAL" 2>/dev/null))"
