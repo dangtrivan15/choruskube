@@ -166,6 +166,8 @@ type updateNodeExecRequest struct {
 	JobSecretHash *string `json:"jobSecretHash,omitempty"`
 	ErrorMessage  *string `json:"errorMessage,omitempty"`
 	FinalizeMode  *string `json:"finalizeMode,omitempty"`
+	// RequestsUpdateIntake is omitted when false, so every existing status write sends the same body.
+	RequestsUpdateIntake bool `json:"requestsUpdateIntake,omitempty"`
 }
 
 func (c *Client) UpdateNodeExecution(ctx context.Context, runID, execID uuid.UUID, params state.UpdateNodeExecutionParams) error {
