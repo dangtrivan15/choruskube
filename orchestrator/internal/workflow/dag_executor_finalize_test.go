@@ -24,7 +24,8 @@ import (
 
 const finalizeWorkerQueue = "fleet-acme"
 
-// gateRun is a run whose graph is one human gate, final_approval, with no outgoing edges.
+// gateRun is a run whose graph is one human gate, final_approval unless named otherwise, with no
+// outgoing edges.
 type gateRun struct {
 	runID, node, exec uuid.UUID
 }
@@ -36,10 +37,14 @@ func (g gateRun) approval(id string) activity.GateApprovalRef {
 // newGateRun stubs everything around the gate. Status writes, decisions and the gate-finalize
 // steps are left to each test, since testify matches overlapping expectations in registration order.
 func (s *DAGExecutorTestSuite) newGateRun(timeoutSecs int) gateRun {
+	return s.newLabeledGateRun("final_approval", timeoutSecs)
+}
+
+func (s *DAGExecutorTestSuite) newLabeledGateRun(label string, timeoutSecs int) gateRun {
 	g := gateRun{runID: s.dagRunID(), node: uuid.New(), exec: uuid.New()}
 	snapshot := `{
 		"nodes": [
-			{"templateNodeId": "` + g.node.String() + `", "label": "final_approval", "executorType": "human", "timeoutSeconds": ` +
+			{"templateNodeId": "` + g.node.String() + `", "label": "` + label + `", "executorType": "human", "timeoutSeconds": ` +
 		strconv.Itoa(timeoutSecs) + `, "isEntrypoint": true}
 		],
 		"edges": []
