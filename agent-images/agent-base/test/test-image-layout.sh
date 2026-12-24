@@ -91,6 +91,8 @@ has "$BASE/session-loop" '. /usr/local/lib/choruskube/session-tree-lib.sh' \
   && ok "agent-base/.dockerignore lists Dockerfile and .dockerignore" || fail "agent-base/.dockerignore"
 stage "$BASE_DF" agent-base | grep -E 'for t in go npm yarn pnpm npx pytest mvn tsc vitest jest cargo; do ln -s heavy-job-shim' >/dev/null \
   && ok "agent-base links the heavy-tool shims" || fail "shim links in agent-base"
+in_stage "$BASE_DF" agent-base 'ENV MALLOC_ARENA_MAX=2' \
+  && ok "agent-base caps glibc malloc arenas for every agent process" || fail "ENV MALLOC_ARENA_MAX=2 in agent-base"
 if grep -E 'heavy-job-shim|system_prompt' "$CC_DF" >/dev/null 2>&1; then fail "claude-code has no shim or system prompt"; else ok "claude-code has no shim or system prompt"; fi
 
 echo "== files images write only root-owned paths under /usr/local"
