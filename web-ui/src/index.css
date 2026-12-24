@@ -270,3 +270,73 @@
 :root [data-sonner-toast][data-type='error'] [data-icon] {
   color: var(--status-error);
 }
+
+/* static: emit the easings even when no utility names them, so var(--ease-*) always resolves */
+@theme static {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+  --ease-spring-toast: cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+:root {
+  --dur-press: 160ms;
+  --dur-hover: 150ms;
+  --dur-menu-in: 190ms;
+  --dur-menu-out: 110ms;
+  --dur-dialog-in: 340ms;
+  --dur-dialog-out: 160ms;
+  --dur-panel-in: 320ms;
+  --dur-panel-out: 180ms;
+  --dur-toast-in: 420ms;
+  --scale-press: 0.97;
+  --scale-menu: 0.93;
+  --scale-dialog: 0.9;
+  --shift-sheet: 100%;
+  --shift-drawer: -100%;
+}
+
+@utility pressable {
+  transition: transform var(--dur-press) var(--ease-out), background-color var(--dur-hover) ease, color var(--dur-hover) ease, opacity var(--dur-hover) ease;
+  &:active:not(:disabled):not([aria-disabled="true"]) { transform: scale(var(--scale-press)); }
+}
+@utility motion-popup {
+  transform-origin: var(--transform-origin);
+  transition: opacity var(--dur-menu-in) var(--ease-out), transform var(--dur-menu-in) var(--ease-out);
+  &[data-starting-style], &[data-ending-style] { opacity: 0; transform: scale(var(--scale-menu)); }
+  &[data-ending-style] { transition-duration: var(--dur-menu-out); }
+  &[data-instant] { transition-duration: 0ms; }
+}
+@utility motion-dialog {
+  transition: opacity var(--dur-dialog-in) var(--ease-out), transform var(--dur-dialog-in) var(--ease-spring);
+  &[data-starting-style], &[data-ending-style] { opacity: 0; transform: scale(var(--scale-dialog)); }
+  &[data-ending-style] { transition: opacity var(--dur-dialog-out) var(--ease-out), transform var(--dur-dialog-out) var(--ease-out); }
+}
+@utility motion-backdrop {
+  transition: opacity var(--dur-dialog-in) ease;
+  &[data-starting-style], &[data-ending-style] { opacity: 0; }
+  &[data-ending-style] { transition-duration: var(--dur-dialog-out); }
+}
+@utility motion-sheet {
+  transition: transform var(--dur-panel-in) var(--ease-drawer), opacity var(--dur-panel-in) var(--ease-out);
+  &[data-starting-style], &[data-ending-style] { opacity: 0; transform: translateY(var(--shift-sheet)); }
+  &[data-ending-style] { transition-duration: var(--dur-panel-out); }
+}
+@utility motion-drawer {
+  transition: transform var(--dur-panel-in) var(--ease-drawer), opacity var(--dur-panel-in) var(--ease-out);
+  &[data-starting-style], &[data-ending-style] { opacity: 0; transform: translateX(var(--shift-drawer)); }
+  &[data-ending-style] { transition-duration: var(--dur-panel-out); }
+}
+@utility motion-breathe {
+  animation: breathe 2.4s ease-in-out infinite;
+}
+@keyframes breathe {
+  0%, 100% { opacity: 0; transform: scale(0.985); }
+  50% { opacity: 0.6; transform: scale(1); }
+}
+
+/* Unlayered on purpose: it must beat the layered utilities above */
+@media (prefers-reduced-motion: reduce) {
+  :root { --scale-press: 1; --scale-menu: 1; --scale-dialog: 1; --shift-sheet: 0%; --shift-drawer: 0%; }
+  .motion-breathe { animation: none; opacity: 0.5; }
+}
