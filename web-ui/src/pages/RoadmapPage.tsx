@@ -118,7 +118,7 @@ export default function RoadmapPage() {
   const pagination: PaginationParams = { page, size: 20, sort };
   const { data: pageData, isLoading, isError, refetch } = useEpics(undefined, pagination, readyOnly, priority, milestoneFilter);
   const epics = pageData?.content;
-  const status = listStatus({ isLoading, isError: isError && !pageData }, epics?.length === 0);
+  const status = listStatus({ isLoading, isError, data: pageData }, epics?.length === 0);
   useRoadmapSubscription();
 
   return (

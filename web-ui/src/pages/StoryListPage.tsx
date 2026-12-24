@@ -33,7 +33,7 @@ export default function StoryListPage() {
   const pagination: PaginationParams = { page, size: PAGE_SIZE };
   const { data: pageData, isLoading, isError, refetch } = useAllStories(undefined, pagination);
   const stories = pageData?.content;
-  const status = listStatus({ isLoading, isError: isError && !pageData }, stories?.length === 0);
+  const status = listStatus({ isLoading, isError, data: pageData }, stories?.length === 0);
   useRoadmapSubscription();
 
   return (

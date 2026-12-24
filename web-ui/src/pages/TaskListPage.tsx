@@ -30,7 +30,7 @@ export default function TaskListPage() {
   const pagination: PaginationParams = { page, size: PAGE_SIZE };
   const { data: pageData, isLoading, isError, refetch } = useAllTasks(undefined, pagination);
   const tasks = pageData?.content;
-  const status = listStatus({ isLoading, isError: isError && !pageData }, tasks?.length === 0);
+  const status = listStatus({ isLoading, isError, data: pageData }, tasks?.length === 0);
   useRoadmapSubscription();
 
   return (

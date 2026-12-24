@@ -7,10 +7,11 @@ const empty = { title: "Nothing", "data-testid": "empty" };
 
 describe("listStatus", () => {
   it.each([
-    [{ isLoading: true, isError: true }, true, "loading"],
-    [{ isLoading: false, isError: true }, true, "error"],
-    [{ isLoading: false, isError: false }, true, "empty"],
-    [{ isLoading: false, isError: false }, false, "ready"],
+    [{ isLoading: true, isError: true, data: undefined }, true, "loading"],
+    [{ isLoading: false, isError: true, data: undefined }, true, "error"],
+    [{ isLoading: false, isError: true, data: [1] }, false, "ready"],
+    [{ isLoading: false, isError: false, data: [] }, true, "empty"],
+    [{ isLoading: false, isError: false, data: [1] }, false, "ready"],
   ] as const)("%j empty=%s -> %s", (q, isEmpty, want) => {
     expect(listStatus(q, isEmpty)).toBe(want);
   });

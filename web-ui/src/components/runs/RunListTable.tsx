@@ -70,7 +70,7 @@ export default function RunListTable({ status }: RunListTableProps) {
   const { data: pageData, isLoading, isError, error, refetch } = useRuns(status, undefined, pagination);
 
   const runs = pageData?.content;
-  const listState = listStatus({ isLoading, isError }, runs?.length === 0);
+  const listState = listStatus({ isLoading, isError, data: pageData }, runs?.length === 0);
 
   return (
     <div data-testid="run-list-table">

@@ -81,7 +81,7 @@ function AtRiskDrillDownRow({ milestoneId }: { milestoneId: string }) {
 export default function MilestonesPage() {
   const { data: milestonesPage, isLoading, isError, refetch } = useMilestones();
   const milestones = milestonesPage?.content ?? [];
-  const status = listStatus({ isLoading, isError: isError && !milestonesPage }, milestones.length === 0);
+  const status = listStatus({ isLoading, isError, data: milestonesPage }, milestones.length === 0);
   const { data: projects } = useSoftwareProjects();
   const projectNameById = new Map((projects ?? []).map((p) => [p.id, p.name]));
 

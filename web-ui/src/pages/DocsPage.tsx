@@ -1,7 +1,6 @@
 import { Link, useParams } from "react-router";
 import { BookOpen, ArrowLeft } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
-import EmptyState from "@/components/ui/EmptyState";
 import { ListState, listStatus } from "@/components/ui/ListState";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import PageHeader from "@/components/layout/PageHeader";
@@ -13,27 +12,23 @@ function DocsListView() {
   const sorted = (docs ?? []).slice().sort((a, b) => a.order - b.order);
 
   return (
-    <ListState
-      status={listStatus({ isLoading, isError }, false)}
-      loading={
-        <div className="space-y-2">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <Skeleton key={i} className="h-10 w-full" />
-          ))}
-        </div>
-      }
-      error="Failed to load documentation. Please try again."
-      onRetry={() => void refetch()}
-      empty={{ title: "No documentation pages found." }}
-    >
-      <div>
-        <PageHeader data-testid="docs-heading" title="Documentation" />
-        {sorted.length === 0 ? (
-          <div className="mt-6">
-            <EmptyState variant="compact" title="No documentation pages found." />
-          </div>
-        ) : (
-          <ul className="mt-6 space-y-2">
+    <div>
+      <PageHeader data-testid="docs-heading" title="Documentation" />
+      <div className="mt-6">
+        <ListState
+          status={listStatus({ isLoading, isError, data: docs }, sorted.length === 0)}
+          loading={
+            <div className="space-y-2">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <Skeleton key={i} className="h-10 w-full" />
+              ))}
+            </div>
+          }
+          error="Failed to load documentation. Please try again."
+          onRetry={() => void refetch()}
+          empty={{ title: "No documentation pages found." }}
+        >
+          <ul className="space-y-2">
             {sorted.map((doc) => (
               <li key={doc.slug}>
                 <Link
@@ -52,9 +47,9 @@ function DocsListView() {
               </li>
             ))}
           </ul>
-        )}
+        </ListState>
       </div>
-    </ListState>
+    </div>
   );
 }
 

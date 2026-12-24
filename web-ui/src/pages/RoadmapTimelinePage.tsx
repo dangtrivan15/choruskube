@@ -76,7 +76,7 @@ export default function RoadmapTimelinePage() {
       <div className="relative flex flex-1 overflow-hidden">
         <div className="relative flex-1 overflow-hidden">
           <ListState
-            status={listStatus({ isLoading, isError: isError && !data }, !data || data.epics.length === 0)}
+            status={listStatus({ isLoading, isError, data }, !data || data.epics.length === 0)}
             error="Failed to load epics."
             onRetry={() => void refetch()}
             empty={{

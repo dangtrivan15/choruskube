@@ -53,7 +53,7 @@ export default function RepoGroupsTab() {
   const repoNameById = new Map(repos.map((r) => [r.id, repoDisplayName(r.url)]));
 
   const visibleGroups = groups ?? [];
-  const status = listStatus({ isLoading, isError: isError && !groups }, visibleGroups.length === 0);
+  const status = listStatus({ isLoading, isError, data: groups }, visibleGroups.length === 0);
 
   const createMut = useCreateRepoGroup();
   const deleteMut = useDeleteRepoGroup();

@@ -66,7 +66,7 @@ export default function ApprovalsPage() {
       </PageHeader>
 
       <ListState
-        status={listStatus({ isLoading, isError }, gates?.length === 0)}
+        status={listStatus({ isLoading, isError, data: pageData }, gates?.length === 0)}
         loading={
           <div className="space-y-4">
             {[1, 2, 3].map((i) => (

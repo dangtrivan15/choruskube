@@ -38,7 +38,7 @@ export default function RepositoriesTab() {
   const pagination: PaginationParams = { page, size: 20 };
   const { data: pageData, isLoading, isError, refetch } = useGitRepos(pagination);
   const repos = pageData?.content;
-  const status = listStatus({ isLoading, isError: isError && !pageData }, repos?.length === 0);
+  const status = listStatus({ isLoading, isError, data: pageData }, repos?.length === 0);
 
   const deleteGitRepo = useDeleteGitRepo();
   const [editingRepo, setEditingRepo] = useState<GitRepoResponse | null>(null);

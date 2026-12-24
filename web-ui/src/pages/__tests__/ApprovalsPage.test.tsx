@@ -78,6 +78,33 @@ describe("ApprovalsPage", () => {
     expect(screen.getByText(/Failed to load pending approvals/)).toBeInTheDocument();
   });
 
+  it("keeps cached gate cards when a background refetch fails", () => {
+    mockUsePendingGates.mockReturnValue({
+      data: { content: [
+        {
+          nodeExecutionId: "exec-1",
+          runId: "run-1",
+          runStatus: "awaiting_human",
+          runName: "Code Review Workflow",
+          nodeLabel: "Human Review",
+          iteration: 1,
+          timeoutSeconds: 3600,
+          waitingSince: new Date(Date.now() - 300_000).toISOString(),
+          status: "awaiting_human",
+          predecessorOutputs: [],
+        },
+      ], totalElements: 1, totalPages: 1, number: 0, size: 20, first: true, last: true, empty: false },
+      isLoading: false,
+      isError: true,
+    });
+
+    renderWithProviders(<ApprovalsPage />);
+
+    expect(screen.getByText("Human Review")).toBeInTheDocument();
+    expect(screen.getByText("Approve")).toBeInTheDocument();
+    expect(screen.queryByText(/Failed to load pending approvals/)).not.toBeInTheDocument();
+  });
+
   it("shows empty state when no pending gates", () => {
     mockUsePendingGates.mockReturnValue({
       data: { content: [], totalElements: 0, totalPages: 1, number: 0, size: 20, first: true, last: true, empty: true },

@@ -8,13 +8,14 @@ import { TableEmptyRow } from "@/components/ui/table";
 
 export type ListStatus = "loading" | "error" | "empty" | "ready";
 
-// Loading wins over error, error over empty: a failed load must never read as empty.
+// Loading beats error, error beats empty: a failed load never reads as empty.
+// Error needs no cached data, so a failed background refetch keeps the rows already shown.
 export function listStatus(
-  query: { isLoading: boolean; isError: boolean },
+  query: { isLoading: boolean; isError: boolean; data: unknown },
   isEmpty: boolean,
 ): ListStatus {
   if (query.isLoading) return "loading";
-  if (query.isError) return "error";
+  if (query.isError && query.data === undefined) return "error";
   if (isEmpty) return "empty";
   return "ready";
 }
