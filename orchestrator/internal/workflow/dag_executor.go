@@ -538,8 +538,9 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 
 			// Also listen for human-decision signals for failed human nodes.
 			// If a human gate timed out but the user later clicks approve,
-			// the signal arrives on the original exec's channel. We treat it
-			// as "retry this node with the supplied decision".
+			// the signal arrives on the original exec's channel. A late final
+			// decision retries the node with that decision pre-applied; a late
+			// approval retries it undecided, reopening the gate for a new one.
 			for _, fid := range failedNodeIDs {
 				failedID := fid // capture loop variable
 				failedTracker := nodes[failedID]
@@ -569,6 +570,27 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 						},
 					).Get(ctx, &execID); err != nil {
 						logger.Error("Failed to create retry node execution", "error", err)
+						return
+					}
+
+					// Pre-decided, an approval would complete the gate without its finalize steps:
+					// no pull request merged, no Task set seeded. A history recorded before this
+					// marker must keep the pre-decided retry's commands.
+					if signal.ApprovalID != "" &&
+						workflow.GetVersion(ctx, lateApprovalReopensGateChange, workflow.DefaultVersion, 1) >= 1 {
+						nodes[failedID] = &nodeTracker{
+							status:      "pending",
+							execID:      execID,
+							iteration:   newIteration,
+							reviewPass:  failedTracker.reviewPass,
+							activatedAt: failedTracker.activatedAt,
+						}
+						workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
+							activity.WriteExecutionLogParams{
+								RunID: params.RunID, NodeExecutionID: execID, Level: "info",
+								Message: fmt.Sprintf("Gate retried by a late approval; awaiting a new decision (iteration %d)", newIteration),
+							},
+						).Get(ctx, nil)
 						return
 					}
 
@@ -2166,6 +2188,10 @@ const gateIssuesOnWorkerChange = "gate-issues-on-worker"
 // heldClaimFailsNodeChange is the version marker of a gate-open held-approval claim that gives
 // up: at DefaultVersion the gate keeps waiting, at version 1 the gate's node fails.
 const heldClaimFailsNodeChange = "held-claim-fails-node"
+
+// lateApprovalReopensGateChange is the version marker of a late approval on a timed-out gate: at
+// DefaultVersion the retry is pre-decided by it, at version 1 the retry reopens the gate undecided.
+const lateApprovalReopensGateChange = "late-approval-reopens-gate"
 
 // asyncFinalizeMode is the finalize_mode a human gate is opened with; the API refuses to
 // finalize an approval on a gate it did not write this marker onto.
