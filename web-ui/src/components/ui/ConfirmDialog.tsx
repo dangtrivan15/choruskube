@@ -37,8 +37,15 @@ export function ConfirmDialog({
   tone = "destructive",
   confirmTestId,
 }: ConfirmDialogProps) {
+  // A sent request can't be recalled, and a caller's reset-on-close would drop its mutate
+  // onSuccess (say, the navigate off a deleted item), so nothing closes the dialog while pending.
+  function requestOpenChange(next: boolean) {
+    if (!next && pending) return;
+    onOpenChange(next);
+  }
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
@@ -46,7 +53,7 @@ export function ConfirmDialog({
         </DialogHeader>
         <DialogFooter>
           {error && <DialogError>{error}</DialogError>}
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" disabled={pending} onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button
