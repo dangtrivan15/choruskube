@@ -1,5 +1,6 @@
 package com.choruskube.core.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -13,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.choruskube.core.config.WorkerAuthFilter;
+import com.choruskube.core.dto.InternalWriteLogRequest;
 import com.choruskube.core.dto.JobSecretHashResponse;
 import com.choruskube.core.dto.NodeExecutionResponse;
 import com.choruskube.core.exception.ForbiddenException;
@@ -24,6 +26,7 @@ import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.test.web.servlet.MockMvc;
@@ -156,6 +159,28 @@ class WorkerNodeExecutionControllerTest {
 
         verify(authorizer).requireMayActOn("ckw_abc", runId);
         verify(runService).writeExecutionLog(eq(runId), eq(nodeExecId), any());
+    }
+
+    @Test
+    void writeExecutionLog_ignoresACallerSuppliedId() throws Exception {
+        UUID callerId = UUID.randomUUID();
+        ArgumentCaptor<InternalWriteLogRequest> captor = ArgumentCaptor.forClass(InternalWriteLogRequest.class);
+
+        mvc.perform(post(path("/logs"))
+                        .requestAttr(WorkerAuthFilter.FLEET_TOKEN_ATTRIBUTE, "ckw_abc")
+                        .contentType("application/json")
+                        .content("{\"id\":\"" + callerId + "\",\"level\":\"info\",\"message\":\"first\"}"))
+                .andExpect(status().isCreated());
+        mvc.perform(post(path("/logs"))
+                        .requestAttr(WorkerAuthFilter.FLEET_TOKEN_ATTRIBUTE, "ckw_abc")
+                        .contentType("application/json")
+                        .content("{\"id\":\"" + callerId + "\",\"level\":\"info\",\"message\":\"second\"}"))
+                .andExpect(status().isCreated());
+
+        verify(runService, Mockito.times(2)).writeExecutionLog(eq(runId), eq(nodeExecId), captor.capture());
+        for (InternalWriteLogRequest forwarded : captor.getAllValues()) {
+            assertThat(forwarded.id()).isNull();
+        }
     }
 
     @Test

@@ -14,7 +14,8 @@ import (
 
 // fakeObjectStore is a test double for the object storage ObjectStore
 type fakeObjectStore struct {
-	objects map[string][]byte
+	objects  map[string][]byte
+	putCalls int
 }
 
 func newFakeObjectStore() *fakeObjectStore {
@@ -22,6 +23,7 @@ func newFakeObjectStore() *fakeObjectStore {
 }
 
 func (f *fakeObjectStore) PutObject(_ context.Context, key string, data []byte) error {
+	f.putCalls++
 	f.objects[key] = data
 	return nil
 }
@@ -301,6 +303,54 @@ func TestAppendRunLog_DeterministicAcrossRetries(t *testing.T) {
 
 	key := "runs/" + runID.String() + "/run_log.md"
 	assert.Equal(t, storeA.objects[key], storeB.objects[key])
+}
+
+// TestAppendRunLog_RepeatAppendsOnce proves a Temporal retry of this step -- the same params
+// appended twice -- leaves one entry and never calls PutObject a second time.
+func TestAppendRunLog_RepeatAppendsOnce(t *testing.T) {
+	store := newFakeObjectStore()
+	acts := &Activities{objectStoreClient: store}
+	runID := uuid.New()
+
+	acts.InitRunLog(withWorkflowRunID(t, runID), InitRunLogParams{RunID: runID})
+	params := AppendRunLogParams{
+		RunID: runID, NodeLabel: "implement", Status: "completed", Iteration: 1, Result: "ok",
+	}
+
+	require.NoError(t, acts.AppendRunLog(withWorkflowRunID(t, runID), params))
+	putsAfterFirst := store.putCalls
+
+	require.NoError(t, acts.AppendRunLog(withWorkflowRunID(t, runID), params))
+
+	assert.Equal(t, putsAfterFirst, store.putCalls, "a repeat of the same entry must not write again")
+	key := "runs/" + runID.String() + "/run_log.md"
+	content := string(store.objects[key])
+	assert.Equal(t, 1, strings.Count(content, "## implement (completed"))
+}
+
+// TestAppendRunLog_SameEntryAfterAnotherIsAppended proves the dedup check is "matches the log's
+// current end", not "appears anywhere in the log": a genuine repeat of an earlier entry's exact
+// content, once something else has been appended after it, is still a new entry and must land.
+func TestAppendRunLog_SameEntryAfterAnotherIsAppended(t *testing.T) {
+	store := newFakeObjectStore()
+	acts := &Activities{objectStoreClient: store}
+	runID := uuid.New()
+
+	acts.InitRunLog(withWorkflowRunID(t, runID), InitRunLogParams{RunID: runID})
+	first := AppendRunLogParams{
+		RunID: runID, NodeLabel: "A", Status: "completed", Iteration: 1, Result: "ok",
+	}
+	second := AppendRunLogParams{
+		RunID: runID, NodeLabel: "B", Status: "completed", Iteration: 1, Result: "done",
+	}
+
+	require.NoError(t, acts.AppendRunLog(withWorkflowRunID(t, runID), first))
+	require.NoError(t, acts.AppendRunLog(withWorkflowRunID(t, runID), second))
+	require.NoError(t, acts.AppendRunLog(withWorkflowRunID(t, runID), first))
+
+	key := "runs/" + runID.String() + "/run_log.md"
+	content := string(store.objects[key])
+	assert.Equal(t, 2, strings.Count(content, "## A (completed"))
 }
 
 func TestAppendRunLog_MultipleEntries(t *testing.T) {
