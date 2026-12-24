@@ -8,7 +8,7 @@ import { useExtensions } from "@/ExtensionsContext";
 import { cn } from "@/lib/utils";
 import type { NavItem } from "@/extensions";
 
-// R9 copy: ported from Sidebar.tsx until Sidebar is deleted; keep one.
+// Copy of Sidebar.tsx; delete this or that one when Sidebar goes.
 // Core nav items only. Injected extensions contribute their own nav items via
 // AppExtensions.navItems — core does not name or gate them.
 const coreNavItems: NavItem[] = [
@@ -49,7 +49,7 @@ export default function NavMenu({ variant, open = false, instant = false, handle
   const { actingAsPlatformAdmin, organizationId } = useAuth();
   const { navItems: injectedNavItems, showSaaSNudge } = useExtensions();
 
-  // R9 copy: resolution ported from Sidebar.tsx. Each item's target is a string, or a function of
+  // Copied from Sidebar.tsx. Each item's target is a string, or a function of
   // runtime context for per-org links; items whose target is unset are dropped.
   const navCtx = { organizationId };
   const visibleItems = [...coreNavItems, ...(injectedNavItems ?? [])]

@@ -11,7 +11,7 @@ import {
 import { login } from "@/lib/oidc";
 
 /**
- * R9 copy: ported from Sidebar.tsx until Sidebar is deleted; keep one.
+ * Copy of Sidebar.tsx; delete this or that one when Sidebar goes.
  * Silent-reauth helper for switching the active organization. Mirrors
  * `OrgPicker`'s handler so both paths have identical fallback behaviour when
  * the SSO session has expired. TODO(multi-org): factor into a shared helper

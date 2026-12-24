@@ -29,7 +29,7 @@ export default function AccountMenu() {
         <span className="hidden max-w-32 truncate lg:inline">{username}</span>
         <UserRound className="size-4 lg:hidden" aria-hidden />
         {isAuthEnabled() && role && (
-          // R9 copy: role-badge mapping ported from Sidebar.tsx until Sidebar is deleted; keep one.
+          // Copy of the Sidebar.tsx role mapping; keep one.
           <Badge
             data-testid="sidebar-role-badge"
             variant={role === "org-admin" ? "default" : role === "operator" ? "secondary" : "outline"}
