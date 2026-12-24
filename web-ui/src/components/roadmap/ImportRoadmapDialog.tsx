@@ -8,8 +8,10 @@ import { ApiError, apiErrorMessage } from "@/lib/api";
 import type { RoadmapImportResponse } from "@/lib/types";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
+  DialogError,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -174,7 +176,7 @@ export default function ImportRoadmapDialog({ open, onOpenChange }: Props) {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto py-2 flex flex-col gap-4 -mx-4 px-4">
+        <DialogBody>
           <div className="flex flex-col gap-2">
             <label className="text-sm font-medium">
               Software Project <span className="text-destructive">*</span>
@@ -265,10 +267,10 @@ export default function ImportRoadmapDialog({ open, onOpenChange }: Props) {
               </ul>
             </div>
           )}
-        </div>
+        </DialogBody>
 
         <DialogFooter>
-          {failure && <p className="text-sm text-destructive mr-auto">{failure}</p>}
+          {failure && <DialogError>{failure}</DialogError>}
           <Button
             variant="outline"
             data-testid="import-roadmap-validate"

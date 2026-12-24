@@ -110,9 +110,18 @@ describe("EditTaskDialog", () => {
     renderWithProviders(
       <EditTaskDialog task={makeTask()} open={true} onOpenChange={() => {}} />
     );
-    expect(screen.getByTestId("edit-task-error")).toHaveTextContent(
-      "Can only update tasks in backlog status"
+    const error = screen.getByTestId("edit-task-error");
+    expect(error).toHaveTextContent("Can only update tasks in backlog status");
+    expect(error).toHaveAttribute("role", "alert");
+    expect(error).toHaveAttribute("data-slot", "dialog-error");
+  });
+
+  it("shows no alert before a submit fails", () => {
+    renderWithProviders(
+      <EditTaskDialog task={makeTask()} open={true} onOpenChange={() => {}} />
     );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByTestId("edit-task-error")).toBeNull();
   });
 
   it("falls back to a generic message for a non-409 / non-string-body error", () => {

@@ -7,8 +7,10 @@ import { Textarea } from "@/components/ui/textarea";
 import type { Priority } from "@/lib/types";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
+  DialogError,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -65,7 +67,7 @@ export default function CreateStoryDialog({ epicId, open, onOpenChange }: Props)
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto py-2 flex flex-col gap-4 -mx-4 px-4">
+        <DialogBody>
           <div className="flex flex-col gap-1">
             <label htmlFor="story-title" className="text-sm font-medium">
               Title <span className="text-destructive">*</span>
@@ -101,13 +103,13 @@ export default function CreateStoryDialog({ epicId, open, onOpenChange }: Props)
               testId="create-story-priority-select"
             />
           </div>
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           {createStory.isError && (
-            <p className="text-sm text-destructive mr-auto">
+            <DialogError>
               Failed to create story.
-            </p>
+            </DialogError>
           )}
           <Button
             data-testid="create-story-submit"

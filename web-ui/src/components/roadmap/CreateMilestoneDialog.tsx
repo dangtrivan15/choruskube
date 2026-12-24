@@ -7,8 +7,10 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
+  DialogError,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -75,7 +77,7 @@ export default function CreateMilestoneDialog({ open, onOpenChange }: Props) {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto py-2 flex flex-col gap-4 -mx-4 px-4">
+        <DialogBody>
           <div className="flex flex-col gap-1">
             <label htmlFor="milestone-name" className="text-sm font-medium">
               Name <span className="text-destructive">*</span>
@@ -122,11 +124,11 @@ export default function CreateMilestoneDialog({ open, onOpenChange }: Props) {
               testId="create-milestone-target-date"
             />
           </div>
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           {createMilestone.isError && (
-            <p className="text-sm text-destructive mr-auto">Failed to create milestone.</p>
+            <DialogError>Failed to create milestone.</DialogError>
           )}
           <Button
             data-testid="create-milestone-submit"

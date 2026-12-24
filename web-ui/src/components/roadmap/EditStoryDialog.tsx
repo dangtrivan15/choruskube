@@ -7,7 +7,9 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
+  DialogError,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -70,7 +72,7 @@ export default function EditStoryDialog({ story, open, onOpenChange }: Props) {
           <DialogTitle>Edit Story</DialogTitle>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto py-2 flex flex-col gap-4 -mx-4 px-4">
+        <DialogBody>
           <div className="flex flex-col gap-1">
             <label htmlFor="edit-story-title" className="text-sm font-medium">
               Title <span className="text-destructive">*</span>
@@ -95,13 +97,13 @@ export default function EditStoryDialog({ story, open, onOpenChange }: Props) {
               rows={4}
             />
           </div>
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           {errorText && (
-            <p data-testid="edit-story-error" className="text-sm text-destructive mr-auto">
+            <DialogError data-testid="edit-story-error">
               {errorText}
-            </p>
+            </DialogError>
           )}
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
