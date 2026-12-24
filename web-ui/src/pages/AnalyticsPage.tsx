@@ -8,6 +8,7 @@ import {
   useRoadmapStatusCounts,
   useRoadmapThroughput,
 } from "@/hooks/useAnalytics";
+import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import PeriodSelector from "@/components/analytics/PeriodSelector";
 import StatCard from "@/components/analytics/StatCard";
@@ -58,10 +59,10 @@ export default function AnalyticsPage() {
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4 lg:grid-cols-7">
         {overviewLoading ? (
           Array.from({ length: 7 }).map((_, i) => (
-            <div key={i} className="rounded-lg border p-4">
+            <Card key={i} className="p-4">
               <Skeleton className="mb-2 h-3 w-20" />
               <Skeleton className="h-7 w-16" />
-            </div>
+            </Card>
           ))
         ) : overview ? (
           <>
@@ -86,14 +87,14 @@ export default function AnalyticsPage() {
       </div>
 
       {/* Run Trend Chart */}
-      <div className="rounded-lg border bg-popover p-4 shadow-sm">
+      <Card className="p-4">
         <h2 className="mb-4 text-sm font-medium text-muted-foreground">Run Trend</h2>
         {trendLoading ? (
           <Skeleton className="h-64 w-full" />
         ) : trend ? (
           <RunTrendChart points={trend.points} />
         ) : null}
-      </div>
+      </Card>
 
       {/* Two-column: Templates & Bottlenecks */}
       <div className="grid gap-6 lg:grid-cols-2">
@@ -104,14 +105,14 @@ export default function AnalyticsPage() {
           actually take effect. Without it, the table's intrinsic width
           inflates the grid track and the page scrolls horizontally.
         */}
-        <div className="min-w-0 rounded-lg border bg-card p-4">
+        <Card className="min-w-0 p-4">
           <h2 className="mb-4 text-sm font-medium text-muted-foreground">Templates</h2>
           {templatesLoading ? (
             <Skeleton className="h-32 w-full" />
           ) : templates ? (
             <TemplateTable templates={templates.templates} />
           ) : null}
-        </div>
+        </Card>
 
         {/* Bottleneck Chart */}
         {/*
@@ -119,28 +120,28 @@ export default function AnalyticsPage() {
           at the column's 1fr share instead of being inflated by the chart's
           own min-content width.
         */}
-        <div className="min-w-0 rounded-lg border bg-popover p-4 shadow-sm">
+        <Card className="min-w-0 p-4">
           <h2 className="mb-4 text-sm font-medium text-muted-foreground">Bottlenecks</h2>
           {bottlenecksLoading ? (
             <Skeleton className="h-72 w-full" />
           ) : bottlenecks ? (
             <BottleneckChart bottlenecks={bottlenecks.bottlenecks} />
           ) : null}
-        </div>
+        </Card>
       </div>
 
       {/* Node Analytics */}
-      <div className="rounded-lg border bg-card p-4">
+      <Card className="p-4">
         <h2 className="mb-4 text-sm font-medium text-muted-foreground">Node Executions</h2>
         {nodesLoading ? (
           <Skeleton className="h-32 w-full" />
         ) : nodes ? (
           <NodeTable nodes={nodes.nodes} />
         ) : null}
-      </div>
+      </Card>
 
       {/* Roadmap Analytics */}
-      <div className="rounded-lg border bg-popover p-4 shadow-sm">
+      <Card className="p-4">
         <h2 className="mb-4 text-sm font-medium text-muted-foreground">Roadmap</h2>
         <div className="grid gap-6 lg:grid-cols-2">
           {/* Status Counts */}
@@ -149,10 +150,10 @@ export default function AnalyticsPage() {
             {statusCountsLoading ? (
               <div className="grid grid-cols-3 gap-3">
                 {Array.from({ length: 3 }).map((_, i) => (
-                  <div key={i} className="rounded-lg border p-3">
+                  <Card key={i} className="p-3">
                     <Skeleton className="mb-2 h-3 w-16" />
                     <Skeleton className="h-6 w-10" />
-                  </div>
+                  </Card>
                 ))}
               </div>
             ) : statusCounts ? (
@@ -181,7 +182,7 @@ export default function AnalyticsPage() {
             ) : null}
           </div>
         </div>
-      </div>
+      </Card>
     </PageShell>
   );
 }

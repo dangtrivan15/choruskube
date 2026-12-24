@@ -1,6 +1,7 @@
 import { useCurrentOrg } from "@/hooks/useCurrentOrg";
 import { useUsageSummary } from "@/hooks/useUsage";
 import { ListState, listStatus } from "@/components/ui/ListState";
+import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { STATUS_TONE_CLASSES } from "@/lib/statusColors";
 import StatusCallout from "@/components/ui/StatusCallout";
@@ -41,7 +42,7 @@ function QuotaBar({ title, current, limit, subtitle }: QuotaBarProps) {
   const isUnlimited = limit <= 0;
   const pct = isUnlimited ? 0 : percentage(current, limit);
   return (
-    <div className="rounded-lg border bg-card p-4" data-testid={`quota-${title.toLowerCase().replace(/\s+/g, "-")}`}>
+    <Card className="p-4" data-testid={`quota-${title.toLowerCase().replace(/\s+/g, "-")}`}>
       <div className="flex items-center justify-between">
         <p className="text-sm font-medium text-muted-foreground">{title}</p>
         {!isUnlimited && pct >= 80 && (
@@ -66,7 +67,7 @@ function QuotaBar({ title, current, limit, subtitle }: QuotaBarProps) {
         />
       </div>
       {subtitle && <p className="mt-1 text-xs text-muted-foreground">{subtitle}</p>}
-    </div>
+    </Card>
   );
 }
 
@@ -83,11 +84,11 @@ export default function UsageDashboard() {
     return (
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="rounded-lg border p-4">
+          <Card key={i} className="p-4">
             <Skeleton className="mb-2 h-3 w-24" />
             <Skeleton className="mb-2 h-6 w-16" />
             <Skeleton className="h-2 w-full" />
-          </div>
+          </Card>
         ))}
       </div>
     );
@@ -95,7 +96,7 @@ export default function UsageDashboard() {
 
   return (
     <>
-      <div className="rounded-lg border bg-card p-4">
+      <Card className="p-4">
         <h2 className="mb-4 text-sm font-medium text-muted-foreground">Resource Usage</h2>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <QuotaBar
@@ -121,8 +122,8 @@ export default function UsageDashboard() {
             subtitle={`Since ${new Date(data.monthlyNodeExecutions.periodStart).toLocaleDateString()}`}
           />
         </div>
-      </div>
-      <div className="mt-6 rounded-lg border bg-card p-4">
+      </Card>
+      <Card className="mt-6 p-4">
         <h2 className="mb-4 text-sm font-medium text-muted-foreground">
           Cluster Resources
           {data.k8sAggregate && !data.k8sAggregate.enforced && (
@@ -153,7 +154,7 @@ export default function UsageDashboard() {
             </p>
           </StatusCallout>
         )}
-      </div>
+      </Card>
     </>
   );
 }
