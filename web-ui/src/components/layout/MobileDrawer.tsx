@@ -12,11 +12,11 @@ export default function MobileDrawer({ open, onOpenChange, children }: MobileDra
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Backdrop
-          className="fixed inset-0 z-50 bg-black/40 transition-opacity duration-200 data-open:opacity-100 data-closed:opacity-0"
+          className="fixed inset-0 z-50 bg-backdrop motion-backdrop"
         />
         <DialogPrimitive.Popup
           aria-label="Navigation"
-          className="fixed inset-y-0 left-0 z-50 w-72 bg-sidebar shadow-lg transition-transform duration-200 ease-in-out will-change-transform data-open:translate-x-0 data-closed:-translate-x-full"
+          className="fixed inset-y-0 left-0 z-50 w-72 bg-popover shadow-overlay motion-drawer"
         >
           <DialogPrimitive.Title className="sr-only">
             Navigation menu

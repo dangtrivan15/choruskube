@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
 
@@ -241,21 +240,30 @@
    `[data-sonner-toaster][data-sonner-theme='…']` (0,2,0), or toasts silently
    fall back to its palette. */
 :root [data-sonner-toaster][data-sonner-theme] {
+  --normal-bg: var(--popover);
+  --normal-border: transparent;
+  --normal-text: var(--popover-foreground);
+
   --success-bg: color-mix(in oklab, var(--status-success) 12%, var(--popover));
-  --success-border: color-mix(in oklab, var(--status-success) 40%, var(--popover));
+  --success-border: transparent;
   --success-text: var(--popover-foreground);
 
   --info-bg: color-mix(in oklab, var(--status-info) 12%, var(--popover));
-  --info-border: color-mix(in oklab, var(--status-info) 40%, var(--popover));
+  --info-border: transparent;
   --info-text: var(--popover-foreground);
 
   --warning-bg: color-mix(in oklab, var(--status-warning) 12%, var(--popover));
-  --warning-border: color-mix(in oklab, var(--status-warning) 40%, var(--popover));
+  --warning-border: transparent;
   --warning-text: var(--popover-foreground);
 
   --error-bg: color-mix(in oklab, var(--status-error) 12%, var(--popover));
-  --error-border: color-mix(in oklab, var(--status-error) 40%, var(--popover));
+  --error-border: transparent;
   --error-text: var(--popover-foreground);
+}
+
+:root [data-sonner-toaster] [data-sonner-toast] {
+  box-shadow: var(--elevation-overlay);
+  transition: transform var(--dur-toast-in) var(--ease-spring-toast), opacity 400ms ease, height 400ms ease, box-shadow 200ms ease;
 }
 
 :root [data-sonner-toast][data-type='success'] [data-icon] {

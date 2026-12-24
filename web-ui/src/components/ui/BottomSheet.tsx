@@ -39,7 +39,7 @@ export default function BottomSheet({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/40 transition-opacity duration-200 data-open:opacity-100 data-closed:opacity-0" />
+        <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-backdrop motion-backdrop" />
         <DialogPrimitive.Popup
           ref={popupRef}
           data-testid={dataTestId}
@@ -47,9 +47,9 @@ export default function BottomSheet({
           // Never the first tabbable element (which could be a feedback textarea) — the
           // close button when one exists, else the popup container itself.
           initialFocus={() => closeButtonRef.current ?? popupRef.current}
-          className="fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col rounded-t-xl border-t bg-background shadow-lg pb-[env(safe-area-inset-bottom)]"
+          className="fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col rounded-t-xl bg-popover text-popover-foreground shadow-overlay motion-sheet pb-[env(safe-area-inset-bottom)]"
         >
-          <div aria-hidden="true" className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-muted" />
+          <div aria-hidden="true" className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-wash-strong" />
           <div className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-2">
             <DialogPrimitive.Title className={cn("text-sm font-semibold", hideTitle && "sr-only")}>
               {title}

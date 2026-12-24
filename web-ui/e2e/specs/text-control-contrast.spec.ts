@@ -37,7 +37,7 @@ test.describe("text/control contrast — create-git-repo dialog", () => {
       }
 
       // 1. Open the git-repos surface and the create dialog. Its content is
-      // `bg-background`, opaque, so its computed background-color is safe to
+      // `bg-popover`, opaque, so its computed background-color is safe to
       // pass straight to contrastRatioRgb.
       await page.getByRole("link", { name: /software projects/i }).click();
       await page.waitForURL("**/git-repos");

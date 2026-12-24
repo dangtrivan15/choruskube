@@ -104,13 +104,22 @@ describe("toast bridge maps each rich-color type to its matching status token", 
     ["error", "error"],
   ];
 
-  it.each(TYPES)("--%s-bg and --%s-border reference --status-%s, --%s-text is the popover foreground", (type, token) => {
+  it.each(TYPES)("--%s-bg references --status-%s, --%s-border is transparent, --%s-text is the popover foreground", (type, token) => {
     const bgMatch = css.match(new RegExp(`--${type}-bg:\\s*([^;]+);`));
     const borderMatch = css.match(new RegExp(`--${type}-border:\\s*([^;]+);`));
     const textMatch = css.match(new RegExp(`--${type}-text:\\s*([^;]+);`));
     expect(bgMatch?.[1]).toContain(`--status-${token}`);
-    expect(borderMatch?.[1]).toContain(`--status-${token}`);
+    expect(borderMatch?.[1].trim()).toBe("transparent");
     expect(textMatch?.[1].trim()).toBe("var(--popover-foreground)");
+  });
+
+  it("the default toast is the popover tier, borderless, with the overlay shadow and spring transform", () => {
+    expect(css).toMatch(/--normal-bg:\s*var\(--popover\)/);
+    expect(css).toMatch(/--normal-border:\s*transparent/);
+    expect(css).toMatch(/--normal-text:\s*var\(--popover-foreground\)/);
+    const rule = css.match(/:root \[data-sonner-toaster\] \[data-sonner-toast\]\s*\{([^}]*)\}/);
+    expect(rule?.[1]).toContain("box-shadow: var(--elevation-overlay)");
+    expect(rule?.[1]).toContain("transform var(--dur-toast-in) var(--ease-spring-toast)");
   });
 
   it.each(TYPES)("has an icon rule using var(--status-%s)", (type, token) => {

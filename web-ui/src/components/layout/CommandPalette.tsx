@@ -151,15 +151,13 @@ export default function CommandPalette({
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Backdrop
-          className="fixed inset-0 z-50 bg-black/10 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"
+          className="fixed inset-0 z-50 bg-backdrop"
         />
         <DialogPrimitive.Popup
           className={cn(
             "fixed top-[20%] left-1/2 z-50 w-full max-w-lg -translate-x-1/2",
-            "rounded-xl bg-background text-sm ring-1 ring-foreground/10 shadow-lg",
-            "flex flex-col overflow-hidden",
-            "data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95",
-            "data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
+            "rounded-xl bg-popover text-sm text-popover-foreground shadow-overlay",
+            "flex flex-col overflow-hidden"
           )}
         >
           <DialogPrimitive.Title className="sr-only">
