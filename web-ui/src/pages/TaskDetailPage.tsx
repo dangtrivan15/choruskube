@@ -25,7 +25,6 @@ import EditTaskDialog from "@/components/roadmap/EditTaskDialog";
 import CloseTaskAsDeliveredDialog from "@/components/roadmap/CloseTaskAsDeliveredDialog";
 import LevelBadge from "@/components/roadmap/LevelBadge";
 import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
-import PageHeader from "@/components/layout/PageHeader";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 
 /**
@@ -161,7 +160,7 @@ export default function TaskDetailPage() {
         </p>
       )}
 
-      <div className="flex flex-wrap gap-2 pt-2 border-t">
+      <div className="flex flex-wrap gap-2 pt-2">
         {task.status === "backlog" && (
           <>
             <Authorized require="canOperate">
@@ -208,8 +207,10 @@ export default function TaskDetailPage() {
         <p className="text-sm text-destructive">Failed to complete.</p>
       )}
 
-      <div className="pt-4 border-t">
-        <PageHeader title="Run History" />
+      <div className="pt-4">
+        <SectionHeading as="h3" variant="title">
+          Run History
+        </SectionHeading>
         <div className="mt-4">
           <TaskRunHistoryList
             runs={runsPage?.content}

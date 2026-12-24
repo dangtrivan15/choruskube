@@ -38,7 +38,6 @@ import LevelBadge from "@/components/roadmap/LevelBadge";
 import StageBadge from "@/components/roadmap/StageBadge";
 import RollOutPrompt from "@/components/roadmap/RollOutPrompt";
 import EpicDependenciesSection from "@/components/roadmap/EpicDependenciesSection";
-import PageHeader from "@/components/layout/PageHeader";
 import { useNavigate } from "react-router";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 
@@ -235,7 +234,7 @@ export default function EpicDetailPage() {
       />
 
       {epic.progress.startedTasks === 0 && (
-        <div className="flex flex-wrap gap-2 pt-2 border-t">
+        <div className="flex flex-wrap gap-2 pt-2">
           <Authorized require="canAdmin">
             <Button data-testid="epic-edit-button" variant="ghost" size="sm" onClick={() => setEditOpen(true)}>
               <Pencil className="size-4" />
@@ -254,18 +253,26 @@ export default function EpicDetailPage() {
         </div>
       )}
 
-      <div className="pt-4 border-t">
-        <PageHeader title="Stories">
-          <RoadmapReadyToggle checked={readyOnly} onChange={setReadyOnly} />
-          <PriorityFilter value={priorityFilter} onChange={setPriorityFilter} />
-          <SortDropdown options={STORY_SORT_OPTIONS} currentSort={storySort} onSort={setStorySort} />
-          <Authorized require="canOperate">
-            <Button data-testid="new-story-button" size="sm" onClick={() => setCreateStoryOpen(true)}>
-              <Plus className="size-4" />
-              New Story
-            </Button>
-          </Authorized>
-        </PageHeader>
+      <div className="pt-4">
+        <SectionHeading
+          as="h3"
+          variant="title"
+          actions={
+            <>
+              <RoadmapReadyToggle checked={readyOnly} onChange={setReadyOnly} />
+              <PriorityFilter value={priorityFilter} onChange={setPriorityFilter} />
+              <SortDropdown options={STORY_SORT_OPTIONS} currentSort={storySort} onSort={setStorySort} />
+              <Authorized require="canOperate">
+                <Button data-testid="new-story-button" size="sm" onClick={() => setCreateStoryOpen(true)}>
+                  <Plus className="size-4" />
+                  New Story
+                </Button>
+              </Authorized>
+            </>
+          }
+        >
+          Stories
+        </SectionHeading>
 
         <div data-testid="story-list" className="mt-4">
           <ListState

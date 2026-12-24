@@ -138,6 +138,14 @@ describe("StoryDetailPage", () => {
     expect(screen.getByTestId("story-detail-progress")).toHaveTextContent("1/2 tasks done");
   });
 
+  it("Tasks is an h3 section heading and the page has no h1", () => {
+    mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
+    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<StoryDetailPage />);
+    expect(screen.getByRole("heading", { level: 3, name: "Tasks" })).toBeInTheDocument();
+    expect(screen.queryAllByRole("heading", { level: 1 })).toHaveLength(0);
+  });
+
   it("places the spec panel between the description and the Tasks", () => {
     mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
     mockUseTasks.mockReturnValue({ data: [], isLoading: false });

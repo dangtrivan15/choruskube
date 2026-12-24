@@ -118,6 +118,13 @@ describe("TaskDetailPage", () => {
     expect(screen.getByTestId("task-detail-status")).toHaveTextContent("backlog");
   });
 
+  it("Run History is an h3 section heading and the page has no h1", () => {
+    mockUseTask.mockReturnValue({ data: makeTask(), isLoading: false });
+    renderWithProviders(<TaskDetailPage />);
+    expect(screen.getByRole("heading", { level: 3, name: "Run History" })).toBeInTheDocument();
+    expect(screen.queryAllByRole("heading", { level: 1 })).toHaveLength(0);
+  });
+
   it("keeps the roadmap subscription mounted so the run note follows the run", () => {
     mockUseTask.mockReturnValue({ data: makeTask(), isLoading: false });
     renderWithProviders(<TaskDetailPage />);

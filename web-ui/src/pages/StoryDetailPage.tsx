@@ -32,7 +32,6 @@ import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import RollOutPrompt from "@/components/roadmap/RollOutPrompt";
 import StoryRunControls from "@/components/roadmap/StoryRunControls";
 import StorySpecPanel from "@/components/roadmap/StorySpecPanel";
-import PageHeader from "@/components/layout/PageHeader";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 
 /** Story detail — shows the Story itself plus the Task list underneath it. */
@@ -141,7 +140,7 @@ export default function StoryDetailPage() {
       />
 
       {story.progress.startedTasks === 0 && (
-        <div className="flex flex-wrap gap-2 pt-2 border-t">
+        <div className="flex flex-wrap gap-2 pt-2">
           <Authorized require="canAdmin">
             <Button
               data-testid="story-edit-button"
@@ -169,16 +168,24 @@ export default function StoryDetailPage() {
 
       <StorySpecPanel story={story} />
 
-      <div className="pt-4 border-t">
-        <PageHeader title="Tasks">
-          <RoadmapReadyToggle checked={readyOnly} onChange={setReadyOnly} />
-          <Authorized require="canOperate">
-            <Button data-testid="new-task-button" size="sm" onClick={() => setCreateTaskOpen(true)}>
-              <Plus className="size-4" />
-              New Task
-            </Button>
-          </Authorized>
-        </PageHeader>
+      <div className="pt-4">
+        <SectionHeading
+          as="h3"
+          variant="title"
+          actions={
+            <>
+              <RoadmapReadyToggle checked={readyOnly} onChange={setReadyOnly} />
+              <Authorized require="canOperate">
+                <Button data-testid="new-task-button" size="sm" onClick={() => setCreateTaskOpen(true)}>
+                  <Plus className="size-4" />
+                  New Task
+                </Button>
+              </Authorized>
+            </>
+          }
+        >
+          Tasks
+        </SectionHeading>
 
         <div data-testid="task-list" className="mt-4">
           <ListState
