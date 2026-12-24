@@ -76,9 +76,12 @@ public class RunService {
             "A rejection needs feedback: say what the next pass should change";
 
     // A gate's workflow refuses its update once past the accept-by time, which is what lets a reply
-    // after it say nothing was recorded. The grace covers clock skew between this server and Temporal.
+    // after it say nothing was recorded. A workflow task that started before accept-by may still accept
+    // the update up to one workflow-task timeout later (Temporal's default, which no run here changes).
     static final Duration UPDATE_ACCEPT_WAIT = Duration.ofSeconds(10);
-    static final Duration UPDATE_ACCEPT_GRACE = Duration.ofSeconds(3);
+    static final Duration UPDATE_WORKFLOW_TASK_TIMEOUT = Duration.ofSeconds(10);
+    static final Duration UPDATE_CLOCK_MARGIN = Duration.ofSeconds(2);
+    static final Duration UPDATE_ACCEPT_GRACE = UPDATE_WORKFLOW_TASK_TIMEOUT.plus(UPDATE_CLOCK_MARGIN);
     // Every reply must leave before the proxy's 60 s request timeout, or a recorded decision reads as failed.
     static final Duration UPDATE_REPLY_BUDGET = Duration.ofSeconds(45);
     static final Duration UPDATE_RESEND_INTERVAL = Duration.ofMillis(250);
@@ -731,9 +734,8 @@ public class RunService {
 
         while (true) {
             requireAwaitingDecision(nodeExecId, conflict);
-            Duration completionWait = Duration.between(Instant.now(), start.plus(UPDATE_REPLY_BUDGET));
             GateDecisionUpdateSender.Outcome outcome =
-                    decisionUpdates.send(run, updateId, update, giveUpAt, completionWait);
+                    decisionUpdates.send(run, updateId, update, giveUpAt, start.plus(UPDATE_REPLY_BUDGET));
             switch (outcome) {
                 case GateDecisionUpdateSender.Completed completed -> {
                     return replyFor(completed.decided().outcome());
