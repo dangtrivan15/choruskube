@@ -327,7 +327,7 @@ describe("StoryDetailPage", () => {
     mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
     mockUseTasks.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch: vi.fn() });
     renderWithProviders(<StoryDetailPage />);
-    expect(screen.getByRole("alert")).toHaveTextContent("Failed to load");
+    expect(screen.getByRole("alert")).toHaveTextContent("Failed to load tasks.");
     expect(screen.queryByTestId("task-list-empty")).not.toBeInTheDocument();
   });
 

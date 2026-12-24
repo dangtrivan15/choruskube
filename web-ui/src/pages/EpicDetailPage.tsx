@@ -272,7 +272,7 @@ export default function EpicDetailPage() {
             loading={Array.from({ length: 2 }).map((_, i) => (
               <Skeleton key={i} className="h-14 w-full mb-2" />
             ))}
-            error="Failed to load the Stories."
+            error="Failed to load stories."
             onRetry={() => refetchStories()}
             empty={{
               variant: "block",

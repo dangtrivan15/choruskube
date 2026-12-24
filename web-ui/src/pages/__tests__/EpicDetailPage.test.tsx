@@ -293,7 +293,7 @@ describe("EpicDetailPage", () => {
     mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
     mockUseStories.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch: vi.fn() });
     renderWithProviders(<EpicDetailPage />);
-    expect(screen.getByRole("alert")).toHaveTextContent("Failed to load");
+    expect(screen.getByRole("alert")).toHaveTextContent("Failed to load stories.");
     expect(screen.queryByTestId("story-list-empty")).not.toBeInTheDocument();
   });
 

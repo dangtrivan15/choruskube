@@ -185,7 +185,7 @@ export default function StoryDetailPage() {
             loading={Array.from({ length: 2 }).map((_, i) => (
               <Skeleton key={i} className="h-14 w-full mb-2" />
             ))}
-            error="Failed to load the Tasks."
+            error="Failed to load tasks."
             onRetry={() => refetchTasks()}
             empty={{
               variant: "block",
