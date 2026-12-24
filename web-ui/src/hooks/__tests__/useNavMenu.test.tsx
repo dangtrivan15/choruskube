@@ -138,6 +138,33 @@ describe("useNavMenu", () => {
     expect(localStorage.getItem(NAV_PIN_STORAGE_KEY)).toBe("false");
     // The pointer still rests on the trigger, but unpinning must not pop the menu open.
     expect(isOpen()).toBe(false);
+    // Only a fresh pointer entry opens it again.
+    fireEvent.pointerLeave(screen.getByTestId("trigger"), mouse);
+    fireEvent.pointerEnter(screen.getByTestId("trigger"), mouse);
+    expect(isOpen()).toBe(true);
+  });
+
+  it("a throwing setItem does not stop the pin flipping", () => {
+    renderWithProviders(<Harness />);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("quota");
+    });
+    act(() => latest.togglePin());
+    expect(latest.pinned).toBe(true);
+    act(() => latest.togglePin());
+    expect(latest.pinned).toBe(false);
+  });
+
+  it("unmounting with the close timer pending sets no state afterwards", () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { unmount } = renderWithProviders(<Harness />);
+    fireEvent.pointerEnter(screen.getByTestId("trigger"), mouse);
+    fireEvent.pointerLeave(screen.getByTestId("trigger"), mouse);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    act(() => void vi.advanceTimersByTime(NAV_CLOSE_DELAY_MS * 2));
+    expect(errors).not.toHaveBeenCalled();
   });
 
   it("reads a stored pin", () => {

@@ -78,7 +78,10 @@ describe("OrgPill", () => {
 
     renderWithProviders(<OrgPill />);
 
-    expect(screen.getByTestId("sidebar-org-switcher-trigger")).toHaveClass("min-w-0");
+    // Button's base class is shrink-0; twMerge drops it only for a same-group `shrink`.
+    const trigger = screen.getByTestId("sidebar-org-switcher-trigger");
+    expect(trigger).toHaveClass("min-w-0", "shrink");
+    expect(trigger).not.toHaveClass("shrink-0");
     expect(screen.getByTestId("sidebar-active-org")).toHaveClass("truncate");
   });
 

@@ -50,7 +50,7 @@ export default function OrgPill() {
           <Button
             variant="ghost"
             size="sm"
-            className="h-6 min-w-0 max-w-48 gap-1 rounded-full bg-wash px-2.5 font-mono text-xs font-normal text-muted-foreground hover:bg-wash-strong hover:text-foreground"
+            className="h-6 min-w-0 shrink max-w-48 gap-1 rounded-full bg-wash px-2.5 font-mono text-xs font-normal text-muted-foreground hover:bg-wash-strong hover:text-foreground"
           />
         }
       >

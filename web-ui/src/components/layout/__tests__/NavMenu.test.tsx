@@ -337,6 +337,18 @@ describe("NavMenu", () => {
     expect(nudge).toHaveTextContent("Try ChorusKube Cloud");
   });
 
+  it("calls onNavigate when the SaaS nudge is clicked", async () => {
+    const user = userEvent.setup();
+    const onNavigate = vi.fn();
+    renderWithProviders(<NavMenu variant="overlay" open onNavigate={onNavigate} />);
+
+    const nudge = screen.getByTestId("sidebar-saas-nudge");
+    nudge.addEventListener("click", (e) => e.preventDefault());
+    await user.click(nudge);
+
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+  });
+
   it("hides the SaaS nudge when an extension sets showSaaSNudge=false", () => {
     renderWithProviders(
       <ExtensionsProvider value={{ showSaaSNudge: false }}>

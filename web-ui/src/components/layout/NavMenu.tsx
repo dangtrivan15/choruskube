@@ -130,6 +130,7 @@ export default function NavMenu({ variant, open = false, instant = false, handle
           href="https://choruskube.com/?utm_source=oss&utm_medium=webui&utm_campaign=sidebar-nudge"
           target="_blank"
           rel="noopener noreferrer"
+          onClick={() => onNavigate?.()}
           className={cn(
             "mt-2 block rounded-md px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground",
             docked && "mt-auto",

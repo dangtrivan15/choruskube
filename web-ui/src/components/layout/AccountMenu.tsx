@@ -13,29 +13,31 @@ import { isAuthEnabled } from "@/lib/oidc";
 export default function AccountMenu() {
   const { authenticated, username, logout, role } = useAuth();
   if (!authenticated || !username) return null;
+  const roleLabel =
+    isAuthEnabled() && role ? (role === "org-admin" ? "Admin" : role.charAt(0).toUpperCase() + role.slice(1)) : null;
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         data-testid="account-menu-trigger"
-        aria-label={`Account: ${username}`}
+        aria-label={roleLabel ? `Account: ${username}, ${roleLabel}` : `Account: ${username}`}
         render={
           <Button
             variant="ghost"
-            className="h-7 gap-2 rounded-full bg-wash pl-3 pr-1 text-xs font-semibold hover:bg-wash-strong hover:text-foreground"
+            className="h-7 min-w-0 shrink gap-2 rounded-full bg-wash pl-3 pr-1 text-xs font-semibold hover:bg-wash-strong hover:text-foreground"
           />
         }
       >
         <span className="hidden max-w-32 truncate lg:inline">{username}</span>
         <UserRound className="size-4 lg:hidden" aria-hidden />
-        {isAuthEnabled() && role && (
+        {roleLabel && (
           // Copy of the Sidebar.tsx role mapping; keep one.
           <Badge
             data-testid="sidebar-role-badge"
             variant={role === "org-admin" ? "default" : role === "operator" ? "secondary" : "outline"}
-            className="shrink-0"
+            className="min-w-0 max-w-24 shrink"
           >
-            {role === "org-admin" ? "Admin" : role.charAt(0).toUpperCase() + role.slice(1)}
+            <span className="truncate">{roleLabel}</span>
           </Badge>
         )}
       </DropdownMenuTrigger>

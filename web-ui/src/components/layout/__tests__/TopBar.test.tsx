@@ -201,12 +201,15 @@ describe("TopBar", () => {
     expect(screen.queryByTestId("account-menu-trigger")).not.toBeInTheDocument();
   });
 
-  it("an authenticated user gets the account menu in the right group", () => {
+  it("an authenticated user gets the account menu in the right group, after the theme toggle", () => {
     mockUseAuth.mockReturnValue({ ...baseAuth, authenticated: true, username: "jdoe" });
 
     renderWithProviders(<TopBar {...makeProps()} />);
 
-    expect(screen.getByTestId("account-menu-trigger")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Toggle theme" })).toBeInTheDocument();
+    const account = screen.getByTestId("account-menu-trigger");
+    const theme = screen.getByRole("button", { name: "Toggle theme" });
+    expect(account.parentElement).toHaveClass("ml-auto");
+    expect(account.parentElement).toBe(theme.parentElement);
+    expect(theme.compareDocumentPosition(account) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

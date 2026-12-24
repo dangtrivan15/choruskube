@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import AccountMenu from "@/components/layout/AccountMenu";
@@ -53,6 +53,32 @@ describe("AccountMenu", () => {
     renderWithProviders(<AccountMenu />);
 
     expect(screen.getByRole("button", { name: "Account: jdoe" })).toBe(screen.getByTestId("account-menu-trigger"));
+  });
+
+  it("the name includes the visible role badge, so a label matches what shows", () => {
+    mockIsAuthEnabled.mockReturnValue(true);
+    mockUseAuth.mockReturnValue({ ...baseAuth, authenticated: true, username: "jdoe", role: "org-admin" });
+
+    renderWithProviders(<AccountMenu />);
+
+    expect(screen.getByRole("button", { name: "Account: jdoe, Admin" })).toBe(
+      screen.getByTestId("account-menu-trigger"),
+    );
+  });
+
+  it("the trigger and its badge can shrink, with the badge text truncating", () => {
+    mockIsAuthEnabled.mockReturnValue(true);
+    mockUseAuth.mockReturnValue({ ...baseAuth, authenticated: true, username: "jdoe", role: "operator" });
+
+    renderWithProviders(<AccountMenu />);
+
+    const trigger = screen.getByTestId("account-menu-trigger");
+    expect(trigger).toHaveClass("min-w-0", "shrink");
+    expect(trigger).not.toHaveClass("shrink-0");
+    const badge = screen.getByTestId("sidebar-role-badge");
+    expect(badge).toHaveClass("min-w-0", "shrink", "max-w-24");
+    expect(badge).not.toHaveClass("shrink-0");
+    expect(within(badge).getByText("Operator")).toHaveClass("truncate");
   });
 
   it("shows role badge with correct text when auth is enabled, on the closed trigger", () => {
@@ -115,7 +141,10 @@ describe("AccountMenu", () => {
 
     await user.click(screen.getByTestId("account-menu-trigger"));
 
-    expect(screen.queryByRole("menuitem", { name: "jdoe" })).not.toBeInTheDocument();
-    expect(screen.getAllByText("jdoe").length).toBeGreaterThan(0);
+    const menu = screen.getByRole("menu");
+    const name = within(menu).getByText("jdoe");
+    expect(within(menu).queryByRole("menuitem", { name: "jdoe" })).not.toBeInTheDocument();
+    const logout = within(menu).getByRole("menuitem", { name: "Logout" });
+    expect(name.compareDocumentPosition(logout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
