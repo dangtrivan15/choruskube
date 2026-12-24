@@ -43,7 +43,12 @@ export default function TaskDetailPage() {
   // a conditional hook call. Resolves the parent Story client-side since the
   // Task route/DTO carry `storyId` but not the `epicId` the Story route also needs.
   const { data: parentStory } = useStory(task?.storyId);
-  const { data: runsPage, isLoading: runsLoading } = useTaskRuns(id);
+  const {
+    data: runsPage,
+    isLoading: runsLoading,
+    isError: runsError,
+    refetch: refetchRuns,
+  } = useTaskRuns(id);
   const deleteTask = useDeleteTask(task?.storyId ?? "");
   const completeTask = useCompleteTask();
 
@@ -205,7 +210,12 @@ export default function TaskDetailPage() {
       <div className="pt-4 border-t">
         <PageHeader title="Run History" />
         <div className="mt-4">
-          <TaskRunHistoryList runs={runsPage?.content} isLoading={runsLoading} />
+          <TaskRunHistoryList
+            runs={runsPage?.content}
+            isLoading={runsLoading}
+            isError={runsError}
+            onRetry={() => refetchRuns()}
+          />
         </div>
       </div>
 

@@ -321,6 +321,19 @@ describe("TaskDetailPage", () => {
     expect(screen.getByTestId("task-run-history-list")).toBeInTheDocument();
     expect(screen.getAllByTestId("task-run-history-item")).toHaveLength(1);
   });
+
+  it("says the run history failed to load instead of showing the empty copy, and retries", async () => {
+    const refetch = vi.fn();
+    mockUseTask.mockReturnValue({ data: makeTask(), isLoading: false });
+    mockUseTaskRuns.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch });
+    renderWithProviders(<TaskDetailPage />);
+    const history = screen.getByTestId("task-run-history-list");
+    expect(within(history).getByRole("alert")).toHaveTextContent("Failed to load the run history.");
+    expect(within(history).queryByText(/No runs yet/)).toBeNull();
+    await userEvent.click(within(history).getByRole("button", { name: "Retry" }));
+    expect(refetch).toHaveBeenCalledOnce();
+  });
+
   describe("Close as delivered", () => {
     const MERGED_PR = "https://github.com/acme/backend-api/pull/12";
     const OTHER_PR = "https://github.com/acme/backend-api/pull/13";
