@@ -40,7 +40,7 @@ interface StatusToneClassSet {
 export const STATUS_TONE_CLASSES: Record<StatusTone, StatusToneClassSet> = {
   success: {
     badge:
-      "bg-tint-status-success text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-success before:content-['']",
+      "bg-tint-status-success border-transparent text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-success before:content-['']",
     bg: "bg-status-success",
     border: "border-status-success",
     text: "text-status-success",
@@ -52,7 +52,7 @@ export const STATUS_TONE_CLASSES: Record<StatusTone, StatusToneClassSet> = {
   },
   error: {
     badge:
-      "bg-tint-status-error text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-error before:content-['']",
+      "bg-tint-status-error border-transparent text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-error before:content-['']",
     bg: "bg-status-error",
     border: "border-status-error",
     text: "text-status-error",
@@ -64,7 +64,7 @@ export const STATUS_TONE_CLASSES: Record<StatusTone, StatusToneClassSet> = {
   },
   info: {
     badge:
-      "bg-tint-status-info text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-info before:content-['']",
+      "bg-tint-status-info border-transparent text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-info before:content-['']",
     bg: "bg-status-info",
     border: "border-status-info",
     text: "text-status-info",
@@ -76,7 +76,7 @@ export const STATUS_TONE_CLASSES: Record<StatusTone, StatusToneClassSet> = {
   },
   warning: {
     badge:
-      "bg-tint-status-warning text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-warning before:content-['']",
+      "bg-tint-status-warning border-transparent text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-warning before:content-['']",
     bg: "bg-status-warning",
     border: "border-status-warning",
     text: "text-status-warning",
@@ -88,7 +88,7 @@ export const STATUS_TONE_CLASSES: Record<StatusTone, StatusToneClassSet> = {
   },
   accent: {
     badge:
-      "bg-tint-status-accent text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-accent before:content-['']",
+      "bg-tint-status-accent border-transparent text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-accent before:content-['']",
     bg: "bg-status-accent",
     border: "border-status-accent",
     text: "text-status-accent",
@@ -100,7 +100,7 @@ export const STATUS_TONE_CLASSES: Record<StatusTone, StatusToneClassSet> = {
   },
   neutral: {
     badge:
-      "bg-tint-status-neutral text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-neutral before:content-['']",
+      "bg-tint-status-neutral border-transparent text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-neutral before:content-['']",
     bg: "bg-status-neutral",
     border: "border-status-neutral",
     text: "text-status-neutral",

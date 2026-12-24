@@ -281,13 +281,20 @@ describe("statusBadgeClass matches the tone table for every run status", () => {
   });
 });
 
-describe("Badge default-variant merge", () => {
-  it("cn(badgeVariants(), tone.badge) drops the default variant's own bg/border in favor of the tone", () => {
-    const merged = cn(badgeVariants(), STATUS_TONE_CLASSES.error.badge);
-    expect(merged).not.toContain("bg-tint-primary");
-    expect(merged).toContain("bg-tint-status-error");
-    expect(merged).not.toContain("border-status-error/40");
-  });
+describe("Badge merged with a tone recipe", () => {
+  const tones = Object.keys(STATUS_TONE_CLASSES) as StatusTone[];
+  const variants = ["default", "outline"] as const;
+  it.each(tones.flatMap((tone) => variants.map((variant) => [tone, variant] as const)))(
+    "%s under the %s variant renders borderless on the tone's tint",
+    (tone, variant) => {
+      const merged = cn(badgeVariants({ variant }), STATUS_TONE_CLASSES[tone].badge);
+      expect(merged).toContain("border-transparent");
+      expect(merged).toContain(`bg-tint-status-${tone}`);
+      expect(merged).not.toContain("border-border");
+      expect(merged).not.toContain("border-primary/40");
+      expect(merged).not.toContain("border-status-");
+    }
+  );
 });
 
 describe("borderless recipes", () => {
