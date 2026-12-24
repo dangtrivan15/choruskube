@@ -102,7 +102,7 @@ describe("scanBlockSource self-tests", () => {
     ]);
   });
 
-  it("does not flag the shared blocks, a comment, or the input border ring", () => {
+  it("does not flag the shared blocks, a comment, or a raw label in its defining file", () => {
     expect(scanBlockSource(other, '<Label htmlFor="x">Name</Label>')).toEqual([]);
     expect(scanBlockSource(other, "// route:<label> is the escalation route")).toEqual([]);
     expect(scanBlockSource("src/components/ui/label.tsx", '<label htmlFor="x" />')).toEqual([]);
