@@ -98,6 +98,11 @@ describe("StoryBoardCard", () => {
     expect(card).toHaveAttribute("tabIndex");
   });
 
+  it("expands with a Button", () => {
+    renderWithProviders(<StoryBoardCard story={makeStory()} />);
+    expect(screen.getByTestId("story-board-card-expand")).toHaveAttribute("data-slot", "button");
+  });
+
   it("does not fetch tasks until expanded", () => {
     renderWithProviders(<StoryBoardCard story={makeStory()} />);
     expect(mockApi.get).not.toHaveBeenCalled();

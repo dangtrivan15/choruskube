@@ -93,4 +93,14 @@ describe("TaskBoardCard", () => {
     renderWithProviders(<TaskBoardCard task={makeTask()} />);
     expect(screen.getByTestId("task-board-card")).toHaveAttribute("aria-disabled", "false");
   });
+
+  it("lifts when it can be dragged and stays still when it cannot", () => {
+    const { unmount } = renderWithProviders(<TaskBoardCard task={makeTask()} />);
+    expect(screen.getByTestId("task-board-card").className).toContain("hover-lift");
+    unmount();
+    renderWithProviders(
+      <TaskBoardCard task={makeTask({ status: "in_progress", storyRun: { runId: "r1", state: "started" } })} />
+    );
+    expect(screen.getByTestId("task-board-card").className).not.toContain("hover-lift");
+  });
 });

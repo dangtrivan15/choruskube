@@ -1,21 +1,37 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { Layers } from "lucide-react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { BoardColumn } from "../Board";
+import { BoardCard, BoardCardExpandButton, BoardCardTitle, BoardColumn } from "../Board";
 
 const dnd = vi.hoisted(() => ({
   isOver: false,
+  isDragging: false,
+  transform: null as { x: number; y: number; scaleX: number; scaleY: number } | null,
   setDroppableRef: vi.fn(),
+  setDraggableRef: vi.fn(),
 }));
 const useDroppable = vi.hoisted(() => vi.fn());
+const useDraggable = vi.hoisted(() => vi.fn());
 
 vi.mock("@dnd-kit/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@dnd-kit/core")>();
-  return { ...actual, useDroppable };
+  return { ...actual, useDroppable, useDraggable };
 });
 
 beforeEach(() => {
   dnd.isOver = false;
+  dnd.isDragging = false;
+  dnd.transform = null;
   dnd.setDroppableRef = vi.fn();
+  dnd.setDraggableRef = vi.fn();
+  useDraggable.mockImplementation(() => ({
+    setNodeRef: dnd.setDraggableRef,
+    isDragging: dnd.isDragging,
+    transform: dnd.transform,
+    listeners: {},
+    attributes: { "aria-pressed": dnd.isDragging },
+  }));
   useDroppable.mockImplementation(() => ({ setNodeRef: dnd.setDroppableRef, isOver: dnd.isOver }));
 });
 
@@ -54,5 +70,94 @@ describe("BoardColumn", () => {
     expect(cls).toContain("ring-2");
     expect(cls).toContain("ring-inset");
     expect(cls).not.toMatch(/\bborder/);
+  });
+});
+
+describe("BoardCard", () => {
+  function renderCard(extra: Partial<React.ComponentProps<typeof BoardCard>> = {}) {
+    return render(
+      <BoardCard dragId="c1" dragData={{ stage: "backlog" }} data-testid="card" {...extra}>
+        body
+      </BoardCard>,
+    );
+  }
+
+  it("lifts at rest, with no inline transform", () => {
+    renderCard();
+    const card = screen.getByTestId("card");
+    expect(card.className).toContain("hover-lift");
+    expect(card.className).toContain("touch-none");
+    expect(card.className).toContain("select-none");
+    expect(card.className).not.toContain("opacity-50");
+    expect(card.style.transform).toBe("");
+  });
+
+  it("drops the lift and follows the pointer while dragging", () => {
+    dnd.isDragging = true;
+    dnd.transform = { x: 10, y: 5, scaleX: 1, scaleY: 1 };
+    renderCard();
+    const card = screen.getByTestId("card");
+    expect(card.className).not.toContain("hover-lift");
+    expect(card.className).toContain("opacity-50");
+    expect(card.style.transform).toBe("translate3d(10px, 5px, 0)");
+    expect(card).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("does not lift when drag is disabled", () => {
+    renderCard({ dragDisabled: true });
+    expect(screen.getByTestId("card").className).not.toContain("hover-lift");
+    expect(useDraggable).toHaveBeenCalledWith({ id: "c1", data: { stage: "backlog" }, disabled: true });
+  });
+
+  it("hands the element to nodeRef and to dnd-kit", () => {
+    const nodeRef = vi.fn();
+    renderCard({ nodeRef });
+    const card = screen.getByTestId("card");
+    expect(nodeRef).toHaveBeenCalledWith(card);
+    expect(dnd.setDraggableRef).toHaveBeenCalledWith(card);
+  });
+});
+
+describe("BoardCardTitle", () => {
+  it("is a non-draggable link that keeps pointerdown and click off the card", () => {
+    const onPointerDown = vi.fn();
+    const onClick = vi.fn();
+    render(
+      <MemoryRouter>
+        <div onPointerDown={onPointerDown} onClick={onClick}>
+          <BoardCardTitle to="/x" icon={Layers} data-testid="title">
+            Title
+          </BoardCardTitle>
+          <span data-testid="sibling">s</span>
+        </div>
+      </MemoryRouter>,
+    );
+    const link = screen.getByTestId("title");
+    expect(link).toHaveAttribute("draggable", "false");
+    expect(link).toHaveAttribute("href", "/x");
+    fireEvent.pointerDown(link);
+    fireEvent.click(link);
+    expect(onPointerDown).not.toHaveBeenCalled();
+    expect(onClick).not.toHaveBeenCalled();
+    fireEvent.pointerDown(screen.getByTestId("sibling"));
+    expect(onPointerDown).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("BoardCardExpandButton", () => {
+  it("is a Button that toggles without reaching the card", () => {
+    const onToggle = vi.fn();
+    const onClick = vi.fn();
+    render(
+      <div onClick={onClick}>
+        <BoardCardExpandButton expanded={false} onToggle={onToggle} noun="stories" data-testid="expand" />
+      </div>,
+    );
+    const btn = screen.getByRole("button", { name: "Expand stories" });
+    expect(btn).toHaveAttribute("data-slot", "button");
+    expect(btn).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(btn);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(onClick).not.toHaveBeenCalled();
   });
 });

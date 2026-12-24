@@ -1,7 +1,12 @@
 import type * as React from "react";
-import { useDroppable } from "@dnd-kit/core";
+import { Link } from "react-router";
+import { useDraggable, useDroppable } from "@dnd-kit/core";
+import { ChevronDown, ChevronRight, type LucideIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import EmptyState from "@/components/ui/EmptyState";
 import { SectionHeading } from "@/components/ui/SectionHeading";
+import TruncatedText from "@/components/ui/TruncatedText";
 import { cn } from "@/lib/utils";
 
 export interface BoardColumnProps {
@@ -50,5 +55,111 @@ export function BoardColumn({ id, title, count, caption, disabled, emptyTitle, c
         )}
       </div>
     </div>
+  );
+}
+
+export interface BoardCardProps extends Omit<React.ComponentProps<"div">, "ref"> {
+  dragId: string;
+  dragData: Record<string, unknown>;
+  dragDisabled?: boolean;
+  /** Receives the card's element beside dnd-kit's own node ref. */
+  nodeRef?: (node: HTMLDivElement | null) => void;
+  "data-testid": string;
+}
+
+// dnd-kit moves a dragged card by inline `transform`, so the lift (a `translate` transition) is off
+// while it drags and while drag is disabled; no transform transition belongs on this element.
+export function BoardCard({
+  dragId,
+  dragData,
+  dragDisabled,
+  nodeRef,
+  className,
+  style,
+  ...rest
+}: BoardCardProps) {
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+    id: dragId,
+    data: dragData,
+    disabled: dragDisabled,
+  });
+
+  return (
+    <Card
+      ref={(node) => {
+        setNodeRef(node);
+        nodeRef?.(node);
+      }}
+      style={transform ? { ...style, transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` } : style}
+      interactive={!isDragging && !dragDisabled}
+      className={cn("touch-none select-none", isDragging && "opacity-50", className)}
+      {...rest}
+      {...listeners}
+      {...attributes}
+    />
+  );
+}
+
+export interface BoardCardTitleProps {
+  to: string;
+  icon: LucideIcon;
+  iconClassName?: string;
+  "data-testid": string;
+  children: React.ReactNode;
+}
+
+const stopPropagation = (e: React.SyntheticEvent) => e.stopPropagation();
+
+// A drag that begins on the link ends on it, and dnd-kit's click suppression leaves the link's
+// navigation intact, so the title stays off the drag surface; the click must not reach a card's focus handler.
+export function BoardCardTitle({ to, icon: Icon, iconClassName, children, ...rest }: BoardCardTitleProps) {
+  return (
+    <span className="flex min-w-0 flex-1 items-center gap-1.5">
+      <Icon aria-hidden className={cn("size-3.5 shrink-0", iconClassName)} />
+      <TruncatedText
+        className="min-w-0 font-medium"
+        render={
+          <Link
+            to={to}
+            data-testid={rest["data-testid"]}
+            className="text-sm hover:underline"
+            draggable={false}
+            onPointerDown={stopPropagation}
+            onClick={stopPropagation}
+          />
+        }
+      >
+        {children}
+      </TruncatedText>
+    </span>
+  );
+}
+
+export interface BoardCardExpandButtonProps {
+  expanded: boolean;
+  onToggle: () => void;
+  /** What expands, as a plural noun: "stories" or "tasks". */
+  noun: string;
+  "data-testid": string;
+}
+
+export function BoardCardExpandButton({ expanded, onToggle, noun, ...rest }: BoardCardExpandButtonProps) {
+  const Chevron = expanded ? ChevronDown : ChevronRight;
+  return (
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      data-testid={rest["data-testid"]}
+      aria-expanded={expanded}
+      aria-label={`${expanded ? "Collapse" : "Expand"} ${noun}`}
+      className="text-muted-foreground hover:text-foreground"
+      onPointerDown={stopPropagation}
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle();
+      }}
+    >
+      <Chevron aria-hidden className="size-4" />
+    </Button>
   );
 }
