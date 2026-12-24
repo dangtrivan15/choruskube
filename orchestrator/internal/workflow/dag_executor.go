@@ -746,7 +746,8 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					var intake *gateIntake
 					if decisionUpdates && workflow.GetVersion(ctx, gateOpenRequestsUpdateIntakeChange, workflow.DefaultVersion, 1) >= 1 {
 						var opened activity.OpenHumanGateResult
-						if err := workflow.ExecuteActivity(dbCtx, activities.OpenHumanGate,
+						if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, openGateActivityOptions()),
+							activities.OpenHumanGate,
 							activity.OpenHumanGateParams{
 								RunID: params.RunID, NodeExecutionID: tracker.execID,
 								FinalizeMode: finalizeMode, RequestsUpdateIntake: true,

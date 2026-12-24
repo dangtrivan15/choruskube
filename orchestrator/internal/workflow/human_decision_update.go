@@ -90,6 +90,16 @@ func claimDecisionActivityOptions() workflow.ActivityOptions {
 	}
 }
 
+// openGateActivityOptions bound a gate-open write. A reply lost after the API commits the intake
+// marker must be retried past an API restart, or the gate refuses every decision until it times out.
+func openGateActivityOptions() workflow.ActivityOptions {
+	return workflow.ActivityOptions{
+		StartToCloseTimeout:    30 * time.Second,
+		ScheduleToCloseTimeout: 15 * time.Minute,
+		RetryPolicy:            &temporal.RetryPolicy{MaximumInterval: 10 * time.Second},
+	}
+}
+
 // registerHumanDecisionUpdate registers the run's one "human-decision" Update handler past its
 // version marker, and reports whether it did. findGate looks an open gate up by execution id.
 func registerHumanDecisionUpdate(
