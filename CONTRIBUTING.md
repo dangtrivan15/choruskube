@@ -84,6 +84,7 @@ With `-Pe2e`, Gradle then runs the end-to-end chain as separate tasks:
 | `e2eSeed` | Load WireMock stubs and seed test data |
 | `e2ePlaywright` | Drive the Playwright suite end-to-end |
 | `e2eWorkerRestart` | Run the one spec that restarts the Worker, alone, once the suite is done |
+| `e2eGateDecisionRecovery` | Run the spec that resends a gate decision, pauses the orchestrator and crashes the api-server mid-decision, alone, last |
 | `e2eApiServerMadeNoStubCall` | Fail if WireMock journaled any request from the api-server, which holds no credential |
 
 The stack it boots is auth-free and listens on `2xxxx` ports (web UI on 23000, API on

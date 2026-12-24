@@ -3,7 +3,8 @@
  * actually launched: `specs/workload-lifetime.spec.ts` (container/volume/staging-dir reclaim),
  * `specs/agent-run-scope.spec.ts` (an agent's real `JOB_SECRET`, presented from inside its container) and
  * `specs/agent-session.spec.ts` (which pod served which node, when a warm pod ended, and what a
- * Worker restart does to it) and `specs/story-run.spec.ts` (what Test's driver printed).
+ * Worker restart does to it), `specs/story-run.spec.ts` (what Test's driver printed) and
+ * `specs/gate-decision-recovery.spec.ts` (pausing the orchestrator, restarting a crashed api-server).
  *
  * The REST API has no route for raw container/volume inspection -- the Worker's Docker executor
  * is the only thing that ever talks to the daemon directly (see
@@ -588,3 +589,73 @@ async function workerOfRun(runId: string): Promise<string> {
   return [...workers][0];
 }
 
+
+/** The port the suite reaches the api-server on, as the API client resolves it. */
+function suiteApiPort(): string {
+  const url = new URL(process.env.E2E_API_URL ?? "http://localhost:28080");
+  return url.port || (url.protocol === "https:" ? "443" : "80");
+}
+
+/**
+ * The container of the compose service `service` in the stack whose api-server publishes the suite's API
+ * port, stopped or running. The stack is read off that api-server's compose project, so a service of
+ * another stack on the same daemon is never touched. Call it while the api-server runs: a stopped
+ * container publishes no port.
+ */
+export async function stackServiceContainer(service: string): Promise<string> {
+  const { stdout } = await run("docker", [
+    "ps",
+    "--filter",
+    "label=com.docker.compose.service=api-server",
+    "--format",
+    '{{.Label "com.docker.compose.project"}}\t{{.Ports}}',
+  ]);
+  const port = suiteApiPort();
+  const projects = new Set(
+    splitLines(stdout)
+      .map((line) => line.split("\t"))
+      .filter(([, ports = ""]) => ports.split(",").some((p) => p.trim().split("->")[0].endsWith(`:${port}`)))
+      .map(([project]) => project),
+  );
+  if (projects.size !== 1) {
+    throw new Error(`stackServiceContainer(${service}): ${projects.size} running api-servers publish port ${port}`);
+  }
+  const [project] = [...projects];
+  const { stdout: names } = await run("docker", [
+    "ps",
+    "-a",
+    "--filter",
+    `label=com.docker.compose.project=${project}`,
+    "--filter",
+    `label=com.docker.compose.service=${service}`,
+    "--format",
+    "{{.Names}}",
+  ]);
+  const found = splitLines(names);
+  if (found.length !== 1) {
+    throw new Error(`stackServiceContainer(${service}): compose project ${project} has ${found.length} of them`);
+  }
+  return found[0];
+}
+
+/** Docker's state of `container`: `running`, `paused`, `exited`, ... */
+export async function containerState(container: string): Promise<string> {
+  return (await inspect(container, "{{.State.Status}}")).trim();
+}
+
+/** Freezes every process of `container`, as a host that stops scheduling it would. */
+export async function pauseContainer(container: string): Promise<void> {
+  await run("docker", ["pause", container]);
+}
+
+/** Lets a container {@link pauseContainer} froze run again; nothing if it is not paused. */
+export async function unpauseContainer(container: string): Promise<void> {
+  if ((await containerState(container)) === "paused") {
+    await run("docker", ["unpause", container]);
+  }
+}
+
+/** Starts a stopped container again; nothing if it is running. */
+export async function startContainer(container: string): Promise<void> {
+  await run("docker", ["start", container]);
+}

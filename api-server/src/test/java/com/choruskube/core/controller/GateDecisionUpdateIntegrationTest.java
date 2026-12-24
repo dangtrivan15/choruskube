@@ -43,6 +43,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -52,7 +57,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -110,6 +117,7 @@ class GateDecisionUpdateIntegrationTest extends SharedContextTest {
 
     private WorkflowStub stub;
     private InProcessGateDecisionUpdates workflow;
+    private UUID repoId;
     private UUID runId;
     private NodeExecution gate;
 
@@ -123,7 +131,7 @@ class GateDecisionUpdateIntegrationTest extends SharedContextTest {
         repo.setUrl(url);
         repo.setName(RepoNameUtil.deriveOwnerRepoName(url));
         repo.setSecrets("[]");
-        UUID repoId = gitRepoRepo.save(repo).getId();
+        repoId = gitRepoRepo.save(repo).getId();
 
         GraphTemplate featureDev = templateRepo
                 .findFirstByGraphIdOrderByVersionDesc(GraphIds.FEATURE_DEVELOPMENT)
@@ -231,6 +239,48 @@ class GateDecisionUpdateIntegrationTest extends SharedContextTest {
                 .andExpect(jsonPath("$.outcome").value("finalizing"));
 
         assertThat(claimIds()).containsExactly(gate.getId() + "/click-1");
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void resentClick_racingItsFirstClaim_isAnsweredWithItsOutcome_notAConflict() throws Exception {
+        // Two requests on two threads must see each other's commits, so nothing here runs in the
+        // test's transaction and the rows are deleted at the end.
+        CountDownLatch release = new CountDownLatch(1);
+        workflow = InProcessGateDecisionUpdates.install(
+                stub,
+                runId,
+                (run, gateId, request) -> {
+                    awaitQuietly(release);
+                    return runService.claimGateDecision(run, gateId, request);
+                },
+                objectMapper);
+        ExecutorService clicks = Executors.newFixedThreadPool(2);
+        try {
+            Future<MvcResult> first = clicks.submit(
+                    () -> decide("rereview", "Needs another pass", "click-1").andReturn());
+            awaitSent(1);
+            // The resend passes its check for a recorded claim while the first one's is still held,
+            // then sees the gate that claim moves.
+            Future<MvcResult> resend = clicks.submit(
+                    () -> decide("rereview", "Needs another pass", "click-1").andReturn());
+            awaitSent(2);
+            release.countDown();
+
+            for (MvcResult result : List.of(first.get(30, TimeUnit.SECONDS), resend.get(30, TimeUnit.SECONDS))) {
+                assertThat(result.getResponse().getStatus()).isEqualTo(200);
+                assertThat(result.getResponse().getContentAsString()).isEqualTo("{\"outcome\":\"signaled\"}");
+            }
+            assertThat(claimIds()).containsExactly(gate.getId() + "/click-1");
+        } finally {
+            release.countDown();
+            clicks.shutdownNow();
+            jdbc.update("DELETE FROM gate_decision_claim WHERE node_execution_id = ?", gate.getId());
+            jdbc.update("DELETE FROM node_execution WHERE workflow_run_id = ?", runId);
+            jdbc.update("DELETE FROM workflow_run WHERE id = ?", runId);
+            // git_repo is a JOINED subtype: an orphaned software_project row breaks every project listing.
+            jdbc.update("DELETE FROM software_project WHERE id = ?", repoId);
+        }
     }
 
     @Test
@@ -394,6 +444,24 @@ class GateDecisionUpdateIntegrationTest extends SharedContextTest {
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────
+
+    private void awaitSent(int count) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (workflow.sentUpdateIds().size() < count) {
+            if (System.nanoTime() > deadline) {
+                throw new AssertionError("only " + workflow.sentUpdateIds().size() + " updates were sent");
+            }
+            Thread.sleep(20);
+        }
+    }
+
+    private static void awaitQuietly(CountDownLatch latch) {
+        try {
+            latch.await(30, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
 
     private void shortenAcceptWait() {
         ReflectionTestUtils.setField(runService, "updateAcceptWait", Duration.ofMillis(600));

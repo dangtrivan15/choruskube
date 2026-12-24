@@ -207,6 +207,7 @@ func (s *DAGExecutorTestSuite) TestHumanDecisionUpdateClaimCarriesTheDecision() 
 	infos, _ := starts.of("ClaimGateDecision")
 	s.Require().Len(infos, 3)
 	s.Equal(time.Minute, infos[0].StartToCloseTimeout)
+	s.Equal(15*time.Minute, infos[0].ScheduleToCloseTimeout)
 	s.NotEqual(finalizeWorkerQueue, infos[0].TaskQueue)
 }
 
@@ -230,7 +231,8 @@ func (s *DAGExecutorTestSuite) TestHumanDecisionUpdateClaimGivesUpFailsTheNode()
 	s.True(sent.accepted)
 	s.True(sent.completed)
 	s.Error(sent.err)
-	s.Len(s.claimedDecisions(), 5, "the claim's retry budget")
+	// The claim's budget is time, not attempts; the test environment ends retries at its own cap.
+	s.Greater(len(s.claimedDecisions()), 5, "the claim's retry budget")
 	s.env.AssertActivityNotCalled(s.T(), "SetNodeDecision", mock.Anything, mock.Anything)
 }
 
