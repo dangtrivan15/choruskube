@@ -7,7 +7,7 @@ function isWide(page: Page): boolean {
 }
 
 /** The base gutter under the sheet: it hovers nothing. */
-async function moveToNeutralSpot(page: Page): Promise<void> {
+export async function moveToNeutralSpot(page: Page): Promise<void> {
   const { width, height } = page.viewportSize()!;
   await page.mouse.move(width / 2, height - 3);
 }
@@ -16,14 +16,18 @@ async function moveToNeutralSpot(page: Page): Promise<void> {
  * Opens the navigation menu and returns it: hovers ☰ on a wide viewport (from a neutral pointer, so
  * the hover always enters), clicks it on a phone (the drawer). A click on an item closes the menu by
  * route change; otherwise end each use with `closeNavMenu`, so no spec clicks content under an open
- * overlay.
+ * overlay. A pinned rail is already open, so the hover is harmless there.
  */
 export async function openNavMenu(page: Page): Promise<Locator> {
   if (isWide(page)) {
-    await moveToNeutralSpot(page);
-    await page.getByTestId("frame-menu-button").hover();
     const nav = page.getByTestId("app-nav");
-    await expect(nav).toBeVisible();
+    // Re-entrant: a route-change close can land after the first hover, and the pointer then
+    // rests on ☰ with no new pointerenter, so each attempt leaves and re-enters.
+    await expect(async () => {
+      await moveToNeutralSpot(page);
+      await page.getByTestId("frame-menu-button").hover();
+      await expect(nav).toBeVisible({ timeout: 1_000 });
+    }).toPass();
     return nav;
   }
   await page.getByTestId("mobile-menu-button").click();
@@ -34,9 +38,12 @@ export async function openNavMenu(page: Page): Promise<Locator> {
 
 /** Escape closes the hover menu; a phone's drawer closes the same way. The pointer then leaves ☰. */
 export async function closeNavMenu(page: Page): Promise<void> {
+  const nav = page.getByTestId("app-nav");
+  // A pinned rail stays docked: there is nothing to close.
+  if ((await nav.getAttribute("data-variant")) === "rail") return;
   await page.keyboard.press("Escape");
   if (isWide(page)) {
     await moveToNeutralSpot(page);
   }
-  await expect(page.getByTestId("app-nav")).toBeHidden();
+  await expect(nav).toBeHidden();
 }

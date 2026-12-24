@@ -213,6 +213,24 @@ describe("NavMenu", () => {
       expect(screen.getByText("drawer header")).toBeInTheDocument();
     });
 
+    it("the drawer renders no shortcut hints, the rail does", () => {
+      const { unmount } = renderWithProviders(<NavMenu variant="drawer" />);
+      expect(screen.queryByText("g r")).not.toBeInTheDocument();
+      unmount();
+      renderWithProviders(<NavMenu variant="rail" />);
+      expect(screen.getByText("g r")).toBeInTheDocument();
+    });
+
+    it("the drawer wraps its header so it keeps its own width", () => {
+      renderWithProviders(<NavMenu variant="drawer" header={<div>drawer header</div>} />);
+      expect(screen.getByText("drawer header").parentElement).toHaveClass("mb-3", "flex");
+    });
+
+    it("the overlay scrolls within the viewport", () => {
+      renderWithProviders(<NavMenu variant="overlay" />);
+      expect(screen.getByTestId("app-nav")).toHaveClass("max-h-[calc(100dvh-3.5rem)]", "overflow-y-auto");
+    });
+
     it("the overlay's handlers reach the nav", async () => {
       const onPointerEnter = vi.fn();
       renderWithProviders(

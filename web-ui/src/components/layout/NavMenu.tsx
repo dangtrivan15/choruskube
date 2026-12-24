@@ -37,7 +37,7 @@ export interface NavMenuProps {
 
 const VARIANT_CLASS: Record<NavMenuVariant, string> = {
   overlay:
-    "absolute left-2 top-full z-40 w-[210px] rounded-xl bg-popover p-2 text-popover-foreground shadow-overlay motion-nav",
+    "absolute left-2 top-full z-40 w-[210px] rounded-xl bg-popover p-2 text-popover-foreground shadow-overlay motion-nav max-h-[calc(100dvh-3.5rem)] overflow-y-auto",
   rail: "flex w-[210px] shrink-0 flex-col overflow-y-auto px-2 pb-2",
   drawer: "flex h-full flex-col overflow-y-auto p-3",
 };
@@ -71,7 +71,7 @@ export default function NavMenu({ variant, open = false, instant = false, handle
       className={VARIANT_CLASS[variant]}
       {...(overlay ? handlers : undefined)}
     >
-      {header}
+      {header && <div className="mb-3 flex">{header}</div>}
       <ul className="flex flex-col gap-0.5">
         {visibleItems.map(({ item: { label, icon: Icon, showBadge, shortcutHint, testId }, href }, index) => {
           const showCount = showBadge && pendingCount > 0;
@@ -105,7 +105,7 @@ export default function NavMenu({ variant, open = false, instant = false, handle
                         {pendingCount}
                       </span>
                     )}
-                    {shortcutHint && !showCount && (
+                    {shortcutHint && !showCount && variant !== "drawer" && (
                       <span
                         aria-hidden
                         className={cn(

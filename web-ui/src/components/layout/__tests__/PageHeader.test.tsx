@@ -35,7 +35,20 @@ describe("PageHeader", () => {
     render(<PageHeader title="T" data-testid="t" />);
     const h1 = screen.getByTestId("t");
     expect(h1).toHaveClass("text-[19px]", "font-[650]", "tracking-[-0.01em]", "break-words");
-    expect(h1).not.toHaveClass("min-w-0");
+  });
+
+  it("with no actions the title can shrink below its longest word", () => {
+    render(<PageHeader title="T" data-testid="t" />);
+    expect(screen.getByTestId("t")).toHaveClass("min-w-0");
+  });
+
+  it("with actions beside it the title does not take min-w-0", () => {
+    render(
+      <PageHeader title="T" data-testid="t">
+        <button>Action</button>
+      </PageHeader>,
+    );
+    expect(screen.getByTestId("t")).not.toHaveClass("min-w-0");
   });
 
   it("actions top-align beside the title", () => {

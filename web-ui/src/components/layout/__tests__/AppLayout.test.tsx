@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useState } from "react";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -94,7 +94,13 @@ describe("AppLayout", () => {
     queryClient = createQueryClient();
     vi.clearAllMocks();
     localStorage.clear();
+    // The wide-tier tests assume unpinned; they must not ride on the default.
+    localStorage.setItem("nav-pinned", "false");
     mockUseMobileBreakpoint.mockReturnValue(false);
+  });
+
+  afterEach(() => {
+    localStorage.clear();
   });
 
   it("renders the frame and the page", () => {
@@ -171,7 +177,16 @@ describe("AppLayout", () => {
     expect(localStorage.getItem("nav-pinned")).toBe("true");
   });
 
-  it("subscribes to pending gates once per tier", () => {
+  it("narrow: the sheet keeps its inset even with a stored pin", () => {
+    localStorage.setItem("nav-pinned", "true");
+    mockUseMobileBreakpoint.mockReturnValue(true);
+    renderAppLayout(queryClient);
+    const main = screen.getByText("Runs Page").closest("main");
+    expect(main).toHaveClass("mx-2");
+    expect(main).not.toHaveClass("ml-0");
+  });
+
+  it("subscribes to pending gates in both tiers", () => {
     renderAppLayout(queryClient);
     expect(mockPendingGatesSubscription).toHaveBeenCalled();
     mockPendingGatesSubscription.mockClear();

@@ -10,7 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
  * pre-existing GitRepoListPage content extracted into RepositoriesTab).
  *
  * Note: the route URL stays /git-repos for now — the full route rename
- * is deferred. The sidebar label is the user-facing entry point.
+ * is deferred. The navigation menu label is the user-facing entry point.
  */
 export default function SoftwareProjectsPage() {
   return (

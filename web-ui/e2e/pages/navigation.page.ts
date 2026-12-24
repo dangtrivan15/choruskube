@@ -34,24 +34,32 @@ export class NavigationPage {
     await openNavMenu(this.page);
     await this.runsLink.click();
     await this.page.waitForURL("**/runs");
+    // The destination has rendered, so the route-change close has settled before the next open.
+    await expect(this.page.getByTestId("run-list-heading")).toBeVisible();
   }
 
   async navigateToApprovals() {
     await openNavMenu(this.page);
     await this.approvalsLink.click();
     await this.page.waitForURL("**/approvals");
+    // The destination has rendered, so the route-change close has settled before the next open.
+    await expect(this.page.getByTestId("approvals-heading")).toBeVisible();
   }
 
   async navigateToRoadmap() {
     await openNavMenu(this.page);
     await this.roadmapLink.click();
     await this.page.waitForURL("**/roadmap");
+    // The destination has rendered, so the route-change close has settled before the next open.
+    await expect(this.page.getByTestId("roadmap-heading")).toBeVisible();
   }
 
   async navigateToAnalytics() {
     await openNavMenu(this.page);
     await this.analyticsLink.click();
     await this.page.waitForURL("**/analytics");
+    // The destination has rendered, so the route-change close has settled before the next open.
+    await expect(this.page.getByRole("heading", { level: 1, name: "Analytics" })).toBeVisible();
   }
 
   async expectActiveLink(name: string) {

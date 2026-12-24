@@ -20,7 +20,7 @@ chip, the activity bell, the theme toggle and the account menu. The right group 
 shadow in dark.
 - `main` pads nothing. `PageShell` pads every page (`p-4 md:p-6`), with `fill` for a full-height column and
   `width="narrow"` for detail pages. Full-bleed pages skip it.
-- The `page-padding` rule in `block-hygiene` flags `p-4` with `md:p-6` anywhere but `PageShell`. A page that trips it
+- The `page-padding` rule in `block-hygiene` flags `p-4` with `md:p-6` in one class list outside `PageShell`. A page that trips it
   adopts `PageShell`; it never earns an exception.
 
 **3. Navigation is one `NavMenu` in three variants, and only one is mounted at a time.**
@@ -30,8 +30,9 @@ shadow in dark.
 - **Rail** (wide, pinned): docks beside the sheet on the base tier.
 - **Drawer** (phone): a dialog opened by ☰. A stored pin is ignored on phones.
 - On wide screens ☰ is the toggle "Pin navigation" with `aria-pressed`. The pin is persisted under the
-  `nav-pinned` key, written only when toggled. It defaults to unpinned, one constant (`NAV_PINNED_DEFAULT`) if that
-  changes.
+  `nav-pinned` key, written only when toggled. It defaults to unpinned: `NAV_PINNED_DEFAULT` is the one place the
+  app states that, and every test that assumes unpinned stores `nav-pinned=false` itself, so changing the constant
+  fails only the tests that check the default.
 
 **4. Keyboard reach when unpinned.** Focus never opens the hover menu, because a menu opened on focus would sit over the
 page while Tab walks the rest of the bar. A closed overlay is inert, so Tab from ☰ skips it. A keyboard user reaches
@@ -42,7 +43,9 @@ The "Main" landmark and the nudge link are reachable only while pinned or in the
 a focus-out close, a route-change close and a pin toggle never animate. `visibility` flips at the end of the exit, so
 a closed menu is neither seen nor focusable. Reduced motion zeroes the shift and the stagger and keeps the fade.
 
-**6. One `h1` per page.** `PageHeader`'s title is that `h1`: its type, top alignment and wrapping are fixed. It takes
+**6. One `h1` per page.** `PageHeader`'s title is that `h1`: its type and top alignment are fixed, and it wraps at
+spaces. A title with no actions beside it also takes `min-w-0`, so one long word breaks instead of overflowing the
+row; beside actions it keeps its longest word's width. It takes
 optional `breadcrumb` and `meta` slots, and its `children` are the page's actions. A page's sub-sections are `h2`
 and the detail pages' titles are `PageHeader`s. Markdown renders one level down (`#` as `h2`), so a description or a
 doc cannot add a second `h1`. When neither new slot is passed, `PageHeader` keeps its element structure.
@@ -67,6 +70,7 @@ extensions as before, and `PageShell`, `PageHeader`, `NavItem` and the nav test 
   copied padding, not the missing shell.
 - Navigation is hidden by default, so a spec or a script that clicks a nav item opens the menu first. E2E has one
   helper for it, and a pointer left resting on ☰ over an open overlay blocks clicks on the content beneath it.
-- The pin default is a product call that costs one constant to change.
+- The pin default is a product call that costs one constant to change; the e2e helper `closeNavMenu` returns early
+  on a docked rail, so a pinned default leaves it working.
 - Unpinned keyboard users take one extra keystroke (pin) or a shortcut to reach the nav landmark; the cost is accepted
   to keep Tab from stopping on a menu that is not visible.

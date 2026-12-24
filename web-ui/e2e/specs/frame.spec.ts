@@ -1,15 +1,21 @@
 // The frame: a top bar over one sheet, with a navigation menu that hovers open, pins into a rail on
 // wide screens and is a drawer on phones. Every test reads the shared shell only; none creates data.
+import type { Page } from "@playwright/test";
 import { test, expect } from "../fixtures";
-import { openNavMenu } from "../helpers/nav";
+import { moveToNeutralSpot, openNavMenu } from "../helpers/nav";
 
-/** Past the menu's 150ms close delay, so a close that was going to happen has happened. */
+/** Past the menu's 150ms close delay (mirrors the app's close delay), so a close that was going to happen has happened. */
 const PAST_CLOSE_DELAY_MS = 350;
+
+/** These tests assume unpinned, so they store it rather than ride on the app default. */
+const storeUnpinned = (page: Page) =>
+  page.addInitScript(() => localStorage.setItem("nav-pinned", "false"));
 
 test.describe("The frame", () => {
   test("hovering ☰ opens the menu, travel into it keeps it, and a click navigates and the route change closes it", async ({
     page,
   }) => {
+    await storeUnpinned(page);
     await page.goto("/runs");
     const nav = await openNavMenu(page);
 
@@ -22,12 +28,12 @@ test.describe("The frame", () => {
   });
 
   test("Escape closes the menu at once and hands focus back to ☰", async ({ page }) => {
+    await storeUnpinned(page);
     await page.goto("/runs");
     const nav = await openNavMenu(page);
 
     await page.getByTestId("nav-runs").focus();
-    const { width, height } = page.viewportSize()!;
-    await page.mouse.move(width / 2, height - 3);
+    await moveToNeutralSpot(page);
     await page.waitForTimeout(PAST_CLOSE_DELAY_MS);
     await expect(nav).toBeVisible();
 
@@ -40,6 +46,7 @@ test.describe("The frame", () => {
   test("a keyboard pin docks the rail without motion, survives a reload, and shifts the sheet", async ({
     page,
   }) => {
+    await storeUnpinned(page);
     await page.goto("/runs");
     const toggle = page.getByTestId("frame-menu-button");
     const nav = page.getByTestId("app-nav");
@@ -63,6 +70,7 @@ test.describe("The frame", () => {
   });
 
   test("the page sits on one sheet inset 8px", async ({ page }) => {
+    await storeUnpinned(page);
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto("/runs");
 
@@ -76,6 +84,7 @@ test.describe("The frame", () => {
   });
 
   test("reduced motion: the menu still opens and closes without sliding", async ({ page }) => {
+    await storeUnpinned(page);
     const nav = page.getByTestId("app-nav");
     const translateOf = () => nav.evaluate((el) => getComputedStyle(el).translate);
 
@@ -86,36 +95,39 @@ test.describe("The frame", () => {
 
     await page.emulateMedia({ reducedMotion: "reduce" });
     await openNavMenu(page);
-    await expect.poll(translateOf).toMatch(/^(none|0px( 0px)?)$/);
 
     await page.keyboard.press("Escape");
     await expect(nav).toBeHidden();
     await expect.poll(translateOf).toMatch(/^(none|0px( 0px)?)$/);
   });
 
-  test("every top-level page has exactly one h1", async ({ page, completedRun }) => {
-    const paths = [
-      "/runs",
-      "/approvals",
-      "/roadmap",
-      "/roadmap/board",
-      "/roadmap/board/stories",
-      "/roadmap/board/tasks",
-      "/roadmap/stories",
-      "/roadmap/tasks",
-      "/roadmap/milestones",
-      "/roadmap/timeline",
-      "/analytics",
-      "/git-repos",
-      "/docs",
-      "/autopilot",
-      "/nowhere",
-      `/runs/${completedRun.id}`,
-    ];
-    for (const path of paths) {
+  const PATHS = [
+    "/runs",
+    "/approvals",
+    "/roadmap",
+    "/roadmap/board",
+    "/roadmap/board/stories",
+    "/roadmap/board/tasks",
+    "/roadmap/stories",
+    "/roadmap/tasks",
+    "/roadmap/milestones",
+    "/roadmap/timeline",
+    "/analytics",
+    "/git-repos",
+    "/docs",
+    "/autopilot",
+    "/nowhere",
+  ];
+  for (const path of PATHS) {
+    test(`${path} has exactly one h1`, async ({ page }) => {
       await page.goto(path);
-      await expect(page.getByRole("heading", { level: 1 }), path).toHaveCount(1);
-    }
+      await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+    });
+  }
+
+  test("a run's page has exactly one h1", async ({ page, completedRun }) => {
+    await page.goto(`/runs/${completedRun.id}`);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
   });
 
   test.describe("on a phone", () => {

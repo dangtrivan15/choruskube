@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { cn } from "@/lib/utils";
 
 interface PageHeaderProps {
   title: string;
@@ -27,7 +28,12 @@ export default function PageHeader({
     >
       <h1
         data-testid={testId}
-        className="break-words text-[19px] leading-snug font-[650] tracking-[-0.01em]"
+        // Beside actions the h1 keeps its min-content width, so a short title wraps at spaces, not
+        // mid-word; alone it must shrink, or one long word overflows the row from md up.
+        className={cn(
+          "break-words text-[19px] leading-snug font-[650] tracking-[-0.01em]",
+          !children && "min-w-0",
+        )}
       >
         {title}
       </h1>

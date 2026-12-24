@@ -53,8 +53,11 @@ describe("useNavMenu", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     localStorage.clear();
+    // The tests that open the menu assume unpinned; the default's own test clears it.
+    localStorage.setItem(NAV_PIN_STORAGE_KEY, "false");
   });
   afterEach(() => {
+    localStorage.clear();
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -174,6 +177,7 @@ describe("useNavMenu", () => {
   });
 
   it("a throwing storage falls back to the default without writing on mount", () => {
+    localStorage.clear();
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("blocked");
     });
