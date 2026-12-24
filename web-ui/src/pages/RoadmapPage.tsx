@@ -24,6 +24,7 @@ import PriorityBadge from "@/components/roadmap/PriorityBadge";
 import StageBadge from "@/components/roadmap/StageBadge";
 import MilestoneBadge from "@/components/roadmap/MilestoneBadge";
 import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 import { Separator } from "@/components/ui/separator";
 
 const SORT_OPTIONS = [
@@ -108,7 +109,7 @@ export default function RoadmapPage() {
     );
 
   return (
-    <div className="flex h-full min-w-0 flex-col p-4 md:p-6">
+    <PageShell fill>
       <PageHeader title="Roadmap" data-testid="roadmap-heading">
         <RoadmapViewControls level="epic" view="list" />
         <Link
@@ -204,6 +205,6 @@ export default function RoadmapPage() {
 
       <CreateEpicDialog open={createOpen} onOpenChange={setCreateOpen} />
       <ImportRoadmapDialog open={importOpen} onOpenChange={setImportOpen} />
-    </div>
+    </PageShell>
   );
 }

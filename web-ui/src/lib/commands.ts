@@ -73,6 +73,20 @@ export const staticCommands: Command[] = [
     keywords: ["repository", "repositories", "github", "source", "git", "repos", "groups"],
   },
   {
+    id: "nav:docs",
+    label: "Go to Documentation",
+    category: "navigation",
+    shortcut: "g d",
+    keywords: ["docs", "guide", "reference", "help"],
+  },
+  {
+    id: "nav:autopilot",
+    label: "Go to Autopilot",
+    category: "navigation",
+    shortcut: "g p",
+    keywords: ["agent", "automation", "autonomous"],
+  },
+  {
     id: "action:toggle-theme",
     label: "Toggle Theme",
     category: "actions",

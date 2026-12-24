@@ -38,4 +38,34 @@ describe("PageShell", () => {
     );
     expect(container.firstChild).toHaveClass("space-y-6");
   });
+
+  it("pads the page inside the sheet", () => {
+    const { container } = render(
+      <PageShell>
+        <p>Content</p>
+      </PageShell>,
+    );
+    const root = container.firstChild as HTMLElement;
+    expect(root).toHaveClass("p-4", "md:p-6", "min-w-0");
+    expect(root).toHaveAttribute("data-slot", "page-shell");
+  });
+
+  it("fill is a full-height flex column with no vertical spacing", () => {
+    const { container } = render(
+      <PageShell fill>
+        <p>Content</p>
+      </PageShell>,
+    );
+    expect(container.firstChild).toHaveClass("flex", "h-full", "flex-col");
+    expect(container.firstChild).not.toHaveClass("space-y-4");
+  });
+
+  it('width="narrow" caps the measure', () => {
+    const { container } = render(
+      <PageShell width="narrow">
+        <p>Content</p>
+      </PageShell>,
+    );
+    expect(container.firstChild).toHaveClass("max-w-3xl");
+  });
 });

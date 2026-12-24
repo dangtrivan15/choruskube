@@ -21,7 +21,6 @@ import SortDropdown from "@/components/ui/SortDropdown";
 import { ListState, listStatus } from "@/components/ui/ListState";
 import { usePendingGates, useSignalFromDashboard } from "@/hooks/usePendingGates";
 import { usePermission } from "@/hooks/usePermission";
-import { usePendingGatesSubscription } from "@/hooks/usePendingGatesSubscription";
 import PredecessorOutputDialog from "@/components/runs/PredecessorOutputDialog";
 import ArtifactBrowser from "@/components/runs/ArtifactBrowser";
 import ArtifactList from "@/components/runs/ArtifactList";
@@ -51,7 +50,6 @@ export default function ApprovalsPage() {
   const pagination: PaginationParams = { page, size: 20, sort };
   const { data: pageData, isLoading, isError, refetch } = usePendingGates(pagination);
   const gates = pageData?.content;
-  usePendingGatesSubscription();
   useRefetchOnRoadmapEvents(["pending-gates"], gates?.some((g) => g.storyTaskDeletions != null) ?? false);
 
   return (

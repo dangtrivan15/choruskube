@@ -152,6 +152,14 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
             e.preventDefault();
             handlers.onNavigate("/git-repos");
             return;
+          case "gd":
+            e.preventDefault();
+            handlers.onNavigate("/docs");
+            return;
+          case "gp":
+            e.preventDefault();
+            handlers.onNavigate("/autopilot");
+            return;
           case "tt":
             e.preventDefault();
             handlers.onToggleTheme();

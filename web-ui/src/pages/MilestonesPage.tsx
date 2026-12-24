@@ -75,8 +75,8 @@ function AtRiskDrillDownRow({ milestoneId }: { milestoneId: string }) {
 /**
  * Milestone management surface (list/create/edit/delete) — the org-wide equivalent of
  * `RepoGroupsTab` for Milestones. Unlike `RepoGroupsTab`, this is a standalone
- * routed page (`/roadmap/milestones`), reached from `RoadmapPage`'s toolbar, not a sidebar
- * entry — mirroring how Board/Timeline are in-page links rather than their own nav item.
+ * routed page (`/roadmap/milestones`), reached from `RoadmapPage`'s toolbar, not a navigation
+ * menu entry — mirroring how Board/Timeline are in-page links rather than their own nav item.
  */
 export default function MilestonesPage() {
   const { data: milestonesPage, isLoading, isError, refetch } = useMilestones();

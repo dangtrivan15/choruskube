@@ -74,6 +74,12 @@ const emptyPage = {
 };
 
 describe("RoadmapPage", () => {
+  it("pads the page through PageShell", () => {
+    mockUseEpics.mockReturnValue({ data: emptyPage, isLoading: false });
+    renderWithProviders(<RoadmapPage />);
+    expect(screen.getByTestId("roadmap-heading").closest('[data-slot="page-shell"]')).not.toBeNull();
+  });
+
   it("renders the heading and New Epic button", () => {
     mockUseEpics.mockReturnValue({ data: emptyPage, isLoading: false });
     renderWithProviders(<RoadmapPage />);

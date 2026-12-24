@@ -55,10 +55,10 @@ describe("MarkdownViewer", () => {
     expect(em.tagName).toBe("EM");
   });
 
-  it("renders headings", () => {
+  it("renders a top-level heading one level below the page title", () => {
     renderWithProviders(<MarkdownViewer content="# Main Title" />);
     const heading = screen.getByText("Main Title");
-    expect(heading.tagName).toBe("H1");
+    expect(heading.tagName).toBe("H2");
   });
 
   it("renders unordered lists", () => {
@@ -788,62 +788,70 @@ describe("MarkdownViewer", () => {
   });
 
   // Prose variant heading sizes
-  it("prose variant h2 has text-2xl class", () => {
+  it("prose variant ## renders an h3 with text-2xl class", () => {
     const { container } = renderWithProviders(
       <MarkdownViewer content="## Section Heading" variant="prose" />
     );
-    const h2 = container.querySelector("h2");
-    expect(h2).toBeInTheDocument();
-    expect(h2).toHaveClass("text-2xl");
+    const h3 = container.querySelector("h3");
+    expect(h3).toBeInTheDocument();
+    expect(h3).toHaveClass("text-2xl");
   });
 
-  it("prose variant h3 has text-xl class", () => {
+  it("prose variant ### renders an h4 with text-xl class", () => {
     const { container } = renderWithProviders(
       <MarkdownViewer content="### Sub Heading" variant="prose" />
     );
-    const h3 = container.querySelector("h3");
-    expect(h3).toBeInTheDocument();
-    expect(h3).toHaveClass("text-xl");
-  });
-
-  it("card variant h2 has text-sm class (compact)", () => {
-    const { container } = renderWithProviders(
-      <MarkdownViewer content="## Section Heading" />
-    );
-    const h2 = container.querySelector("h2");
-    expect(h2).toBeInTheDocument();
-    expect(h2).toHaveClass("text-sm");
-    expect(h2).not.toHaveClass("text-2xl");
-  });
-
-  it("prose variant h4 has text-lg class", () => {
-    const { container } = renderWithProviders(
-      <MarkdownViewer content="#### Detail Heading" variant="prose" />
-    );
     const h4 = container.querySelector("h4");
     expect(h4).toBeInTheDocument();
-    expect(h4).toHaveClass("text-lg");
-    expect(h4).not.toHaveClass("text-xs");
+    expect(h4).toHaveClass("text-xl");
   });
 
-  it("card variant h3 has text-sm class (compact)", () => {
+  it("card variant ## renders an h3 with text-sm class (compact)", () => {
     const { container } = renderWithProviders(
-      <MarkdownViewer content="### Sub Heading" />
+      <MarkdownViewer content="## Section Heading" />
     );
     const h3 = container.querySelector("h3");
     expect(h3).toBeInTheDocument();
     expect(h3).toHaveClass("text-sm");
-    expect(h3).not.toHaveClass("text-xl");
+    expect(h3).not.toHaveClass("text-2xl");
   });
 
-  it("card variant h4 has text-xs class (compact)", () => {
+  it("prose variant #### renders an h5 with text-lg class", () => {
     const { container } = renderWithProviders(
-      <MarkdownViewer content="#### Detail Heading" />
+      <MarkdownViewer content="#### Detail Heading" variant="prose" />
+    );
+    const h5 = container.querySelector("h5");
+    expect(h5).toBeInTheDocument();
+    expect(h5).toHaveClass("text-lg");
+    expect(h5).not.toHaveClass("text-xs");
+  });
+
+  it("card variant ### renders an h4 with text-sm class (compact)", () => {
+    const { container } = renderWithProviders(
+      <MarkdownViewer content="### Sub Heading" />
     );
     const h4 = container.querySelector("h4");
     expect(h4).toBeInTheDocument();
-    expect(h4).toHaveClass("text-xs");
-    expect(h4).not.toHaveClass("text-lg");
+    expect(h4).toHaveClass("text-sm");
+    expect(h4).not.toHaveClass("text-xl");
+  });
+
+  it("card variant #### renders an h5 with text-xs class (compact)", () => {
+    const { container } = renderWithProviders(
+      <MarkdownViewer content="#### Detail Heading" />
+    );
+    const h5 = container.querySelector("h5");
+    expect(h5).toBeInTheDocument();
+    expect(h5).toHaveClass("text-xs");
+    expect(h5).not.toHaveClass("text-lg");
+  });
+
+  it("##### and ###### both render h6", () => {
+    const { container } = renderWithProviders(
+      <MarkdownViewer content={"##### Five\n\n###### Six"} />
+    );
+    expect(container.querySelectorAll("h6")).toHaveLength(2);
+    expect(container.querySelector("h5")).toBeNull();
   });
 
   // Prose variant list indentation

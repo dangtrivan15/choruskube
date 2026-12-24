@@ -54,7 +54,8 @@ describe("ActivityFeedButton", () => {
 
     const count = await screen.findByTestId("activity-feed-unread-count");
     expect(count).toHaveTextContent("3");
-    expect(count).toHaveClass("text-foreground", "bg-tint-status-error");
+    expect(count).toHaveClass("text-foreground", "bg-tint-status-error", "text-[11px]");
+    expect(count.className).not.toMatch(/\bborder\b/);
     expect(screen.getByRole("button", { name: "Activity feed — 3 unread" })).toBeInTheDocument();
   });
 });

@@ -1,6 +1,7 @@
 import { test, expect, seededRepos, WORKER_REPO_URL_PREFIX } from "../fixtures";
 import { uniqueName } from "../helpers/api-client";
 import { clickOption } from "../helpers/select";
+import { openNavMenu } from "../helpers/nav";
 
 /**
  * RepoGroup-launched run end-to-end flow.
@@ -90,9 +91,10 @@ test.describe("Repo Groups (UI) launches a run via software_project_id", () => {
     // prefix short to keep this unique fixture under the limit.
     const runName = uniqueName("e2e-rg-run");
 
-    // 1. Navigate to Software Projects via the sidebar.
+    // 1. Navigate to Software Projects via the navigation menu.
     await page.goto("/runs");
-    await page.getByRole("link", { name: /software projects/i }).click();
+    await openNavMenu(page);
+    await page.getByTestId("nav-software projects").click();
     await page.waitForURL("**/git-repos");
 
     // 2. Switch to the Repo Groups tab. (It is the default tab, but click
@@ -135,9 +137,9 @@ test.describe("Repo Groups (UI) launches a run via software_project_id", () => {
       createdGroupIds.push(createdGroup.id);
     }
 
-    // 7. Navigate to Runs and open the Start Run dialog. The sidebar nav link's
-    //    accessible name is "Runs g r" (label + shortcut hint kbd children),
-    //    so prefer the test-id for stability.
+    // 7. Navigate to Runs and open the Start Run dialog. The nav item's test id
+    //    is its stable handle.
+    await openNavMenu(page);
     await page.getByTestId("nav-runs").click();
     await page.waitForURL("**/runs");
     await page.getByTestId("start-run-button").click();

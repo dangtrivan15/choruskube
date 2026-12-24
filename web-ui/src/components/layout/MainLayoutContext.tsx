@@ -11,10 +11,9 @@ const MainLayoutContext = createContext<MainLayoutContextValue>({
 export const MainLayoutProvider = MainLayoutContext.Provider;
 
 /**
- * Opts the calling page into an unpadded, non-scrolling `<main>` — a canvas page
- * (run detail) wants edge-to-edge space and its own scroll regions instead of the
- * shell's default padded/scrolling one. A layout effect (not a plain effect) sets
- * it before paint, so the page never flashes the padded, scrolling main for one frame.
+ * Opts the calling page into a non-scrolling `<main>`, so a canvas page (run detail)
+ * owns its scroll regions. A layout effect (not a plain effect) sets it before paint,
+ * so the page never flashes the scrolling main for one frame.
  */
 export function useFullBleedMain(): void {
   const { setFullBleed } = useContext(MainLayoutContext);

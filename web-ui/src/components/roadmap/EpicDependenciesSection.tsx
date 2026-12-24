@@ -97,7 +97,7 @@ export default function EpicDependenciesSection({ epicId }: { epicId: string }) 
 
   return (
     <section data-testid="epic-dependencies-section" className="space-y-3">
-      <SectionHeading as="h3">Dependencies</SectionHeading>
+      <SectionHeading as="h2">Dependencies</SectionHeading>
       <ListState
         status={listStatus(
           { isLoading: dependencies.isLoading, isError: dependencies.isError, data: dependencies.data },
@@ -156,7 +156,7 @@ function DependencySide({
 
   return (
     <div className="min-w-0 space-y-2">
-      <SectionHeading as="h4">{side.heading}</SectionHeading>
+      <SectionHeading as="h3">{side.heading}</SectionHeading>
       <ul data-testid={side.listTestId} className="space-y-1">
         {rows.map((dep) => (
           <Card

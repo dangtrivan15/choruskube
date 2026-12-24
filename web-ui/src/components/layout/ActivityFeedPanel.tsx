@@ -7,6 +7,7 @@ import { useMobileBreakpoint } from "@/hooks/useMobileBreakpoint";
 import type { ActivityFeedEntry } from "@/lib/types";
 import { formatDistanceToNow } from "date-fns";
 import { STATUS_TONE_CLASSES } from "@/lib/statusColors";
+import EmptyState from "@/components/ui/EmptyState";
 
 interface ActivityFeedPanelProps {
   open: boolean;
@@ -70,11 +71,11 @@ export default function ActivityFeedPanel({ open, onClose }: ActivityFeedPanelPr
       className={
         isMobile
           ? "fixed inset-0 z-50 flex flex-col bg-popover"
-          : "absolute right-0 top-12 z-50 flex h-[min(480px,calc(100vh-4rem))] w-80 flex-col rounded-lg border bg-popover shadow-lg"
+          : "absolute right-2 top-[46px] z-50 flex h-[min(480px,calc(100dvh-4rem))] w-80 flex-col rounded-xl bg-popover text-popover-foreground shadow-overlay"
       }
     >
       {/* Header */}
-      <div className="flex items-center justify-between border-b px-4 py-3">
+      <div className="flex items-center justify-between px-4 pb-1 pt-3">
         <h2 className="text-sm font-semibold">Activity</h2>
         <div className="flex items-center gap-1">
           <Button
@@ -86,7 +87,7 @@ export default function ActivityFeedPanel({ open, onClose }: ActivityFeedPanelPr
             title="Mark all as read"
             className="text-muted-foreground hover:text-foreground"
           >
-            <CheckCheck className="h-4 w-4" />
+            <CheckCheck className="size-4" />
           </Button>
           <Button
             type="button"
@@ -97,7 +98,7 @@ export default function ActivityFeedPanel({ open, onClose }: ActivityFeedPanelPr
             title="Clear all"
             className="text-muted-foreground hover:text-foreground"
           >
-            <Trash2 className="h-4 w-4" />
+            <Trash2 className="size-4" />
           </Button>
           <Button
             type="button"
@@ -107,7 +108,7 @@ export default function ActivityFeedPanel({ open, onClose }: ActivityFeedPanelPr
             aria-label="Close activity feed"
             className="text-muted-foreground hover:text-foreground"
           >
-            <X className="h-4 w-4" />
+            <X className="size-4" />
           </Button>
         </div>
       </div>
@@ -115,16 +116,14 @@ export default function ActivityFeedPanel({ open, onClose }: ActivityFeedPanelPr
       {/* Entries */}
       <div className="flex-1 overflow-y-auto">
         {entries.length === 0 ? (
-          <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
-            No activity yet
-          </div>
+          <EmptyState variant="compact" className="m-3" title="No activity yet" data-testid="activity-feed-empty" />
         ) : (
-          <ul className="divide-y" role="list">
+          <ul className="flex flex-col gap-0.5 px-2 pb-2" role="list">
             {entries.map((entry) => {
               const Icon = variantIcon[entry.variant];
               return (
-                <li key={entry.id} className="flex gap-3 px-4 py-3">
-                  <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${STATUS_TONE_CLASSES[entry.variant].text}`} />
+                <li key={entry.id} className="flex gap-3 rounded-lg px-2 py-2.5">
+                  <Icon className={`mt-0.5 size-4 shrink-0 ${STATUS_TONE_CLASSES[entry.variant].text}`} />
                   <div className="min-w-0 flex-1">
                     <p className="text-sm leading-snug">
                       {entry.actionUrl ? (

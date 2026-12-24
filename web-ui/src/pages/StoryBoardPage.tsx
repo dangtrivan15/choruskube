@@ -15,6 +15,7 @@ import { BOARD_LANES, DONE_DROP_REFUSED, boardDrop, boardLane, groupByLane } fro
 import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 import StoryBoardCard from "@/components/roadmap/StoryBoardCard";
 import { BoardColumn } from "@/components/ui/Board";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
@@ -58,7 +59,7 @@ export default function StoryBoardPage() {
   }
 
   return (
-    <div className="flex h-full min-w-0 flex-col p-4 md:p-6">
+    <PageShell fill>
       <PageHeader title="Story Board" data-testid="story-board-heading">
         <RoadmapViewControls level="story" view="board" />
       </PageHeader>
@@ -95,6 +96,6 @@ export default function StoryBoardPage() {
           </div>
         </DndContext>
       </ListState>
-    </div>
+    </PageShell>
   );
 }

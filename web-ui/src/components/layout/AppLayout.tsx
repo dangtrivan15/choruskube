@@ -1,23 +1,23 @@
 import { useState, useCallback, useMemo } from "react";
 import { Outlet, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import Sidebar from "./Sidebar";
-import ThemeToggle from "./ThemeToggle";
-import ActivityFeedButton from "./ActivityFeedButton";
+import TopBar from "./TopBar";
+import NavMenu from "./NavMenu";
+import OrgPill from "./OrgPill";
 import ActivityFeedPanel from "./ActivityFeedPanel";
-import MobileHeader from "./MobileHeader";
 import MobileDrawer from "./MobileDrawer";
 import CommandPalette from "./CommandPalette";
 import ShortcutsHelpDialog from "./ShortcutsHelpDialog";
-import { useResizable } from "@/hooks/useResizable";
+import { cn } from "@/lib/utils";
 import { useTheme } from "@/hooks/useTheme";
 import { useMobileBreakpoint } from "@/hooks/useMobileBreakpoint";
 import { useSidebarDrawer } from "@/hooks/useSidebarDrawer";
+import { useNavMenu } from "@/hooks/useNavMenu";
+import { usePendingGatesSubscription } from "@/hooks/usePendingGatesSubscription";
 import {
   useKeyboardShortcuts,
   type KeyboardShortcutHandlers,
 } from "@/hooks/useKeyboardShortcuts";
-import ResizeHandle from "@/components/ui/ResizeHandle";
 import { MainLayoutProvider } from "./MainLayoutContext";
 import { useAuth } from "@/components/AuthProvider";
 import { useExtensions } from "@/ExtensionsContext";
@@ -25,16 +25,11 @@ import type { Command } from "@/lib/commands";
 import type { RunSummary, PageResponse } from "@/lib/types";
 
 export default function AppLayout() {
-  const isMobile = useMobileBreakpoint();
+  const narrow = useMobileBreakpoint();
   const drawer = useSidebarDrawer();
-
-  const sidebar = useResizable({
-    side: "right",
-    defaultWidth: 224,
-    minWidth: 160,
-    maxWidth: 400,
-    storageKey: "sidebar-width",
-  });
+  const nav = useNavMenu();
+  // One subscription for the whole app, not one per page.
+  usePendingGatesSubscription();
 
   const navigate = useNavigate();
   const { toggle: toggleTheme } = useTheme();
@@ -121,50 +116,46 @@ export default function AppLayout() {
   );
 
   return (
-    <div
-      className={`flex h-dvh flex-col text-foreground md:flex-row${sidebar.isDragging ? " select-none" : ""}`}
-    >
-      {isMobile ? (
-        <>
-          <MobileHeader
-            onMenuToggle={drawer.toggle}
-            onActivityFeedToggle={() => setFeedOpen((o) => !o)}
-          />
-          <MobileDrawer
-            open={drawer.isOpen}
-            onOpenChange={(open) => { if (!open) drawer.close(); }}
-          >
-            <Sidebar onNavigate={drawer.close} />
-          </MobileDrawer>
-        </>
-      ) : (
-        <>
-          <div style={{ width: sidebar.width }} className="shrink-0">
-            <Sidebar />
-          </div>
-          <ResizeHandle
-            side="right"
-            isDragging={sidebar.isDragging}
-            onPointerDown={sidebar.handlePointerDown}
-          />
-        </>
+    <div className="relative flex h-dvh flex-col bg-background text-foreground">
+      <TopBar
+        narrow={narrow}
+        nav={nav}
+        drawerOpen={drawer.isOpen}
+        onToggleDrawer={drawer.toggle}
+        onOpenPalette={openPalette}
+        onToggleFeed={() => setFeedOpen((o) => !o)}
+        menu={
+          !narrow && !nav.pinned ? (
+            <NavMenu
+              variant="overlay"
+              open={nav.open}
+              instant={nav.instant}
+              handlers={nav.menuHandlers}
+              onNavigate={nav.close}
+            />
+          ) : undefined
+        }
+      />
+      {narrow && (
+        <MobileDrawer
+          open={drawer.isOpen}
+          onOpenChange={(open) => {
+            if (!open) drawer.close();
+          }}
+        >
+          <NavMenu variant="drawer" header={<OrgPill />} onNavigate={drawer.close} />
+        </MobileDrawer>
       )}
+      <ActivityFeedPanel open={feedOpen} onClose={() => setFeedOpen(false)} />
       <MainLayoutProvider value={mainLayoutValue}>
-        <div className="relative flex flex-1 flex-col overflow-hidden">
-          {!isMobile && (
-            <header className="relative flex h-12 items-center justify-end gap-2 border-b px-4">
-              <ActivityFeedButton onClick={() => setFeedOpen((o) => !o)} />
-              <ThemeToggle />
-            </header>
-          )}
-          <ActivityFeedPanel
-            open={feedOpen}
-            onClose={() => setFeedOpen(false)}
-          />
+        <div className="flex min-h-0 flex-1">
+          {!narrow && nav.pinned && <NavMenu variant="rail" />}
           <main
-            className={
-              fullBleed ? "flex-1 min-h-0 overflow-hidden" : "flex-1 overflow-auto p-4 md:p-6"
-            }
+            className={cn(
+              "relative mb-2 min-h-0 min-w-0 flex-1 rounded-xl bg-card shadow-sheet",
+              !narrow && nav.pinned ? "ml-0 mr-2" : "mx-2",
+              fullBleed ? "overflow-hidden" : "overflow-auto",
+            )}
           >
             <Outlet />
           </main>

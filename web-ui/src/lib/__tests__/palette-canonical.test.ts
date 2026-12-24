@@ -165,7 +165,6 @@ describe("dark theme accent tokens match canonical Rose Pine main", () => {
     ["chart-1", "#9ccfd8"], // foam
     ["chart-2", "#c4a7e7"], // iris
     ["chart-3", "#ebbcba"], // rose
-    ["chart-4", "#31748f"], // pine
     ["chart-5", "#f6c177"], // gold
     ["status-success", "#9ccfd8"], // foam
     ["status-error", "#eb6f92"], // love
@@ -188,7 +187,6 @@ describe("dark theme neutral tokens match canonical Rose Pine main", () => {
     ["popover", "#26233a"], // overlay
     ["sidebar", "#1f1d2e"], // surface
     ["foreground", "#e0def4"], // text
-    ["chart-reference", "#6e6a86"], // muted
   ])("--%s equals canonical main %s", (token, canonical) => {
     expect(tokenValue(block, token)).toBe(canonical);
   });
@@ -208,7 +206,9 @@ describe("dark theme re-pointed and new tokens match their canonical or recipe v
     ["backdrop", "rgba(0,0,0,0.45)"],
     ["elevation-sheet", "none"],
     ["elevation-overlay", "0 1px 3px rgba(0,0,0,0.3), 0 18px 48px -16px rgba(0,0,0,0.6)"],
-    ["elevation-lift", "0 6px 16px -8px rgba(0,0,0,0.6)"],
+    ["chart-4", "#377a95"], // pine lifted to 3:1 on the well over the sheet
+    ["chart-reference", "#74708c"], // muted, the same lift
+    ["elevation-lift", "0 0 0 1px rgba(224,222,244,0.12), 0 6px 16px -8px rgba(0,0,0,0.6)"],
   ])("--%s equals %s", (token, expected) => {
     expect(tokenValue(block, token)).toBe(expected);
   });

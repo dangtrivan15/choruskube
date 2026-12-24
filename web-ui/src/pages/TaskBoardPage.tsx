@@ -15,6 +15,7 @@ import type { TaskResponse } from "@/lib/types";
 import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 import TaskBoardCard from "@/components/roadmap/TaskBoardCard";
 import { BoardColumn } from "@/components/ui/Board";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
@@ -91,7 +92,7 @@ export default function TaskBoardPage() {
   }
 
   return (
-    <div className="flex h-full min-w-0 flex-col p-4 md:p-6">
+    <PageShell fill>
       <PageHeader title="Task Board" data-testid="task-board-heading">
         <RoadmapViewControls level="task" view="board" />
       </PageHeader>
@@ -126,6 +127,6 @@ export default function TaskBoardPage() {
           </div>
         </DndContext>
       </ListState>
-    </div>
+    </PageShell>
   );
 }

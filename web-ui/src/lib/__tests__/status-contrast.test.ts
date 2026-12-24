@@ -199,13 +199,12 @@ const MARK_RELIEF: Record<"light" | "dark", { token: string; cue: string }[]> = 
   light: [
     { token: "status-success", cue: "status word beside the mark" },
     { token: "status-warning", cue: "status word beside the mark" },
-    { token: "chart-1", cue: "chart marks render on --card beside their legend label" },
-    { token: "chart-3", cue: "chart marks render on --card beside their legend label" },
-    { token: "chart-5", cue: "chart marks render on --card beside their legend label" },
+    { token: "chart-1", cue: "chart marks render in a Card beside their legend label" },
+    { token: "chart-3", cue: "chart marks render in a Card beside their legend label" },
+    { token: "chart-5", cue: "chart marks render in a Card beside their legend label" },
   ],
   dark: [
     { token: "status-info", cue: "status word beside the mark" },
-    { token: "chart-4", cue: "chart marks render on --card beside their legend label" },
   ],
 };
 

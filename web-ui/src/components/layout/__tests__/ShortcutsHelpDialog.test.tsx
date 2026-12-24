@@ -80,6 +80,15 @@ describe("ShortcutsHelpDialog", () => {
     expect(screen.getByText("Show Keyboard Shortcuts")).toBeInTheDocument();
   });
 
+  it("lists the Autopilot sequence as g and p cells", () => {
+    renderWithProviders(
+      <ShortcutsHelpDialog open={true} onOpenChange={onOpenChange} />
+    );
+    const row = screen.getByText("Go to Autopilot").parentElement as HTMLElement;
+    const keys = Array.from(row.querySelectorAll("kbd")).map((k) => k.textContent);
+    expect(keys).toEqual(["g", "p"]);
+  });
+
   it("renders kbd elements for shortcut keys", () => {
     renderWithProviders(
       <ShortcutsHelpDialog open={true} onOpenChange={onOpenChange} />
@@ -88,6 +97,9 @@ describe("ShortcutsHelpDialog", () => {
       (_, element) => element?.tagName === "KBD"
     );
     expect(kbds.length).toBeGreaterThan(0);
+    for (const k of kbds) {
+      expect(k.className).not.toMatch(/\bborder\b|\bbg-muted\b/);
+    }
   });
 
   it("lists 'g o' shortcut row for org-bearing user", () => {

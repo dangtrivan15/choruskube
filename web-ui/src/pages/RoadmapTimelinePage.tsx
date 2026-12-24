@@ -11,6 +11,7 @@ import BottomSheet from "@/components/ui/BottomSheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ListState, listStatus } from "@/components/ui/ListState";
 import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 
 /**
  * Roadmap Timeline View — Epics as horizontal swimlanes with their Stories plotted along a
@@ -48,15 +49,15 @@ export default function RoadmapTimelinePage() {
 
   if (isLoading) {
     return (
-      <div className="flex flex-col gap-4 p-4">
+      <PageShell>
         <Skeleton className="h-12 w-full" />
         <Skeleton className="h-[500px] w-full" />
-      </div>
+      </PageShell>
     );
   }
 
   return (
-    <div className="flex h-full flex-col">
+    <PageShell fill>
       <PageHeader title="Roadmap — Timeline" data-testid="roadmap-timeline-heading">
         <RoadmapViewControls
           level="epic"
@@ -116,6 +117,6 @@ export default function RoadmapTimelinePage() {
           )}
         </BottomSheet>
       )}
-    </div>
+    </PageShell>
   );
 }

@@ -9,6 +9,8 @@ import {
   PackageCheck,
 } from "lucide-react";
 import Authorized from "@/components/Authorized";
+import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 import { BackLink } from "@/components/ui/BackLink";
 import { isTerminalRunStatus } from "@/lib/runStatus";
 import { useTask, useDeleteTask, useCompleteTask } from "@/hooks/useTasks";
@@ -73,10 +75,10 @@ export default function TaskDetailPage() {
 
   if (isLoading || !task) {
     return (
-      <div className="p-6 space-y-4">
+      <PageShell>
         <Skeleton className="h-6 w-1/3" />
         <Skeleton className="h-24 w-full" />
-      </div>
+      </PageShell>
     );
   }
 
@@ -111,16 +113,14 @@ export default function TaskDetailPage() {
   );
 
   return (
-    <div className="min-w-0 space-y-6 p-4 md:p-6 max-w-3xl">
-      <BackLink to={backTo}>Back to Story</BackLink>
-
-      <div className="flex min-w-0 items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-2">
-          <LevelBadge level="task" />
-          <h2 data-testid="task-detail-title" className="text-xl font-semibold break-words">
-            {task.title}
-          </h2>
-          <div className="flex flex-wrap items-center gap-2">
+    <PageShell spacing="relaxed" width="narrow">
+      <PageHeader
+        title={task.title}
+        data-testid="task-detail-title"
+        breadcrumb={<BackLink to={backTo}>Back to Story</BackLink>}
+        meta={
+          <>
+            <LevelBadge level="task" />
             <span data-testid="task-detail-status">
               <TaskStatusBadge status={task.status} storyRun={task.storyRun} linkRun />
             </span>
@@ -131,12 +131,12 @@ export default function TaskDetailPage() {
               <Icon className="size-3.5 shrink-0" />
               {sp.name}
             </span>
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <div data-testid="task-detail-description">
-        <SectionHeading as="h3" className="mb-2">Description</SectionHeading>
+        <SectionHeading as="h2" className="mb-2">Description</SectionHeading>
         <MarkdownViewer content={task.description} maxHeight="max-h-72" />
       </div>
 
@@ -202,7 +202,7 @@ export default function TaskDetailPage() {
       )}
 
       <div className="pt-4">
-        <SectionHeading as="h3" variant="title">
+        <SectionHeading as="h2" variant="title">
           Run History
         </SectionHeading>
         <div className="mt-4">
@@ -242,6 +242,6 @@ export default function TaskDetailPage() {
         onConfirm={handleDelete}
         confirmTestId="delete-task-confirm"
       />
-    </div>
+    </PageShell>
   );
 }

@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { formatDistanceToNow } from "date-fns";
 import { Pencil, Trash2, Plus, GitBranch, Layers } from "lucide-react";
+import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 import { BackLink } from "@/components/ui/BackLink";
 import { ListRow } from "@/components/ui/ListRow";
 import Authorized from "@/components/Authorized";
@@ -116,10 +118,10 @@ export default function EpicDetailPage() {
 
   if (isLoading || !epic) {
     return (
-      <div className="p-6 space-y-4">
+      <PageShell>
         <Skeleton className="h-6 w-1/3" />
         <Skeleton className="h-24 w-full" />
-      </div>
+      </PageShell>
     );
   }
 
@@ -127,82 +129,80 @@ export default function EpicDetailPage() {
   const Icon = sp.type === "repo_group" ? Layers : GitBranch;
 
   return (
-    <div className="min-w-0 space-y-6 p-4 md:p-6 max-w-3xl">
-      <BackLink to="/roadmap">Back to Roadmap</BackLink>
-
-      <div className="flex min-w-0 items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-2">
-          <LevelBadge level="epic" />
-          <h2 data-testid="epic-detail-title" className="text-xl font-semibold break-words">
-            {epic.title}
-          </h2>
-          <div className="flex flex-wrap items-center gap-2">
-            <StageBadge stage={epic.stage} data-testid="epic-detail-stage" />
-            <PriorityBadge priority={epic.priority} data-testid="epic-detail-priority-badge" />
-            <MilestoneBadge milestone={epic.milestone} data-testid="epic-detail-milestone-badge" />
-            <TargetDateField value={epic.targetDate} readOnly testId="epic-detail-target-date" />
-            <span data-testid="epic-detail-progress" className="text-sm text-muted-foreground">
-              {epic.progress.doneTasks}/{epic.progress.totalTasks} tasks done
-            </span>
-            <span className="text-sm text-muted-foreground">
-              {formatDistanceToNow(new Date(epic.createdAt), { addSuffix: true })}
-            </span>
+    <PageShell spacing="relaxed" width="narrow">
+      <div className="flex min-w-0 flex-col gap-2">
+        <PageHeader
+          title={epic.title}
+          data-testid="epic-detail-title"
+          breadcrumb={<BackLink to="/roadmap">Back to Roadmap</BackLink>}
+          meta={
+            <>
+              <LevelBadge level="epic" />
+              <StageBadge stage={epic.stage} data-testid="epic-detail-stage" />
+              <PriorityBadge priority={epic.priority} data-testid="epic-detail-priority-badge" />
+              <MilestoneBadge milestone={epic.milestone} data-testid="epic-detail-milestone-badge" />
+              <TargetDateField value={epic.targetDate} readOnly testId="epic-detail-target-date" />
+              <span data-testid="epic-detail-progress">
+                {epic.progress.doneTasks}/{epic.progress.totalTasks} tasks done
+              </span>
+              <span>{formatDistanceToNow(new Date(epic.createdAt), { addSuffix: true })}</span>
+            </>
+          }
+        />
+        <Authorized require="canOperate">
+          <div className="flex items-center gap-2">
+            <span className="text-sm text-muted-foreground">Priority</span>
+            <PrioritySelect
+              value={epic.priority}
+              size="sm"
+              disabled={updateEpicPriority.isPending}
+              onChange={(p) => updateEpicPriority.mutate({ id: epic.id, priority: p })}
+              testId="epic-detail-priority-select"
+            />
           </div>
-          <Authorized require="canOperate">
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">Priority</span>
-              <PrioritySelect
-                value={epic.priority}
-                size="sm"
-                disabled={updateEpicPriority.isPending}
-                onChange={(p) => updateEpicPriority.mutate({ id: epic.id, priority: p })}
-                testId="epic-detail-priority-select"
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">Target date</span>
-              <TargetDateField
-                value={epic.targetDate}
-                disabled={updateEpicTargetDate.isPending}
-                onChange={(targetDate) => updateEpicTargetDate.mutate({ id: epic.id, targetDate })}
-                testId="epic-detail-target-date-input"
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">Milestone</span>
-              <MilestoneSelect
-                value={epic.milestone?.id ?? null}
-                softwareProjectId={epic.softwareProject.id}
-                disabled={assignMilestone.isPending}
-                onChange={(milestoneId) => assignMilestone.mutate({ id: epic.id, milestoneId })}
-                size="sm"
-                testId="epic-detail-milestone-select"
-              />
-            </div>
-          </Authorized>
-          <div data-testid="epic-software-project" className="flex flex-wrap items-center gap-2">
-            <span
-              data-testid="epic-software-project-chip"
-              title={sp.name}
-              className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-1 text-xs font-medium"
+          <div className="flex items-center gap-2">
+            <span className="text-sm text-muted-foreground">Target date</span>
+            <TargetDateField
+              value={epic.targetDate}
+              disabled={updateEpicTargetDate.isPending}
+              onChange={(targetDate) => updateEpicTargetDate.mutate({ id: epic.id, targetDate })}
+              testId="epic-detail-target-date-input"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-sm text-muted-foreground">Milestone</span>
+            <MilestoneSelect
+              value={epic.milestone?.id ?? null}
+              softwareProjectId={epic.softwareProject.id}
+              disabled={assignMilestone.isPending}
+              onChange={(milestoneId) => assignMilestone.mutate({ id: epic.id, milestoneId })}
+              size="sm"
+              testId="epic-detail-milestone-select"
+            />
+          </div>
+        </Authorized>
+        <div data-testid="epic-software-project" className="flex flex-wrap items-center gap-2">
+          <span
+            data-testid="epic-software-project-chip"
+            title={sp.name}
+            className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-1 text-xs font-medium"
+          >
+            <Icon className="size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 truncate">{sp.name}</span>
+          </span>
+          {(epic.repos ?? []).map((r) => (
+            <a
+              key={r.id}
+              data-testid="epic-repo-pill"
+              href={r.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={r.name}
+              className="inline-block max-w-full truncate rounded-full border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50"
             >
-              <Icon className="size-3.5 shrink-0" />
-              <span className="min-w-0 flex-1 truncate">{sp.name}</span>
-            </span>
-            {(epic.repos ?? []).map((r) => (
-              <a
-                key={r.id}
-                data-testid="epic-repo-pill"
-                href={r.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={r.name}
-                className="inline-block max-w-full truncate rounded-full border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50"
-              >
-                {r.name}
-              </a>
-            ))}
-          </div>
+              {r.name}
+            </a>
+          ))}
         </div>
       </div>
 
@@ -210,13 +210,13 @@ export default function EpicDetailPage() {
       <EpicDependenciesSection key={epic.id} epicId={epic.id} />
 
       <div data-testid="epic-detail-description">
-        <SectionHeading as="h3" className="mb-2">Description</SectionHeading>
+        <SectionHeading as="h2" className="mb-2">Description</SectionHeading>
         <MarkdownViewer content={epic.description} maxHeight="max-h-72" />
       </div>
 
       {epic.motivation && (
         <div>
-          <SectionHeading as="h3" className="mb-2">Motivation</SectionHeading>
+          <SectionHeading as="h2" className="mb-2">Motivation</SectionHeading>
           <MarkdownViewer content={epic.motivation} maxHeight="max-h-48" />
         </div>
       )}
@@ -251,7 +251,7 @@ export default function EpicDetailPage() {
 
       <div className="pt-4">
         <SectionHeading
-          as="h3"
+          as="h2"
           variant="title"
           actions={
             <>
@@ -350,6 +350,6 @@ export default function EpicDetailPage() {
         onConfirm={handleDelete}
         confirmTestId="delete-epic-confirm"
       />
-    </div>
+    </PageShell>
   );
 }

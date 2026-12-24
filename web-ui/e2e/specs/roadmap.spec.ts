@@ -86,6 +86,7 @@ test.describe("Roadmap drill-down", () => {
     // Create a Story under it, then a Task under that Story.
     const storyTitle = uniqueName("E2E Story");
     await roadmapPage.newStoryButton.click();
+    await expect(roadmapPage.createStoryTitleInput).toBeFocused();
     await roadmapPage.createStoryTitleInput.fill(storyTitle);
     await roadmapPage.createStoryDescriptionInput.fill("A story description");
     await roadmapPage.createStorySubmitButton.click();
@@ -105,6 +106,7 @@ test.describe("Roadmap drill-down", () => {
 
     const taskTitle = uniqueName("E2E Task");
     await roadmapPage.newTaskButton.click();
+    await expect(roadmapPage.createTaskTitleInput).toBeFocused();
     await roadmapPage.createTaskTitleInput.fill(taskTitle);
     await roadmapPage.createTaskDescriptionInput.fill("A task description");
     await roadmapPage.createTaskSubmitButton.click();

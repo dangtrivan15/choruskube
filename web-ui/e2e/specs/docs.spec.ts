@@ -1,5 +1,6 @@
 import { test, expect } from "../fixtures";
 import { resolveColor, toggleTheme } from "../helpers/colors";
+import { openNavMenu, closeNavMenu } from "../helpers/nav";
 
 test.describe("Documentation", () => {
   test("shows documentation index", async ({ docsPage }) => {
@@ -15,10 +16,11 @@ test.describe("Documentation", () => {
     await expect(docsPage.pageContent).toBeVisible();
   });
 
-  test("documentation link exists in sidebar", async ({ page }) => {
+  test("documentation link exists in the navigation menu", async ({ page }) => {
     await page.goto("/");
-    const docsLink = page.getByTestId("nav-documentation");
-    await expect(docsLink).toBeVisible();
+    await openNavMenu(page);
+    await expect(page.getByTestId("nav-documentation")).toBeVisible();
+    await closeNavMenu(page);
   });
 
   // 6a — Multiple mermaid diagrams render independently with no cross-contamination.

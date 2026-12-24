@@ -35,7 +35,7 @@ export function seriesColor(style: ChartSeriesStyle): string {
   return `var(${style.token})`;
 }
 
-/** Raw CSS custom-property names for chart text and the chart's opaque surface — shared by every axis/tooltip/legend. */
+/** Raw CSS custom-property names for chart text and the tooltip's surface; a chart's canvas is a Card's well over it. */
 export const CHART_TEXT_TOKEN = "--foreground";
 export const CHART_SURFACE_TOKEN = "--card";
 

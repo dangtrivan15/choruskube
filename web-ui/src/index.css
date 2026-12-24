@@ -88,13 +88,14 @@
     --backdrop: rgba(0,0,0,0.45);
     --elevation-sheet: none;
     --elevation-overlay: 0 1px 3px rgba(0,0,0,0.3), 0 18px 48px -16px rgba(0,0,0,0.6);
-    --elevation-lift: 0 6px 16px -8px rgba(0,0,0,0.6);
+    /* The ring rides the lift's ::after and fades by opacity; a black shadow alone does not read on the dark sheet. */
+    --elevation-lift: 0 0 0 1px rgba(224,222,244,0.12), 0 6px 16px -8px rgba(0,0,0,0.6);
     --chart-1: #9ccfd8;
     --chart-2: #c4a7e7;
     --chart-3: #ebbcba;
-    --chart-4: #31748f;
+    --chart-4: #377a95;
     --chart-5: #f6c177;
-    --chart-reference: #6e6a86;
+    --chart-reference: #74708c;
     --sidebar: #1f1d2e;
     --sidebar-foreground: #e0def4;
     --sidebar-primary: #c4a7e7;
@@ -320,12 +321,17 @@
   --dur-toast-in: 420ms;
   --dur-toast-out: 180ms;
   --dur-lift: 200ms;
+  --dur-nav-in: 240ms;
+  --dur-nav-out: 140ms;
   --scale-press: 0.97;
   --scale-menu: 0.93;
   --scale-dialog: 0.9;
   --shift-sheet: 100%;
   --shift-drawer: -100%;
   --shift-lift: -2px;
+  --shift-nav: -14px;
+  --shift-nav-item: -6px;
+  --stagger-nav: 22ms;
 }
 
 @utility pressable {
@@ -384,6 +390,19 @@
   &[data-starting-style], &[data-ending-style] { opacity: 0; transform: translateX(var(--shift-drawer)); }
   &[data-ending-style] { transition-duration: var(--dur-panel-out); }
 }
+/* The menu stays mounted so pointer travel and focus can hold it open; visibility flips after the exit
+   so a closed menu takes no focus or pointer. data-instant is the keyboard path. */
+@utility motion-nav {
+  transition: opacity var(--dur-nav-out) var(--ease-out), translate var(--dur-nav-out) var(--ease-out), visibility 0s linear var(--dur-nav-out);
+  &:not([data-open]) { opacity: 0; translate: var(--shift-nav) 0; visibility: hidden; }
+  &[data-open] { transition: opacity var(--dur-nav-in) var(--ease-out), translate var(--dur-nav-in) var(--ease-out), visibility 0s; }
+  &[data-instant] { transition-duration: 0ms; transition-delay: 0ms; }
+  &[data-open]:not([data-instant]) [data-slot="nav-item"] {
+    animation: nav-item-in var(--dur-nav-in) var(--ease-out) backwards;
+    animation-delay: calc(min(var(--nav-i, 0), 8) * var(--stagger-nav));
+  }
+}
+@keyframes nav-item-in { from { opacity: 0; translate: var(--shift-nav-item) 0; } }
 @utility motion-breathe {
   animation: breathe 2.4s ease-in-out infinite;
 }
@@ -394,6 +413,6 @@
 
 /* Unlayered on purpose: it must beat the layered utilities above */
 @media (prefers-reduced-motion: reduce) {
-  :root { --scale-press: 1; --scale-menu: 1; --scale-dialog: 1; --shift-sheet: 0%; --shift-drawer: 0%; --shift-lift: 0px; }
+  :root { --scale-press: 1; --scale-menu: 1; --scale-dialog: 1; --shift-sheet: 0%; --shift-drawer: 0%; --shift-lift: 0px; --shift-nav: 0px; --shift-nav-item: 0px; --stagger-nav: 0ms; }
   .motion-breathe { animation: none; opacity: 0.5; }
 }

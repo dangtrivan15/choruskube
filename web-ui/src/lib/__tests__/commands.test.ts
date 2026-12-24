@@ -15,7 +15,18 @@ import type { RunSummary } from "@/lib/types";
 
 describe("staticCommands", () => {
   it("contains the expected number of commands", () => {
-    expect(staticCommands.length).toBe(9);
+    expect(staticCommands.length).toBe(11);
+  });
+
+  it("lists Documentation and Autopilot with their g-sequences", () => {
+    expect(staticCommands.find((c) => c.id === "nav:docs")).toMatchObject({
+      label: "Go to Documentation",
+      shortcut: "g d",
+    });
+    expect(staticCommands.find((c) => c.id === "nav:autopilot")).toMatchObject({
+      label: "Go to Autopilot",
+      shortcut: "g p",
+    });
   });
 
   it("has unique IDs", () => {
@@ -26,7 +37,7 @@ describe("staticCommands", () => {
   it("assigns categories correctly", () => {
     const navCmds = staticCommands.filter((c) => c.category === "navigation");
     const actionCmds = staticCommands.filter((c) => c.category === "actions");
-    expect(navCmds.length).toBe(6);
+    expect(navCmds.length).toBe(8);
     expect(actionCmds.length).toBe(3);
   });
 

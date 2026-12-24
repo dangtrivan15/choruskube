@@ -19,7 +19,7 @@ export interface ShortcutContext extends NavContext {
   navigate: (path: string) => void;
 }
 
-/** A sidebar navigation entry. `to` may be a function of runtime context for per-org links. */
+/** A navigation menu entry. `to` may be a function of runtime context for per-org links. */
 export interface NavItem {
   to: string | ((ctx: NavContext) => string | undefined);
   label: string;
@@ -41,7 +41,7 @@ export interface NavItem {
 export interface AppExtensions {
   /** Extra routes appended to the core route table (e.g. injected admin pages). */
   routes?: RouteObject[];
-  /** Extra sidebar nav items, rendered after the core items (platformAdminOnly still applies). */
+  /** Extra navigation menu items, rendered after the core items (platformAdminOnly still applies). */
   navItems?: NavItem[];
   /** Extra command-palette commands, merged into the core command list. */
   commands?: Command[];
@@ -50,7 +50,7 @@ export interface AppExtensions {
   /** Extra two-key sequences, e.g. `{ "go": ctx => ... }`, merged into the keyboard hook. */
   keyboardSequences?: Record<string, (ctx: ShortcutContext) => void>;
   /**
-   * Controls the OSS→Cloud upsell nudge in the sidebar footer. Defaults to shown (the OSS
+   * Controls the OSS→Cloud upsell nudge in the navigation menu footer. Defaults to shown (the OSS
    * entrypoint passes {} and the nudge renders); an entrypoint where the nudge is redundant sets
    * this `false` to suppress it. Core never references the downstream product — it only reads the flag.
    */

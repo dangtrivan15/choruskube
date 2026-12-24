@@ -108,10 +108,10 @@ describe("StorySpecPanel", () => {
       mockUseStorySpecVersions.mockReturnValue({ data: versions });
     });
 
-    it("Spec is an h3 section heading holding the version select, with no divider", () => {
+    it("Spec is an h2 section heading holding the version select, with no divider", () => {
       renderWithProviders(<StorySpecPanel story={makeStory({ specVersion: 2 })} />);
 
-      const heading = screen.getByRole("heading", { level: 3, name: "Spec" });
+      const heading = screen.getByRole("heading", { level: 2, name: "Spec" });
       const row = heading.closest('[data-slot="section-heading-row"]') as HTMLElement;
       expect(row).toContainElement(screen.getByTestId("story-spec-version-select"));
       expect(screen.getByTestId("story-spec-panel").className).not.toContain("border-t");

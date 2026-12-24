@@ -137,9 +137,8 @@ export class RoadmapPage {
     // toolbar only.
     this.milestoneFilter = page.getByTestId("milestone-filter");
     // Toolbar link to the Milestone management page (/roadmap/milestones). A Milestone is a
-    // fourth entity rather than a hierarchy level, so it stays a standalone link beside the
-    // ticket-type/view control rather than joining either of its axes; Milestones has no sidebar
-    // entry either (see Sidebar.tsx's precedent).
+    // fourth entity, not a hierarchy level, so it is a standalone link beside the view control
+    // and has no nav entry either.
     this.milestonesLink = page.getByTestId("roadmap-milestones-link");
     // Shared Roadmap header control — this page is Epics x List.
     this.viewControls = new RoadmapViewControls(page);
@@ -273,6 +272,8 @@ export class RoadmapPage {
   /** From an already-open Story detail page, edit its title/description and save. */
   async editStory(title: string, description: string) {
     await this.storyEditButton.click();
+    // The dialog moves focus to its first field once it opens; a fill before that is redirected.
+    await expect(this.editStoryTitleInput).toBeFocused();
     await this.editStoryTitleInput.fill(title);
     await this.editStoryDescriptionInput.fill(description);
     await this.editStorySaveButton.click();
@@ -281,6 +282,8 @@ export class RoadmapPage {
   /** From an already-open Task detail page, edit its title/description and save. */
   async editTask(title: string, description: string) {
     await this.taskEditButton.click();
+    // The dialog moves focus to its first field once it opens; a fill before that is redirected.
+    await expect(this.editTaskTitleInput).toBeFocused();
     await this.editTaskTitleInput.fill(title);
     await this.editTaskDescriptionInput.fill(description);
     await this.editTaskSaveButton.click();
@@ -423,6 +426,8 @@ export class RoadmapPage {
     await this.goto();
     await this.openEpic(epicTitle);
     await this.newStoryButton.click();
+    // The dialog moves focus to its first field once it opens; a fill before that is redirected.
+    await expect(this.createStoryTitleInput).toBeFocused();
     await this.createStoryTitleInput.fill(title);
     await this.createStoryDescriptionInput.fill(description);
     await this.createStorySubmitButton.click();
@@ -438,6 +443,8 @@ export class RoadmapPage {
     await this.openEpic(epicTitle);
     await this.openStory(storyTitle);
     await this.newTaskButton.click();
+    // The dialog moves focus to its first field once it opens; a fill before that is redirected.
+    await expect(this.createTaskTitleInput).toBeFocused();
     await this.createTaskTitleInput.fill(title);
     await this.createTaskDescriptionInput.fill(description);
     await this.createTaskSubmitButton.click();

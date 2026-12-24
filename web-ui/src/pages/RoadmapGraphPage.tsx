@@ -16,6 +16,7 @@ import { clampFocusToStory } from "@/lib/roadmapFocus";
 import BottomSheet from "@/components/ui/BottomSheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 import type { RoadmapGraphSnapshot } from "@/lib/types";
 
 /**
@@ -64,23 +65,25 @@ export default function RoadmapGraphPage() {
 
   if (isLoading) {
     return (
-      <div className="flex flex-col gap-4 p-4">
+      <PageShell>
         <Skeleton className="h-12 w-full" />
         <Skeleton className="h-[500px] w-full" />
-      </div>
+      </PageShell>
     );
   }
 
   if (!snapshot) {
     return (
-      <div data-testid="roadmap-graph-not-found" className="p-4 text-muted-foreground">
-        Epic not found
-      </div>
+      <PageShell>
+        <div data-testid="roadmap-graph-not-found" className="text-muted-foreground">
+          Epic not found
+        </div>
+      </PageShell>
     );
   }
 
   return (
-    <div className="flex h-full flex-col">
+    <PageShell fill>
       <PageHeader title={`${snapshot.epic.title} — Graph`} data-testid="roadmap-graph-heading">
         <RoadmapViewControls
           level="epic"
@@ -107,7 +110,7 @@ export default function RoadmapGraphPage() {
                 aria-label="Close detail panel"
                 className="text-muted-foreground hover:text-foreground"
               >
-                <X className="h-4 w-4" />
+                <X className="size-4" />
               </Button>
             </div>
             <RoadmapGraphDetailPanel
@@ -142,6 +145,6 @@ export default function RoadmapGraphPage() {
           )}
         </BottomSheet>
       )}
-    </div>
+    </PageShell>
   );
 }

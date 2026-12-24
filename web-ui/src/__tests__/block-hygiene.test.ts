@@ -31,6 +31,7 @@ describe("scanBlockSource self-tests", () => {
     ["dialog-footer-error", '<p className="text-sm text-destructive mr-auto" />'],
     ["dialog-footer-error", 'cn("mr-auto text-sm text-destructive", className)'],
     ["dialog-footer-error", 'cn(active && "x", "mr-auto text-sm text-destructive")'],
+    ["page-padding", '<div className="flex p-4 md:p-6" />'],
   ])("flags %s in %s", (recipe, source) => {
     expect(scanBlockSource(other, source)).toEqual([expect.objectContaining({ recipe, line: 1 })]);
   });
@@ -51,6 +52,8 @@ describe("scanBlockSource self-tests", () => {
   it("does not flag a partial token set", () => {
     expect(scanBlockSource(other, '<td className="text-center text-sm" />')).toEqual([]);
     expect(scanBlockSource(other, '<p className="text-sm text-destructive" />')).toEqual([]);
+    expect(scanBlockSource(other, '<div className="p-4" />')).toEqual([]);
+    expect(scanBlockSource(other, '<div className="md:p-6" />')).toEqual([]);
   });
 
   it("does not fire in the ui file that defines a recipe, but fires elsewhere", () => {
@@ -58,6 +61,7 @@ describe("scanBlockSource self-tests", () => {
     expect(scanBlockSource("src/components/ui/dialog.tsx", source)).toEqual([]);
     expect(scanBlockSource(other, source)).toHaveLength(1);
     expect(ACCEPTED_BLOCK_EXCEPTIONS.map((e) => e.file).sort()).toEqual([
+      "src/components/layout/PageShell.tsx",
       "src/components/ui/BackLink.tsx",
       "src/components/ui/EmptyState.tsx",
       "src/components/ui/ListRow.tsx",
@@ -114,14 +118,13 @@ describe("scanBlockSource self-tests", () => {
   });
 
   it("lets an allowlisted button file keep its raw button but still fails its back link", () => {
-    const file = "src/components/layout/Sidebar.tsx";
+    const file = "src/components/OrgPicker.tsx";
     expect(scanBlockSource(file, '<button type="button">')).toEqual([]);
     expect(scanBlockSource(file, '<ArrowLeft className="size-4" />')).toEqual([
       expect.objectContaining({ recipe: "back-link" }),
     ]);
     expect(ACCEPTED_BUTTON_EXCEPTIONS.map((e) => e.file).sort()).toEqual([
       "src/components/OrgPicker.tsx",
-      "src/components/layout/Sidebar.tsx",
       "src/components/repo-groups/RepoDependencyGraph.tsx",
       "src/components/roadmap/RoadmapGraphNode.tsx",
       "src/components/roadmap/RoadmapViewControls.tsx",

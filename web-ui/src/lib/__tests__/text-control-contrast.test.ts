@@ -79,6 +79,9 @@ function buildBackgrounds(t: Record<string, string>) {
     washStrongOnFooter: compositeOver(t["wash-strong"], compositeOver(t["wash"], overlay)),
     wellOnSurface: compositeOver(t["well"], surface),
     wellOnOverlay: compositeOver(t["well"], overlay),
+    // The active nav item: iris at 12% over the overlay (hover menu) or base (rail, drawer).
+    navSelectedOnOverlay: blendOver(t["ring"], 0.12, overlay),
+    navSelectedOnBase: blendOver(t["ring"], 0.12, base),
   };
 }
 const TEXT_BG_IDS = ["base", "surface", "overlay", "sidebar", "washOnBase", "washOnSurface", "washOnOverlay", "wellOnSurface", "wellOnOverlay"] as const;
@@ -103,6 +106,13 @@ function buildRegistry(tokens: Record<string, string>, bg: Backgrounds): PairCas
   for (const inkName of ["secondary-foreground", "accent-foreground"]) {
     push(inkName, "washOnOverlay", tokens[inkName], bg.washOnOverlay, TEXT_CONTRAST_MIN);
   }
+  // The active nav item's label and hint are foreground: muted-foreground is 4.25:1 on the
+  // selected tint in dark. The 2px iris bar is a relieved mark (2.82:1, below 3:1): weight,
+  // tint and aria-current also mark the item.
+  for (const bgId of ["navSelectedOnOverlay", "navSelectedOnBase"] as const) {
+    push("foreground", bgId, tokens["foreground"], bg[bgId], TEXT_CONTRAST_MIN);
+  }
+  // The shadcn sidebar tokens stay defined for downstream builds; core's nav no longer paints with them.
   // A nav item rests on the sidebar and is hovered or selected on --sidebar-accent.
   for (const inkName of ["sidebar-foreground", "sidebar-accent-foreground"]) {
     for (const bgId of ["sidebar", "sidebarAccent"] as const) {

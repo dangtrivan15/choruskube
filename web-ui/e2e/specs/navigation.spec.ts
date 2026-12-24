@@ -1,4 +1,5 @@
 import { test, expect } from "../fixtures";
+import { openNavMenu, closeNavMenu } from "../helpers/nav";
 
 test.describe("Navigation", () => {
   test("default route redirects to /runs", async ({ page }) => {
@@ -7,7 +8,7 @@ test.describe("Navigation", () => {
     expect(page.url()).toContain("/runs");
   });
 
-  test("sidebar links navigate to correct pages", async ({ navigationPage }) => {
+  test("navigation menu links navigate to correct pages", async ({ navigationPage }) => {
     await navigationPage.goto("/runs");
 
     // Navigate to Approvals
@@ -29,8 +30,7 @@ test.describe("Navigation", () => {
 
   test("active nav link is highlighted", async ({ navigationPage }) => {
     await navigationPage.goto("/runs");
-    // The runs link should have the active class
-    await expect(navigationPage.runsLink).toHaveClass(/bg-sidebar-accent/);
+    await navigationPage.expectActiveLink("runs");
   });
 
   test("unknown route shows 404 page", async ({ page }) => {
@@ -38,16 +38,12 @@ test.describe("Navigation", () => {
     await expect(page.getByText(/not found/i)).toBeVisible();
   });
 
-  test("sidebar shows approval badge when gates are pending", async ({
-    navigationPage,
-    api,
-  }) => {
-    // Navigate to runs to check if the approval badge is visible
-    // (depends on whether there are pending gates in the system)
+  test("the navigation menu lists Runs and Approvals", async ({ navigationPage }) => {
     await navigationPage.goto("/runs");
 
-    // The sidebar should be visible
+    await openNavMenu(navigationPage.page);
     await expect(navigationPage.runsLink).toBeVisible();
     await expect(navigationPage.approvalsLink).toBeVisible();
+    await closeNavMenu(navigationPage.page);
   });
 });

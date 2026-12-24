@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ListState, listStatus } from "@/components/ui/ListState";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 import { useDocsList, useDocsPage } from "@/hooks/useDocs";
 
 function DocsListView() {
@@ -14,45 +15,47 @@ function DocsListView() {
   const sorted = (docs ?? []).slice().sort((a, b) => a.order - b.order);
 
   return (
-    <div>
-      <PageHeader data-testid="docs-heading" title="Documentation" />
-      <div className="mt-6">
-        <ListState
-          status={listStatus({ isLoading, isError, data: docs }, sorted.length === 0)}
-          loading={
-            <div className="space-y-2">
-              {Array.from({ length: 3 }).map((_, i) => (
-                <Skeleton key={i} className="h-10 w-full" />
+    <PageShell>
+      <div>
+        <PageHeader data-testid="docs-heading" title="Documentation" />
+        <div className="mt-6">
+          <ListState
+            status={listStatus({ isLoading, isError, data: docs }, sorted.length === 0)}
+            loading={
+              <div className="space-y-2">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <Skeleton key={i} className="h-10 w-full" />
+                ))}
+              </div>
+            }
+            error="Failed to load documentation. Please try again."
+            onRetry={() => refetch()}
+            empty={{ title: "No documentation pages found." }}
+          >
+            <ul className="space-y-2">
+              {sorted.map((doc) => (
+                <li key={doc.slug}>
+                  <Card
+                    interactive
+                    render={<Link to={`/docs/${doc.slug}`} />}
+                    data-testid="docs-list-item"
+                    className="flex items-start gap-3 p-4 text-sm font-medium"
+                  >
+                    <BookOpen className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <div>
+                      <span>{doc.title}</span>
+                      {doc.description && (
+                        <p data-testid="docs-list-item-description" className="mt-0.5 text-xs font-normal text-muted-foreground">{doc.description}</p>
+                      )}
+                    </div>
+                  </Card>
+                </li>
               ))}
-            </div>
-          }
-          error="Failed to load documentation. Please try again."
-          onRetry={() => refetch()}
-          empty={{ title: "No documentation pages found." }}
-        >
-          <ul className="space-y-2">
-            {sorted.map((doc) => (
-              <li key={doc.slug}>
-                <Card
-                  interactive
-                  render={<Link to={`/docs/${doc.slug}`} />}
-                  data-testid="docs-list-item"
-                  className="flex items-start gap-3 p-4 text-sm font-medium"
-                >
-                  <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-                  <div>
-                    <span>{doc.title}</span>
-                    {doc.description && (
-                      <p data-testid="docs-list-item-description" className="mt-0.5 text-xs font-normal text-muted-foreground">{doc.description}</p>
-                    )}
-                  </div>
-                </Card>
-              </li>
-            ))}
-          </ul>
-        </ListState>
+            </ul>
+          </ListState>
+        </div>
       </div>
-    </div>
+    </PageShell>
   );
 }
 
@@ -61,47 +64,53 @@ function DocsPageView({ slug }: { slug: string }) {
 
   if (isLoading) {
     return (
-      <div className="space-y-4">
+      <PageShell>
         <Skeleton className="h-8 w-1/2" />
         <Skeleton className="h-4 w-full" />
         <Skeleton className="h-4 w-full" />
         <Skeleton className="h-4 w-3/4" />
-      </div>
+      </PageShell>
     );
   }
 
   if (isError) {
     return (
-      <div>
-        <BackLink to="/docs" className="mb-4">Back to Documentation</BackLink>
-        <p data-testid="docs-load-error" className="text-sm text-destructive">
-          Failed to load documentation page. Please try again.
-        </p>
-      </div>
+      <PageShell>
+        <div>
+          <BackLink to="/docs" className="mb-4">Back to Documentation</BackLink>
+          <p data-testid="docs-load-error" className="text-sm text-destructive">
+            Failed to load documentation page. Please try again.
+          </p>
+        </div>
+      </PageShell>
     );
   }
 
   if (!page) {
     return (
-      <div>
-        <BackLink to="/docs" className="mb-4">Back to Documentation</BackLink>
-        <p data-testid="docs-not-found" className="text-sm text-destructive">
-          Documentation page not found.
-        </p>
-      </div>
+      <PageShell>
+        <div>
+          <BackLink to="/docs" className="mb-4">Back to Documentation</BackLink>
+          <p data-testid="docs-not-found" className="text-sm text-destructive">
+            Documentation page not found.
+          </p>
+        </div>
+      </PageShell>
     );
   }
 
   return (
-    <div>
-      <BackLink to="/docs" className="mb-4">Back to Documentation</BackLink>
-      <h1 data-testid="docs-page-title" className="mb-6 text-2xl font-semibold">
-        {page.title}
-      </h1>
-      <div data-testid="docs-page-content">
-        <MarkdownViewer content={page.content} variant="prose" linkBase="/docs" />
+    <PageShell>
+      <div>
+        <BackLink to="/docs" className="mb-4">Back to Documentation</BackLink>
+        <h1 data-testid="docs-page-title" className="mb-6 text-2xl font-semibold">
+          {page.title}
+        </h1>
+        <div data-testid="docs-page-content">
+          <MarkdownViewer content={page.content} variant="prose" linkBase="/docs" />
+        </div>
       </div>
-    </div>
+    </PageShell>
   );
 }
 

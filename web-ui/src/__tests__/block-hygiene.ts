@@ -28,6 +28,7 @@ export const ACCEPTED_BLOCK_EXCEPTIONS: AcceptedBlockException[] = [
   { file: "src/components/ui/SectionHeading.tsx", reason: "Its toggle wraps the one raw disclosure button and its recipe." },
   { file: "src/components/ui/BackLink.tsx", reason: "BackLink wraps the one ArrowLeft." },
   { file: "src/components/ui/ListRow.tsx", reason: "ListRow defines the row recipe." },
+  { file: "src/components/layout/PageShell.tsx", reason: "PageShell defines the page padding." },
 ];
 
 /** Files allowed a raw `<button>`; the `raw-button` rule skips them and every other rule still runs. */
@@ -36,7 +37,6 @@ export const ACCEPTED_BUTTON_EXCEPTIONS: AcceptedBlockException[] = [
   { file: "src/components/repo-groups/RepoDependencyGraph.tsx", reason: "A canvas hit area." },
   { file: "src/components/roadmap/RoadmapViewControls.tsx", reason: "The disabled twin of a chip link, sharing its variants." },
   { file: "src/components/runs/ArtifactViewerDialog.tsx", reason: "File-switcher chips." },
-  { file: "src/components/layout/Sidebar.tsx", reason: "Frame chrome, replaced by the top bar." },
   { file: "src/components/OrgPicker.tsx", reason: "An auth-only chooser outside the app frame." },
 ];
 
@@ -62,6 +62,7 @@ const RECIPES: { name: string; tokens: string[] }[] = [
   { name: "hand-card", tokens: ["rounded-lg", "border", "bg-card"] },
   { name: "hand-card", tokens: ["rounded-lg", "border", "bg-popover"] },
   { name: "hand-card", tokens: ["rounded-md", "border", "bg-muted/30", "p-3"] },
+  { name: "page-padding", tokens: ["p-4", "md:p-6"] },
 ];
 
 // Each of these owns its element's transition, so two together, or one beside a transition utility, fight.

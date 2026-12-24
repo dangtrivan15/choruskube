@@ -111,6 +111,14 @@ function makeTask(overrides: Partial<TaskResponse> = {}): TaskResponse {
 }
 
 describe("TaskDetailPage", () => {
+  it("pads the page through a narrow PageShell", () => {
+    mockUseTask.mockReturnValue({ data: makeTask(), isLoading: false });
+    renderWithProviders(<TaskDetailPage />);
+    const shell = screen.getByTestId("task-detail-title").closest('[data-slot="page-shell"]');
+    expect(shell).not.toBeNull();
+    expect(shell).toHaveClass("max-w-3xl");
+  });
+
   it("renders task title and status", () => {
     mockUseTask.mockReturnValue({ data: makeTask(), isLoading: false });
     renderWithProviders(<TaskDetailPage />);
@@ -118,11 +126,13 @@ describe("TaskDetailPage", () => {
     expect(screen.getByTestId("task-detail-status")).toHaveTextContent("backlog");
   });
 
-  it("Run History is an h3 section heading and the page has no h1", () => {
+  it("Run History is an h2 section and the title is the page's one h1", () => {
     mockUseTask.mockReturnValue({ data: makeTask(), isLoading: false });
     renderWithProviders(<TaskDetailPage />);
-    expect(screen.getByRole("heading", { level: 3, name: "Run History" })).toBeInTheDocument();
-    expect(screen.queryAllByRole("heading", { level: 1 })).toHaveLength(0);
+    expect(screen.getByRole("heading", { level: 2, name: "Run History" })).toBeInTheDocument();
+    const h1s = screen.getAllByRole("heading", { level: 1 });
+    expect(h1s).toHaveLength(1);
+    expect(h1s[0]).toBe(screen.getByTestId("task-detail-title"));
   });
 
   it("keeps the roadmap subscription mounted so the run note follows the run", () => {

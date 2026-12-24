@@ -134,7 +134,7 @@ describe("ArtifactBrowser", () => {
 
     await user.click(screen.getByText("readme.md"));
 
-    expect(screen.getByText("Hello").tagName).toBe("H1");
+    expect(screen.getByText("Hello").tagName).toBe("H2");
     expect(screen.getByText("bold").tagName).toBe("STRONG");
   });
 

@@ -42,4 +42,25 @@ describe("ActivityFeedPanel", () => {
     expect(await screen.findByText("Plain note")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Plain note" })).not.toBeInTheDocument();
   });
+
+  it("the panel is the overlay tier under the bar, with no rules", async () => {
+    renderWithProviders(
+      <>
+        <Seed />
+        <ActivityFeedPanel open onClose={() => {}} />
+      </>,
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Activity feed" });
+    expect(dialog).toHaveClass("bg-popover", "shadow-overlay", "rounded-xl", "top-[46px]");
+    const header = screen.getByRole("heading", { name: "Activity" }).parentElement as HTMLElement;
+    const list = await screen.findByRole("list");
+    for (const el of [dialog, header, list]) {
+      expect(el.className).not.toMatch(/\bborder\b|\bborder-b\b|\bdivide-y\b/);
+    }
+  });
+
+  it("an empty feed renders the shared empty state", () => {
+    renderWithProviders(<ActivityFeedPanel open onClose={() => {}} />);
+    expect(screen.getByTestId("activity-feed-empty")).toHaveTextContent("No activity yet");
+  });
 });
