@@ -305,12 +305,9 @@ export const DARK_OWN_TINT: OwnTint = {
   over: [MAIN.base, MAIN.surface, blendOver(MAIN.text, 0.05, MAIN.surface), MAIN.overlay],
 };
 
-/**
- * Steps an ink's OKLCH lightness by 0.005 until it clears `min`:1 on `floorHex` and, when `ownTint`
- * is given, on its own tint over each of `ownTint.over`, keeping hue and chroma. The step size fixes
- * the exact hexes the token tests pin; see
- * docs/decisions/2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md.
- */
+/** Steps OKLCH L by 0.005, hue and chroma held, until the ink clears `min`:1 on `floorHex` and, given
+ * `ownTint`, on its own tint over each of `ownTint.over`. The step size fixes every pinned hex; see
+ * docs/decisions/2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md. */
 export function adjustInkOklch(
   hex: string,
   floorHex: string,

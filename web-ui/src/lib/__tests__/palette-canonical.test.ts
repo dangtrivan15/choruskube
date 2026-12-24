@@ -8,6 +8,8 @@ import {
   shiftL,
   blendOver,
   compositeOver,
+  contrastRatio,
+  hexToOklch,
   readThemeTokens,
   LIGHT_INK_FLOOR,
   DARK_INK_FLOOR,
@@ -15,12 +17,9 @@ import {
   DARK_OWN_TINT,
 } from "./helpers/colorMetrics";
 
-// Guard against silent drift between the light theme and the deviation catalog
-// (web-ui/docs/light-theme-rose-pine-audit.md). Parses the raw :root block rather
-// than importing computed styles so it also catches edits made outside a browser
-// context (e.g. a value changed by hand without running the app). Ink tokens'
-// hue-true recipes are pinned per
-// docs/decisions/2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md.
+// Guards the theme blocks against drift from canonical Rose Pine and the ink recipes in
+// docs/decisions/2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md. It parses the raw
+// blocks, so it also catches a hex changed by hand without running the app.
 const CSS_PATH = path.resolve(__dirname, "../../index.css");
 
 function readRootBlock(): string {
@@ -54,13 +53,9 @@ function tokenValue(block: string, token: string): string {
 describe("light theme accent tokens match canonical Rose Pine Dawn", () => {
   const block = readRootBlock();
 
-  // Canonical Dawn hues (rosepinetheme.com), pinned in
-  // docs/decisions/2026-08-29---01-original-rose-pine-dawn-light-theme.md.
-  // If one of these fails, either the theme drifted or the catalog is stale —
-  // update web-ui/docs/light-theme-rose-pine-audit.md alongside the fix.
-  // --primary/--sidebar-primary, --destructive and --muted-foreground are text
-  // inks, pinned as hue-true recipes below instead, per
+  // Canonical Dawn hues (rosepinetheme.com); a deliberate deviation is recorded in
   // docs/decisions/2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md.
+  // The text inks (--primary, --destructive, --muted-foreground) are pinned as recipes below instead.
   it.each([
     ["primary-foreground", "#faf4ed"], // base
     ["sidebar-primary-foreground", "#faf4ed"], // base
@@ -136,10 +131,8 @@ describe("light theme re-pointed and new tokens match their canonical or recipe 
 describe("light theme neutral tokens match canonical Rose Pine Dawn", () => {
   const block = readRootBlock();
 
-  // These neutrals were restored from a house-drifted set of cool-lilac
-  // values to canonical Dawn — see docs/light-theme-rose-pine-audit.md's
-  // Tier-1 table (kept in sync with this file) and
-  // docs/decisions/2026-08-29---01-original-rose-pine-dawn-light-theme.md.
+  // The tiers every contrast floor is built on: a change here is a palette change, recorded in
+  // docs/decisions/2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md.
   it.each([
     ["background", "#faf4ed"], // base
     ["card", "#fffaf3"], // surface
@@ -217,10 +210,29 @@ describe("dark theme re-pointed and new tokens match their canonical or recipe v
   });
 });
 
+// Floors sit just under the light theme's measured ratios (1.105 and 1.070); dark clears both.
+const WASH_ON_POPOVER_MIN = 1.1;
+const WASH_STRONG_ON_WASH_MIN = 1.07;
+
 describe("a hover wash stays visible on the overlay tier", () => {
-  it.each([[":root"], [".dark"]] as const)("%s: a wash on the popover is visibly different from the popover", (sel) => {
+  it.each([[":root"], [".dark"]] as const)("%s: a wash on the popover clears its contrast floor against the popover", (sel) => {
     const t = readThemeTokens(sel);
-    expect(compositeOver(t["accent"], t["popover"])).not.toBe(t["popover"]);
-    expect(compositeOver(t["wash-strong"], t["popover"])).not.toBe(compositeOver(t["accent"], t["popover"]));
+    for (const token of ["wash", "accent"]) {
+      expect(contrastRatio(compositeOver(t[token], t["popover"]), t["popover"])).toBeGreaterThanOrEqual(WASH_ON_POPOVER_MIN);
+    }
+  });
+
+  it.each([[":root"], [".dark"]] as const)("%s: the strong wash clears its contrast floor against the wash", (sel) => {
+    const t = readThemeTokens(sel);
+    const wash = compositeOver(t["wash"], t["popover"]);
+    expect(contrastRatio(compositeOver(t["wash-strong"], t["popover"]), wash)).toBeGreaterThanOrEqual(WASH_STRONG_ON_WASH_MIN);
+  });
+});
+
+describe("destructive is a deepened ink that keeps status-error's hue", () => {
+  it.each([[":root"], [".dark"]] as const)("%s: --destructive and --status-error differ by under 1° of OKLCH hue", (sel) => {
+    const t = readThemeTokens(sel);
+    const d = Math.abs(hexToOklch(t["destructive"]).H - hexToOklch(t["status-error"]).H) % 360;
+    expect(Math.min(d, 360 - d)).toBeLessThan(1);
   });
 });
