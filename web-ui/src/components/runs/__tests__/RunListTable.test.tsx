@@ -536,4 +536,16 @@ describe("RunListTable", () => {
 
     expect(screen.queryByText("my-repo")).not.toBeInTheDocument();
   });
+
+  it("renders the desktop error as an alert with the same text", () => {
+    mockUseRuns.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new Error("Network error"),
+    });
+    renderWithProviders(<RunListTable />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Failed to load runs: Network error");
+  });
 });

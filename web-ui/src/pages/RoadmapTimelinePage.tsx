@@ -9,6 +9,7 @@ import RoadmapTimelineDetailPanel from "@/components/roadmap/RoadmapTimelineDeta
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
 import BottomSheet from "@/components/ui/BottomSheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ListState, listStatus } from "@/components/ui/ListState";
 import PageHeader from "@/components/layout/PageHeader";
 
 /**
@@ -18,7 +19,7 @@ import PageHeader from "@/components/layout/PageHeader";
  * request) rather than a single Epic's graph.
  */
 export default function RoadmapTimelinePage() {
-  const { data, isLoading } = useRoadmapTimeline();
+  const { data, isLoading, isError, refetch } = useRoadmapTimeline();
   const [searchParams, setSearchParams] = useSearchParams();
   const isMobile = useMobileBreakpoint();
   useRoadmapSubscription();
@@ -74,21 +75,24 @@ export default function RoadmapTimelinePage() {
 
       <div className="relative flex flex-1 overflow-hidden">
         <div className="relative flex-1 overflow-hidden">
-          {!data || data.epics.length === 0 ? (
-            // Dedicated empty-state message (mirrors RoadmapPage's `epic-list-empty` banner) rather
-            // than a silent zero-lane canvas — an empty ReactFlow canvas gives no visual
-            // confirmation the fetch succeeded vs. is still in flight or failed.
-            <div data-testid="roadmap-timeline-empty" className="p-6 text-center text-muted-foreground text-sm">
-              No epics yet. Create one from the Roadmap list to see it on the timeline.
-            </div>
-          ) : (
-            <RoadmapTimeline
-              data={data}
-              focusedEpicId={focusedEpicId}
-              focusedStoryId={focusedStoryId}
-              onFocusChange={handleFocusChange}
-            />
-          )}
+          <ListState
+            status={listStatus({ isLoading, isError: isError && !data }, !data || data.epics.length === 0)}
+            error="Failed to load epics."
+            onRetry={() => void refetch()}
+            empty={{
+              title: "No epics yet. Create one from the Roadmap list to see it on the timeline.",
+              "data-testid": "roadmap-timeline-empty",
+            }}
+          >
+            {data && (
+              <RoadmapTimeline
+                data={data}
+                focusedEpicId={focusedEpicId}
+                focusedStoryId={focusedStoryId}
+                onFocusChange={handleFocusChange}
+              />
+            )}
+          </ListState>
         </div>
 
         {/* Desktop: inline side panel, mirroring RoadmapGraphPage (item-detail hover/click —

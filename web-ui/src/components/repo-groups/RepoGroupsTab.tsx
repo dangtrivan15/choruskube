@@ -11,10 +11,12 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableEmptyRow,
   TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { TableErrorRow, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import TruncatedText from "@/components/ui/TruncatedText";
@@ -45,12 +47,13 @@ import type { RepoGroup, RepoGroupRequest } from "@/lib/types";
  *    pulling a single large page rather than paginating.
  */
 export default function RepoGroupsTab() {
-  const { data: groups, isLoading } = useRepoGroups();
+  const { data: groups, isLoading, isError, refetch } = useRepoGroups();
   const { data: reposPage } = useGitRepos({ size: 100 });
   const repos = reposPage?.content ?? [];
   const repoNameById = new Map(repos.map((r) => [r.id, repoDisplayName(r.url)]));
 
   const visibleGroups = groups ?? [];
+  const status = listStatus({ isLoading, isError: isError && !groups }, visibleGroups.length === 0);
 
   const createMut = useCreateRepoGroup();
   const deleteMut = useDeleteRepoGroup();
@@ -195,12 +198,11 @@ export default function RepoGroupsTab() {
               </Fragment>
             );
           })}
-          {visibleGroups.length === 0 && !isLoading && (
-            <TableRow>
-              <TableCell colSpan={100} className="text-center text-muted-foreground py-8">
-                No repo groups yet. Click "New Group" to create one.
-              </TableCell>
-            </TableRow>
+          {status === "error" && (
+            <TableErrorRow colSpan={100} message="Failed to load repo groups." onRetry={() => void refetch()} />
+          )}
+          {status === "empty" && (
+            <TableEmptyRow colSpan={100}>No repo groups yet. Click "New Group" to create one.</TableEmptyRow>
           )}
         </TableBody>
       </Table>

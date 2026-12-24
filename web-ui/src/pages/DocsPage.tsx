@@ -1,59 +1,60 @@
 import { Link, useParams } from "react-router";
 import { BookOpen, ArrowLeft } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
+import EmptyState from "@/components/ui/EmptyState";
+import { ListState, listStatus } from "@/components/ui/ListState";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import PageHeader from "@/components/layout/PageHeader";
 import { useDocsList, useDocsPage } from "@/hooks/useDocs";
 
 function DocsListView() {
-  const { data: docs, isLoading, isError } = useDocsList();
-
-  if (isLoading) {
-    return (
-      <div className="space-y-2">
-        {Array.from({ length: 3 }).map((_, i) => (
-          <Skeleton key={i} className="h-10 w-full" />
-        ))}
-      </div>
-    );
-  }
-
-  if (isError) {
-    return (
-      <div className="text-sm text-destructive">
-        Failed to load documentation. Please try again.
-      </div>
-    );
-  }
+  const { data: docs, isLoading, isError, refetch } = useDocsList();
 
   const sorted = (docs ?? []).slice().sort((a, b) => a.order - b.order);
 
   return (
-    <div>
-      <PageHeader data-testid="docs-heading" title="Documentation" />
-      <ul className="mt-6 space-y-2">
-        {sorted.map((doc) => (
-          <li key={doc.slug}>
-            <Link
-              data-testid="docs-list-item"
-              to={`/docs/${doc.slug}`}
-              className="flex items-start gap-3 rounded-md border p-4 text-sm font-medium transition-colors hover:bg-muted/50"
-            >
-              <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-              <div>
-                <span>{doc.title}</span>
-                {doc.description && (
-                  <p data-testid="docs-list-item-description" className="mt-0.5 text-xs font-normal text-muted-foreground">{doc.description}</p>
-                )}
-              </div>
-            </Link>
-          </li>
-        ))}
-        {sorted.length === 0 && (
-          <li className="text-sm text-muted-foreground">No documentation pages found.</li>
+    <ListState
+      status={listStatus({ isLoading, isError }, false)}
+      loading={
+        <div className="space-y-2">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <Skeleton key={i} className="h-10 w-full" />
+          ))}
+        </div>
+      }
+      error="Failed to load documentation. Please try again."
+      onRetry={() => void refetch()}
+      empty={{ title: "No documentation pages found." }}
+    >
+      <div>
+        <PageHeader data-testid="docs-heading" title="Documentation" />
+        {sorted.length === 0 ? (
+          <div className="mt-6">
+            <EmptyState variant="compact" title="No documentation pages found." />
+          </div>
+        ) : (
+          <ul className="mt-6 space-y-2">
+            {sorted.map((doc) => (
+              <li key={doc.slug}>
+                <Link
+                  data-testid="docs-list-item"
+                  to={`/docs/${doc.slug}`}
+                  className="flex items-start gap-3 rounded-md border p-4 text-sm font-medium transition-colors hover:bg-muted/50"
+                >
+                  <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                  <div>
+                    <span>{doc.title}</span>
+                    {doc.description && (
+                      <p data-testid="docs-list-item-description" className="mt-0.5 text-xs font-normal text-muted-foreground">{doc.description}</p>
+                    )}
+                  </div>
+                </Link>
+              </li>
+            ))}
+          </ul>
         )}
-      </ul>
-    </div>
+      </div>
+    </ListState>
   );
 }
 

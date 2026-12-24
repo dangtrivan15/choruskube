@@ -254,4 +254,15 @@ describe("RepoGroupsTab", () => {
       expect(screen.getByText("New Repo Group")).toBeInTheDocument();
     });
   });
+
+  describe("error state", () => {
+    it("says the load failed, with Retry, and never the empty copy", () => {
+      mockUseRepoGroups.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch: vi.fn() });
+      renderWithProviders(<RepoGroupsTab />);
+
+      expect(screen.getByText("Failed to load repo groups.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+      expect(screen.queryByText(/no repo groups yet/i)).not.toBeInTheDocument();
+    });
+  });
 });

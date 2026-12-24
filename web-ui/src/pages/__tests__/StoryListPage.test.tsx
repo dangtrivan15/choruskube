@@ -105,4 +105,14 @@ describe("StoryListPage", () => {
     expect(screen.getByTestId("roadmap-view-board")).toHaveAttribute("href", "/roadmap/board/stories");
     expect(screen.queryByTestId("roadmap-view-timeline")).not.toBeInTheDocument();
   });
+
+  it("says the load failed, with Retry, and never the empty copy, when the listing errors", async () => {
+    mockApi.getPage.mockRejectedValue(new Error("boom"));
+
+    renderWithProviders(<StoryListPage />);
+
+    await waitFor(() => expect(screen.getByText("Failed to load stories.")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByTestId("story-list-empty")).not.toBeInTheDocument();
+  });
 });

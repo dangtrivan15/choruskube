@@ -19,8 +19,7 @@ import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import TruncatedText from "@/components/ui/TruncatedText";
 import Pagination from "@/components/ui/Pagination";
 import SortDropdown from "@/components/ui/SortDropdown";
-import EmptyState from "@/components/ui/EmptyState";
-import ErrorAlert from "@/components/ui/ErrorAlert";
+import { ListState, listStatus } from "@/components/ui/ListState";
 import { usePendingGates, useSignalFromDashboard } from "@/hooks/usePendingGates";
 import { usePermission } from "@/hooks/usePermission";
 import { usePendingGatesSubscription } from "@/hooks/usePendingGatesSubscription";
@@ -50,7 +49,7 @@ export default function ApprovalsPage() {
   const [sort, setSort] = useState<SortParam | null>(null);
 
   const pagination: PaginationParams = { page, size: 20, sort };
-  const { data: pageData, isLoading, isError } = usePendingGates(pagination);
+  const { data: pageData, isLoading, isError, refetch } = usePendingGates(pagination);
   const gates = pageData?.content;
   usePendingGatesSubscription();
   useRefetchOnRoadmapEvents(["pending-gates"], gates?.some((g) => g.storyTaskDeletions != null) ?? false);
@@ -66,33 +65,31 @@ export default function ApprovalsPage() {
         <SortDropdown options={SORT_OPTIONS} currentSort={sort} onSort={setSort} />
       </PageHeader>
 
-      {isLoading && (
-        <div className="space-y-4">
-          {[1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-48 w-full rounded-lg" />
-          ))}
-        </div>
-      )}
-
-      {isError && (
-        <ErrorAlert message="Failed to load pending approvals. Please try again." />
-      )}
-
-      {!isLoading && !isError && gates?.length === 0 && (
-        <EmptyState
-          icon={<CheckCircle className="h-10 w-10" />}
-          title="No pending approvals"
-          description="All human gates have been resolved."
-        />
-      )}
-
-      {gates && gates.length > 0 && (
-        <div className="space-y-4">
-          {gates.map((gate) => (
-            <GateCard key={gate.nodeExecutionId} gate={gate} />
-          ))}
-        </div>
-      )}
+      <ListState
+        status={listStatus({ isLoading, isError }, gates?.length === 0)}
+        loading={
+          <div className="space-y-4">
+            {[1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-48 w-full rounded-lg" />
+            ))}
+          </div>
+        }
+        error="Failed to load pending approvals. Please try again."
+        onRetry={() => void refetch()}
+        empty={{
+          icon: <CheckCircle className="h-10 w-10" />,
+          title: "No pending approvals",
+          description: "All human gates have been resolved.",
+        }}
+      >
+        {gates && gates.length > 0 && (
+          <div className="space-y-4">
+            {gates.map((gate) => (
+              <GateCard key={gate.nodeExecutionId} gate={gate} />
+            ))}
+          </div>
+        )}
+      </ListState>
 
       {pageData && (
         <Pagination

@@ -6,10 +6,12 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableEmptyRow,
   TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { TableErrorRow, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -34,8 +36,9 @@ import { apiErrorMessage } from "@/lib/api";
 export default function RepositoriesTab() {
   const [page, setPage] = useState(0);
   const pagination: PaginationParams = { page, size: 20 };
-  const { data: pageData, isLoading } = useGitRepos(pagination);
+  const { data: pageData, isLoading, isError, refetch } = useGitRepos(pagination);
   const repos = pageData?.content;
+  const status = listStatus({ isLoading, isError: isError && !pageData }, repos?.length === 0);
 
   const deleteGitRepo = useDeleteGitRepo();
   const [editingRepo, setEditingRepo] = useState<GitRepoResponse | null>(null);
@@ -118,12 +121,11 @@ export default function RepositoriesTab() {
               </TableCell>
             </TableRow>
           ))}
-          {repos && repos.length === 0 && (
-            <TableRow>
-              <TableCell colSpan={100} className="text-center text-muted-foreground py-8">
-                No git repos registered yet. Click "New Repo" to add one.
-              </TableCell>
-            </TableRow>
+          {status === "error" && (
+            <TableErrorRow colSpan={100} message="Failed to load git repos." onRetry={() => void refetch()} />
+          )}
+          {status === "empty" && (
+            <TableEmptyRow colSpan={100}>No git repos registered yet. Click "New Repo" to add one.</TableEmptyRow>
           )}
         </TableBody>
       </Table>

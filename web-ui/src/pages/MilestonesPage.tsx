@@ -11,10 +11,12 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableEmptyRow,
   TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { TableErrorRow, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import TruncatedText from "@/components/ui/TruncatedText";
@@ -77,8 +79,9 @@ function AtRiskDrillDownRow({ milestoneId }: { milestoneId: string }) {
  * entry — mirroring how Board/Timeline are in-page links rather than their own nav item.
  */
 export default function MilestonesPage() {
-  const { data: milestonesPage, isLoading } = useMilestones();
+  const { data: milestonesPage, isLoading, isError, refetch } = useMilestones();
   const milestones = milestonesPage?.content ?? [];
+  const status = listStatus({ isLoading, isError: isError && !milestonesPage }, milestones.length === 0);
   const { data: projects } = useSoftwareProjects();
   const projectNameById = new Map((projects ?? []).map((p) => [p.id, p.name]));
 
@@ -222,12 +225,13 @@ export default function MilestonesPage() {
               </Fragment>
             );
           })}
-          {milestones.length === 0 && !isLoading && (
-            <TableRow>
-              <TableCell colSpan={100} data-testid="milestone-list-empty" className="text-center text-muted-foreground py-8">
-                No milestones yet. Click "New Milestone" to create one.
-              </TableCell>
-            </TableRow>
+          {status === "error" && (
+            <TableErrorRow colSpan={100} message="Failed to load milestones." onRetry={() => void refetch()} />
+          )}
+          {status === "empty" && (
+            <TableEmptyRow colSpan={100} data-testid="milestone-list-empty">
+              No milestones yet. Click "New Milestone" to create one.
+            </TableEmptyRow>
           )}
         </TableBody>
       </Table>

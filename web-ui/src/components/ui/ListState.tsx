@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import EmptyState, { type EmptyStateProps } from "@/components/ui/EmptyState";
 import ErrorAlert from "@/components/ui/ErrorAlert";
 import { Skeleton } from "@/components/ui/skeleton";
+import { TableEmptyRow } from "@/components/ui/table";
 
 export type ListStatus = "loading" | "error" | "empty" | "ready";
 
@@ -45,6 +46,30 @@ export interface ListStateProps {
   errorTestId?: string;
   empty: EmptyStateProps;
   children?: ReactNode;
+}
+
+// A failed table load: the same alert and Retry as ListState's error, inside one table row.
+export function TableErrorRow({
+  colSpan,
+  message,
+  onRetry,
+}: {
+  colSpan: number;
+  message: string;
+  onRetry?: () => void;
+}) {
+  return (
+    <TableEmptyRow colSpan={colSpan}>
+      <div className="space-y-2">
+        <ErrorAlert message={message} />
+        {onRetry && (
+          <Button variant="ghost" size="sm" onClick={onRetry}>
+            Retry
+          </Button>
+        )}
+      </div>
+    </TableEmptyRow>
+  );
 }
 
 export function ListState({
