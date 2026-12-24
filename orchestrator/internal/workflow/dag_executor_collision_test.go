@@ -351,8 +351,8 @@ func (s *DAGExecutorTestSuite) TestGateKeptOverAVoidedReplacementIsReplacedPastI
 }
 
 // TestParkedPassReplacedWhileParkedIsNotResumed: t's first pass parks on a quota until 30 minutes in,
-// and p's second pass replaces it at 10 minutes. When the park ends, the parked pass is no longer
-// t's, so it is neither invalidated again nor resumed as another pass.
+// and p's second pass replaces it at 10 minutes. The replacement stops the park, so the parked pass
+// is neither invalidated again nor resumed as another pass.
 func (s *DAGExecutorTestSuite) TestParkedPassReplacedWhileParkedIsNotResumed() {
 	g := &graphSpec{}
 	t := g.node("t", "")
@@ -365,9 +365,13 @@ func (s *DAGExecutorTestSuite) TestParkedPassReplacedWhileParkedIsNotResumed() {
 	// t's second pass outlasts the park, so the park ends while the run is still going.
 	rows := s.fakeNodeRows(c.runID, g.json(), map[uuid.UUID]time.Duration{c.r: 10 * time.Minute, t: time.Hour})
 	c.decide(rows)
+	timers := s.watchTimers()
 
 	s.runDAG(c.runID)
 
+	park := timers.scheduledFor(30 * time.Minute)
+	s.Require().Len(park, 1)
+	s.Equal(park, timers.canceledIDs(), "the replacement stops the park's timer")
 	s.Equal([]int{1, 2}, rows.createAttempts(t), "no pass 3 when the park ends")
 	s.Equal([]string{"invalidated"}, rows.statusesOf(rows.row(t, 1)), "invalidated once, by the replacement")
 	s.Equal([]uuid.UUID{rows.row(t, 2)}, rows.ranWith(t))

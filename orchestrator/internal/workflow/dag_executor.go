@@ -1,10 +1,12 @@
 package workflow
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -99,6 +101,9 @@ type nodeTracker struct {
 	// stopWait ends a human gate's open wait for its decision; nil when no wait is open, as for an
 	// agent pass or a pre-decided gate.
 	stopWait workflow.CancelFunc
+	// stopPark ends a parked agent pass's sleep until its quota resets. Left asleep past its run's cancel,
+	// the pass wakes at the reset and creates its node's next row on the cancelled run.
+	stopPark workflow.CancelFunc
 	// finalizing is set by the gate's wait while an approval is applied. Such a gate is answered:
 	// replacing it would leave the approval's merges or roadmap applied under an invalidated pass.
 	finalizing bool
@@ -108,6 +113,14 @@ type nodeTracker struct {
 	// dropped lists the nodes whose input reached this pass while its approval was applied. The
 	// pass never takes it in, so their edges into it must not read as arrived.
 	dropped []uuid.UUID
+}
+
+// sortedNodeIDs is the nodes' IDs in a fixed order. A loop that issues commands per node must walk it: map
+// order changes on replay, and a replay whose commands come in another order fails as non-deterministic.
+func sortedNodeIDs(nodes map[uuid.UUID]*nodeTracker) []uuid.UUID {
+	ids := slices.Collect(maps.Keys(nodes))
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	return ids
 }
 
 // nextIteration is the iteration of the node's next row.
@@ -379,6 +392,12 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 
 			if cancelled {
 				logger.Info("Workflow cancelled while paused")
+				// Falling through dispatches the nodes that became ready before the pause, on a cancelled
+				// run. Version-gated: runs recorded before this marker fell through, and replaying them
+				// against an unguarded break raises a non-determinism error.
+				if workflow.GetVersion(ctx, "cancel-while-paused-ends-run", workflow.DefaultVersion, 1) >= 1 {
+					break
+				}
 			} else {
 				logger.Info("Workflow resumed")
 			}
@@ -1049,10 +1068,22 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					sessionID := completion.sessionID
 					sessionArtifactPath := completion.sessionArtifactPath
 
-					workflow.Go(ctx, func(gCtx workflow.Context) {
+					parkCtx := ctx
+					// Version-gated: stopping a park cancels its timer, a command runs recorded before this
+					// marker never issued.
+					if workflow.GetVersion(ctx, "stop-parked-pass", workflow.DefaultVersion, 1) >= 1 {
+						var stopPark workflow.CancelFunc
+						parkCtx, stopPark = workflow.WithCancel(ctx)
+						tracker.stopPark = stopPark
+					}
+					workflow.Go(parkCtx, func(gCtx workflow.Context) {
 						wait := resumeAt.Sub(workflow.Now(gCtx))
 						if wait > 0 {
 							if err := workflow.Sleep(gCtx, wait); err != nil {
+								// Stopped: on a cancelled run, going on would resume the pass anyway.
+								if temporal.IsCanceledError(err) {
+									return
+								}
 								logger.Error("Sleep interrupted while parked on quota", "err", err)
 							}
 						}
@@ -1662,7 +1693,15 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 
 	// Step 5: Cancel cleanup — mark active nodes as skipped, delete K8s Jobs
 	if cancelled {
-		for nodeID, tracker := range nodes {
+		ids := sortedNodeIDs(nodes)
+		// Before the cleanup below yields, or a park whose quota resets meanwhile resumes its pass.
+		for _, nodeID := range ids {
+			if stop := nodes[nodeID].stopPark; stop != nil {
+				stop()
+			}
+		}
+		for _, nodeID := range ids {
+			tracker := nodes[nodeID]
 			if tracker.status == "pending" || tracker.status == "running" || tracker.status == "awaiting_human" {
 				workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
 					activity.UpdateNodeExecStatusParams{
@@ -1809,6 +1848,9 @@ func stopPass(
 	// stopped. A caller that yields first re-checks finalizing after its yield.
 	if t.stopWait != nil {
 		t.stopWait()
+	}
+	if t.stopPark != nil {
+		t.stopPark()
 	}
 	// Stamped before the workload is deleted, as a pause does, so a callback still in flight meets an
 	// invalidated execution rather than a running one.
