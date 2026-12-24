@@ -15,22 +15,22 @@ vi.mock("@/components/runs/RoadmapCandidateGraph", () => ({
 const doc: RoadmapCandidatesDocument = { milestones: [], epics: [], dependencies: [] };
 
 describe("RoadmapCandidateReview", () => {
-  it("shows the card breakdown by default, not the graph", () => {
+  it("shows the graph by default, not the card breakdown", () => {
     renderWithProviders(<RoadmapCandidateReview value={doc} onChange={vi.fn()} />);
-    expect(screen.getByTestId("mock-breakdown")).toBeInTheDocument();
-    expect(screen.queryByTestId("mock-graph")).not.toBeInTheDocument();
-  });
-
-  it("switches to the graph view and back", async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<RoadmapCandidateReview value={doc} onChange={vi.fn()} />);
-
-    await user.click(screen.getByTestId("candidate-view-graph"));
     expect(screen.getByTestId("mock-graph")).toBeInTheDocument();
     expect(screen.queryByTestId("mock-breakdown")).not.toBeInTheDocument();
+  });
+
+  it("switches to the card breakdown and back", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<RoadmapCandidateReview value={doc} onChange={vi.fn()} />);
 
     await user.click(screen.getByTestId("candidate-view-cards"));
     expect(screen.getByTestId("mock-breakdown")).toBeInTheDocument();
     expect(screen.queryByTestId("mock-graph")).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("candidate-view-graph"));
+    expect(screen.getByTestId("mock-graph")).toBeInTheDocument();
+    expect(screen.queryByTestId("mock-breakdown")).not.toBeInTheDocument();
   });
 });

@@ -585,9 +585,10 @@ describe("ApprovalsPage", () => {
       renderWithProviders(<ApprovalsPage />);
     }
 
-    it("renders the editable breakdown when gate.candidateBreakdown is present", () => {
+    it("renders the editable breakdown when gate.candidateBreakdown is present", async () => {
       renderWithBreakdownGate(candidateBreakdown);
 
+      await userEvent.setup().click(screen.getByTestId("candidate-view-cards"));
       expect(screen.getByTestId("roadmap-candidate-breakdown")).toBeInTheDocument();
       expect(screen.getByDisplayValue("Add dark mode")).toBeInTheDocument();
     });
@@ -609,6 +610,7 @@ describe("ApprovalsPage", () => {
       const user = userEvent.setup();
       renderWithBreakdownGate(candidateBreakdown);
 
+      await user.click(screen.getByTestId("candidate-view-cards"));
       const titleInput = screen.getByDisplayValue("Add dark mode");
       await user.clear(titleInput);
       await user.type(titleInput, "Add dark and light mode");
