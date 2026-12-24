@@ -83,7 +83,7 @@ export default defineConfig({
     {
       name: "chromium",
       use: { ...devices["Desktop Chrome"], storageState: AUTH_FILE },
-      grepInvert: /@worker-restart/,
+      grepInvert: /@worker-restart|@gate-decision-recovery/,
       dependencies: ["setup"],
     },
     /* Restarts the stack's one Worker, which every run in flight depends on, so it runs alone: only
@@ -91,6 +91,12 @@ export default defineConfig({
      * suite has run. A dependency on chromium instead would run the whole suite before any filtered run.
      * It drives no browser, so it needs no setup. */
     ...(process.env.E2E_WORKER_RESTART ? [{ name: "worker-restart", grep: /@worker-restart/ }] : []),
+    /* Pauses the orchestrator and crashes the api-server mid-decision, which every run in flight
+     * depends on, so it runs alone and last, only when the root build's :e2eGateDecisionRecovery sets
+     * E2E_GATE_DECISION_RECOVERY. It drives no browser, so it needs no setup. */
+    ...(process.env.E2E_GATE_DECISION_RECOVERY
+      ? [{ name: "gate-decision-recovery", grep: /@gate-decision-recovery/ }]
+      : []),
   ],
 
   /* Global timeout per test */

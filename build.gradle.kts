@@ -80,6 +80,7 @@ abstract class TaskTimingService :
         ":e2eSeed" to "e2e: seed",
         ":e2ePlaywright" to "e2e: playwright",
         ":e2eWorkerRestart" to "e2e: playwright, Worker restart",
+        ":e2eGateDecisionRecovery" to "e2e: playwright, gate decision recovery",
         ":e2eApiServerMadeNoStubCall" to "e2e: api-server made no stub call",
         ":e2eDown" to "e2e: teardown",
     )
@@ -370,6 +371,23 @@ val e2eWorkerRestart = tasks.register<Exec>("e2eWorkerRestart") {
     commandLine("npx", "playwright", "test", "--project=worker-restart")
 }
 
+// The gate decision recovery spec runs alone, last of the specs: it pauses the orchestrator and
+// crashes the api-server, which every run in flight depends on. Its own report dir, as above.
+val e2eGateDecisionRecovery = tasks.register<Exec>("e2eGateDecisionRecovery") {
+    description = "Run the Playwright spec that pauses the orchestrator and crashes the api-server mid-decision"
+    group = "verification"
+    workingDir = file("web-ui")
+    dependsOn(":web-ui:npmInstall")
+    mustRunAfter(e2eWorkerRestart)
+    environment("E2E_GATE_DECISION_RECOVERY", "1")
+    environment(
+        "PLAYWRIGHT_HTML_OUTPUT_DIR",
+        reportsRoot.orNull?.let { "$it/playwright-gate-decision-recovery" }
+            ?: file("web-ui/e2e/playwright-report-gate-decision-recovery").absolutePath,
+    )
+    commandLine("npx", "playwright", "test", "--project=gate-decision-recovery")
+}
+
 // Core-only: a suite that composes the Playwright specs may run a server that legitimately
 // calls the stub, so this check stays a task here and never moves into a shared spec.
 val e2eApiServerMadeNoStubCall = tasks.register<Exec>("e2eApiServerMadeNoStubCall") {
@@ -377,19 +395,28 @@ val e2eApiServerMadeNoStubCall = tasks.register<Exec>("e2eApiServerMadeNoStubCal
     group = "verification"
     workingDir = rootDir
     commandLine("bash", "e2e/check-api-server-made-no-stub-call.sh")
-    mustRunAfter(e2eWorkerRestart)
+    mustRunAfter(e2eWorkerRestart, e2eGateDecisionRecovery)
 }
 
-val e2eChain =
-    listOf(e2eImages, e2eStackUp, e2eSmoke, e2eSeed, e2ePlaywright, e2eWorkerRestart, e2eApiServerMadeNoStubCall)
+val e2eChain = listOf(
+    e2eImages,
+    e2eStackUp,
+    e2eSmoke,
+    e2eSeed,
+    e2ePlaywright,
+    e2eWorkerRestart,
+    e2eGateDecisionRecovery,
+    e2eApiServerMadeNoStubCall,
+)
+val stageSpecs = setOf(e2eWorkerRestart, e2eGateDecisionRecovery)
 
 // mustRunAfter orders the phases but does not stop them: org.gradle.continue=true runs every task
 // that does not dependOn the failed one, so without this a failed e2eStackUp still runs all of
 // Playwright against no stack, and its failures read as regressions.
 e2eChain.forEachIndexed { i, phase ->
-    // The stub check reads WireMock's journal, whatever the restart test did, so its failure must not
-    // hide a stub call the api-server made; the check still runs after it, to cover its traffic.
-    val earlier = e2eChain.take(i).filterNot { phase == e2eApiServerMadeNoStubCall && it == e2eWorkerRestart }
+    // The stub check reads WireMock's journal, whatever the specs run alone did, so their failure must
+    // not hide a stub call the api-server made; the check still runs after them, to cover their traffic.
+    val earlier = e2eChain.take(i).filterNot { phase == e2eApiServerMadeNoStubCall && it in stageSpecs }
     phase.configure {
         onlyIf("every earlier e2e phase in this build succeeded") {
             earlier.none { prev -> prev.get().state.let { s -> s.executed && (s.failure != null || s.skipped) } }
@@ -401,7 +428,7 @@ e2eChain.forEachIndexed { i, phase ->
 // this aggregate only has to name them. Teardown is reached through :e2eStackUp's finalizer,
 // which is why it is not listed here.
 tasks.register("e2eTest") {
-    description = "Run the full e2e chain: images -> stack up -> smoke -> seed -> playwright -> Worker restart -> api-server made no stub call"
+    description = "Run the full e2e chain: images -> stack up -> smoke -> seed -> playwright -> Worker restart -> gate decision recovery -> api-server made no stub call"
     group = "verification"
     dependsOn(e2eChain)
 }

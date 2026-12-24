@@ -81,10 +81,12 @@ func admitHumanDecision(gate *nodeTracker, u HumanDecisionUpdate) error {
 }
 
 // claimDecisionActivityOptions bound a decision claim: once its retries give up, the gate's node fails.
+// The decision is already accepted, so the retries must outlast an API restart, not just a blip.
 func claimDecisionActivityOptions() workflow.ActivityOptions {
 	return workflow.ActivityOptions{
-		StartToCloseTimeout: 1 * time.Minute,
-		RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 5},
+		StartToCloseTimeout:    1 * time.Minute,
+		ScheduleToCloseTimeout: 15 * time.Minute,
+		RetryPolicy:            &temporal.RetryPolicy{MaximumInterval: 10 * time.Second},
 	}
 }
 
