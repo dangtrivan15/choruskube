@@ -272,6 +272,8 @@ export class RoadmapPage {
   /** From an already-open Story detail page, edit its title/description and save. */
   async editStory(title: string, description: string) {
     await this.storyEditButton.click();
+    // The dialog moves focus to its first field once it opens; a fill before that is redirected.
+    await expect(this.editStoryTitleInput).toBeFocused();
     await this.editStoryTitleInput.fill(title);
     await this.editStoryDescriptionInput.fill(description);
     await this.editStorySaveButton.click();
@@ -280,6 +282,8 @@ export class RoadmapPage {
   /** From an already-open Task detail page, edit its title/description and save. */
   async editTask(title: string, description: string) {
     await this.taskEditButton.click();
+    // The dialog moves focus to its first field once it opens; a fill before that is redirected.
+    await expect(this.editTaskTitleInput).toBeFocused();
     await this.editTaskTitleInput.fill(title);
     await this.editTaskDescriptionInput.fill(description);
     await this.editTaskSaveButton.click();
@@ -422,6 +426,8 @@ export class RoadmapPage {
     await this.goto();
     await this.openEpic(epicTitle);
     await this.newStoryButton.click();
+    // The dialog moves focus to its first field once it opens; a fill before that is redirected.
+    await expect(this.createStoryTitleInput).toBeFocused();
     await this.createStoryTitleInput.fill(title);
     await this.createStoryDescriptionInput.fill(description);
     await this.createStorySubmitButton.click();
@@ -437,6 +443,8 @@ export class RoadmapPage {
     await this.openEpic(epicTitle);
     await this.openStory(storyTitle);
     await this.newTaskButton.click();
+    // The dialog moves focus to its first field once it opens; a fill before that is redirected.
+    await expect(this.createTaskTitleInput).toBeFocused();
     await this.createTaskTitleInput.fill(title);
     await this.createTaskDescriptionInput.fill(description);
     await this.createTaskSubmitButton.click();

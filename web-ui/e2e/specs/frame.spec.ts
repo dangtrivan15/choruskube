@@ -9,7 +9,14 @@ const PAST_CLOSE_DELAY_MS = 350;
 
 /** These tests assume unpinned, so they store it rather than ride on the app default. */
 const storeUnpinned = (page: Page) =>
-  page.addInitScript(() => localStorage.setItem("nav-pinned", "false"));
+  // Init scripts re-run on every load, so write only a missing key: a reload keeps a stored pin.
+  page.addInitScript(() => {
+    try {
+      if (localStorage.getItem("nav-pinned") === null) localStorage.setItem("nav-pinned", "false");
+    } catch {
+      // Blocked storage: the app falls back to its default.
+    }
+  });
 
 test.describe("The frame", () => {
   test("hovering ☰ opens the menu, travel into it keeps it, and a click navigates and the route change closes it", async ({
