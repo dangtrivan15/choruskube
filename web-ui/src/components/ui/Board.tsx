@@ -30,7 +30,7 @@ export function BoardColumn({ id, title, count, caption, disabled, emptyTitle, c
       ref={setNodeRef}
       data-testid={`board-column-${id}`}
       className={cn(
-        "flex min-w-0 flex-1 flex-col gap-3 rounded-lg bg-muted/20 p-3 transition-colors",
+        "flex min-w-0 flex-1 flex-col gap-3 rounded-lg bg-muted/20 p-3",
         isOver && "bg-muted/50 ring-2 ring-inset ring-ring",
       )}
     >

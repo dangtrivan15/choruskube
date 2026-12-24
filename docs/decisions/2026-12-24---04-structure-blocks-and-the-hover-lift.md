@@ -1,6 +1,6 @@
 # Structure is shared blocks too, and a card lifts with `translate`
 
-**Status:** current; extends [2026-12-24---02-pages-compose-shared-blocks.md](2026-12-24---02-pages-compose-shared-blocks.md)
+**Status:** current; extends [2026-12-24---02-pages-compose-shared-blocks.md](2026-12-24---02-pages-compose-shared-blocks.md) and supersedes the animated-property list of [2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md](2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md)
 
 ## Context
 
@@ -11,7 +11,7 @@ copy drifted, so the same shape had several looks and several type sizes, and no
 ## Decision
 
 **1. The structure blocks.** A page chooses the words; a block renders.
-- `Card` is the well: borderless, on the card surface. `render` hands it another element, and `interactive` makes it a
+- `Card` is the well: borderless, a 4% wash over whatever lies beneath it (today the page base). `render` hands it another element, and `interactive` makes it a
   clickable card that lifts.
 - `SectionHeading` is a heading (`h2` to `h6`) in the section-label or title type. `sectionHeadingVariants()` gives
   non-heading text the same type. A collapsible one renders its toggle inside the heading, with `aria-expanded`.
@@ -24,8 +24,8 @@ is `interactive`. A Card inside a Card takes the opaque surface (`in-data-[slot=
 never sits on two washes. The owner chose that after a side-by-side demo: a second well would drop the dark `--input`
 edge below the 3:1 contrast a control edge needs.
 
-**3. The section label is one recipe.** `text-[11px] font-semibold uppercase tracking-[0.04em]
-text-muted-foreground`. `Label`'s eyebrow shares it. A panel's title belongs to the panel block, not to
+**3. The section label is one recipe.** `text-[11px] leading-4 font-semibold uppercase
+tracking-[0.04em] text-muted-foreground`. `Label`'s eyebrow shares it. A panel's title belongs to the panel block, not to
 `SectionHeading`.
 
 **4. `PageHeader` stays the block for a page's title.** A page's sub-sections are `SectionHeading`s one level under it.
@@ -50,6 +50,10 @@ rule between them.
 
 **8. A scanner enforces it.** `web-ui/src/__tests__/block-hygiene.ts` gains six rules:
 - `section-label`, `list-row` and `hand-card`: class recipes that copy a block, matched on whole class literals.
+  - `section-label`: `uppercase` with `tracking-wide` and `text-muted-foreground`, or `uppercase` with
+    `tracking-[0.04em]`.
+  - `list-row`: `p-3` with `border-b`, or `rounded-lg p-3 hover:bg-wash`.
+  - `hand-card`: `rounded-lg border` with `bg-card` or `bg-popover`, or `rounded-md border bg-muted/30 p-3`.
 - `motion-clash`: a literal holding two of `pressable`, `pressable-toggle` and `hover-lift`, or one of them beside a
   `transition` utility.
 - `back-link`: `<ArrowLeft`, over `.tsx`.
@@ -68,3 +72,8 @@ a comment can name an element it does not render. Recipe exceptions grow from se
   literals or a tag split across lines is not seen; review still has to catch those.
 - `raw-button` matches the opening `<button`, so a multi-line element is seen on its first line.
 - A downstream build can call `findBlockCopies` and `scanBlockSource` to scan its own tree.
+- `motion-clash` reads class literals only. A `<Card interactive className="transition-…">` or
+  `<Button className="transition-…">` clash is not seen, because `hover-lift` and `pressable` come from
+  `card.tsx` and `cva` strings, not from the literal.
+- The no-fill outlined box (`rounded-md border p-3`) is guarded when the remaining candidate-editor boxes convert in a
+  later page pass.

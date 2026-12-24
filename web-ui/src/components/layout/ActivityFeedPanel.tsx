@@ -84,6 +84,7 @@ export default function ActivityFeedPanel({ open, onClose }: ActivityFeedPanelPr
             onClick={() => markAllRead()}
             aria-label="Mark all as read"
             title="Mark all as read"
+            className="text-muted-foreground hover:text-foreground"
           >
             <CheckCheck className="h-4 w-4" />
           </Button>
@@ -94,6 +95,7 @@ export default function ActivityFeedPanel({ open, onClose }: ActivityFeedPanelPr
             onClick={() => clearAll()}
             aria-label="Clear all"
             title="Clear all"
+            className="text-muted-foreground hover:text-foreground"
           >
             <Trash2 className="h-4 w-4" />
           </Button>
@@ -103,6 +105,7 @@ export default function ActivityFeedPanel({ open, onClose }: ActivityFeedPanelPr
             size="icon-xs"
             onClick={onClose}
             aria-label="Close activity feed"
+            className="text-muted-foreground hover:text-foreground"
           >
             <X className="h-4 w-4" />
           </Button>
@@ -125,7 +128,7 @@ export default function ActivityFeedPanel({ open, onClose }: ActivityFeedPanelPr
                   <div className="min-w-0 flex-1">
                     <p className="text-sm leading-snug">
                       {entry.actionUrl ? (
-                        <Link to={entry.actionUrl} onClick={onClose} className="text-left hover:underline">
+                        <Link to={entry.actionUrl} onClick={onClose} className="hover:underline">
                           {entry.message}
                         </Link>
                       ) : (

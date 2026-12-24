@@ -204,7 +204,7 @@ function BlockingDependenciesSection({
                   data-testid="roadmap-blocking-dependency-remove"
                   onClick={() => deleteDependency.mutate({ id: edge.id })}
                   disabled={deleteDependency.isPending}
-                  className="ml-1 size-4 rounded-full"
+                  className="ml-1 size-4 rounded-full text-muted-foreground hover:text-foreground"
                 >
                   <X className="size-3" />
                 </Button>

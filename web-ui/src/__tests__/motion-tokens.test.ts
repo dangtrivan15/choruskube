@@ -86,9 +86,8 @@ describe("motion tokens", () => {
   });
   it("hover-lift lifts by translate on a fine pointer and fades its shadow without transitioning box-shadow", () => {
     const body = css.match(/@utility hover-lift\s*{([\s\S]*?)\n}/)![1];
-    expect(body).toMatch(
-      /@media \(hover: hover\) and \(pointer: fine\)\s*{[\s\S]*translate: 0 var\(--shift-lift\)/,
-    );
+    const fineHover = body.match(/@media \(hover: hover\) and \(pointer: fine\)\s*{((?:[^{}]|{[^{}]*})*)}/)![1];
+    expect(fineHover).toMatch(/&:hover\s*{[^{}]*translate: 0 var\(--shift-lift\)[^{}]*}/);
     expect(body).toMatch(/transition:\s*translate /);
     expect(body).not.toMatch(/transition:\s*transform/);
     expect(body).toContain("box-shadow: var(--elevation-lift)");

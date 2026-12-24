@@ -32,10 +32,8 @@ interface Props {
   /** The Story (if any) to highlight once the Story list is visible. */
   focusedStoryId?: string;
   /**
-   * Receives the underlying `Card` DOM node so the page can `scrollIntoView` it. Not a plain
-   * `ref` prop — this element's `ref` slot is already taken by dnd-kit's `setNodeRef`
-   * (`useDraggable`), and a single JSX element can only receive one `ref` value, so the two are
-   * merged inline in the `Card` below rather than one clobbering the other.
+   * Receives the card's DOM node so the page can `scrollIntoView` it. Not a plain `ref` prop:
+   * `BoardCard` merges it with dnd-kit's own node ref, so neither clobbers the other.
    */
   cardRef?: (node: HTMLDivElement | null) => void;
 }

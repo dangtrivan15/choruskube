@@ -152,6 +152,7 @@ export default function RunMonitorPage() {
                       onClick={() => setSidebarVisible(false)}
                       data-testid="sidebar-collapse-button"
                       aria-label="Collapse sidebar"
+                      className="text-muted-foreground hover:text-foreground"
                     >
                       <ChevronRight className="h-4 w-4" />
                     </Button>
@@ -173,6 +174,7 @@ export default function RunMonitorPage() {
                   onClick={() => setSidebarVisible(true)}
                   data-testid="sidebar-expand-button"
                   aria-label="Expand sidebar"
+                  className="text-muted-foreground hover:text-foreground"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </Button>

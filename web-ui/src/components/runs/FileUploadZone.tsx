@@ -82,7 +82,7 @@ export default function FileUploadZone({
                 onClick={() => removeFile(i)}
                 disabled={disabled}
                 aria-label={`Remove ${f.name}`}
-                className="ml-2"
+                className="ml-2 text-muted-foreground hover:text-foreground"
               >
                 <X className="h-3.5 w-3.5" />
               </Button>
