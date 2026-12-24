@@ -126,6 +126,8 @@ describe("AnalyticsPage", () => {
     expect(screen.getByText("Last 24 hours")).toBeInTheDocument();
     expect(screen.getByText("Last 7 days")).toBeInTheDocument();
     expect(screen.getByText("Last 30 days")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Time period" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Last 30 days" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("Last 90 days")).toBeInTheDocument();
   });
 

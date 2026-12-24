@@ -1,6 +1,5 @@
-import { Toggle as TogglePrimitive } from "@base-ui/react/toggle";
 import { CircleCheck } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { ToggleChip } from "@/components/ui/SegmentedControl";
 
 interface RoadmapReadyToggleProps {
   checked: boolean;
@@ -9,23 +8,18 @@ interface RoadmapReadyToggleProps {
 
 /**
  * Shared "Ready to start" filter toggle for the four roadmap views (Roadmap
- * list, Roadmap board, Epic detail, Story detail). Styled as a toolbar chip
- * consistent with `SortDropdown`'s surrounding toolbar treatment.
+ * list, Roadmap board, Epic detail, Story detail).
  */
 export default function RoadmapReadyToggle({ checked, onChange }: RoadmapReadyToggleProps) {
   return (
-    <TogglePrimitive
+    <ToggleChip
       data-testid="ready-to-start-toggle"
       aria-label="Ready to start"
       pressed={checked}
       onPressedChange={onChange}
-      className={cn(
-        "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-sm font-medium text-muted-foreground pressable outline-none select-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring",
-        "data-[pressed]:border-transparent data-[pressed]:bg-primary data-[pressed]:text-primary-foreground"
-      )}
+      icon={CircleCheck}
     >
-      <CircleCheck className="size-4" />
       Ready to start
-    </TogglePrimitive>
+    </ToggleChip>
   );
 }

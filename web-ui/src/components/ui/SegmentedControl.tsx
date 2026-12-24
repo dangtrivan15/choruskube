@@ -1,0 +1,115 @@
+import type * as React from "react";
+import { Toggle } from "@base-ui/react/toggle";
+import { ToggleGroup } from "@base-ui/react/toggle-group";
+import type { LucideIcon } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+export const segmentedTrackClass =
+  "inline-flex h-8 max-w-full shrink-0 items-center gap-0.5 overflow-x-auto rounded-lg bg-wash p-1 text-sm";
+
+export function segmentVariants({ active }: { active: boolean }): string {
+  return cn(
+    "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2.5 font-medium select-none pressable [&_svg]:size-4",
+    active
+      ? "bg-primary text-primary-foreground"
+      : "text-muted-foreground hover:text-foreground",
+  );
+}
+
+export function toggleChipVariants({ pressed }: { pressed: boolean }): string {
+  return cn(
+    "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium select-none pressable [&_svg]:size-4",
+    pressed
+      ? "bg-primary text-primary-foreground hover:bg-primary-hover"
+      : "bg-wash text-muted-foreground hover:bg-wash-strong hover:text-foreground",
+  );
+}
+
+export interface SegmentedControlOption<V extends string> {
+  value: V;
+  label: React.ReactNode;
+  icon?: LucideIcon;
+  title?: string;
+  className?: string;
+  "data-testid"?: string;
+}
+
+export interface SegmentedControlProps<V extends string> {
+  "aria-label": string;
+  value: V | undefined;
+  onValueChange: (value: V) => void;
+  options: readonly SegmentedControlOption<V>[];
+  className?: string;
+  "data-testid"?: string;
+}
+
+/** A single-choice track of buttons. Re-clicking the pressed one is ignored, so it never empties. */
+export function SegmentedControl<V extends string>({
+  "aria-label": ariaLabel,
+  value,
+  onValueChange,
+  options,
+  className,
+  "data-testid": testId,
+}: SegmentedControlProps<V>) {
+  return (
+    <ToggleGroup<V>
+      aria-label={ariaLabel}
+      data-testid={testId}
+      value={value === undefined ? [] : [value]}
+      onValueChange={(next) => {
+        if (next.length === 1) onValueChange(next[0]);
+      }}
+      className={cn(segmentedTrackClass, className)}
+    >
+      {options.map(({ value: v, label, icon: Icon, title, className: optionClass, "data-testid": optionTestId }) => (
+        <Toggle
+          key={v}
+          value={v}
+          title={title}
+          data-testid={optionTestId}
+          className={cn(segmentVariants({ active: value === v }), optionClass)}
+        >
+          {Icon && <Icon />}
+          {label}
+        </Toggle>
+      ))}
+    </ToggleGroup>
+  );
+}
+
+export interface ToggleChipProps {
+  pressed: boolean;
+  onPressedChange: (pressed: boolean) => void;
+  disabled?: boolean;
+  icon?: LucideIcon;
+  "aria-label"?: string;
+  "data-testid"?: string;
+  className?: string;
+  children: React.ReactNode;
+}
+
+export function ToggleChip({
+  pressed,
+  onPressedChange,
+  disabled,
+  icon: Icon,
+  "aria-label": ariaLabel,
+  "data-testid": testId,
+  className,
+  children,
+}: ToggleChipProps) {
+  return (
+    <Toggle
+      pressed={pressed}
+      onPressedChange={onPressedChange}
+      disabled={disabled}
+      aria-label={ariaLabel}
+      data-testid={testId}
+      className={cn(toggleChipVariants({ pressed }), className)}
+    >
+      {Icon && <Icon />}
+      {children}
+    </Toggle>
+  );
+}

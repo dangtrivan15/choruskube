@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { formatDistanceToNow } from "date-fns";
-import { Toggle } from "@base-ui/react/toggle";
 import { Bot, AlertTriangle } from "lucide-react";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
@@ -23,7 +22,7 @@ import {
   useAutopilotSubscription,
 } from "@/hooks/useAutopilot";
 import type { AutopilotTaskRef } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import { ToggleChip } from "@/components/ui/SegmentedControl";
 
 interface TaskRefListProps {
   testId: string;
@@ -171,20 +170,16 @@ export default function AutopilotPage() {
   return (
     <PageShell>
       <PageHeader title="Autopilot">
-        <Toggle
+        <ToggleChip
           data-testid="autopilot-toggle"
           aria-label={status.engaged ? "Disengage Autopilot" : "Engage Autopilot"}
           pressed={status.engaged}
           onPressedChange={(pressed) => (pressed ? engageMut.mutate() : disengageMut.mutate())}
           disabled={engageMut.isPending || disengageMut.isPending}
-          className={cn(
-            "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-sm font-medium text-muted-foreground pressable outline-none select-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring",
-            "data-[pressed]:border-transparent data-[pressed]:bg-primary data-[pressed]:text-primary-foreground"
-          )}
+          icon={Bot}
         >
-          <Bot className="size-4" />
           {status.engaged ? "Engaged" : "Disengaged"}
-        </Toggle>
+        </ToggleChip>
       </PageHeader>
 
       {status.disengagedReason && (

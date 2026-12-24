@@ -1,4 +1,5 @@
 import { Bell } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useActivityFeed } from "@/hooks/useActivityFeed";
 
 interface ActivityFeedButtonProps {
@@ -9,17 +10,18 @@ export default function ActivityFeedButton({ onClick }: ActivityFeedButtonProps)
   const { unreadCount } = useActivityFeed();
 
   return (
-    <button
-      type="button"
+    <Button
+      variant="ghost"
+      size="icon"
       onClick={onClick}
-      className="relative inline-flex items-center justify-center rounded-md p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="relative text-muted-foreground hover:text-foreground"
       aria-label={
         unreadCount > 0
           ? `Activity feed — ${unreadCount} unread`
           : "Activity feed"
       }
     >
-      <Bell className="h-4 w-4" />
+      <Bell className="size-4" />
       {unreadCount > 0 && (
         <span
           data-testid="activity-feed-unread-count"
@@ -28,6 +30,6 @@ export default function ActivityFeedButton({ onClick }: ActivityFeedButtonProps)
           {unreadCount > 99 ? "99+" : unreadCount}
         </span>
       )}
-    </button>
+    </Button>
   );
 }

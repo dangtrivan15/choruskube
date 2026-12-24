@@ -1,3 +1,5 @@
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
+
 const PERIODS = [
   { value: "24h", label: "Last 24 hours" },
   { value: "7d", label: "Last 7 days" },
@@ -12,20 +14,11 @@ interface PeriodSelectorProps {
 
 export default function PeriodSelector({ value, onChange }: PeriodSelectorProps) {
   return (
-    <div className="flex gap-1 rounded-lg border bg-muted/40 p-1">
-      {PERIODS.map(({ value: v, label }) => (
-        <button
-          key={v}
-          onClick={() => onChange(v)}
-          className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-            value === v
-              ? "bg-background text-foreground shadow-sm"
-              : "text-muted-foreground hover:text-foreground"
-          }`}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
+    <SegmentedControl
+      aria-label="Time period"
+      value={value}
+      onValueChange={onChange}
+      options={PERIODS}
+    />
   );
 }
