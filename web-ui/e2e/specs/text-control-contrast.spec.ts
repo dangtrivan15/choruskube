@@ -57,9 +57,13 @@ test.describe("text/control contrast — create-git-repo dialog", () => {
       const borderOf = (locator: typeof branchInput) =>
         locator.evaluate((el) => getComputedStyle(el).borderTopColor);
 
-      // 2. Resting input border vs the dialog background.
+      // 2. Resting input border vs the dialog background, which is what lies under an unfilled field.
       const inputColor = await resolveColor(page, "var(--input)");
       await expect.poll(() => borderOf(branchInput)).toBe(inputColor);
+      expect(
+        await branchInput.evaluate((el) => getComputedStyle(el).backgroundColor),
+        `${theme}: resting input fill`,
+      ).toBe("rgba(0, 0, 0, 0)");
       expect(
         contrastRatioRgb(await borderOf(branchInput), dialogBg),
         `${theme}: resting input border vs dialog background`,

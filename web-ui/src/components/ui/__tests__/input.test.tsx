@@ -16,6 +16,12 @@ describe("inputVariants", () => {
     expect(classes).toContain("transition-colors");
   });
 
+  it("is transparent at rest in both themes, so its border sits on the tier beneath", () => {
+    const tokens = inputVariants().split(/\s+/);
+    expect(tokens).toContain("bg-transparent");
+    expect(tokens.filter((t) => /^dark:(?:hover:)?bg-/.test(t))).toEqual([]);
+  });
+
   it("includes placeholder, focus-visible, disabled, and aria-invalid states", () => {
     const classes = inputVariants();
     expect(classes).toContain("placeholder:text-muted-foreground");

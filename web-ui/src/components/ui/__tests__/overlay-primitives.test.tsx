@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { Dialog, DialogContent, DialogTitle } from "../dialog";
+import { Dialog, DialogContent, DialogFooter, DialogTitle } from "../dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "../select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../tooltip";
@@ -41,6 +41,20 @@ describe("overlay primitives sit on the overlay tier", () => {
     expect(backdrop.className).toContain("bg-backdrop");
     expect(backdrop.className).toContain("motion-backdrop");
     expect(backdrop.className).not.toMatch(LEGACY);
+  });
+
+  it("dialog footer is a wash with no rule above it", () => {
+    render(
+      <Dialog open>
+        <DialogContent>
+          <DialogTitle>t</DialogTitle>
+          <DialogFooter>f</DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+    const tokens = document.querySelector('[data-slot="dialog-footer"]')!.className.split(/\s+/);
+    expect(tokens).toContain("bg-wash");
+    expect(tokens.filter((t) => t.startsWith("border") || t.startsWith("bg-muted"))).toEqual([]);
   });
 
   it("dropdown menu", () => {
@@ -90,6 +104,8 @@ describe("overlay primitives sit on the overlay tier", () => {
     const popup = screen.getByTestId("sheet");
     expectRecipe(popup, "motion-sheet");
     expect(popup.className).not.toContain("border-t");
+    const header = screen.getByText("Run").parentElement!;
+    expect(header.className.split(/\s+/).filter((t) => t.startsWith("border"))).toEqual([]);
     const backdrop = document.querySelector(".bg-backdrop")!;
     expect(backdrop.className).toContain("motion-backdrop");
     expect(backdrop.className).not.toMatch(LEGACY);

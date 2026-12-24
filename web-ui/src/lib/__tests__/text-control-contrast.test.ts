@@ -14,7 +14,6 @@ import {
   contrastRatio,
   blendOver,
   compositeOver,
-  toHex,
   DAWN,
   TEXT_CONTRAST_MIN,
   NON_TEXT_CONTRAST_MIN,
@@ -76,6 +75,8 @@ function buildBackgrounds(t: Record<string, string>) {
     washOnSurface: compositeOver(t["wash"], surface),
     washOnOverlay: compositeOver(t["wash"], overlay),         // the darkest light floor
     washStrongOnOverlay: compositeOver(t["wash-strong"], overlay),
+    // A dialog footer is a wash on the overlay, so a hovered outline button in it stacks two washes.
+    washStrongOnFooter: compositeOver(t["wash-strong"], compositeOver(t["wash"], overlay)),
     wellOnSurface: compositeOver(t["well"], surface),
   };
 }
@@ -83,26 +84,6 @@ const TEXT_BG_IDS = ["base", "surface", "overlay", "sidebar", "washOnBase", "was
 const CONTROL_BG_IDS = ["base", "surface", "overlay", "wellOnSurface"] as const;
 
 type Backgrounds = ReturnType<typeof buildBackgrounds>;
-
-/** `token` painted at `opacity` of its own alpha over `bgHex` — what a Tailwind `bg-<token>/<n>` renders. */
-function fillOver(token: string, opacity: number, bgHex: string): string {
-  const { rgb, alpha } = parseCssColor(token);
-  return blendOver(toHex(rgb), alpha * opacity, bgHex);
-}
-
-// Dark mode alone fills entries and outline buttons (`dark:bg-muted/50`, `dark:hover:bg-muted/70`,
-// `dark:bg-input/30`, `dark:hover:bg-input/50` in components/ui); light leaves them transparent.
-function buildDarkFills(t: Record<string, string>, bg: Backgrounds) {
-  return {
-    entryFillBase: fillOver(t["muted"], 0.5, bg.base),
-    entryFillSurface: fillOver(t["muted"], 0.5, bg.surface),
-    entryHoverSurface: fillOver(t["muted"], 0.7, bg.surface),
-    outlineFillBase: fillOver(t["input"], 0.3, bg.base),
-    outlineFillSurface: fillOver(t["input"], 0.3, bg.surface),
-    outlineHoverBase: fillOver(t["input"], 0.5, bg.base),
-    outlineHoverSurface: fillOver(t["input"], 0.5, bg.surface),
-  };
-}
 
 function buildRegistry(tokens: Record<string, string>, bg: Backgrounds): PairCase[] {
   const cases: PairCase[] = [];
@@ -115,6 +96,7 @@ function buildRegistry(tokens: Record<string, string>, bg: Backgrounds): PairCas
     }
   }
   push("foreground", "washStrongOnOverlay", tokens["foreground"], bg.washStrongOnOverlay, TEXT_CONTRAST_MIN);
+  push("foreground", "washStrongOnFooter", tokens["foreground"], bg.washStrongOnFooter, TEXT_CONTRAST_MIN);
   push("card-foreground", "surface", tokens["card-foreground"], bg.surface, TEXT_CONTRAST_MIN);
   push("popover-foreground", "overlay", tokens["popover-foreground"], bg.overlay, TEXT_CONTRAST_MIN);
   for (const inkName of ["secondary-foreground", "accent-foreground"]) {
@@ -149,45 +131,14 @@ function buildRegistry(tokens: Record<string, string>, bg: Backgrounds): PairCas
   return cases;
 }
 
-function buildDarkFillRegistry(tokens: Record<string, string>, bg: Backgrounds): PairCase[] {
-  const fills = buildDarkFills(tokens, bg);
-  const cases: PairCase[] = [];
-  for (const inkName of ["muted-foreground", "foreground"]) {
-    for (const bgId of ["entryFillBase", "entryFillSurface", "entryHoverSurface"] as const) {
-      cases.push({ ink: inkName, bg: bgId, inkHex: tokens[inkName], bgHex: fills[bgId], min: TEXT_CONTRAST_MIN });
-    }
-  }
-  for (const bgId of ["outlineFillBase", "outlineFillSurface", "outlineHoverBase", "outlineHoverSurface"] as const) {
-    cases.push({
-      ink: "foreground(outline-button)",
-      bg: bgId,
-      inkHex: tokens["foreground"],
-      bgHex: fills[bgId],
-      min: TEXT_CONTRAST_MIN,
-    });
-  }
-  return cases;
-}
-
 const THEMES = [
-  {
-    theme: "light" as const,
-    selector: ":root" as const,
-    build: (tokens: Record<string, string>) => buildRegistry(tokens, buildBackgrounds(tokens)),
-  },
-  {
-    theme: "dark" as const,
-    selector: ".dark" as const,
-    build: (tokens: Record<string, string>) => {
-      const bg = buildBackgrounds(tokens);
-      return [...buildRegistry(tokens, bg), ...buildDarkFillRegistry(tokens, bg)];
-    },
-  },
+  { theme: "light" as const, selector: ":root" as const },
+  { theme: "dark" as const, selector: ".dark" as const },
 ];
 
-describe.each(THEMES)("text/control contrast registry — $theme", ({ theme, selector, build }) => {
+describe.each(THEMES)("text/control contrast registry — $theme", ({ theme, selector }) => {
   const tokens = readThemeTokens(selector);
-  const registry = build(tokens);
+  const registry = buildRegistry(tokens, buildBackgrounds(tokens));
 
   it("the registry is non-empty", () => {
     expect(registry.length).toBeGreaterThan(0);

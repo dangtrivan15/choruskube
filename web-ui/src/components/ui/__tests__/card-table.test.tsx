@@ -24,9 +24,10 @@ describe("TableRow", () => {
         </TableBody>
       </Table>
     );
-    const cls = screen.getByTestId("row").className;
-    expect(cls).toContain("hover:bg-wash");
-    expect(cls).toContain("data-[state=selected]:bg-wash");
-    expect(cls.split(/\s+/)).not.toContain("border-b");
+    const tokens = screen.getByTestId("row").className.split(/\s+/);
+    expect(tokens).toContain("hover:bg-wash");
+    expect(tokens).toContain("data-[state=selected]:bg-wash");
+    expect(tokens).not.toContain("data-[state=selected]:bg-wash-strong");
+    expect(tokens).not.toContain("border-b");
   });
 });

@@ -50,7 +50,7 @@ export default function BottomSheet({
           className="fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col rounded-t-xl bg-popover text-popover-foreground shadow-overlay motion-sheet pb-[env(safe-area-inset-bottom)]"
         >
           <div aria-hidden="true" className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-wash-strong" />
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-2">
+          <div className="flex shrink-0 items-center justify-between gap-2 px-4 py-2">
             <DialogPrimitive.Title className={cn("text-sm font-semibold", hideTitle && "sr-only")}>
               {title}
             </DialogPrimitive.Title>
