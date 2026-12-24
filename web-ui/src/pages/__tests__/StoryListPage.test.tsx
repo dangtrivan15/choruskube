@@ -68,6 +68,7 @@ describe("StoryListPage", () => {
 
     await waitFor(() => expect(screen.getAllByTestId("story-item")).toHaveLength(2));
     expect(mockApi.getPage).toHaveBeenCalledWith("/stories", { page: 0, size: 20 });
+    for (const row of screen.getAllByTestId("story-item")) expect(row).toHaveAttribute("data-slot", "list-row");
   });
 
   it("links each row's title to that Story's detail page under its Epic", async () => {

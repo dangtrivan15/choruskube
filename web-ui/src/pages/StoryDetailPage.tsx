@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Trash2, Pencil, Plus } from "lucide-react";
 import { BackLink } from "@/components/ui/BackLink";
+import { ListRow } from "@/components/ui/ListRow";
 import Authorized from "@/components/Authorized";
 import {
   useStory,
@@ -202,27 +203,24 @@ export default function StoryDetailPage() {
                 title={<>No tasks are ready to start. Try turning off the &ldquo;Ready to start&rdquo; filter.</>}
               />
             ) : (
-              <>
-              {visibleTasks?.map((task) => (
-                <Link
-                  key={task.id}
-                  to={`/tasks/${task.id}`}
-                  data-testid="task-item"
-                  className="flex items-center justify-between gap-4 p-3 border-b transition-colors hover:bg-muted/50"
-                >
-                  <div className="min-w-0 flex-1">
-                    <TruncatedText as="div" className="font-medium text-sm">
-                      {task.title}
-                    </TruncatedText>
-                    <div className="mt-1 flex flex-wrap items-center gap-2">
-                      <TaskStatusBadge status={task.status} storyRun={task.storyRun} />
-                      <PriorityBadge priority={task.priority} data-testid="task-item-priority-badge" />
-                      <ReadinessBadge readiness={task.readiness} data-testid="task-item-readiness-badge" />
-                    </div>
+            visibleTasks?.map((task) => (
+              <ListRow
+                key={task.id}
+                render={<Link to={`/tasks/${task.id}`} />}
+                data-testid="task-item"
+              >
+                <div className="min-w-0 flex-1">
+                  <TruncatedText as="div" className="font-medium text-sm">
+                    {task.title}
+                  </TruncatedText>
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    <TaskStatusBadge status={task.status} storyRun={task.storyRun} />
+                    <PriorityBadge priority={task.priority} data-testid="task-item-priority-badge" />
+                    <ReadinessBadge readiness={task.readiness} data-testid="task-item-readiness-badge" />
                   </div>
-                </Link>
-              ))}
-              </>
+                </div>
+              </ListRow>
+            ))
             )}
           </ListState>
         </div>

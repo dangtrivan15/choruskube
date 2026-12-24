@@ -40,6 +40,10 @@ describe("TaskRunHistoryList", () => {
     );
 
     expect(screen.getByTestId("task-run-history-item")).toHaveTextContent("Feature Development");
+    const item = screen.getByTestId("task-run-history-item");
+    expect(item.tagName).toBe("LI");
+    expect(item).toHaveAttribute("data-slot", "list-row");
+    expect(item.parentElement!.className).not.toMatch(/border|divide-y/);
     expect(screen.queryByTestId("task-run-history-spec-version")).not.toBeInTheDocument();
   });
 });

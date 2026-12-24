@@ -4,6 +4,7 @@ import { formatDistanceToNow } from "date-fns";
 import { useAllStories } from "@/hooks/useStories";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import type { PaginationParams } from "@/lib/types";
+import { ListRow } from "@/components/ui/ListRow";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ListState, listStatus } from "@/components/ui/ListState";
 import TruncatedText from "@/components/ui/TruncatedText";
@@ -48,7 +49,7 @@ export default function StoryListPage() {
           loading={
             <>
               {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="p-3 border-b">
+                <div key={i} className="p-3">
                   <Skeleton className="h-4 w-3/4 mb-2" />
                   <Skeleton className="h-3 w-1/3" />
                 </div>
@@ -59,42 +60,38 @@ export default function StoryListPage() {
           onRetry={() => refetch()}
           empty={{ title: "No stories yet. Open an Epic to create one.", "data-testid": "story-list-empty" }}
         >
-        {stories?.map((story) => (
-          <div
-            key={story.id}
-            data-testid="story-item"
-            className="flex items-center justify-between gap-4 p-3 border-b transition-colors hover:bg-muted/50"
-          >
-            <Link
-              to={`/roadmap/epics/${story.epicId}/stories/${story.id}`}
-              className="min-w-0 flex-1"
-            >
-              <TruncatedText as="div" className="font-medium text-sm">
-                {story.title}
-              </TruncatedText>
-              <div className="mt-1 flex flex-wrap items-center gap-2">
-                <StageBadge stage={story.stage} data-testid="story-item-stage" />
-                <PriorityBadge
-                  priority={story.priority}
-                  size="compact"
-                  data-testid="story-item-priority-badge"
-                />
-                <ReadinessBadge readiness={story.readiness} data-testid="story-item-readiness-badge" />
-                <span data-testid="story-item-progress" className="text-xs text-muted-foreground">
-                  {story.progress.doneTasks}/{story.progress.totalTasks} tasks done
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  {formatDistanceToNow(new Date(story.createdAt), { addSuffix: true })}
-                </span>
-              </div>
-            </Link>
-          </div>
-        ))}
+          {stories?.map((story) => (
+            <ListRow key={story.id} data-testid="story-item">
+              <Link
+                to={`/roadmap/epics/${story.epicId}/stories/${story.id}`}
+                className="min-w-0 flex-1"
+              >
+                <TruncatedText as="div" className="font-medium text-sm">
+                  {story.title}
+                </TruncatedText>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <StageBadge stage={story.stage} data-testid="story-item-stage" />
+                  <PriorityBadge
+                    priority={story.priority}
+                    size="compact"
+                    data-testid="story-item-priority-badge"
+                  />
+                  <ReadinessBadge readiness={story.readiness} data-testid="story-item-readiness-badge" />
+                  <span data-testid="story-item-progress" className="text-xs text-muted-foreground">
+                    {story.progress.doneTasks}/{story.progress.totalTasks} tasks done
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {formatDistanceToNow(new Date(story.createdAt), { addSuffix: true })}
+                  </span>
+                </div>
+              </Link>
+            </ListRow>
+          ))}
         </ListState>
       </div>
 
       {pageData && (
-        <div className="border-t p-2">
+        <div className="p-2">
           <Pagination page={pageData.number} totalPages={pageData.totalPages} onPageChange={setPage} />
         </div>
       )}

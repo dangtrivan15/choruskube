@@ -2,6 +2,7 @@ import { Link } from "react-router";
 import { formatDistanceToNow } from "date-fns";
 import { ExternalLink } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { ListRow } from "@/components/ui/ListRow";
 import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { RunSummary } from "@/lib/types";
@@ -41,13 +42,9 @@ export default function TaskRunHistoryList({ runs, isLoading, isError = false, o
           title: "No runs yet. Start a run from the Story to deliver this Task.",
         }}
       >
-        <ul className="divide-y rounded-md border">
+        <ul>
           {runs?.map((run) => (
-            <li
-              key={run.id}
-              data-testid="task-run-history-item"
-              className="flex items-center justify-between gap-4 p-3"
-            >
+            <ListRow key={run.id} render={<li />} data-testid="task-run-history-item">
               <div className="min-w-0">
                 <Link
                   to={`/runs/${run.id}`}
@@ -71,7 +68,7 @@ export default function TaskRunHistoryList({ runs, isLoading, isError = false, o
               <Badge variant="outline" data-testid="task-run-history-status">
                 {run.status}
               </Badge>
-            </li>
+            </ListRow>
           ))}
         </ul>
       </ListState>

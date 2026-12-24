@@ -262,6 +262,8 @@ describe("EpicDetailPage", () => {
     const item = screen.getByTestId("story-item");
     expect(item).toHaveTextContent("Dark theme toggle");
     expect(item).toHaveAttribute("href", "/roadmap/epics/epic-1/stories/story-1");
+    expect(item.tagName).toBe("A");
+    expect(item).toHaveAttribute("data-slot", "list-row");
   });
 
   it("shows a Blocked badge on a Story row whose readiness is BLOCKED", () => {

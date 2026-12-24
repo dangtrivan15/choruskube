@@ -8,6 +8,7 @@ import { useMilestones } from "@/hooks/useMilestones";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import type { SortParam, PaginationParams, Priority } from "@/lib/types";
 import { Button } from "@/components/ui/button";
+import { ListRow } from "@/components/ui/ListRow";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ListState, listStatus } from "@/components/ui/ListState";
 import TruncatedText from "@/components/ui/TruncatedText";
@@ -92,6 +93,20 @@ export default function RoadmapPage() {
   const status = listStatus({ isLoading, isError, data: pageData }, epics?.length === 0);
   useRoadmapSubscription();
 
+  const emptyTitle =
+    readyOnly && priority ? (
+      <>
+        No epics match the current filters. Try turning off the &ldquo;Ready to start&rdquo; filter or clearing the
+        priority filter.
+      </>
+    ) : readyOnly ? (
+      <>No epics currently have ready work. Try turning off the &ldquo;Ready to start&rdquo; filter.</>
+    ) : priority ? (
+      <>No epics match the selected priority. Try clearing the priority filter.</>
+    ) : (
+      <>No epics yet. Click &ldquo;New Epic&rdquo; to create one.</>
+    );
+
   return (
     <div className="flex h-full min-w-0 flex-col p-4 md:p-6">
       <PageHeader title="Roadmap" data-testid="roadmap-heading">
@@ -127,7 +142,7 @@ export default function RoadmapPage() {
           loading={
             <>
               {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="p-3 border-b">
+                <div key={i} className="p-3">
                   <Skeleton className="h-4 w-3/4 mb-2" />
                   <Skeleton className="h-3 w-1/3" />
                 </div>
@@ -136,73 +151,53 @@ export default function RoadmapPage() {
           }
           error="Failed to load epics."
           onRetry={() => refetch()}
-          empty={{
-            title: (
-            readyOnly && priority ? (
-              <>
-                No epics match the current filters. Try turning off the &ldquo;Ready to start&rdquo; filter or
-                clearing the priority filter.
-              </>
-            ) : readyOnly ? (
-              <>No epics currently have ready work. Try turning off the &ldquo;Ready to start&rdquo; filter.</>
-            ) : priority ? (
-              <>No epics match the selected priority. Try clearing the priority filter.</>
-            ) : (
-              <>No epics yet. Click &ldquo;New Epic&rdquo; to create one.</>
-            )
-            ),
-            "data-testid": "epic-list-empty",
-          }}
+          empty={{ title: emptyTitle, "data-testid": "epic-list-empty" }}
         >
-        {epics?.map((epic) => {
-          const sp = epic.softwareProject;
-          const Icon = sp.type === "repo_group" ? Layers : GitBranch;
-          return (
-            <div
-              key={epic.id}
-              data-testid="epic-item"
-              className="flex items-center justify-between gap-4 p-3 border-b transition-colors hover:bg-muted/50"
-            >
-              <Link to={`/roadmap/epics/${epic.id}`} className="min-w-0 flex-1">
-                <TruncatedText as="div" className="font-medium text-sm">
-                  {epic.title}
-                </TruncatedText>
-                <div className="mt-1 flex flex-wrap items-center gap-2">
-                  <StageBadge stage={epic.stage} data-testid="epic-stage-badge" />
-                  <PriorityBadge priority={epic.priority} size="compact" data-testid="epic-priority-badge" />
-                  <MilestoneBadge milestone={epic.milestone} size="compact" data-testid="epic-milestone-badge" />
-                  <span
-                    data-testid="epic-progress"
-                    className="text-xs text-muted-foreground"
-                  >
-                    {epic.progress.doneTasks}/{epic.progress.totalTasks} tasks done
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                    <Icon className="size-3" />
-                    {sp.name}
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    {formatDistanceToNow(new Date(epic.createdAt), { addSuffix: true })}
-                  </span>
-                </div>
-              </Link>
-              <Link
-                to={`/roadmap/epics/${epic.id}/graph`}
-                data-testid="epic-graph-link"
-                aria-label={`View graph for ${epic.title}`}
-                className="inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <Network className="size-3.5" />
-                Graph
-              </Link>
-            </div>
-          );
-        })}
+          {epics?.map((epic) => {
+            const sp = epic.softwareProject;
+            const Icon = sp.type === "repo_group" ? Layers : GitBranch;
+            return (
+              <ListRow key={epic.id} data-testid="epic-item">
+                <Link to={`/roadmap/epics/${epic.id}`} className="min-w-0 flex-1">
+                  <TruncatedText as="div" className="font-medium text-sm">
+                    {epic.title}
+                  </TruncatedText>
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    <StageBadge stage={epic.stage} data-testid="epic-stage-badge" />
+                    <PriorityBadge priority={epic.priority} size="compact" data-testid="epic-priority-badge" />
+                    <MilestoneBadge milestone={epic.milestone} size="compact" data-testid="epic-milestone-badge" />
+                    <span
+                      data-testid="epic-progress"
+                      className="text-xs text-muted-foreground"
+                    >
+                      {epic.progress.doneTasks}/{epic.progress.totalTasks} tasks done
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                      <Icon className="size-3" />
+                      {sp.name}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {formatDistanceToNow(new Date(epic.createdAt), { addSuffix: true })}
+                    </span>
+                  </div>
+                </Link>
+                <Link
+                  to={`/roadmap/epics/${epic.id}/graph`}
+                  data-testid="epic-graph-link"
+                  aria-label={`View graph for ${epic.title}`}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <Network className="size-3.5" />
+                  Graph
+                </Link>
+              </ListRow>
+            );
+          })}
         </ListState>
       </div>
 
       {pageData && (
-        <div className="border-t p-2">
+        <div className="p-2">
           <Pagination page={pageData.number} totalPages={pageData.totalPages} onPageChange={setPage} />
         </div>
       )}

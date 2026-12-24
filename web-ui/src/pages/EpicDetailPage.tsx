@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router";
 import { formatDistanceToNow } from "date-fns";
 import { Pencil, Trash2, Plus, GitBranch, Layers } from "lucide-react";
 import { BackLink } from "@/components/ui/BackLink";
+import { ListRow } from "@/components/ui/ListRow";
 import Authorized from "@/components/Authorized";
 import {
   useEpic,
@@ -300,30 +301,27 @@ export default function EpicDetailPage() {
                 }
               />
             ) : (
-              <>
-              {visibleStories?.map((story) => (
-                <Link
-                  key={story.id}
-                  to={`/roadmap/epics/${epic.id}/stories/${story.id}`}
-                  data-testid="story-item"
-                  className="flex items-center justify-between gap-4 p-3 border-b transition-colors hover:bg-muted/50"
-                >
-                  <div className="min-w-0 flex-1">
-                    <TruncatedText as="div" className="font-medium text-sm">
-                      {story.title}
-                    </TruncatedText>
-                    <div className="mt-1 flex flex-wrap items-center gap-2">
-                      <StageBadge stage={story.stage} data-testid="story-item-stage" />
-                      <PriorityBadge priority={story.priority} size="compact" data-testid="story-item-priority-badge" />
-                      <ReadinessBadge readiness={story.readiness} data-testid="story-item-readiness-badge" />
-                      <span className="text-xs text-muted-foreground">
-                        {story.progress.doneTasks}/{story.progress.totalTasks} tasks done
-                      </span>
-                    </div>
+            visibleStories?.map((story) => (
+              <ListRow
+                key={story.id}
+                render={<Link to={`/roadmap/epics/${epic.id}/stories/${story.id}`} />}
+                data-testid="story-item"
+              >
+                <div className="min-w-0 flex-1">
+                  <TruncatedText as="div" className="font-medium text-sm">
+                    {story.title}
+                  </TruncatedText>
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    <StageBadge stage={story.stage} data-testid="story-item-stage" />
+                    <PriorityBadge priority={story.priority} size="compact" data-testid="story-item-priority-badge" />
+                    <ReadinessBadge readiness={story.readiness} data-testid="story-item-readiness-badge" />
+                    <span className="text-xs text-muted-foreground">
+                      {story.progress.doneTasks}/{story.progress.totalTasks} tasks done
+                    </span>
                   </div>
-                </Link>
-              ))}
-              </>
+                </div>
+              </ListRow>
+            ))
             )}
           </ListState>
         </div>
