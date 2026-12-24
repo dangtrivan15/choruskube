@@ -20,7 +20,7 @@ test.describe("Project agent runtime", () => {
     repoId = repo.id;
 
     await page.goto("/git-repos");
-    await page.getByRole("button", { name: /^repositories$/i }).click();
+    await page.getByRole("tab", { name: /^repositories$/i }).click();
     const row = page.getByRole("row").filter({ hasText: name });
     await row.getByTestId("repo-edit-button").click();
 
@@ -30,7 +30,7 @@ test.describe("Project agent runtime", () => {
     await expect(page.getByRole("heading", { name: /edit git repo/i })).toBeHidden();
 
     await page.reload();
-    await page.getByRole("button", { name: /^repositories$/i }).click();
+    await page.getByRole("tab", { name: /^repositories$/i }).click();
     await page.getByRole("row").filter({ hasText: name }).getByTestId("repo-edit-button").click();
     const runtimeSelect = page.getByTestId("runtime-select");
     await expect(runtimeSelect).toContainText("claude-code");

@@ -103,13 +103,20 @@ describe("SoftwareProjectsPage", () => {
   it("renders both tab buttons in order: Repo Groups, Repositories", () => {
     renderWithProviders(<SoftwareProjectsPage />);
 
-    const tabButtons = screen
-      .getAllByRole("button")
-      .filter((b) => b.textContent === "Repo Groups" || b.textContent === "Repositories");
+    const tabButtons = screen.getAllByRole("tab");
     expect(tabButtons.map((b) => b.textContent)).toEqual([
       "Repo Groups",
       "Repositories",
     ]);
+  });
+
+  it("marks the Repo Groups tab selected on initial render", () => {
+    renderWithProviders(<SoftwareProjectsPage />);
+
+    expect(screen.getByRole("tab", { name: "Repo Groups" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
   it("defaults to the Repo Groups tab on initial render", () => {
@@ -125,7 +132,7 @@ describe("SoftwareProjectsPage", () => {
     const user = userEvent.setup();
     renderWithProviders(<SoftwareProjectsPage />);
 
-    await user.click(screen.getByRole("button", { name: "Repositories" }));
+    await user.click(screen.getByRole("tab", { name: "Repositories" }));
 
     // Repositories tab body is now mounted — the "New Repo" CTA proves it.
     expect(screen.getByText("New Repo")).toBeInTheDocument();

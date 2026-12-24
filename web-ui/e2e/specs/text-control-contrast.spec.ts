@@ -41,7 +41,7 @@ test.describe("text/control contrast — create-git-repo dialog", () => {
       // pass straight to contrastRatioRgb.
       await page.getByRole("link", { name: /software projects/i }).click();
       await page.waitForURL("**/git-repos");
-      await page.getByRole("button", { name: /^repositories$/i }).click();
+      await page.getByRole("tab", { name: /^repositories$/i }).click();
       await page.getByRole("button", { name: /^new repo$/i }).click();
       const heading = page.getByRole("heading", { name: /new git repo/i });
       await expect(heading).toBeVisible();

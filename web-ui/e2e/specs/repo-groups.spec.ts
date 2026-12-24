@@ -97,7 +97,7 @@ test.describe("Repo Groups (UI) launches a run via software_project_id", () => {
 
     // 2. Switch to the Repo Groups tab. (It is the default tab, but click
     //    explicitly so a future default-flip doesn't silently break the spec.)
-    await page.getByRole("button", { name: /^repo groups$/i }).click();
+    await page.getByRole("tab", { name: /^repo groups$/i }).click();
 
     // 3. Open the create dialog. The CTA is rendered as `<Plus> New Group`.
     await page.getByRole("button", { name: /new group/i }).click();
@@ -229,7 +229,7 @@ test.describe("Repo Groups (UI) launches a run via software_project_id", () => {
 
     // 1. Navigate to the Repo Groups tab.
     await page.goto("/git-repos");
-    await page.getByRole("button", { name: /^repo groups$/i }).click();
+    await page.getByRole("tab", { name: /^repo groups$/i }).click();
 
     // 2. Confirm the seeded group appears, then open Edit for its row. Use
     //    exact-name match — the adjacent "Expand {name} members" button cell
@@ -300,7 +300,7 @@ test.describe("Repo Groups (UI) launches a run via software_project_id", () => {
 
     async function openEditDialog() {
       await page.goto("/git-repos");
-      await page.getByRole("button", { name: /^repo groups$/i }).click();
+      await page.getByRole("tab", { name: /^repo groups$/i }).click();
       const row = page.getByRole("row").filter({ hasText: groupName });
       await row.getByTestId("repo-group-edit-button").click();
       await expect(
