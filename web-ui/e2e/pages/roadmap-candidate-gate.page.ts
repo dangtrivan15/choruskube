@@ -58,10 +58,6 @@ export class RoadmapCandidateGatePage {
     return card.getByTestId("roadmap-candidate-graph");
   }
 
-  async viewAsGraph(card: Locator) {
-    await card.getByTestId("candidate-view-graph").click();
-  }
-
   async viewAsCards(card: Locator) {
     await card.getByTestId("candidate-view-cards").click();
   }
