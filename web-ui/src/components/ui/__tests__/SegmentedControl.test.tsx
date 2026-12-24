@@ -89,7 +89,8 @@ describe("SegmentedControl", () => {
 describe("ToggleChip", () => {
   it("styles the disabled chip like a disabled Button", () => {
     expect(toggleChipVariants({ pressed: false })).toContain("disabled:opacity-50");
-    expect(toggleChipVariants({ pressed: true })).toContain("disabled:pointer-events-none");
+    expect(toggleChipVariants({ pressed: true })).toContain("disabled:cursor-not-allowed");
+    expect(toggleChipVariants({ pressed: false })).not.toContain("pointer-events-none");
   });
 
   it("mirrors pressed in aria-pressed and reports the flipped state on click", async () => {

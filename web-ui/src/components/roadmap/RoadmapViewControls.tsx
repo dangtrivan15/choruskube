@@ -172,7 +172,7 @@ export default function RoadmapViewControls({
           disabled
           data-testid="roadmap-graph-action"
           title={GRAPH_DISABLED_HINT}
-          className={cn(toggleChipVariants({ pressed: false }), "cursor-not-allowed opacity-50")}
+          className={toggleChipVariants({ pressed: false })}
         >
           <GraphIcon className="size-4" />
           {graphMeta.label}
