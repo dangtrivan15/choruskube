@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { FileText, ImageOff } from "lucide-react";
-import { InlineLoading, ListState } from "@/components/ui/ListState";
+import { InlineLoading, ListState, listStatus } from "@/components/ui/ListState";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import { useArtifactContent } from "@/hooks/useArtifacts";
 import { artifactUrl } from "@/lib/api";
@@ -55,7 +55,7 @@ export default function ArtifactViewerDialog({
   onOpenChange,
   onFileChange,
 }: ArtifactViewerDialogProps) {
-  const { data: content, isLoading, isError } = useArtifactContent(
+  const { data: content, isLoading, isError, refetch } = useArtifactContent(
     runId,
     execId,
     selectedFile && !isBinaryFile(selectedFile) ? selectedFile : null
@@ -102,12 +102,14 @@ export default function ArtifactViewerDialog({
     }
 
     // Loading / error states for text content
-    if (isLoading || isError) {
+    const contentStatus = listStatus({ isLoading, isError, data: content }, false);
+    if (contentStatus === "loading" || contentStatus === "error") {
       return (
         <ListState
-          status={isLoading ? "loading" : "error"}
+          status={contentStatus}
           loading={<InlineLoading label="Loading..." />}
           error="Failed to load file content."
+          onRetry={() => refetch()}
         />
       );
     }

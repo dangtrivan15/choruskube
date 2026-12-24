@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import EmptyState from "@/components/ui/EmptyState";
-import { ListState } from "@/components/ui/ListState";
+import { ListState, listStatus } from "@/components/ui/ListState";
 import StatusCallout from "@/components/ui/StatusCallout";
 import TruncatedText from "@/components/ui/TruncatedText";
 import {
@@ -88,7 +88,7 @@ function TaskRefList({ testId, refs, emptyLabel, linkTo = "run" }: TaskRefListPr
  * capacity, disengaged) must read differently from one that has silently died.
  */
 export default function AutopilotPage() {
-  const { data: status, isLoading, isError } = useAutopilot();
+  const { data: status, isLoading, isError, refetch } = useAutopilot();
   const updateMut = useUpdateAutopilot();
   const engageMut = useEngageAutopilot();
   const disengageMut = useDisengageAutopilot();
@@ -143,13 +143,15 @@ export default function AutopilotPage() {
     }
   }
 
-  if (isLoading || isError || !status) {
+  const loadStatus = listStatus({ isLoading, isError, data: status }, false);
+  if (loadStatus !== "ready" || !status) {
     return (
       <PageShell>
         <PageHeader title="Autopilot" />
         <ListState
-          status={isLoading ? "loading" : "error"}
+          status={loadStatus === "loading" ? "loading" : "error"}
           error="Failed to load Autopilot status."
+          onRetry={() => refetch()}
           loading={
             <>
               <Skeleton className="h-24 w-full" />
