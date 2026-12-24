@@ -117,12 +117,16 @@ class GateDecisionUpdateIntegrationTest extends SharedContextTest {
 
     private WorkflowStub stub;
     private InProcessGateDecisionUpdates workflow;
+    private Object defaultAcceptWait;
+    private Object defaultAcceptGrace;
     private UUID repoId;
     private UUID runId;
     private NodeExecution gate;
 
     @BeforeEach
     void setUp() {
+        defaultAcceptWait = ReflectionTestUtils.getField(runService, "updateAcceptWait");
+        defaultAcceptGrace = ReflectionTestUtils.getField(runService, "updateAcceptGrace");
         stub = mock(WorkflowStub.class);
         when(workflowClient.newUntypedWorkflowStub(anyString())).thenReturn(stub);
 
@@ -164,8 +168,8 @@ class GateDecisionUpdateIntegrationTest extends SharedContextTest {
 
     @AfterEach
     void restoreUpdateTiming() {
-        ReflectionTestUtils.setField(runService, "updateAcceptWait", Duration.ofSeconds(10));
-        ReflectionTestUtils.setField(runService, "updateAcceptGrace", Duration.ofSeconds(3));
+        ReflectionTestUtils.setField(runService, "updateAcceptWait", defaultAcceptWait);
+        ReflectionTestUtils.setField(runService, "updateAcceptGrace", defaultAcceptGrace);
     }
 
     // ── gate open ───────────────────────────────────────────────────────────
