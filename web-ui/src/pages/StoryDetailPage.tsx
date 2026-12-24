@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ArrowLeft, Trash2, Pencil, Plus } from "lucide-react";
+import { Trash2, Pencil, Plus } from "lucide-react";
+import { BackLink } from "@/components/ui/BackLink";
+import { ListRow } from "@/components/ui/ListRow";
 import Authorized from "@/components/Authorized";
 import {
   useStory,
@@ -32,7 +34,7 @@ import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import RollOutPrompt from "@/components/roadmap/RollOutPrompt";
 import StoryRunControls from "@/components/roadmap/StoryRunControls";
 import StorySpecPanel from "@/components/roadmap/StorySpecPanel";
-import PageHeader from "@/components/layout/PageHeader";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 /** Story detail — shows the Story itself plus the Task list underneath it. */
 export default function StoryDetailPage() {
@@ -80,13 +82,7 @@ export default function StoryDetailPage() {
 
   return (
     <div className="min-w-0 space-y-6 p-4 md:p-6 max-w-3xl">
-      <Link
-        to={`/roadmap/epics/${epicId}`}
-        className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeft className="size-4" />
-        Back to Epic
-      </Link>
+      <BackLink to={`/roadmap/epics/${epicId}`}>Back to Epic</BackLink>
 
       <div className="flex min-w-0 items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-2">
@@ -127,7 +123,7 @@ export default function StoryDetailPage() {
       </div>
 
       <div data-testid="story-detail-description">
-        <h3 className="text-sm font-medium text-muted-foreground mb-2">Description</h3>
+        <SectionHeading as="h3" className="mb-2">Description</SectionHeading>
         <MarkdownViewer content={story.description} maxHeight="max-h-72" />
       </div>
 
@@ -140,7 +136,7 @@ export default function StoryDetailPage() {
       />
 
       {story.progress.startedTasks === 0 && (
-        <div className="flex flex-wrap gap-2 pt-2 border-t">
+        <div className="flex flex-wrap gap-2 pt-2">
           <Authorized require="canAdmin">
             <Button
               data-testid="story-edit-button"
@@ -168,16 +164,24 @@ export default function StoryDetailPage() {
 
       <StorySpecPanel story={story} />
 
-      <div className="pt-4 border-t">
-        <PageHeader title="Tasks">
-          <RoadmapReadyToggle checked={readyOnly} onChange={setReadyOnly} />
-          <Authorized require="canOperate">
-            <Button data-testid="new-task-button" size="sm" onClick={() => setCreateTaskOpen(true)}>
-              <Plus className="size-4" />
-              New Task
-            </Button>
-          </Authorized>
-        </PageHeader>
+      <div className="pt-4">
+        <SectionHeading
+          as="h3"
+          variant="title"
+          actions={
+            <>
+              <RoadmapReadyToggle checked={readyOnly} onChange={setReadyOnly} />
+              <Authorized require="canOperate">
+                <Button data-testid="new-task-button" size="sm" onClick={() => setCreateTaskOpen(true)}>
+                  <Plus className="size-4" />
+                  New Task
+                </Button>
+              </Authorized>
+            </>
+          }
+        >
+          Tasks
+        </SectionHeading>
 
         <div data-testid="task-list" className="mt-4">
           <ListState
@@ -199,27 +203,24 @@ export default function StoryDetailPage() {
                 title={<>No tasks are ready to start. Try turning off the &ldquo;Ready to start&rdquo; filter.</>}
               />
             ) : (
-              <>
-              {visibleTasks?.map((task) => (
-                <Link
-                  key={task.id}
-                  to={`/tasks/${task.id}`}
-                  data-testid="task-item"
-                  className="flex items-center justify-between gap-4 p-3 border-b transition-colors hover:bg-muted/50"
-                >
-                  <div className="min-w-0 flex-1">
-                    <TruncatedText as="div" className="font-medium text-sm">
-                      {task.title}
-                    </TruncatedText>
-                    <div className="mt-1 flex flex-wrap items-center gap-2">
-                      <TaskStatusBadge status={task.status} storyRun={task.storyRun} />
-                      <PriorityBadge priority={task.priority} data-testid="task-item-priority-badge" />
-                      <ReadinessBadge readiness={task.readiness} data-testid="task-item-readiness-badge" />
-                    </div>
+            visibleTasks?.map((task) => (
+              <ListRow
+                key={task.id}
+                render={<Link to={`/tasks/${task.id}`} />}
+                data-testid="task-item"
+              >
+                <div className="min-w-0 flex-1">
+                  <TruncatedText as="div" className="font-medium text-sm">
+                    {task.title}
+                  </TruncatedText>
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    <TaskStatusBadge status={task.status} storyRun={task.storyRun} />
+                    <PriorityBadge priority={task.priority} data-testid="task-item-priority-badge" />
+                    <ReadinessBadge readiness={task.readiness} data-testid="task-item-readiness-badge" />
                   </div>
-                </Link>
-              ))}
-              </>
+                </div>
+              </ListRow>
+            ))
             )}
           </ListState>
         </div>

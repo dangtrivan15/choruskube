@@ -68,6 +68,7 @@ describe("TaskListPage", () => {
 
     await waitFor(() => expect(screen.getAllByTestId("task-item")).toHaveLength(2));
     expect(mockApi.getPage).toHaveBeenCalledWith("/tasks", { page: 0, size: 20 });
+    for (const row of screen.getAllByTestId("task-item")) expect(row).toHaveAttribute("data-slot", "list-row");
   });
 
   it("links each row's title to that Task's own detail route", async () => {

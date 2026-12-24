@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { formatDistanceToNow } from "date-fns";
-import { ArrowLeft, Pencil, Trash2, Plus, GitBranch, Layers } from "lucide-react";
+import { Pencil, Trash2, Plus, GitBranch, Layers } from "lucide-react";
+import { BackLink } from "@/components/ui/BackLink";
+import { ListRow } from "@/components/ui/ListRow";
 import Authorized from "@/components/Authorized";
 import {
   useEpic,
@@ -38,8 +40,8 @@ import LevelBadge from "@/components/roadmap/LevelBadge";
 import StageBadge from "@/components/roadmap/StageBadge";
 import RollOutPrompt from "@/components/roadmap/RollOutPrompt";
 import EpicDependenciesSection from "@/components/roadmap/EpicDependenciesSection";
-import PageHeader from "@/components/layout/PageHeader";
 import { useNavigate } from "react-router";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 // Client-side Story sort options for the embedded list (the Story list here is
 // fetched whole via useStories, not paginated) — priority only, ranked by
@@ -126,13 +128,7 @@ export default function EpicDetailPage() {
 
   return (
     <div className="min-w-0 space-y-6 p-4 md:p-6 max-w-3xl">
-      <Link
-        to="/roadmap"
-        className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeft className="size-4" />
-        Back to Roadmap
-      </Link>
+      <BackLink to="/roadmap">Back to Roadmap</BackLink>
 
       <div className="flex min-w-0 items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-2">
@@ -214,13 +210,13 @@ export default function EpicDetailPage() {
       <EpicDependenciesSection key={epic.id} epicId={epic.id} />
 
       <div data-testid="epic-detail-description">
-        <h3 className="text-sm font-medium text-muted-foreground mb-2">Description</h3>
+        <SectionHeading as="h3" className="mb-2">Description</SectionHeading>
         <MarkdownViewer content={epic.description} maxHeight="max-h-72" />
       </div>
 
       {epic.motivation && (
         <div>
-          <h3 className="text-sm font-medium text-muted-foreground mb-2">Motivation</h3>
+          <SectionHeading as="h3" className="mb-2">Motivation</SectionHeading>
           <MarkdownViewer content={epic.motivation} maxHeight="max-h-48" />
         </div>
       )}
@@ -234,7 +230,7 @@ export default function EpicDetailPage() {
       />
 
       {epic.progress.startedTasks === 0 && (
-        <div className="flex flex-wrap gap-2 pt-2 border-t">
+        <div className="flex flex-wrap gap-2 pt-2">
           <Authorized require="canAdmin">
             <Button data-testid="epic-edit-button" variant="ghost" size="sm" onClick={() => setEditOpen(true)}>
               <Pencil className="size-4" />
@@ -253,18 +249,26 @@ export default function EpicDetailPage() {
         </div>
       )}
 
-      <div className="pt-4 border-t">
-        <PageHeader title="Stories">
-          <RoadmapReadyToggle checked={readyOnly} onChange={setReadyOnly} />
-          <PriorityFilter value={priorityFilter} onChange={setPriorityFilter} />
-          <SortDropdown options={STORY_SORT_OPTIONS} currentSort={storySort} onSort={setStorySort} />
-          <Authorized require="canOperate">
-            <Button data-testid="new-story-button" size="sm" onClick={() => setCreateStoryOpen(true)}>
-              <Plus className="size-4" />
-              New Story
-            </Button>
-          </Authorized>
-        </PageHeader>
+      <div className="pt-4">
+        <SectionHeading
+          as="h3"
+          variant="title"
+          actions={
+            <>
+              <RoadmapReadyToggle checked={readyOnly} onChange={setReadyOnly} />
+              <PriorityFilter value={priorityFilter} onChange={setPriorityFilter} />
+              <SortDropdown options={STORY_SORT_OPTIONS} currentSort={storySort} onSort={setStorySort} />
+              <Authorized require="canOperate">
+                <Button data-testid="new-story-button" size="sm" onClick={() => setCreateStoryOpen(true)}>
+                  <Plus className="size-4" />
+                  New Story
+                </Button>
+              </Authorized>
+            </>
+          }
+        >
+          Stories
+        </SectionHeading>
 
         <div data-testid="story-list" className="mt-4">
           <ListState
@@ -297,30 +301,27 @@ export default function EpicDetailPage() {
                 }
               />
             ) : (
-              <>
-              {visibleStories?.map((story) => (
-                <Link
-                  key={story.id}
-                  to={`/roadmap/epics/${epic.id}/stories/${story.id}`}
-                  data-testid="story-item"
-                  className="flex items-center justify-between gap-4 p-3 border-b transition-colors hover:bg-muted/50"
-                >
-                  <div className="min-w-0 flex-1">
-                    <TruncatedText as="div" className="font-medium text-sm">
-                      {story.title}
-                    </TruncatedText>
-                    <div className="mt-1 flex flex-wrap items-center gap-2">
-                      <StageBadge stage={story.stage} data-testid="story-item-stage" />
-                      <PriorityBadge priority={story.priority} size="compact" data-testid="story-item-priority-badge" />
-                      <ReadinessBadge readiness={story.readiness} data-testid="story-item-readiness-badge" />
-                      <span className="text-xs text-muted-foreground">
-                        {story.progress.doneTasks}/{story.progress.totalTasks} tasks done
-                      </span>
-                    </div>
+            visibleStories?.map((story) => (
+              <ListRow
+                key={story.id}
+                render={<Link to={`/roadmap/epics/${epic.id}/stories/${story.id}`} />}
+                data-testid="story-item"
+              >
+                <div className="min-w-0 flex-1">
+                  <TruncatedText as="div" className="font-medium text-sm">
+                    {story.title}
+                  </TruncatedText>
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    <StageBadge stage={story.stage} data-testid="story-item-stage" />
+                    <PriorityBadge priority={story.priority} size="compact" data-testid="story-item-priority-badge" />
+                    <ReadinessBadge readiness={story.readiness} data-testid="story-item-readiness-badge" />
+                    <span className="text-xs text-muted-foreground">
+                      {story.progress.doneTasks}/{story.progress.totalTasks} tasks done
+                    </span>
                   </div>
-                </Link>
-              ))}
-              </>
+                </div>
+              </ListRow>
+            ))
             )}
           </ListState>
         </div>

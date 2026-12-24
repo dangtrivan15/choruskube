@@ -227,6 +227,13 @@ describe("RunMonitorPage", () => {
       expect(screen.getByTestId("node-detail-empty")).toBeInTheDocument();
     });
 
+    it("collapses the panel with the shared Button", () => {
+      mockRun = makeRun({ graphSnapshot: makeSnapshot([{ id: "a" }]) });
+      renderPage();
+
+      expect(screen.getByTestId("sidebar-collapse-button")).toHaveAttribute("data-slot", "button");
+    });
+
     it("shows the run's pending held approval in the strip", () => {
       mockRun = makeRun({ graphSnapshot: makeSnapshot([{ id: "a" }]) });
       mockGateStamps = [makeStamp("consumed"), makeStamp("pending")];

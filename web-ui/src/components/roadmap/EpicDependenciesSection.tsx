@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { X } from "lucide-react";
 import Authorized from "@/components/Authorized";
 import LevelBadge from "@/components/roadmap/LevelBadge";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import EmptyState from "@/components/ui/EmptyState";
 import { ListState, listStatus } from "@/components/ui/ListState";
@@ -21,6 +22,7 @@ import {
   useEpicDependencies,
 } from "@/hooks/useDependencies";
 import type { EpicDependencyResponse, EpicResponse } from "@/lib/types";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 type Direction = EpicDependencyResponse["direction"];
 
@@ -95,7 +97,7 @@ export default function EpicDependenciesSection({ epicId }: { epicId: string }) 
 
   return (
     <section data-testid="epic-dependencies-section" className="space-y-3">
-      <h3 className="text-sm font-medium text-muted-foreground">Dependencies</h3>
+      <SectionHeading as="h3">Dependencies</SectionHeading>
       <ListState
         status={listStatus(
           { isLoading: dependencies.isLoading, isError: dependencies.isError, data: dependencies.data },
@@ -154,15 +156,14 @@ function DependencySide({
 
   return (
     <div className="min-w-0 space-y-2">
-      <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-        {side.heading}
-      </h4>
+      <SectionHeading as="h4">{side.heading}</SectionHeading>
       <ul data-testid={side.listTestId} className="space-y-1">
         {rows.map((dep) => (
-          <li
+          <Card
+            render={<li />}
             key={dep.edgeId}
             data-testid="epic-dependency-row"
-            className="flex min-w-0 items-center gap-2 rounded-md border px-2 py-1.5"
+            className="flex min-w-0 items-center gap-2 px-2 py-1.5"
           >
             <LevelBadge level={dep.itemType} size="compact" />
             <div className="min-w-0 flex-1">
@@ -192,7 +193,7 @@ function DependencySide({
                 <X />
               </Button>
             </Authorized>
-          </li>
+          </Card>
         ))}
       </ul>
       {rows.length === 0 && <EmptyState variant="inline" title={side.empty} />}

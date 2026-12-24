@@ -106,10 +106,17 @@ describe("NodeDetailEmptyState", () => {
       />,
     );
 
-    expect(screen.getByText("Needs attention")).toBeInTheDocument();
+    const needsAttention = screen.getByRole("heading", { level: 4, name: "Needs attention" });
+    expect(needsAttention).toHaveAttribute("data-slot", "section-heading");
     expect(screen.getByText("Running")).toBeInTheDocument();
     const items = screen.getAllByTestId("node-detail-empty-item");
     expect(items).toHaveLength(2);
+    for (const item of items) {
+      expect(item.tagName).toBe("BUTTON");
+      expect(item).toHaveAttribute("data-slot", "card");
+      expect(item).toHaveClass("hover-lift");
+      expect(item.className).not.toMatch(/\bborder\b/);
+    }
 
     await user.click(screen.getByText("Gate"));
     expect(onSelectNode).toHaveBeenCalledWith("gate");

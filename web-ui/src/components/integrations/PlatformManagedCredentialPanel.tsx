@@ -1,3 +1,4 @@
+import { Card } from "@/components/ui/card";
 import StatusDot from "@/components/ui/StatusDot";
 
 interface PlatformManagedCredentialPanelProps {
@@ -17,13 +18,13 @@ export default function PlatformManagedCredentialPanel({
 }: PlatformManagedCredentialPanelProps) {
   return (
     <div className="space-y-3" data-testid={testId}>
-      <div className="flex items-center gap-3 rounded-md border p-3">
+      <Card className="flex items-center gap-3 p-3">
         <StatusDot tone="success" />
         <span className="text-sm font-medium">{badgeLabel}</span>
         <span className="font-mono text-sm text-muted-foreground">
           {hintPrefix}****{hint}
         </span>
-      </div>
+      </Card>
       <p className="text-muted-foreground text-sm">{rotationHelp}</p>
     </div>
   );

@@ -5,6 +5,7 @@ import { GitBranch, Layers } from "lucide-react";
 import { useAllTasks } from "@/hooks/useTasks";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import type { PaginationParams } from "@/lib/types";
+import { ListRow } from "@/components/ui/ListRow";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ListState, listStatus } from "@/components/ui/ListState";
 import TruncatedText from "@/components/ui/TruncatedText";
@@ -45,7 +46,7 @@ export default function TaskListPage() {
           loading={
             <>
               {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="p-3 border-b">
+                <div key={i} className="p-3">
                   <Skeleton className="h-4 w-3/4 mb-2" />
                   <Skeleton className="h-3 w-1/3" />
                 </div>
@@ -56,39 +57,35 @@ export default function TaskListPage() {
           onRetry={() => refetch()}
           empty={{ title: "No tasks yet. Open a Story to create one.", "data-testid": "task-list-empty" }}
         >
-        {tasks?.map((task) => {
-          const sp = task.softwareProject;
-          const Icon = sp.type === "repo_group" ? Layers : GitBranch;
-          return (
-            <div
-              key={task.id}
-              data-testid="task-item"
-              className="flex items-center justify-between gap-4 p-3 border-b transition-colors hover:bg-muted/50"
-            >
-              <Link to={`/tasks/${task.id}`} className="min-w-0 flex-1">
-                <TruncatedText as="div" className="font-medium text-sm">
-                  {task.title}
-                </TruncatedText>
-                <div className="mt-1 flex flex-wrap items-center gap-2">
-                  <TaskStatusBadge status={task.status} storyRun={task.storyRun} />
-                  {task.latestRunStatus && <RunStatusBadge status={task.latestRunStatus} />}
-                  <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                    <Icon className="size-3" />
-                    {sp.name}
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    {formatDistanceToNow(new Date(task.createdAt), { addSuffix: true })}
-                  </span>
-                </div>
-              </Link>
-            </div>
-          );
-        })}
+          {tasks?.map((task) => {
+            const sp = task.softwareProject;
+            const Icon = sp.type === "repo_group" ? Layers : GitBranch;
+            return (
+              <ListRow key={task.id} data-testid="task-item">
+                <Link to={`/tasks/${task.id}`} className="min-w-0 flex-1">
+                  <TruncatedText as="div" className="font-medium text-sm">
+                    {task.title}
+                  </TruncatedText>
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    <TaskStatusBadge status={task.status} storyRun={task.storyRun} />
+                    {task.latestRunStatus && <RunStatusBadge status={task.latestRunStatus} />}
+                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                      <Icon className="size-3" />
+                      {sp.name}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {formatDistanceToNow(new Date(task.createdAt), { addSuffix: true })}
+                    </span>
+                  </div>
+                </Link>
+              </ListRow>
+            );
+          })}
         </ListState>
       </div>
 
       {pageData && (
-        <div className="border-t p-2">
+        <div className="p-2">
           <Pagination page={pageData.number} totalPages={pageData.totalPages} onPageChange={setPage} />
         </div>
       )}

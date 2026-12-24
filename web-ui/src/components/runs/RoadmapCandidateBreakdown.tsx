@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
+import StatusCallout from "@/components/ui/StatusCallout";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -24,6 +25,7 @@ import type {
   Priority,
   RoadmapCandidatesDocument,
 } from "@/lib/types";
+import { SectionHeading, sectionHeadingVariants } from "@/components/ui/SectionHeading";
 
 // Mirrors the server-side cap (max 8 Epics per breakdown, max 8 Stories per
 // Epic, max 8 Tasks per Story). These are soft UI limits only — the server is
@@ -218,24 +220,21 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
 
   return (
     <div data-testid="roadmap-candidate-breakdown" className="space-y-3">
-      <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+      <SectionHeading as="h4">
         {isExtension ? "Proposed Roadmap Extension" : "Proposed Roadmap Breakdown"} ({epics.length})
-      </h4>
+      </SectionHeading>
       {epics.length > MAX_EPICS && (
-        <p
-          data-testid="candidate-epic-cap-warning"
-          className="rounded-md border border-destructive/50 bg-destructive/5 p-2 text-xs text-destructive"
-        >
+        <StatusCallout tone="error" data-testid="candidate-epic-cap-warning">
           {epics.length} Epics proposed, but only {MAX_EPICS} are allowed per breakdown. Remove{" "}
           {epics.length - MAX_EPICS} before approving, or the submission will be rejected.
-        </p>
+        </StatusCallout>
       )}
 
       {milestones.length > 0 && (
         <div data-testid="candidate-milestones" className="space-y-2">
-          <h5 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          <SectionHeading as="h5">
             Milestones ({milestones.length})
-          </h5>
+          </SectionHeading>
           <div className="space-y-1.5">
             {milestones.map((milestone, i) => (
               <div
@@ -338,7 +337,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
 
                 <div className="flex flex-wrap items-center gap-4">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                    <span className={sectionHeadingVariants()}>
                       Priority
                     </span>
                     <PriorityBadge
@@ -354,7 +353,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
                     />
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                    <span className={sectionHeadingVariants()}>
                       Milestone
                     </span>
                     <CandidateMilestoneAssignmentSelect
@@ -381,9 +380,9 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
 
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <h5 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                <SectionHeading as="h5">
                   Stories ({epic.stories.length})
-                </h5>
+                </SectionHeading>
                 <Button
                   type="button"
                   variant="outline"
@@ -470,7 +469,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
                       </div>
 
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                        <span className={sectionHeadingVariants()}>
                           Priority
                         </span>
                         <PriorityBadge
@@ -490,9 +489,9 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
 
                   <div className="space-y-2 pl-3">
                     <div className="flex items-center justify-between">
-                      <h6 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                      <SectionHeading as="h6">
                         Tasks ({story.tasks.length})
-                      </h6>
+                      </SectionHeading>
                       <Button
                         type="button"
                         variant="outline"
@@ -584,7 +583,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
                               />
                             </div>
                             <div className="flex items-center gap-2">
-                              <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                              <span className={sectionHeadingVariants()}>
                                 Priority
                               </span>
                               <PriorityBadge
@@ -613,9 +612,9 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
 
       {dependencies.length > 0 && (
         <div data-testid="candidate-dependencies" className="space-y-2">
-          <h5 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          <SectionHeading as="h5">
             Dependencies ({dependencies.length})
-          </h5>
+          </SectionHeading>
           {/* Read-only — adding/removing edges happens post-materialization in the
               roadmap graph UI, not in this pre-approval editor. */}
           <ul className="space-y-1">

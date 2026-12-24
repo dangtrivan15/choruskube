@@ -65,15 +65,11 @@ describe("analytics charts reference tokens directly, not through hsl()", () => 
   });
 });
 
-describe("AnalyticsPage.tsx chart card containers use the opaque popover surface", () => {
-  it("Run Trend, Bottlenecks, and Roadmap chart containers use bg-popover, not bg-card", () => {
+describe("AnalyticsPage.tsx chart containers are shared Cards", () => {
+  it("renders its panels as Cards, with no hand-rolled outlined box", () => {
     const source = read("src/pages/AnalyticsPage.tsx");
-    const matches = source.match(/className="[^"]*rounded-lg border[^"]*"/g) ?? [];
-    const popoverContainers = matches.filter((m) => m.includes("bg-popover"));
-    expect(popoverContainers.length).toBeGreaterThanOrEqual(3);
-    for (const container of popoverContainers) {
-      expect(container).toContain("shadow-sm");
-    }
+    expect((source.match(/<Card\b/g) ?? []).length).toBeGreaterThanOrEqual(5);
+    expect(source).not.toMatch(/className="[^"]*rounded-lg border[^"]*"/);
   });
 });
 

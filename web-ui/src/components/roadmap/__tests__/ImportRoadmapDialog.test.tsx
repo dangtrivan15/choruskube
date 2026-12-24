@@ -136,6 +136,8 @@ describe("ImportRoadmapDialog", () => {
 
     const errors = screen.getByTestId("import-roadmap-errors");
     expect(errors).toHaveTextContent("2 problems — nothing was imported");
+    expect(errors).toHaveAttribute("data-tone", "error");
+    expect(errors.className).not.toMatch(/\bborder\b/);
     expect(errors).toHaveTextContent("epics[0]: a new epic needs at least one story");
     expect(errors).toHaveTextContent("dependencies[0]: unknown key 'x'");
     expect(screen.getByTestId("import-roadmap-submit")).toBeDisabled();

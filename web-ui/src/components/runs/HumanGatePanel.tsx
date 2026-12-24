@@ -1,6 +1,6 @@
 import { useState } from "react";
 import FileUploadZone from "./FileUploadZone";
-import { ChevronDown, ChevronRight, Maximize2 } from "lucide-react";
+import { Maximize2 } from "lucide-react";
 import { useSignalNode } from "@/hooks/useRuns";
 import { useGateStamps } from "@/hooks/useGateStamps";
 import { Button } from "@/components/ui/button";
@@ -36,6 +36,7 @@ import type {
 } from "@/lib/types";
 import type { MergeMethod } from "@/lib/mergeOnApproval";
 import { STATUS_TONE_CLASSES } from "@/lib/statusColors";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 interface PredecessorOutput {
   nodeLabel: string;
@@ -199,18 +200,9 @@ export default function HumanGatePanel({
               <>
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <button
-                      type="button"
-                      onClick={() => setOutputExpanded(!outputExpanded)}
-                      className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground"
-                    >
-                      {outputExpanded ? (
-                        <ChevronDown className="h-4 w-4" />
-                      ) : (
-                        <ChevronRight className="h-4 w-4" />
-                      )}
+                    <SectionHeading as="h4" expanded={outputExpanded} onExpandedChange={setOutputExpanded}>
                       Previous Step Output
-                    </button>
+                    </SectionHeading>
                     {outputExpanded && predecessorOutputs.length === 1 && predecessorOutputs[0].result && (
                       <Button
                         variant="ghost"
@@ -287,9 +279,9 @@ export default function HumanGatePanel({
           {nodeResult && (
             <>
               <div className="space-y-1.5">
-                <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                <SectionHeading as="h4">
                   Chat Transcript
-                </h4>
+                </SectionHeading>
                 <MarkdownViewer content={nodeResult} maxHeight="max-h-48" />
               </div>
               <Separator />

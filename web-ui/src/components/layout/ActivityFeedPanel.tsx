@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import { useNavigate } from "react-router";
+import { Link } from "react-router";
+import { Button } from "@/components/ui/button";
 import { X, Trash2, CheckCheck, Info, CheckCircle, AlertTriangle, XCircle } from "lucide-react";
 import { useActivityFeed } from "@/hooks/useActivityFeed";
 import { useMobileBreakpoint } from "@/hooks/useMobileBreakpoint";
@@ -21,7 +22,6 @@ const variantIcon: Record<ActivityFeedEntry["variant"], typeof Info> = {
 
 export default function ActivityFeedPanel({ open, onClose }: ActivityFeedPanelProps) {
   const { entries, markAllRead, clearAll } = useActivityFeed();
-  const navigate = useNavigate();
   const panelRef = useRef<HTMLDivElement>(null);
   const isMobile = useMobileBreakpoint();
 
@@ -77,32 +77,38 @@ export default function ActivityFeedPanel({ open, onClose }: ActivityFeedPanelPr
       <div className="flex items-center justify-between border-b px-4 py-3">
         <h2 className="text-sm font-semibold">Activity</h2>
         <div className="flex items-center gap-1">
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             onClick={() => markAllRead()}
-            className="rounded p-1 text-muted-foreground hover:text-foreground"
             aria-label="Mark all as read"
             title="Mark all as read"
+            className="text-muted-foreground hover:text-foreground"
           >
             <CheckCheck className="h-4 w-4" />
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             onClick={() => clearAll()}
-            className="rounded p-1 text-muted-foreground hover:text-foreground"
             aria-label="Clear all"
             title="Clear all"
+            className="text-muted-foreground hover:text-foreground"
           >
             <Trash2 className="h-4 w-4" />
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             onClick={onClose}
-            className="rounded p-1 text-muted-foreground hover:text-foreground"
             aria-label="Close activity feed"
+            className="text-muted-foreground hover:text-foreground"
           >
             <X className="h-4 w-4" />
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -122,16 +128,9 @@ export default function ActivityFeedPanel({ open, onClose }: ActivityFeedPanelPr
                   <div className="min-w-0 flex-1">
                     <p className="text-sm leading-snug">
                       {entry.actionUrl ? (
-                        <button
-                          type="button"
-                          className="text-left hover:underline"
-                          onClick={() => {
-                            navigate(entry.actionUrl!);
-                            onClose();
-                          }}
-                        >
+                        <Link to={entry.actionUrl} onClick={onClose} className="hover:underline">
                           {entry.message}
-                        </button>
+                        </Link>
                       ) : (
                         entry.message
                       )}

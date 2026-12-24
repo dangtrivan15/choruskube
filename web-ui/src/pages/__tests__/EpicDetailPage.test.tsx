@@ -157,6 +157,17 @@ describe("EpicDetailPage", () => {
     expect(screen.getByTestId("epic-detail-progress")).toHaveTextContent("1/2 tasks done");
   });
 
+  it("Stories is an h3 section heading under the title, with a wrapping toolbar and no h1", () => {
+    mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
+    mockUseStories.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    expect(screen.getByRole("heading", { level: 3, name: "Stories" })).toBeInTheDocument();
+    expect(screen.queryAllByRole("heading", { level: 1 })).toHaveLength(0);
+    // The toolbar wraps at phone width, or the page scrolls sideways.
+    const row = screen.getByRole("heading", { name: "Stories" }).parentElement!;
+    expect(row.lastElementChild!.className).toContain("flex-wrap");
+  });
+
   it("renders the Epic's dependencies section for this Epic", () => {
     mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
     mockUseStories.mockReturnValue({ data: [], isLoading: false });
@@ -251,6 +262,8 @@ describe("EpicDetailPage", () => {
     const item = screen.getByTestId("story-item");
     expect(item).toHaveTextContent("Dark theme toggle");
     expect(item).toHaveAttribute("href", "/roadmap/epics/epic-1/stories/story-1");
+    expect(item.tagName).toBe("A");
+    expect(item).toHaveAttribute("data-slot", "list-row");
   });
 
   it("shows a Blocked badge on a Story row whose readiness is BLOCKED", () => {

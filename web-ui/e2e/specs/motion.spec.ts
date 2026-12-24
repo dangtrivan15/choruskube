@@ -53,3 +53,25 @@ test.describe("menu motion", () => {
     await expect(page.locator("[data-ending-style]")).toHaveCount(0);
   });
 });
+
+// The lift moves the card with `translate`, not `transform`; reduced motion zeroes the shift but the
+// shadow still fades in. No resource is created.
+test.describe("hover lift", () => {
+  test("a docs card lifts under full motion and holds still under reduced motion", async ({ page, docsPage }) => {
+    const card = docsPage.docListItems.first();
+    const translate = () => card.evaluate((el) => getComputedStyle(el).translate);
+    const shadowOpacity = () => card.evaluate((el) => getComputedStyle(el, "::after").opacity);
+
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await docsPage.goto();
+    await card.hover();
+    await expect.poll(translate).toBe("0px -2px");
+    await expect.poll(shadowOpacity).toBe("1");
+
+    await page.mouse.move(0, 0);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await card.hover();
+    await expect.poll(translate).toMatch(/^(none|0px( 0px)?)$/);
+    await expect.poll(shadowOpacity).toBe("1");
+  });
+});

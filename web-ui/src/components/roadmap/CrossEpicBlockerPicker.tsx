@@ -11,6 +11,7 @@ import { useEpics, EPIC_BOARD_PAGINATION } from "@/hooks/useEpics";
 import { useRoadmapGraph } from "@/hooks/useRoadmapGraph";
 import { useCreateDependency } from "@/hooks/useDependencies";
 import type { BlockableItemType } from "@/lib/types";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 interface Props {
   blockedItemType: BlockableItemType;
@@ -67,8 +68,8 @@ export default function CrossEpicBlockerPicker({
   }
 
   return (
-    <div data-testid="roadmap-cross-epic-picker" className="space-y-2 pt-3 border-t">
-      <h3 className="text-sm font-medium text-muted-foreground">Blocked by an item in another Epic</h3>
+    <div data-testid="roadmap-cross-epic-picker" className="space-y-2 pt-3">
+      <SectionHeading as="h3">Blocked by an item in another Epic</SectionHeading>
       <div className="flex flex-wrap items-center gap-2">
         <Select
           value={targetEpicId}

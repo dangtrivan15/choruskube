@@ -4,8 +4,6 @@ import { formatDistanceToNow } from "date-fns";
 import {
   CheckCircle,
   Clock,
-  ChevronDown,
-  ChevronRight,
   ExternalLink,
   Maximize2,
 } from "lucide-react";
@@ -13,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import DecisionButtons, { LEGACY_DECISION_OPTIONS } from "@/components/runs/DecisionButtons";
 import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
@@ -38,6 +37,7 @@ import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
 import { isEscalationGate, MAX_GATE_FEEDBACK_LENGTH } from "@/lib/decisions";
 import type { PendingGateResponse, SortParam, PaginationParams, RoadmapCandidatesDocument } from "@/lib/types";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 const SORT_OPTIONS = [
   { label: "Waiting (oldest first)", field: "startedAt", direction: "asc" as const },
@@ -152,7 +152,7 @@ function GateCard({ gate }: { gate: PendingGateResponse }) {
     : null;
 
   return (
-    <div data-testid="gate-card" className="rounded-lg border bg-card p-4 shadow-sm">
+    <Card data-testid="gate-card" className="p-4">
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
@@ -205,18 +205,9 @@ function GateCard({ gate }: { gate: PendingGateResponse }) {
           {gate.predecessorOutputs.length > 0 && (
             <>
               <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={() => setOutputExpanded(!outputExpanded)}
-                  className="flex w-full items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground"
-                >
-                  {outputExpanded ? (
-                    <ChevronDown className="h-4 w-4" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4" />
-                  )}
+                <SectionHeading as="h4" expanded={outputExpanded} onExpandedChange={setOutputExpanded}>
                   Previous Step Output ({gate.predecessorOutputs.length})
-                </button>
+                </SectionHeading>
                 {outputExpanded &&
                   gate.predecessorOutputs.map((pred, i) => (
                     <div key={pred.templateNodeId} className="space-y-1">
@@ -299,6 +290,6 @@ function GateCard({ gate }: { gate: PendingGateResponse }) {
           />
         </div>
       )}
-    </div>
+    </Card>
   );
 }

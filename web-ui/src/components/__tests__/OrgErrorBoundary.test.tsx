@@ -44,6 +44,8 @@ describe("OrgErrorBoundary", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Retry")).toBeInTheDocument();
     expect(screen.getByText("Logout")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toHaveAttribute("data-slot", "button");
+    expect(screen.getByRole("button", { name: "Logout" })).toHaveAttribute("data-slot", "button");
   });
 
   it("clicking Logout invokes the oidc logout verb", async () => {

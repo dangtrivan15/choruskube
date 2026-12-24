@@ -46,6 +46,17 @@ describe("UsageDashboard", () => {
     expect(screen.getByText("Monthly Executions")).toBeInTheDocument();
   });
 
+  it("renders each quota as a Card inside the Resource Usage Card", () => {
+    mockUseUsageSummary.mockReturnValue({ data: defaultUsageData, isLoading: false, error: null });
+    renderWithProviders(<UsageDashboard />);
+
+    const quota = screen.getByTestId("quota-concurrent-runs");
+    expect(quota).toHaveAttribute("data-slot", "card");
+    const enclosing = quota.parentElement!.closest('[data-slot="card"]');
+    expect(enclosing).not.toBeNull();
+    expect(enclosing).toHaveTextContent("Resource Usage");
+  });
+
   it("displays current/limit values correctly", () => {
     mockUseUsageSummary.mockReturnValue({ data: defaultUsageData, isLoading: false, error: null });
     renderWithProviders(<UsageDashboard />);

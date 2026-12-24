@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { isAuthEnabled, logout } from "@/lib/oidc";
+import { Button } from "@/components/ui/button";
 
 interface Props {
   children: ReactNode;
@@ -33,24 +34,23 @@ export class OrgErrorBoundary extends Component<Props, State> {
             {this.state.error?.message ?? "An unexpected error occurred."}
           </p>
           <div className="flex gap-2">
-            <button
-              className="rounded bg-primary px-4 py-2 text-sm text-primary-foreground"
+            <Button
               onClick={() => {
                 this.setState({ hasError: false, error: null });
                 window.location.reload();
               }}
             >
               Retry
-            </button>
+            </Button>
             {isAuthEnabled() && (
-              <button
-                className="rounded border px-4 py-2 text-sm"
+              <Button
+                variant="outline"
                 onClick={() => {
                   void logout();
                 }}
               >
                 Logout
-              </button>
+              </Button>
             )}
           </div>
         </div>

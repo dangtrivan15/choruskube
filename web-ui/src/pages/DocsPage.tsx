@@ -1,5 +1,7 @@
 import { Link, useParams } from "react-router";
-import { BookOpen, ArrowLeft } from "lucide-react";
+import { BookOpen } from "lucide-react";
+import { BackLink } from "@/components/ui/BackLink";
+import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ListState, listStatus } from "@/components/ui/ListState";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
@@ -31,10 +33,11 @@ function DocsListView() {
           <ul className="space-y-2">
             {sorted.map((doc) => (
               <li key={doc.slug}>
-                <Link
+                <Card
+                  interactive
+                  render={<Link to={`/docs/${doc.slug}`} />}
                   data-testid="docs-list-item"
-                  to={`/docs/${doc.slug}`}
-                  className="flex items-start gap-3 rounded-md border p-4 text-sm font-medium transition-colors hover:bg-muted/50"
+                  className="flex items-start gap-3 p-4 text-sm font-medium"
                 >
                   <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
                   <div>
@@ -43,7 +46,7 @@ function DocsListView() {
                       <p data-testid="docs-list-item-description" className="mt-0.5 text-xs font-normal text-muted-foreground">{doc.description}</p>
                     )}
                   </div>
-                </Link>
+                </Card>
               </li>
             ))}
           </ul>
@@ -70,13 +73,7 @@ function DocsPageView({ slug }: { slug: string }) {
   if (isError) {
     return (
       <div>
-        <Link
-          to="/docs"
-          className="mb-4 flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to Documentation
-        </Link>
+        <BackLink to="/docs" className="mb-4">Back to Documentation</BackLink>
         <p data-testid="docs-load-error" className="text-sm text-destructive">
           Failed to load documentation page. Please try again.
         </p>
@@ -87,13 +84,7 @@ function DocsPageView({ slug }: { slug: string }) {
   if (!page) {
     return (
       <div>
-        <Link
-          to="/docs"
-          className="mb-4 flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to Documentation
-        </Link>
+        <BackLink to="/docs" className="mb-4">Back to Documentation</BackLink>
         <p data-testid="docs-not-found" className="text-sm text-destructive">
           Documentation page not found.
         </p>
@@ -103,13 +94,7 @@ function DocsPageView({ slug }: { slug: string }) {
 
   return (
     <div>
-      <Link
-        to="/docs"
-        className="mb-4 flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Back to Documentation
-      </Link>
+      <BackLink to="/docs" className="mb-4">Back to Documentation</BackLink>
       <h1 data-testid="docs-page-title" className="mb-6 text-2xl font-semibold">
         {page.title}
       </h1>

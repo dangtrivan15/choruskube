@@ -1,12 +1,13 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { sectionHeadingVariants } from "./SectionHeading";
 
 export type LabelVariant = "default" | "plain" | "eyebrow" | "muted";
 
 const VARIANT_CLASSES: Record<LabelVariant, string> = {
   default: "text-sm font-medium",
   plain: "text-sm",
-  eyebrow: "text-xs font-medium uppercase tracking-wide text-muted-foreground",
+  eyebrow: sectionHeadingVariants({ variant: "label" }),
   muted: "text-xs text-muted-foreground",
 };
 

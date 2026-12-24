@@ -135,12 +135,14 @@ export default function RepoGroupsTab() {
                 <TableRow>
                   <TableCell className="font-medium">{g.name}</TableCell>
                   <TableCell>
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="xs"
                       onClick={() => toggleExpanded(g.id)}
                       aria-expanded={isExpanded}
                       aria-label={`${isExpanded ? "Collapse" : "Expand"} ${g.name} members`}
-                      className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+                      className="text-sm text-muted-foreground hover:text-foreground"
                     >
                       {isExpanded ? (
                         <ChevronDown className="size-4" />
@@ -148,7 +150,7 @@ export default function RepoGroupsTab() {
                         <ChevronRight className="size-4" />
                       )}
                       {memberCount} {memberCount === 1 ? "repo" : "repos"}
-                    </button>
+                    </Button>
                   </TableCell>
                   <TableCell className="hidden text-muted-foreground font-mono text-sm md:table-cell">
                     <TruncatedText>{g.agentImage ?? "—"}</TruncatedText>

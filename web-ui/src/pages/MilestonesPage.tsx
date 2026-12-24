@@ -1,7 +1,7 @@
 import { Fragment, useState } from "react";
-import { Link } from "react-router";
 import { formatDistanceToNow } from "date-fns";
-import { ArrowLeft, ChevronDown, ChevronRight, Trash2, Plus, Pencil } from "lucide-react";
+import { ChevronDown, ChevronRight, Trash2, Plus, Pencil } from "lucide-react";
+import { BackLink } from "@/components/ui/BackLink";
 import Authorized from "@/components/Authorized";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
@@ -103,13 +103,7 @@ export default function MilestonesPage() {
 
   return (
     <PageShell>
-      <Link
-        to="/roadmap"
-        className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeft className="size-4" />
-        Back to Roadmap
-      </Link>
+      <BackLink to="/roadmap">Back to Roadmap</BackLink>
 
       <PageHeader title="Milestones" data-testid="milestones-heading">
         <Authorized require="canOperate">
@@ -170,10 +164,12 @@ export default function MilestonesPage() {
                   </TableCell>
                   <TableCell data-testid="milestone-at-risk-cell">
                     {hasAtRiskItems ? (
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="xs"
                         data-testid="milestone-at-risk-toggle"
-                        className="flex items-center gap-1"
+                        aria-expanded={expanded}
                         onClick={() => setExpandedMilestoneId(expanded ? null : m.id)}
                       >
                         {expanded ? (
@@ -186,7 +182,7 @@ export default function MilestonesPage() {
                           count={m.atRiskItemCount}
                           data-testid="milestone-at-risk-badge"
                         />
-                      </button>
+                      </Button>
                     ) : (
                       <AtRiskBadge
                         atRisk={m.atRisk}

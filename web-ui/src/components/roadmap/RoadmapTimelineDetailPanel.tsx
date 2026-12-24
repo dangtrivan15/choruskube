@@ -28,7 +28,7 @@ function EpicStoryRollup({ epic }: { epic: TimelineEpicSummary }) {
   const stalledCount = epic.stories.filter((s) => s.stalled).length;
 
   return (
-    <div data-testid="roadmap-timeline-detail-rollup" className="pt-3 border-t space-y-1 text-sm text-muted-foreground">
+    <div data-testid="roadmap-timeline-detail-rollup" className="pt-3 space-y-1 text-sm text-muted-foreground">
       <p>
         {epic.stories.length} {epic.stories.length === 1 ? "Story" : "Stories"}
       </p>

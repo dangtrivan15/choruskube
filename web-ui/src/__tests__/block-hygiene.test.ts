@@ -1,6 +1,12 @@
 import { describe, it, expect } from "vitest";
 import path from "path";
-import { ACCEPTED_BLOCK_EXCEPTIONS, ACCEPTED_FOCUS_EXCEPTIONS, findBlockCopies, scanBlockSource } from "./block-hygiene";
+import {
+  ACCEPTED_BLOCK_EXCEPTIONS,
+  ACCEPTED_BUTTON_EXCEPTIONS,
+  ACCEPTED_FOCUS_EXCEPTIONS,
+  findBlockCopies,
+  scanBlockSource,
+} from "./block-hygiene";
 
 describe("findBlockCopies over the whole src/ tree", () => {
   it("is clean and scans more than 50 files", () => {
@@ -52,8 +58,11 @@ describe("scanBlockSource self-tests", () => {
     expect(scanBlockSource("src/components/ui/dialog.tsx", source)).toEqual([]);
     expect(scanBlockSource(other, source)).toHaveLength(1);
     expect(ACCEPTED_BLOCK_EXCEPTIONS.map((e) => e.file).sort()).toEqual([
+      "src/components/ui/BackLink.tsx",
       "src/components/ui/EmptyState.tsx",
+      "src/components/ui/ListRow.tsx",
       "src/components/ui/ListState.tsx",
+      "src/components/ui/SectionHeading.tsx",
       "src/components/ui/checkbox.tsx",
       "src/components/ui/dialog.tsx",
       "src/components/ui/field.tsx",
@@ -63,11 +72,69 @@ describe("scanBlockSource self-tests", () => {
   });
 
   it.each([
-    ["self-ring", '<button className="focus-visible:ring-3 focus-visible:ring-ring" />'],
+    ["section-label", '<span className="text-xs font-medium uppercase tracking-wide text-muted-foreground" />'],
+    ["section-label", '<span className="text-[11px] uppercase tracking-[0.04em]" />'],
+    ["list-row", '<li className="flex p-3 border-b" />'],
+    ["list-row", '<li className="rounded-lg p-3 hover:bg-wash" />'],
+    ["hand-card", '<div className="rounded-lg border bg-card p-4" />'],
+    ["hand-card", '<div className="rounded-lg border bg-popover" />'],
+    ["hand-card", '<div className="rounded-md border bg-muted/30 p-3" />'],
+    ["motion-clash", 'cn("pressable transition-colors")'],
+    ["motion-clash", '<div className="hover-lift transition-transform" />'],
+    ["motion-clash", '<div className="hover-lift pressable" />'],
+    ["back-link", '<ArrowLeft className="size-4" />'],
+    ["raw-button", '<button type="button">'],
+    ["raw-button", "  <button"],
+  ])("flags the %s rule in %s", (recipe, source) => {
+    expect(scanBlockSource(other, source)).toEqual([expect.objectContaining({ recipe, line: 1 })]);
+  });
+
+  it("flags a raw button whose attributes wrap onto the next lines", () => {
+    expect(scanBlockSource(other, '<button\n  type="button"\n  onClick={go}\n>')).toEqual([
+      expect.objectContaining({ recipe: "raw-button", line: 1 }),
+    ]);
+  });
+
+  it.each([
+    ["a render prop", '<Tooltip render={<button type="button" />} />'],
+    ["the shared Button", "<Button>Go</Button>"],
+    ["the shared BackLink", '<BackLink to="/">Back</BackLink>'],
+    ["a comment naming a button", "// a native <button> receives no pointer events"],
+    ["a block comment naming a button", " * a native <button> receives no pointer events"],
+    ["a JSX comment naming a button", "{/* a native <button> here */}"],
+    ["a lift beside no transition", '<div className="hover-lift p-4" />'],
+    ["a transition beside no motion class", '<div className="transition-colors hover:bg-wash" />'],
+    ["a label that only starts like a button", "<buttonGroup />"],
+  ])("does not flag %s", (_name, source) => {
+    expect(scanBlockSource(other, source)).toEqual([]);
+  });
+
+  it("skips a commented line for the focus rule too", () => {
+    expect(scanBlockSource(other, "// never add focus-visible:ring-2 here")).toEqual([]);
+  });
+
+  it("lets an allowlisted button file keep its raw button but still fails its back link", () => {
+    const file = "src/components/layout/Sidebar.tsx";
+    expect(scanBlockSource(file, '<button type="button">')).toEqual([]);
+    expect(scanBlockSource(file, '<ArrowLeft className="size-4" />')).toEqual([
+      expect.objectContaining({ recipe: "back-link" }),
+    ]);
+    expect(ACCEPTED_BUTTON_EXCEPTIONS.map((e) => e.file).sort()).toEqual([
+      "src/components/OrgPicker.tsx",
+      "src/components/layout/Sidebar.tsx",
+      "src/components/repo-groups/RepoDependencyGraph.tsx",
+      "src/components/roadmap/RoadmapGraphNode.tsx",
+      "src/components/roadmap/RoadmapViewControls.tsx",
+      "src/components/runs/ArtifactViewerDialog.tsx",
+    ]);
+  });
+
+  it.each([
+    ["self-ring", '<a className="focus-visible:ring-3 focus-visible:ring-ring" />'],
     ["raw-label", '<label htmlFor="x">Name</label>'],
     ["raw-checkbox", '<input type="checkbox" checked />'],
     ["raw-tab", '<div role="tablist" />'],
-    ["raw-tab", '<button role="tab" />'],
+    ["raw-tab", '<div role="tab" />'],
   ])("flags %s in %s", (recipe, source) => {
     expect(scanBlockSource(other, source)).toEqual([expect.objectContaining({ recipe, line: 1 })]);
   });

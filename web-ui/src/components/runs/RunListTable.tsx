@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/table";
 import { ListState, TableErrorRow, listStatus } from "@/components/ui/ListState";
 import TruncatedText from "@/components/ui/TruncatedText";
+import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import SortableTableHead from "@/components/ui/SortableTableHead";
 import Pagination from "@/components/ui/Pagination";
@@ -41,7 +42,7 @@ function SkeletonCards() {
   return (
     <div className="space-y-3" data-testid="skeleton-cards">
       {Array.from({ length: 5 }).map((_, i) => (
-        <div key={i} className="rounded-lg border p-4">
+        <Card key={i} className="p-4">
           <div className="flex items-center justify-between">
             <Skeleton className="h-4 w-32" />
             <Skeleton className="h-5 w-20" />
@@ -49,7 +50,7 @@ function SkeletonCards() {
           <Skeleton className="mt-2 h-3 w-24" />
           <Skeleton className="mt-2 h-3 w-20" />
           <Skeleton className="mt-2 h-3 w-20" />
-        </div>
+        </Card>
       ))}
     </div>
   );
@@ -92,11 +93,12 @@ export default function RunListTable({ status }: RunListTableProps) {
           {runs && runs.length > 0 && (
             <div className="space-y-3" data-testid="run-card-list">
               {runs.map((run) => (
-                <Link
+                <Card
+                  interactive
+                  render={<Link to={`/runs/${run.id}`} />}
                   key={run.id}
-                  to={`/runs/${run.id}`}
                   data-testid="run-card"
-                  className="block rounded-lg border bg-card p-4 transition-colors hover:bg-muted/50"
+                  className="block p-4"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate text-sm font-medium">
@@ -120,7 +122,7 @@ export default function RunListTable({ status }: RunListTableProps) {
                       ? formatDistanceToNow(new Date(run.startedAt), { addSuffix: true })
                       : "Not started"}
                   </p>
-                </Link>
+                </Card>
               ))}
             </div>
           )}

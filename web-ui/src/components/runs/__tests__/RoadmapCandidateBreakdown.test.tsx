@@ -57,6 +57,11 @@ describe("RoadmapCandidateBreakdown", () => {
     expect(screen.getByDisplayValue("New component")).toBeInTheDocument();
   });
 
+  it("keeps exactly one h4 in the breakdown, for the strict e2e locator", () => {
+    renderWithProviders(<RoadmapCandidateBreakdown value={makeDocument()} onChange={vi.fn()} />);
+    expect(screen.getByTestId("roadmap-candidate-breakdown").querySelectorAll("h4")).toHaveLength(1);
+  });
+
   it("renders repos as read-only context text when present", () => {
     const onChange = vi.fn();
     renderWithProviders(<RoadmapCandidateBreakdown value={makeDocument()} onChange={onChange} />);
@@ -271,6 +276,7 @@ describe("RoadmapCandidateBreakdown", () => {
     expect(screen.getByTestId("candidate-epic-cap-warning")).toHaveTextContent(
       "9 Epics proposed, but only 8 are allowed"
     );
+    expect(screen.getByTestId("candidate-epic-cap-warning")).toHaveAttribute("data-tone", "error");
 
     await user.click(screen.getByTestId("candidate-epic-remove-0"));
     const calls = onChange.mock.calls;

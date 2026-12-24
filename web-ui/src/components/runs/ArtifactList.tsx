@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, FileText } from "lucide-react";
+import { FileText } from "lucide-react";
+import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { InlineLoading } from "@/components/ui/ListState";
 import TruncatedText from "@/components/ui/TruncatedText";
@@ -7,6 +8,7 @@ import { useArtifactsForGroups } from "@/hooks/useArtifacts";
 import ArtifactViewerDialog from "./ArtifactViewerDialog";
 import type { ResolvedArtifactGroup, ArtifactEntry } from "@/lib/types";
 import { formatSize } from "@/lib/utils";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 interface ArtifactListProps {
   runId: string;
@@ -61,40 +63,32 @@ export default function ArtifactList({ runId, groups }: ArtifactListProps) {
 
   return (
     <div data-testid="artifact-list" className="space-y-2">
-      <button
-        type="button"
-        onClick={() => setExpanded(!expanded)}
-        className="flex w-full items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground"
-      >
-        {expanded ? (
-          <ChevronDown className="h-4 w-4" />
-        ) : (
-          <ChevronRight className="h-4 w-4" />
-        )}
+      <SectionHeading as="h4" expanded={expanded} onExpandedChange={setExpanded}>
         Artifacts
         <Badge variant="secondary" className="ml-1 text-xs">
           {flatArtifacts.length}
         </Badge>
-      </button>
+      </SectionHeading>
 
       {expanded && (
         <ul data-testid="artifact-list-items" className="space-y-1">
           {flatArtifacts.map((artifact, idx) => (
             <li key={`${artifact.execId}-${artifact.name}-${idx}`}>
-              <button
-                type="button"
+              <Card
+                interactive
+                render={<button type="button" />}
                 onClick={() => {
                   setSelected({ execId: artifact.execId, filename: artifact.name });
                   setDialogOpen(true);
                 }}
-                className="flex w-full items-center gap-2 rounded-md border px-3 py-2 text-sm transition-colors hover:bg-muted/50"
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm"
               >
                 <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
                 <TruncatedText>{artifact.nodeLabel}/{artifact.name}</TruncatedText>
                 <span className="ml-auto text-xs text-muted-foreground">
                   {formatSize(artifact.size)}
                 </span>
-              </button>
+              </Card>
             </li>
           ))}
         </ul>

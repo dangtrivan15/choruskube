@@ -15,7 +15,8 @@ import { BOARD_LANES, DONE_DROP_REFUSED, boardDrop, boardLane, groupByLane } fro
 import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
-import StoryBoardColumn from "@/components/roadmap/StoryBoardColumn";
+import StoryBoardCard from "@/components/roadmap/StoryBoardCard";
+import { BoardColumn } from "@/components/ui/Board";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
 
 /**
@@ -77,7 +78,19 @@ export default function StoryBoardPage() {
         <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
           <div data-testid="story-board" className="mt-4 flex flex-1 gap-4 overflow-x-auto">
             {BOARD_LANES.map((c) => (
-              <StoryBoardColumn key={c.lane} lane={c.lane} label={c.label} stories={byLane[c.lane]} />
+              <BoardColumn
+                key={c.lane}
+                id={c.lane}
+                title={c.label}
+                count={byLane[c.lane].length}
+                caption={c.caption}
+                disabled={!c.takesDrops}
+                emptyTitle="No stories"
+              >
+                {byLane[c.lane].map((story) => (
+                  <StoryBoardCard key={story.id} story={story} />
+                ))}
+              </BoardColumn>
             ))}
           </div>
         </DndContext>

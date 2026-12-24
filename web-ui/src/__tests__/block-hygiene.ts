@@ -1,5 +1,5 @@
-/** Scans for copies of shared-block class recipes, raw label/checkbox/tab elements and private focus
- * styles. Not a test file; `block-hygiene.test.ts` and downstream builds call `findBlockCopies`,
+/** Scans for copies of shared-block class recipes, raw label/checkbox/tab/button elements, hand-built
+ * back links, motion-class clashes and private focus styles. Not a test file; `block-hygiene.test.ts` and downstream builds call `findBlockCopies`,
  * so its name and signature are a contract. */
 import fs from "fs";
 import { listScannableFiles } from "./palette-hygiene";
@@ -25,6 +25,19 @@ export const ACCEPTED_BLOCK_EXCEPTIONS: AcceptedBlockException[] = [
   { file: "src/components/ui/field.tsx", reason: "Field composes Label and defines the field layout." },
   { file: "src/components/ui/checkbox.tsx", reason: "Checkbox wraps the one raw checkbox input." },
   { file: "src/components/ui/tabs.tsx", reason: "Tabs wraps the Base UI tab primitives." },
+  { file: "src/components/ui/SectionHeading.tsx", reason: "Its toggle wraps the one raw disclosure button and its recipe." },
+  { file: "src/components/ui/BackLink.tsx", reason: "BackLink wraps the one ArrowLeft." },
+  { file: "src/components/ui/ListRow.tsx", reason: "ListRow defines the row recipe." },
+];
+
+/** Files allowed a raw `<button>`; the `raw-button` rule skips them and every other rule still runs. */
+export const ACCEPTED_BUTTON_EXCEPTIONS: AcceptedBlockException[] = [
+  { file: "src/components/roadmap/RoadmapGraphNode.tsx", reason: "A canvas hit area." },
+  { file: "src/components/repo-groups/RepoDependencyGraph.tsx", reason: "A canvas hit area." },
+  { file: "src/components/roadmap/RoadmapViewControls.tsx", reason: "The disabled twin of a chip link, sharing its variants." },
+  { file: "src/components/runs/ArtifactViewerDialog.tsx", reason: "File-switcher chips." },
+  { file: "src/components/layout/Sidebar.tsx", reason: "Frame chrome, replaced by the top bar." },
+  { file: "src/components/OrgPicker.tsx", reason: "An auth-only chooser outside the app frame." },
 ];
 
 /** Files allowed a private focus style; the `self-ring` rule skips them and every other rule still runs. */
@@ -42,7 +55,17 @@ const RECIPES: { name: string; tokens: string[] }[] = [
   { name: "empty-dashed", tokens: ["border-dashed", "text-center", "text-xs", "text-muted-foreground"] },
   { name: "dialog-scroll-body", tokens: ["min-h-0", "flex-1", "overflow-y-auto", "-mx-4", "px-4"] },
   { name: "dialog-footer-error", tokens: ["text-sm", "text-destructive", "mr-auto"] },
+  { name: "section-label", tokens: ["uppercase", "tracking-wide", "text-muted-foreground"] },
+  { name: "section-label", tokens: ["uppercase", "tracking-[0.04em]"] },
+  { name: "list-row", tokens: ["p-3", "border-b"] },
+  { name: "list-row", tokens: ["rounded-lg", "p-3", "hover:bg-wash"] },
+  { name: "hand-card", tokens: ["rounded-lg", "border", "bg-card"] },
+  { name: "hand-card", tokens: ["rounded-lg", "border", "bg-popover"] },
+  { name: "hand-card", tokens: ["rounded-md", "border", "bg-muted/30", "p-3"] },
 ];
+
+// Each of these owns its element's transition, so two together, or one beside a transition utility, fight.
+const MOTION_CLASSES = new Set(["pressable", "pressable-toggle", "hover-lift"]);
 
 // Private focus styles, matched per line in `.ts` and `.tsx` so constants, cva() and templates are read.
 const FOCUS_PATTERN =
@@ -53,7 +76,14 @@ const ELEMENT_PATTERNS: { name: string; pattern: RegExp }[] = [
   { name: "raw-label", pattern: /<label\s/ },
   { name: "raw-checkbox", pattern: /type="checkbox"/ },
   { name: "raw-tab", pattern: /role="tab(list)?"/ },
+  { name: "back-link", pattern: /<ArrowLeft\b/ },
 ];
+
+// A button element opening, however its attributes wrap; `render={<button` hands the element to a block.
+const RAW_BUTTON = /(?<!render=\{)<button(?![\w-])/;
+
+// A comment line can name any element or class without using it.
+const COMMENT_LINE = /^(\/\/|\/\*|\*|\{\/\*)/;
 
 interface Literal {
   text: string;
@@ -106,20 +136,29 @@ export function scanBlockSource(relPath: string, text: string): BlockFinding[] {
         findings.push({ file: relPath, line, recipe: recipe.name, match: literal.text });
       }
     }
+    const motion = [...tokens].filter((token) => MOTION_CLASSES.has(token));
+    if (motion.length > 1 || (motion.length === 1 && [...tokens].some((token) => /^transition(-|$)/.test(token)))) {
+      findings.push({ file: relPath, line, recipe: "motion-clash", match: literal.text });
+    }
   }
   if (!ACCEPTED_FOCUS_EXCEPTIONS.some((exception) => exception.file === relPath)) {
     text.split("\n").forEach((lineText, index) => {
-      if (FOCUS_PATTERN.test(lineText)) {
+      if (!COMMENT_LINE.test(lineText.trim()) && FOCUS_PATTERN.test(lineText)) {
         findings.push({ file: relPath, line: index + 1, recipe: "self-ring", match: lineText.trim() });
       }
     });
   }
   if (relPath.endsWith(".tsx")) {
+    const rawButtonAllowed = ACCEPTED_BUTTON_EXCEPTIONS.some((exception) => exception.file === relPath);
     text.split("\n").forEach((lineText, index) => {
+      if (COMMENT_LINE.test(lineText.trim())) return;
       for (const { name, pattern } of ELEMENT_PATTERNS) {
         if (pattern.test(lineText)) {
           findings.push({ file: relPath, line: index + 1, recipe: name, match: lineText.trim() });
         }
+      }
+      if (!rawButtonAllowed && RAW_BUTTON.test(lineText)) {
+        findings.push({ file: relPath, line: index + 1, recipe: "raw-button", match: lineText.trim() });
       }
     });
   }

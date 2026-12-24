@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import {
-  ArrowLeft,
   Trash2,
   Pencil,
   CheckCircle2,
@@ -10,6 +9,7 @@ import {
   PackageCheck,
 } from "lucide-react";
 import Authorized from "@/components/Authorized";
+import { BackLink } from "@/components/ui/BackLink";
 import { isTerminalRunStatus } from "@/lib/runStatus";
 import { useTask, useDeleteTask, useCompleteTask } from "@/hooks/useTasks";
 import { useStory } from "@/hooks/useStories";
@@ -25,7 +25,7 @@ import EditTaskDialog from "@/components/roadmap/EditTaskDialog";
 import CloseTaskAsDeliveredDialog from "@/components/roadmap/CloseTaskAsDeliveredDialog";
 import LevelBadge from "@/components/roadmap/LevelBadge";
 import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
-import PageHeader from "@/components/layout/PageHeader";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 /**
  * Task detail — the leaf of the hierarchy. Shows the Task itself and its full
@@ -112,13 +112,7 @@ export default function TaskDetailPage() {
 
   return (
     <div className="min-w-0 space-y-6 p-4 md:p-6 max-w-3xl">
-      <Link
-        to={backTo}
-        className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeft className="size-4" />
-        Back to Story
-      </Link>
+      <BackLink to={backTo}>Back to Story</BackLink>
 
       <div className="flex min-w-0 items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-2">
@@ -142,7 +136,7 @@ export default function TaskDetailPage() {
       </div>
 
       <div data-testid="task-detail-description">
-        <h3 className="text-sm font-medium text-muted-foreground mb-2">Description</h3>
+        <SectionHeading as="h3" className="mb-2">Description</SectionHeading>
         <MarkdownViewer content={task.description} maxHeight="max-h-72" />
       </div>
 
@@ -160,7 +154,7 @@ export default function TaskDetailPage() {
         </p>
       )}
 
-      <div className="flex flex-wrap gap-2 pt-2 border-t">
+      <div className="flex flex-wrap gap-2 pt-2">
         {task.status === "backlog" && (
           <>
             <Authorized require="canOperate">
@@ -207,8 +201,10 @@ export default function TaskDetailPage() {
         <p className="text-sm text-destructive">Failed to complete.</p>
       )}
 
-      <div className="pt-4 border-t">
-        <PageHeader title="Run History" />
+      <div className="pt-4">
+        <SectionHeading as="h3" variant="title">
+          Run History
+        </SectionHeading>
         <div className="mt-4">
           <TaskRunHistoryList
             runs={runsPage?.content}

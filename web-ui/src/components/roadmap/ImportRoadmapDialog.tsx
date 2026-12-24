@@ -4,6 +4,8 @@ import { useImportRoadmap } from "@/hooks/useRoadmapImport";
 import SoftwareProjectSelect from "@/components/software-projects/SoftwareProjectSelect";
 import { Field } from "@/components/ui/field";
 import { Label } from "@/components/ui/label";
+import StatusCallout from "@/components/ui/StatusCallout";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError, apiErrorMessage } from "@/lib/api";
@@ -232,10 +234,11 @@ export default function ImportRoadmapDialog({ open, onOpenChange }: Props) {
           </div>
 
           {errors && (
-            <div data-testid="import-roadmap-errors" className="rounded-lg border border-destructive/40 p-3">
-              <p className="text-sm font-medium text-destructive">
-                {plural(errors.length, "problem")} — nothing was imported
-              </p>
+            <StatusCallout
+              tone="error"
+              data-testid="import-roadmap-errors"
+              title={`${plural(errors.length, "problem")} — nothing was imported`}
+            >
               <ul className="mt-2 list-disc pl-5 text-sm">
                 {errors.map((error, i) => (
                   <li key={i} className="break-words">
@@ -243,11 +246,11 @@ export default function ImportRoadmapDialog({ open, onOpenChange }: Props) {
                   </li>
                 ))}
               </ul>
-            </div>
+            </StatusCallout>
           )}
 
           {preview && parsed?.ok && (
-            <div data-testid="import-roadmap-preview" className="rounded-lg border p-3">
+            <Card data-testid="import-roadmap-preview" className="p-3">
               <p className="text-sm font-medium">
                 Ready to import: {plural(preview.newEpics, "new epic")},{" "}
                 {plural(preview.newStories, "story", "stories")}, {plural(preview.newTasks, "task")},{" "}
@@ -265,7 +268,7 @@ export default function ImportRoadmapDialog({ open, onOpenChange }: Props) {
                   </li>
                 ))}
               </ul>
-            </div>
+            </Card>
           )}
         </DialogBody>
 

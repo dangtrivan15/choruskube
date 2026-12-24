@@ -4,6 +4,7 @@ import { api, ApiError } from "@/lib/api";
 import type { OrgRef, UserInfoResponse } from "@/lib/types";
 import { SYSTEM_ORG_ID, SYSTEM_ORG_SLUG } from "@/lib/constants";
 import { OrgPicker } from "@/components/OrgPicker";
+import { Button } from "@/components/ui/button";
 import { useImpersonation } from "@/lib/impersonation";
 
 export interface AuthContextType {
@@ -179,21 +180,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         <p className="text-destructive font-medium">Authentication Error</p>
         <p className="text-muted-foreground text-sm">{authError}</p>
         <div className="flex gap-2">
-          <button
-            className="rounded bg-primary px-4 py-2 text-sm text-primary-foreground"
+          <Button
             onClick={() => {
               setAuthError(null);
               window.location.reload();
             }}
           >
             Retry
-          </button>
-          <button
-            className="rounded border px-4 py-2 text-sm"
-            onClick={() => { void logout(); }}
-          >
+          </Button>
+          <Button variant="outline" onClick={() => { void logout(); }}>
             Logout
-          </button>
+          </Button>
         </div>
       </div>
     );

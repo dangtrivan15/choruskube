@@ -159,7 +159,11 @@ describe("MilestonesPage", () => {
     expect(mockApi.get).not.toHaveBeenCalledWith("/milestones/m-drilldown/at-risk-items");
 
     const user = userEvent.setup();
-    await user.click(screen.getByTestId("milestone-at-risk-toggle"));
+    const toggle = screen.getByTestId("milestone-at-risk-toggle");
+    expect(toggle).toHaveAttribute("data-slot", "button");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
 
     await waitFor(() =>
       expect(mockApi.get).toHaveBeenCalledWith("/milestones/m-drilldown/at-risk-items")

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 interface IntegrationSectionProps {
   title: string;
@@ -16,7 +17,9 @@ export default function IntegrationSection({
   return (
     <div data-testid={testId} className="space-y-6">
       <div>
-        <h3 className="text-base font-semibold">{title}</h3>
+        <SectionHeading as="h3" variant="title">
+          {title}
+        </SectionHeading>
         <p className="text-muted-foreground text-sm">{description}</p>
       </div>
       {children}

@@ -1,9 +1,8 @@
 import { useState } from "react";
-import { Link } from "react-router";
-import { useDraggable } from "@dnd-kit/core";
-import { ChevronDown, ChevronRight, CircleCheck } from "lucide-react";
+import { CircleCheck } from "lucide-react";
 import { useStories } from "@/hooks/useStories";
 import type { EpicResponse } from "@/lib/types";
+import { BoardCard, BoardCardExpandButton, BoardCardTitle } from "@/components/ui/Board";
 import { Card, CardHeader, CardContent } from "@/components/ui/card";
 import EmptyState from "@/components/ui/EmptyState";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -33,10 +32,8 @@ interface Props {
   /** The Story (if any) to highlight once the Story list is visible. */
   focusedStoryId?: string;
   /**
-   * Receives the underlying `Card` DOM node so the page can `scrollIntoView` it. Not a plain
-   * `ref` prop — this element's `ref` slot is already taken by dnd-kit's `setNodeRef`
-   * (`useDraggable`), and a single JSX element can only receive one `ref` value, so the two are
-   * merged inline in the `Card` below rather than one clobbering the other.
+   * Receives the card's DOM node so the page can `scrollIntoView` it. Not a plain `ref` prop:
+   * `BoardCard` merges it with dnd-kit's own node ref, so neither clobbers the other.
    */
   cardRef?: (node: HTMLDivElement | null) => void;
 }
@@ -63,86 +60,38 @@ export default function EpicBoardCard({
     hasLoadedStories ? epic.id : undefined
   );
 
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
-    id: epic.id,
-    data: { stage: epic.stage },
-  });
-
-  const style = transform
-    ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
-    : undefined;
-
   function toggleExpand() {
     setExpanded((prev) => !prev);
     if (!hasLoadedStories) setHasLoadedStories(true);
   }
 
   return (
-    <Card
-      ref={(node) => {
-        setNodeRef(node);
-        cardRef?.(node);
-      }}
-      style={style}
+    <BoardCard
+      dragId={epic.id}
+      dragData={{ stage: epic.stage }}
+      nodeRef={cardRef}
       data-testid="epic-board-card"
       data-epic-id={epic.id}
       data-focused={isFocused ? "true" : "false"}
       onClick={() => onFocus?.(epic.id)}
-      className={cn(
-        "touch-none select-none",
-        isDragging && "opacity-50",
-        isFocused && "ring-2 ring-ring ring-offset-1",
-      )}
-      {...listeners}
-      {...attributes}
+      className={cn(isFocused && "ring-2 ring-ring ring-offset-1")}
     >
       <CardHeader className="gap-1 p-3 pb-2">
         <div className="flex items-start justify-between gap-2">
-          <span className="flex min-w-0 flex-1 items-center gap-1.5">
-            <levelMeta.Icon className={cn("size-3.5 shrink-0", levelMeta.textClass)} />
-            <TruncatedText
-              className="min-w-0 font-medium"
-              render={
-                <Link
-                  to={`/roadmap/epics/${epic.id}`}
-                  data-testid="epic-board-card-title"
-                  className="text-sm hover:underline"
-                  // The title is deliberately NOT part of the card's drag surface, and it cannot be.
-                  // A drag keeps the cursor at the same point within the card, so a drag that begins on
-                  // the title also ends on it — and dnd-kit's post-drag click suppression is
-                  // `documentListeners.add("click", stopPropagation, {capture: true})`, which hides the
-                  // click from React but does nothing about an `<a href>`'s *default action*. The drop
-                  // would navigate. Stopping `pointerdown` keeps dnd-kit from ever arming here, so the
-                  // title stays a link and the rest of the card stays the drag handle;
-                  // `draggable={false}` additionally suppresses the browser's own link-drag.
-                  //
-                  // `onClick` stops as well: this Card *also* carries a root `onClick` that focuses the
-                  // Epic, and react-router's `Link` doesn't stop propagation — without this, a real
-                  // navigation lands and `setSearchParams` then rewrites the fresh location into
-                  // `/roadmap/epics/:id?epic=:id`.
-                  draggable={false}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => e.stopPropagation()}
-                />
-              }
-            >
-              {epic.title}
-            </TruncatedText>
-          </span>
-          <button
-            type="button"
-            data-testid="epic-board-card-expand"
-            className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-            aria-expanded={expanded}
-            aria-label={expanded ? "Collapse stories" : "Expand stories"}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleExpand();
-            }}
+          <BoardCardTitle
+            to={`/roadmap/epics/${epic.id}`}
+            icon={levelMeta.Icon}
+            iconClassName={levelMeta.textClass}
+            data-testid="epic-board-card-title"
           >
-            {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
-          </button>
+            {epic.title}
+          </BoardCardTitle>
+          <BoardCardExpandButton
+            expanded={expanded}
+            onToggle={toggleExpand}
+            noun="stories"
+            data-testid="epic-board-card-expand"
+          />
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <PriorityBadge priority={epic.priority} size="compact" data-testid="epic-board-card-priority" />
@@ -168,13 +117,13 @@ export default function EpicBoardCard({
         >
           {storiesLoading && <Skeleton className="h-4 w-full" />}
           {stories?.map((story) => (
-            <div
+            <Card
               key={story.id}
               data-testid="epic-board-card-story"
               data-story-id={story.id}
               data-focused={story.id === focusedStoryId ? "true" : "false"}
               className={cn(
-                "flex items-center justify-between gap-2 rounded border bg-background/50 px-2 py-1 text-xs",
+                "flex items-center justify-between gap-2 rounded-md px-2 py-1 text-xs",
                 story.id === focusedStoryId && "ring-2 ring-ring",
               )}
             >
@@ -192,13 +141,13 @@ export default function EpicBoardCard({
                   {story.progress.doneTasks}/{story.progress.totalTasks}
                 </span>
               </div>
-            </div>
+            </Card>
           ))}
           {stories && stories.length === 0 && (
             <EmptyState variant="inline" className="text-xs" title="No stories yet." />
           )}
         </CardContent>
       )}
-    </Card>
+    </BoardCard>
   );
 }

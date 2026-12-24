@@ -4,6 +4,7 @@ import TruncatedText from "@/components/ui/TruncatedText";
 import { roadmapLevelMeta } from "@/lib/roadmapLevel";
 import type { RunStorySummary, RunTaskSummary } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { sectionHeadingVariants } from "@/components/ui/SectionHeading";
 
 type BreadcrumbTask = Pick<
   RunTaskSummary,
@@ -89,7 +90,7 @@ export default function RoadmapBreadcrumb({ task, story, variant, className }: R
           return (
             // `dt`/`dd` must be direct children of this wrapper for the term/value pairing to hold.
             <div key={segment.level} className="min-w-0">
-              <dt className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              <dt className={cn(sectionHeadingVariants(), "flex items-center gap-1.5")}>
                 <meta.Icon className={cn("size-3.5 shrink-0", meta.textClass)} aria-hidden="true" />
                 {meta.label}
               </dt>

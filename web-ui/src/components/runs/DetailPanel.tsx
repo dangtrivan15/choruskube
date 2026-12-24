@@ -3,6 +3,7 @@ import { Clock, AlertCircle, CheckCircle, Info, Maximize2, Pause, RotateCcw, X }
 import { format } from "date-fns";
 import type { RunResponse, NodeExecutionResponse, SnapshotNode } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
@@ -21,6 +22,7 @@ import { mergeMethodOf } from "@/lib/mergeOnApproval";
 import ArtifactBrowser from "./ArtifactBrowser";
 import ResultViewerDialog from "./ResultViewerDialog";
 import PredecessorOutputDialog from "./PredecessorOutputDialog";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 interface DetailPanelProps {
   run: RunResponse;
@@ -138,9 +140,9 @@ function FinalizingGate({ runId, gateLabel }: { runId: string; gateLabel: string
 function PendingNodeInfo({ node }: { node: SnapshotNode }) {
   return (
     <div className="space-y-3">
-      <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+      <SectionHeading as="h4">
         Node Definition
-      </h4>
+      </SectionHeading>
 
       <div className="space-y-2 text-sm">
         <div className="flex justify-between">
@@ -174,12 +176,12 @@ function PendingNodeInfo({ node }: { node: SnapshotNode }) {
         <>
           <Separator />
           <div className="space-y-1.5">
-            <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            <SectionHeading as="h4">
               Prompt Template
-            </h4>
-            <pre className="max-h-48 overflow-auto rounded-md border bg-muted/30 p-3 text-xs whitespace-pre-wrap">
+            </SectionHeading>
+            <Card render={<pre />} className="max-h-48 overflow-auto p-3 text-xs whitespace-pre-wrap">
               {node.prompt_template}
-            </pre>
+            </Card>
           </div>
         </>
       )}
@@ -188,12 +190,12 @@ function PendingNodeInfo({ node }: { node: SnapshotNode }) {
         <>
           <Separator />
           <div className="space-y-1.5">
-            <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            <SectionHeading as="h4">
               Config Overrides
-            </h4>
-            <pre className="max-h-32 overflow-auto rounded-md border bg-muted/30 p-3 text-xs whitespace-pre-wrap">
+            </SectionHeading>
+            <Card render={<pre />} className="max-h-32 overflow-auto p-3 text-xs whitespace-pre-wrap">
               {JSON.stringify(node.config_overrides, null, 2)}
-            </pre>
+            </Card>
           </div>
         </>
       )}
@@ -262,9 +264,9 @@ function CompletedPanel({
           {predecessorOutputs.map((pred, i) => (
             <div key={i} className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                <SectionHeading as="h4">
                   {predecessorOutputs.length > 1 ? `Input from ${pred.nodeLabel}` : "Previous Step Output"}
-                </h4>
+                </SectionHeading>
                 {pred.result && (
                   <Button
                     variant="ghost"
@@ -302,12 +304,15 @@ function CompletedPanel({
       {/* Result or Error */}
       {exec.status === "failed" && exec.errorMessage && (
         <div className="space-y-1.5" data-testid="detail-node-error">
-          <h4 className="text-xs font-medium uppercase tracking-wide text-foreground">
+          <SectionHeading as="h4" className="text-foreground">
             Error
-          </h4>
-          <pre className="max-h-32 overflow-auto rounded-md border border-status-error/40 bg-tint-status-error p-3 text-xs whitespace-pre-wrap text-foreground">
+          </SectionHeading>
+          <Card
+            render={<pre />}
+            className="max-h-32 overflow-auto bg-tint-status-error p-3 text-xs whitespace-pre-wrap text-foreground"
+          >
             {exec.errorMessage}
-          </pre>
+          </Card>
         </div>
       )}
 
@@ -320,9 +325,9 @@ function CompletedPanel({
       {exec.result && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            <SectionHeading as="h4">
               Result
-            </h4>
+            </SectionHeading>
             <Button
               variant="ghost"
               size="icon-xs"
@@ -349,9 +354,9 @@ function CompletedPanel({
 
       {/* Logs */}
       <div className="space-y-1.5">
-        <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <SectionHeading as="h4">
           Logs
-        </h4>
+        </SectionHeading>
         <ExecutionLogs runId={run.id} nodeExecId={exec.id} isActive={false} />
       </div>
     </div>
@@ -473,9 +478,9 @@ export default function DetailPanel({ run, nodeId, onClose }: DetailPanelProps) 
             </div>
             <Separator />
             <div className="space-y-1.5">
-              <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              <SectionHeading as="h4">
                 Live Logs
-              </h4>
+              </SectionHeading>
               <ExecutionLogs
                 runId={run.id}
                 nodeExecId={latestExec.id}

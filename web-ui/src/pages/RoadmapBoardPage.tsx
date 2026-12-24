@@ -17,9 +17,10 @@ import { parseFocusParams, focusToSearchParamsInit } from "@/lib/roadmapFocus";
 import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
-import BoardColumn from "@/components/roadmap/BoardColumn";
+import EpicBoardCard from "@/components/roadmap/EpicBoardCard";
 import RoadmapReadyToggle from "@/components/roadmap/RoadmapReadyToggle";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
+import { BoardColumn } from "@/components/ui/Board";
 import { Separator } from "@/components/ui/separator";
 
 /**
@@ -129,15 +130,28 @@ export default function RoadmapBoardPage() {
             {BOARD_LANES.map((c) => (
               <BoardColumn
                 key={c.lane}
-                lane={c.lane}
-                label={c.label}
-                epics={byLane[c.lane]}
-                readyOnly={readyOnly}
-                focusedEpicId={focusedEpicId}
-                focusedStoryId={focusedStoryId}
-                onFocusEpic={handleFocusEpic}
-                cardRef={registerCardRef}
-              />
+                id={c.lane}
+                title={c.label}
+                count={byLane[c.lane].length}
+                caption={c.caption}
+                disabled={!c.takesDrops}
+                emptyTitle={readyOnly ? "Nothing ready in this stage" : "No epics"}
+              >
+                {byLane[c.lane].map((epic) => {
+                  const isFocused = epic.id === focusedEpicId;
+                  return (
+                    <EpicBoardCard
+                      key={epic.id}
+                      epic={epic}
+                      isFocused={isFocused}
+                      initiallyExpanded={isFocused && Boolean(focusedStoryId)}
+                      focusedStoryId={focusedStoryId}
+                      onFocus={handleFocusEpic}
+                      cardRef={registerCardRef(epic.id)}
+                    />
+                  );
+                })}
+              </BoardColumn>
             ))}
           </div>
         </DndContext>

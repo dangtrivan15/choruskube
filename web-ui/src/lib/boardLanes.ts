@@ -9,11 +9,11 @@ export type BoardStage = EpicStage;
  */
 export type BoardLane = BoardStage | "done";
 
-export const BOARD_LANES: { lane: BoardLane; label: string }[] = [
-  { lane: "backlog", label: "Backlog" },
-  { lane: "in_progress", label: "In Progress" },
-  { lane: "done", label: "Done" },
-  { lane: "rolled_out", label: "Rolled Out" },
+export const BOARD_LANES: { lane: BoardLane; label: string; takesDrops: boolean; caption?: string }[] = [
+  { lane: "backlog", label: "Backlog", takesDrops: true },
+  { lane: "in_progress", label: "In Progress", takesDrops: true },
+  { lane: "done", label: "Done", takesDrops: false, caption: "Every Task done, not yet rolled out" },
+  { lane: "rolled_out", label: "Rolled Out", takesDrops: true },
 ];
 
 const STAGES: ReadonlySet<string> = new Set<BoardStage>(["backlog", "in_progress", "rolled_out"]);

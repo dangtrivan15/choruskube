@@ -106,6 +106,7 @@ describe("RoadmapPage", () => {
     renderWithProviders(<RoadmapPage />);
     expect(screen.getByTestId("epic-list")).toBeInTheDocument();
     expect(screen.getAllByTestId("epic-item")).toHaveLength(1);
+    expect(screen.getByTestId("epic-item")).toHaveAttribute("data-slot", "list-row");
     expect(screen.getByText("Add dark mode")).toBeInTheDocument();
     expect(screen.getByText("in progress")).toBeInTheDocument();
     expect(screen.getByTestId("epic-progress")).toHaveTextContent("1/3 tasks done");

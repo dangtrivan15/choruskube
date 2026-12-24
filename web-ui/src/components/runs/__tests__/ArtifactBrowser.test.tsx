@@ -106,10 +106,13 @@ describe("ArtifactBrowser", () => {
 
     // Initially expanded
     expect(screen.getByText("file.txt")).toBeInTheDocument();
+    const toggle = screen.getByRole("button", { name: /Artifacts/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
 
     // Collapse
     await user.click(screen.getByText("Artifacts"));
     expect(screen.queryByText("file.txt")).not.toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
 
     // Expand
     await user.click(screen.getByText("Artifacts"));

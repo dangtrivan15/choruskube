@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { formatDistanceToNow } from "date-fns";
-import PageHeader from "@/components/layout/PageHeader";
 import { Skeleton } from "@/components/ui/skeleton";
 import EmptyState from "@/components/ui/EmptyState";
 import ErrorAlert from "@/components/ui/ErrorAlert";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   useStorySpec,
@@ -40,38 +40,44 @@ export default function StorySpecPanel({ story }: StorySpecPanelProps) {
   }
 
   return (
-    <section data-testid="story-spec-panel" className="pt-4 border-t space-y-4">
-      <PageHeader title="Spec">
-        {current && (
-          <Select
-            value={String(pickedVersion ?? current.version)}
-            onValueChange={(v) => {
-              // The current version is stored as null so a newer approval replaces it on screen.
-              if (v) setPickedVersion(Number(v) === current.version ? null : Number(v));
-            }}
-          >
-            <SelectTrigger
-              data-testid="story-spec-version-select"
-              aria-label="Spec version"
-              size="sm"
-              className="w-auto"
+    <section data-testid="story-spec-panel" className="pt-4 space-y-4">
+      <SectionHeading
+        as="h3"
+        variant="title"
+        actions={
+          current && (
+            <Select
+              value={String(pickedVersion ?? current.version)}
+              onValueChange={(v) => {
+                // The current version is stored as null so a newer approval replaces it on screen.
+                if (v) setPickedVersion(Number(v) === current.version ? null : Number(v));
+              }}
             >
-              <SelectValue>{versionLabel(pickedVersion ?? current.version, current.version)}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {versionOptions.map((v) => (
-                <SelectItem
-                  key={v.version}
-                  value={String(v.version)}
-                  data-testid={`story-spec-version-option-${v.version}`}
-                >
-                  {versionLabel(v.version, current.version)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-      </PageHeader>
+              <SelectTrigger
+                data-testid="story-spec-version-select"
+                aria-label="Spec version"
+                size="sm"
+                className="w-auto"
+              >
+                <SelectValue>{versionLabel(pickedVersion ?? current.version, current.version)}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {versionOptions.map((v) => (
+                  <SelectItem
+                    key={v.version}
+                    value={String(v.version)}
+                    data-testid={`story-spec-version-option-${v.version}`}
+                  >
+                    {versionLabel(v.version, current.version)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )
+        }
+      >
+        Spec
+      </SectionHeading>
 
       {!hasSpec && (
         <EmptyState

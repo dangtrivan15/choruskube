@@ -20,7 +20,7 @@ describe("RepoGroupTestScopeSection", () => {
   it("rendersSwitchOffByDefault", () => {
     render(<RepoGroupTestScopeSection members={members} value={off} onChange={vi.fn()} />);
 
-    expect(screen.getByRole("heading", { name: "Testing" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Testing" })).toHaveAttribute("data-slot", "section-heading");
     expect(screen.getByLabelText("Test only affected repos")).not.toBeChecked();
     expect(
       screen.getByText(

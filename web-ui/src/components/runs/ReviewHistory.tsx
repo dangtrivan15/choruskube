@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { format } from "date-fns";
-import { ChevronDown, ChevronRight } from "lucide-react";
 import { useReviewHistory } from "@/hooks/useRuns";
+import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { InlineLoading, ListState, listStatus } from "@/components/ui/ListState";
 import { cn } from "@/lib/utils";
 import ReviewDetailDialog, { decisionBadgeClass } from "./ReviewDetailDialog";
 import type { ReviewHistoryResponse } from "@/lib/types";
 import { STATUS_TONE_CLASSES } from "@/lib/statusColors";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 /** Character threshold above which we show a "View full review" button. */
 const CONTENT_TRUNCATION_THRESHOLD = 150;
@@ -64,18 +65,9 @@ export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) 
 
   return (
     <div className="space-y-1">
-      <button
-        type="button"
-        onClick={() => setIsExpanded(!isExpanded)}
-        className="flex w-full items-center gap-1.5 text-sm font-medium text-foreground hover:text-muted-foreground"
-      >
-        {isExpanded ? (
-          <ChevronDown className="h-4 w-4" />
-        ) : (
-          <ChevronRight className="h-4 w-4" />
-        )}
+      <SectionHeading as="h4" expanded={isExpanded} onExpandedChange={setIsExpanded}>
         Review History ({history.length})
-      </button>
+      </SectionHeading>
 
       {isExpanded && (
         <div className="relative ml-2 overflow-x-hidden border-l pl-4 pt-1">
@@ -125,13 +117,15 @@ export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) 
                     </p>
                   )}
                   {content && content.length > CONTENT_TRUNCATION_THRESHOLD && (
-                    <button
+                    <Button
                       type="button"
+                      variant="link"
+                      size="xs"
                       onClick={() => setSelectedReview(review)}
-                      className="text-xs font-medium text-primary hover:underline"
+                      className="h-auto px-0"
                     >
                       View full review
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>

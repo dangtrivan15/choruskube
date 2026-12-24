@@ -236,6 +236,16 @@ describe("EpicBoardCard", () => {
     expect(screen.getByTestId("epic-board-card-stories")).toBeInTheDocument();
   });
 
+  it("lifts at rest, expands with a Button, and shows each Story row as a Card without a border", async () => {
+    mockApi.get.mockResolvedValue([makeStory()]);
+    renderWithProviders(<EpicBoardCard epic={makeEpic()} initiallyExpanded />);
+    expect(screen.getByTestId("epic-board-card").className).toContain("hover-lift");
+    expect(screen.getByTestId("epic-board-card-expand")).toHaveAttribute("data-slot", "button");
+    const row = await screen.findByTestId("epic-board-card-story");
+    expect(row).toHaveAttribute("data-slot", "card");
+    expect(row.className).not.toMatch(/\bborder\b/);
+  });
+
   it("focusedStoryId matching a loaded Story highlights that row only", async () => {
     mockApi.get.mockResolvedValue([
       makeStory({ id: "story-a", title: "Story A" }),

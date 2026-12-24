@@ -1,6 +1,6 @@
 # Palette E: flat tiers, hue-true inks, borderless surfaces and Lively motion
 
-**Status:** current
+**Status:** current; its animated-property list is superseded by [2026-12-24---04-structure-blocks-and-the-hover-lift.md](2026-12-24---04-structure-blocks-and-the-hover-lift.md)
 
 ## Context
 

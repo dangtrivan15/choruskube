@@ -1,8 +1,10 @@
+import { Card } from "@/components/ui/card";
 import { classifyActiveNodes } from "@/lib/runFocus";
 import { formatNodeLabel } from "./DagNode";
 import StoryTaskChecklist from "./StoryTaskChecklist";
 import { isStoryRun } from "@/lib/storyRuns";
 import type { RunResponse, SnapshotNode } from "@/lib/types";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 interface NodeDetailEmptyStateProps {
   run: RunResponse;
@@ -30,7 +32,7 @@ export default function NodeDetailEmptyState({ run, onSelectNode }: NodeDetailEm
       <p className="text-muted-foreground">Select a node in the graph to see its details.</p>
       {isStoryRun(run) && (
         <div className="space-y-1.5">
-          <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Story Tasks</h4>
+          <SectionHeading as="h4">Story Tasks</SectionHeading>
           <StoryTaskChecklist runId={run.id} />
         </div>
       )}
@@ -50,19 +52,20 @@ function NodeShortcutSection({ title, nodes, onSelectNode }: NodeShortcutSection
   if (nodes.length === 0) return null;
   return (
     <div className="space-y-1.5">
-      <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{title}</h4>
+      <SectionHeading as="h4">{title}</SectionHeading>
       <ul className="space-y-1">
         {nodes.map((node) => (
           <li key={node.template_node_id}>
-            <button
-              type="button"
+            <Card
+              interactive
+              render={<button type="button" />}
               data-testid="node-detail-empty-item"
               data-node-id={node.template_node_id}
-              className="w-full rounded-md border px-2.5 py-1.5 text-left hover:bg-muted"
+              className="w-full px-2.5 py-1.5 text-left"
               onClick={() => onSelectNode(node.template_node_id)}
             >
               {formatNodeLabel(node.label)}
-            </button>
+            </Card>
           </li>
         ))}
       </ul>

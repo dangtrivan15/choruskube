@@ -117,6 +117,19 @@ describe("ExecutionLogs", () => {
     }
   });
 
+  it("is a Card well with no outline, and each row keeps its level stripe", () => {
+    mockUseNodeLogs.mockReturnValue({
+      data: [{ id: "l1", level: "info", message: "m", timestamp: "2026-03-01T10:30:45.123Z" }],
+      isLoading: false,
+    });
+    renderWithProviders(<ExecutionLogs runId="r1" nodeExecId="e1" isActive={true} />);
+
+    const logs = screen.getByTestId("execution-logs");
+    expect(logs).toHaveAttribute("data-slot", "card");
+    expect(logs.className).not.toMatch(/\bborder\b/);
+    for (const row of screen.getAllByTestId("log-row")) expect(row).toHaveClass("border-l-2");
+  });
+
   it("falls back to the neutral treatment for an unrecognized level, without crashing", () => {
     const logs = [
       { id: "log-1", level: "debug", message: "Trace point hit", timestamp: "2026-03-01T10:30:45.123Z" },
