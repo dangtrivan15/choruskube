@@ -30,7 +30,8 @@ with hue and chroma held, stopping at the first step that clears 4.5:1.
 - `--primary` and `--destructive` are also fills under their own labels, so they must clear 4.5:1 on their
   own 10% tint over base, surface, well and overlay (`LIGHT_OWN_TINT`, `DARK_OWN_TINT`).
 - Dark `--input` is a control edge, so it is lifted to 3:1 against the dark well on the surface, the
-  lightest dark control background. It is not lifted against the overlay.
+  lightest dark control background. It is not lifted against the overlay. Inputs and select triggers carry
+  no fill in either theme, so their edge sits directly on the tier beneath; a fill would drop it below 3:1.
 - The step size fixes the exact hexes, so the token tests pin them: `--primary` `#6d5784` light and
   `#c4a7e7` dark, `--destructive` `#95475f` and `#f07497`, `--muted-foreground` `#635f7c` and `#9b97b5`,
   `--input` `#797593` and `#74708c`.
@@ -50,9 +51,9 @@ selected-node ring. Card outlines, section separators, panel edges, status badge
 tone and small uppercase section labels do the grouping.
 
 **5. Status tones.** `statusTone` is unchanged except for `accent` (held or paused by a person), which now
-shares neutral's colour. The paused run badge (`RunStatusBadge`) carries a ⏸ glyph (`Pause`, `aria-hidden`)
-beside its label; the rule for any future paused or held indicator is to carry the glyph beside its word,
-because colour no longer tells paused from pending. The `accent` key stays in `StatusTone` and
+shares neutral's colour. Paused indicators (the run badge, the node detail badge and graph nodes) carry a
+⏸ glyph (`Pause`, `aria-hidden`) beside their word, because colour no longer tells paused from pending; any
+future paused or held indicator does the same. The `accent` key stays in `StatusTone` and
 `STATUS_TONE_CLASSES`. The pin that made `--destructive` equal `--status-error` is retired: destructive is a
 deepened ink, status-error stays canonical love, and the test asserts they share a hue instead of a hex.
 
@@ -60,7 +61,7 @@ deepened ink, status-error stays canonical love, and the test asserts they share
 tint is one solid colour on any tier, and charts render on `--card`.
 
 **7. One focus ring.** A single global `:focus-visible` rule draws a 2px `--ring` outline (iris in both themes) with a 2px offset.
-Controls do not carry their own ring classes.
+Shared control primitives do not carry their own ring classes.
 
 **8. Lively motion, in CSS only.** Tokens (`--ease-out`, `--ease-drawer`, `--ease-spring`, and the
 `--dur-*` set) and `@utility` recipes (`pressable`, `motion-popup`, `motion-dialog`, `motion-backdrop`,
@@ -69,7 +70,10 @@ UI's `data-starting-style` and `data-ending-style`, so opening animates as well 
 - Exit is always faster than enter.
 - Only `transform`, `opacity` and `filter` animate; a colour transition is allowed for hover feedback. The
   toast rule restates sonner's own transition list (it also moves `height` and `box-shadow`), changing the
-  transform to `var(--dur-toast-in)` (420ms) with the `--ease-spring-toast` curve.
+  transform to `var(--dur-toast-in)` (420ms) with the `--ease-spring-toast` curve. Toasts exit over 180ms
+  (`--dur-toast-out`) ease-out, and a toast being swiped is untransitioned, so it tracks the pointer.
+- Selects aligned over their trigger open without motion, because the popup is placed over the trigger it
+  replaces; menus, unaligned selects and tooltips use the popup recipe.
 - Keyboard-initiated actions do not animate. Today that covers the command palette, and it covers any
   keyboard-driven navigation motion added later.
 - Under `prefers-reduced-motion`, the `--scale-*` and `--shift-*` tokens go to neutral and `motion-breathe`
