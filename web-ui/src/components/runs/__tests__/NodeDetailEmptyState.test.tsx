@@ -106,7 +106,8 @@ describe("NodeDetailEmptyState", () => {
       />,
     );
 
-    expect(screen.getByText("Needs attention")).toBeInTheDocument();
+    const needsAttention = screen.getByRole("heading", { level: 4, name: "Needs attention" });
+    expect(needsAttention).toHaveAttribute("data-slot", "section-heading");
     expect(screen.getByText("Running")).toBeInTheDocument();
     const items = screen.getAllByTestId("node-detail-empty-item");
     expect(items).toHaveLength(2);

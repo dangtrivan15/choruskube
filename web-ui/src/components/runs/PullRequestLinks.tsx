@@ -1,5 +1,6 @@
 import { ExternalLink, GitPullRequest } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 import type { RunPullRequestResponse } from "@/lib/types";
 import { pullRequestStatus, type PullRequestStatus } from "@/lib/mergeOnApproval";
 import { STATUS_TONE_CLASSES } from "@/lib/statusColors";
@@ -43,7 +44,7 @@ export default function PullRequestLinks({ pullRequests, variant = "list" }: Pul
             className="size-4 text-muted-foreground"
             aria-hidden="true"
           />
-          <h3 className="text-sm font-medium">Pull Requests</h3>
+          <SectionHeading as="h3">Pull Requests</SectionHeading>
         </div>
       )}
       <div className={isInline ? "contents" : "flex flex-wrap gap-2"}>

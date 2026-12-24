@@ -96,8 +96,13 @@ describe("ReviewHistory", () => {
     // Initially expanded — iteration should be visible
     expect(screen.getByText("Iteration 1")).toBeInTheDocument();
 
+    const toggle = screen.getByRole("button", { name: /Review History/ });
+    expect(screen.getByRole("heading", { level: 4 })).toContainElement(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+
     // Click to collapse
     await user.click(screen.getByText("Review History (1)"));
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("Iteration 1")).not.toBeInTheDocument();
 
     // Click to expand again

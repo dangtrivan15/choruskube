@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { roadmapLevelMeta } from "@/lib/roadmapLevel";
 import { isStoryRun } from "@/lib/storyRuns";
 import type { GateStampResponse, RunResponse } from "@/lib/types";
+import { SectionHeading, sectionHeadingVariants } from "@/components/ui/SectionHeading";
 
 const EXPANDED_STORAGE_KEY = "run-summary-expanded";
 
@@ -136,7 +137,7 @@ export function RunSummaryStrip({ run, attentionNode, onSelectNode, heldApproval
       </div>
       {run.promptText && (
         <div className="mt-1.5 flex min-w-0 items-start gap-2" data-testid="run-summary-prompt">
-          <span className="mt-0.5 shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          <span className={cn(sectionHeadingVariants(), "mt-0.5 shrink-0")}>
             Request
           </span>
           <div className="min-w-0 flex-1">
@@ -253,9 +254,9 @@ export function RunSummaryDetails({ run }: RunSummaryDetailsProps) {
       {run.promptText && (
         <div className="space-y-1.5" data-testid="run-summary-prompt">
           <div className="flex items-center justify-between">
-            <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            <SectionHeading as="h4">
               Feature Request
-            </h4>
+            </SectionHeading>
             <Button
               variant="ghost"
               size="icon-xs"
@@ -292,7 +293,7 @@ export function RunSummaryDetails({ run }: RunSummaryDetailsProps) {
       {run.story && !run.task && <RoadmapBreadcrumb story={run.story} variant="stacked" />}
       {isStoryRun(run) && (
         <div className="space-y-1.5" data-testid="run-summary-story-tasks-section">
-          <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Story Tasks</h4>
+          <SectionHeading as="h4">Story Tasks</SectionHeading>
           <StoryTaskChecklist runId={run.id} />
         </div>
       )}

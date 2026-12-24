@@ -4,8 +4,6 @@ import { formatDistanceToNow } from "date-fns";
 import {
   CheckCircle,
   Clock,
-  ChevronDown,
-  ChevronRight,
   ExternalLink,
   Maximize2,
 } from "lucide-react";
@@ -39,6 +37,7 @@ import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
 import { isEscalationGate, MAX_GATE_FEEDBACK_LENGTH } from "@/lib/decisions";
 import type { PendingGateResponse, SortParam, PaginationParams, RoadmapCandidatesDocument } from "@/lib/types";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 const SORT_OPTIONS = [
   { label: "Waiting (oldest first)", field: "startedAt", direction: "asc" as const },
@@ -206,18 +205,9 @@ function GateCard({ gate }: { gate: PendingGateResponse }) {
           {gate.predecessorOutputs.length > 0 && (
             <>
               <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={() => setOutputExpanded(!outputExpanded)}
-                  className="flex w-full items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground"
-                >
-                  {outputExpanded ? (
-                    <ChevronDown className="h-4 w-4" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4" />
-                  )}
+                <SectionHeading as="h4" expanded={outputExpanded} onExpandedChange={setOutputExpanded}>
                   Previous Step Output ({gate.predecessorOutputs.length})
-                </button>
+                </SectionHeading>
                 {outputExpanded &&
                   gate.predecessorOutputs.map((pred, i) => (
                     <div key={pred.templateNodeId} className="space-y-1">
