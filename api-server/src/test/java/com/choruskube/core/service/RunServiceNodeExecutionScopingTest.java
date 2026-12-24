@@ -112,8 +112,8 @@ class RunServiceNodeExecutionScopingTest {
                 org.mockito.Mockito.mock(GateFinalizeService.class),
                 null, // runtimeCatalog
                 null, // runtimeCapabilityPreflight
-                null // storyRunTasks
-                );
+                null, // storyRunTasks
+                GateDecisionClaimServices.over(claimService));
     }
 
     private WorkflowRun stubRun(WorkflowRunStatus status) {

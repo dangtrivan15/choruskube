@@ -124,8 +124,8 @@ class RunServiceEscalationContextTest {
                 org.mockito.Mockito.mock(GateFinalizeService.class),
                 null, // runtimeCatalog
                 null, // runtimeCapabilityPreflight
-                null // storyRunTasks
-                );
+                null, // storyRunTasks
+                null);
     }
 
     private WorkflowRun stubRun() {

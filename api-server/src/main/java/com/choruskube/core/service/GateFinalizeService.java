@@ -16,7 +16,6 @@ import com.choruskube.core.dto.SignalResponse;
 import com.choruskube.core.dto.TaskIssueTarget;
 import com.choruskube.core.exception.BadRequestException;
 import com.choruskube.core.exception.ConflictException;
-import com.choruskube.core.exception.GateClaimConflictException;
 import com.choruskube.core.exception.NotFoundException;
 import com.choruskube.core.exception.ValidationException;
 import com.choruskube.core.model.DriftRecheckConfig;
@@ -129,6 +128,7 @@ public class GateFinalizeService {
     private final GateDriftCheckService drift;
     private final PullRequestMergeService merge;
     private final NodeExecutionClaimService claims;
+    private final GateDecisionClaimService decisionClaims;
     private final UploadService uploads;
     private final StoragePrefixResolver storagePrefixes;
     private final RunStorageScope runStorageScope;
@@ -151,6 +151,7 @@ public class GateFinalizeService {
             GateDriftCheckService drift,
             PullRequestMergeService merge,
             NodeExecutionClaimService claims,
+            GateDecisionClaimService decisionClaims,
             UploadService uploads,
             StoragePrefixResolver storagePrefixes,
             RunStorageScope runStorageScope,
@@ -171,6 +172,7 @@ public class GateFinalizeService {
         this.drift = drift;
         this.merge = merge;
         this.claims = claims;
+        this.decisionClaims = decisionClaims;
         this.uploads = uploads;
         this.storagePrefixes = storagePrefixes;
         this.runStorageScope = runStorageScope;
@@ -199,32 +201,21 @@ public class GateFinalizeService {
         UUID runId = run.getId();
         String label = RunService.nodeLabel(snapshot, gate.getTemplateNodeId());
         StampMode mode = recheckOrNull == null ? StampMode.always : recheckOrNull.stamp();
-        GateStamp stamp = tx.execute(status -> {
-            if (claims.compareAndSetStatus(
-                            gate.getId(), NodeExecutionStatus.awaiting_human, NodeExecutionStatus.finalizing)
-                    == 0) {
-                throw new GateClaimConflictException(
-                        "Cannot approve: the gate is not awaiting a decision (already deciding or decided)");
-            }
-            gateRecheck.voidPendingFor(runId, gate.getTemplateNodeId(), GateRecheckService.REVIEWER_DECIDED);
-            gateRecheck.voidLeftBehind(runId, gate.getTemplateNodeId(), gate.getId());
-            // Hibernate flushes inserts before updates, and only one live approval per gate may exist.
-            stampRepo.flush();
-            GateStamp begun = gateRecheck.begin(
-                    runId, gate, label, mode, request.feedback(), request.attachmentRefs(), approvedCandidates);
-            if (storyTaskDeletions != null) {
-                begun.setStoryTaskDeletions(writeJson(storyTaskDeletions.taskIds()));
-                begun.setStoryTaskWaits(writeJson(storyTaskDeletions.confirmedWaits()));
-                stampRepo.save(begun);
-            }
-            return begun;
-        });
+        // Each click is its own claim: a second click is refused by the gate's status, not answered.
+        GateDecisionClaimService.Claim claim = decisionClaims.claim(new GateDecisionClaimService.Command(
+                runId,
+                gate,
+                UUID.randomUUID().toString(),
+                "approved",
+                request.feedback(),
+                request.attachmentRefs(),
+                new GateDecisionClaimService.Finalizing(label, mode, approvedCandidates, storyTaskDeletions)));
         try {
             runService.signalGate(
-                    run, gate.getId(), "approved", request.feedback(), request.attachmentRefs(), stamp.getId());
+                    run, gate.getId(), claim.decision(), claim.result(), claim.attachmentRefs(), claim.approvalId());
         } catch (RuntimeException e) {
             log.error("Could not signal the approval of gate {} of run {}: {}", gate.getId(), runId, e.getMessage(), e);
-            release(runId, gate.getId(), stamp.getId(), START_FAILED);
+            release(runId, gate.getId(), claim.approvalId(), START_FAILED);
             throw e;
         }
         publish(runId, gate.getId(), NodeExecutionStatus.finalizing);
@@ -617,15 +608,6 @@ public class GateFinalizeService {
             return objectMapper.writeValueAsString(requests);
         } catch (Exception e) {
             throw new IllegalStateException("Could not serialize this approval's issue requests", e);
-        }
-    }
-
-    private String writeJson(Object value) {
-        try {
-            return objectMapper.writeValueAsString(value);
-        } catch (Exception e) {
-            throw new IllegalStateException(
-                    "Could not serialize " + value.getClass().getSimpleName(), e);
         }
     }
 
