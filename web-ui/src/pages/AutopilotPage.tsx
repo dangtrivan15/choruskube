@@ -10,7 +10,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import ErrorAlert from "@/components/ui/ErrorAlert";
+import EmptyState from "@/components/ui/EmptyState";
+import { ListState } from "@/components/ui/ListState";
 import StatusCallout from "@/components/ui/StatusCallout";
 import TruncatedText from "@/components/ui/TruncatedText";
 import {
@@ -52,11 +53,7 @@ function refHref(ref: AutopilotTaskRef, linkTo: "run" | "item"): string | null {
  *  Links to the run when one exists (work already started), else to the Task or Story itself. */
 function TaskRefList({ testId, refs, emptyLabel, linkTo = "run" }: TaskRefListProps) {
   if (refs.length === 0) {
-    return (
-      <p data-testid={testId} className="text-sm text-muted-foreground">
-        {emptyLabel}
-      </p>
-    );
+    return <EmptyState variant="inline" data-testid={testId} title={emptyLabel} />;
   }
   return (
     <ul data-testid={testId} className="flex flex-col gap-1.5">
@@ -146,21 +143,20 @@ export default function AutopilotPage() {
     }
   }
 
-  if (isLoading) {
+  if (isLoading || isError || !status) {
     return (
       <PageShell>
         <PageHeader title="Autopilot" />
-        <Skeleton className="h-24 w-full" />
-        <Skeleton className="h-64 w-full" />
-      </PageShell>
-    );
-  }
-
-  if (isError || !status) {
-    return (
-      <PageShell>
-        <PageHeader title="Autopilot" />
-        <ErrorAlert message="Failed to load Autopilot status." />
+        <ListState
+          status={isLoading ? "loading" : "error"}
+          error="Failed to load Autopilot status."
+          loading={
+            <>
+              <Skeleton className="h-24 w-full" />
+              <Skeleton className="h-64 w-full" />
+            </>
+          }
+        />
       </PageShell>
     );
   }

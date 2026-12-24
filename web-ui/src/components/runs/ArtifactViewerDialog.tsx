@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { FileText, Loader2, AlertCircle, ImageOff } from "lucide-react";
+import { FileText, ImageOff } from "lucide-react";
+import { InlineLoading, ListState } from "@/components/ui/ListState";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import { useArtifactContent } from "@/hooks/useArtifacts";
 import { artifactUrl } from "@/lib/api";
@@ -101,21 +102,13 @@ export default function ArtifactViewerDialog({
     }
 
     // Loading / error states for text content
-    if (isLoading) {
+    if (isLoading || isError) {
       return (
-        <div className="flex items-center gap-2 rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
-          <Loader2 className="h-3 w-3 animate-spin" />
-          Loading...
-        </div>
-      );
-    }
-
-    if (isError) {
-      return (
-        <div className="flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
-          <AlertCircle className="h-3 w-3" />
-          Failed to load file content.
-        </div>
+        <ListState
+          status={isLoading ? "loading" : "error"}
+          loading={<InlineLoading label="Loading..." />}
+          error="Failed to load file content."
+        />
       );
     }
 

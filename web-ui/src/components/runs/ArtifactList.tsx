@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, FileText, Loader2 } from "lucide-react";
+import { ChevronDown, ChevronRight, FileText } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { InlineLoading } from "@/components/ui/ListState";
 import TruncatedText from "@/components/ui/TruncatedText";
 import { useArtifactsForGroups } from "@/hooks/useArtifacts";
 import ArtifactViewerDialog from "./ArtifactViewerDialog";
@@ -30,12 +31,7 @@ export default function ArtifactList({ runId, groups }: ArtifactListProps) {
   const isAnyLoading = queries.some((q) => q.isLoading);
 
   if (isAnyLoading) {
-    return (
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <Loader2 className="h-3 w-3 animate-spin" />
-        Loading artifacts...
-      </div>
-    );
+    return <InlineLoading label="Loading artifacts..." />;
   }
 
   const flatArtifacts: FlatArtifact[] = [];

@@ -14,6 +14,7 @@ import { useActivityFeed } from "@/hooks/useActivityFeed";
 import { showMutationToast } from "@/lib/toast-messages";
 import { BOARD_LANES, DONE_DROP_REFUSED, boardDrop, boardLane, groupByLane } from "@/lib/boardLanes";
 import { parseFocusParams, focusToSearchParamsInit } from "@/lib/roadmapFocus";
+import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
 import BoardColumn from "@/components/roadmap/BoardColumn";
@@ -29,7 +30,8 @@ import { Separator } from "@/components/ui/separator";
  */
 export default function RoadmapBoardPage() {
   const [readyOnly, setReadyOnly] = useState(false);
-  const { data: pageData, isLoading } = useEpics(undefined, EPIC_BOARD_PAGINATION, readyOnly);
+  const boardQuery = useEpics(undefined, EPIC_BOARD_PAGINATION, readyOnly);
+  const { data: pageData, refetch } = boardQuery;
   const updateStage = useUpdateEpicStage(readyOnly);
   const { addEntry } = useActivityFeed();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -110,15 +112,18 @@ export default function RoadmapBoardPage() {
         <RoadmapReadyToggle checked={readyOnly} onChange={setReadyOnly} />
       </PageHeader>
 
-      {isLoading && (
-        <div className="mt-4 flex flex-1 gap-4">
-          {BOARD_LANES.map((c) => (
-            <Skeleton key={c.lane} className="h-full flex-1" />
-          ))}
-        </div>
-      )}
-
-      {!isLoading && (
+      <ListState
+        status={listStatus(boardQuery, false)}
+        error="Failed to load the board."
+        onRetry={() => void refetch()}
+        loading={
+          <div className="mt-4 flex flex-1 gap-4">
+            {BOARD_LANES.map((c) => (
+              <Skeleton key={c.lane} className="h-full flex-1" />
+            ))}
+          </div>
+        }
+      >
         <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
           <div data-testid="roadmap-board" className="mt-4 flex flex-1 gap-4 overflow-x-auto">
             {BOARD_LANES.map((c) => (
@@ -136,7 +141,7 @@ export default function RoadmapBoardPage() {
             ))}
           </div>
         </DndContext>
-      )}
+      </ListState>
     </div>
   );
 }

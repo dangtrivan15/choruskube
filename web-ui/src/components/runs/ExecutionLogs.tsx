@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { format } from "date-fns";
-import { Loader2 } from "lucide-react";
 import { useNodeLogs } from "@/hooks/useRuns";
+import { InlineLoading, ListState, listStatus } from "@/components/ui/ListState";
 import { logLevelStyle } from "@/lib/logLevelStyles";
 import { cn } from "@/lib/utils";
 
@@ -16,7 +16,8 @@ export default function ExecutionLogs({
   nodeExecId,
   isActive,
 }: ExecutionLogsProps) {
-  const { data: logs, isLoading } = useNodeLogs(runId, nodeExecId, isActive);
+  const logsQuery = useNodeLogs(runId, nodeExecId, isActive);
+  const { data: logs, refetch } = logsQuery;
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -25,20 +26,16 @@ export default function ExecutionLogs({
     }
   }, [logs]);
 
-  if (isLoading) {
+  const status = listStatus(logsQuery, !logs || logs.length === 0);
+  if (!logs || status !== "ready") {
     return (
-      <div className="flex items-center justify-center py-8 text-muted-foreground">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-        Loading logs...
-      </div>
-    );
-  }
-
-  if (!logs || logs.length === 0) {
-    return (
-      <p className="py-4 text-center text-sm text-muted-foreground">
-        No logs available.
-      </p>
+      <ListState
+        status={status === "ready" ? "empty" : status}
+        loading={<InlineLoading label="Loading logs..." />}
+        error="Failed to load logs."
+        onRetry={() => void refetch()}
+        empty={{ variant: "inline", className: "py-4 text-center", title: "No logs available." }}
+      />
     );
   }
 

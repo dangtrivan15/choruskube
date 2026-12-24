@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, CircleCheck } from "lucide-react";
 import { useStories } from "@/hooks/useStories";
 import type { EpicResponse } from "@/lib/types";
 import { Card, CardHeader, CardContent } from "@/components/ui/card";
+import EmptyState from "@/components/ui/EmptyState";
 import { Skeleton } from "@/components/ui/skeleton";
 import ReadinessBadge from "@/components/roadmap/ReadinessBadge";
 import PriorityBadge from "@/components/roadmap/PriorityBadge";
@@ -194,7 +195,7 @@ export default function EpicBoardCard({
             </div>
           ))}
           {stories && stories.length === 0 && (
-            <p className="text-xs text-muted-foreground">No stories yet.</p>
+            <EmptyState variant="inline" className="text-xs" title="No stories yet." />
           )}
         </CardContent>
       )}

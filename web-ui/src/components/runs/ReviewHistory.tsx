@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { format } from "date-fns";
-import { ChevronDown, ChevronRight, Loader2 } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { useReviewHistory } from "@/hooks/useRuns";
 import { Badge } from "@/components/ui/badge";
+import { InlineLoading, ListState, listStatus } from "@/components/ui/ListState";
 import { cn } from "@/lib/utils";
 import ReviewDetailDialog, { decisionBadgeClass } from "./ReviewDetailDialog";
 import type { ReviewHistoryResponse } from "@/lib/types";
@@ -41,26 +42,23 @@ export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) 
   const [isExpanded, setIsExpanded] = useState(true);
   const [selectedReview, setSelectedReview] =
     useState<ReviewHistoryResponse | null>(null);
-  const { data: history, isLoading } = useReviewHistory(runId, loopGroup);
+  const historyQuery = useReviewHistory(runId, loopGroup);
+  const { data: history, refetch } = historyQuery;
 
   if (!loopGroup) {
     return null;
   }
 
-  if (isLoading) {
+  const status = listStatus(historyQuery, !history || history.length === 0);
+  if (!history || status !== "ready") {
     return (
-      <div className="flex items-center justify-center py-4 text-muted-foreground">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-        Loading review history...
-      </div>
-    );
-  }
-
-  if (!history || history.length === 0) {
-    return (
-      <p className="py-2 text-sm text-muted-foreground">
-        No prior reviews for this loop group.
-      </p>
+      <ListState
+        status={status === "ready" ? "empty" : status}
+        loading={<InlineLoading label="Loading review history..." />}
+        error="Failed to load review history."
+        onRetry={() => void refetch()}
+        empty={{ variant: "inline", className: "py-2", title: "No prior reviews for this loop group." }}
+      />
     );
   }
 

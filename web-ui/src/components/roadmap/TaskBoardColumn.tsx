@@ -1,4 +1,5 @@
 import { useDroppable } from "@dnd-kit/core";
+import EmptyState from "@/components/ui/EmptyState";
 import type { TaskResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import TaskBoardCard from "./TaskBoardCard";
@@ -41,9 +42,11 @@ export default function TaskBoardColumn({ status, label, tasks }: Props) {
           <TaskBoardCard key={task.id} task={task} />
         ))}
         {tasks.length === 0 && (
-          <div className="rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground">
-            No tasks
-          </div>
+          <EmptyState
+            variant="compact"
+            data-testid={`board-column-empty-${status}`}
+            title="No tasks"
+          />
         )}
       </div>
     </div>

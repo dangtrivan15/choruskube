@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useTasks } from "@/hooks/useTasks";
 import type { StoryResponse } from "@/lib/types";
 import { Card, CardHeader, CardContent } from "@/components/ui/card";
+import EmptyState from "@/components/ui/EmptyState";
 import { Skeleton } from "@/components/ui/skeleton";
 import ReadinessBadge from "@/components/roadmap/ReadinessBadge";
 import PriorityBadge from "@/components/roadmap/PriorityBadge";
@@ -135,7 +136,7 @@ export default function StoryBoardCard({ story }: Props) {
             </div>
           ))}
           {tasks && tasks.length === 0 && (
-            <p className="text-xs text-muted-foreground">No tasks yet.</p>
+            <EmptyState variant="inline" className="text-xs" title="No tasks yet." />
           )}
         </CardContent>
       )}
