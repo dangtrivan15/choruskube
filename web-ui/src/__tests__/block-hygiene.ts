@@ -36,7 +36,6 @@ export const ACCEPTED_BUTTON_EXCEPTIONS: AcceptedBlockException[] = [
   { file: "src/components/repo-groups/RepoDependencyGraph.tsx", reason: "A canvas hit area." },
   { file: "src/components/roadmap/RoadmapViewControls.tsx", reason: "The disabled twin of a chip link, sharing its variants." },
   { file: "src/components/runs/ArtifactViewerDialog.tsx", reason: "File-switcher chips." },
-  { file: "src/components/layout/Sidebar.tsx", reason: "Frame chrome, replaced by the top bar." },
   { file: "src/components/OrgPicker.tsx", reason: "An auth-only chooser outside the app frame." },
 ];
 

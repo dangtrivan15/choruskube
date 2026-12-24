@@ -137,9 +137,8 @@ export class RoadmapPage {
     // toolbar only.
     this.milestoneFilter = page.getByTestId("milestone-filter");
     // Toolbar link to the Milestone management page (/roadmap/milestones). A Milestone is a
-    // fourth entity rather than a hierarchy level, so it stays a standalone link beside the
-    // ticket-type/view control rather than joining either of its axes; Milestones has no sidebar
-    // entry either (see Sidebar.tsx's precedent).
+    // fourth entity, not a hierarchy level, so it is a standalone link beside the view control
+    // and has no nav entry either.
     this.milestonesLink = page.getByTestId("roadmap-milestones-link");
     // Shared Roadmap header control — this page is Epics x List.
     this.viewControls = new RoadmapViewControls(page);

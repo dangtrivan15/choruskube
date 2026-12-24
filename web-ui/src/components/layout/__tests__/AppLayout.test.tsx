@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { useState } from "react";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -18,8 +18,19 @@ vi.mock("@/hooks/usePendingGates", () => ({
   usePendingGatesCount: vi.fn().mockReturnValue({ data: { count: 0 } }),
 }));
 
+const mockPendingGatesSubscription = vi.fn();
 vi.mock("@/hooks/usePendingGatesSubscription", () => ({
-  usePendingGatesSubscription: vi.fn(),
+  usePendingGatesSubscription: () => mockPendingGatesSubscription(),
+}));
+
+vi.mock("@/components/AuthProvider", () => ({
+  useAuth: () => ({
+    authenticated: true,
+    organizationId: "org-1",
+    organizationSlug: "acme-corp",
+    memberships: [{ id: "org-1", slug: "acme-corp", displayName: "Acme Corp" }],
+    actingAsPlatformAdmin: false,
+  }),
 }));
 
 const mockUseMobileBreakpoint = vi.fn().mockReturnValue(false);
@@ -82,13 +93,91 @@ describe("AppLayout", () => {
   beforeEach(() => {
     queryClient = createQueryClient();
     vi.clearAllMocks();
+    localStorage.clear();
     mockUseMobileBreakpoint.mockReturnValue(false);
   });
 
-  it("renders the layout with sidebar and main content", () => {
+  it("renders the frame and the page", () => {
     renderAppLayout(queryClient);
     expect(screen.getByText("ChorusKube")).toBeInTheDocument();
     expect(screen.getByText("Runs Page")).toBeInTheDocument();
+  });
+
+  it("the frame has no h1 of its own", () => {
+    renderAppLayout(queryClient);
+    expect(screen.queryAllByRole("heading", { level: 1 })).toEqual([]);
+    expect(screen.getByText("ChorusKube")).toBeInTheDocument();
+  });
+
+  it("wide: one closed overlay menu in the bar", () => {
+    renderAppLayout(queryClient);
+    expect(screen.getByTestId("frame-menu-button")).toBeInTheDocument();
+    expect(screen.queryByTestId("mobile-menu-button")).not.toBeInTheDocument();
+    const nav = screen.getByTestId("app-nav");
+    expect(nav).toHaveAttribute("data-variant", "overlay");
+    expect(nav).not.toHaveAttribute("data-open");
+    expect(screen.getAllByRole("navigation", { hidden: true, name: "Main" })).toHaveLength(1);
+    expect(document.querySelectorAll("#app-nav")).toHaveLength(1);
+  });
+
+  it("hovering the menu button opens the menu", async () => {
+    const user = userEvent.setup();
+    renderAppLayout(queryClient);
+    await user.hover(screen.getByTestId("frame-menu-button"));
+    expect(screen.getByTestId("app-nav")).toHaveAttribute("data-open");
+  });
+
+  it("clicking the menu button docks the rail and shifts the sheet, and the pin survives a remount", async () => {
+    const user = userEvent.setup();
+    const first = renderAppLayout(queryClient);
+    const main = screen.getByText("Runs Page").closest("main");
+    expect(main).toHaveClass("mx-2");
+    expect(main).not.toHaveClass("ml-0");
+    await user.click(screen.getByTestId("frame-menu-button"));
+    expect(screen.getByTestId("app-nav")).toHaveAttribute("data-variant", "rail");
+    expect(document.querySelectorAll("#app-nav")).toHaveLength(1);
+    expect(main).toHaveClass("ml-0");
+    expect(main).not.toHaveClass("mx-2");
+    expect(localStorage.getItem("nav-pinned")).toBe("true");
+    first.unmount();
+    renderAppLayout(queryClient);
+    expect(screen.getByTestId("app-nav")).toHaveAttribute("data-variant", "rail");
+  });
+
+  it("a click inside the open overlay closes it at once", async () => {
+    const user = userEvent.setup();
+    renderAppLayout(queryClient);
+    await user.hover(screen.getByTestId("frame-menu-button"));
+    expect(screen.getByTestId("app-nav")).toHaveAttribute("data-open");
+    await user.click(screen.getByTestId("nav-runs"));
+    const nav = screen.getByTestId("app-nav");
+    expect(nav).not.toHaveAttribute("data-open");
+    expect(nav).toHaveAttribute("data-instant");
+  });
+
+  it("narrow: the drawer holds the nav and the org, and a stored pin is ignored", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("nav-pinned", "true");
+    mockUseMobileBreakpoint.mockReturnValue(true);
+    renderAppLayout(queryClient);
+    expect(screen.queryByTestId("app-nav")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("frame-menu-button")).not.toBeInTheDocument();
+    await user.click(screen.getByTestId("mobile-menu-button"));
+    const navs = await screen.findAllByTestId("app-nav");
+    expect(navs).toHaveLength(1);
+    expect(navs[0]).toHaveAttribute("data-variant", "drawer");
+    expect(document.querySelectorAll("#app-nav")).toHaveLength(1);
+    expect(within(navs[0]).getByTestId("sidebar-active-org")).toBeInTheDocument();
+    expect(localStorage.getItem("nav-pinned")).toBe("true");
+  });
+
+  it("subscribes to pending gates once per tier", () => {
+    renderAppLayout(queryClient);
+    expect(mockPendingGatesSubscription).toHaveBeenCalled();
+    mockPendingGatesSubscription.mockClear();
+    mockUseMobileBreakpoint.mockReturnValue(true);
+    renderAppLayout(queryClient);
+    expect(mockPendingGatesSubscription).toHaveBeenCalled();
   });
 
   it("opens command palette on Ctrl+K and shows cached runs from PageResponse", async () => {
@@ -192,35 +281,6 @@ describe("AppLayout", () => {
 
     // Should still find runs via prefix match even with non-default query key
     expect(screen.getByText("Filtered Run")).toBeInTheDocument();
-  });
-
-  // -------------------------------------------------------------------------
-  // Mobile layout tests
-  // -------------------------------------------------------------------------
-
-  it("renders hamburger button on mobile", () => {
-    mockUseMobileBreakpoint.mockReturnValue(true);
-    renderAppLayout(queryClient);
-
-    expect(screen.getByTestId("mobile-menu-button")).toBeInTheDocument();
-  });
-
-  it("sidebar is not visible by default on mobile", () => {
-    mockUseMobileBreakpoint.mockReturnValue(true);
-    renderAppLayout(queryClient);
-
-    // Navigation items should not be visible without opening the drawer
-    // (the drawer is closed by default)
-    expect(screen.queryByTestId("nav-runs")).not.toBeInTheDocument();
-  });
-
-  it("desktop layout does not render hamburger button", () => {
-    mockUseMobileBreakpoint.mockReturnValue(false);
-    renderAppLayout(queryClient);
-
-    expect(screen.queryByTestId("mobile-menu-button")).not.toBeInTheDocument();
-    // Sidebar is always visible on desktop
-    expect(screen.getByText("ChorusKube")).toBeInTheDocument();
   });
 
   // -------------------------------------------------------------------------

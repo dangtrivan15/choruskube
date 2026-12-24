@@ -20,10 +20,6 @@ vi.mock("@/hooks/useRuns", () => ({
   useReviewHistory: vi.fn(() => ({ data: [], isLoading: false })),
 }));
 
-vi.mock("@/hooks/usePendingGatesSubscription", () => ({
-  usePendingGatesSubscription: vi.fn(),
-}));
-
 vi.mock("@/hooks/useArtifacts", () => ({
   useArtifacts: vi.fn(() => ({
     data: [],

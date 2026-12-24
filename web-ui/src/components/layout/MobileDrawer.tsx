@@ -22,7 +22,7 @@ export default function MobileDrawer({ open, onOpenChange, children }: MobileDra
             Navigation menu
           </DialogPrimitive.Title>
           <DialogPrimitive.Description className="sr-only">
-            Main navigation sidebar
+            Main navigation
           </DialogPrimitive.Description>
           {children}
         </DialogPrimitive.Popup>
