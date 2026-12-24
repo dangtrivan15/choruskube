@@ -30,6 +30,22 @@ func withWorkflowRunID(t *testing.T, runID uuid.UUID) context.Context {
 	return context.Background()
 }
 
+// withActivityIdentity is withWorkflowRunID extended to also pin the Temporal workflow
+// execution's run id and the activity's own id -- the two further inputs executionLogID derives
+// a WriteExecutionLog retry's stable log id from.
+func withActivityIdentity(t *testing.T, runID uuid.UUID, workflowExecutionRunID, activityID string) context.Context {
+	t.Helper()
+	prev := activityInfo
+	activityInfo = func(context.Context) temporalactivity.Info {
+		return temporalactivity.Info{
+			WorkflowExecution: workflow.Execution{ID: workflowIDPrefix + runID.String(), RunID: workflowExecutionRunID},
+			ActivityID:        activityID,
+		}
+	}
+	t.Cleanup(func() { activityInfo = prev })
+	return context.Background()
+}
+
 // TestGuardRunRejectsAForeignRunThroughARealActivityContext exercises guardRun via a genuine
 // Temporal activity context (not the withWorkflowRunID seam) to prove the guard wired into
 // UpdateWorkflowRunStatus actually fires: the SDK test harness always assigns a fixed
