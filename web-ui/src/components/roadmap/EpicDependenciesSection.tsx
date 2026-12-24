@@ -104,7 +104,6 @@ export default function EpicDependenciesSection({ epicId }: { epicId: string }) 
         loading={<Skeleton className="h-16 w-full" />}
         error="Failed to load dependencies."
         onRetry={() => void dependencies.refetch()}
-        empty={{ variant: "inline", title: "" }}
       >
         <div className="grid gap-4 sm:grid-cols-2">
           {SIDES.map((side) => {

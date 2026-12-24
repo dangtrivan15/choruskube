@@ -98,7 +98,6 @@ export default function BlockingChainSection({ chain, isLoading, isError = false
           error="Failed to load the blocking chain."
           errorTestId="roadmap-blocking-chain-error"
           onRetry={onRetry}
-          empty={{ variant: "inline", title: "" }}
         />
       </div>
     );

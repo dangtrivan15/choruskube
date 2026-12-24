@@ -45,7 +45,8 @@ export interface ListStateProps {
   error?: string;
   onRetry?: () => void;
   errorTestId?: string;
-  empty: EmptyStateProps;
+  // Omit when an empty list shows nothing at all.
+  empty?: EmptyStateProps;
   children?: ReactNode;
 }
 
@@ -105,6 +106,6 @@ export function ListState({
       </div>
     );
   }
-  if (status === "empty") return <EmptyState {...empty} />;
+  if (status === "empty") return empty ? <EmptyState {...empty} /> : null;
   return <>{children}</>;
 }

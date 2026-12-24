@@ -57,6 +57,13 @@ describe("ListState", () => {
   });
 });
 
+describe("ListState without an empty state", () => {
+  it("renders nothing when empty and no empty prop is given", () => {
+    const { container } = render(<ListState status="empty" />);
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
 describe("InlineLoading", () => {
   it("is a status with its label", () => {
     render(<InlineLoading label="Loading logs..." data-testid="il" />);
