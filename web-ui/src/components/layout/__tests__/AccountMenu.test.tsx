@@ -1,0 +1,121 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { renderWithProviders } from "@/__tests__/test-utils";
+import AccountMenu from "@/components/layout/AccountMenu";
+
+vi.mock("@/lib/oidc", () => ({
+  isAuthEnabled: vi.fn(() => false),
+  login: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("@/components/AuthProvider", () => ({
+  useAuth: vi.fn(),
+}));
+
+import { useAuth } from "@/components/AuthProvider";
+import { isAuthEnabled } from "@/lib/oidc";
+
+const mockUseAuth = useAuth as ReturnType<typeof vi.fn>;
+const mockIsAuthEnabled = isAuthEnabled as ReturnType<typeof vi.fn>;
+
+const baseAuth = {
+  authenticated: false,
+  username: undefined,
+  role: null,
+  logout: vi.fn(),
+};
+
+describe("AccountMenu", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockIsAuthEnabled.mockReturnValue(false);
+    mockUseAuth.mockReturnValue(baseAuth);
+  });
+
+  it("renders nothing unauthenticated", () => {
+    const { container } = renderWithProviders(<AccountMenu />);
+
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("renders nothing when authenticated without a username", () => {
+    mockUseAuth.mockReturnValue({ ...baseAuth, authenticated: true });
+
+    renderWithProviders(<AccountMenu />);
+
+    expect(screen.queryByTestId("account-menu-trigger")).not.toBeInTheDocument();
+  });
+
+  it("the trigger is named for the account", () => {
+    mockUseAuth.mockReturnValue({ ...baseAuth, authenticated: true, username: "jdoe" });
+
+    renderWithProviders(<AccountMenu />);
+
+    expect(screen.getByRole("button", { name: "Account: jdoe" })).toBe(screen.getByTestId("account-menu-trigger"));
+  });
+
+  it("shows role badge with correct text when auth is enabled, on the closed trigger", () => {
+    mockIsAuthEnabled.mockReturnValue(true);
+    mockUseAuth.mockReturnValue({ ...baseAuth, authenticated: true, username: "jdoe", role: "operator" });
+
+    renderWithProviders(<AccountMenu />);
+
+    const badge = screen.getByTestId("sidebar-role-badge");
+    expect(badge).toHaveTextContent("Operator");
+    expect(screen.getByTestId("account-menu-trigger")).toContainElement(badge);
+  });
+
+  it("does not show role badge when auth is disabled", () => {
+    mockUseAuth.mockReturnValue({ ...baseAuth, authenticated: true, username: "jdoe", role: "org-admin" });
+
+    renderWithProviders(<AccountMenu />);
+
+    expect(screen.queryByTestId("sidebar-role-badge")).not.toBeInTheDocument();
+  });
+
+  it("shows admin badge for org-admin", () => {
+    mockIsAuthEnabled.mockReturnValue(true);
+    mockUseAuth.mockReturnValue({ ...baseAuth, authenticated: true, username: "admin-user", role: "org-admin" });
+
+    renderWithProviders(<AccountMenu />);
+
+    expect(screen.getByTestId("sidebar-role-badge")).toHaveTextContent("Admin");
+  });
+
+  it("shows viewer badge", () => {
+    mockIsAuthEnabled.mockReturnValue(true);
+    mockUseAuth.mockReturnValue({ ...baseAuth, authenticated: true, username: "viewer-user", role: "viewer" });
+
+    renderWithProviders(<AccountMenu />);
+
+    expect(screen.getByTestId("sidebar-role-badge")).toHaveTextContent("Viewer");
+  });
+
+  it("Logout, named and titled Logout, calls logout", async () => {
+    const user = userEvent.setup();
+    const logout = vi.fn();
+    mockUseAuth.mockReturnValue({ ...baseAuth, authenticated: true, username: "jdoe", logout });
+
+    renderWithProviders(<AccountMenu />);
+
+    await user.click(screen.getByTestId("account-menu-trigger"));
+    const item = screen.getByRole("menuitem", { name: "Logout" });
+    expect(item).toHaveAttribute("title", "Logout");
+    await user.click(item);
+
+    expect(logout).toHaveBeenCalledTimes(1);
+  });
+
+  it("the open menu leads with the username as a non-interactive row", async () => {
+    const user = userEvent.setup();
+    mockUseAuth.mockReturnValue({ ...baseAuth, authenticated: true, username: "jdoe" });
+
+    renderWithProviders(<AccountMenu />);
+
+    await user.click(screen.getByTestId("account-menu-trigger"));
+
+    expect(screen.queryByRole("menuitem", { name: "jdoe" })).not.toBeInTheDocument();
+    expect(screen.getAllByText("jdoe").length).toBeGreaterThan(0);
+  });
+});
