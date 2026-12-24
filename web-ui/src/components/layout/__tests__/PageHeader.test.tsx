@@ -30,4 +30,42 @@ describe("PageHeader", () => {
     const outerDiv = container.firstElementChild!;
     expect(outerDiv.children).toHaveLength(1);
   });
+
+  it("the title is the page title type and wraps", () => {
+    render(<PageHeader title="T" data-testid="t" />);
+    const h1 = screen.getByTestId("t");
+    expect(h1).toHaveClass("text-[19px]", "font-[650]", "tracking-[-0.01em]", "break-words");
+    expect(h1).not.toHaveClass("min-w-0");
+  });
+
+  it("actions top-align beside the title", () => {
+    const { container } = render(
+      <PageHeader title="T">
+        <button>Go</button>
+      </PageHeader>,
+    );
+    const row = container.firstElementChild!;
+    expect(row).toHaveClass("md:items-start");
+    expect(row).not.toHaveClass("md:items-center");
+  });
+
+  it("breadcrumb renders above the title row and meta below it", () => {
+    const { container } = render(
+      <PageHeader title="T" breadcrumb={<a href="/x">Back</a>} meta={<span>Fact</span>} />,
+    );
+    const crumb = container.querySelector('[data-slot="page-header-breadcrumb"]')!;
+    const row = container.querySelector('[data-slot="page-header-row"]')!;
+    const meta = container.querySelector('[data-slot="page-header-meta"]')!;
+    expect(container.firstElementChild).toHaveAttribute("data-slot", "page-header");
+    expect(crumb).toHaveTextContent("Back");
+    expect(meta).toHaveTextContent("Fact");
+    expect(crumb.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row.compareDocumentPosition(meta) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("without breadcrumb or meta the root is the title row", () => {
+    const { container } = render(<PageHeader title="T" />);
+    expect(container.firstElementChild).toHaveAttribute("data-slot", "page-header-row");
+    expect(container.querySelector('[data-slot="page-header"]')).toBeNull();
+  });
 });

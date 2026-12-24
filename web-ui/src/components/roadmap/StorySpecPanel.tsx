@@ -42,7 +42,7 @@ export default function StorySpecPanel({ story }: StorySpecPanelProps) {
   return (
     <section data-testid="story-spec-panel" className="pt-4 space-y-4">
       <SectionHeading
-        as="h3"
+        as="h2"
         variant="title"
         actions={
           current && (

@@ -316,19 +316,22 @@ function buildMarkdownComponents(
   const isProse = variant === "prose";
 
   return {
-    // Headings — prose uses document-scale sizes; card uses compact sizes.
+    // Headings render one level down: the page's own title is the one h1, so markdown starts at
+    // h2. h5 and h6 share h6, the last level there is.
     h1: ({ children }) => (
-      <h1 className="mb-2 mt-3 text-base font-bold first:mt-0">{children}</h1>
+      <h2 className="mb-2 mt-3 text-base font-bold first:mt-0">{children}</h2>
     ),
     h2: ({ children }) => (
-      <h2 className={`mb-2 mt-3 ${isProse ? "text-2xl" : "text-sm"} font-bold first:mt-0`}>{children}</h2>
+      <h3 className={`mb-2 mt-3 ${isProse ? "text-2xl" : "text-sm"} font-bold first:mt-0`}>{children}</h3>
     ),
     h3: ({ children }) => (
-      <h3 className={`mb-1 mt-2 ${isProse ? "text-xl" : "text-sm"} font-semibold first:mt-0`}>{children}</h3>
+      <h4 className={`mb-1 mt-2 ${isProse ? "text-xl" : "text-sm"} font-semibold first:mt-0`}>{children}</h4>
     ),
     h4: ({ children }) => (
-      <h4 className={`mb-1 mt-2 ${isProse ? "text-lg" : "text-xs"} font-semibold first:mt-0`}>{children}</h4>
+      <h5 className={`mb-1 mt-2 ${isProse ? "text-lg" : "text-xs"} font-semibold first:mt-0`}>{children}</h5>
     ),
+    h5: ({ children }) => <h6>{children}</h6>,
+    h6: ({ children }) => <h6>{children}</h6>,
 
     // Block elements
     p: ({ children }) => <p className="mb-2 last:mb-0">{children}</p>,

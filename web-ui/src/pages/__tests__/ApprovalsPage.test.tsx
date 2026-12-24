@@ -235,7 +235,7 @@ describe("ApprovalsPage", () => {
     // Expand the predecessor outputs
     await user.click(screen.getByText(/Previous Step Output/));
 
-    expect(screen.getByText("Analysis").tagName).toBe("H2");
+    expect(screen.getByText("Analysis").tagName).toBe("H3");
     expect(screen.getByText("3 issues").tagName).toBe("STRONG");
   });
 

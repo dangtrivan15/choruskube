@@ -9,6 +9,7 @@ import {
   PackageCheck,
 } from "lucide-react";
 import Authorized from "@/components/Authorized";
+import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
 import { BackLink } from "@/components/ui/BackLink";
 import { isTerminalRunStatus } from "@/lib/runStatus";
@@ -113,15 +114,13 @@ export default function TaskDetailPage() {
 
   return (
     <PageShell spacing="relaxed" width="narrow">
-      <BackLink to={backTo}>Back to Story</BackLink>
-
-      <div className="flex min-w-0 items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-2">
-          <LevelBadge level="task" />
-          <h2 data-testid="task-detail-title" className="text-xl font-semibold break-words">
-            {task.title}
-          </h2>
-          <div className="flex flex-wrap items-center gap-2">
+      <PageHeader
+        title={task.title}
+        data-testid="task-detail-title"
+        breadcrumb={<BackLink to={backTo}>Back to Story</BackLink>}
+        meta={
+          <>
+            <LevelBadge level="task" />
             <span data-testid="task-detail-status">
               <TaskStatusBadge status={task.status} storyRun={task.storyRun} linkRun />
             </span>
@@ -132,12 +131,12 @@ export default function TaskDetailPage() {
               <Icon className="size-3.5 shrink-0" />
               {sp.name}
             </span>
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <div data-testid="task-detail-description">
-        <SectionHeading as="h3" className="mb-2">Description</SectionHeading>
+        <SectionHeading as="h2" className="mb-2">Description</SectionHeading>
         <MarkdownViewer content={task.description} maxHeight="max-h-72" />
       </div>
 
@@ -203,7 +202,7 @@ export default function TaskDetailPage() {
       )}
 
       <div className="pt-4">
-        <SectionHeading as="h3" variant="title">
+        <SectionHeading as="h2" variant="title">
           Run History
         </SectionHeading>
         <div className="mt-4">

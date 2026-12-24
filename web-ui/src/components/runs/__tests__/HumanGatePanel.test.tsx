@@ -171,7 +171,7 @@ describe("HumanGatePanel", () => {
     };
     renderWithProviders(<HumanGatePanel {...props} />);
 
-    expect(screen.getByText("Summary").tagName).toBe("H2");
+    expect(screen.getByText("Summary").tagName).toBe("H3");
     expect(screen.getByText("bold").tagName).toBe("STRONG");
   });
 

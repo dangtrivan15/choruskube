@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Trash2, Pencil, Plus } from "lucide-react";
+import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
 import { BackLink } from "@/components/ui/BackLink";
 import { ListRow } from "@/components/ui/ListRow";
@@ -83,48 +84,48 @@ export default function StoryDetailPage() {
 
   return (
     <PageShell spacing="relaxed" width="narrow">
-      <BackLink to={`/roadmap/epics/${epicId}`}>Back to Epic</BackLink>
-
-      <div className="flex min-w-0 items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-2">
-          <LevelBadge level="story" />
-          <h2 data-testid="story-detail-title" className="text-xl font-semibold break-words">
-            {story.title}
-          </h2>
-          <div className="flex flex-wrap items-center gap-2">
-            <StageBadge stage={story.stage} data-testid="story-detail-stage" />
-            <PriorityBadge priority={story.priority} data-testid="story-detail-priority-badge" />
-            <TargetDateField value={story.targetDate} readOnly testId="story-detail-target-date" />
-            <span data-testid="story-detail-progress" className="text-sm text-muted-foreground">
-              {story.progress.doneTasks}/{story.progress.totalTasks} tasks done
-            </span>
+      <div className="flex min-w-0 flex-col gap-2">
+        <PageHeader
+          title={story.title}
+          data-testid="story-detail-title"
+          breadcrumb={<BackLink to={`/roadmap/epics/${epicId}`}>Back to Epic</BackLink>}
+          meta={
+            <>
+              <LevelBadge level="story" />
+              <StageBadge stage={story.stage} data-testid="story-detail-stage" />
+              <PriorityBadge priority={story.priority} data-testid="story-detail-priority-badge" />
+              <TargetDateField value={story.targetDate} readOnly testId="story-detail-target-date" />
+              <span data-testid="story-detail-progress">
+                {story.progress.doneTasks}/{story.progress.totalTasks} tasks done
+              </span>
+            </>
+          }
+        />
+        <Authorized require="canOperate">
+          <div className="flex items-center gap-2">
+            <span className="text-sm text-muted-foreground">Priority</span>
+            <PrioritySelect
+              value={story.priority}
+              size="sm"
+              disabled={updateStoryPriority.isPending}
+              onChange={(p) => updateStoryPriority.mutate({ id: story.id, priority: p })}
+              testId="story-detail-priority-select"
+            />
           </div>
-          <Authorized require="canOperate">
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">Priority</span>
-              <PrioritySelect
-                value={story.priority}
-                size="sm"
-                disabled={updateStoryPriority.isPending}
-                onChange={(p) => updateStoryPriority.mutate({ id: story.id, priority: p })}
-                testId="story-detail-priority-select"
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">Target date</span>
-              <TargetDateField
-                value={story.targetDate}
-                disabled={updateStoryTargetDate.isPending}
-                onChange={(targetDate) => updateStoryTargetDate.mutate({ id: story.id, targetDate })}
-                testId="story-detail-target-date-input"
-              />
-            </div>
-          </Authorized>
-        </div>
+          <div className="flex items-center gap-2">
+            <span className="text-sm text-muted-foreground">Target date</span>
+            <TargetDateField
+              value={story.targetDate}
+              disabled={updateStoryTargetDate.isPending}
+              onChange={(targetDate) => updateStoryTargetDate.mutate({ id: story.id, targetDate })}
+              testId="story-detail-target-date-input"
+            />
+          </div>
+        </Authorized>
       </div>
 
       <div data-testid="story-detail-description">
-        <SectionHeading as="h3" className="mb-2">Description</SectionHeading>
+        <SectionHeading as="h2" className="mb-2">Description</SectionHeading>
         <MarkdownViewer content={story.description} maxHeight="max-h-72" />
       </div>
 
@@ -167,7 +168,7 @@ export default function StoryDetailPage() {
 
       <div className="pt-4">
         <SectionHeading
-          as="h3"
+          as="h2"
           variant="title"
           actions={
             <>

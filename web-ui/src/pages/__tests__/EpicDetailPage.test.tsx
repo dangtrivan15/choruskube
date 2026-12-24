@@ -166,15 +166,27 @@ describe("EpicDetailPage", () => {
     expect(screen.getByTestId("epic-detail-progress")).toHaveTextContent("1/2 tasks done");
   });
 
-  it("Stories is an h3 section heading under the title, with a wrapping toolbar and no h1", () => {
+  it("Stories is an h2 section under the page's one h1, with a wrapping toolbar", () => {
     mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
     mockUseStories.mockReturnValue({ data: [], isLoading: false });
     renderWithProviders(<EpicDetailPage />);
-    expect(screen.getByRole("heading", { level: 3, name: "Stories" })).toBeInTheDocument();
-    expect(screen.queryAllByRole("heading", { level: 1 })).toHaveLength(0);
+    expect(screen.getByRole("heading", { level: 2, name: "Stories" })).toBeInTheDocument();
+    const h1s = screen.getAllByRole("heading", { level: 1 });
+    expect(h1s).toHaveLength(1);
+    expect(h1s[0]).toBe(screen.getByTestId("epic-detail-title"));
     // The toolbar wraps at phone width, or the page scrolls sideways.
     const row = screen.getByRole("heading", { name: "Stories" }).parentElement!;
     expect(row.lastElementChild!.className).toContain("flex-wrap");
+  });
+
+  it("puts the back link in the header's breadcrumb and the stage in its meta line", () => {
+    mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
+    mockUseStories.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    const crumb = document.querySelector('[data-slot="page-header-breadcrumb"]')!;
+    expect(crumb).toContainElement(screen.getByRole("link", { name: "Back to Roadmap" }));
+    const meta = document.querySelector('[data-slot="page-header-meta"]')!;
+    expect(meta).toContainElement(screen.getByTestId("epic-detail-stage"));
   });
 
   it("renders the Epic's dependencies section for this Epic", () => {
