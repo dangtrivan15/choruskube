@@ -152,6 +152,7 @@ class RunServiceRuntimeTest {
                 catalog,
                 new RuntimeCapabilityPreflight(snapshotBuilder),
                 null, // storyRunTasks
+                null,
                 null);
     }
 

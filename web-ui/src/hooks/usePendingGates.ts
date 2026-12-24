@@ -12,6 +12,7 @@ import type {
   RoadmapCandidatesDocument,
   SignalResponse,
 } from "@/lib/types";
+import { retryLostDecision } from "@/lib/clickKey";
 
 export function usePendingGates(pagination?: PaginationParams) {
   return useQuery({
@@ -43,6 +44,7 @@ export function useSignalFromDashboard() {
       files,
       editedCandidates,
       confirmedWaits,
+      clickKey,
     }: {
       runId: string;
       nodeExecId: string;
@@ -51,6 +53,7 @@ export function useSignalFromDashboard() {
       files?: File[];
       editedCandidates?: RoadmapCandidatesDocument;
       confirmedWaits?: string[];
+      clickKey?: string;
     }) => {
       let attachmentRefs: string | undefined;
       if (files && files.length > 0) {
@@ -67,8 +70,10 @@ export function useSignalFromDashboard() {
         attachmentRefs,
         ...(editedCandidates !== undefined ? { editedCandidates } : {}),
         ...(confirmedWaits !== undefined ? { confirmedWaits } : {}),
+        ...(clickKey !== undefined ? { clickKey } : {}),
       });
     },
+    retry: retryLostDecision,
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["pending-gates"] });
       addEntry(showMutationToast(decisionToastMessage(data), "success"));

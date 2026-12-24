@@ -141,6 +141,29 @@ func (s *DAGExecutorTestSuite) TestHumanDecisionUpdateAdmitsOneDecision() {
 	s.env.AssertActivityNotCalled(s.T(), "PlanGateFinalize", mock.Anything, mock.Anything)
 }
 
+// TestHumanDecisionUpdateRefusedPastItsAcceptBy: an Update the workflow first sees after its
+// accept-by time is refused, so a sender that already answered "nothing was recorded" stays right;
+// one inside its accept-by time is admitted.
+func (s *DAGExecutorTestSuite) TestHumanDecisionUpdateRefusedPastItsAcceptBy() {
+	g := s.newGateRun(3600)
+	s.intakeConfirmed = true
+	start := s.env.Now()
+	stale, fresh := start.Add(30*time.Second), start.Add(3*time.Minute)
+
+	s.expectGateOpened(g)
+	s.expectDecisionApplied(g, "approved", "", "{}")
+	late := s.updateGate(g, time.Minute, "u1", HumanDecisionUpdate{Decision: "approved", AcceptBy: &stale})
+	onTime := s.updateGate(g, 2*time.Minute, "u2", HumanDecisionUpdate{Decision: "approved", AcceptBy: &fresh})
+
+	s.runGate(g)
+
+	s.assertCompleted()
+	s.refusedBy(late, "after its accept-by time")
+	s.True(onTime.accepted)
+	s.NoError(onTime.err)
+	s.Len(s.claimedDecisions(), 1)
+}
+
 // TestHumanDecisionUpdateClaimCarriesTheDecision: the claim names the run's gate, passes the
 // decision through unchanged, and is keyed by the Update's own id on every attempt.
 func (s *DAGExecutorTestSuite) TestHumanDecisionUpdateClaimCarriesTheDecision() {

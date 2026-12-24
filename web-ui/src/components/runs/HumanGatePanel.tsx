@@ -34,6 +34,7 @@ import type {
 } from "@/lib/types";
 import type { MergeMethod } from "@/lib/mergeOnApproval";
 import { SectionHeading } from "@/components/ui/SectionHeading";
+import { newClickKey } from "@/lib/clickKey";
 
 interface PredecessorOutput {
   nodeLabel: string;
@@ -136,6 +137,7 @@ export default function HumanGatePanel({
         files,
         ...(candidateBreakdown != null ? { editedCandidates } : {}),
         ...(confirmedWaits !== undefined ? { confirmedWaits } : {}),
+        clickKey: newClickKey(),
       },
       {
         onSuccess: () => {

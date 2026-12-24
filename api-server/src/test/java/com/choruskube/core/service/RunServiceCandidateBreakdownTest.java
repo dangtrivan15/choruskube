@@ -125,6 +125,7 @@ class RunServiceCandidateBreakdownTest {
                 null, // runtimeCatalog
                 null, // runtimeCapabilityPreflight
                 null, // storyRunTasks
+                null,
                 null);
     }
 

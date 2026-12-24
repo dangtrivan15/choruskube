@@ -177,6 +177,7 @@ class RunServiceRunQuotaTest {
                                                 "anthropic", java.util.List.of("repo_sessions"))))),
                 new com.choruskube.core.runtime.RuntimeCapabilityPreflight(snapshotBuilder),
                 null, // storyRunTasks
+                null,
                 null);
     }
 

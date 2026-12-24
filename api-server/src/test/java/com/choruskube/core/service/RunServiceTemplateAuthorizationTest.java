@@ -107,6 +107,7 @@ class RunServiceTemplateAuthorizationTest {
                 null, // runtimeCatalog
                 null, // runtimeCapabilityPreflight
                 null, // storyRunTasks
+                null,
                 null);
     }
 

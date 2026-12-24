@@ -161,7 +161,8 @@ class RunServiceTest {
                 null, // runtimeCatalog
                 null, // runtimeCapabilityPreflight
                 null, // storyRunTasks
-                GateDecisionClaimServices.over(nodeExecutionClaimService));
+                GateDecisionClaimServices.over(nodeExecutionClaimService),
+                null);
     }
 
     // -----------------------------------------------------------------------

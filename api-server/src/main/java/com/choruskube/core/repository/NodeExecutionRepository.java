@@ -48,6 +48,10 @@ public interface NodeExecutionRepository
             @Param("expectedStatus") NodeExecutionStatus expectedStatus,
             @Param("newStatus") NodeExecutionStatus newStatus);
 
+    /** The row's status as stored, read past any copy of the entity already loaded in this session. */
+    @Query("select n.status from NodeExecution n where n.id = :id")
+    Optional<NodeExecutionStatus> findStatusById(@Param("id") UUID id);
+
     List<NodeExecution> findByWorkflowRunIdAndTemplateNodeId(UUID workflowRunId, UUID templateNodeId);
 
     List<NodeExecution> findByWorkflowRunIdIn(Collection<UUID> workflowRunIds);
