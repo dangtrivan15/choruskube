@@ -1,3 +1,5 @@
+> **Superseded:** the app's light theme now follows [2026-12-24---01-palette-e-flat-tiers-and-lively-motion](../../docs/decisions/2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md); this catalog is historical.
+
 # Light theme audit: core app vs. canonical Rose Pine Dawn
 
 Catalogs every place the core app's light theme deviates from the target settled in

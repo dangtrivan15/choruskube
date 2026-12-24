@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
 
@@ -8,26 +7,34 @@
 :root {
     --background: #faf4ed;
     --foreground: #575279;
-    /* Translucent card surface — Rosé Pine Dawn glass treatment so cards
-       pick up the body gradient instead of reading as opaque tiles.
-       Blur + shadow are applied globally to .bg-card below. */
-    --card: rgba(255, 255, 255, 0.55);
+    /* The opaque surface tier: bg-tint-* mixes over it, so a translucent value
+       would make every tint depend on what lies beneath.
+       See docs/decisions/2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md. */
+    --card: #fffaf3;
     --card-foreground: #575279;
-    --popover: #fffaf3;
+    --popover: #f2e9e1;
     --popover-foreground: #575279;
-    --primary: #685e87;
+    --primary: #6d5784;
     --primary-foreground: #faf4ed;
-    --secondary: #f2e9e1;
+    --primary-hover: #624c78;
+    --secondary: rgba(87,82,121,0.07);
     --secondary-foreground: #575279;
-    --muted: #f2e9e1;
-    --muted-foreground: #656083;
-    --accent: #f2e9e1;
+    --muted: rgba(87,82,121,0.07);
+    --muted-foreground: #635f7c;
+    --accent: rgba(87,82,121,0.07);
     --accent-foreground: #575279;
-    --destructive: #735779;
+    --destructive: #95475f;
     --destructive-foreground: #faf4ed;
+    --destructive-hover: #883c54;
     --border: rgba(87,82,121,0.08);
     --input: #797593;
-    --ring: #685e87;
+    --ring: #907aa9;
+    --wash: rgba(87,82,121,0.07);
+    --wash-strong: rgba(87,82,121,0.12);
+    --well: rgba(87,82,121,0.04);
+    --backdrop: rgba(25,23,36,0.22);
+    --elevation-sheet: 0 1px 2px rgba(87,82,121,0.05), 0 10px 30px -14px rgba(87,82,121,0.18);
+    --elevation-overlay: 0 1px 3px rgba(87,82,121,0.08), 0 18px 48px -16px rgba(87,82,121,0.32);
     --chart-1: #56949f;
     --chart-2: #907aa9;
     --chart-3: #d7827e;
@@ -37,25 +44,18 @@
     --radius: 0.625rem;
     --sidebar: #fffaf3;
     --sidebar-foreground: #575279;
-    --sidebar-primary: #685e87;
+    --sidebar-primary: #6d5784;
     --sidebar-primary-foreground: #faf4ed;
-    --sidebar-accent: #f2e9e1;
+    --sidebar-accent: #f2ebea;
     --sidebar-accent-foreground: #575279;
     --sidebar-border: rgba(87,82,121,0.08);
-    --sidebar-ring: #685e87;
+    --sidebar-ring: #907aa9;
     --status-success: #56949f;
     --status-error: #b4637a;
     --status-info: #286983;
     --status-warning: #ea9d34;
-    --status-accent: #907aa9;
+    --status-accent: #797593;
     --status-neutral: #797593;
-    /* Glass surface tokens — Rosé Pine Dawn translucent overlays that let the
-       body gradient show through. Use these on shell chrome (sidebar,
-       navbar) and decorative pills, NOT on dense data surfaces where
-       readability matters. */
-    --surface-glass: rgba(255, 255, 255, 0.65);
-    --surface-glass-strong: rgba(255, 255, 255, 0.78);
-    --surface-glass-border: rgba(144, 122, 169, 0.20);
 }
 
 .dark {
@@ -63,21 +63,29 @@
     --foreground: #e0def4;
     --card: #1f1d2e;
     --card-foreground: #e0def4;
-    --popover: #1f1d2e;
+    --popover: #26233a;
     --popover-foreground: #e0def4;
     --primary: #c4a7e7;
     --primary-foreground: #191724;
-    --secondary: #26233a;
+    --primary-hover: #d1b4f4;
+    --secondary: rgba(224,222,244,0.07);
     --secondary-foreground: #e0def4;
-    --muted: #26233a;
-    --muted-foreground: #908caa;
-    --accent: #26233a;
+    --muted: rgba(224,222,244,0.07);
+    --muted-foreground: #9b97b5;
+    --accent: rgba(224,222,244,0.07);
     --accent-foreground: #e0def4;
-    --destructive: #eb6f92;
+    --destructive: #f07497;
     --destructive-foreground: #191724;
+    --destructive-hover: #fe81a3;
     --border: #403d52;
-    --input: #6e6a86;
+    --input: #74708c;
     --ring: #c4a7e7;
+    --wash: rgba(224,222,244,0.07);
+    --wash-strong: rgba(224,222,244,0.12);
+    --well: rgba(224,222,244,0.05);
+    --backdrop: rgba(0,0,0,0.45);
+    --elevation-sheet: none;
+    --elevation-overlay: 0 1px 3px rgba(0,0,0,0.3), 0 18px 48px -16px rgba(0,0,0,0.6);
     --chart-1: #9ccfd8;
     --chart-2: #c4a7e7;
     --chart-3: #ebbcba;
@@ -88,7 +96,7 @@
     --sidebar-foreground: #e0def4;
     --sidebar-primary: #c4a7e7;
     --sidebar-primary-foreground: #191724;
-    --sidebar-accent: #26233a;
+    --sidebar-accent: #38324a;
     --sidebar-accent-foreground: #e0def4;
     --sidebar-border: #403d52;
     --sidebar-ring: #c4a7e7;
@@ -96,12 +104,8 @@
     --status-error: #eb6f92;
     --status-info: #31748f;
     --status-warning: #f6c177;
-    --status-accent: #c4a7e7;
+    --status-accent: #908caa;
     --status-neutral: #908caa;
-    /* Dark-mode glass: translucent rosepine overlay with subtle iris border. */
-    --surface-glass: rgba(38, 35, 58, 0.55);
-    --surface-glass-strong: rgba(38, 35, 58, 0.70);
-    --surface-glass-border: rgba(196, 167, 231, 0.15);
 }
 
 @theme inline {
@@ -125,6 +129,7 @@
     --color-border: var(--border);
     --color-destructive: var(--destructive);
     --color-destructive-foreground: var(--destructive-foreground);
+    --color-destructive-hover: var(--destructive-hover);
     --color-accent-foreground: var(--accent-foreground);
     --color-accent: var(--accent);
     --color-muted-foreground: var(--muted-foreground);
@@ -133,6 +138,7 @@
     --color-secondary: var(--secondary);
     --color-primary-foreground: var(--primary-foreground);
     --color-primary: var(--primary);
+    --color-primary-hover: var(--primary-hover);
     --color-popover-foreground: var(--popover-foreground);
     --color-popover: var(--popover);
     --color-card-foreground: var(--card-foreground);
@@ -145,9 +151,12 @@
     --color-status-warning: var(--status-warning);
     --color-status-accent: var(--status-accent);
     --color-status-neutral: var(--status-neutral);
-    --color-surface-glass: var(--surface-glass);
-    --color-surface-glass-strong: var(--surface-glass-strong);
-    --color-surface-glass-border: var(--surface-glass-border);
+    --color-wash: var(--wash);
+    --color-wash-strong: var(--wash-strong);
+    --color-well: var(--well);
+    --color-backdrop: var(--backdrop);
+    --shadow-sheet: var(--elevation-sheet);
+    --shadow-overlay: var(--elevation-overlay);
     --radius-sm: calc(var(--radius) * 0.6);
     --radius-md: calc(var(--radius) * 0.8);
     --radius-lg: var(--radius);
@@ -157,13 +166,14 @@
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* Mixed over the opaque --popover so a tint reads the same over any glass or gradient.
-   status-contrast.test.ts parses these two rules to compute tint contrast. */
+/* Mixed over the opaque surface (--card) so a tint is one solid colour on any tier;
+   status-contrast.test.ts parses these two rules to compute tint contrast.
+   See docs/decisions/2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md. */
 @utility bg-tint-* {
-  background-color: color-mix(in srgb, --value(--color-*) 15%, var(--popover));
+  background-color: color-mix(in srgb, --value(--color-*) 15%, var(--card));
 }
 @utility bg-tint-strong-* {
-  background-color: color-mix(in srgb, --value(--color-*) 25%, var(--popover));
+  background-color: color-mix(in srgb, --value(--color-*) 25%, var(--card));
 }
 
 @layer base {
@@ -179,31 +189,10 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     }
-}
-
-/* Light-mode: Rosé Pine Dawn gradient canvas */
-/* text-control-contrast.test.ts models this gradient's tints and stops as
-   constants to compute the darkest canvas floor — edit both together. */
-html:not(.dark) body {
-  background:
-    radial-gradient(ellipse 70% 50% at 15% 20%, rgba(144,122,169,0.08), transparent 70%),
-    radial-gradient(ellipse 60% 50% at 88% 75%, rgba(86,148,159,0.06), transparent 70%),
-    radial-gradient(ellipse 50% 40% at 50% 50%, rgba(234,157,52,0.06), transparent 70%),
-    linear-gradient(145deg, #faf4ed 0%, #f4ede8 45%, #f2e9e1 100%);
-  background-attachment: fixed;
-}
-
-/* Light-mode: dot-grid texture overlay */
-html:not(.dark) body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: -1;
-  background-image: radial-gradient(circle at 1px 1px, rgba(87,82,121,0.08) 1px, transparent 1px);
-  background-size: 24px 24px;
-  -webkit-mask-image: radial-gradient(ellipse at center, black 0%, transparent 90%);
-          mask-image: radial-gradient(ellipse at center, black 0%, transparent 90%);
+  :where(:focus-visible) {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
 }
 
 /* Subtle scrollbars — thin, theme-tinted, hover-darken. Replaces heavy
@@ -241,28 +230,6 @@ html:not(.dark) body::before {
   background: transparent;
 }
 
-/* Card surface — translucent card that picks up the body gradient, with a
-   soft purple-tinted lift and a near-white edge highlight. Applied globally
-   to any .bg-card so all card-shaped surfaces stay consistent without
-   touching individual component files. */
-@layer utilities {
-  .bg-card {
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border-color: rgba(255, 255, 255, 0.85);
-    box-shadow: 0 6px 24px -12px rgba(87, 82, 121, 0.15);
-  }
-}
-.dark .bg-card {
-  /* Dark cards are opaque (#1f1d2e), so blur is a no-op; the shadow alone
-     gives subtle lift against the dark canvas. White edge highlight would
-     read wrong on dark — keep dark mode's default --border (#403d52). */
-  border-color: var(--border);
-  box-shadow: 0 6px 24px -12px rgba(0, 0, 0, 0.45);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
 /* Sonner toast overrides to match the design system */
 [data-sonner-toaster] [data-sonner-toast] {
   font-family: var(--font-sans);
@@ -278,21 +245,41 @@ html:not(.dark) body::before {
    `[data-sonner-toaster][data-sonner-theme='…']` (0,2,0), or toasts silently
    fall back to its palette. */
 :root [data-sonner-toaster][data-sonner-theme] {
+  --normal-bg: var(--popover);
+  --normal-border: transparent;
+  --normal-text: var(--popover-foreground);
+
   --success-bg: color-mix(in oklab, var(--status-success) 12%, var(--popover));
-  --success-border: color-mix(in oklab, var(--status-success) 40%, var(--popover));
+  --success-border: transparent;
   --success-text: var(--popover-foreground);
 
   --info-bg: color-mix(in oklab, var(--status-info) 12%, var(--popover));
-  --info-border: color-mix(in oklab, var(--status-info) 40%, var(--popover));
+  --info-border: transparent;
   --info-text: var(--popover-foreground);
 
   --warning-bg: color-mix(in oklab, var(--status-warning) 12%, var(--popover));
-  --warning-border: color-mix(in oklab, var(--status-warning) 40%, var(--popover));
+  --warning-border: transparent;
   --warning-text: var(--popover-foreground);
 
   --error-bg: color-mix(in oklab, var(--status-error) 12%, var(--popover));
-  --error-border: color-mix(in oklab, var(--status-error) 40%, var(--popover));
+  --error-border: transparent;
   --error-text: var(--popover-foreground);
+}
+
+:root [data-sonner-toaster] [data-sonner-toast] {
+  box-shadow: var(--elevation-overlay);
+  transition: transform var(--dur-toast-in) var(--ease-spring-toast), opacity 400ms ease, height 400ms ease, box-shadow 200ms ease;
+}
+
+/* The rule above outranks sonner's own swipe rule; without this a dragged toast lags the pointer. */
+:root [data-sonner-toaster] [data-sonner-toast][data-swiping='true'] {
+  transition: none;
+}
+
+/* Sonner's collapsed-stack removal rule is (0,5,0) and loads after this sheet, so this one
+   must outrank it. A swiped-out toast is left to sonner's swipe-out keyframes. */
+:root [data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-removed='true'][data-swipe-out='false'] {
+  transition: transform var(--dur-toast-out) var(--ease-out), opacity var(--dur-toast-out) var(--ease-out), height 400ms ease, box-shadow 200ms ease;
 }
 
 :root [data-sonner-toast][data-type='success'] [data-icon] {
@@ -306,4 +293,75 @@ html:not(.dark) body::before {
 }
 :root [data-sonner-toast][data-type='error'] [data-icon] {
   color: var(--status-error);
+}
+
+/* static: emit the easings even when no utility names them, so var(--ease-*) always resolves */
+@theme static {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+  --ease-spring-toast: cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+:root {
+  --dur-press: 160ms;
+  --dur-hover: 150ms;
+  --dur-menu-in: 190ms;
+  --dur-menu-out: 110ms;
+  --dur-dialog-in: 340ms;
+  --dur-dialog-out: 160ms;
+  --dur-panel-in: 320ms;
+  --dur-panel-out: 180ms;
+  --dur-toast-in: 420ms;
+  --dur-toast-out: 180ms;
+  --scale-press: 0.97;
+  --scale-menu: 0.93;
+  --scale-dialog: 0.9;
+  --shift-sheet: 100%;
+  --shift-drawer: -100%;
+}
+
+@utility pressable {
+  transition: transform var(--dur-press) var(--ease-out), background-color var(--dur-hover) ease, color var(--dur-hover) ease, opacity var(--dur-hover) ease;
+  &:active:not(:disabled):not([aria-disabled="true"]) { transform: scale(var(--scale-press)); }
+}
+@utility motion-popup {
+  transform-origin: var(--transform-origin);
+  transition: opacity var(--dur-menu-in) var(--ease-out), transform var(--dur-menu-in) var(--ease-out);
+  &[data-starting-style], &[data-ending-style] { opacity: 0; transform: scale(var(--scale-menu)); }
+  &[data-ending-style] { transition-duration: var(--dur-menu-out); }
+  &[data-instant] { transition-duration: 0ms; }
+}
+@utility motion-dialog {
+  transition: opacity var(--dur-dialog-in) var(--ease-out), transform var(--dur-dialog-in) var(--ease-spring);
+  &[data-starting-style], &[data-ending-style] { opacity: 0; transform: scale(var(--scale-dialog)); }
+  &[data-ending-style] { transition: opacity var(--dur-dialog-out) var(--ease-out), transform var(--dur-dialog-out) var(--ease-out); }
+}
+@utility motion-backdrop {
+  transition: opacity var(--dur-dialog-in) ease;
+  &[data-starting-style], &[data-ending-style] { opacity: 0; }
+  &[data-ending-style] { transition-duration: var(--dur-dialog-out); }
+}
+@utility motion-sheet {
+  transition: transform var(--dur-panel-in) var(--ease-drawer), opacity var(--dur-panel-in) var(--ease-out);
+  &[data-starting-style], &[data-ending-style] { opacity: 0; transform: translateY(var(--shift-sheet)); }
+  &[data-ending-style] { transition-duration: var(--dur-panel-out); }
+}
+@utility motion-drawer {
+  transition: transform var(--dur-panel-in) var(--ease-drawer), opacity var(--dur-panel-in) var(--ease-out);
+  &[data-starting-style], &[data-ending-style] { opacity: 0; transform: translateX(var(--shift-drawer)); }
+  &[data-ending-style] { transition-duration: var(--dur-panel-out); }
+}
+@utility motion-breathe {
+  animation: breathe 2.4s ease-in-out infinite;
+}
+@keyframes breathe {
+  0%, 100% { opacity: 0; transform: scale(0.985); }
+  50% { opacity: 0.6; transform: scale(1); }
+}
+
+/* Unlayered on purpose: it must beat the layered utilities above */
+@media (prefers-reduced-motion: reduce) {
+  :root { --scale-press: 1; --scale-menu: 1; --scale-dialog: 1; --shift-sheet: 0%; --shift-drawer: 0%; }
+  .motion-breathe { animation: none; opacity: 0.5; }
 }

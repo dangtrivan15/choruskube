@@ -9,8 +9,8 @@ import { describe, it, expect } from "vitest";
 import {
   readThemeTokens,
   resolveTint,
-  lightCanvasSamples,
-  lightCardSamples,
+  parseCssColor,
+  compositeOver,
   contrastRatio,
   deltaE,
   TEXT_CONTRAST_MIN,
@@ -86,27 +86,21 @@ interface Surfaces {
   surfaces: Record<string, string>;
 }
 
+/** The flat tiers, plus the hover wash over the overlay: the darkest light floor and the lightest dark one. */
 function buildSurfaces(): Surfaces[] {
-  const lightTokens = readThemeTokens(":root");
-  const lightSurfaces: Record<string, string> = {
-    background: lightTokens["background"],
-    popover: lightTokens["popover"],
-  };
-  lightCanvasSamples().forEach((hex, i) => (lightSurfaces[`canvas${i}`] = hex));
-  lightCardSamples().forEach((hex, i) => (lightSurfaces[`card${i}`] = hex));
-
-  const darkTokens = readThemeTokens(".dark");
-  const darkSurfaces: Record<string, string> = {
-    background: darkTokens["background"],
-    card: darkTokens["card"],
-    popover: darkTokens["popover"],
-    muted: darkTokens["muted"],
-  };
-
-  return [
-    { theme: "light", selector: ":root", surfaces: lightSurfaces },
-    { theme: "dark", selector: ".dark", surfaces: darkSurfaces },
-  ];
+  return THEMES.map(({ theme, selector }) => {
+    const tokens = readThemeTokens(selector);
+    return {
+      theme,
+      selector,
+      surfaces: {
+        background: tokens["background"],
+        card: tokens["card"],
+        popover: tokens["popover"],
+        wash: compositeOver(tokens["wash"], tokens["popover"]),
+      },
+    };
+  });
 }
 
 /**
@@ -123,10 +117,10 @@ function activeUtilities(classString: string, kind: "bg" | "text", tokens: Recor
 }
 
 /**
- * Resolves a bare `bg-*`/`text-*` utility to a hex color for `selector`'s theme.
+ * Resolves a bare `bg-*`/`text-*` utility to a color for `selector`'s theme.
  * `bg-tint(-strong)?-<token>` routes through `resolveTint` (the same math the
- * browser renders); anything else is a plain CSS custom property, assumed opaque
- * (true of every token a badge variant actually uses).
+ * browser renders) to an opaque hex; anything else is the custom property's
+ * declared value, which may be a translucent `rgba()` the caller must composite.
  */
 function resolveUtilityColor(selector: ":root" | ".dark", utility: string, tokens: Record<string, string>): string {
   const [kind, ...rest] = utility.split("-");
@@ -153,10 +147,12 @@ describe.each(buildSurfaces())("badge variants clear the text floor — $theme",
     const textHex = resolveUtilityColor(selector, textUtilities[0], tokens);
 
     const bgUtilities = activeUtilities(classString, "bg", tokens);
-    if (bgUtilities.length === 0) {
-      // Transparent background (outline): surface-dependent — check every surface.
+    const bgValue = bgUtilities.length === 0 ? undefined : resolveUtilityColor(selector, bgUtilities[0], tokens);
+    if (bgValue === undefined || parseCssColor(bgValue).alpha < 1) {
+      // Transparent (outline) or translucent (a wash) background: surface-dependent — check every surface.
       for (const [surfaceName, surfaceHex] of Object.entries(surfaces)) {
-        const ratio = contrastRatio(textHex, surfaceHex);
+        const bgHex = bgValue === undefined ? surfaceHex : compositeOver(bgValue, surfaceHex);
+        const ratio = contrastRatio(textHex, bgHex);
         expect(
           ratio,
           `${theme}: ${variant} text on ${surfaceName} = ${ratio.toFixed(2)}`,
@@ -164,8 +160,7 @@ describe.each(buildSurfaces())("badge variants clear the text floor — $theme",
       }
     } else {
       // Opaque background: surface-independent by construction — one check suffices.
-      const bgHex = resolveUtilityColor(selector, bgUtilities[0], tokens);
-      const ratio = contrastRatio(textHex, bgHex);
+      const ratio = contrastRatio(textHex, bgValue);
       expect(ratio, `${theme}: ${variant} text on its own background = ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(
         TEXT_CONTRAST_MIN,
       );
@@ -196,16 +191,21 @@ const MARK_TOKENS = [...STATUS_TONES.map((t) => `status-${t}`), ...CHART_INDICES
  * palette (see the module doc comment), not the approximate figures a spec
  * may have guessed. Every one of these marks always renders beside its own
  * ink-colored word (the badge dot sits next to `text-foreground`, the DAG/graph
- * node icon sits next to the status word), so the state is never conveyed by
- * the mark's color alone.
+ * node icon sits next to the status word, a chart series sits beside its legend
+ * label), so the state is never conveyed by the mark's color alone.
  */
 const MARK_RELIEF: Record<"light" | "dark", { token: string; cue: string }[]> = {
   light: [
+    { token: "status-success", cue: "status word beside the mark" },
     { token: "status-warning", cue: "status word beside the mark" },
-    { token: "chart-3", cue: "status word beside the mark" },
-    { token: "chart-5", cue: "status word beside the mark" },
+    { token: "chart-1", cue: "chart marks render on --card beside their legend label" },
+    { token: "chart-3", cue: "chart marks render on --card beside their legend label" },
+    { token: "chart-5", cue: "chart marks render on --card beside their legend label" },
   ],
-  dark: [],
+  dark: [
+    { token: "status-info", cue: "status word beside the mark" },
+    { token: "chart-4", cue: "chart marks render on --card beside their legend label" },
+  ],
 };
 
 describe.each(THEMES)("marks clear 3:1 against background and popover, or are relieved — $theme", ({ theme, selector }) => {
@@ -269,19 +269,21 @@ const TONE_PAIR_RELIEF: Record<"light" | "dark", { pair: [StatusTone, StatusTone
   light: [
     { pair: ["success", "error"], cue: "status word beside the mark" },
     { pair: ["success", "info"], cue: "status word beside the mark" },
-    { pair: ["success", "accent"], cue: "status word beside the mark" },
+    { pair: ["success", "accent"], cue: "pause glyph and status word beside the mark" },
     { pair: ["success", "neutral"], cue: "status word beside the mark" },
     { pair: ["error", "info"], cue: "status word beside the mark" },
-    { pair: ["error", "accent"], cue: "status word beside the mark" },
+    { pair: ["error", "accent"], cue: "pause glyph and status word beside the mark" },
     { pair: ["error", "neutral"], cue: "status word beside the mark" },
+    { pair: ["info", "accent"], cue: "pause glyph and status word beside the mark" },
     { pair: ["info", "neutral"], cue: "status word beside the mark" },
-    { pair: ["accent", "neutral"], cue: "status word beside the mark" },
+    { pair: ["accent", "neutral"], cue: "pause glyph and status word beside the mark" },
   ],
   dark: [
-    { pair: ["success", "accent"], cue: "status word beside the mark" },
+    { pair: ["error", "accent"], cue: "pause glyph and status word beside the mark" },
     { pair: ["error", "neutral"], cue: "status word beside the mark" },
+    { pair: ["info", "accent"], cue: "pause glyph and status word beside the mark" },
     { pair: ["info", "neutral"], cue: "status word beside the mark" },
-    { pair: ["accent", "neutral"], cue: "status word beside the mark" },
+    { pair: ["accent", "neutral"], cue: "pause glyph and status word beside the mark" },
   ],
 };
 

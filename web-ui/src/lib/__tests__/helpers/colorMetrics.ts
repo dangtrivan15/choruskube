@@ -254,6 +254,87 @@ export const MAIN: Record<RoseRole, string> = {
   highlightHigh: "#524f67",
 };
 
+/** Lightest-contrast surface an ink must clear in light mode: overlay under a 7% text wash. */
+export const LIGHT_INK_FLOOR = blendOver(DAWN.text, 0.07, DAWN.overlay);
+/** Same floor for dark mode. */
+export const DARK_INK_FLOOR = blendOver(MAIN.text, 0.07, MAIN.overlay);
+
+/** `#rrggbb` as OKLCH: L in [0,1], C chroma, H hue in degrees [0,360). */
+export function hexToOklch(hex: string): { L: number; C: number; H: number } {
+  const [r, g, b] = parseHex(hex);
+  const [L, a, bb] = linearToOKLab([srgbToLinear(r), srgbToLinear(g), srgbToLinear(b)]);
+  const H = (Math.atan2(bb, a) * 180) / Math.PI;
+  return { L, C: Math.hypot(a, bb), H: (H + 360) % 360 };
+}
+
+function linearToSrgbByte(v: number): number {
+  const c = clamp01(v);
+  const e = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+  return Math.round(e * 255);
+}
+
+/** OKLCH as `#rrggbb`; out-of-gamut channels are clamped, not gamut-mapped. */
+export function oklchToHex({ L, C, H }: { L: number; C: number; H: number }): string {
+  const h = (H * Math.PI) / 180;
+  const a = C * Math.cos(h);
+  const b = C * Math.sin(h);
+  const l = Math.pow(L + 0.3963377774 * a + 0.2158037573 * b, 3);
+  const m = Math.pow(L - 0.1055613458 * a - 0.0638541728 * b, 3);
+  const s = Math.pow(L - 0.0894841775 * a - 1.2914855480 * b, 3);
+  return formatHex([
+    linearToSrgbByte(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+    linearToSrgbByte(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+    linearToSrgbByte(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s),
+  ]);
+}
+
+/** An ink's own translucent tint (`bg-<ink>/10`) and the opaque tiers it can be painted over. */
+export interface OwnTint {
+  alpha: number;
+  over: string[];
+}
+
+/** Every light tier an ink's own 10% tint renders over: base, surface, the well on surface, overlay. */
+export const LIGHT_OWN_TINT: OwnTint = {
+  alpha: 0.1,
+  over: [DAWN.base, DAWN.surface, blendOver(DAWN.text, 0.04, DAWN.surface), DAWN.overlay],
+};
+/** Same tiers for dark mode, where the well is the lightest of them. */
+export const DARK_OWN_TINT: OwnTint = {
+  alpha: 0.1,
+  over: [MAIN.base, MAIN.surface, blendOver(MAIN.text, 0.05, MAIN.surface), MAIN.overlay],
+};
+
+/** Steps OKLCH L by 0.005, hue and chroma held, until the ink clears `min`:1 on `floorHex` and, given
+ * `ownTint`, on its own tint over each of `ownTint.over`. The step size fixes every pinned hex; see
+ * docs/decisions/2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md. */
+export function adjustInkOklch(
+  hex: string,
+  floorHex: string,
+  min: number,
+  direction: "deepen" | "lift",
+  ownTint?: OwnTint,
+): string {
+  const clears = (ink: string) =>
+    contrastRatio(ink, floorHex) >= min &&
+    (ownTint === undefined ||
+      ownTint.over.every((base) => contrastRatio(ink, blendOver(ink, ownTint.alpha, base)) >= min));
+  if (clears(hex)) return hex;
+  const start = hexToOklch(hex);
+  const sign = direction === "deepen" ? -1 : 1;
+  for (let k = 1; k <= 200; k++) {
+    const candidate = oklchToHex({ ...start, L: start.L + sign * 0.005 * k });
+    if (clears(candidate)) return candidate;
+  }
+  throw new Error(`No ${direction} step of ${hex} clears ${min}:1 on ${floorHex}`);
+}
+
+/** Moves a colour's OKLCH lightness by `dL`, keeping hue and chroma. */
+export function shiftL(hex: string, dL: number): string {
+  const c = hexToOklch(hex);
+  return oklchToHex({ ...c, L: c.L + dL });
+}
+
 interface TintUtilityRule {
   strength: number;
   base: string;
@@ -291,8 +372,8 @@ export function readTintUtilities(): { tint: number; tintStrong: number; base: s
 
 /**
  * Composites `token`'s raw color (e.g. `status-success`, `chart-1`, `primary`,
- * `destructive`) over `theme`'s `--popover` at the `bg-tint-*`/`bg-tint-strong-*`
- * percentage read from index.css — the same math `bg-tint-<token>` renders in
+ * `destructive`) over the `bg-tint-*`/`bg-tint-strong-*` base surface at the
+ * percentage, both read from index.css — the same math `bg-tint-<token>` renders in
  * the browser, so a gate comparing against this stays honest if the utility's
  * percentage or base ever changes.
  */
@@ -314,38 +395,4 @@ export function resolveTint(
     throw new Error(`Unknown base surface token ${utilities.base} in ${theme}`);
   }
   return blendOver(rawTokenValue, percent / 100, baseColor);
-}
-
-/**
- * Every `#hex` gradient stop in the light-mode body background, plus each
- * stop composited with each `rgba()` radial overlay at its declared alpha.
- * Overlays are never stacked onto each other: their non-transparent regions
- * don't overlap at their real positions/sizes, so stacking would model a
- * color the page never actually renders.
- */
-export function lightCanvasSamples(): string[] {
-  const css = readFileSync(cssPath(), "utf-8");
-  const match = css.match(
-    /html:not\(\.dark\) body\s*\{\s*background:\s*([\s\S]*?)\s*background-attachment/,
-  );
-  if (!match) {
-    throw new Error("Could not find the light body gradient declaration in index.css");
-  }
-  const declaration = match[1];
-  const stops = Array.from(declaration.matchAll(/#[0-9a-fA-F]{6}/g)).map((m) => m[0]);
-  const overlays = Array.from(declaration.matchAll(/rgba\([^)]*\)/g)).map((m) => m[0]);
-  const samples = new Set<string>(stops);
-  for (const stop of stops) {
-    for (const overlay of overlays) {
-      samples.add(compositeOver(overlay, stop));
-    }
-  }
-  return Array.from(samples);
-}
-
-/** Every `lightCanvasSamples()` result, plus `--background`, with `--card` composited on top. */
-export function lightCardSamples(): string[] {
-  const tokens = readThemeTokens(":root");
-  const canvases = [...lightCanvasSamples(), tokens["background"]];
-  return canvases.map((canvas) => compositeOver(tokens["card"], canvas));
 }

@@ -134,7 +134,7 @@ describe("DagNode", () => {
     expect(screen.getByText("awaiting retry")).toBeInTheDocument();
   });
 
-  it("renders paused status with accent color on the icon and no pulse animation", () => {
+  it("renders paused status with accent color on the icon and no breathing ring", () => {
     const { container } = renderDagNode({ status: "paused" });
     // Status word is rendered in ink, not the tone color.
     const statusText = screen.getByText("paused");
@@ -143,8 +143,18 @@ describe("DagNode", () => {
     // The status icon carries the accent color token (not error/neutral).
     const icon = screen.getByTestId("dag-node-status-icon");
     expect(icon.className).toMatch(/text-status-accent/);
-    // Node border/background must NOT carry the running pulse animation
-    expect(container.querySelector(".animate-pulse")).toBeNull();
+    // A paused node is not active, so it carries no breathing ring.
+    expect(container.querySelector(".motion-breathe")).toBeNull();
+  });
+
+  it("paused shows the pause glyph beside its word", () => {
+    renderDagNode({ status: "paused" });
+    expect(screen.getByText("paused").parentElement?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+  });
+
+  it("pending shows no glyph beside its word", () => {
+    renderDagNode({ status: "pending" });
+    expect(screen.getByText("pending").parentElement?.querySelector("svg")).toBeNull();
   });
 
   it("title-cases snake_case labels for human gates", () => {
@@ -171,30 +181,30 @@ describe("DagNode", () => {
     expect(new Set(tokenClasses).size).toBe(FIVE_NAMED_STATES.length);
   });
 
-  it("running carries the active-state pulse emphasis", () => {
+  it("running carries the active-state breathing ring", () => {
     const { container } = renderDagNode({ status: "running" });
-    expect(container.querySelector(".animate-pulse")).not.toBeNull();
+    expect(container.querySelector(".motion-breathe")).not.toBeNull();
   });
 
-  it("awaiting_human carries the active-state pulse emphasis", () => {
+  it("awaiting_human carries the active-state breathing ring", () => {
     const { container } = renderDagNode({ status: "awaiting_human" });
-    expect(container.querySelector(".animate-pulse")).not.toBeNull();
+    expect(container.querySelector(".motion-breathe")).not.toBeNull();
   });
 
-  it("finalizing carries the active-state pulse emphasis and reads as a word", () => {
+  it("finalizing carries the active-state breathing ring and reads as a word", () => {
     const { container } = renderDagNode({ status: "finalizing" });
-    expect(container.querySelector(".animate-pulse")).not.toBeNull();
+    expect(container.querySelector(".motion-breathe")).not.toBeNull();
     expect(within(container).getByText("finalizing")).toBeInTheDocument();
   });
 
-  it("pending does not carry the active-state pulse emphasis", () => {
+  it("pending does not carry the active-state breathing ring", () => {
     const { container } = renderDagNode({ status: "pending" });
-    expect(container.querySelector(".animate-pulse")).toBeNull();
+    expect(container.querySelector(".motion-breathe")).toBeNull();
   });
 
-  it("completed does not carry the active-state pulse emphasis", () => {
+  it("completed does not carry the active-state breathing ring", () => {
     const { container } = renderDagNode({ status: "completed" });
-    expect(container.querySelector(".animate-pulse")).toBeNull();
+    expect(container.querySelector(".motion-breathe")).toBeNull();
   });
 
   it("truncates the label and shows the formatted full label on hover", async () => {

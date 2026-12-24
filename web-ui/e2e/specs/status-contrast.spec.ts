@@ -39,7 +39,7 @@ async function forBothThemes(page: Page, check: (theme: Theme) => Promise<void>)
   await expect(html).not.toHaveClass(/dark/);
 }
 
-// Every read below is polled: `Badge` carries `transition-all` and theme toggles
+// Every read below is polled: `Badge` carries `transition-colors` and theme toggles
 // are not transition-suppressed, so a one-shot read can sample a half-faded color.
 async function expectReadable(locator: Locator) {
   await expect.poll(() => textContrast(locator)).toBeGreaterThanOrEqual(TEXT_CONTRAST_MIN);
@@ -84,8 +84,8 @@ test.describe("status-contrast: run surfaces", () => {
     // failedRun is shared from early in the suite, so newer runs push it off the unfiltered page 1.
     await runListPage.filterByStatus("Awaiting Retry");
     const listBadge = runListPage.page
-      .locator(`[data-run-id="${failedRun.id}"]`)
-      .getByText("awaiting retry", { exact: true });
+      .locator(`[data-run-id="${failedRun.id}"] [data-slot="badge"]`)
+      .filter({ hasText: /^awaiting retry$/ });
     await expect(listBadge).toBeVisible();
 
     await forBothThemes(runListPage.page, async (theme) => {

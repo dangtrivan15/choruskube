@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
-import { Bot, Terminal, User, Users } from "lucide-react";
+import { Bot, Pause, Terminal, User, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { statusColorTokens } from "@/lib/statusColors";
 import TruncatedText from "@/components/ui/TruncatedText";
@@ -98,11 +98,11 @@ function DagNode({ data, selected }: NodeProps<DagNodeType>) {
           selected && "ring-2 ring-ring ring-offset-2 ring-offset-background",
         )}
       >
-        {/* Pulse animation ring for active nodes */}
+        {/* Breathing ring for active nodes */}
         {isActive && (
           <span
             className={cn(
-              "absolute inset-0 border-2 animate-pulse",
+              "absolute inset-0 border-2 motion-breathe",
               isEnd ? "rounded-full" : "rounded-lg",
               colors.borderActive,
             )}
@@ -119,8 +119,13 @@ function DagNode({ data, selected }: NodeProps<DagNodeType>) {
         </div>
 
         <div className="mt-1 flex items-center justify-between gap-2">
-          <span className="text-xs font-medium capitalize text-foreground">
-            {data.status.replace(/_/g, " ")}
+          <span className="flex min-w-0 items-center gap-1">
+            {data.status === "paused" && (
+              <Pause aria-hidden="true" data-icon="inline-start" className="size-3 shrink-0 text-foreground" />
+            )}
+            <span className="text-xs font-medium capitalize text-foreground">
+              {data.status.replace(/_/g, " ")}
+            </span>
           </span>
           {data.iteration > 1 && (
             <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">

@@ -27,85 +27,85 @@ interface StatusToneClassSet {
   text: string;
   /** Class for a small solid-color status dot. */
   dot: string;
-  /** Class for a tinted, bordered callout block (see `StatusCallout`) — body text is `text-foreground`. */
+  /** Class for a tinted callout block (see `StatusCallout`) — body text is `text-foreground`. */
   callout: string;
-  /** Opaque 15% tint over `--popover` — replaces a translucent tint modifier so it reads the same over any backdrop. */
+  /** Opaque 15% tint over `--card` — replaces a translucent tint modifier so it reads the same over any backdrop. */
   tint: string;
-  /** Opaque 25% tint over `--popover`, for hover/emphasis states. */
+  /** Opaque 25% tint over `--card`, for hover/emphasis states. */
   tintStrong: string;
-  /** `/60` border to pair with `tint` on a node (the badge recipe uses `/40`; `border` is solid). */
+  /** `/60` border to pair with `tint` on a node; `border` is solid. */
   borderSoft: string;
 }
 
 export const STATUS_TONE_CLASSES: Record<StatusTone, StatusToneClassSet> = {
   success: {
     badge:
-      "bg-tint-status-success border-status-success/40 text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-success before:content-['']",
+      "bg-tint-status-success border-transparent text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-success before:content-['']",
     bg: "bg-status-success",
     border: "border-status-success",
     text: "text-status-success",
     dot: "size-2 shrink-0 rounded-full bg-status-success",
-    callout: "border-status-success/40 bg-tint-status-success text-foreground",
+    callout: "bg-tint-status-success text-foreground",
     tint: "bg-tint-status-success",
     tintStrong: "bg-tint-strong-status-success",
     borderSoft: "border-status-success/60",
   },
   error: {
     badge:
-      "bg-tint-status-error border-status-error/40 text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-error before:content-['']",
+      "bg-tint-status-error border-transparent text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-error before:content-['']",
     bg: "bg-status-error",
     border: "border-status-error",
     text: "text-status-error",
     dot: "size-2 shrink-0 rounded-full bg-status-error",
-    callout: "border-status-error/40 bg-tint-status-error text-foreground",
+    callout: "bg-tint-status-error text-foreground",
     tint: "bg-tint-status-error",
     tintStrong: "bg-tint-strong-status-error",
     borderSoft: "border-status-error/60",
   },
   info: {
     badge:
-      "bg-tint-status-info border-status-info/40 text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-info before:content-['']",
+      "bg-tint-status-info border-transparent text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-info before:content-['']",
     bg: "bg-status-info",
     border: "border-status-info",
     text: "text-status-info",
     dot: "size-2 shrink-0 rounded-full bg-status-info",
-    callout: "border-status-info/40 bg-tint-status-info text-foreground",
+    callout: "bg-tint-status-info text-foreground",
     tint: "bg-tint-status-info",
     tintStrong: "bg-tint-strong-status-info",
     borderSoft: "border-status-info/60",
   },
   warning: {
     badge:
-      "bg-tint-status-warning border-status-warning/40 text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-warning before:content-['']",
+      "bg-tint-status-warning border-transparent text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-warning before:content-['']",
     bg: "bg-status-warning",
     border: "border-status-warning",
     text: "text-status-warning",
     dot: "size-2 shrink-0 rounded-full bg-status-warning",
-    callout: "border-status-warning/40 bg-tint-status-warning text-foreground",
+    callout: "bg-tint-status-warning text-foreground",
     tint: "bg-tint-status-warning",
     tintStrong: "bg-tint-strong-status-warning",
     borderSoft: "border-status-warning/60",
   },
   accent: {
     badge:
-      "bg-tint-status-accent border-status-accent/40 text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-accent before:content-['']",
+      "bg-tint-status-accent border-transparent text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-accent before:content-['']",
     bg: "bg-status-accent",
     border: "border-status-accent",
     text: "text-status-accent",
     dot: "size-2 shrink-0 rounded-full bg-status-accent",
-    callout: "border-status-accent/40 bg-tint-status-accent text-foreground",
+    callout: "bg-tint-status-accent text-foreground",
     tint: "bg-tint-status-accent",
     tintStrong: "bg-tint-strong-status-accent",
     borderSoft: "border-status-accent/60",
   },
   neutral: {
     badge:
-      "bg-tint-status-neutral border-status-neutral/40 text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-neutral before:content-['']",
+      "bg-tint-status-neutral border-transparent text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-status-neutral before:content-['']",
     bg: "bg-status-neutral",
     border: "border-status-neutral",
     text: "text-status-neutral",
     dot: "size-2 shrink-0 rounded-full bg-status-neutral",
-    callout: "border-status-neutral/40 bg-tint-status-neutral text-foreground",
+    callout: "bg-tint-status-neutral text-foreground",
     tint: "bg-tint-status-neutral",
     tintStrong: "bg-tint-strong-status-neutral",
     borderSoft: "border-status-neutral/60",

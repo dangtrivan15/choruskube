@@ -92,7 +92,7 @@ describe("CHART_SERIES_STYLES", () => {
 describe("chart text/surface tokens and helper props", () => {
   it("pins CHART_TEXT_TOKEN and CHART_SURFACE_TOKEN", () => {
     expect(CHART_TEXT_TOKEN).toBe("--foreground");
-    expect(CHART_SURFACE_TOKEN).toBe("--popover");
+    expect(CHART_SURFACE_TOKEN).toBe("--card");
   });
 
   it("chartTickProps(12) returns the given font size with ink fill", () => {
@@ -103,9 +103,9 @@ describe("chart text/surface tokens and helper props", () => {
     expect(chartTickProps(11).fontSize).toBe(11);
   });
 
-  it("chartTooltipProps returns an opaque popover surface with ink item/label text", () => {
+  it("chartTooltipProps returns an opaque card surface with ink item/label text", () => {
     const props = chartTooltipProps();
-    expect(props.contentStyle.backgroundColor).toBe("var(--popover)");
+    expect(props.contentStyle.backgroundColor).toBe("var(--card)");
     expect(props.contentStyle.border).toBe("1px solid var(--border)");
     expect(props.itemStyle.color).toBe("var(--foreground)");
     expect(props.labelStyle.color).toBe("var(--foreground)");

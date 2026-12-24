@@ -3,7 +3,7 @@
 // the browser actually resolves, in both themes, on a real dialog. See
 // docs/decisions/2026-09-26---01-aa-contrast-text-and-controls.md.
 import { test, expect } from "../fixtures";
-import { resolveColor, toggleTheme, alphaOf, contrastRatioRgb, ringColorOf } from "../helpers/colors";
+import { resolveColor, toggleTheme, alphaOf, contrastRatioRgb } from "../helpers/colors";
 
 function currentBaseURL(testInfo: { project: { use: { baseURL?: string } } }): string {
   return testInfo.project.use.baseURL ?? "http://localhost:23000";
@@ -21,7 +21,7 @@ async function seedTheme(
   await page.context().addCookies([{ name: "theme", value: theme, url: currentBaseURL(testInfo) }]);
 }
 
-const MUTED_FOREGROUND_HEX = { light: "#656083", dark: "#908caa" } as const;
+const MUTED_FOREGROUND_HEX = { light: "#635f7c", dark: "#9b97b5" } as const;
 
 test.describe("text/control contrast — create-git-repo dialog", () => {
   for (const theme of ["light", "dark"] as const) {
@@ -37,7 +37,7 @@ test.describe("text/control contrast — create-git-repo dialog", () => {
       }
 
       // 1. Open the git-repos surface and the create dialog. Its content is
-      // `bg-background`, opaque, so its computed background-color is safe to
+      // `bg-popover`, opaque, so its computed background-color is safe to
       // pass straight to contrastRatioRgb.
       await page.getByRole("link", { name: /software projects/i }).click();
       await page.waitForURL("**/git-repos");
@@ -57,9 +57,13 @@ test.describe("text/control contrast — create-git-repo dialog", () => {
       const borderOf = (locator: typeof branchInput) =>
         locator.evaluate((el) => getComputedStyle(el).borderTopColor);
 
-      // 2. Resting input border vs the dialog background.
+      // 2. Resting input border vs the dialog background, which is what lies under an unfilled field.
       const inputColor = await resolveColor(page, "var(--input)");
       await expect.poll(() => borderOf(branchInput)).toBe(inputColor);
+      expect(
+        await branchInput.evaluate((el) => getComputedStyle(el).backgroundColor),
+        `${theme}: resting input fill`,
+      ).toBe("rgba(0, 0, 0, 0)");
       expect(
         contrastRatioRgb(await borderOf(branchInput), dialogBg),
         `${theme}: resting input border vs dialog background`,
@@ -76,8 +80,13 @@ test.describe("text/control contrast — create-git-repo dialog", () => {
       const ringTokenColor = await resolveColor(page, "var(--ring)");
       await expect.poll(() => borderOf(branchInput)).toBe(ringTokenColor);
 
-      const boxShadow = await branchInput.evaluate((el) => getComputedStyle(el).boxShadow);
-      const ringColor = ringColorOf(boxShadow);
+      const outline = await branchInput.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { color: cs.outlineColor, style: cs.outlineStyle, width: cs.outlineWidth };
+      });
+      expect(outline.style, `${theme}: focus outline style`).toBe("solid");
+      expect(outline.width, `${theme}: focus outline width`).toBe("2px");
+      const ringColor = outline.color;
       expect(alphaOf(ringColor), `${theme}: focus ring alpha`).toBe(1);
       expect(
         contrastRatioRgb(ringColor, dialogBg),
