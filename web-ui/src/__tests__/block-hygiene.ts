@@ -1,6 +1,6 @@
-/** Scans for copies of the class recipes that live in a shared block (`EmptyState`, `DialogBody`,
- * `DialogError`, the control blocks) and for raw label, checkbox and tab elements. Not a test file, so Vitest skips it; `block-hygiene.test.ts` and downstream builds
- * call `findBlockCopies`, so its name and signature are a contract. */
+/** Scans for copies of shared-block class recipes, raw label/checkbox/tab elements and private focus
+ * styles. Not a test file; `block-hygiene.test.ts` and downstream builds call `findBlockCopies`,
+ * so its name and signature are a contract. */
 import fs from "fs";
 import { listScannableFiles } from "./palette-hygiene";
 
@@ -27,13 +27,26 @@ export const ACCEPTED_BLOCK_EXCEPTIONS: AcceptedBlockException[] = [
   { file: "src/components/ui/tabs.tsx", reason: "Tabs wraps the Base UI tab primitives." },
 ];
 
+/** Files allowed a private focus style; the `self-ring` rule skips them and every other rule still runs. */
+export const ACCEPTED_FOCUS_EXCEPTIONS: AcceptedBlockException[] = [
+  { file: "src/components/ui/input.tsx", reason: "Focus is marked by the border colour." },
+  { file: "src/components/ui/select.tsx", reason: "Focus is marked by the border colour." },
+  { file: "src/components/ui/dialog.tsx", reason: "outline-none on a popup container that takes focus but is no control." },
+  { file: "src/components/ui/dropdown-menu.tsx", reason: "outline-none on a popup container that takes focus but is no control." },
+  { file: "src/components/layout/CommandPalette.tsx", reason: "The always-focused search combobox; its frame marks focus." },
+  { file: "src/components/repo-groups/RepoDependencyGraph.tsx", reason: "Re-asserts the global ring colour on graph handles against React Flow's stylesheet." },
+];
+
 const RECIPES: { name: string; tokens: string[] }[] = [
   { name: "empty-block", tokens: ["p-6", "text-center", "text-muted-foreground", "text-sm"] },
   { name: "empty-dashed", tokens: ["border-dashed", "text-center", "text-xs", "text-muted-foreground"] },
   { name: "dialog-scroll-body", tokens: ["min-h-0", "flex-1", "overflow-y-auto", "-mx-4", "px-4"] },
   { name: "dialog-footer-error", tokens: ["text-sm", "text-destructive", "mr-auto"] },
-  { name: "self-ring", tokens: ["focus-visible:ring-ring"] },
 ];
+
+// Private focus styles, matched per line in `.ts` and `.tsx` so constants, cva() and templates are read.
+const FOCUS_PATTERN =
+  /\boutline-none\b|focus-visible:!?ring-|focus-visible:!?outline-|focus-visible:border-ring/;
 
 // Raw elements a shared block wraps, matched per line in `.tsx` files only.
 const ELEMENT_PATTERNS: { name: string; pattern: RegExp }[] = [
@@ -93,6 +106,13 @@ export function scanBlockSource(relPath: string, text: string): BlockFinding[] {
         findings.push({ file: relPath, line, recipe: recipe.name, match: literal.text });
       }
     }
+  }
+  if (!ACCEPTED_FOCUS_EXCEPTIONS.some((exception) => exception.file === relPath)) {
+    text.split("\n").forEach((lineText, index) => {
+      if (FOCUS_PATTERN.test(lineText)) {
+        findings.push({ file: relPath, line: index + 1, recipe: "self-ring", match: lineText.trim() });
+      }
+    });
   }
   if (relPath.endsWith(".tsx")) {
     text.split("\n").forEach((lineText, index) => {

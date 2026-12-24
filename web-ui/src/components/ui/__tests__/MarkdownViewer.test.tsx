@@ -966,4 +966,15 @@ describe("MarkdownViewer", () => {
       expect(screen.queryByTestId("markdown-alert")).toBeNull();
     });
   });
+
+  describe("GFM task lists", () => {
+    it("renders read-only checkboxes without leaking the node prop", () => {
+      renderWithProviders(<MarkdownViewer content={"- [x] done\n- [ ] todo"} />);
+      const boxes = screen.getAllByRole("checkbox");
+      expect(boxes).toHaveLength(2);
+      expect(boxes[0]).toBeChecked();
+      expect(boxes[1]).not.toBeChecked();
+      boxes.forEach((box) => expect(box).not.toHaveAttribute("node"));
+    });
+  });
 });

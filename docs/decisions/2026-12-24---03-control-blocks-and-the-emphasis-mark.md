@@ -15,8 +15,9 @@ page. Four call sites also needed a mark that says "read this" without being a s
 - `SegmentedControl` and `ToggleChip`, for a single-choice track and a pressed or unpressed chip.
 - `Tabs`, `TabsList`, `TabsTrigger` and `TabsContent`, built on the Base UI tab primitives, so a tab strip has the
   `tab` role, arrow-key movement and a tab panel.
-- `Label`, `Field` and `Checkbox`. `Field` links its label to its control and its hint to it through
-  `aria-describedby`, so every field names its control.
+- `Label`, `Field` and `Checkbox`. `Field` links its label to its control through `htmlFor`. It renders the hint
+  with id `fieldHintId(htmlFor)`, and the caller sets `aria-describedby={fieldHintId(id)}` on its control, because
+  for the Select wrappers Field's child is not the control.
 
 **2. Navigation shares the segment recipe but keeps `aria-current`.** A route switch is not a toggle group, so it
 reuses `segmentVariants` for its look and stays a set of links marked with `aria-current`.
@@ -25,9 +26,10 @@ reuses `segmentVariants` for its look and stays a set of links marked with `aria
 form semantics, `checked`, `disabled` and `aria-invalid` work unchanged and the browser's own keyboard and
 label behaviour is kept.
 
-**4. No control draws a private ring.** Keyboard focus is the one global `:focus-visible` outline in `index.css`.
-Only `ui/input` and `ui/select` add a border-colour change on focus. Pills, tracks, chips and the tab strip draw
-no border.
+**4. Controls share one focus ring.** Keyboard focus is the one global `:focus-visible` outline in `index.css`.
+`ui/input` and `ui/select` mark focus with the border colour instead. The named exceptions are the popup
+containers in `ui/dialog` and `ui/dropdown-menu`, the command palette's search field and the graph handles.
+Pills, tracks, chips and the tab strip draw no border.
 
 **5. State controls press-scale but swap state colours instantly.** The `pressable-toggle` utility keeps the press
 scale and no colour transition, so a keyboard action never animates. The tab indicator and the checkbox change
@@ -40,19 +42,21 @@ instantly too.
 The value is iris: `#907aa9` in light and `#c4a7e7` in dark. Iris is otherwise the action and focus colour, and
 the four emphasis sites are not states, so they do not borrow a status colour. Paused stays neutral grey with ⏸.
 
-**7. A scanner enforces it.** `web-ui/src/__tests__/block-hygiene.ts` adds four recipes to the four it had:
-- `self-ring`: a class literal with `focus-visible:ring-ring`.
-- `raw-label`, `raw-checkbox` and `raw-tab`: a `.tsx` line with `<label `, `type="checkbox"` or
-  `role="tab"` / `role="tablist"`.
+**7. A scanner enforces it.** `web-ui/src/__tests__/block-hygiene.ts` adds four rules to the four recipes it had.
+All four read one line at a time:
+- `self-ring`, over `.ts` and `.tsx`, so constants, `cva()` strings and template literals are read too. It matches
+  `outline-none`, `focus-visible:ring-*`, `focus-visible:outline-*` (each with an optional `!`) and
+  `focus-visible:border-ring`.
+- `raw-label`, `raw-checkbox` and `raw-tab`, over `.tsx`: `<label `, `type="checkbox"` or `role="tab"` / `role="tablist"`.
 
-Its exceptions grow from three `ui/` files to seven, adding `label.tsx`, `field.tsx`, `checkbox.tsx` and
-`tabs.tsx`, the files that define those elements.
+Recipe exceptions grow from three `ui/` files to seven, adding `label.tsx`, `field.tsx`, `checkbox.tsx` and
+`tabs.tsx`. `self-ring` has its own six-file allowlist, so a focus exception does not switch the recipes off.
 
 ## Consequences
 
 - A page that needs a control shape the blocks lack extends the block with an optional prop, so every existing
   caller keeps working.
-- The element patterns read one line at a time, so an element split across lines, or built by a helper, is not
-  seen; review still has to catch those.
+- The line-based rules read one line at a time, so a class or element split across lines, or built by a helper,
+  is not seen; review still has to catch those.
 - A downstream build can call `findBlockCopies` and `scanBlockSource` to scan its own tree, and keeps compiling
   against `StatusTone` unchanged.

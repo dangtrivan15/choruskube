@@ -8,8 +8,6 @@ export interface MilestoneInfo {
   Icon: LucideIcon;
   /** Pill tone for the chip. */
   tone: ChartTone;
-  /** Icon-only accent class — never apply to a text word. */
-  textClass: string;
 }
 
 /**
@@ -22,11 +20,11 @@ export interface MilestoneInfo {
  * meaning in any one color.
  */
 const PALETTE: Omit<MilestoneInfo, "Icon">[] = [
-  { tone: "chart-1", textClass: "text-chart-1" },
-  { tone: "chart-2", textClass: "text-chart-2" },
-  { tone: "chart-3", textClass: "text-chart-3" },
-  { tone: "chart-4", textClass: "text-chart-4" },
-  { tone: "chart-5", textClass: "text-chart-5" },
+  { tone: "chart-1" },
+  { tone: "chart-2" },
+  { tone: "chart-3" },
+  { tone: "chart-4" },
+  { tone: "chart-5" },
 ];
 
 /** Small, non-cryptographic string hash (djb2) — deterministic across renders/reloads. */

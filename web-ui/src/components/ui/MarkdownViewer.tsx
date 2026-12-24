@@ -470,7 +470,7 @@ function buildMarkdownComponents(
     del: ({ children }) => <del className="line-through">{children}</del>,
 
     // Task lists (GFM)
-    input: ({ checked, type: _type, ...props }) => (
+    input: ({ checked, type: _type, node: _node, ...props }) => (
       <Checkbox checked={checked} readOnly className="mr-1" {...props} />
     ),
   };

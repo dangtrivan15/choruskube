@@ -91,6 +91,13 @@ describe("ToggleChip", () => {
     expect(toggleChipVariants({ pressed: false })).toContain("disabled:opacity-50");
     expect(toggleChipVariants({ pressed: true })).toContain("disabled:cursor-not-allowed");
     expect(toggleChipVariants({ pressed: false })).not.toContain("pointer-events-none");
+    for (const pressed of [true, false]) {
+      const hovers = toggleChipVariants({ pressed })
+        .split(" ")
+        .filter((cls) => cls.includes("hover:"));
+      expect(hovers.length).toBeGreaterThan(0);
+      hovers.forEach((cls) => expect(cls).toMatch(/^not-disabled:hover:/));
+    }
   });
 
   it("mirrors pressed in aria-pressed and reports the flipped state on click", async () => {

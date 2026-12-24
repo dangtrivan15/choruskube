@@ -1,5 +1,4 @@
 import * as React from "react";
-import { cn } from "@/lib/utils";
 import { Label, type LabelVariant } from "@/components/ui/label";
 
 export interface FieldProps {
@@ -9,7 +8,6 @@ export interface FieldProps {
   description?: React.ReactNode;
   orientation?: "vertical" | "horizontal";
   labelVariant?: LabelVariant;
-  className?: string;
   children: React.ReactNode;
 }
 
@@ -24,7 +22,6 @@ export function Field({
   description,
   orientation = "vertical",
   labelVariant,
-  className,
   children,
 }: FieldProps) {
   const labelEl = (
@@ -38,7 +35,7 @@ export function Field({
     </p>
   );
   return (
-    <div data-slot="field" className={cn("flex flex-col gap-1", className)}>
+    <div data-slot="field" className="flex flex-col gap-1">
       {orientation === "horizontal" ? (
         <div className="flex items-center gap-2">
           {children}

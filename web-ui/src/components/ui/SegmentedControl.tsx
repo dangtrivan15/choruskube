@@ -21,8 +21,8 @@ export function toggleChipVariants({ pressed }: { pressed: boolean }): string {
   return cn(
     "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium select-none pressable-toggle disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-4",
     pressed
-      ? "bg-primary text-primary-foreground hover:bg-primary-hover"
-      : "bg-wash text-muted-foreground hover:bg-wash-strong hover:text-foreground",
+      ? "bg-primary text-primary-foreground not-disabled:hover:bg-primary-hover"
+      : "bg-wash text-muted-foreground not-disabled:hover:bg-wash-strong not-disabled:hover:text-foreground",
   );
 }
 
