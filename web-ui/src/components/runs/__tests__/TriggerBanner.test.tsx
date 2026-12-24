@@ -23,6 +23,19 @@ describe("TriggerBanner", () => {
     expect(screen.getByText("Alternative design proposed")).toBeInTheDocument();
   });
 
+  it.each([
+    ["alternative_proposal", "Alternative design proposed", "emphasis"],
+    ["review_conflict", "Review conflict detected", "warning"],
+    ["uncertainty", "Reviewer uncertain about fix", "info"],
+    ["environment", "Environment issue", "error"],
+    ["blocked_external", "Blocked on an external dependency", "error"],
+  ] as const)("%s renders as a borderless %s callout", (kind, title, tone) => {
+    render(<TriggerBanner trigger={{ kind }} />);
+    const root = screen.getByText(title).closest("[data-tone]");
+    expect(root).toHaveAttribute("data-tone", tone);
+    expect(root?.className).not.toMatch(/\bborder\b/);
+  });
+
   // Regression coverage for the mislabelling fall-through: the pre-fix TriggerBanner was an
   // if/else chain ending in an unconditional `alternative_proposal` return, so any kind the
   // chain didn't explicitly recognize (here: the v37 `environment`/`blocked_external`

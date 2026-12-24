@@ -112,6 +112,22 @@ export const STATUS_TONE_CLASSES: Record<StatusTone, StatusToneClassSet> = {
   },
 };
 
+/** The emphasis mark: not a status, so it stays out of `StatusTone` and `STATUS_TONE_CLASSES`. */
+export type CalloutTone = StatusTone | "emphasis";
+
+export const EMPHASIS_TONE_CLASSES: StatusToneClassSet = {
+  badge:
+    "bg-tint-emphasis border-transparent text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-emphasis before:content-['']",
+  bg: "bg-emphasis",
+  border: "border-emphasis",
+  text: "text-emphasis",
+  dot: "size-2 shrink-0 rounded-full bg-emphasis",
+  callout: "bg-tint-emphasis text-foreground",
+  tint: "bg-tint-emphasis",
+  tintStrong: "bg-tint-strong-emphasis",
+  borderSoft: "border-emphasis/60",
+};
+
 /** Maps a run/node status string to its tone. Unknown statuses fall back to neutral. */
 export function statusTone(status: string): StatusTone {
   switch (status) {

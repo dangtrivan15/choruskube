@@ -19,11 +19,11 @@ const CORNER_RADIUS = 12;
  * another Epic. Modeled directly on `RoadmapDependencyEdge` (the within-Epic
  * blocking edge) but deliberately styled distinctly: a
  * different, tighter dash pattern (dotted rather than dashed) plus
- * `--status-accent` instead of `--status-warning` for stroke and marker
+ * `--emphasis` instead of `--status-warning` for stroke and marker
  * color, so the two "this is a blocking edge" languages never get confused
  * on a canvas that now has three edge kinds instead of two (see
- * RoadmapGraphLegend). `--status-accent` isn't otherwise claimed by any
- * status meaning inside the roadmap graph view.
+ * RoadmapGraphLegend). `--emphasis` isn't a status, so no status meaning
+ * inside the roadmap graph view claims it.
  */
 function RoadmapCrossEpicEdge({
   id,

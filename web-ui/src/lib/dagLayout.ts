@@ -14,7 +14,8 @@ let _cachedDarkFlag: boolean | null = null;
 
 /**
  * Resolve every known status CSS custom property (`--status-*`) to its
- * currently computed value, cached per light/dark mode. Exported (beyond
+ * currently computed value, plus `--emphasis` (the cross-Epic arrowhead
+ * reads it), cached per light/dark mode. Exported (beyond
  * `getEdgeColor`'s own status-vocabulary lookup) so callers with a different
  * status-like vocabulary — e.g. RoadmapDependencyEdge's fixed "blocking"
  * color — can resolve a specific `--status-*` token themselves for an
@@ -31,6 +32,7 @@ export function resolveStatusColors(): Record<string, string> {
   for (const token of new Set(Object.values(statusToToken))) {
     colors[token] = style.getPropertyValue(token).trim();
   }
+  colors["--emphasis"] = style.getPropertyValue("--emphasis").trim();
   _cachedColors = colors;
   _cachedDarkFlag = isDark;
   return colors;

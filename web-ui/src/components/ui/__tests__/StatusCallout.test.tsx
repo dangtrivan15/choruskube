@@ -47,6 +47,21 @@ describe("StatusCallout", () => {
     expect(icon?.getAttribute("class")).toContain("text-status-success");
   });
 
+  it("renders the emphasis tone from its own mark, with the Info icon and no border", () => {
+    const { container } = render(
+      <StatusCallout tone="emphasis" data-testid="callout">
+        pointed out
+      </StatusCallout>
+    );
+    const root = container.querySelector('[data-testid="callout"]');
+    expect(root).toHaveAttribute("data-tone", "emphasis");
+    expect(root?.className).toContain("bg-tint-emphasis");
+    expect(root?.className).not.toMatch(/\bborder(-|\b)/);
+    const icon = container.querySelector("svg");
+    expect(icon?.getAttribute("class")).toContain("text-emphasis");
+    expect(icon).toHaveClass("lucide-info");
+  });
+
   it("lets the icon prop override the default", () => {
     const { container } = render(
       <StatusCallout tone="warning" icon={Ban}>

@@ -63,6 +63,13 @@ describe("RoadmapExternalNode", () => {
     expect(link).toHaveAttribute("href", "/roadmap/epics/other-epic-1/graph");
   });
 
+  it("draws the stub from the emphasis mark, not the paused accent", () => {
+    renderNode({ title: "Migrate auth service", epicId: "other-epic-1", epicTitle: "Auth Overhaul" });
+    const link = screen.getByTestId("roadmap-external-node");
+    expect(link.className).toContain("bg-tint-emphasis");
+    expect(link.className).not.toContain("status-accent");
+  });
+
   it("does not commit the tooltip to a blocking direction, since dedupeExternalNodes " +
     "(RoadmapGraph.tsx) collapses BLOCKING and BLOCKED blockers of the same external item " +
     "into one node and this component never receives `direction`", () => {

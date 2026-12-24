@@ -907,7 +907,7 @@ describe("MarkdownViewer", () => {
     it.each([
       ["NOTE", "Note", "info"],
       ["TIP", "Tip", "success"],
-      ["IMPORTANT", "Important", "accent"],
+      ["IMPORTANT", "Important", "emphasis"],
       ["WARNING", "Warning", "warning"],
       ["CAUTION", "Caution", "error"],
     ])("renders > [!%s] as a %s callout with the %s tone", (marker, title, tone) => {

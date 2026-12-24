@@ -30,6 +30,7 @@ const TINT_TOKENS = [
   ...CHART_INDICES.map((n) => `chart-${n}`),
   "primary",
   "destructive",
+  "emphasis",
 ];
 
 const THEMES: { theme: "light" | "dark"; selector: ":root" | ".dark" }[] = [
@@ -183,7 +184,7 @@ describe.each(buildSurfaces())("plain ink clears the text floor on every surface
 // 5. Marks — status/chart/primary token vs. --background and --popover at 3:1
 // ---------------------------------------------------------------------------
 
-const MARK_TOKENS = [...STATUS_TONES.map((t) => `status-${t}`), ...CHART_INDICES.map((n) => `chart-${n}`), "primary"];
+const MARK_TOKENS = [...STATUS_TONES.map((t) => `status-${t}`), ...CHART_INDICES.map((n) => `chart-${n}`), "primary", "emphasis"];
 
 /**
  * Marks the palette cannot lift above 3:1 against both `--background` and

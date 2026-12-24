@@ -11,7 +11,7 @@ import { escapeMermaidSemicolons, quoteSequenceParticipantAliases } from "@/lib/
 import { mermaidThemeConfig, readMermaidThemeTokens, withDiffStrokes } from "@/lib/mermaidTheme";
 import { useTheme } from "@/hooks/useTheme";
 import { Checkbox } from "@/components/ui/checkbox";
-import type { StatusTone } from "@/lib/statusColors";
+import type { CalloutTone } from "@/lib/statusColors";
 
 const BASE_MERMAID_CONFIG = {
   startOnLoad: false,
@@ -38,10 +38,10 @@ function renderAlone<T>(job: () => Promise<T>): Promise<T> {
 
 const REMARK_PLUGINS = [remarkGfm, remarkAlerts];
 
-const ALERT_STYLES: Record<AlertKind, { title: string; tone: StatusTone; icon: LucideIcon }> = {
+const ALERT_STYLES: Record<AlertKind, { title: string; tone: CalloutTone; icon: LucideIcon }> = {
   note: { title: "Note", tone: "info", icon: Info },
   tip: { title: "Tip", tone: "success", icon: Lightbulb },
-  important: { title: "Important", tone: "accent", icon: MessageSquareWarning },
+  important: { title: "Important", tone: "emphasis", icon: MessageSquareWarning },
   warning: { title: "Warning", tone: "warning", icon: AlertTriangle },
   caution: { title: "Caution", tone: "error", icon: OctagonAlert },
 };

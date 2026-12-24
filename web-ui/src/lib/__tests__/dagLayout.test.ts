@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { getEdgeColor } from "../dagLayout";
+import { getEdgeColor, resolveStatusColors } from "../dagLayout";
 
 describe("getEdgeColor", () => {
   beforeEach(() => {
@@ -10,6 +10,11 @@ describe("getEdgeColor", () => {
     root.style.setProperty("--status-info", "#31748f");
     root.style.setProperty("--status-error", "#eb6f92");
     root.style.setProperty("--status-neutral", "#908caa");
+    root.style.setProperty("--emphasis", "#c4a7e7");
+  });
+
+  it("resolves --emphasis for the cross-Epic arrowhead", () => {
+    expect(resolveStatusColors()["--emphasis"]).toBe("#c4a7e7");
   });
 
   it("returns the correct color for known statuses", () => {

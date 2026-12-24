@@ -49,6 +49,15 @@ describe("scanStatusInkSource self-tests", () => {
     ]);
   });
 
+  it("flags the emphasis mark as tone text and as a translucent tint", () => {
+    expect(scanStatusInkSource("a.tsx", '<span className="text-emphasis">x</span>')).toEqual([
+      expect.objectContaining({ category: "tone-text", match: "text-emphasis" }),
+    ]);
+    expect(scanStatusInkSource("a.tsx", '<div className="bg-emphasis/20" />')).toEqual([
+      expect.objectContaining({ category: "translucent-tint", match: "bg-emphasis/20" }),
+    ]);
+  });
+
   it("does not flag translucent bg-primary/N or bg-destructive/N — those are control fills, out of scope", () => {
     expect(scanStatusInkSource("a.tsx", '<div className="hover:bg-primary/80" />')).toEqual([]);
     expect(scanStatusInkSource("a.tsx", '<div className="bg-destructive/20" />')).toEqual([]);

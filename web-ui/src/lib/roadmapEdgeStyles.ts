@@ -27,5 +27,5 @@ export const ROADMAP_EDGE_STYLES: Record<RoadmapEdgeKind, RoadmapEdgeStyle> = {
   hierarchy: { token: "--muted-foreground", dashArray: "", label: "Hierarchy" },
   dependency: { token: "--status-warning", dashArray: "6 4", label: "Blocking dependency" },
   epicDependency: { token: "--status-info", dashArray: "8 3 2 3", label: "Epic-tier dependency" },
-  crossEpic: { token: "--status-accent", dashArray: "2 3", label: "Cross-Epic dependency" },
+  crossEpic: { token: "--emphasis", dashArray: "2 3", label: "Cross-Epic dependency" },
 };

@@ -8,6 +8,7 @@ import {
   provisioningTone,
   credentialHealthTone,
   STATUS_TONE_CLASSES,
+  EMPHASIS_TONE_CLASSES,
   type StatusTone,
 } from "../statusColors";
 
@@ -152,6 +153,23 @@ describe("five-state distinctness and full coverage", () => {
   it("an unrecognized status resolves to the documented neutral fallback, not a wrong state's color", () => {
     expect(statusColorTokens("some_future_status").text).toBe("text-status-neutral");
     expect(statusBadgeClass("some_future_status")).toContain("status-neutral");
+  });
+});
+
+describe("EMPHASIS_TONE_CLASSES", () => {
+  it("pins the emphasis recipe strings", () => {
+    expect(EMPHASIS_TONE_CLASSES).toEqual({
+      badge:
+        "bg-tint-emphasis border-transparent text-foreground before:inline-block before:size-1.5 before:shrink-0 before:rounded-full before:bg-emphasis before:content-['']",
+      bg: "bg-emphasis",
+      border: "border-emphasis",
+      text: "text-emphasis",
+      dot: "size-2 shrink-0 rounded-full bg-emphasis",
+      callout: "bg-tint-emphasis text-foreground",
+      tint: "bg-tint-emphasis",
+      tintStrong: "bg-tint-strong-emphasis",
+      borderSoft: "border-emphasis/60",
+    });
   });
 });
 

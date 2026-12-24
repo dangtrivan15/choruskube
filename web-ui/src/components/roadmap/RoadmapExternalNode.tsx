@@ -35,7 +35,7 @@ export type RoadmapExternalNodeType = Node<RoadmapExternalNodeData, "roadmap-ext
 function RoadmapExternalNode({ data }: NodeProps<RoadmapExternalNodeType>) {
   return (
     <>
-      <Handle id="target-top" type="target" position={Position.Top} className="!size-2 !bg-status-accent" />
+      <Handle id="target-top" type="target" position={Position.Top} className="!size-2 !bg-emphasis" />
       <Handle
         id="source-top"
         type="source"
@@ -48,7 +48,7 @@ function RoadmapExternalNode({ data }: NodeProps<RoadmapExternalNodeType>) {
         data-testid="roadmap-external-node"
         data-label={data.title}
         title={`Connected to "${data.title}" in ${data.epicTitle} — open that Epic's graph`}
-        className="nodrag flex w-[160px] items-center gap-1.5 rounded-md border border-dashed border-status-accent/60 bg-tint-status-accent px-2 py-1.5 text-xs text-foreground shadow-sm hover:bg-tint-strong-status-accent"
+        className="nodrag flex w-[160px] items-center gap-1.5 rounded-md border border-dashed border-emphasis/60 bg-tint-emphasis px-2 py-1.5 text-xs text-foreground shadow-sm hover:bg-tint-strong-emphasis"
         onClick={(event) => event.stopPropagation()}
       >
         <ExternalLink className="size-3 shrink-0" />
