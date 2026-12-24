@@ -81,6 +81,7 @@ class RunServicePlacementTest {
                 null, // runtimeCatalog
                 null, // runtimeCapabilityPreflight
                 null, // storyRunTasks
+                null,
                 null);
     }
 

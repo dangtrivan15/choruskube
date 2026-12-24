@@ -17,6 +17,7 @@ import type {
   RoadmapCandidatesDocument,
   SignalResponse,
 } from "@/lib/types";
+import { retryLostDecision } from "@/lib/clickKey";
 
 export function useRuns(status?: string, name?: string, pagination?: PaginationParams) {
   const params: string[] = [];
@@ -173,10 +174,11 @@ export function useSignalNode(runId: string) {
   const queryClient = useQueryClient();
   const { addEntry } = useActivityFeed();
   return useMutation({
-    mutationFn: async ({ nodeExecId, decision, feedback, files, editedCandidates, confirmedWaits }: {
+    mutationFn: async ({ nodeExecId, decision, feedback, files, editedCandidates, confirmedWaits, clickKey }: {
       nodeExecId: string; decision: string; feedback: string; files?: File[];
       editedCandidates?: RoadmapCandidatesDocument;
       confirmedWaits?: string[];
+      clickKey?: string;
     }) => {
       let attachmentRefs: string | undefined;
       if (files && files.length > 0) {
@@ -191,8 +193,10 @@ export function useSignalNode(runId: string) {
         decision, feedback, attachmentRefs,
         ...(editedCandidates !== undefined ? { editedCandidates } : {}),
         ...(confirmedWaits !== undefined ? { confirmedWaits } : {}),
+        ...(clickKey !== undefined ? { clickKey } : {}),
       });
     },
+    retry: retryLostDecision,
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["runs", runId] });
       queryClient.invalidateQueries({ queryKey: ["pending-gates"] });

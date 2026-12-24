@@ -229,15 +229,11 @@ public class InternalRunControllerTest extends SharedContextTest {
                 .andExpect(jsonPath("$.status").value("running"));
     }
 
-    // The orchestrator asks for update intake when it opens a gate; until the server answers it,
-    // an unknown request field must be ignored and no confirmation returned.
+    // A gate opened with an update-intake request is marked, so its decisions go by Workflow Update,
+    // and the response confirms it: the workflow admits updates only once it reads the confirmation.
     @Test
-    void updateNodeExecutionStatus_ignoresAnUnansweredUpdateIntakeRequest() throws Exception {
-        NodeExecution exec = new NodeExecution();
-        exec.setWorkflowRunId(run.getId());
-        exec.setTemplateNodeId(templateNode.getId());
-        exec.setGraphVersion(1);
-        exec = execRepo.save(exec);
+    void updateNodeExecutionStatus_marksAndConfirmsAGateOpenedForUpdateIntake() throws Exception {
+        NodeExecution exec = newExec();
 
         Map<String, Object> body =
                 Map.of("status", "awaiting_human", "finalizeMode", "async", "requestsUpdateIntake", true);
@@ -247,7 +243,53 @@ public class InternalRunControllerTest extends SharedContextTest {
                         .content(objectMapper.writeValueAsString(body)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("awaiting_human"))
+                .andExpect(jsonPath("$.id").value(exec.getId().toString()))
+                .andExpect(jsonPath("$.decisionIntakeConfirmed").value(true));
+
+        assertThat(execRepo.findById(exec.getId()).orElseThrow().getDecisionIntake())
+                .isNotNull()
+                .contains("workflow_update");
+    }
+
+    @Test
+    void updateNodeExecutionStatus_leavesAGateUnmarkedWhenIntakeIsNotRequested() throws Exception {
+        NodeExecution exec = newExec();
+
+        Map<String, Object> body = Map.of("status", "awaiting_human", "finalizeMode", "async");
+
+        mockMvc.perform(put("/internal/runs/" + run.getId() + "/node-executions/" + exec.getId() + "/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("awaiting_human"))
                 .andExpect(jsonPath("$.decisionIntakeConfirmed").doesNotExist());
+
+        assertThat(execRepo.findById(exec.getId()).orElseThrow().getDecisionIntake())
+                .isNull();
+    }
+
+    @Test
+    void updateNodeExecutionStatus_refusesIntakeForAStatusThatIsNotAGateOpening() throws Exception {
+        NodeExecution exec = newExec();
+
+        Map<String, Object> body = Map.of("status", "running", "requestsUpdateIntake", true);
+
+        mockMvc.perform(put("/internal/runs/" + run.getId() + "/node-executions/" + exec.getId() + "/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.decisionIntakeConfirmed").value(false));
+
+        assertThat(execRepo.findById(exec.getId()).orElseThrow().getDecisionIntake())
+                .isNull();
+    }
+
+    private NodeExecution newExec() {
+        NodeExecution exec = new NodeExecution();
+        exec.setWorkflowRunId(run.getId());
+        exec.setTemplateNodeId(templateNode.getId());
+        exec.setGraphVersion(1);
+        return execRepo.save(exec);
     }
 
     @Test

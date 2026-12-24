@@ -26,7 +26,8 @@ class InternalRunControllerPlacementNoCheckerTest {
                 Optional.empty(), // placementChecker
                 null, // roadmapProposalService
                 null, // repoBaseService
-                null); // storyRunTaskService
+                null, // storyRunTaskService
+                null); // orchestratorOnly
 
         NodePlacementChecker.PlacementDecision decision =
                 controller.placementCheck(UUID.randomUUID(), UUID.randomUUID());

@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -30,11 +31,16 @@ type HumanDecisionSignal struct {
 }
 
 // UpdateHumanDecision is the one Workflow Update a run's human gates are decided through; the
-// payload names the gate, and each Update carries Temporal's own unique id.
+// payload names the gate. The sender sets each Update's id from the gate and the reviewer's click,
+// and that id is also the decision's claim id.
 const UpdateHumanDecision = "human-decision"
 
-// HumanDecisionUpdate is the payload of the "human-decision" Update. The last three fields are a
-// claim's ClaimGateDecisionRequest extras, passed through to the API unread.
+// HumanDecisionUpdate is the payload of the "human-decision" Update. ApprovedCandidates,
+// ListedDeletions and ConfirmedWaits are a claim's ClaimGateDecisionRequest extras, passed through
+// to the API unread.
+//
+// AcceptBy is when the sender stops waiting and tells the reviewer nothing was recorded: an Update
+// the workflow sees after it is refused, so a late delivery cannot decide behind that answer.
 type HumanDecisionUpdate struct {
 	NodeExecutionID    string          `json:"nodeExecutionId"`
 	Decision           string          `json:"decision"`
@@ -43,6 +49,7 @@ type HumanDecisionUpdate struct {
 	ApprovedCandidates json.RawMessage `json:"approvedCandidates,omitempty"`
 	ListedDeletions    []uuid.UUID     `json:"listedDeletions,omitempty"`
 	ConfirmedWaits     []uuid.UUID     `json:"confirmedWaits,omitempty"`
+	AcceptBy           *time.Time      `json:"acceptBy,omitempty"`
 }
 
 // HumanDecisionUpdateResult is what an admitted decision's claim recorded.

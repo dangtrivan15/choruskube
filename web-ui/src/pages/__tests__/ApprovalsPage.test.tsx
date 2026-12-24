@@ -463,6 +463,46 @@ describe("ApprovalsPage", () => {
     expect(screen.getByTestId("artifact-list-mock")).toBeInTheDocument();
   });
 
+  it("sends a fresh click key with each click", async () => {
+    const mockMutate = vi.fn();
+    const { useSignalFromDashboard } = await import("@/hooks/usePendingGates");
+    (useSignalFromDashboard as ReturnType<typeof vi.fn>).mockReturnValue({
+      mutate: mockMutate,
+      isPending: false,
+    });
+
+    mockUsePendingGates.mockReturnValue({
+      data: { content: [
+        {
+          nodeExecutionId: "exec-1",
+          runId: "run-1",
+          runStatus: "awaiting_human",
+          runName: "Workflow A",
+          nodeLabel: "Gate 1",
+          iteration: 1,
+          timeoutSeconds: null,
+          waitingSince: null,
+          status: "awaiting_human",
+          predecessorOutputs: [],
+        },
+      ], totalElements: 1, totalPages: 1, number: 0, size: 20, first: true, last: true, empty: false },
+      isLoading: false,
+      isError: false,
+    });
+
+    const user = userEvent.setup();
+    renderWithProviders(<ApprovalsPage />);
+
+    await user.click(screen.getByTestId("gate-card-approve-button"));
+    await user.click(screen.getByTestId("gate-card-approve-button"));
+
+    expect(mockMutate).toHaveBeenCalledTimes(2);
+    const [first, second] = mockMutate.mock.calls.map(([vars]) => vars.clickKey);
+    expect(first).toEqual(expect.any(String));
+    expect(second).toEqual(expect.any(String));
+    expect(second).not.toBe(first);
+  });
+
   it("passes selected files to useSignalFromDashboard mutation", async () => {
     const mockMutate = vi.fn();
     const { useSignalFromDashboard } = await import("@/hooks/usePendingGates");
