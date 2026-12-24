@@ -129,6 +129,7 @@ class RunScopeRoutesTest extends SharedContextTest {
                 .contains(
                         "GET /internal/runs/{runId}/node-executions/{nodeExecId}/presign",
                         "POST /internal/runs/{runId}/node-executions/{nodeExecId}/gate-finalize/held",
+                        "POST /internal/runs/{runId}/node-executions/{nodeExecId}/claim-decision",
                         "PUT /worker/runs/{runId}/node-executions/{nodeExecId}/status",
                         "PUT /internal/runs/{runId}/status");
     }
