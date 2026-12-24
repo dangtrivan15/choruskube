@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { formatDistanceToNow } from "date-fns";
 import PageHeader from "@/components/layout/PageHeader";
 import { Skeleton } from "@/components/ui/skeleton";
+import EmptyState from "@/components/ui/EmptyState";
 import ErrorAlert from "@/components/ui/ErrorAlert";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -73,9 +74,11 @@ export default function StorySpecPanel({ story }: StorySpecPanelProps) {
       </PageHeader>
 
       {!hasSpec && (
-        <p data-testid="story-spec-empty" className="text-sm text-muted-foreground">
-          No spec yet. A story run records one when it finishes.
-        </p>
+        <EmptyState
+          variant="inline"
+          data-testid="story-spec-empty"
+          title="No spec yet. A story run records one when it finishes."
+        />
       )}
 
       {hasSpec && specQuery.isError && <ErrorAlert message="Failed to load the Story spec." />}

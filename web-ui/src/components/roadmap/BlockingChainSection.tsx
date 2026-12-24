@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import { STATUS_TONE_CLASSES } from "@/lib/statusColors";
 import type { BlockingChainNode, BlockingChainResponse } from "@/lib/types";
@@ -6,6 +7,8 @@ import type { BlockingChainNode, BlockingChainResponse } from "@/lib/types";
 interface Props {
   chain: BlockingChainResponse | undefined;
   isLoading: boolean;
+  isError?: boolean;
+  onRetry?: () => void;
 }
 
 /**
@@ -76,19 +79,32 @@ function BlockingChainNodeItem({ node }: { node: BlockingChainNode }) {
  * `useBlockingChain` and passes the result down, so this stays easy to unit
  * test in isolation.
  */
-export default function BlockingChainSection({ chain, isLoading }: Props) {
-  if (isLoading) {
+export default function BlockingChainSection({ chain, isLoading, isError = false, onRetry }: Props) {
+  // Mirrors ExternalBlockersSection's empty-state convention: nothing worth
+  // showing renders nothing, rather than an empty section shell.
+  const status = listStatus({ isLoading, isError, data: chain }, !chain || chain.blockedBy.length === 0);
+  if (status === "empty") return null;
+
+  if (status === "loading" || status === "error") {
     return (
-      <div data-testid="roadmap-blocking-chain-loading" className="pt-3 border-t space-y-2">
+      <div
+        data-testid={status === "loading" ? "roadmap-blocking-chain-loading" : undefined}
+        className="pt-3 border-t space-y-2"
+      >
         <h3 className="text-sm font-medium text-muted-foreground">Blocking chain</h3>
-        <Skeleton className="h-8 w-full" />
+        <ListState
+          status={status}
+          loading={<Skeleton className="h-8 w-full" />}
+          error="Failed to load the blocking chain."
+          errorTestId="roadmap-blocking-chain-error"
+          onRetry={onRetry}
+          empty={{ variant: "inline", title: "" }}
+        />
       </div>
     );
   }
 
-  // Mirrors ExternalBlockersSection's empty-state convention: nothing worth
-  // showing renders nothing, rather than an empty section shell.
-  if (!chain || chain.blockedBy.length === 0) return null;
+  if (!chain) return null;
 
   return (
     <div data-testid="roadmap-blocking-chain" className="pt-3 border-t space-y-2">

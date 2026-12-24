@@ -12,6 +12,8 @@ import {
 import { useTasks } from "@/hooks/useTasks";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import { Button } from "@/components/ui/button";
+import EmptyState from "@/components/ui/EmptyState";
+import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import TruncatedText from "@/components/ui/TruncatedText";
@@ -40,7 +42,7 @@ export default function StoryDetailPage() {
 
   const { data: story, isLoading } = useStory(storyId);
   const updateStoryStage = useUpdateStoryStage();
-  const { data: tasks, isLoading: tasksLoading } = useTasks(storyId);
+  const { data: tasks, isLoading: tasksLoading, isError: tasksError, refetch: refetchTasks } = useTasks(storyId);
   const deleteStory = useDeleteStory(epicId ?? "");
   const updateStoryPriority = useUpdateStoryPriority();
   const updateStoryTargetDate = useUpdateStoryTargetDate();
@@ -178,37 +180,48 @@ export default function StoryDetailPage() {
         </PageHeader>
 
         <div data-testid="task-list" className="mt-4">
-          {tasksLoading &&
-            Array.from({ length: 2 }).map((_, i) => <Skeleton key={i} className="h-14 w-full mb-2" />)}
-          {visibleTasks?.map((task) => (
-            <Link
-              key={task.id}
-              to={`/tasks/${task.id}`}
-              data-testid="task-item"
-              className="flex items-center justify-between gap-4 p-3 border-b transition-colors hover:bg-muted/50"
-            >
-              <div className="min-w-0 flex-1">
-                <TruncatedText as="div" className="font-medium text-sm">
-                  {task.title}
-                </TruncatedText>
-                <div className="mt-1 flex flex-wrap items-center gap-2">
-                  <TaskStatusBadge status={task.status} storyRun={task.storyRun} />
-                  <PriorityBadge priority={task.priority} data-testid="task-item-priority-badge" />
-                  <ReadinessBadge readiness={task.readiness} data-testid="task-item-readiness-badge" />
-                </div>
-              </div>
-            </Link>
-          ))}
-          {tasks && tasks.length === 0 && (
-            <div data-testid="task-list-empty" className="p-6 text-center text-muted-foreground text-sm">
-              No tasks yet. Click &ldquo;New Task&rdquo; to create one.
-            </div>
-          )}
-          {tasks && tasks.length > 0 && visibleTasks?.length === 0 && (
-            <div data-testid="task-list-empty" className="p-6 text-center text-muted-foreground text-sm">
-              No tasks are ready to start. Try turning off the &ldquo;Ready to start&rdquo; filter.
-            </div>
-          )}
+          <ListState
+            status={listStatus({ isLoading: tasksLoading, isError: tasksError, data: tasks }, tasks?.length === 0)}
+            loading={Array.from({ length: 2 }).map((_, i) => (
+              <Skeleton key={i} className="h-14 w-full mb-2" />
+            ))}
+            error="Failed to load the Tasks."
+            onRetry={() => void refetchTasks()}
+            empty={{
+              variant: "block",
+              "data-testid": "task-list-empty",
+              title: <>No tasks yet. Click &ldquo;New Task&rdquo; to create one.</>,
+            }}
+          >
+            {visibleTasks?.length === 0 ? (
+              <EmptyState
+                data-testid="task-list-empty"
+                title={<>No tasks are ready to start. Try turning off the &ldquo;Ready to start&rdquo; filter.</>}
+              />
+            ) : (
+              <>
+              {visibleTasks?.map((task) => (
+                <Link
+                  key={task.id}
+                  to={`/tasks/${task.id}`}
+                  data-testid="task-item"
+                  className="flex items-center justify-between gap-4 p-3 border-b transition-colors hover:bg-muted/50"
+                >
+                  <div className="min-w-0 flex-1">
+                    <TruncatedText as="div" className="font-medium text-sm">
+                      {task.title}
+                    </TruncatedText>
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
+                      <TaskStatusBadge status={task.status} storyRun={task.storyRun} />
+                      <PriorityBadge priority={task.priority} data-testid="task-item-priority-badge" />
+                      <ReadinessBadge readiness={task.readiness} data-testid="task-item-readiness-badge" />
+                    </div>
+                  </div>
+                </Link>
+              ))}
+              </>
+            )}
+          </ListState>
         </div>
       </div>
 

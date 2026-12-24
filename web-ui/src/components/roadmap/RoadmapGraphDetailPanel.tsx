@@ -10,6 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import EmptyState from "@/components/ui/EmptyState";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import TaskRunHistoryList from "@/components/roadmap/TaskRunHistoryList";
 import BlockingChainSection from "@/components/roadmap/BlockingChainSection";
@@ -187,7 +188,7 @@ function BlockingDependenciesSection({
     <div data-testid="roadmap-blocking-dependencies" className="pt-3 border-t space-y-2">
       <h3 className="text-sm font-medium text-muted-foreground">Blocked by</h3>
       {blockedByEdges.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No blocking dependencies.</p>
+        <EmptyState variant="inline" title="No blocking dependencies." />
       ) : (
         <ul className="flex flex-wrap gap-2">
           {blockedByEdges.map((edge) => (
@@ -362,7 +363,12 @@ export default function RoadmapGraphDetailPanel({
       />
 
       {itemType !== "epic" && item.readiness === "BLOCKED" && (
-        <BlockingChainSection chain={chainQuery.data} isLoading={chainQuery.isLoading} />
+        <BlockingChainSection
+          chain={chainQuery.data}
+          isLoading={chainQuery.isLoading}
+          isError={chainQuery.isError}
+          onRetry={() => void chainQuery.refetch()}
+        />
       )}
     </div>
   );

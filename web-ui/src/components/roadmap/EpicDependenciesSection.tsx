@@ -4,6 +4,8 @@ import { X } from "lucide-react";
 import Authorized from "@/components/Authorized";
 import LevelBadge from "@/components/roadmap/LevelBadge";
 import { Button } from "@/components/ui/button";
+import EmptyState from "@/components/ui/EmptyState";
+import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
@@ -94,11 +96,16 @@ export default function EpicDependenciesSection({ epicId }: { epicId: string }) 
   return (
     <section data-testid="epic-dependencies-section" className="space-y-3">
       <h3 className="text-sm font-medium text-muted-foreground">Dependencies</h3>
-      {dependencies.isLoading ? (
-        <Skeleton className="h-16 w-full" />
-      ) : dependencies.isError ? (
-        <p className="text-sm text-destructive">Failed to load dependencies.</p>
-      ) : (
+      <ListState
+        status={listStatus(
+          { isLoading: dependencies.isLoading, isError: dependencies.isError, data: dependencies.data },
+          false,
+        )}
+        loading={<Skeleton className="h-16 w-full" />}
+        error="Failed to load dependencies."
+        onRetry={() => void dependencies.refetch()}
+        empty={{ variant: "inline", title: "" }}
+      >
         <div className="grid gap-4 sm:grid-cols-2">
           {SIDES.map((side) => {
             const rows = (dependencies.data ?? []).filter((d) => d.direction === side.direction);
@@ -121,7 +128,7 @@ export default function EpicDependenciesSection({ epicId }: { epicId: string }) 
             );
           })}
         </div>
-      )}
+      </ListState>
     </section>
   );
 }
@@ -189,7 +196,7 @@ function DependencySide({
           </li>
         ))}
       </ul>
-      {rows.length === 0 && <p className="text-sm text-muted-foreground">{side.empty}</p>}
+      {rows.length === 0 && <EmptyState variant="inline" title={side.empty} />}
       <Authorized require="canOperate">
         <div className="flex min-w-0 items-center gap-2">
           <Select
