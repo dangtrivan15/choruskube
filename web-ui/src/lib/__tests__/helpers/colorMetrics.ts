@@ -254,6 +254,66 @@ export const MAIN: Record<RoseRole, string> = {
   highlightHigh: "#524f67",
 };
 
+/** Lightest-contrast surface an ink must clear in light mode: overlay under a 7% text wash. */
+export const LIGHT_INK_FLOOR = blendOver(DAWN.text, 0.07, DAWN.overlay);
+/** Same floor for dark mode. */
+export const DARK_INK_FLOOR = blendOver(MAIN.text, 0.07, MAIN.overlay);
+
+/** `#rrggbb` as OKLCH: L in [0,1], C chroma, H hue in degrees [0,360). */
+export function hexToOklch(hex: string): { L: number; C: number; H: number } {
+  const [r, g, b] = parseHex(hex);
+  const [L, a, bb] = linearToOKLab([srgbToLinear(r), srgbToLinear(g), srgbToLinear(b)]);
+  const H = (Math.atan2(bb, a) * 180) / Math.PI;
+  return { L, C: Math.hypot(a, bb), H: (H + 360) % 360 };
+}
+
+function linearToSrgbByte(v: number): number {
+  const c = clamp01(v);
+  const e = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+  return Math.round(e * 255);
+}
+
+/** OKLCH as `#rrggbb`; out-of-gamut channels are clamped, not gamut-mapped. */
+export function oklchToHex({ L, C, H }: { L: number; C: number; H: number }): string {
+  const h = (H * Math.PI) / 180;
+  const a = C * Math.cos(h);
+  const b = C * Math.sin(h);
+  const l = Math.pow(L + 0.3963377774 * a + 0.2158037573 * b, 3);
+  const m = Math.pow(L - 0.1055613458 * a - 0.0638541728 * b, 3);
+  const s = Math.pow(L - 0.0894841775 * a - 1.2914855480 * b, 3);
+  return formatHex([
+    linearToSrgbByte(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+    linearToSrgbByte(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+    linearToSrgbByte(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s),
+  ]);
+}
+
+/**
+ * Steps an ink's OKLCH lightness by 0.005 until it clears `min`:1 on `floorHex`, keeping hue and
+ * chroma. The step size fixes the exact hexes the token tests pin; see docs/decisions/ (palette E entry).
+ */
+export function adjustInkOklch(
+  hex: string,
+  floorHex: string,
+  min: number,
+  direction: "deepen" | "lift",
+): string {
+  if (contrastRatio(hex, floorHex) >= min) return hex;
+  const start = hexToOklch(hex);
+  const sign = direction === "deepen" ? -1 : 1;
+  for (let k = 1; k <= 200; k++) {
+    const candidate = oklchToHex({ ...start, L: start.L + sign * 0.005 * k });
+    if (contrastRatio(candidate, floorHex) >= min) return candidate;
+  }
+  throw new Error(`No ${direction} step of ${hex} clears ${min}:1 on ${floorHex}`);
+}
+
+/** Moves a colour's OKLCH lightness by `dL`, keeping hue and chroma. */
+export function shiftL(hex: string, dL: number): string {
+  const c = hexToOklch(hex);
+  return oklchToHex({ ...c, L: c.L + dL });
+}
+
 interface TintUtilityRule {
   strength: number;
   base: string;
