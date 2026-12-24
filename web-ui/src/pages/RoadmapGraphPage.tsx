@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
-import { Link, useParams } from "react-router";
-import { ArrowLeft, X } from "lucide-react";
+import { useParams } from "react-router";
+import { X } from "lucide-react";
+import { BackLink } from "@/components/ui/BackLink";
 import { useRoadmapGraph } from "@/hooks/useRoadmapGraph";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import { useMobileBreakpoint } from "@/hooks/useMobileBreakpoint";
@@ -86,13 +87,7 @@ export default function RoadmapGraphPage() {
           focusedEpicId={snapshot.epic.id}
           focusedStoryId={outgoingFocus.storyId}
         />
-        <Link
-          to={`/roadmap/epics/${snapshot.epic.id}`}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          <ArrowLeft className="size-4" />
-          Back to Epic
-        </Link>
+        <BackLink to={`/roadmap/epics/${snapshot.epic.id}`}>Back to Epic</BackLink>
       </PageHeader>
 
       <div className="relative flex flex-1 overflow-hidden">

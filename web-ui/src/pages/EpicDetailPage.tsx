@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { formatDistanceToNow } from "date-fns";
-import { ArrowLeft, Pencil, Trash2, Plus, GitBranch, Layers } from "lucide-react";
+import { Pencil, Trash2, Plus, GitBranch, Layers } from "lucide-react";
+import { BackLink } from "@/components/ui/BackLink";
 import Authorized from "@/components/Authorized";
 import {
   useEpic,
@@ -126,13 +127,7 @@ export default function EpicDetailPage() {
 
   return (
     <div className="min-w-0 space-y-6 p-4 md:p-6 max-w-3xl">
-      <Link
-        to="/roadmap"
-        className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeft className="size-4" />
-        Back to Roadmap
-      </Link>
+      <BackLink to="/roadmap">Back to Roadmap</BackLink>
 
       <div className="flex min-w-0 items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-2">

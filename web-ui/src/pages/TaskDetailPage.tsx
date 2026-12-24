@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import {
-  ArrowLeft,
   Trash2,
   Pencil,
   CheckCircle2,
@@ -10,6 +9,7 @@ import {
   PackageCheck,
 } from "lucide-react";
 import Authorized from "@/components/Authorized";
+import { BackLink } from "@/components/ui/BackLink";
 import { isTerminalRunStatus } from "@/lib/runStatus";
 import { useTask, useDeleteTask, useCompleteTask } from "@/hooks/useTasks";
 import { useStory } from "@/hooks/useStories";
@@ -112,13 +112,7 @@ export default function TaskDetailPage() {
 
   return (
     <div className="min-w-0 space-y-6 p-4 md:p-6 max-w-3xl">
-      <Link
-        to={backTo}
-        className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeft className="size-4" />
-        Back to Story
-      </Link>
+      <BackLink to={backTo}>Back to Story</BackLink>
 
       <div className="flex min-w-0 items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-2">

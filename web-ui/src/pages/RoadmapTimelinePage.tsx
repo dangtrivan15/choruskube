@@ -1,5 +1,5 @@
-import { Link, useSearchParams } from "react-router";
-import { ArrowLeft } from "lucide-react";
+import { useSearchParams } from "react-router";
+import { BackLink } from "@/components/ui/BackLink";
 import { useRoadmapTimeline } from "@/hooks/useRoadmapTimeline";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import { useMobileBreakpoint } from "@/hooks/useMobileBreakpoint";
@@ -64,13 +64,7 @@ export default function RoadmapTimelinePage() {
           focusedEpicId={focusedEpicId}
           focusedStoryId={focusedStoryId}
         />
-        <Link
-          to="/roadmap"
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          <ArrowLeft className="size-4" />
-          Back to Roadmap
-        </Link>
+        <BackLink to="/roadmap">Back to Roadmap</BackLink>
       </PageHeader>
 
       <div className="relative flex flex-1 overflow-hidden">

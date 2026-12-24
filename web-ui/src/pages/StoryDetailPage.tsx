@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ArrowLeft, Trash2, Pencil, Plus } from "lucide-react";
+import { Trash2, Pencil, Plus } from "lucide-react";
+import { BackLink } from "@/components/ui/BackLink";
 import Authorized from "@/components/Authorized";
 import {
   useStory,
@@ -80,13 +81,7 @@ export default function StoryDetailPage() {
 
   return (
     <div className="min-w-0 space-y-6 p-4 md:p-6 max-w-3xl">
-      <Link
-        to={`/roadmap/epics/${epicId}`}
-        className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeft className="size-4" />
-        Back to Epic
-      </Link>
+      <BackLink to={`/roadmap/epics/${epicId}`}>Back to Epic</BackLink>
 
       <div className="flex min-w-0 items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-2">

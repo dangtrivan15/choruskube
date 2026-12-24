@@ -1,5 +1,6 @@
 import { Link, useParams } from "react-router";
-import { BookOpen, ArrowLeft } from "lucide-react";
+import { BookOpen } from "lucide-react";
+import { BackLink } from "@/components/ui/BackLink";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ListState, listStatus } from "@/components/ui/ListState";
@@ -72,13 +73,7 @@ function DocsPageView({ slug }: { slug: string }) {
   if (isError) {
     return (
       <div>
-        <Link
-          to="/docs"
-          className="mb-4 flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to Documentation
-        </Link>
+        <BackLink to="/docs" className="mb-4">Back to Documentation</BackLink>
         <p data-testid="docs-load-error" className="text-sm text-destructive">
           Failed to load documentation page. Please try again.
         </p>
@@ -89,13 +84,7 @@ function DocsPageView({ slug }: { slug: string }) {
   if (!page) {
     return (
       <div>
-        <Link
-          to="/docs"
-          className="mb-4 flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to Documentation
-        </Link>
+        <BackLink to="/docs" className="mb-4">Back to Documentation</BackLink>
         <p data-testid="docs-not-found" className="text-sm text-destructive">
           Documentation page not found.
         </p>
@@ -105,13 +94,7 @@ function DocsPageView({ slug }: { slug: string }) {
 
   return (
     <div>
-      <Link
-        to="/docs"
-        className="mb-4 flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Back to Documentation
-      </Link>
+      <BackLink to="/docs" className="mb-4">Back to Documentation</BackLink>
       <h1 data-testid="docs-page-title" className="mb-6 text-2xl font-semibold">
         {page.title}
       </h1>
