@@ -8,6 +8,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.grpc.Context;
 import io.grpc.Deadline;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import io.temporal.client.UpdateOptions;
 import io.temporal.client.WorkflowNotFoundException;
 import io.temporal.client.WorkflowServiceException;
@@ -110,9 +112,9 @@ public class GateDecisionUpdateSender {
 
     /**
      * Sends {@code update} under {@code updateId} and waits until {@code giveUpAt} for the workflow to
-     * admit it, then up to {@code completionWait} for its claim.
+     * admit it, then until {@code replyBy} for its claim.
      */
-    public Outcome send(WorkflowRun run, String updateId, Update update, Instant giveUpAt, Duration completionWait) {
+    public Outcome send(WorkflowRun run, String updateId, Update update, Instant giveUpAt, Instant replyBy) {
         WorkflowStub stub =
                 workflowClients.clientFor(run.getTemporalNamespace()).newUntypedWorkflowStub(run.getExternalRunId());
         UpdateOptions<Decided> options = UpdateOptions.newBuilder(Decided.class)
@@ -133,16 +135,23 @@ public class GateDecisionUpdateSender {
         } catch (WorkflowNotFoundException e) {
             return new WorkflowGone();
         } catch (WorkflowServiceException | CancellationException e) {
-            return new NotAccepted(String.valueOf(e.getMessage()));
+            return workflowGone(e) ? new WorkflowGone() : new NotAccepted(String.valueOf(e.getMessage()));
         } catch (Exception e) {
             return classify(e, false);
         } finally {
             bounded.cancel(null);
         }
 
+        // Measured from the deadline, not fixed before the send: an update admitted late must not
+        // wait a full budget more and hold the reply past the proxy's timeout.
+        long completionMillis =
+                Math.max(1, Duration.between(Instant.now(), replyBy).toMillis());
         try {
-            return new Completed(handle.getResult(Math.max(1, completionWait.toMillis()), TimeUnit.MILLISECONDS));
+            return new Completed(handle.getResult(completionMillis, TimeUnit.MILLISECONDS));
         } catch (WorkflowServiceException | CancellationException e) {
+            if (workflowGone(e)) {
+                return new WorkflowGone();
+            }
             log.info("Gate decision update {} was admitted; its claim had not finished: {}", updateId, e.getMessage());
             return new Pending();
         } catch (RuntimeException e) {
@@ -153,12 +162,12 @@ public class GateDecisionUpdateSender {
     // Refusals and failures arrive from the workflow wrapped (update -> activity -> application
     // failure), so the first typed application failure in the chain decides the outcome. Only a
     // failed claim activity means the decision was admitted; any other untyped failure recorded nothing.
-    private static Outcome classify(Throwable e, boolean answered) {
+    static Outcome classify(Throwable e, boolean answered) {
+        if (workflowGone(e)) {
+            return new WorkflowGone();
+        }
         boolean claimFailed = false;
         for (Throwable t = e; t != null && t.getCause() != t; t = t.getCause()) {
-            if (t instanceof WorkflowNotFoundException) {
-                return new WorkflowGone();
-            }
             if (t instanceof ActivityFailure) {
                 claimFailed = true;
             }
@@ -176,5 +185,18 @@ public class GateDecisionUpdateSender {
             return new Failed(reason);
         }
         return answered ? new Refused(reason) : new NotAccepted(reason);
+    }
+
+    // Polling an update of a run that has since ended answers a bare gRPC NOT_FOUND, which the SDK
+    // rethrows unwrapped; read as a refusal, it would tell the reviewer to decide again forever.
+    private static boolean workflowGone(Throwable e) {
+        for (Throwable t = e; t != null && t.getCause() != t; t = t.getCause()) {
+            if (t instanceof WorkflowNotFoundException
+                    || (t instanceof StatusRuntimeException sre
+                            && sre.getStatus().getCode() == Status.Code.NOT_FOUND)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

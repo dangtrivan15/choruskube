@@ -52,4 +52,5 @@ that are deletable when it runs. A list on any other gate, or on a non-approval,
 | ✅ Claim id recorded beside the writes | a retried step answers with the first claim | one row per decision |
 | Treat "already decided" as success | no new table | cannot tell a retry from a different decision, nor return the approval id |
 
-`node_execution.decision_intake` is added unused, reserved for the decision intake a later change records there.
+`node_execution.decision_intake` records how a gate takes its decision. The workflow-Update intake sets it when the gate
+opens, and the API reads it to route a decision either through the Update or through the signal.

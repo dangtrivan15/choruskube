@@ -32,8 +32,12 @@ its claim id.
 
 **Each Update carries an accept-by time.**
 - The time is ten seconds after the click. The validator refuses an Update that arrives after it.
-- The API stops waiting a few seconds later, to allow for clock skew. Only then does it answer 503 "nothing was
-  recorded, decide again", so that answer is final: a late Update cannot still decide the gate.
+- The API stops waiting twelve seconds after that: one workflow-task round trip (Temporal's default ten-second
+  workflow-task timeout, since a task that started before the accept-by time may still accept the Update) plus a
+  two-second clock margin. Only then does it answer 503 "nothing was recorded, decide again", so that answer is
+  final: a late Update cannot still decide the gate.
+- The wait for the claim ends at the reply budget, measured from the click rather than from acceptance, so a late
+  acceptance cannot hold the reply past the proxy's timeout.
 - Until then, a refusal is resent under the same id. That covers a click on a gate whose workflow has not yet read its
   intake confirmation, and a concurrent click whose claim is still landing.
 
