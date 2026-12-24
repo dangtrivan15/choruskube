@@ -360,6 +360,9 @@ describe("RunListTable", () => {
       "href",
       "/runs/abcdef12-3456-7890-abcd-ef1234567890"
     );
+    expect(card.tagName).toBe("A");
+    expect(card).toHaveAttribute("data-slot", "card");
+    expect(card.className).toContain("hover-lift");
   });
 
   // -------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { Card } from "../card";
 import { Table, TableBody, TableEmptyRow, TableRow, TableCell } from "../table";
@@ -10,6 +10,24 @@ describe("Card", () => {
     expect(cls).toContain("bg-well");
     expect(cls.split(/\s+/)).not.toContain("border");
     expect(cls).not.toContain("shadow-sm");
+  });
+  it("renders through render, keeping the well, the slot and the ref", () => {
+    const ref = vi.fn();
+    render(<Card render={<a href="/x" />} ref={ref} data-testid="c">x</Card>);
+    const el = screen.getByTestId("c");
+    expect(el.tagName).toBe("A");
+    expect(el).toHaveAttribute("data-slot", "card");
+    expect(el.className).toContain("bg-well");
+    expect(ref).toHaveBeenCalledWith(el);
+  });
+  it("lifts only when interactive", () => {
+    render(<><Card data-testid="a" /><Card interactive data-testid="b" /></>);
+    expect(screen.getByTestId("a").className).not.toContain("hover-lift");
+    expect(screen.getByTestId("b").className).toContain("hover-lift");
+  });
+  it("every Card carries the nested-surface variant", () => {
+    render(<Card data-testid="c" />);
+    expect(screen.getByTestId("c").className).toContain("in-data-[slot=card]:bg-card");
   });
 });
 

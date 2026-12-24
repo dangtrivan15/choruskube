@@ -124,6 +124,7 @@ describe("light theme re-pointed and new tokens match their canonical or recipe 
     ["backdrop", "rgba(25,23,36,0.22)"],
     ["elevation-sheet", "0 1px 2px rgba(87,82,121,0.05), 0 10px 30px -14px rgba(87,82,121,0.18)"],
     ["elevation-overlay", "0 1px 3px rgba(87,82,121,0.08), 0 18px 48px -16px rgba(87,82,121,0.32)"],
+    ["elevation-lift", "0 6px 16px -8px rgba(121,117,147,0.7)"],
   ])("--%s equals %s", (token, expected) => {
     expect(tokenValue(block, token)).toBe(expected);
   });
@@ -207,6 +208,7 @@ describe("dark theme re-pointed and new tokens match their canonical or recipe v
     ["backdrop", "rgba(0,0,0,0.45)"],
     ["elevation-sheet", "none"],
     ["elevation-overlay", "0 1px 3px rgba(0,0,0,0.3), 0 18px 48px -16px rgba(0,0,0,0.6)"],
+    ["elevation-lift", "0 6px 16px -8px rgba(0,0,0,0.6)"],
   ])("--%s equals %s", (token, expected) => {
     expect(tokenValue(block, token)).toBe(expected);
   });

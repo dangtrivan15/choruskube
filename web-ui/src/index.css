@@ -35,6 +35,7 @@
     --backdrop: rgba(25,23,36,0.22);
     --elevation-sheet: 0 1px 2px rgba(87,82,121,0.05), 0 10px 30px -14px rgba(87,82,121,0.18);
     --elevation-overlay: 0 1px 3px rgba(87,82,121,0.08), 0 18px 48px -16px rgba(87,82,121,0.32);
+    --elevation-lift: 0 6px 16px -8px rgba(121,117,147,0.7);
     --chart-1: #56949f;
     --chart-2: #907aa9;
     --chart-3: #d7827e;
@@ -87,6 +88,7 @@
     --backdrop: rgba(0,0,0,0.45);
     --elevation-sheet: none;
     --elevation-overlay: 0 1px 3px rgba(0,0,0,0.3), 0 18px 48px -16px rgba(0,0,0,0.6);
+    --elevation-lift: 0 6px 16px -8px rgba(0,0,0,0.6);
     --chart-1: #9ccfd8;
     --chart-2: #c4a7e7;
     --chart-3: #ebbcba;
@@ -317,11 +319,13 @@
   --dur-panel-out: 180ms;
   --dur-toast-in: 420ms;
   --dur-toast-out: 180ms;
+  --dur-lift: 200ms;
   --scale-press: 0.97;
   --scale-menu: 0.93;
   --scale-dialog: 0.9;
   --shift-sheet: 100%;
   --shift-drawer: -100%;
+  --shift-lift: -2px;
 }
 
 @utility pressable {
@@ -332,6 +336,26 @@
 @utility pressable-toggle {
   transition: transform var(--dur-press) var(--ease-out);
   &:active:not(:disabled):not([aria-disabled="true"]) { transform: scale(var(--scale-press)); }
+}
+/* Lift with `translate`, never `transform`, so a drag's inline transform never animates.
+   Never pair it with another transition utility or `after:` classes. */
+@utility hover-lift {
+  position: relative;
+  transition: translate var(--dur-lift) var(--ease-out);
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: var(--elevation-lift);
+    opacity: 0;
+    transition: opacity var(--dur-lift) var(--ease-out);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    &:hover { translate: 0 var(--shift-lift); }
+    &:hover::after { opacity: 1; }
+  }
 }
 @utility motion-popup {
   transform-origin: var(--transform-origin);
@@ -370,6 +394,6 @@
 
 /* Unlayered on purpose: it must beat the layered utilities above */
 @media (prefers-reduced-motion: reduce) {
-  :root { --scale-press: 1; --scale-menu: 1; --scale-dialog: 1; --shift-sheet: 0%; --shift-drawer: 0%; }
+  :root { --scale-press: 1; --scale-menu: 1; --scale-dialog: 1; --shift-sheet: 0%; --shift-drawer: 0%; --shift-lift: 0px; }
   .motion-breathe { animation: none; opacity: 0.5; }
 }

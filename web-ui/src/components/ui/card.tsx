@@ -1,13 +1,29 @@
+import { mergeProps } from "@base-ui/react/merge-props"
+import { useRender } from "@base-ui/react/use-render"
+
 import { cn } from "@/lib/utils"
 
-function Card({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="card"
-      className={cn("rounded-lg bg-well text-card-foreground", className)}
-      {...props}
-    />
-  )
+function Card({
+  className,
+  interactive = false,
+  render,
+  ...props
+}: useRender.ComponentProps<"div"> & { interactive?: boolean }) {
+  return useRender({
+    defaultTagName: "div",
+    props: mergeProps<"div">(
+      {
+        className: cn(
+          "rounded-lg bg-well text-card-foreground in-data-[slot=card]:bg-card",
+          interactive && "hover-lift",
+          className
+        ),
+      },
+      props
+    ),
+    render,
+    state: { slot: "card" },
+  })
 }
 
 function CardHeader({ className, ...props }: React.ComponentProps<"div">) {

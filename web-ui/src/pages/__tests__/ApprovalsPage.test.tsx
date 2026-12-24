@@ -154,6 +154,12 @@ describe("ApprovalsPage", () => {
     expect(screen.getByText("View Run")).toBeInTheDocument();
     expect(screen.getByText("Approve")).toBeInTheDocument();
     expect(screen.getByText("Reject")).toBeInTheDocument();
+
+    const card = screen.getByTestId("gate-card");
+    expect(card).toHaveAttribute("data-slot", "card");
+    const tokens = card.className.split(/\s+/);
+    expect(tokens).not.toContain("border");
+    expect(tokens).not.toContain("shadow-sm");
   });
 
   it("renders multiple gate cards", () => {

@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import DecisionButtons, { LEGACY_DECISION_OPTIONS } from "@/components/runs/DecisionButtons";
 import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
@@ -152,7 +153,7 @@ function GateCard({ gate }: { gate: PendingGateResponse }) {
     : null;
 
   return (
-    <div data-testid="gate-card" className="rounded-lg border bg-card p-4 shadow-sm">
+    <Card data-testid="gate-card" className="p-4">
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
@@ -299,6 +300,6 @@ function GateCard({ gate }: { gate: PendingGateResponse }) {
           />
         </div>
       )}
-    </div>
+    </Card>
   );
 }
