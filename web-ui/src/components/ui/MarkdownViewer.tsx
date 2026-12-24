@@ -10,7 +10,8 @@ import { isAlertKind, remarkAlerts, type AlertKind } from "@/lib/markdownAlerts"
 import { escapeMermaidSemicolons, quoteSequenceParticipantAliases } from "@/lib/mermaid";
 import { mermaidThemeConfig, readMermaidThemeTokens, withDiffStrokes } from "@/lib/mermaidTheme";
 import { useTheme } from "@/hooks/useTheme";
-import type { StatusTone } from "@/lib/statusColors";
+import { Checkbox } from "@/components/ui/checkbox";
+import type { CalloutTone } from "@/lib/statusColors";
 
 const BASE_MERMAID_CONFIG = {
   startOnLoad: false,
@@ -37,10 +38,10 @@ function renderAlone<T>(job: () => Promise<T>): Promise<T> {
 
 const REMARK_PLUGINS = [remarkGfm, remarkAlerts];
 
-const ALERT_STYLES: Record<AlertKind, { title: string; tone: StatusTone; icon: LucideIcon }> = {
+const ALERT_STYLES: Record<AlertKind, { title: string; tone: CalloutTone; icon: LucideIcon }> = {
   note: { title: "Note", tone: "info", icon: Info },
   tip: { title: "Tip", tone: "success", icon: Lightbulb },
-  important: { title: "Important", tone: "accent", icon: MessageSquareWarning },
+  important: { title: "Important", tone: "emphasis", icon: MessageSquareWarning },
   warning: { title: "Warning", tone: "warning", icon: AlertTriangle },
   caution: { title: "Caution", tone: "error", icon: OctagonAlert },
 };
@@ -469,14 +470,8 @@ function buildMarkdownComponents(
     del: ({ children }) => <del className="line-through">{children}</del>,
 
     // Task lists (GFM)
-    input: ({ checked, ...props }) => (
-      <input
-        type="checkbox"
-        checked={checked}
-        readOnly
-        className="mr-1 align-middle"
-        {...props}
-      />
+    input: ({ checked, type: _type, node: _node, ...props }) => (
+      <Checkbox checked={checked} readOnly className="mr-1" {...props} />
     ),
   };
 }

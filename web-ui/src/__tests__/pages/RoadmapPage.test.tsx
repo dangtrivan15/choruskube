@@ -196,6 +196,8 @@ describe("RoadmapPage", () => {
     const lastCall = mockUseEpics.mock.calls[mockUseEpics.mock.calls.length - 1];
     // priority is the 4th positional arg (after title, pagination, readyOnly).
     expect(lastCall?.[3]).toBe("high");
+    expect(screen.getByTestId("priority-filter-high")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("priority-filter-all")).toHaveAttribute("aria-pressed", "false");
   });
 
   it("selecting 'All' clears the priority filter", async () => {
@@ -313,6 +315,21 @@ describe("RoadmapPage", () => {
 
     const lastCall = mockUseEpics.mock.calls[mockUseEpics.mock.calls.length - 1];
     // milestoneId is the 5th positional arg (after title, pagination, readyOnly, priority).
+    expect(lastCall?.[4]).toBe("m1");
+  });
+
+  it("clicking the pressed milestone chip again keeps the filter", async () => {
+    mockUseMilestones.mockReturnValue({
+      data: { content: [{ id: "m1", name: "Q3 Launch" }] },
+    });
+    mockUseEpics.mockReturnValue({ data: emptyPage, isLoading: false });
+    renderWithProviders(<RoadmapPage />);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByTestId("milestone-filter-m1"));
+    await user.click(screen.getByTestId("milestone-filter-m1"));
+
+    const lastCall = mockUseEpics.mock.calls[mockUseEpics.mock.calls.length - 1];
     expect(lastCall?.[4]).toBe("m1");
   });
 

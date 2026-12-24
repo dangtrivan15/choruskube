@@ -22,4 +22,16 @@ describe("LevelBadge", () => {
     renderWithProviders(<LevelBadge level="epic" className="custom-class" />);
     expect(screen.getByTestId("level-badge-epic")).toHaveClass("custom-class");
   });
+
+  it("is a tinted pill with no outline colour", () => {
+    renderWithProviders(<LevelBadge level="epic" />);
+    const cls = screen.getByTestId("level-badge-epic").className;
+    expect(cls).toContain("bg-tint-chart-2");
+    expect(cls).not.toContain("border-chart-2/40");
+  });
+
+  it("compact is h-4", () => {
+    renderWithProviders(<LevelBadge level="epic" size="compact" />);
+    expect(screen.getByTestId("level-badge-epic")).toHaveClass("h-4");
+  });
 });

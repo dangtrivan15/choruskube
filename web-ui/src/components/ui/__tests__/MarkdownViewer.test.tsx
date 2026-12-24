@@ -907,7 +907,7 @@ describe("MarkdownViewer", () => {
     it.each([
       ["NOTE", "Note", "info"],
       ["TIP", "Tip", "success"],
-      ["IMPORTANT", "Important", "accent"],
+      ["IMPORTANT", "Important", "emphasis"],
       ["WARNING", "Warning", "warning"],
       ["CAUTION", "Caution", "error"],
     ])("renders > [!%s] as a %s callout with the %s tone", (marker, title, tone) => {
@@ -964,6 +964,17 @@ describe("MarkdownViewer", () => {
     it("leaves an alert nested inside a list as a plain quote, as GitHub does", () => {
       renderWithProviders(<MarkdownViewer content={"- > [!NOTE]\n  > nested"} />);
       expect(screen.queryByTestId("markdown-alert")).toBeNull();
+    });
+  });
+
+  describe("GFM task lists", () => {
+    it("renders read-only checkboxes without leaking the node prop", () => {
+      renderWithProviders(<MarkdownViewer content={"- [x] done\n- [ ] todo"} />);
+      const boxes = screen.getAllByRole("checkbox");
+      expect(boxes).toHaveLength(2);
+      expect(boxes[0]).toBeChecked();
+      expect(boxes[1]).not.toBeChecked();
+      boxes.forEach((box) => expect(box).not.toHaveAttribute("node"));
     });
   });
 });

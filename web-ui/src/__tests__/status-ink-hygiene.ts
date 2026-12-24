@@ -35,10 +35,10 @@ export const ACCEPTED_EXCEPTIONS: AcceptedException[] = [
   },
 ];
 
-const TONE_TEXT_RE = /\btext-(?:status|chart)-[a-z0-9-]+/g;
+const TONE_TEXT_RE = /\btext-(?:(?:status|chart)-[a-z0-9-]+|emphasis\b)/g;
 // `(?:[a-z-]+:)*` swallows a variant prefix (`hover:`, `dark:`) so the finding
 // names it; the opacity is a fraction (`/15`) or a bracketed value (`/[.15]`).
-const TRANSLUCENT_TINT_RE = /\b(?:[a-z-]+:)*bg-(?:status|chart)-[a-z0-9-]+\/(?:\d+|\[[^\]]+\])/g;
+const TRANSLUCENT_TINT_RE = /\b(?:[a-z-]+:)*bg-(?:(?:status|chart)-[a-z0-9-]+|emphasis)\/(?:\d+|\[[^\]]+\])/g;
 
 function isAcceptedException(relPath: string, match: string): boolean {
   return ACCEPTED_EXCEPTIONS.some(

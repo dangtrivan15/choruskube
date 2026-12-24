@@ -16,6 +16,11 @@ import {
 } from "@/lib/roadmapNavigation";
 import type { RoadmapFocus, RoadmapView } from "@/lib/roadmapFocus";
 import { cn } from "@/lib/utils";
+import {
+  segmentedTrackClass,
+  segmentVariants,
+  toggleChipVariants,
+} from "@/components/ui/SegmentedControl";
 
 interface Props {
   /** Which ticket type this surface lists — the value the type dropdown shows as selected. */
@@ -25,15 +30,6 @@ interface Props {
   focusedEpicId?: string;
   focusedStoryId?: string;
 }
-
-const GROUP_CLASS =
-  "inline-flex h-8 shrink-0 items-center gap-0.5 rounded-lg border border-border bg-background p-0.5 text-sm";
-
-const VIEW_CLASS =
-  "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 font-medium transition-colors outline-none select-none focus-visible:ring-3 focus-visible:ring-ring";
-
-const ACTION_CLASS =
-  "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-sm font-medium text-muted-foreground transition-colors outline-none select-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring";
 
 /** Explains why the Graph action is inert, on the control itself rather than only in docs. */
 const GRAPH_DISABLED_HINT = "Focus an Epic or Story to open its graph";
@@ -114,7 +110,7 @@ export default function RoadmapViewControls({
 
       <Separator orientation="vertical" className="h-6 w-px" />
 
-      <div className={GROUP_CLASS} role="group" aria-label="View">
+      <div className={segmentedTrackClass} role="group" aria-label="View">
         {views.map((entry) => {
           const meta = roadmapViewMeta(entry);
           const Icon = meta.Icon;
@@ -126,7 +122,7 @@ export default function RoadmapViewControls({
                 key={entry}
                 data-testid={testId}
                 aria-current="page"
-                className={cn(VIEW_CLASS, "bg-primary text-primary-foreground")}
+                className={segmentVariants({ active: true })}
               >
                 <Icon className="size-4" />
                 {meta.label}
@@ -141,7 +137,7 @@ export default function RoadmapViewControls({
               // and whether one resolves depends on the ticket type alone, never on the focus.
               to={roadmapDestination(entry, level, focus)!}
               data-testid={testId}
-              className={cn(VIEW_CLASS, "text-muted-foreground hover:text-foreground")}
+              className={segmentVariants({ active: false })}
             >
               <Icon className="size-4" />
               {meta.label}
@@ -156,13 +152,17 @@ export default function RoadmapViewControls({
         <span
           data-testid="roadmap-graph-action"
           aria-current="page"
-          className={cn(ACTION_CLASS, "border-transparent bg-primary text-primary-foreground")}
+          className={toggleChipVariants({ pressed: true })}
         >
           <GraphIcon className="size-4" />
           {graphMeta.label}
         </span>
       ) : graphUrl ? (
-        <Link to={graphUrl} data-testid="roadmap-graph-action" className={ACTION_CLASS}>
+        <Link
+          to={graphUrl}
+          data-testid="roadmap-graph-action"
+          className={toggleChipVariants({ pressed: false })}
+        >
           <GraphIcon className="size-4" />
           {graphMeta.label}
         </Link>
@@ -172,7 +172,7 @@ export default function RoadmapViewControls({
           disabled
           data-testid="roadmap-graph-action"
           title={GRAPH_DISABLED_HINT}
-          className={cn(ACTION_CLASS, "cursor-not-allowed opacity-50")}
+          className={toggleChipVariants({ pressed: false })}
         >
           <GraphIcon className="size-4" />
           {graphMeta.label}

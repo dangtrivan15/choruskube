@@ -3,6 +3,8 @@ import { useUpdateGitRepo } from "@/hooks/useGitRepos";
 import type { GitRepoResponse } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Field, fieldHintId } from "@/components/ui/field";
+import { Checkbox } from "@/components/ui/checkbox";
 import RuntimeSelect from "@/components/projects/RuntimeSelect";
 import {
   Dialog,
@@ -79,114 +81,83 @@ export default function EditGitRepoDialog({ gitRepo, open, onOpenChange }: Props
         </DialogHeader>
 
         <DialogBody>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="edit-repo-url" className="text-sm font-medium">
-              Repository URL <span className="text-destructive">*</span>
-            </label>
+          <Field label="Repository URL" htmlFor="edit-repo-url" required>
             <Input
               id="edit-repo-url"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="edit-repo-branch" className="text-sm font-medium">
-              Default Branch
-            </label>
+          <Field label="Default Branch" htmlFor="edit-repo-branch">
             <Input
               id="edit-repo-branch"
               value={defaultBranch}
               onChange={(e) => setDefaultBranch(e.target.value)}
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="edit-repo-test" className="text-sm font-medium">
-              Test Command
-            </label>
+          <Field label="Test Command" htmlFor="edit-repo-test">
             <Input
               id="edit-repo-test"
               value={testCommand}
               onChange={(e) => setTestCommand(e.target.value)}
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="edit-repo-image" className="text-sm font-medium">
-              Agent Image
-            </label>
+          <Field label="Agent Image" htmlFor="edit-repo-image">
             <Input
               id="edit-repo-image"
               value={agentImage}
               onChange={(e) => setAgentImage(e.target.value)}
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="edit-repo-runtime" className="text-sm font-medium">
-              Agent runtime
-            </label>
+          <Field label="Agent runtime" htmlFor="edit-repo-runtime">
             <RuntimeSelect id="edit-repo-runtime" value={runtime} onChange={setRuntime} />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="edit-repo-agent-memory" className="text-sm font-medium">
-              Agent memory request
-            </label>
+          <Field label="Agent memory request" htmlFor="edit-repo-agent-memory"
+            description="Memory reserved for the agent container, e.g. 1792Mi. Its limit is 1.4× this. A deployment that caps requests allows at most its default.">
             <Input
               id="edit-repo-agent-memory"
+              aria-describedby={fieldHintId("edit-repo-agent-memory")}
               value={agentMemoryRequest}
               onChange={(e) => setAgentMemoryRequest(e.target.value)}
               placeholder="deployment default"
             />
-            <p className="text-xs text-muted-foreground">
-              Memory reserved for the agent container, e.g. 1792Mi. Its limit is 1.4× this. A deployment that caps requests allows at most its default.
-            </p>
-          </div>
+          </Field>
 
-          <div className="flex items-center gap-2">
-            <input
+          <Field label="Enable Docker-in-Docker" htmlFor="edit-repo-docker" orientation="horizontal">
+            <Checkbox
               id="edit-repo-docker"
-              type="checkbox"
               checked={enableDocker}
               onChange={(e) => setEnableDocker(e.target.checked)}
-              className="size-4 rounded border"
             />
-            <label htmlFor="edit-repo-docker" className="text-sm font-medium">
-              Enable Docker-in-Docker
-            </label>
-          </div>
+          </Field>
 
           {enableDocker && (
-            <div className="flex flex-col gap-1">
-              <label htmlFor="edit-repo-dind-image" className="text-sm font-medium">
-                Custom dind image
-              </label>
+            <Field label="Custom dind image" htmlFor="edit-repo-dind-image">
               <Input
                 id="edit-repo-dind-image"
                 value={dindImage}
                 onChange={(e) => setDindImage(e.target.value)}
                 placeholder="dind:latest"
               />
-            </div>
+            </Field>
           )}
 
           {enableDocker && (
-            <div className="flex flex-col gap-1">
-              <label htmlFor="edit-repo-dind-memory" className="text-sm font-medium">
-                Dind memory request
-              </label>
+            <Field label="Dind memory request" htmlFor="edit-repo-dind-memory"
+              description="Memory reserved for the dind sidecar, e.g. 2Gi. Its limit is 1.4× this. A deployment that caps requests allows at most its default.">
               <Input
                 id="edit-repo-dind-memory"
+                aria-describedby={fieldHintId("edit-repo-dind-memory")}
                 value={dindMemoryRequest}
                 onChange={(e) => setDindMemoryRequest(e.target.value)}
                 placeholder="deployment default"
               />
-              <p className="text-xs text-muted-foreground">
-                Memory reserved for the dind sidecar, e.g. 2Gi. Its limit is 1.4× this. A deployment that caps requests allows at most its default.
-              </p>
-            </div>
+            </Field>
           )}
         </DialogBody>
 

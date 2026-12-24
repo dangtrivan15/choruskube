@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { formatDistanceToNow } from "date-fns";
-import { Toggle } from "@base-ui/react/toggle";
 import { Bot, AlertTriangle } from "lucide-react";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
 import { Card, CardHeader, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import EmptyState from "@/components/ui/EmptyState";
@@ -23,7 +23,7 @@ import {
   useAutopilotSubscription,
 } from "@/hooks/useAutopilot";
 import type { AutopilotTaskRef } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import { ToggleChip } from "@/components/ui/SegmentedControl";
 
 interface TaskRefListProps {
   testId: string;
@@ -171,20 +171,16 @@ export default function AutopilotPage() {
   return (
     <PageShell>
       <PageHeader title="Autopilot">
-        <Toggle
+        <ToggleChip
           data-testid="autopilot-toggle"
           aria-label={status.engaged ? "Disengage Autopilot" : "Engage Autopilot"}
           pressed={status.engaged}
           onPressedChange={(pressed) => (pressed ? engageMut.mutate() : disengageMut.mutate())}
           disabled={engageMut.isPending || disengageMut.isPending}
-          className={cn(
-            "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-sm font-medium text-muted-foreground pressable outline-none select-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring",
-            "data-[pressed]:border-transparent data-[pressed]:bg-primary data-[pressed]:text-primary-foreground"
-          )}
+          icon={Bot}
         >
-          <Bot className="size-4" />
           {status.engaged ? "Engaged" : "Disengaged"}
-        </Toggle>
+        </ToggleChip>
       </PageHeader>
 
       {status.disengagedReason && (
@@ -202,9 +198,7 @@ export default function AutopilotPage() {
         <CardHeader className="text-sm font-medium">Configuration</CardHeader>
         <CardContent className="flex flex-wrap items-end gap-4">
           <div className="flex flex-col gap-1">
-            <label htmlFor="autopilot-max-parallel" className="text-xs text-muted-foreground">
-              Max parallel
-            </label>
+            <Label htmlFor="autopilot-max-parallel" variant="muted">Max parallel</Label>
             <Input
               id="autopilot-max-parallel"
               data-testid="autopilot-max-parallel"
@@ -228,9 +222,12 @@ export default function AutopilotPage() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label htmlFor="autopilot-max-awaiting-human" className="text-xs text-muted-foreground">
+            <Label
+              htmlFor="autopilot-max-awaiting-human"
+              variant="muted"
+            >
               Max awaiting human (0 = unlimited)
-            </label>
+            </Label>
             <Input
               id="autopilot-max-awaiting-human"
               data-testid="autopilot-max-awaiting-human"

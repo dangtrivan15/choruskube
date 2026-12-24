@@ -72,6 +72,7 @@ describe("light theme accent tokens match canonical Rose Pine Dawn", () => {
     ["status-warning", "#ea9d34"], // gold
     ["status-accent", "#797593"], // subtle: paused takes neutral's colour, its glyph tells it apart
     ["status-neutral", "#797593"], // subtle
+    ["emphasis", "#907aa9"], // iris
   ])("--%s equals canonical Dawn %s", (token, canonical) => {
     expect(tokenValue(block, token)).toBe(canonical);
   });
@@ -171,6 +172,7 @@ describe("dark theme accent tokens match canonical Rose Pine main", () => {
     ["status-warning", "#f6c177"], // gold
     ["status-accent", "#908caa"], // subtle: paused takes neutral's colour, its glyph tells it apart
     ["status-neutral", "#908caa"], // subtle
+    ["emphasis", "#c4a7e7"], // iris
   ])("--%s equals canonical main %s", (token, canonical) => {
     expect(tokenValue(block, token)).toBe(canonical);
   });

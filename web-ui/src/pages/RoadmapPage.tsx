@@ -13,7 +13,7 @@ import { ListState, listStatus } from "@/components/ui/ListState";
 import TruncatedText from "@/components/ui/TruncatedText";
 import Pagination from "@/components/ui/Pagination";
 import SortDropdown from "@/components/ui/SortDropdown";
-import { cn } from "@/lib/utils";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import CreateEpicDialog from "@/components/roadmap/CreateEpicDialog";
 import ImportRoadmapDialog from "@/components/roadmap/ImportRoadmapDialog";
 import RoadmapReadyToggle from "@/components/roadmap/RoadmapReadyToggle";
@@ -43,60 +43,31 @@ interface MilestoneFilterProps {
 }
 
 /**
- * Roadmap toolbar "milestone" filter — an All + one chip per Milestone in the org, styled
- * consistently with `PriorityFilter` (the "Group Epics under a named
- * Milestone / Release" feature). Unlike `PriorityFilter`'s fixed three-value enum, the option
- * set is dynamic (`useMilestones()`, unscoped — the Roadmap Epic list spans every software
- * project), so this stays inline here rather than a reusable component with a bounded value
- * union.
+ * Roadmap toolbar "milestone" filter — an All option plus one per Milestone in the org. The
+ * options come from `useMilestones()`, unscoped, because the Epic list spans every software project.
  */
 function MilestoneFilter({ value, onChange }: MilestoneFilterProps) {
   const { data } = useMilestones();
   const milestones = data?.content ?? [];
 
   return (
-    <div
+    <SegmentedControl
       data-testid="milestone-filter"
-      role="group"
       aria-label="Filter by milestone"
-      className="inline-flex h-8 shrink-0 items-center gap-0.5 overflow-x-auto rounded-lg border border-border bg-background p-0.5 text-sm max-w-64"
-    >
-      <button
-        type="button"
-        data-testid="milestone-filter-all"
-        aria-pressed={value === undefined}
-        onClick={() => onChange(undefined)}
-        className={cn(
-          "inline-flex h-7 shrink-0 items-center rounded-md px-2.5 font-medium transition-colors outline-none select-none focus-visible:ring-3 focus-visible:ring-ring",
-          value === undefined
-            ? "bg-primary text-primary-foreground"
-            : "text-muted-foreground hover:text-foreground",
-        )}
-      >
-        All
-      </button>
-      {milestones.map((m) => {
-        const active = value === m.id;
-        return (
-          <button
-            key={m.id}
-            type="button"
-            data-testid={`milestone-filter-${m.id}`}
-            aria-pressed={active}
-            title={m.name}
-            onClick={() => onChange(m.id)}
-            className={cn(
-              "inline-flex h-7 max-w-32 shrink-0 items-center truncate rounded-md px-2.5 font-medium transition-colors outline-none select-none focus-visible:ring-3 focus-visible:ring-ring",
-              active
-                ? "bg-primary text-primary-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {m.name}
-          </button>
-        );
-      })}
-    </div>
+      className="max-w-64"
+      value={value ?? "all"}
+      onValueChange={(next) => onChange(next === "all" ? undefined : next)}
+      options={[
+        { value: "all", label: "All", "data-testid": "milestone-filter-all" },
+        ...milestones.map((m) => ({
+          value: m.id,
+          label: m.name,
+          title: m.name,
+          className: "max-w-32 truncate",
+          "data-testid": `milestone-filter-${m.id}`,
+        })),
+      ]}
+    />
   );
 }
 

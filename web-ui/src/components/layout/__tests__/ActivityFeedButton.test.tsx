@@ -23,6 +23,13 @@ describe("ActivityFeedButton", () => {
     expect(screen.getByRole("button", { name: "Activity feed" })).toBeInTheDocument();
   });
 
+  it("is the shared ghost Button and draws no focus ring of its own", () => {
+    renderWithProviders(<ActivityFeedButton onClick={() => {}} />);
+    const btn = screen.getByRole("button");
+    expect(btn).toHaveAttribute("data-slot", "button");
+    expect(btn.className).not.toMatch(/focus-visible:/);
+  });
+
   it("calls onClick when clicked", async () => {
     const user = userEvent.setup();
     const onClick = vi.fn();

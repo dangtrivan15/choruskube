@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useCreateMilestone } from "@/hooks/useMilestones";
 import SoftwareProjectSelect from "@/components/software-projects/SoftwareProjectSelect";
 import TargetDateField from "@/components/roadmap/TargetDateField";
+import { Field } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -78,10 +79,7 @@ export default function CreateMilestoneDialog({ open, onOpenChange }: Props) {
         </DialogHeader>
 
         <DialogBody>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="milestone-name" className="text-sm font-medium">
-              Name <span className="text-destructive">*</span>
-            </label>
+          <Field label="Name" htmlFor="milestone-name" required>
             <Input
               id="milestone-name"
               data-testid="create-milestone-name"
@@ -89,12 +87,9 @@ export default function CreateMilestoneDialog({ open, onOpenChange }: Props) {
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Q3 Launch"
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="milestone-description" className="text-sm font-medium">
-              Description
-            </label>
+          <Field label="Description" htmlFor="milestone-description">
             <Textarea
               id="milestone-description"
               data-testid="create-milestone-description"
@@ -103,27 +98,25 @@ export default function CreateMilestoneDialog({ open, onOpenChange }: Props) {
               placeholder="What this release includes..."
               rows={3}
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium">
-              Software Project <span className="text-destructive">*</span>
-            </label>
+          <Field label="Software Project" htmlFor="milestone-software-project" required>
             <SoftwareProjectSelect
+              id="milestone-software-project"
               value={softwareProjectId}
               onChange={setSoftwareProjectId}
               testId="create-milestone-software-project-select"
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label className="text-sm font-medium">Target Date</label>
+          <Field label="Target Date" htmlFor="milestone-target-date">
             <TargetDateField
+              id="milestone-target-date"
               value={targetDate}
               onChange={setTargetDate}
               testId="create-milestone-target-date"
             />
-          </div>
+          </Field>
         </DialogBody>
 
         <DialogFooter>

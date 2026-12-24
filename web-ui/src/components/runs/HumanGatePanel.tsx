@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, Maximize2 } from "lucide-react";
 import { useSignalNode } from "@/hooks/useRuns";
 import { useGateStamps } from "@/hooks/useGateStamps";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
@@ -299,12 +300,7 @@ export default function HumanGatePanel({
             <>
               {/* Feedback form */}
               <div className="space-y-2">
-                <label
-                  htmlFor="feedback"
-                  className="text-xs font-medium uppercase tracking-wide text-muted-foreground"
-                >
-                  Feedback
-                </label>
+                <Label htmlFor="feedback" variant="eyebrow">Feedback</Label>
                 <Textarea
                   id="feedback"
                   data-testid="gate-feedback-input"

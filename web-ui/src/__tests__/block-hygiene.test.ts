@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import path from "path";
-import { ACCEPTED_BLOCK_EXCEPTIONS, findBlockCopies, scanBlockSource } from "./block-hygiene";
+import { ACCEPTED_BLOCK_EXCEPTIONS, ACCEPTED_FOCUS_EXCEPTIONS, findBlockCopies, scanBlockSource } from "./block-hygiene";
 
 describe("findBlockCopies over the whole src/ tree", () => {
   it("is clean and scans more than 50 files", () => {
@@ -54,7 +54,57 @@ describe("scanBlockSource self-tests", () => {
     expect(ACCEPTED_BLOCK_EXCEPTIONS.map((e) => e.file).sort()).toEqual([
       "src/components/ui/EmptyState.tsx",
       "src/components/ui/ListState.tsx",
+      "src/components/ui/checkbox.tsx",
       "src/components/ui/dialog.tsx",
+      "src/components/ui/field.tsx",
+      "src/components/ui/label.tsx",
+      "src/components/ui/tabs.tsx",
     ]);
+  });
+
+  it.each([
+    ["self-ring", '<button className="focus-visible:ring-3 focus-visible:ring-ring" />'],
+    ["raw-label", '<label htmlFor="x">Name</label>'],
+    ["raw-checkbox", '<input type="checkbox" checked />'],
+    ["raw-tab", '<div role="tablist" />'],
+    ["raw-tab", '<button role="tab" />'],
+  ])("flags %s in %s", (recipe, source) => {
+    expect(scanBlockSource(other, source)).toEqual([expect.objectContaining({ recipe, line: 1 })]);
+  });
+
+  it.each([
+    ["a constant string", 'const X = "rounded focus-visible:ring-2 focus-visible:ring-ring";', "src/lib/x.ts"],
+    ["a cva string", 'const v = cva("inline-flex focus-visible:ring-3", { variants: {} });', "src/lib/x.ts"],
+    ["outline-none", "const X = `a ${b} outline-none`;", "src/lib/x.ts"],
+    ["an important outline", '<a className="focus-visible:!outline-2" />', other],
+    ["a border ring", '<input className="focus-visible:border-ring" />', other],
+  ])("flags a private focus style in %s", (_name, source, file) => {
+    expect(scanBlockSource(file, source)).toEqual([expect.objectContaining({ recipe: "self-ring", line: 1 })]);
+  });
+
+  it("skips an allowlisted focus file but keeps the other rules on it", () => {
+    const input = "src/components/ui/input.tsx";
+    expect(scanBlockSource(input, '<input className="focus-visible:border-ring" />')).toEqual([]);
+    expect(scanBlockSource(input, '<label htmlFor="x" />')).toEqual([expect.objectContaining({ recipe: "raw-label" })]);
+    expect(ACCEPTED_FOCUS_EXCEPTIONS.map((e) => e.file).sort()).toEqual([
+      "src/components/layout/CommandPalette.tsx",
+      "src/components/repo-groups/RepoDependencyGraph.tsx",
+      "src/components/ui/dialog.tsx",
+      "src/components/ui/dropdown-menu.tsx",
+      "src/components/ui/input.tsx",
+      "src/components/ui/select.tsx",
+    ]);
+  });
+
+  it("reports the line of an element pattern", () => {
+    expect(scanBlockSource(other, 'const a = 1;\n<label htmlFor="x" />')).toEqual([
+      { file: other, line: 2, recipe: "raw-label", match: '<label htmlFor="x" />' },
+    ]);
+  });
+
+  it("does not flag the shared blocks, a comment, or a raw label in its defining file", () => {
+    expect(scanBlockSource(other, '<Label htmlFor="x">Name</Label>')).toEqual([]);
+    expect(scanBlockSource(other, "// route:<label> is the escalation route")).toEqual([]);
+    expect(scanBlockSource("src/components/ui/label.tsx", '<label htmlFor="x" />')).toEqual([]);
   });
 });

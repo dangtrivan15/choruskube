@@ -17,6 +17,7 @@ export default function SoftwareProjectSelect({
   value,
   onChange,
   testId,
+  id,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -26,6 +27,8 @@ export default function SoftwareProjectSelect({
    * Edit-vs-Create dialogs) can disambiguate by passing their own.
    */
   testId?: string;
+  /** Id for the trigger, so a Field label can name it. */
+  id?: string;
 }) {
   const { data } = useSoftwareProjects();
   const projects = data ?? [];
@@ -35,6 +38,7 @@ export default function SoftwareProjectSelect({
   return (
     <Select value={value} onValueChange={(v) => onChange(v ?? "")}>
       <SelectTrigger
+        id={id}
         data-testid={testId ?? "software-project-select"}
         className="w-full"
       >

@@ -20,6 +20,7 @@ interface TargetDateFieldProps {
    */
   readOnly?: boolean;
   testId?: string;
+  id?: string;
 }
 
 /**
@@ -36,6 +37,7 @@ export default function TargetDateField({
   disabled,
   readOnly = false,
   testId,
+  id,
 }: TargetDateFieldProps) {
   if (readOnly) {
     return (
@@ -54,6 +56,7 @@ export default function TargetDateField({
 
   return (
     <Input
+      id={id}
       type="date"
       size="sm"
       className="w-auto"

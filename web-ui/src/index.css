@@ -56,6 +56,7 @@
     --status-warning: #ea9d34;
     --status-accent: #797593;
     --status-neutral: #797593;
+    --emphasis: #907aa9;
 }
 
 .dark {
@@ -106,6 +107,7 @@
     --status-warning: #f6c177;
     --status-accent: #908caa;
     --status-neutral: #908caa;
+    --emphasis: #c4a7e7;
 }
 
 @theme inline {
@@ -151,6 +153,7 @@
     --color-status-warning: var(--status-warning);
     --color-status-accent: var(--status-accent);
     --color-status-neutral: var(--status-neutral);
+    --color-emphasis: var(--emphasis);
     --color-wash: var(--wash);
     --color-wash-strong: var(--wash-strong);
     --color-well: var(--well);
@@ -323,6 +326,11 @@
 
 @utility pressable {
   transition: transform var(--dur-press) var(--ease-out), background-color var(--dur-hover) ease, color var(--dur-hover) ease, opacity var(--dur-hover) ease;
+  &:active:not(:disabled):not([aria-disabled="true"]) { transform: scale(var(--scale-press)); }
+}
+/* A control whose pressed or active state swaps colour: press scale only, so the swap is instant. */
+@utility pressable-toggle {
+  transition: transform var(--dur-press) var(--ease-out);
   &:active:not(:disabled):not([aria-disabled="true"]) { transform: scale(var(--scale-press)); }
 }
 @utility motion-popup {

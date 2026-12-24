@@ -1,6 +1,5 @@
 import { AlertTriangle } from "lucide-react";
-import { cn } from "@/lib/utils";
-import { STATUS_TONE_CLASSES } from "@/lib/statusColors";
+import { Pill } from "@/components/ui/Pill";
 
 interface AtRiskBadgeProps {
   atRisk: boolean;
@@ -27,20 +26,16 @@ export default function AtRiskBadge({
 }: AtRiskBadgeProps) {
   if (!atRisk) return null;
 
-  const compact = size === "compact";
-
   return (
-    <span
+    <Pill
+      tone="warning"
+      dot
+      icon={AlertTriangle}
+      size={size}
       data-testid={dataTestId}
       title={`At risk — ${count} item${count === 1 ? "" : "s"} past target date`}
-      className={cn(
-        "inline-flex items-center rounded-full font-medium",
-        STATUS_TONE_CLASSES.warning.badge,
-        compact ? "gap-0.5 px-1.5 py-0.5 text-[10px]" : "gap-1 border px-2 py-0.5 text-xs",
-      )}
     >
-      <AlertTriangle className={compact ? "size-2.5" : "size-3"} />
       At Risk{count > 0 ? ` (${count})` : ""}
-    </span>
+    </Pill>
   );
 }

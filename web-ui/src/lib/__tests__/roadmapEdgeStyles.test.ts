@@ -12,7 +12,7 @@ describe("ROADMAP_EDGE_STYLES", () => {
     ["hierarchy", "--muted-foreground"],
     ["dependency", "--status-warning"],
     ["epicDependency", "--status-info"],
-    ["crossEpic", "--status-accent"],
+    ["crossEpic", "--emphasis"],
   ] as const)(
     "pins %s's token to %s — the single value every stroke, marker call site, and legend swatch reads",
     (kind, token) => {

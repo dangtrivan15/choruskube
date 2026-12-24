@@ -112,6 +112,15 @@ export const STATUS_TONE_CLASSES: Record<StatusTone, StatusToneClassSet> = {
   },
 };
 
+/** The emphasis mark: not a status, so it stays out of `StatusTone` and `STATUS_TONE_CLASSES`. */
+export type CalloutTone = StatusTone | "emphasis";
+
+/** Only what `StatusCallout` reads; the graph node spells its variant classes out itself. */
+export const EMPHASIS_TONE_CLASSES: Pick<StatusToneClassSet, "callout" | "text"> = {
+  callout: "bg-tint-emphasis text-foreground",
+  text: "text-emphasis",
+};
+
 /** Maps a run/node status string to its tone. Unknown statuses fall back to neutral. */
 export function statusTone(status: string): StatusTone {
   switch (status) {

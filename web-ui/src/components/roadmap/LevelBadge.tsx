@@ -1,8 +1,9 @@
 import { roadmapLevelMeta, type RoadmapLevel } from "@/lib/roadmapLevel";
-import { cn } from "@/lib/utils";
+import { Pill } from "@/components/ui/Pill";
 
 interface Props {
   level: RoadmapLevel;
+  size?: "default" | "compact";
   className?: string;
 }
 
@@ -14,22 +15,11 @@ interface Props {
  * appear. Chip form factor matches the existing `epic-software-project-chip`
  * styling (EpicDetailPage.tsx).
  */
-export default function LevelBadge({ level, className }: Props) {
+export default function LevelBadge({ level, size = "default", className }: Props) {
   const meta = roadmapLevelMeta(level);
-  const Icon = meta.Icon;
-
   return (
-    <span
-      data-testid={`level-badge-${level}`}
-      className={cn(
-        "inline-flex w-fit items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium text-foreground",
-        meta.bgClass,
-        meta.borderClass,
-        className,
-      )}
-    >
-      <Icon className={cn("size-3.5 shrink-0", meta.textClass)} />
+    <Pill tone={meta.tone} icon={meta.Icon} size={size} data-testid={`level-badge-${level}`} className={className}>
       {meta.label}
-    </span>
+    </Pill>
   );
 }

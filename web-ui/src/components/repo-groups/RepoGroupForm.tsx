@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Field, fieldHintId } from "@/components/ui/field";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import RuntimeSelect from "@/components/projects/RuntimeSelect";
 import type { RepoGroupRequest } from "@/lib/types";
@@ -84,110 +86,81 @@ export default function RepoGroupForm({
   return (
     <>
       <DialogBody>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="repo-group-name" className="text-sm font-medium">
-            Name <span className="text-destructive">*</span>
-          </label>
+        <Field label="Name" htmlFor="repo-group-name" required>
           <Input
             id="repo-group-name"
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="my-monorepo"
           />
-        </div>
+        </Field>
 
-        <div className="flex flex-col gap-1">
-          <label htmlFor="repo-group-image" className="text-sm font-medium">
-            Agent Image
-          </label>
+        <Field label="Agent Image" htmlFor="repo-group-image">
           <Input
             id="repo-group-image"
             value={agentImage}
             onChange={(e) => setAgentImage(e.target.value)}
             placeholder="agent:latest"
           />
-        </div>
+        </Field>
 
-        <div className="flex flex-col gap-1">
-          <label htmlFor="repo-group-runtime" className="text-sm font-medium">
-            Agent runtime
-          </label>
+        <Field label="Agent runtime" htmlFor="repo-group-runtime">
           <RuntimeSelect id="repo-group-runtime" value={runtime} onChange={setRuntime} />
-        </div>
+        </Field>
 
-        <div className="flex flex-col gap-1">
-          <label htmlFor="repo-group-agent-memory" className="text-sm font-medium">
-            Agent memory request
-          </label>
+        <Field label="Agent memory request" htmlFor="repo-group-agent-memory"
+          description="Memory reserved for the agent container, e.g. 1792Mi. Its limit is 1.4× this. A deployment that caps requests allows at most its default.">
           <Input
             id="repo-group-agent-memory"
+            aria-describedby={fieldHintId("repo-group-agent-memory")}
             value={agentMemoryRequest}
             onChange={(e) => setAgentMemoryRequest(e.target.value)}
             placeholder="deployment default"
           />
-          <p className="text-xs text-muted-foreground">
-            Memory reserved for the agent container, e.g. 1792Mi. Its limit is 1.4× this. A deployment that caps requests allows at most its default.
-          </p>
-        </div>
+        </Field>
 
-        <div className="flex items-center gap-2">
-          <input
+        <Field label="Enable Docker-in-Docker" htmlFor="repo-group-docker" orientation="horizontal">
+          <Checkbox
             id="repo-group-docker"
-            type="checkbox"
             checked={enableDocker}
             onChange={(e) => setEnableDocker(e.target.checked)}
-            className="size-4 rounded border"
           />
-          <label htmlFor="repo-group-docker" className="text-sm font-medium">
-            Enable Docker-in-Docker
-          </label>
-        </div>
+        </Field>
 
         {enableDocker && (
-          <div className="flex flex-col gap-1">
-            <label htmlFor="repo-group-dind-image" className="text-sm font-medium">
-              Custom dind image
-            </label>
+          <Field label="Custom dind image" htmlFor="repo-group-dind-image"
+            description="Overrides the default Docker-in-Docker image for runs of this group.">
             <Input
               id="repo-group-dind-image"
+              aria-describedby={fieldHintId("repo-group-dind-image")}
               value={dindImage}
               onChange={(e) => setDindImage(e.target.value)}
               placeholder="dind:latest"
             />
-            <p className="text-xs text-muted-foreground">
-              Overrides the default Docker-in-Docker image for runs of this group.
-            </p>
-          </div>
+          </Field>
         )}
 
         {enableDocker && (
-          <div className="flex flex-col gap-1">
-            <label htmlFor="repo-group-dind-memory" className="text-sm font-medium">
-              Dind memory request
-            </label>
+          <Field label="Dind memory request" htmlFor="repo-group-dind-memory"
+            description="Memory reserved for the dind sidecar, e.g. 2Gi. Its limit is 1.4× this. A deployment that caps requests allows at most its default.">
             <Input
               id="repo-group-dind-memory"
+              aria-describedby={fieldHintId("repo-group-dind-memory")}
               value={dindMemoryRequest}
               onChange={(e) => setDindMemoryRequest(e.target.value)}
               placeholder="deployment default"
             />
-            <p className="text-xs text-muted-foreground">
-              Memory reserved for the dind sidecar, e.g. 2Gi. Its limit is 1.4× this. A deployment that caps requests allows at most its default.
-            </p>
-          </div>
+          </Field>
         )}
 
-        <div className="flex flex-col gap-1">
-          <label htmlFor="repo-group-description" className="text-sm font-medium">
-            Description
-          </label>
+        <Field label="Description" htmlFor="repo-group-description">
           <Textarea
             id="repo-group-description"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="What this group is for"
           />
-        </div>
+        </Field>
 
         <div className="flex flex-col gap-2">
           <span className="text-sm font-medium">
@@ -203,19 +176,14 @@ export default function RepoGroupForm({
                 const checked = selected.includes(r.id);
                 const inputId = `repo-group-member-${r.id}`;
                 return (
-                  <div key={r.id} className="flex items-center gap-2">
-                    <input
+                  <Field key={r.id} label={r.name} htmlFor={inputId} orientation="horizontal" labelVariant="plain">
+                    <Checkbox
                       id={inputId}
-                      type="checkbox"
-                      className="size-4 rounded border"
                       aria-label={r.name}
                       checked={checked}
                       onChange={() => toggleMember(r.id)}
                     />
-                    <label htmlFor={inputId} className="text-sm">
-                      {r.name}
-                    </label>
-                  </div>
+                  </Field>
                 );
               })}
             </div>

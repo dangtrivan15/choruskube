@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import { ChevronsUp, Equal, ChevronsDown } from "lucide-react";
 import type { Priority } from "@/lib/types";
+import type { StatusTone } from "@/lib/statusColors";
 
 /**
  * Per-priority display metadata — icon, human label, and accent color classes,
@@ -20,14 +21,12 @@ import type { Priority } from "@/lib/types";
 export interface PriorityInfo {
   /** Human-readable label — exactly "High" | "Medium" | "Low". */
   label: string;
+  /** Pill tone: high "error", medium "warning", low "neutral". */
+  tone: StatusTone;
   /** Priority icon. */
   Icon: LucideIcon;
   /** Icon-only accent class — never apply to a text word. */
   textClass: string;
-  /** Opaque tint class (`bg-tint-status-*`) — backdrop-independent, unlike a translucent `/N` modifier. */
-  bgClass: string;
-  /** Border accent class (paired with `/40` opacity). */
-  borderClass: string;
   /** Numeric sort rank: high=3, medium=2, low=1. Higher is more urgent. */
   order: number;
 }
@@ -36,25 +35,22 @@ const PRIORITY_INFO: Record<Priority, PriorityInfo> = {
   high: {
     label: "High",
     Icon: ChevronsUp,
+    tone: "error",
     textClass: "text-status-error",
-    bgClass: "bg-tint-status-error",
-    borderClass: "border-status-error/40",
     order: 3,
   },
   medium: {
     label: "Medium",
     Icon: Equal,
+    tone: "warning",
     textClass: "text-status-warning",
-    bgClass: "bg-tint-status-warning",
-    borderClass: "border-status-warning/40",
     order: 2,
   },
   low: {
     label: "Low",
     Icon: ChevronsDown,
+    tone: "neutral",
     textClass: "text-status-neutral",
-    bgClass: "bg-tint-status-neutral",
-    borderClass: "border-status-neutral/40",
     order: 1,
   },
 };

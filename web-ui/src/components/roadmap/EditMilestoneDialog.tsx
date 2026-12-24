@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useUpdateMilestone } from "@/hooks/useMilestones";
 import type { MilestoneResponse } from "@/lib/types";
 import TargetDateField from "@/components/roadmap/TargetDateField";
+import { Field } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -72,22 +73,16 @@ export default function EditMilestoneDialog({ milestone, open, onOpenChange }: P
         </DialogHeader>
 
         <DialogBody>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="edit-milestone-name" className="text-sm font-medium">
-              Name <span className="text-destructive">*</span>
-            </label>
+          <Field label="Name" htmlFor="edit-milestone-name" required>
             <Input
               id="edit-milestone-name"
               data-testid="edit-milestone-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="edit-milestone-description" className="text-sm font-medium">
-              Description
-            </label>
+          <Field label="Description" htmlFor="edit-milestone-description">
             <Textarea
               id="edit-milestone-description"
               data-testid="edit-milestone-description"
@@ -95,16 +90,16 @@ export default function EditMilestoneDialog({ milestone, open, onOpenChange }: P
               onChange={(e) => setDescription(e.target.value)}
               rows={3}
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label className="text-sm font-medium">Target Date</label>
+          <Field label="Target Date" htmlFor="edit-milestone-target-date">
             <TargetDateField
+              id="edit-milestone-target-date"
               value={targetDate}
               onChange={setTargetDate}
               testId="edit-milestone-target-date"
             />
-          </div>
+          </Field>
         </DialogBody>
 
         <DialogFooter>

@@ -10,7 +10,7 @@ const scaleDialog = (page: Page) =>
 // Opens the dialog only; nothing is submitted, so no resource is created.
 async function openNewRepoDialog(page: Page) {
   await page.goto("/git-repos");
-  await page.getByRole("button", { name: /^repositories$/i }).click();
+  await page.getByRole("tab", { name: /^repositories$/i }).click();
   await page.getByRole("button", { name: /^new repo$/i }).click();
   return page.locator('[data-slot="dialog-content"]');
 }

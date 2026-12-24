@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useCloseTaskAsDelivered } from "@/hooks/useTasks";
 import { apiErrorMessage } from "@/lib/api";
 import type { TaskResponse } from "@/lib/types";
+import { Field, fieldHintId } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -73,29 +74,25 @@ export default function CloseTaskAsDeliveredDialog({ task, open, onOpenChange }:
         </DialogHeader>
 
         <DialogBody>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="task-close-delivered-prs" className="text-sm font-medium">
-              Pull requests <span className="text-destructive">*</span>
-            </label>
+          <Field
+            label="Pull requests"
+            htmlFor="task-close-delivered-prs"
+            required
+            description="One URL per line."
+          >
             <Textarea
               id="task-close-delivered-prs"
               data-testid="task-close-delivered-prs"
               value={urlsText}
               onChange={(e) => setUrlsText(e.target.value)}
               placeholder="https://github.com/owner/repo/pull/123"
-              aria-describedby="task-close-delivered-prs-hint"
+              aria-describedby={fieldHintId("task-close-delivered-prs")}
               rows={3}
               spellCheck={false}
             />
-            <p id="task-close-delivered-prs-hint" className="text-xs text-muted-foreground">
-              One URL per line.
-            </p>
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="task-close-delivered-note" className="text-sm font-medium">
-              Note <span className="text-destructive">*</span>
-            </label>
+          <Field label="Note" htmlFor="task-close-delivered-note" required>
             <Textarea
               id="task-close-delivered-note"
               data-testid="task-close-delivered-note"
@@ -104,7 +101,7 @@ export default function CloseTaskAsDeliveredDialog({ task, open, onOpenChange }:
               placeholder="Where and why this was delivered"
               rows={3}
             />
-          </div>
+          </Field>
         </DialogBody>
 
         <DialogFooter>
