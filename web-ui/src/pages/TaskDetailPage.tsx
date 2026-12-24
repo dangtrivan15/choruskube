@@ -18,14 +18,8 @@ import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { apiErrorMessage } from "@/lib/api";
 import TaskRunHistoryList from "@/components/roadmap/TaskRunHistoryList";
 import EditTaskDialog from "@/components/roadmap/EditTaskDialog";
 import CloseTaskAsDeliveredDialog from "@/components/roadmap/CloseTaskAsDeliveredDialog";
@@ -222,39 +216,26 @@ export default function TaskDetailPage() {
         onOpenChange={setCloseDeliveredOpen}
       />
 
-      <Dialog
+      <ConfirmDialog
         open={deleteOpen}
         onOpenChange={(open) => {
           setDeleteOpen(open);
           if (!open) deleteTask.reset();
         }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete Task</DialogTitle>
-            <DialogDescription>
-              Are you sure you want to delete &ldquo;{task.title}&rdquo;? This action cannot be
-              undone.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            {deleteTask.isError && (
-              <p className="text-sm text-destructive mr-auto">Failed to delete.</p>
-            )}
-            <Button variant="ghost" onClick={() => setDeleteOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              data-testid="delete-task-confirm"
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={deleteTask.isPending}
-            >
-              {deleteTask.isPending ? "Deleting..." : "Delete"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        title="Delete Task"
+        description={
+          <>
+            Are you sure you want to delete &ldquo;{task.title}&rdquo;? This action cannot be
+            undone.
+          </>
+        }
+        confirmLabel="Delete"
+        pendingLabel="Deleting..."
+        pending={deleteTask.isPending}
+        error={deleteTask.isError ? apiErrorMessage(deleteTask.error, "Failed to delete.") : null}
+        onConfirm={handleDelete}
+        confirmTestId="delete-task-confirm"
+      />
     </div>
   );
 }

@@ -15,14 +15,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import TruncatedText from "@/components/ui/TruncatedText";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { apiErrorMessage } from "@/lib/api";
 import CreateTaskDialog from "@/components/roadmap/CreateTaskDialog";
 import EditStoryDialog from "@/components/roadmap/EditStoryDialog";
 import ReadinessBadge from "@/components/roadmap/ReadinessBadge";
@@ -222,39 +216,26 @@ export default function StoryDetailPage() {
 
       <EditStoryDialog story={story} open={editOpen} onOpenChange={setEditOpen} />
 
-      <Dialog
+      <ConfirmDialog
         open={deleteOpen}
         onOpenChange={(open) => {
           setDeleteOpen(open);
           if (!open) deleteStory.reset();
         }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete Story</DialogTitle>
-            <DialogDescription>
-              Are you sure you want to delete &ldquo;{story.title}&rdquo;? This action cannot be
-              undone.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            {deleteStory.isError && (
-              <p className="text-sm text-destructive mr-auto">Failed to delete.</p>
-            )}
-            <Button variant="ghost" onClick={() => setDeleteOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              data-testid="delete-story-confirm"
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={deleteStory.isPending}
-            >
-              {deleteStory.isPending ? "Deleting..." : "Delete"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        title="Delete Story"
+        description={
+          <>
+            Are you sure you want to delete &ldquo;{story.title}&rdquo;? This action cannot be
+            undone.
+          </>
+        }
+        confirmLabel="Delete"
+        pendingLabel="Deleting..."
+        pending={deleteStory.isPending}
+        error={deleteStory.isError ? apiErrorMessage(deleteStory.error, "Failed to delete.") : null}
+        onConfirm={handleDelete}
+        confirmTestId="delete-story-confirm"
+      />
     </div>
   );
 }

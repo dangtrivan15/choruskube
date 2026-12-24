@@ -20,14 +20,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import TruncatedText from "@/components/ui/TruncatedText";
 import SortDropdown from "@/components/ui/SortDropdown";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { apiErrorMessage } from "@/lib/api";
 import EditEpicDialog from "@/components/roadmap/EditEpicDialog";
 import CreateStoryDialog from "@/components/roadmap/CreateStoryDialog";
 import ReadinessBadge from "@/components/roadmap/ReadinessBadge";
@@ -315,39 +309,26 @@ export default function EpicDetailPage() {
       <EditEpicDialog epic={editOpen ? epic : null} open={editOpen} onOpenChange={setEditOpen} />
       <CreateStoryDialog epicId={epic.id} open={createStoryOpen} onOpenChange={setCreateStoryOpen} />
 
-      <Dialog
+      <ConfirmDialog
         open={deleteOpen}
         onOpenChange={(open) => {
           setDeleteOpen(open);
           if (!open) deleteEpic.reset();
         }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete Epic</DialogTitle>
-            <DialogDescription>
-              Are you sure you want to delete &ldquo;{epic.title}&rdquo;? This action cannot be
-              undone.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            {deleteEpic.isError && (
-              <p className="text-sm text-destructive mr-auto">Failed to delete.</p>
-            )}
-            <Button variant="ghost" onClick={() => setDeleteOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              data-testid="delete-epic-confirm"
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={deleteEpic.isPending}
-            >
-              {deleteEpic.isPending ? "Deleting..." : "Delete"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        title="Delete Epic"
+        description={
+          <>
+            Are you sure you want to delete &ldquo;{epic.title}&rdquo;? This action cannot be
+            undone.
+          </>
+        }
+        confirmLabel="Delete"
+        pendingLabel="Deleting..."
+        pending={deleteEpic.isPending}
+        error={deleteEpic.isError ? apiErrorMessage(deleteEpic.error, "Failed to delete.") : null}
+        onConfirm={handleDelete}
+        confirmTestId="delete-epic-confirm"
+      />
     </div>
   );
 }

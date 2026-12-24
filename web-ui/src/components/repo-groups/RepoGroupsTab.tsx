@@ -22,10 +22,10 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import Authorized from "@/components/Authorized";
 import { repoDisplayName } from "@/lib/utils";
 import RepoGroupForm from "@/components/repo-groups/RepoGroupForm";
@@ -235,7 +235,7 @@ export default function RepoGroupsTab() {
         availableRepos={availableRepos}
       />
 
-      <Dialog
+      <ConfirmDialog
         open={deletingGroup !== null}
         onOpenChange={(open) => {
           if (!open) {
@@ -243,40 +243,22 @@ export default function RepoGroupsTab() {
             deleteMut.reset();
           }
         }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete Repo Group</DialogTitle>
-            <DialogDescription>
-              Are you sure you want to delete "{deletingGroup?.name}"? This cannot
-              be undone.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            {deleteMut.isError && (
-              <p className="text-sm text-destructive mr-auto">
-                {apiErrorMessage(deleteMut.error, "Failed to delete repo group.")}
-              </p>
-            )}
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setDeletingGroup(null);
-                deleteMut.reset();
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={deleteMut.isPending}
-            >
-              {deleteMut.isPending ? "Deleting..." : "Delete"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        title="Delete Repo Group"
+        description={
+          <>
+            Are you sure you want to delete &ldquo;{deletingGroup?.name}&rdquo;? This cannot be
+            undone.
+          </>
+        }
+        confirmLabel="Delete"
+        pendingLabel="Deleting..."
+        pending={deleteMut.isPending}
+        error={
+          deleteMut.isError ? apiErrorMessage(deleteMut.error, "Failed to delete repo group.") : null
+        }
+        onConfirm={handleDelete}
+        confirmTestId="delete-repo-group-confirm"
+      />
     </div>
   );
 }

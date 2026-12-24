@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ApiError } from "@/lib/api";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import TaskDetailPage from "@/pages/TaskDetailPage";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
@@ -15,14 +16,19 @@ const mockUpdateTaskMutate = vi.fn();
 const mockCloseDeliveredMutate = vi.fn();
 let mockCloseDeliveredError: unknown = null;
 let mockCloseDeliveredPending = false;
+let mockDeleteError: unknown = null;
+const mockDeleteReset = vi.fn(() => {
+  mockDeleteError = null;
+});
 
 vi.mock("@/hooks/useTasks", () => ({
   useTask: (id: string) => mockUseTask(id),
   useDeleteTask: () => ({
     mutate: mockDeleteMutate,
     isPending: false,
-    isError: false,
-    reset: vi.fn(),
+    isError: mockDeleteError != null,
+    error: mockDeleteError,
+    reset: mockDeleteReset,
   }),
   useUpdateTask: () => ({
     mutate: mockUpdateTaskMutate,
@@ -77,6 +83,8 @@ beforeEach(() => {
   mockCloseDeliveredMutate.mockReset();
   mockCloseDeliveredError = null;
   mockCloseDeliveredPending = false;
+  mockDeleteError = null;
+  mockDeleteReset.mockClear();
   mockUseTaskRuns.mockReturnValue({ data: undefined, isLoading: false });
   mockUseStory.mockReturnValue({ data: undefined });
 });
@@ -171,6 +179,53 @@ describe("TaskDetailPage", () => {
     renderWithProviders(<TaskDetailPage />);
     expect(screen.getByTestId("task-edit-button")).toBeInTheDocument();
     expect(screen.getByTestId("task-delete-button")).toBeInTheDocument();
+  });
+
+  describe("delete confirmation", () => {
+    async function openDelete() {
+      const user = userEvent.setup();
+      mockUseTask.mockReturnValue({ data: makeTask({ status: "backlog" }), isLoading: false });
+      renderWithProviders(<TaskDetailPage />);
+      await user.click(screen.getByTestId("task-delete-button"));
+      return user;
+    }
+
+    it("confirms with the delete-task-confirm test id and deletes", async () => {
+      const user = await openDelete();
+      expect(within(screen.getByRole("dialog")).getByTestId("delete-task-confirm")).toHaveTextContent(
+        "Delete",
+      );
+      await user.click(screen.getByTestId("delete-task-confirm"));
+      expect(mockDeleteMutate).toHaveBeenCalled();
+    });
+
+    it("shows the server's message in a role=alert and clears it on reopen after Cancel", async () => {
+      mockDeleteError = new ApiError(409, "Task is referenced by a run.");
+      const user = await openDelete();
+      expect(await screen.findByRole("alert")).toHaveTextContent("Task is referenced by a run.");
+
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(mockDeleteReset).toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+      await user.click(screen.getByTestId("task-delete-button"));
+      expect(await screen.findByRole("dialog")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("falls back to the fixed text when the error carries no message, and resets on Escape", async () => {
+      mockDeleteError = new Error("boom");
+      const user = await openDelete();
+      expect(await screen.findByRole("alert")).toHaveTextContent("Failed to delete.");
+
+      await user.keyboard("{Escape}");
+      expect(mockDeleteReset).toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+      await user.click(screen.getByTestId("task-delete-button"));
+      expect(await screen.findByRole("dialog")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
   });
 
   it("does not point to the Story for a planned Task, whose run note links the run", () => {

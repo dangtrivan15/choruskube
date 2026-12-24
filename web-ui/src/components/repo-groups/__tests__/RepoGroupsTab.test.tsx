@@ -230,6 +230,19 @@ describe("RepoGroupsTab", () => {
     });
   });
 
+  describe("delete confirmation", () => {
+    it("confirms through the delete-repo-group-confirm test id", async () => {
+      const user = userEvent.setup();
+      mockUseRepoGroups.mockReturnValue({ data: [makeGroup()], isLoading: false });
+
+      renderWithProviders(<RepoGroupsTab />);
+      await user.click(screen.getByTestId("repo-group-delete-button"));
+
+      expect(screen.getByTestId("delete-repo-group-confirm")).toHaveTextContent("Delete");
+      expect(screen.getByRole("dialog")).toHaveTextContent("\u201cmy-group\u201d");
+    });
+  });
+
   describe("New Group dialog", () => {
     it("opens the create dialog when New Group is clicked", async () => {
       const user = userEvent.setup();

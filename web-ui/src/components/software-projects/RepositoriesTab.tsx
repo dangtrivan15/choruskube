@@ -16,14 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { STATUS_TONE_CLASSES } from "@/lib/statusColors";
 import TruncatedText from "@/components/ui/TruncatedText";
 import Pagination from "@/components/ui/Pagination";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import type { GitRepoResponse, PaginationParams } from "@/lib/types";
 import Authorized from "@/components/Authorized";
 import CreateGitRepoDialog from "@/components/git-repos/CreateGitRepoDialog";
@@ -151,40 +144,33 @@ export default function RepositoriesTab() {
 
       <CreateGitRepoDialog open={createOpen} onOpenChange={setCreateOpen} />
 
-      <Dialog
+      <ConfirmDialog
         open={deletingRepo !== null}
-        onOpenChange={(open) => { if (!open) { setDeletingRepo(null); deleteGitRepo.reset(); } }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete Git Repo</DialogTitle>
-            <DialogDescription>
-              Are you sure you want to delete "{deletingRepo ? repoDisplayName(deletingRepo.url) : ""}"?
-              Templates using this repo will lose their configuration.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            {deleteGitRepo.isError && (
-              <p className="text-sm text-destructive mr-auto">
-                {apiErrorMessage(deleteGitRepo.error, "Failed to delete git repo.")}
-              </p>
-            )}
-            <Button
-              variant="ghost"
-              onClick={() => { setDeletingRepo(null); deleteGitRepo.reset(); }}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={deleteGitRepo.isPending}
-            >
-              {deleteGitRepo.isPending ? "Deleting..." : "Delete"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeletingRepo(null);
+            deleteGitRepo.reset();
+          }
+        }}
+        title="Delete Git Repo"
+        description={
+          <>
+            Are you sure you want to delete &ldquo;
+            {deletingRepo ? repoDisplayName(deletingRepo.url) : ""}&rdquo;? Templates using this
+            repo will lose their configuration.
+          </>
+        }
+        confirmLabel="Delete"
+        pendingLabel="Deleting..."
+        pending={deleteGitRepo.isPending}
+        error={
+          deleteGitRepo.isError
+            ? apiErrorMessage(deleteGitRepo.error, "Failed to delete git repo.")
+            : null
+        }
+        onConfirm={handleDelete}
+        confirmTestId="delete-git-repo-confirm"
+      />
     </div>
   );
 }
