@@ -89,6 +89,7 @@ describe("BoardCard", () => {
     expect(card.className).toContain("touch-none");
     expect(card.className).toContain("select-none");
     expect(card.className).not.toContain("opacity-50");
+    expect(card.className).not.toContain("z-10");
     expect(card.style.transform).toBe("");
   });
 
@@ -98,6 +99,7 @@ describe("BoardCard", () => {
     renderCard();
     const card = screen.getByTestId("card");
     expect(card.className).not.toContain("hover-lift");
+    expect(card.className).toContain("z-10");
     expect(card.className).toContain("opacity-50");
     expect(card.style.transform).toBe("translate3d(10px, 5px, 0)");
     expect(card).toHaveAttribute("aria-pressed", "true");

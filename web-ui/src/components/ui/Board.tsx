@@ -69,6 +69,7 @@ export interface BoardCardProps extends Omit<React.ComponentProps<"div">, "ref">
 
 // dnd-kit moves a dragged card by inline `transform`, so the lift (a `translate` transition) is off
 // while it drags and while drag is disabled; no transform transition belongs on this element.
+// `hover-lift` is `relative`, so a dragged card sets its own `relative z-10` to paint above later cards.
 export function BoardCard({
   dragId,
   dragData,
@@ -92,7 +93,7 @@ export function BoardCard({
       }}
       style={transform ? { ...style, transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` } : style}
       interactive={!isDragging && !dragDisabled}
-      className={cn("touch-none select-none", isDragging && "opacity-50", className)}
+      className={cn("touch-none select-none", isDragging && "relative z-10 opacity-50", className)}
       {...rest}
       {...listeners}
       {...attributes}
@@ -110,9 +111,15 @@ export interface BoardCardTitleProps {
 
 const stopPropagation = (e: React.SyntheticEvent) => e.stopPropagation();
 
-// A drag that begins on the link ends on it, and dnd-kit's click suppression leaves the link's
-// navigation intact, so the title stays off the drag surface; the click must not reach a card's focus handler.
-export function BoardCardTitle({ to, icon: Icon, iconClassName, children, ...rest }: BoardCardTitleProps) {
+// The link stops pointerdown so a drag cannot start on it: a drag that starts on the link ends on it,
+// and the drop would navigate. Its click must not reach a card's focus handler.
+export function BoardCardTitle({
+  to,
+  icon: Icon,
+  iconClassName,
+  children,
+  "data-testid": testId,
+}: BoardCardTitleProps) {
   return (
     <span className="flex min-w-0 flex-1 items-center gap-1.5">
       <Icon aria-hidden className={cn("size-3.5 shrink-0", iconClassName)} />
@@ -121,7 +128,7 @@ export function BoardCardTitle({ to, icon: Icon, iconClassName, children, ...res
         render={
           <Link
             to={to}
-            data-testid={rest["data-testid"]}
+            data-testid={testId}
             className="text-sm hover:underline"
             draggable={false}
             onPointerDown={stopPropagation}
@@ -143,13 +150,18 @@ export interface BoardCardExpandButtonProps {
   "data-testid": string;
 }
 
-export function BoardCardExpandButton({ expanded, onToggle, noun, ...rest }: BoardCardExpandButtonProps) {
+export function BoardCardExpandButton({
+  expanded,
+  onToggle,
+  noun,
+  "data-testid": testId,
+}: BoardCardExpandButtonProps) {
   const Chevron = expanded ? ChevronDown : ChevronRight;
   return (
     <Button
       variant="ghost"
       size="icon-xs"
-      data-testid={rest["data-testid"]}
+      data-testid={testId}
       aria-expanded={expanded}
       aria-label={`${expanded ? "Collapse" : "Expand"} ${noun}`}
       className="text-muted-foreground hover:text-foreground"
