@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Clock, AlertCircle, CheckCircle, Info, Maximize2, RotateCcw, X } from "lucide-react";
+import { Clock, AlertCircle, CheckCircle, Info, Maximize2, Pause, RotateCcw, X } from "lucide-react";
 import { format } from "date-fns";
 import type { RunResponse, NodeExecutionResponse, SnapshotNode } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
@@ -404,7 +404,10 @@ export default function DetailPanel({ run, nodeId, onClose }: DetailPanelProps) 
           )}
         </div>
         <div className="mt-1.5 flex items-center gap-2">
-          <Badge data-testid="detail-node-status" className={statusBadgeClass(status)}>{status}</Badge>
+          <Badge data-testid="detail-node-status" className={statusBadgeClass(status)}>
+            {status === "paused" && <Pause aria-hidden="true" data-icon="inline-start" />}
+            <span>{status}</span>
+          </Badge>
           {latestExec && latestExec.iteration > 1 && (
             <Badge variant="outline">Iteration {latestExec.iteration}</Badge>
           )}

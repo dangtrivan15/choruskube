@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useQuery } from "@tanstack/react-query";
 import { createTestHookWrapper, renderWithProviders } from "@/__tests__/test-utils";
@@ -131,6 +131,28 @@ describe("DetailPanel", () => {
     renderWithProviders(<DetailPanel run={run} nodeId="node-1" />);
 
     expect(screen.getByTestId("detail-node-label")).toHaveTextContent("Review Gate");
+  });
+
+  it("a paused node's status badge shows the pause glyph beside its word", () => {
+    const base = makeRun();
+    renderWithProviders(
+      <DetailPanel run={makeRun({ nodeExecutions: [{ ...base.nodeExecutions[0], status: "paused" }] })} nodeId="node-1" />,
+    );
+
+    const badge = screen.getByTestId("detail-node-status");
+    expect(badge).toHaveTextContent("paused");
+    expect(within(badge).getByText("paused").parentElement?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+  });
+
+  it("a pending node's status badge shows no glyph", () => {
+    const base = makeRun();
+    renderWithProviders(
+      <DetailPanel run={makeRun({ nodeExecutions: [{ ...base.nodeExecutions[0], status: "pending" }] })} nodeId="node-1" />,
+    );
+
+    const badge = screen.getByTestId("detail-node-status");
+    expect(badge).toHaveTextContent("pending");
+    expect(badge.querySelector("svg")).toBeNull();
   });
 
   it("renders HumanGatePanel for awaiting_human status without requiredArtifacts", () => {

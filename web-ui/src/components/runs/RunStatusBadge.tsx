@@ -7,7 +7,7 @@ export default function RunStatusBadge({ status, "data-testid": testId }: { stat
   const classes = `${statusBadgeClass(status)}${status === "cancelled" ? " line-through" : ""}`;
   return (
     <Badge variant="outline" className={classes} data-testid={testId}>
-      {/* paused shares neutral's colour, so the glyph is its only cue */}
+      {/* paused shares neutral's colour, so the glyph and its word tell it from pending */}
       {status === "paused" && <Pause aria-hidden="true" data-icon="inline-start" />}
       <span>{status.replace(/_/g, " ")}</span>
     </Badge>
