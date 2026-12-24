@@ -17,6 +17,10 @@ public interface NodeExecutionRepository
         extends JpaRepository<NodeExecution, UUID>, JpaSpecificationExecutor<NodeExecution> {
     List<NodeExecution> findByWorkflowRunId(UUID workflowRunId);
 
+    /** Looks up node_execution's unique key, which a repeated node-creation step lands on. */
+    Optional<NodeExecution> findByWorkflowRunIdAndTemplateNodeIdAndIteration(
+            UUID workflowRunId, UUID templateNodeId, int iteration);
+
     /**
      * Atomic compare-and-set on {@code status}, used to guard exactly-once handling of a human
      * decision signal ({@link com.choruskube.core.service.RunService#signalHumanDecision}).
