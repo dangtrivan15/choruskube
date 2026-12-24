@@ -101,6 +101,11 @@ RUN command -v flock \
 # with "Permission denied".
 RUN mkdir -p /workspace && chown agent:agent /workspace
 
+# A pod's nproc is its node's CPU count, not its limit, so glibc lets a long-lived JVM spread over up to
+# 8 malloc arenas per node CPU; a Gradle daemon then holds over 1 GiB it has freed but never returns to
+# the OS, enough to OOM-kill a Build that runs many Tasks in one pod.
+ENV MALLOC_ARENA_MAX=2
+
 USER 1000
 WORKDIR /workspace
 
