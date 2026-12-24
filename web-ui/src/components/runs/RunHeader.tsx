@@ -1,6 +1,5 @@
 import { useRef, useState } from "react";
 import { Pause, Play, XCircle, Pencil, Check, X, MoreVertical } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import TruncatedText from "@/components/ui/TruncatedText";
@@ -12,7 +11,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { usePauseRun, useResumeRun, useCancelRun, useRenameRun } from "@/hooks/useRuns";
 import { isTerminalRunStatus } from "@/lib/runStatus";
-import { statusBadgeClass } from "@/lib/statusColors";
+import RunStatusBadge from "./RunStatusBadge";
 import Authorized from "@/components/Authorized";
 import AutopilotRunBadge from "./AutopilotRunBadge";
 import type { RunResponse } from "@/lib/types";
@@ -84,11 +83,7 @@ export default function RunHeader({ run, compact = false }: RunHeaderProps) {
     </div>
   );
 
-  const statusBadge = (
-    <Badge data-testid="run-header-status" className={statusBadgeClass(run.status)}>
-      {run.status.replace(/_/g, " ")}
-    </Badge>
-  );
+  const statusBadge = <RunStatusBadge status={run.status} data-testid="run-header-status" />;
 
   if (compact) {
     return (
@@ -137,19 +132,13 @@ export default function RunHeader({ run, compact = false }: RunHeaderProps) {
                   Rename
                 </DropdownMenuItem>
                 {run.status === "running" && (
-                  <DropdownMenuItem
-                    data-testid="run-pause-button"
-                    onClick={() => pauseMutation.mutate()}
-                  >
+                  <DropdownMenuItem data-testid="run-pause-button" onClick={() => pauseMutation.mutate()}>
                     <Pause className="size-3.5" />
                     Pause
                   </DropdownMenuItem>
                 )}
                 {run.status === "paused" && (
-                  <DropdownMenuItem
-                    data-testid="run-resume-button"
-                    onClick={() => resumeMutation.mutate()}
-                  >
+                  <DropdownMenuItem data-testid="run-resume-button" onClick={() => resumeMutation.mutate()}>
                     <Play className="size-3.5" />
                     Resume
                   </DropdownMenuItem>
@@ -170,7 +159,8 @@ export default function RunHeader({ run, compact = false }: RunHeaderProps) {
         </div>
         <div className="flex items-center gap-1.5">
           <p className="font-mono text-xs text-muted-foreground">
-            {run.name ? run.templateName + " · " : ""}{shortId(run.id)}
+            {run.name ? run.templateName + " · " : ""}
+            {shortId(run.id)}
           </p>
           <AutopilotRunBadge autopilotId={run.autopilotId} />
         </div>
@@ -205,7 +195,8 @@ export default function RunHeader({ run, compact = false }: RunHeaderProps) {
             </div>
           )}
           <p className="mt-0.5 font-mono text-xs text-muted-foreground">
-            {run.name ? run.templateName + " · " : ""}{shortId(run.id)}
+            {run.name ? run.templateName + " · " : ""}
+            {shortId(run.id)}
           </p>
         </div>
         <AutopilotRunBadge autopilotId={run.autopilotId} />

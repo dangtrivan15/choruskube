@@ -53,4 +53,19 @@ describe("RunStatusBadge", () => {
     render(<RunStatusBadge status="unknown_status" />);
     expect(screen.getByText("unknown status")).toBeInTheDocument();
   });
+
+  it("paused shows the pause glyph beside its word", () => {
+    render(<RunStatusBadge status="paused" />);
+    expect(screen.getByText("paused").parentElement?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+  });
+
+  it("pending shows no glyph", () => {
+    render(<RunStatusBadge status="pending" />);
+    expect(screen.getByText("pending").parentElement?.querySelector("svg")).toBeNull();
+  });
+
+  it("passes data-testid through", () => {
+    render(<RunStatusBadge status="running" data-testid="run-header-status" />);
+    expect(screen.getByTestId("run-header-status")).toHaveTextContent("running");
+  });
 });

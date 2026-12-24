@@ -43,7 +43,7 @@ export default function StatusCallout({
       data-testid={testId}
       role={role}
       className={cn(
-        "flex items-start gap-2 rounded-md border p-3 text-sm",
+        "flex items-start gap-2 rounded-lg p-3 text-sm",
         STATUS_TONE_CLASSES[tone].callout,
         className
       )}

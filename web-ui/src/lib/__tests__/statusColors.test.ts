@@ -285,8 +285,16 @@ describe("Badge default-variant merge", () => {
   it("cn(badgeVariants(), tone.badge) drops the default variant's own bg/border in favor of the tone", () => {
     const merged = cn(badgeVariants(), STATUS_TONE_CLASSES.error.badge);
     expect(merged).not.toContain("bg-tint-primary");
-    expect(merged).not.toContain("border-primary/40");
     expect(merged).toContain("bg-tint-status-error");
-    expect(merged).toContain("border-status-error/40");
+    expect(merged).not.toContain("border-status-error/40");
+  });
+});
+
+describe("borderless recipes", () => {
+  it.each(Object.keys(STATUS_TONE_CLASSES) as StatusTone[])("%s badge and callout carry no outline", (tone) => {
+    for (const recipe of [STATUS_TONE_CLASSES[tone].badge, STATUS_TONE_CLASSES[tone].callout]) {
+      expect(recipe).not.toContain("border-status-");
+      expect(recipe).not.toContain("/40");
+    }
   });
 });
