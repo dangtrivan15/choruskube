@@ -276,6 +276,88 @@ func (s *DAGExecutorTestSuite) TestHumanDecisionUpdateClaimGivesUpFailsTheNode()
 	s.env.AssertActivityNotCalled(s.T(), "SetNodeDecision", mock.Anything, mock.Anything)
 }
 
+// gateWaitWithIntake is gateWaitAlone for a gate whose update intake is confirmed, with the run's
+// Update handler registered, so an Update can decide it.
+func gateWaitWithIntake(ctx workflow.Context, runID, execID, nodeID uuid.UUID) (bool, error) {
+	gate := &nodeTracker{status: "awaiting_human", execID: execID, intake: newGateIntake(ctx, true)}
+	var acts *activity.Activities
+	_, err := registerHumanDecisionUpdate(ctx, acts, runID, func(id uuid.UUID) *nodeTracker {
+		if id == execID {
+			return gate
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	sent, err := waitAlone(ctx, runID, execID, nodeID, &gate.finalizing, gate.intake)
+	if err != nil {
+		return false, err
+	}
+	// Without this the workflow ends before the cancelled claim returns, and the Update's own end goes unseen.
+	waitCtx, _ := workflow.NewDisconnectedContext(ctx)
+	if err := workflow.Await(waitCtx, func() bool { return workflow.AllHandlersFinished(waitCtx) }); err != nil {
+		return false, err
+	}
+	return sent, nil
+}
+
+// TestHumanDecisionUpdateCancelledWhileClaimingAbandons: a workflow cancelled while an admitted
+// decision's claim is still retrying ends the gate's wait without a completion or a decision, as a
+// cancelled held-approval claim does; the Update fails with the cancel, not with a claim error.
+func (s *DAGExecutorTestSuite) TestHumanDecisionUpdateCancelledWhileClaimingAbandons() {
+	g := gateRun{runID: s.dagRunID(), node: uuid.New(), exec: uuid.New()}
+	s.claimDecision = func(activity.ClaimGateDecisionParams) (activity.GateDecisionClaim, error) {
+		return activity.GateDecisionClaim{}, errors.New("api error 500: database unavailable")
+	}
+	sent := s.updateGate(g, time.Minute, "u1", HumanDecisionUpdate{Decision: "approved"})
+	// Lands in the claim's retry backoff (attempts at 60s, 61s, 63s, 67s), long before its
+	// schedule-to-close budget would run out and fail the gate instead.
+	s.env.RegisterDelayedCallback(s.env.CancelWorkflow, time.Minute+5*time.Second)
+
+	s.env.ExecuteWorkflow(gateWaitWithIntake, g.runID, g.exec, g.node)
+
+	s.True(s.env.IsWorkflowCompleted())
+	var completionSent bool
+	s.NoError(s.env.GetWorkflowResult(&completionSent))
+	s.False(completionSent, "a cancelled claim failed or completed the gate")
+	s.True(sent.accepted)
+	s.Require().True(sent.completed, "the cancelled claim left its Update unanswered")
+	s.True(temporal.IsCanceledError(sent.err), "the Update ended with %v, not the cancel", sent.err)
+	s.Len(s.claimedDecisions(), 3, "the claim went on retrying past the cancel")
+	s.env.AssertActivityNotCalled(s.T(), "SetNodeDecision", mock.Anything, mock.Anything)
+}
+
+// TestHumanDecisionUpdateRunCancelledWhileClaimingSkipsTheGate: a run cancelled while an admitted
+// decision's claim is still retrying skips the gate as it skips any open one, never fails it or
+// applies the decision, and ends without answering the Update, whose claim never committed.
+func (s *DAGExecutorTestSuite) TestHumanDecisionUpdateRunCancelledWhileClaimingSkipsTheGate() {
+	g := s.newGateRun(3600)
+	s.intakeConfirmed = true
+	s.claimDecision = func(activity.ClaimGateDecisionParams) (activity.GateDecisionClaim, error) {
+		return activity.GateDecisionClaim{}, errors.New("api error 500: database unavailable")
+	}
+	var statuses []string
+	s.env.OnActivity("UpdateNodeExecutionStatus", mock.Anything, mock.Anything).Return(
+		func(_ context.Context, p activity.UpdateNodeExecStatusParams) error {
+			statuses = append(statuses, p.Status)
+			return nil
+		}).Maybe()
+
+	s.expectGateOpened(g)
+	sent := s.updateGate(g, time.Minute, "u1", HumanDecisionUpdate{Decision: "approved"})
+	s.env.RegisterDelayedCallback(func() { s.env.SignalWorkflow(SignalCancel, nil) }, time.Minute+5*time.Second)
+
+	s.runGate(g)
+
+	s.assertCompleted()
+	s.Equal([]string{"skipped"}, statuses)
+	s.True(sent.accepted)
+	// The run ends with the handler still claiming; its sender is told the run already ended.
+	s.False(sent.completed, "the Update was answered though its claim never committed")
+	s.env.AssertActivityNotCalled(s.T(), "SetNodeDecision", mock.Anything, mock.Anything)
+}
+
 // TestHumanDecisionUpdateStopsTheTimeout: once a decision is admitted, the gate's timeout passing
 // while the claim retries does not time the gate out.
 func (s *DAGExecutorTestSuite) TestHumanDecisionUpdateStopsTheTimeout() {
