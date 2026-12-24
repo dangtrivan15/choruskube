@@ -89,9 +89,10 @@ UI's `data-starting-style` and `data-ending-style`, so opening animates as well 
   glyph shares no colour with any action.
 - **A surface-tone panel with a shadow in place of the overlay tone.** Shadows vanish against a dark
   background, so the panel would lose its edge in dark mode; a distinct tone survives in both.
-- **The Crisp motion style.** Crisp used 140–220ms with a strong ease-out and no overshoot, and was the
-  recommendation; the owner chose Lively, which uses 190–340ms with spring curves on dialogs (`--ease-spring`)
-  and toasts (`--ease-spring-toast`). Staggered entries and hover
+- **The Crisp motion style.** The rejected Crisp option timed transitions at 140–220ms with a strong ease-out and no overshoot, and was
+  the recommendation. The owner chose Lively, which enters over 190–420ms (menus 190ms, panels 320ms, dialogs
+  340ms, toasts 420ms) and exits faster, at 110–180ms, with spring curves on dialogs (`--ease-spring`) and
+  toasts (`--ease-spring-toast`). Staggered entries and hover
   lift are the style later page work follows, not something shipped here.
 
 ## Consequences
