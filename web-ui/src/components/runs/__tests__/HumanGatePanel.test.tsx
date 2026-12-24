@@ -425,11 +425,12 @@ describe("HumanGatePanel", () => {
       dependencies: [],
     };
 
-    it("renders the breakdown editor when candidateBreakdown is present", () => {
+    it("renders the breakdown editor when candidateBreakdown is present", async () => {
       renderWithProviders(
         <HumanGatePanel {...defaultProps} candidateBreakdown={candidateBreakdown} />
       );
 
+      await userEvent.setup().click(screen.getByTestId("candidate-view-cards"));
       expect(screen.getByTestId("roadmap-candidate-breakdown")).toBeInTheDocument();
       expect(screen.getByDisplayValue("Add dark mode")).toBeInTheDocument();
       expect(screen.getByDisplayValue("Theme toggle")).toBeInTheDocument();
@@ -456,6 +457,7 @@ describe("HumanGatePanel", () => {
         <HumanGatePanel {...defaultProps} candidateBreakdown={candidateBreakdown} />
       );
 
+      await user.click(screen.getByTestId("candidate-view-cards"));
       const titleInput = screen.getByDisplayValue("Add dark mode");
       await user.clear(titleInput);
       await user.type(titleInput, "Add dark and light mode");

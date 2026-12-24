@@ -1,7 +1,8 @@
 import { type Page, type Locator, expect } from "@playwright/test";
 
 /**
- * Page object for the Roadmap Provisioner's editable candidate breakdown,
+ * Page object for the Roadmap Provisioner's editable candidate review (opens on
+ * its graph; `openBreakdown` switches to the card breakdown),
  * rendered inside a `GateCard` on the Approvals page (/approvals) whenever
  * `PendingGateResponse.candidateBreakdown` is non-null (see
  * `RoadmapCandidateBreakdown.tsx`). Builds on the same `/approvals` surface
@@ -52,7 +53,7 @@ export class RoadmapCandidateGatePage {
     return card.getByTestId("roadmap-candidate-breakdown");
   }
 
-  /** The proposal graph (RoadmapCandidateGraph), shown after switching to the Graph view. */
+  /** The proposal graph (RoadmapCandidateGraph), the review's default view. */
   graph(card: Locator): Locator {
     return card.getByTestId("roadmap-candidate-graph");
   }
@@ -63,6 +64,14 @@ export class RoadmapCandidateGatePage {
 
   async viewAsCards(card: Locator) {
     await card.getByTestId("candidate-view-cards").click();
+  }
+
+  /** The review opens on its graph; flows that read or edit ticket fields start here. */
+  async openBreakdown(card: Locator): Promise<Locator> {
+    await this.viewAsCards(card);
+    const breakdown = this.breakdown(card);
+    await expect(breakdown).toBeVisible();
+    return breakdown;
   }
 
   epicTitleInput(card: Locator, epicIdx = 0): Locator {

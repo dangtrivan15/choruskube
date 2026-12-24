@@ -38,7 +38,7 @@ test.describe("Roadmap Provisioner candidate gate", () => {
     await gatePage.goto();
 
     const card = await gatePage.waitForGateCard(runName);
-    await expect(gatePage.breakdown(card)).toBeVisible();
+    await gatePage.openBreakdown(card);
     // The editor renders inputs seeded with the analyzer's proposed values —
     // not a plain markdown blob.
     await expect(gatePage.epicTitleInput(card)).toBeVisible();
@@ -70,6 +70,7 @@ test.describe("Roadmap Provisioner candidate gate", () => {
     const gatePage = new RoadmapCandidateGatePage(page);
     await gatePage.goto();
     const card = await gatePage.waitForGateCard(runName);
+    await gatePage.openBreakdown(card);
 
     const editedTitle = uniqueName("Edited via reviewer");
     await gatePage.editEpicTitle(card, editedTitle);
@@ -206,17 +207,17 @@ test.describe("Roadmap Provisioner candidate gate", () => {
     const gatePage = new RoadmapCandidateGatePage(page);
     await gatePage.goto();
     const card = await gatePage.waitForGateCard(runName);
-    await expect(gatePage.breakdown(card)).toBeVisible();
 
-    // Switch the reviewer's view from cards to graph — the same proposal renders
-    // as an Epic/Story/Task graph with its dependency edges, no page reload.
-    await gatePage.viewAsGraph(card);
+    // The review opens on the graph — the proposal as an Epic/Story/Task graph
+    // with its dependency edges — not on the card breakdown.
     const graph = gatePage.graph(card);
+    await expect(graph).toBeVisible();
+    await expect(gatePage.breakdown(card)).toHaveCount(0);
     await expect(graph).toHaveAttribute("data-elk-ready", "true", { timeout: 15_000 });
     await expect(graph.getByTestId("roadmap-graph-node").first()).toBeVisible();
 
-    // The editable card breakdown is still one click away.
-    await gatePage.viewAsCards(card);
-    await expect(gatePage.breakdown(card)).toBeVisible();
+    // The editable card breakdown is one click away, no page reload.
+    await gatePage.openBreakdown(card);
+    await expect(graph).toHaveCount(0);
   });
 });

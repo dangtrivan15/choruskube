@@ -14,12 +14,12 @@ interface Props {
 
 /**
  * The reviewer's roadmap-proposal editor with two synchronized views over one
- * document: the card breakdown (ticket-field editing) and the graph (structure
- * + dependency-edge editing). Both receive the same `value`/`onChange`, so an
- * edit in either is visible in the other on toggle.
+ * document: the graph (structure + dependency-edge editing), which it opens on,
+ * and the card breakdown (ticket-field editing). Both receive the same
+ * `value`/`onChange`, so an edit in either is visible in the other on toggle.
  */
 export default function RoadmapCandidateReview({ value, onChange }: Props) {
-  const [view, setView] = useState<View>("cards");
+  const [view, setView] = useState<View>("graph");
 
   return (
     <div data-testid="roadmap-candidate-review" className="space-y-2">

@@ -246,7 +246,7 @@ describe("DetailPanel", () => {
     expect(screen.getByText("ArtifactList (1 groups)")).toBeInTheDocument();
   });
 
-  it("passes candidateBreakdown to HumanGatePanel when non-null and status is awaiting_human", () => {
+  it("passes candidateBreakdown to HumanGatePanel when non-null and status is awaiting_human", async () => {
     // Regression coverage: HumanGatePanel accepts a candidateBreakdown prop (the Roadmap
     // Provisioner editable breakdown), but DetailPanel previously never forwarded it from
     // the node execution — this asserts the wiring end-to-end via the real breakdown editor.
@@ -291,6 +291,7 @@ describe("DetailPanel", () => {
 
     renderWithProviders(<DetailPanel run={run} nodeId="node-1" />);
 
+    await userEvent.setup().click(screen.getByTestId("candidate-view-cards"));
     expect(screen.getByTestId("roadmap-candidate-breakdown")).toBeInTheDocument();
     expect(screen.getByDisplayValue("Add dark mode")).toBeInTheDocument();
   });
@@ -381,6 +382,7 @@ describe("DetailPanel", () => {
 
     const { rerender } = renderWithProviders(<DetailPanel run={run} nodeId="node-1" />);
 
+    await user.click(screen.getByTestId("candidate-view-cards"));
     const titleInputA = screen.getByTestId("candidate-epic-title-0") as HTMLInputElement;
     expect(titleInputA).toHaveValue("Epic A");
     await user.clear(titleInputA);
@@ -390,6 +392,7 @@ describe("DetailPanel", () => {
     rerender(<DetailPanel run={run} nodeId="node-2" />);
 
     // Node B's own breakdown is shown, not node A's edited (or unedited) title.
+    await user.click(screen.getByTestId("candidate-view-cards"));
     const titleInputB = screen.getByTestId("candidate-epic-title-0");
     expect(titleInputB).toHaveValue("Epic B");
     expect(screen.queryByDisplayValue("Edited Epic A")).not.toBeInTheDocument();

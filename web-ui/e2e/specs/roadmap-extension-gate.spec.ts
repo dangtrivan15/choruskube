@@ -124,6 +124,7 @@ test.describe("Roadmap extension gate (Feature Development's Final Approval, mir
     const gatePage = new RoadmapCandidateGatePage(page);
     await gatePage.goto();
     const card = await gatePage.waitForGateCard(runName);
+    await gatePage.openBreakdown(card);
 
     // Anchors render read-only, under the "extension" (not "breakdown") heading.
     await expect(gatePage.breakdownHeading(card)).toContainText("Proposed Roadmap Extension");
@@ -204,6 +205,7 @@ test.describe("Roadmap extension gate (Feature Development's Final Approval, mir
     const gatePage = new RoadmapCandidateGatePage(page);
     await gatePage.goto();
     const card = await gatePage.waitForGateCard(runName);
+    await gatePage.openBreakdown(card);
     await expect(gatePage.existingBadges(card).first()).toBeVisible();
 
     // Removing the anchor Epic entry also drops the dependency edges nested under it
@@ -235,6 +237,7 @@ test.describe("Roadmap extension gate (Feature Development's Final Approval, mir
     const gatePage = new RoadmapCandidateGatePage(page);
     await gatePage.goto();
     const card = await gatePage.waitForGateCard(runName);
+    await gatePage.openBreakdown(card);
 
     // The anchor Epic's proposed stories are, in order: [0] the existing anchor Story
     // (existingId), [1] the mock agent's own new "Mock Deferred Story" — addStory appends
