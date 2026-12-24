@@ -112,7 +112,8 @@ export interface BoardCardTitleProps {
 const stopPropagation = (e: React.SyntheticEvent) => e.stopPropagation();
 
 // The link stops pointerdown so a drag cannot start on it: a drag that starts on the link ends on it,
-// and the drop would navigate. Its click must not reach a card's focus handler.
+// and the drop would navigate. Its click must not reach a card's focus handler, and its keydown must
+// not reach the card's sensor, which would preventDefault Enter/Space and pick the card up.
 export function BoardCardTitle({
   to,
   icon: Icon,
@@ -132,6 +133,7 @@ export function BoardCardTitle({
             className="text-sm hover:underline"
             draggable={false}
             onPointerDown={stopPropagation}
+            onKeyDown={stopPropagation}
             onClick={stopPropagation}
           />
         }
@@ -166,6 +168,7 @@ export function BoardCardExpandButton({
       aria-label={`${expanded ? "Collapse" : "Expand"} ${noun}`}
       className="text-muted-foreground hover:text-foreground"
       onPointerDown={stopPropagation}
+      onKeyDown={stopPropagation}
       onClick={(e) => {
         e.stopPropagation();
         onToggle();

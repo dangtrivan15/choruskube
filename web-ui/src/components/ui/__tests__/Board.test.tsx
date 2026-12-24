@@ -111,6 +111,13 @@ describe("BoardCard", () => {
     expect(useDraggable).toHaveBeenCalledWith({ id: "c1", data: { stage: "backlog" }, disabled: true });
   });
 
+  it("still receives keydown on the card itself, so a keyboard drag can start", () => {
+    const onKeyDown = vi.fn();
+    renderCard({ onKeyDown });
+    fireEvent.keyDown(screen.getByTestId("card"), { key: "Enter" });
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+  });
+
   it("hands the element to nodeRef and to dnd-kit", () => {
     const nodeRef = vi.fn();
     renderCard({ nodeRef });
@@ -144,6 +151,21 @@ describe("BoardCardTitle", () => {
     fireEvent.pointerDown(screen.getByTestId("sibling"));
     expect(onPointerDown).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps keydown off the card so Enter follows the link", () => {
+    const onKeyDown = vi.fn();
+    render(
+      <MemoryRouter>
+        <div onKeyDown={onKeyDown}>
+          <BoardCardTitle to="/x" icon={Layers} data-testid="title">
+            Title
+          </BoardCardTitle>
+        </div>
+      </MemoryRouter>,
+    );
+    fireEvent.keyDown(screen.getByTestId("title"), { key: "Enter" });
+    expect(onKeyDown).not.toHaveBeenCalled();
+  });
 });
 
 describe("BoardCardExpandButton", () => {
@@ -161,5 +183,16 @@ describe("BoardCardExpandButton", () => {
     fireEvent.click(btn);
     expect(onToggle).toHaveBeenCalledTimes(1);
     expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it("keeps keydown off the card so Enter expands instead of picking it up", () => {
+    const onKeyDown = vi.fn();
+    render(
+      <div onKeyDown={onKeyDown}>
+        <BoardCardExpandButton expanded={false} onToggle={vi.fn()} noun="stories" data-testid="expand" />
+      </div>,
+    );
+    fireEvent.keyDown(screen.getByRole("button", { name: "Expand stories" }), { key: "Enter" });
+    expect(onKeyDown).not.toHaveBeenCalled();
   });
 });
