@@ -56,6 +56,7 @@ describe("motion tokens", () => {
     expect(reduced()).toMatch(/\.motion-breathe\s*{[^}]*animation:\s*none/));
   it.each([
     "pressable",
+    "pressable-toggle",
     "motion-popup",
     "motion-dialog",
     "motion-backdrop",
@@ -73,6 +74,11 @@ describe("motion tokens", () => {
         for (const part of decl[1].split(","))
           expect(allowed.has(part.trim().split(/\s+/)[0])).toBe(true);
       }
+  });
+  it("pressable-toggle transitions transform only and scales by the reduced-motion token", () => {
+    const body = css.match(/@utility pressable-toggle\s*{([\s\S]*?)\n}/)![1];
+    expect(body).toMatch(/transition:\s*transform [^,;]+;/);
+    expect(body).toContain("scale(var(--scale-press))");
   });
   it("easings are declared in @theme static", () => {
     expect(css).toMatch(/@theme static\s*{[^}]*--ease-out:\s*cubic-bezier\(0\.23, 1, 0\.32, 1\)/);

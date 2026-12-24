@@ -7,9 +7,10 @@ import { cn } from "@/lib/utils";
 export const segmentedTrackClass =
   "inline-flex h-8 max-w-full shrink-0 items-center gap-0.5 overflow-x-auto rounded-lg bg-wash p-1 text-sm";
 
+// Pressed and active states swap colour instantly (`pressable-toggle`): a keyboard action must not animate.
 export function segmentVariants({ active }: { active: boolean }): string {
   return cn(
-    "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2.5 font-medium select-none pressable [&_svg]:size-4",
+    "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2.5 font-medium select-none pressable-toggle [&_svg]:size-4",
     active
       ? "bg-primary text-primary-foreground"
       : "text-muted-foreground hover:text-foreground",
@@ -18,7 +19,7 @@ export function segmentVariants({ active }: { active: boolean }): string {
 
 export function toggleChipVariants({ pressed }: { pressed: boolean }): string {
   return cn(
-    "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium select-none pressable [&_svg]:size-4",
+    "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium select-none pressable-toggle disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4",
     pressed
       ? "bg-primary text-primary-foreground hover:bg-primary-hover"
       : "bg-wash text-muted-foreground hover:bg-wash-strong hover:text-foreground",
@@ -28,7 +29,6 @@ export function toggleChipVariants({ pressed }: { pressed: boolean }): string {
 export interface SegmentedControlOption<V extends string> {
   value: V;
   label: React.ReactNode;
-  icon?: LucideIcon;
   title?: string;
   className?: string;
   "data-testid"?: string;
@@ -62,16 +62,15 @@ export function SegmentedControl<V extends string>({
       }}
       className={cn(segmentedTrackClass, className)}
     >
-      {options.map(({ value: v, label, icon: Icon, title, className: optionClass, "data-testid": optionTestId }) => (
+      {options.map((option) => (
         <Toggle
-          key={v}
-          value={v}
-          title={title}
-          data-testid={optionTestId}
-          className={cn(segmentVariants({ active: value === v }), optionClass)}
+          key={option.value}
+          value={option.value}
+          title={option.title}
+          data-testid={option["data-testid"]}
+          className={cn(segmentVariants({ active: value === option.value }), option.className)}
         >
-          {Icon && <Icon />}
-          {label}
+          {option.label}
         </Toggle>
       ))}
     </ToggleGroup>
@@ -85,7 +84,6 @@ export interface ToggleChipProps {
   icon?: LucideIcon;
   "aria-label"?: string;
   "data-testid"?: string;
-  className?: string;
   children: React.ReactNode;
 }
 
@@ -96,7 +94,6 @@ export function ToggleChip({
   icon: Icon,
   "aria-label": ariaLabel,
   "data-testid": testId,
-  className,
   children,
 }: ToggleChipProps) {
   return (
@@ -106,7 +103,7 @@ export function ToggleChip({
       disabled={disabled}
       aria-label={ariaLabel}
       data-testid={testId}
-      className={cn(toggleChipVariants({ pressed }), className)}
+      className={toggleChipVariants({ pressed })}
     >
       {Icon && <Icon />}
       {children}

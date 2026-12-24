@@ -71,9 +71,27 @@ describe("SegmentedControl", () => {
       expect(cls).not.toMatch(/outline-none|focus-visible:/);
     }
   });
+
+  it("swaps state colour instantly: whole-token pressable-toggle, never pressable", () => {
+    for (const cls of [
+      segmentVariants({ active: true }),
+      segmentVariants({ active: false }),
+      toggleChipVariants({ pressed: true }),
+      toggleChipVariants({ pressed: false }),
+    ]) {
+      const tokens = cls.split(/\s+/);
+      expect(tokens).toContain("pressable-toggle");
+      expect(tokens).not.toContain("pressable");
+    }
+  });
 });
 
 describe("ToggleChip", () => {
+  it("styles the disabled chip like a disabled Button", () => {
+    expect(toggleChipVariants({ pressed: false })).toContain("disabled:opacity-50");
+    expect(toggleChipVariants({ pressed: true })).toContain("disabled:pointer-events-none");
+  });
+
   it("mirrors pressed in aria-pressed and reports the flipped state on click", async () => {
     const onPressedChange = vi.fn();
     const user = userEvent.setup();

@@ -325,6 +325,11 @@
   transition: transform var(--dur-press) var(--ease-out), background-color var(--dur-hover) ease, color var(--dur-hover) ease, opacity var(--dur-hover) ease;
   &:active:not(:disabled):not([aria-disabled="true"]) { transform: scale(var(--scale-press)); }
 }
+/* A control whose pressed or active state swaps colour: press scale only, so the swap is instant. */
+@utility pressable-toggle {
+  transition: transform var(--dur-press) var(--ease-out);
+  &:active:not(:disabled):not([aria-disabled="true"]) { transform: scale(var(--scale-press)); }
+}
 @utility motion-popup {
   transform-origin: var(--transform-origin);
   transition: opacity var(--dur-menu-in) var(--ease-out), transform var(--dur-menu-in) var(--ease-out);

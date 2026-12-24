@@ -31,7 +31,6 @@ interface Props {
   focusedStoryId?: string;
 }
 
-
 /** Explains why the Graph action is inert, on the control itself rather than only in docs. */
 const GRAPH_DISABLED_HINT = "Focus an Epic or Story to open its graph";
 
@@ -159,7 +158,11 @@ export default function RoadmapViewControls({
           {graphMeta.label}
         </span>
       ) : graphUrl ? (
-        <Link to={graphUrl} data-testid="roadmap-graph-action" className={toggleChipVariants({ pressed: false })}>
+        <Link
+          to={graphUrl}
+          data-testid="roadmap-graph-action"
+          className={toggleChipVariants({ pressed: false })}
+        >
           <GraphIcon className="size-4" />
           {graphMeta.label}
         </Link>

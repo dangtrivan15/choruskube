@@ -43,12 +43,8 @@ interface MilestoneFilterProps {
 }
 
 /**
- * Roadmap toolbar "milestone" filter — an All + one chip per Milestone in the org, styled
- * consistently with `PriorityFilter` (the "Group Epics under a named
- * Milestone / Release" feature). Unlike `PriorityFilter`'s fixed three-value enum, the option
- * set is dynamic (`useMilestones()`, unscoped — the Roadmap Epic list spans every software
- * project), so this stays inline here rather than a reusable component with a bounded value
- * union.
+ * Roadmap toolbar "milestone" filter — an All option plus one per Milestone in the org. The
+ * options come from `useMilestones()`, unscoped, because the Epic list spans every software project.
  */
 function MilestoneFilter({ value, onChange }: MilestoneFilterProps) {
   const { data } = useMilestones();
