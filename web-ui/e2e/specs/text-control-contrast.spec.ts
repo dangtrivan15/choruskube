@@ -4,6 +4,7 @@
 // docs/decisions/2026-09-26---01-aa-contrast-text-and-controls.md.
 import { test, expect } from "../fixtures";
 import { resolveColor, toggleTheme, alphaOf, contrastRatioRgb } from "../helpers/colors";
+import { openNavMenu } from "../helpers/nav";
 
 function currentBaseURL(testInfo: { project: { use: { baseURL?: string } } }): string {
   return testInfo.project.use.baseURL ?? "http://localhost:23000";
@@ -39,7 +40,8 @@ test.describe("text/control contrast — create-git-repo dialog", () => {
       // 1. Open the git-repos surface and the create dialog. Its content is
       // `bg-popover`, opaque, so its computed background-color is safe to
       // pass straight to contrastRatioRgb.
-      await page.getByRole("link", { name: /software projects/i }).click();
+      await openNavMenu(page);
+      await page.getByTestId("nav-software projects").click();
       await page.waitForURL("**/git-repos");
       await page.getByRole("tab", { name: /^repositories$/i }).click();
       await page.getByRole("button", { name: /^new repo$/i }).click();

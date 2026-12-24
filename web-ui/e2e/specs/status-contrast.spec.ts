@@ -18,6 +18,7 @@ import {
 } from "../helpers/contrast";
 import { RoadmapTimelinePage } from "../pages/roadmap-timeline.page";
 import type { RunTrendResponse, BottleneckResponse } from "../../src/lib/types";
+import { openNavMenu, closeNavMenu } from "../helpers/nav";
 
 type Theme = "light" | "dark";
 
@@ -268,7 +269,7 @@ test.describe("status-contrast: analytics chart labels", () => {
 });
 
 test.describe("status-contrast: layout counters", () => {
-  test("sidebar approvals count and activity-feed unread count clear 4.5:1 on opaque tints", async ({
+  test("the approvals badge and chip and the unread count clear 4.5:1 on opaque tints", async ({
     navigationPage,
     api,
   }) => {
@@ -288,14 +289,16 @@ test.describe("status-contrast: layout counters", () => {
     try {
       await api.waitForNodeStatus(run.id, "review_gate", ["awaiting_human"], 60_000);
       const unreadBadge = page.getByTestId("activity-feed-unread-count");
-      await expect(navigationPage.approvalsBadge).toBeVisible({ timeout: 15_000 });
+      await expect(navigationPage.approvalsChip).toBeVisible({ timeout: 15_000 });
       await expect(unreadBadge).toBeVisible({ timeout: 15_000 });
 
       await forBothThemes(page, async () => {
-        for (const badge of [navigationPage.approvalsBadge, unreadBadge]) {
+        await openNavMenu(page);
+        for (const badge of [navigationPage.approvalsBadge, navigationPage.approvalsChip, unreadBadge]) {
           await expectReadable(badge);
           await expectOpaque(badge);
         }
+        await closeNavMenu(page);
       });
     } finally {
       await api.cancelRun(run.id).catch(() => {});

@@ -2,6 +2,7 @@
 // build's JS. The deploy is simulated by 404ing every `/assets/*.js` request after the first load.
 import { test, expect } from "../fixtures";
 import { uniqueName } from "../helpers/api-client";
+import { openNavMenu } from "../helpers/nav";
 
 test.describe("Diagrams survive a stale deploy", () => {
   test("a page opened before a deploy still renders its diagrams", async ({ docsPage, page }) => {
@@ -21,6 +22,7 @@ test.describe("Diagrams survive a stale deploy", () => {
     await expect(flowchart).toContainText("Implement");
     await expect(flowchart).toContainText("Revise Spec");
 
+    await openNavMenu(page);
     await page.getByTestId("nav-documentation").click();
     await docsPage.selectDoc("Getting Started");
     await expect(docsPage.mermaidDiagrams).toHaveCount(2);
