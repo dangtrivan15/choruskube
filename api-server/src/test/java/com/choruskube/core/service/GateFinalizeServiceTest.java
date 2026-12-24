@@ -191,6 +191,7 @@ class GateFinalizeServiceTest {
                 drift,
                 merge,
                 claims,
+                GateDecisionClaimServices.over(claims, gateRecheck, stampRepo, txManager),
                 uploads,
                 storagePrefixes,
                 new RunStorageScope(storagePrefixes, objectMapper),
