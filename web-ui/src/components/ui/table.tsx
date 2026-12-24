@@ -102,8 +102,31 @@ function TableCaption({
   )
 }
 
+function TableEmptyRow({
+  colSpan,
+  children,
+  "data-testid": testId,
+}: {
+  colSpan: number
+  children: React.ReactNode
+  "data-testid"?: string
+}) {
+  return (
+    <TableRow>
+      <TableCell
+        colSpan={colSpan}
+        className="h-24 text-center text-sm text-muted-foreground"
+        data-testid={testId}
+      >
+        {children}
+      </TableCell>
+    </TableRow>
+  )
+}
+
 export {
   Table,
+  TableEmptyRow,
   TableHeader,
   TableBody,
   TableFooter,

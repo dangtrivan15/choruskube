@@ -133,6 +133,30 @@ function DialogFooter({
   )
 }
 
+function DialogBody({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="dialog-body"
+      className={cn(
+        "-mx-4 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-2",
+        className
+      )}
+      {...props}
+    />
+  )
+}
+
+function DialogError({ className, ...props }: React.ComponentProps<"p">) {
+  return (
+    <p
+      data-slot="dialog-error"
+      role="alert"
+      className={cn("mr-auto text-sm text-destructive", className)}
+      {...props}
+    />
+  )
+}
+
 function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
   return (
     <DialogPrimitive.Title
@@ -164,10 +188,12 @@ function DialogDescription({
 
 export {
   Dialog,
+  DialogBody,
   DialogClose,
   DialogContent,
   dialogContentVariants,
   DialogDescription,
+  DialogError,
   DialogFooter,
   DialogHeader,
   DialogOverlay,

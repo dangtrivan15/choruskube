@@ -78,9 +78,10 @@ function buildBackgrounds(t: Record<string, string>) {
     // A dialog footer is a wash on the overlay, so a hovered outline button in it stacks two washes.
     washStrongOnFooter: compositeOver(t["wash-strong"], compositeOver(t["wash"], overlay)),
     wellOnSurface: compositeOver(t["well"], surface),
+    wellOnOverlay: compositeOver(t["well"], overlay),
   };
 }
-const TEXT_BG_IDS = ["base", "surface", "overlay", "sidebar", "washOnBase", "washOnSurface", "washOnOverlay", "wellOnSurface"] as const;
+const TEXT_BG_IDS = ["base", "surface", "overlay", "sidebar", "washOnBase", "washOnSurface", "washOnOverlay", "wellOnSurface", "wellOnOverlay"] as const;
 const CONTROL_BG_IDS = ["base", "surface", "overlay", "wellOnSurface"] as const;
 
 type Backgrounds = ReturnType<typeof buildBackgrounds>;

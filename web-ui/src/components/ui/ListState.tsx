@@ -1,0 +1,84 @@
+import type { ReactNode } from "react";
+import { Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import EmptyState, { type EmptyStateProps } from "@/components/ui/EmptyState";
+import ErrorAlert from "@/components/ui/ErrorAlert";
+import { Skeleton } from "@/components/ui/skeleton";
+
+export type ListStatus = "loading" | "error" | "empty" | "ready";
+
+// Loading wins over error, error over empty: a failed load must never read as empty.
+export function listStatus(
+  query: { isLoading: boolean; isError: boolean },
+  isEmpty: boolean,
+): ListStatus {
+  if (query.isLoading) return "loading";
+  if (query.isError) return "error";
+  if (isEmpty) return "empty";
+  return "ready";
+}
+
+export function InlineLoading({
+  label,
+  "data-testid": testId,
+}: {
+  label: string;
+  "data-testid"?: string;
+}) {
+  return (
+    <div
+      role="status"
+      data-testid={testId}
+      className="flex items-center gap-2 py-4 text-sm text-muted-foreground"
+    >
+      <Loader2 aria-hidden className="size-4 animate-spin" />
+      {label}
+    </div>
+  );
+}
+
+export interface ListStateProps {
+  status: ListStatus;
+  loading?: ReactNode;
+  error?: string;
+  onRetry?: () => void;
+  errorTestId?: string;
+  empty: EmptyStateProps;
+  children?: ReactNode;
+}
+
+export function ListState({
+  status,
+  loading,
+  error = "Failed to load.",
+  onRetry,
+  errorTestId,
+  empty,
+  children,
+}: ListStateProps) {
+  if (status === "loading") {
+    return (
+      loading ?? (
+        <div className="space-y-2">
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-full" />
+        </div>
+      )
+    );
+  }
+  if (status === "error") {
+    return (
+      <div className="space-y-2" data-testid={errorTestId}>
+        <ErrorAlert message={error} />
+        {onRetry && (
+          <Button variant="ghost" size="sm" onClick={onRetry}>
+            Retry
+          </Button>
+        )}
+      </div>
+    );
+  }
+  if (status === "empty") return <EmptyState {...empty} />;
+  return <>{children}</>;
+}
