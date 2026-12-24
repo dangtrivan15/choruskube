@@ -144,6 +144,23 @@ describe("DetailPanel", () => {
     expect(within(badge).getByText("paused").parentElement?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
   });
 
+  it("a failed node's error block is a Card keeping the error tint and no error outline", () => {
+    const base = makeRun();
+    renderWithProviders(
+      <DetailPanel
+        run={makeRun({
+          nodeExecutions: [{ ...base.nodeExecutions[0], status: "failed", errorMessage: "boom" }],
+        })}
+        nodeId="node-1"
+      />,
+    );
+
+    const pre = screen.getByTestId("detail-node-error").querySelector("pre");
+    expect(pre).toHaveAttribute("data-slot", "card");
+    expect(pre).toHaveClass("bg-tint-status-error");
+    expect(pre?.className).not.toMatch(/border-status-error/);
+  });
+
   it("a pending node's status badge shows no glyph", () => {
     const base = makeRun();
     renderWithProviders(

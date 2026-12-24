@@ -61,6 +61,7 @@ describe("ArtifactViewerDialog", () => {
 
     const content = screen.getByText('{"result": "success"}');
     expect(content.closest("pre")).toBeInTheDocument();
+    expect(content.closest("pre")).toHaveAttribute("data-slot", "card");
   });
 
   it("renders markdown files with MarkdownViewer", () => {

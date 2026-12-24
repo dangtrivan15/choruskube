@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { format } from "date-fns";
 import { useNodeLogs } from "@/hooks/useRuns";
 import { InlineLoading, ListState, listStatus } from "@/components/ui/ListState";
+import { Card } from "@/components/ui/card";
 import { logLevelStyle } from "@/lib/logLevelStyles";
 import { cn } from "@/lib/utils";
 
@@ -40,10 +41,10 @@ export default function ExecutionLogs({
   }
 
   return (
-    <div
+    <Card
       ref={scrollRef}
       data-testid="execution-logs"
-      className="max-h-80 overflow-y-auto rounded-md border bg-muted/30 p-3 font-mono text-xs"
+      className="max-h-80 overflow-y-auto p-3 font-mono text-xs"
     >
       {logs.map((log) => {
         const { Icon, icon, label, border, row } = logLevelStyle(log.level);
@@ -68,6 +69,6 @@ export default function ExecutionLogs({
           </div>
         );
       })}
-    </div>
+    </Card>
   );
 }

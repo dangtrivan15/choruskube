@@ -3,6 +3,7 @@ import { Clock, AlertCircle, CheckCircle, Info, Maximize2, Pause, RotateCcw, X }
 import { format } from "date-fns";
 import type { RunResponse, NodeExecutionResponse, SnapshotNode } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
@@ -177,9 +178,9 @@ function PendingNodeInfo({ node }: { node: SnapshotNode }) {
             <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
               Prompt Template
             </h4>
-            <pre className="max-h-48 overflow-auto rounded-md border bg-muted/30 p-3 text-xs whitespace-pre-wrap">
+            <Card render={<pre />} className="max-h-48 overflow-auto p-3 text-xs whitespace-pre-wrap">
               {node.prompt_template}
-            </pre>
+            </Card>
           </div>
         </>
       )}
@@ -191,9 +192,9 @@ function PendingNodeInfo({ node }: { node: SnapshotNode }) {
             <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
               Config Overrides
             </h4>
-            <pre className="max-h-32 overflow-auto rounded-md border bg-muted/30 p-3 text-xs whitespace-pre-wrap">
+            <Card render={<pre />} className="max-h-32 overflow-auto p-3 text-xs whitespace-pre-wrap">
               {JSON.stringify(node.config_overrides, null, 2)}
-            </pre>
+            </Card>
           </div>
         </>
       )}
@@ -305,9 +306,12 @@ function CompletedPanel({
           <h4 className="text-xs font-medium uppercase tracking-wide text-foreground">
             Error
           </h4>
-          <pre className="max-h-32 overflow-auto rounded-md border border-status-error/40 bg-tint-status-error p-3 text-xs whitespace-pre-wrap text-foreground">
+          <Card
+            render={<pre />}
+            className="max-h-32 overflow-auto bg-tint-status-error p-3 text-xs whitespace-pre-wrap text-foreground"
+          >
             {exec.errorMessage}
-          </pre>
+          </Card>
         </div>
       )}
 

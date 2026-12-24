@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FileText, ImageOff } from "lucide-react";
 import { InlineLoading, ListState, listStatus } from "@/components/ui/ListState";
+import { Card } from "@/components/ui/card";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import { useArtifactContent } from "@/hooks/useArtifacts";
 import { artifactUrl } from "@/lib/api";
@@ -71,11 +72,11 @@ export default function ArtifactViewerDialog({
       const src = artifactUrl(runId, execId, selectedFile);
       if (imgError === selectedFile) {
         return (
-          <div className="flex flex-col items-center justify-center gap-2 rounded-md border bg-muted/30 p-8 text-sm text-muted-foreground">
+          <Card className="flex flex-col items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
             <ImageOff className="h-8 w-8" />
             <p>Failed to load image</p>
             <p className="text-xs">{selectedFile}</p>
-          </div>
+          </Card>
         );
       }
       return (
@@ -93,11 +94,11 @@ export default function ArtifactViewerDialog({
     // Non-image binary files → placeholder
     if (isBinaryFile(selectedFile)) {
       return (
-        <div className="flex flex-col items-center justify-center gap-2 rounded-md border bg-muted/30 p-8 text-sm text-muted-foreground">
+        <Card className="flex flex-col items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
           <FileText className="h-8 w-8" />
           <p>Binary file &mdash; preview not available</p>
           <p className="text-xs">{selectedFile}</p>
-        </div>
+        </Card>
       );
     }
 
@@ -127,9 +128,9 @@ export default function ArtifactViewerDialog({
 
     // Plain text fallback
     return (
-      <pre className="overflow-auto rounded-md border bg-muted/30 p-3 text-xs whitespace-pre-wrap">
+      <Card render={<pre />} className="overflow-auto p-3 text-xs whitespace-pre-wrap">
         {content}
-      </pre>
+      </Card>
     );
   };
 

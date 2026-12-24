@@ -192,6 +192,8 @@ describe("MarkdownViewer", () => {
     );
     const contentDiv = container.querySelector(".max-h-96");
     expect(contentDiv).toBeInTheDocument();
+    expect(contentDiv).toHaveAttribute("data-slot", "card");
+    expect(contentDiv?.className).not.toMatch(/\bborder\b/);
   });
 
   it("renders blockquotes", () => {
@@ -718,12 +720,11 @@ describe("MarkdownViewer", () => {
     expect(container.querySelector(".overflow-auto")).not.toBeInTheDocument();
   });
 
-  it("renders card variant (default) with border classes", () => {
+  it("renders card variant (default) as a Card well", () => {
     const { container } = renderWithProviders(
       <MarkdownViewer content="Hello" />
     );
-    const borderEl = container.querySelector(".border");
-    expect(borderEl).toBeInTheDocument();
+    expect(container.querySelector('[data-slot="card"]')).toBeInTheDocument();
   });
 
   it("prose variant renders mermaid diagrams", async () => {

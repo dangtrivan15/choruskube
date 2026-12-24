@@ -11,6 +11,8 @@ import { escapeMermaidSemicolons, quoteSequenceParticipantAliases } from "@/lib/
 import { mermaidThemeConfig, readMermaidThemeTokens, withDiffStrokes } from "@/lib/mermaidTheme";
 import { useTheme } from "@/hooks/useTheme";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Card } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 import type { CalloutTone } from "@/lib/statusColors";
 
 const BASE_MERMAID_CONFIG = {
@@ -233,7 +235,7 @@ function RawToggleButton({ showRaw, onToggle }: { showRaw: boolean; onToggle: ()
  * - SVGs are rendered via <img> tags only (prevents embedded script execution).
  * - Internal links (e.g. /docs/slug) navigate via React Router pushState.
  * - External links (http/https) open in a new tab.
- * - "card" variant (default): embedded chrome with border, height cap, and toggle.
+ * - "card" variant (default): embedded Card well, height cap, and toggle.
  * - "prose" variant: no border or height cap, but still includes the Raw/Rendered toggle.
  * - HTML comments are stripped from the rendered view (raw view still shows the original).
  * - `linkBase` resolves bare-slug links (e.g. "workflow-templates") to SPA routes.
@@ -280,22 +282,21 @@ function MarkdownViewerInner({ content, maxHeight = "max-h-48", artifactContext,
       <RawToggleButton showRaw={showRaw} onToggle={() => setShowRaw((prev) => !prev)} />
 
       {showRaw ? (
-        <pre
-          className={`${maxHeight} overflow-auto rounded-md border bg-muted/30 p-3 pr-16 text-xs whitespace-pre-wrap`}
+        <Card
+          render={<pre />}
+          className={cn(maxHeight, "overflow-auto p-3 pr-16 text-xs whitespace-pre-wrap")}
         >
           {content}
-        </pre>
+        </Card>
       ) : (
-        <div
-          className={`${maxHeight} overflow-auto rounded-md border bg-muted/30 p-3 pr-16 text-xs`}
-        >
+        <Card className={cn(maxHeight, "overflow-auto p-3 pr-16 text-xs")}>
           <ReactMarkdown
             remarkPlugins={REMARK_PLUGINS}
             components={markdownComponents}
           >
             {strippedContent}
           </ReactMarkdown>
-        </div>
+        </Card>
       )}
     </div>
   );
