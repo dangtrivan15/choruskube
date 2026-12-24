@@ -15,8 +15,9 @@ second place needs it, not before.
 **2. "Empty" means a load that succeeded and returned nothing.** A failed load shows the error with Retry,
 never the empty copy. A failed background refetch that still has cached data keeps showing the data:
 `listStatus` returns `error` only when `isError` is set and there is no data, and loading beats error beats
-empty. That rule lives only in `listStatus` (`web-ui/src/components/ui/ListState.tsx`); a page passes its
-query to it instead of re-deriving the order.
+empty. That rule lives only in `listStatus` (`web-ui/src/components/ui/ListState.tsx`); a list, table or
+panel that renders through `ListState` passes its query to it instead of re-deriving the order. Views that
+do not render through `ListState`, today the single-doc page and the Story spec panel, still order their own.
 
 **3. The blocks so far.**
 - `ListState`, with `listStatus` and `InlineLoading`. Its `empty` prop is optional, for a list that shows
