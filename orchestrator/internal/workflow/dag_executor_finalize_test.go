@@ -76,11 +76,10 @@ func (s *DAGExecutorTestSuite) signalGate(g gateRun, after time.Duration, decisi
 	}, after)
 }
 
-// expectGateOpened pins the awaiting_human write and the async finalize mode it always carries.
+// expectGateOpened pins the gate-open write, the async finalize mode it always carries and its
+// update-intake request; AfterTest checks it.
 func (s *DAGExecutorTestSuite) expectGateOpened(g gateRun) {
-	s.env.OnActivity("UpdateNodeExecutionStatus", mock.Anything, mock.MatchedBy(func(p activity.UpdateNodeExecStatusParams) bool {
-		return p.NodeExecutionID == g.exec && p.Status == "awaiting_human" && reflect.DeepEqual(p.FinalizeMode, asyncMode)
-	})).Return(nil).Once()
+	s.expectedGateOpens = append(s.expectedGateOpens, g.exec)
 }
 
 func (s *DAGExecutorTestSuite) expectGateCompleted(g gateRun, result, refs string) {
@@ -966,7 +965,7 @@ func gateWaitAlone(ctx workflow.Context, runID, execID, nodeID uuid.UUID) (bool,
 	returned := false
 	workflow.Go(ctx, func(gCtx workflow.Context) {
 		waitForHumanDecision(gCtx, dbCtx, humanCh, completionCh, acts, runID, execID, nodeID, 3600, finalizeWorkerQueue,
-			new(bool))
+			new(bool), nil)
 		returned = true
 	})
 	waitCtx, _ := workflow.NewDisconnectedContext(ctx)

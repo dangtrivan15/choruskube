@@ -1,5 +1,11 @@
 package workflow
 
+import (
+	"encoding/json"
+
+	"github.com/google/uuid"
+)
+
 // Signal channel names — must match the Java API server's untyped signal calls.
 // Human decision uses per-node channel names to avoid signal consumption/routing issues:
 // Temporal signal channels consume messages on Receive — if multiple goroutines listen
@@ -20,6 +26,30 @@ type HumanDecisionSignal struct {
 	Feedback        string `json:"feedback"`
 	AttachmentRefs  string `json:"attachmentRefs,omitempty"` // NEW: gate attachment object storage refs
 	// ApprovalID is set only when the approval is finalized in steps; empty is a final decision.
+	ApprovalID string `json:"approvalId,omitempty"`
+}
+
+// UpdateHumanDecision is the one Workflow Update a run's human gates are decided through; the
+// payload names the gate, and each Update carries Temporal's own unique id.
+const UpdateHumanDecision = "human-decision"
+
+// HumanDecisionUpdate is the payload of the "human-decision" Update. The last three fields are a
+// claim's ClaimGateDecisionRequest extras, passed through to the API unread.
+type HumanDecisionUpdate struct {
+	NodeExecutionID    string          `json:"nodeExecutionId"`
+	Decision           string          `json:"decision"`
+	Feedback           string          `json:"feedback,omitempty"`
+	AttachmentRefs     string          `json:"attachmentRefs,omitempty"`
+	ApprovedCandidates json.RawMessage `json:"approvedCandidates,omitempty"`
+	ListedDeletions    []uuid.UUID     `json:"listedDeletions,omitempty"`
+	ConfirmedWaits     []uuid.UUID     `json:"confirmedWaits,omitempty"`
+}
+
+// HumanDecisionUpdateResult is what an admitted decision's claim recorded.
+type HumanDecisionUpdateResult struct {
+	ClaimID    string `json:"claimId"`
+	Outcome    string `json:"outcome"`
+	Decision   string `json:"decision"`
 	ApprovalID string `json:"approvalId,omitempty"`
 }
 
