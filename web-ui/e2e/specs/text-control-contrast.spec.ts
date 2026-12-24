@@ -3,7 +3,7 @@
 // the browser actually resolves, in both themes, on a real dialog. See
 // docs/decisions/2026-09-26---01-aa-contrast-text-and-controls.md.
 import { test, expect } from "../fixtures";
-import { resolveColor, toggleTheme, alphaOf, contrastRatioRgb, ringColorOf } from "../helpers/colors";
+import { resolveColor, toggleTheme, alphaOf, contrastRatioRgb } from "../helpers/colors";
 
 function currentBaseURL(testInfo: { project: { use: { baseURL?: string } } }): string {
   return testInfo.project.use.baseURL ?? "http://localhost:23000";
@@ -76,8 +76,13 @@ test.describe("text/control contrast — create-git-repo dialog", () => {
       const ringTokenColor = await resolveColor(page, "var(--ring)");
       await expect.poll(() => borderOf(branchInput)).toBe(ringTokenColor);
 
-      const boxShadow = await branchInput.evaluate((el) => getComputedStyle(el).boxShadow);
-      const ringColor = ringColorOf(boxShadow);
+      const outline = await branchInput.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { color: cs.outlineColor, style: cs.outlineStyle, width: cs.outlineWidth };
+      });
+      expect(outline.style, `${theme}: focus outline style`).toBe("solid");
+      expect(outline.width, `${theme}: focus outline width`).toBe("2px");
+      const ringColor = outline.color;
       expect(alphaOf(ringColor), `${theme}: focus ring alpha`).toBe(1);
       expect(
         contrastRatioRgb(ringColor, dialogBg),

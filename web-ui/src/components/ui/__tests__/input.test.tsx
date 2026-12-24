@@ -8,11 +8,11 @@ describe("inputVariants", () => {
     const classes = inputVariants();
     expect(classes).toContain("flex");
     expect(classes).toContain("w-full");
-    expect(classes).toContain("rounded-lg");
+    expect(classes).toContain("rounded-md");
     expect(classes).toContain("border");
     expect(classes).toContain("border-input");
     expect(classes).toContain("bg-transparent");
-    expect(classes).toContain("outline-none");
+    expect(classes).not.toContain("ring-3");
     expect(classes).toContain("transition-colors");
   });
 
@@ -20,7 +20,6 @@ describe("inputVariants", () => {
     const classes = inputVariants();
     expect(classes).toContain("placeholder:text-muted-foreground");
     expect(classes).toContain("focus-visible:border-ring");
-    expect(classes).toContain("focus-visible:ring-3");
     expect(classes).toContain("disabled:cursor-not-allowed");
     expect(classes).toContain("disabled:opacity-50");
     expect(classes).toContain("aria-invalid:border-destructive");
@@ -56,7 +55,7 @@ describe("inputVariants", () => {
     expect(classes).not.toContain("h-10");
     // base classes should still be present
     expect(classes).toContain("flex");
-    expect(classes).toContain("rounded-lg");
+    expect(classes).toContain("rounded-md");
   });
 
   it("appends custom className", () => {
@@ -106,6 +105,6 @@ describe("Input component", () => {
     render(<Input data-testid="merged" className="my-extra-class" />);
     const input = screen.getByTestId("merged");
     expect(input.className).toContain("my-extra-class");
-    expect(input.className).toContain("rounded-lg");
+    expect(input.className).toContain("rounded-md");
   });
 });
