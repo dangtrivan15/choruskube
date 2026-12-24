@@ -7,6 +7,7 @@ import {
 } from "../chartSeriesStyles";
 import {
   readThemeTokens,
+  compositeOver,
   contrastRatio,
   deltaE,
   CONTRAST_MIN,
@@ -34,9 +35,8 @@ describe("color metrics sanity", () => {
   });
 });
 
-// Charts now render on the opaque --card surface (CHART_SURFACE_TOKEN) in both themes —
-// see chartTooltipProps()/chartTickProps() in chartSeriesStyles.ts — so series/text contrast
-// is measured against that surface, not against --background/--popover.
+// Charts render inside a Card on the sheet, so their canvas is --well over --card; their
+// tooltip sits on --card (CHART_SURFACE_TOKEN). Series and text are measured on both.
 const THEMES = [
   { theme: "light", selector: ":root" as const },
   { theme: "dark", selector: ".dark" as const },
@@ -44,13 +44,17 @@ const THEMES = [
 
 describe.each(THEMES)("chart series distinguishability — $theme", ({ theme, selector }) => {
   const tokens = readThemeTokens(selector);
-  const surface = tokens[CHART_SURFACE_TOKEN.slice(2)];
+  const card = tokens[CHART_SURFACE_TOKEN.slice(2)];
+  const canvases = [
+    ["card", card],
+    ["well on card", compositeOver(tokens.well, card)],
+  ] as const;
   const hexOf = (style: ChartSeriesStyle) => tokens[style.token.slice(2)];
 
-  it("chart text clears the AA text floor against the opaque chart surface", () => {
+  it.each(canvases)("chart text clears the AA text floor against the %s", (canvas, surface) => {
     const text = tokens[CHART_TEXT_TOKEN.slice(2)];
     const ratio = contrastRatio(text, surface);
-    expect(ratio, `${theme}: ${CHART_TEXT_TOKEN} vs ${CHART_SURFACE_TOKEN} = ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(
+    expect(ratio, `${theme}: ${CHART_TEXT_TOKEN} vs ${canvas} = ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(
       TEXT_CONTRAST_MIN,
     );
   });
@@ -65,11 +69,13 @@ describe.each(THEMES)("chart series distinguishability — $theme", ({ theme, se
       expect(hex, `${theme} ${chartName}: ${style.token} is not #rrggbb`).toMatch(/^#[0-9a-fA-F]{6}$/);
     });
 
-    it.each(entries)(`%s clears the ${CONTRAST_MIN}:1 contrast floor against the chart surface`, (name, style) => {
-      const value = contrastRatio(hexOf(style), surface);
-      expect(value, `${theme} ${chartName}: ${name} vs surface contrast`).toBeGreaterThanOrEqual(
-        CONTRAST_MIN,
-      );
+    describe.each(canvases)("on the %s", (canvas, surface) => {
+      it.each(entries)(`%s clears the ${CONTRAST_MIN}:1 contrast floor`, (name, style) => {
+        const value = contrastRatio(hexOf(style), surface);
+        expect(value, `${theme} ${chartName}: ${name} vs ${canvas} = ${value.toFixed(2)}`).toBeGreaterThanOrEqual(
+          CONTRAST_MIN,
+        );
+      });
     });
 
     const pairs: [string, string][] = [];
@@ -100,5 +106,11 @@ describe.each(THEMES)("chart series distinguishability — $theme", ({ theme, se
         `${theme} ${chartName}: ${nameA}↔${nameB} CVD ΔE ${value.toFixed(1)}, dash-relieved=${dashRelieved}`,
       ).toBe(true);
     });
+  });
+});
+
+describe("the gate catches a mark that only fails on the well", () => {
+  it("the old dark pine chart mark is under 3:1 on the well over the sheet", () => {
+    expect(contrastRatio("#31748f", compositeOver("rgba(224,222,244,0.05)", "#1f1d2e"))).toBeLessThan(3);
   });
 });
