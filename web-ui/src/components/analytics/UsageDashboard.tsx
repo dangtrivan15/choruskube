@@ -60,7 +60,7 @@ function QuotaBar({ title, current, limit, subtitle }: QuotaBarProps) {
       </p>
       <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-muted">
         <div
-          className={`h-full rounded-full transition-all ${barColor(pct)}`}
+          className={`h-full rounded-full ${barColor(pct)}`}
           style={{ width: `${pct}%` }}
         />
       </div>

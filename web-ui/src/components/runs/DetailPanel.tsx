@@ -122,7 +122,7 @@ function StatusIcon({ status }: { status: string }) {
       return <AlertCircle className={cn("h-4 w-4", STATUS_TONE_CLASSES.error.text)} />;
     case "running":
     case "finalizing":
-      return <Clock className={cn("h-4 w-4 animate-pulse", STATUS_TONE_CLASSES.info.text)} />;
+      return <Clock className={cn("h-4 w-4", STATUS_TONE_CLASSES.info.text)} />;
     default:
       return <Info className="h-4 w-4 text-muted-foreground" />;
   }

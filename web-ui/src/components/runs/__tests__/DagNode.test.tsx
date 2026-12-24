@@ -144,7 +144,7 @@ describe("DagNode", () => {
     const icon = screen.getByTestId("dag-node-status-icon");
     expect(icon.className).toMatch(/text-status-accent/);
     // Node border/background must NOT carry the running pulse animation
-    expect(container.querySelector(".animate-pulse")).toBeNull();
+    expect(container.querySelector(".motion-breathe")).toBeNull();
   });
 
   it("title-cases snake_case labels for human gates", () => {
@@ -173,28 +173,28 @@ describe("DagNode", () => {
 
   it("running carries the active-state pulse emphasis", () => {
     const { container } = renderDagNode({ status: "running" });
-    expect(container.querySelector(".animate-pulse")).not.toBeNull();
+    expect(container.querySelector(".motion-breathe")).not.toBeNull();
   });
 
   it("awaiting_human carries the active-state pulse emphasis", () => {
     const { container } = renderDagNode({ status: "awaiting_human" });
-    expect(container.querySelector(".animate-pulse")).not.toBeNull();
+    expect(container.querySelector(".motion-breathe")).not.toBeNull();
   });
 
   it("finalizing carries the active-state pulse emphasis and reads as a word", () => {
     const { container } = renderDagNode({ status: "finalizing" });
-    expect(container.querySelector(".animate-pulse")).not.toBeNull();
+    expect(container.querySelector(".motion-breathe")).not.toBeNull();
     expect(within(container).getByText("finalizing")).toBeInTheDocument();
   });
 
   it("pending does not carry the active-state pulse emphasis", () => {
     const { container } = renderDagNode({ status: "pending" });
-    expect(container.querySelector(".animate-pulse")).toBeNull();
+    expect(container.querySelector(".motion-breathe")).toBeNull();
   });
 
   it("completed does not carry the active-state pulse emphasis", () => {
     const { container } = renderDagNode({ status: "completed" });
-    expect(container.querySelector(".animate-pulse")).toBeNull();
+    expect(container.querySelector(".motion-breathe")).toBeNull();
   });
 
   it("truncates the label and shows the formatted full label on hover", async () => {

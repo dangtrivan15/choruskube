@@ -556,11 +556,12 @@ describe("DetailPanel", () => {
       expect(screen.queryByText("Awaiting Review")).not.toBeInTheDocument();
     });
 
-    it("marks the header with the in-progress icon, as for a running node", () => {
+    it("the running clock is still", () => {
       renderWithProviders(<DetailPanel run={makeFinalizingRun()} nodeId="node-1" />);
 
       const header = screen.getByTestId("detail-node-label").closest("div.border-b");
-      expect(header?.querySelector("svg.animate-pulse")).not.toBeNull();
+      expect(header?.querySelector("svg.lucide-clock")).not.toBeNull();
+      expect(header?.querySelector("svg.animate-pulse")).toBeNull();
     });
 
     it("shows the round of the gate's latest stamp, not another gate's", () => {

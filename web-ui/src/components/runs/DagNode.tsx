@@ -102,7 +102,7 @@ function DagNode({ data, selected }: NodeProps<DagNodeType>) {
         {isActive && (
           <span
             className={cn(
-              "absolute inset-0 border-2 animate-pulse",
+              "absolute inset-0 border-2 motion-breathe",
               isEnd ? "rounded-full" : "rounded-lg",
               colors.borderActive,
             )}
