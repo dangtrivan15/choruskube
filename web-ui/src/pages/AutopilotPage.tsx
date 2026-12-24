@@ -222,7 +222,12 @@ export default function AutopilotPage() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <Label htmlFor="autopilot-max-awaiting-human" variant="muted">Max awaiting human (0 = unlimited)</Label>
+            <Label
+              htmlFor="autopilot-max-awaiting-human"
+              variant="muted"
+            >
+              Max awaiting human (0 = unlimited)
+            </Label>
             <Input
               id="autopilot-max-awaiting-human"
               data-testid="autopilot-max-awaiting-human"

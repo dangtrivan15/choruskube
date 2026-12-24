@@ -165,6 +165,7 @@ describe("StartRunDialog", () => {
 
     // The git_repo field should render a GitRepoSelect with the repo placeholder
     expect(screen.getByText("Select a repository...")).toBeInTheDocument();
+    expect(screen.getByLabelText("Git Repository *")).toHaveTextContent("Select a repository...");
   });
 
   it("renders an input for fields with type 'text'", async () => {
@@ -230,6 +231,10 @@ describe("StartRunDialog", () => {
     // Select the SP template
     await user.click(screen.getByText("Select a template..."));
     await user.click(screen.getByText("SP Template"));
+
+    expect(screen.getByLabelText("Software Project *")).toHaveTextContent(
+      "Select a software project..."
+    );
 
     // Open the software-project dropdown
     await user.click(screen.getByText("Select a software project..."));

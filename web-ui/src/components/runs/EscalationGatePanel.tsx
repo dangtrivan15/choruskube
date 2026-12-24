@@ -125,7 +125,11 @@ export default function EscalationGatePanel({
               value={selectedTarget}
               onValueChange={(value) => setSelectedTarget(value as string | null)}
             >
-              <SelectTrigger id="escalation-target" data-testid="escalation-target-picker" className="w-full">
+              <SelectTrigger
+                id="escalation-target"
+                data-testid="escalation-target-picker"
+                className="w-full"
+              >
                 <SelectValue placeholder="Choose a target node..." />
               </SelectTrigger>
               <SelectContent>
