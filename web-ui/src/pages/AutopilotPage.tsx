@@ -60,10 +60,11 @@ function TaskRefList({ testId, refs, emptyLabel, linkTo = "run" }: TaskRefListPr
       {refs.map((ref) => {
         const href = refHref(ref, linkTo);
         return (
-          <li
+          <Card
+            render={<li />}
             // A Story ref has no taskId; its Story id stands in.
             key={`${ref.kind}-${ref.taskId ?? ref.storyId}-${ref.runId}`}
-            className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5 text-sm"
+            className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-sm"
           >
             <TruncatedText
               className="min-w-0 flex-1 font-medium"
@@ -74,7 +75,7 @@ function TaskRefList({ testId, refs, emptyLabel, linkTo = "run" }: TaskRefListPr
             <Badge variant="outline" className="shrink-0">
               {ref.status}
             </Badge>
-          </li>
+          </Card>
         );
       })}
     </ul>

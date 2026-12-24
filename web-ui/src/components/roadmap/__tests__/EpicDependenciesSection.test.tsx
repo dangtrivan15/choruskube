@@ -119,6 +119,15 @@ describe("EpicDependenciesSection", () => {
     expect(within(blocks).getByText("in Billing")).toBeInTheDocument();
   });
 
+  it("renders each edge as a Card list item", async () => {
+    await renderSection();
+
+    for (const row of screen.getAllByTestId("epic-dependency-row")) {
+      expect(row.tagName).toBe("LI");
+      expect(row).toHaveAttribute("data-slot", "card");
+    }
+  });
+
   it("shows an empty state for a side with no edges", async () => {
     mockApi.get.mockResolvedValue([blockedByEpic]);
     await renderSection();

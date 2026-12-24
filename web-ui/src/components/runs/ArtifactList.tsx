@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight, FileText } from "lucide-react";
+import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { InlineLoading } from "@/components/ui/ListState";
 import TruncatedText from "@/components/ui/TruncatedText";
@@ -81,20 +82,21 @@ export default function ArtifactList({ runId, groups }: ArtifactListProps) {
         <ul data-testid="artifact-list-items" className="space-y-1">
           {flatArtifacts.map((artifact, idx) => (
             <li key={`${artifact.execId}-${artifact.name}-${idx}`}>
-              <button
-                type="button"
+              <Card
+                interactive
+                render={<button type="button" />}
                 onClick={() => {
                   setSelected({ execId: artifact.execId, filename: artifact.name });
                   setDialogOpen(true);
                 }}
-                className="flex w-full items-center gap-2 rounded-md border px-3 py-2 text-sm transition-colors hover:bg-muted/50"
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm"
               >
                 <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
                 <TruncatedText>{artifact.nodeLabel}/{artifact.name}</TruncatedText>
                 <span className="ml-auto text-xs text-muted-foreground">
                   {formatSize(artifact.size)}
                 </span>
-              </button>
+              </Card>
             </li>
           ))}
         </ul>

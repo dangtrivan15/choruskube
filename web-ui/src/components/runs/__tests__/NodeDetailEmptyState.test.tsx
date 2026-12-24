@@ -110,6 +110,12 @@ describe("NodeDetailEmptyState", () => {
     expect(screen.getByText("Running")).toBeInTheDocument();
     const items = screen.getAllByTestId("node-detail-empty-item");
     expect(items).toHaveLength(2);
+    for (const item of items) {
+      expect(item.tagName).toBe("BUTTON");
+      expect(item).toHaveAttribute("data-slot", "card");
+      expect(item).toHaveClass("hover-lift");
+      expect(item.className).not.toMatch(/\bborder\b/);
+    }
 
     await user.click(screen.getByText("Gate"));
     expect(onSelectNode).toHaveBeenCalledWith("gate");

@@ -1,3 +1,4 @@
+import { Card } from "@/components/ui/card";
 import { classifyActiveNodes } from "@/lib/runFocus";
 import { formatNodeLabel } from "./DagNode";
 import StoryTaskChecklist from "./StoryTaskChecklist";
@@ -54,15 +55,16 @@ function NodeShortcutSection({ title, nodes, onSelectNode }: NodeShortcutSection
       <ul className="space-y-1">
         {nodes.map((node) => (
           <li key={node.template_node_id}>
-            <button
-              type="button"
+            <Card
+              interactive
+              render={<button type="button" />}
               data-testid="node-detail-empty-item"
               data-node-id={node.template_node_id}
-              className="w-full rounded-md border px-2.5 py-1.5 text-left hover:bg-muted"
+              className="w-full px-2.5 py-1.5 text-left"
               onClick={() => onSelectNode(node.template_node_id)}
             >
               {formatNodeLabel(node.label)}
-            </button>
+            </Card>
           </li>
         ))}
       </ul>

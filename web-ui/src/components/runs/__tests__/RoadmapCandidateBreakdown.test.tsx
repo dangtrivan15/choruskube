@@ -271,6 +271,7 @@ describe("RoadmapCandidateBreakdown", () => {
     expect(screen.getByTestId("candidate-epic-cap-warning")).toHaveTextContent(
       "9 Epics proposed, but only 8 are allowed"
     );
+    expect(screen.getByTestId("candidate-epic-cap-warning")).toHaveAttribute("data-tone", "error");
 
     await user.click(screen.getByTestId("candidate-epic-remove-0"));
     const calls = onChange.mock.calls;

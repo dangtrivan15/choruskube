@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
+import StatusCallout from "@/components/ui/StatusCallout";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -222,13 +223,10 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
         {isExtension ? "Proposed Roadmap Extension" : "Proposed Roadmap Breakdown"} ({epics.length})
       </h4>
       {epics.length > MAX_EPICS && (
-        <p
-          data-testid="candidate-epic-cap-warning"
-          className="rounded-md border border-destructive/50 bg-destructive/5 p-2 text-xs text-destructive"
-        >
+        <StatusCallout tone="error" data-testid="candidate-epic-cap-warning">
           {epics.length} Epics proposed, but only {MAX_EPICS} are allowed per breakdown. Remove{" "}
           {epics.length - MAX_EPICS} before approving, or the submission will be rejected.
-        </p>
+        </StatusCallout>
       )}
 
       {milestones.length > 0 && (

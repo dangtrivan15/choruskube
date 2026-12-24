@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { format } from "date-fns";
 import { ChevronDown, ChevronRight, FileText, FileX } from "lucide-react";
+import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { InlineLoading } from "@/components/ui/ListState";
 import TruncatedText from "@/components/ui/TruncatedText";
@@ -98,17 +99,18 @@ export default function ArtifactBrowser({
         <ul data-testid="artifact-browser-items" className="space-y-1">
           {displayArtifacts.map((artifact) => (
             <li key={artifact.name}>
-              <button
-                type="button"
+              <Card
+                interactive
+                render={<button type="button" />}
                 onClick={() => handleFileClick(artifact.name)}
-                className="flex w-full items-center gap-2 rounded-md border px-3 py-2 text-sm transition-colors hover:bg-muted/50"
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm"
               >
                 <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
                 <TruncatedText>{artifact.name}</TruncatedText>
                 <span className="ml-auto text-xs text-muted-foreground">
                   {formatSize(artifact.size)}
                 </span>
-              </button>
+              </Card>
             </li>
           ))}
         </ul>

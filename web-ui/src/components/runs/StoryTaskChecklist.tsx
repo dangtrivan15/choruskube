@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
+import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -47,12 +48,13 @@ export default function StoryTaskChecklist({ runId }: { runId: string }) {
     >
       <ul data-testid="story-task-checklist" className="space-y-2">
         {data?.map((task) => (
-          <li
+          <Card
+            render={<li />}
             key={task.taskId}
             data-testid="story-task-row"
             data-task-id={task.taskId}
             data-state={task.state}
-            className="min-w-0 space-y-1 rounded-md border px-2.5 py-1.5 text-sm"
+            className="min-w-0 space-y-1 px-2.5 py-1.5 text-sm"
           >
             <div className="flex min-w-0 items-center gap-2">
               <TruncatedText
@@ -75,7 +77,7 @@ export default function StoryTaskChecklist({ runId }: { runId: string }) {
               </p>
             ))}
             {task.note && <p className="text-xs text-muted-foreground">{task.note}</p>}
-          </li>
+          </Card>
         ))}
       </ul>
     </ListState>

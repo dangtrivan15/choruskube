@@ -1,5 +1,6 @@
 import { Link, useParams } from "react-router";
 import { BookOpen, ArrowLeft } from "lucide-react";
+import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ListState, listStatus } from "@/components/ui/ListState";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
@@ -31,10 +32,11 @@ function DocsListView() {
           <ul className="space-y-2">
             {sorted.map((doc) => (
               <li key={doc.slug}>
-                <Link
+                <Card
+                  interactive
+                  render={<Link to={`/docs/${doc.slug}`} />}
                   data-testid="docs-list-item"
-                  to={`/docs/${doc.slug}`}
-                  className="flex items-start gap-3 rounded-md border p-4 text-sm font-medium transition-colors hover:bg-muted/50"
+                  className="flex items-start gap-3 p-4 text-sm font-medium"
                 >
                   <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
                   <div>
@@ -43,7 +45,7 @@ function DocsListView() {
                       <p data-testid="docs-list-item-description" className="mt-0.5 text-xs font-normal text-muted-foreground">{doc.description}</p>
                     )}
                   </div>
-                </Link>
+                </Card>
               </li>
             ))}
           </ul>

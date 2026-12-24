@@ -89,7 +89,13 @@ describe("DocsPage", () => {
       // Only the item with a description renders the description element
       expect(screen.queryAllByTestId("docs-list-item-description")).toHaveLength(1);
       // Both items are rendered
-      expect(screen.queryAllByTestId("docs-list-item")).toHaveLength(2);
+      const items = screen.queryAllByTestId("docs-list-item");
+      expect(items).toHaveLength(2);
+      for (const item of items) {
+        expect(item.tagName).toBe("A");
+        expect(item).toHaveAttribute("data-slot", "card");
+        expect(item).toHaveClass("hover-lift");
+      }
     });
   });
 
