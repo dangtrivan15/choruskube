@@ -20,7 +20,8 @@ import { mergedCount, storyTaskStateTone } from "@/lib/storyRuns";
 export default function StoryTaskChecklist({ runId }: { runId: string }) {
   const { data, isLoading, isError, refetch } = useRunStoryTasks(runId, true);
 
-  // No data and no error yet still reads as loading, as it did before.
+  // A query with neither data nor an error (disabled or paused) must show the skeleton:
+  // listStatus alone would call it ready and render an empty checklist.
   const status = listStatus(
     { isLoading: isLoading || (!data && !isError), isError, data },
     data?.length === 0,
