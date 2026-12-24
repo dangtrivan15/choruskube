@@ -68,8 +68,9 @@ writer is dead, and a wrong guess would decide the gate twice.
 | ✅ Per-gate intake marker | any deploy order; no drain | two decision paths until the old runs end |
 | Drain open runs and delete the signal path | one path | an outage window, and in-flight gates must finish first |
 
-**Known gap.** Suppose the gate-open write's last retry sets the marker but its reply never reaches the workflow. The
-API then sees a marked gate whose workflow never read the confirmation, so every Update is refused and each click gets
-503 until the gate times out or is retried. Falling back to the signal path for such a gate was rejected: the API
-cannot tell that case from a slow workflow, and signalling a gate whose workflow does serve Updates would decide it
-twice.
+**Known gap.** Suppose one attempt of the gate-open write sets the marker, its reply never reaches the workflow, and
+every later attempt fails. The API then sees a marked gate whose workflow never read the confirmation, so every Update
+is refused and each click gets 503 until the gate times out or is retried. The gate-open write now retries for up to 15
+minutes, so the gap is narrowed to an API that commits the marker and then stays unreachable for that whole window.
+Falling back to the signal path for such a gate was rejected: the API cannot tell that case from a slow workflow, and
+signalling a gate whose workflow does serve Updates would decide it twice.

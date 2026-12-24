@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -111,6 +112,45 @@ func (s *DAGExecutorTestSuite) TestHumanDecisionUpdateRefusedWithoutConfirmedInt
 	s.assertCompleted()
 	s.refusedBy(sent, "no confirmed update intake")
 	s.Empty(s.claimedDecisions())
+}
+
+// TestHumanDecisionUpdateGateOpenRetriesPastAnAPIRestart: a gate-open write that keeps failing for
+// longer than the run's other writes retry still confirms intake, so the gate takes an Update.
+func (s *DAGExecutorTestSuite) TestHumanDecisionUpdateGateOpenRetriesPastAnAPIRestart() {
+	g := s.newGateRun(3600)
+	s.intakeConfirmed = true
+	failures := 0
+	s.onGateOpen = func(context.Context, activity.OpenHumanGateParams) error {
+		if failures < 5 {
+			failures++
+			return errors.New("api error 503: unavailable")
+		}
+		return nil
+	}
+	starts := s.recordStarts(nil)
+
+	// Not expectGateOpened: AfterTest pins a single open call, and this gate's open is retried.
+	s.expectDecisionApplied(g, "approved", "", "{}")
+	sent := s.updateGate(g, 2*time.Minute, "u1", HumanDecisionUpdate{Decision: "approved"})
+
+	s.runGate(g)
+
+	s.assertCompleted()
+	s.True(sent.accepted, "the retried gate open left the gate without confirmed intake")
+	s.True(sent.completed)
+	s.NoError(sent.err)
+	s.Len(s.claimedDecisions(), 1)
+	opens := s.openedGates()
+	s.Require().Len(opens, 6)
+	for _, p := range opens {
+		s.Equal(g.exec, p.NodeExecutionID)
+		s.Equal(asyncMode, p.FinalizeMode)
+		s.True(p.RequestsUpdateIntake)
+	}
+	infos, _ := starts.of("OpenHumanGate")
+	s.Require().Len(infos, 6)
+	s.Equal(30*time.Second, infos[0].StartToCloseTimeout)
+	s.Equal(15*time.Minute, infos[0].ScheduleToCloseTimeout)
 }
 
 // TestHumanDecisionUpdateAdmitsOneDecision: with intake confirmed, the first decision is admitted
