@@ -54,7 +54,34 @@ describe("scanBlockSource self-tests", () => {
     expect(ACCEPTED_BLOCK_EXCEPTIONS.map((e) => e.file).sort()).toEqual([
       "src/components/ui/EmptyState.tsx",
       "src/components/ui/ListState.tsx",
+      "src/components/ui/checkbox.tsx",
       "src/components/ui/dialog.tsx",
+      "src/components/ui/field.tsx",
+      "src/components/ui/label.tsx",
+      "src/components/ui/tabs.tsx",
     ]);
+  });
+
+  it.each([
+    ["self-ring", '<button className="focus-visible:ring-3 focus-visible:ring-ring" />'],
+    ["raw-label", '<label htmlFor="x">Name</label>'],
+    ["raw-checkbox", '<input type="checkbox" checked />'],
+    ["raw-tab", '<div role="tablist" />'],
+    ["raw-tab", '<button role="tab" />'],
+  ])("flags %s in %s", (recipe, source) => {
+    expect(scanBlockSource(other, source)).toEqual([expect.objectContaining({ recipe, line: 1 })]);
+  });
+
+  it("reports the line of an element pattern", () => {
+    expect(scanBlockSource(other, 'const a = 1;\n<label htmlFor="x" />')).toEqual([
+      { file: other, line: 2, recipe: "raw-label", match: '<label htmlFor="x" />' },
+    ]);
+  });
+
+  it("does not flag the shared blocks, a comment, or the input border ring", () => {
+    expect(scanBlockSource(other, '<Label htmlFor="x">Name</Label>')).toEqual([]);
+    expect(scanBlockSource(other, "// route:<label> is the escalation route")).toEqual([]);
+    expect(scanBlockSource(other, '<input className="focus-visible:border-ring" />')).toEqual([]);
+    expect(scanBlockSource("src/components/ui/label.tsx", '<label htmlFor="x" />')).toEqual([]);
   });
 });

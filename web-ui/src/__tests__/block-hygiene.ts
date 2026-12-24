@@ -1,5 +1,5 @@
 /** Scans for copies of the class recipes that live in a shared block (`EmptyState`, `DialogBody`,
- * `DialogError`). Not a test file, so Vitest skips it; `block-hygiene.test.ts` and downstream builds
+ * `DialogError`, the control blocks) and for raw label, checkbox and tab elements. Not a test file, so Vitest skips it; `block-hygiene.test.ts` and downstream builds
  * call `findBlockCopies`, so its name and signature are a contract. */
 import fs from "fs";
 import { listScannableFiles } from "./palette-hygiene";
@@ -21,6 +21,10 @@ export const ACCEPTED_BLOCK_EXCEPTIONS: AcceptedBlockException[] = [
   { file: "src/components/ui/EmptyState.tsx", reason: "Defines the empty-state recipes." },
   { file: "src/components/ui/dialog.tsx", reason: "DialogBody and DialogError define the dialog recipes." },
   { file: "src/components/ui/ListState.tsx", reason: "Defines the list-state recipes." },
+  { file: "src/components/ui/label.tsx", reason: "Label wraps the one raw label element." },
+  { file: "src/components/ui/field.tsx", reason: "Field composes Label and defines the field layout." },
+  { file: "src/components/ui/checkbox.tsx", reason: "Checkbox wraps the one raw checkbox input." },
+  { file: "src/components/ui/tabs.tsx", reason: "Tabs wraps the Base UI tab primitives." },
 ];
 
 const RECIPES: { name: string; tokens: string[] }[] = [
@@ -28,6 +32,14 @@ const RECIPES: { name: string; tokens: string[] }[] = [
   { name: "empty-dashed", tokens: ["border-dashed", "text-center", "text-xs", "text-muted-foreground"] },
   { name: "dialog-scroll-body", tokens: ["min-h-0", "flex-1", "overflow-y-auto", "-mx-4", "px-4"] },
   { name: "dialog-footer-error", tokens: ["text-sm", "text-destructive", "mr-auto"] },
+  { name: "self-ring", tokens: ["focus-visible:ring-ring"] },
+];
+
+// Raw elements a shared block wraps, matched per line in `.tsx` files only.
+const ELEMENT_PATTERNS: { name: string; pattern: RegExp }[] = [
+  { name: "raw-label", pattern: /<label\s/ },
+  { name: "raw-checkbox", pattern: /type="checkbox"/ },
+  { name: "raw-tab", pattern: /role="tab(list)?"/ },
 ];
 
 interface Literal {
@@ -81,6 +93,15 @@ export function scanBlockSource(relPath: string, text: string): BlockFinding[] {
         findings.push({ file: relPath, line, recipe: recipe.name, match: literal.text });
       }
     }
+  }
+  if (relPath.endsWith(".tsx")) {
+    text.split("\n").forEach((lineText, index) => {
+      for (const { name, pattern } of ELEMENT_PATTERNS) {
+        if (pattern.test(lineText)) {
+          findings.push({ file: relPath, line: index + 1, recipe: name, match: lineText.trim() });
+        }
+      }
+    });
   }
   return findings.sort((a, b) => a.line - b.line);
 }
