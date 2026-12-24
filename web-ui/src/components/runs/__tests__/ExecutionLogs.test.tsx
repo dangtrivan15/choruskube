@@ -23,6 +23,7 @@ describe("ExecutionLogs", () => {
     );
 
     expect(screen.getByRole("status")).toHaveTextContent("Loading logs...");
+    expect(screen.getByRole("status")).toHaveClass("justify-center");
   });
 
   it("shows empty state when no logs", () => {

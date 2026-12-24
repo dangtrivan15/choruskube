@@ -48,6 +48,7 @@ describe("ReviewHistory", () => {
     renderWithProviders(<ReviewHistory runId="run-1" loopGroup="lg-1" />);
 
     expect(screen.getByText("Loading review history...")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveClass("justify-center");
   });
 
   it("shows empty state when no reviews exist", () => {

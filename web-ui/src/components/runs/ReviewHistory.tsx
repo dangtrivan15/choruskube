@@ -54,7 +54,7 @@ export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) 
     return (
       <ListState
         status={status === "ready" ? "empty" : status}
-        loading={<InlineLoading label="Loading review history..." />}
+        loading={<InlineLoading label="Loading review history..." className="justify-center" />}
         error="Failed to load review history."
         onRetry={() => refetch()}
         empty={{ variant: "inline", className: "py-2", title: "No prior reviews for this loop group." }}

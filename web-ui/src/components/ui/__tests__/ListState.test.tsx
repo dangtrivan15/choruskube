@@ -114,6 +114,19 @@ describe("Retry feedback", () => {
   });
 });
 
+describe("TableErrorRow", () => {
+  it("aligns its callout left and lets a long message wrap inside the centred, nowrap cell", () => {
+    render(
+      <table>
+        <tbody>
+          <TableErrorRow colSpan={3} message="Failed to load runs: a long message" />
+        </tbody>
+      </table>,
+    );
+    expect(screen.getByRole("alert").parentElement).toHaveClass("text-left", "whitespace-normal");
+  });
+});
+
 describe("ListState without an empty state", () => {
   it("renders nothing when empty and no empty prop is given", () => {
     const { container } = render(<ListState status="empty" />);
@@ -126,5 +139,10 @@ describe("InlineLoading", () => {
     render(<InlineLoading label="Loading logs..." data-testid="il" />);
     expect(screen.getByRole("status")).toHaveTextContent("Loading logs...");
     expect(screen.getByTestId("il")).toBeInTheDocument();
+  });
+
+  it("merges a className", () => {
+    render(<InlineLoading label="Loading logs..." className="justify-center" />);
+    expect(screen.getByRole("status")).toHaveClass("flex", "justify-center");
   });
 });

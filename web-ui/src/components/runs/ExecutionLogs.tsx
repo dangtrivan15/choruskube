@@ -31,7 +31,7 @@ export default function ExecutionLogs({
     return (
       <ListState
         status={status === "ready" ? "empty" : status}
-        loading={<InlineLoading label="Loading logs..." />}
+        loading={<InlineLoading label="Loading logs..." className="justify-center" />}
         error="Failed to load logs."
         onRetry={() => refetch()}
         empty={{ variant: "inline", className: "py-4 text-center", title: "No logs available." }}

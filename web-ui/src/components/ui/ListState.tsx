@@ -5,6 +5,7 @@ import EmptyState, { type EmptyStateProps } from "@/components/ui/EmptyState";
 import ErrorAlert from "@/components/ui/ErrorAlert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TableEmptyRow } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 
 export type ListStatus = "loading" | "error" | "empty" | "ready";
 
@@ -22,16 +23,18 @@ export function listStatus(
 
 export function InlineLoading({
   label,
+  className,
   "data-testid": testId,
 }: {
   label: string;
+  className?: string;
   "data-testid"?: string;
 }) {
   return (
     <div
       role="status"
       data-testid={testId}
-      className="flex items-center gap-2 py-4 text-sm text-muted-foreground"
+      className={cn("flex items-center gap-2 py-4 text-sm text-muted-foreground", className)}
     >
       <Loader2 aria-hidden className="size-4 animate-spin" />
       {label}
@@ -48,10 +51,12 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
 function ErrorWithRetry({
   message,
   onRetry,
+  className,
   "data-testid": testId,
 }: {
   message: string;
   onRetry?: () => unknown;
+  className?: string;
   "data-testid"?: string;
 }) {
   const [retrying, setRetrying] = useState(false);
@@ -65,7 +70,7 @@ function ErrorWithRetry({
   }
 
   return (
-    <div className="space-y-2" data-testid={testId}>
+    <div className={cn("space-y-2", className)} data-testid={testId}>
       <ErrorAlert message={message} />
       {onRetry && (
         <Button variant="ghost" size="sm" disabled={retrying} onClick={retry}>
@@ -99,7 +104,8 @@ export function TableErrorRow({
 }) {
   return (
     <TableEmptyRow colSpan={colSpan}>
-      <ErrorWithRetry message={message} onRetry={onRetry} />
+      {/* The cell centres and never wraps; a callout reads left-aligned and wraps a long message. */}
+      <ErrorWithRetry className="text-left whitespace-normal" message={message} onRetry={onRetry} />
     </TableEmptyRow>
   );
 }
