@@ -107,6 +107,8 @@ type nodeTracker struct {
 	// finalizing is set by the gate's wait while an approval is applied. Such a gate is answered:
 	// replacing it would leave the approval's merges or roadmap applied under an invalidated pass.
 	finalizing bool
+	// intake is the open gate's Update intake; nil for a gate opened without asking for one.
+	intake *gateIntake
 	// voidedIteration is the row a replacement created and voided because this pass's approval
 	// started applying meanwhile. It sits past iteration, so the node's next row must go past it.
 	voidedIteration int
@@ -298,6 +300,17 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 	pauseCh := workflow.GetSignalChannel(ctx, SignalPause)
 	resumeCh := workflow.GetSignalChannel(ctx, SignalResume)
 	cancelCh := workflow.GetSignalChannel(ctx, SignalCancel)
+	decisionUpdates, err := registerHumanDecisionUpdate(ctx, activities, params.RunID, func(execID uuid.UUID) *nodeTracker {
+		for _, t := range nodes {
+			if t.execID == execID {
+				return t
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
 
 	// Completion channel for tracking node completions
 	completionCh := workflow.NewChannel(ctx)
@@ -728,13 +741,30 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					mode := asyncFinalizeMode
 					finalizeMode := &mode
 
-					// Update DB status
-					workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
-						activity.UpdateNodeExecStatusParams{
-							RunID: params.RunID, NodeExecutionID: tracker.execID, Status: "awaiting_human",
-							FinalizeMode: finalizeMode,
-						},
-					).Get(ctx, nil)
+					// Update DB status. Asking for update intake is versioned inside the handler's
+					// marker: a run started without the handler must never have its gates confirmed.
+					var intake *gateIntake
+					if decisionUpdates && workflow.GetVersion(ctx, gateOpenRequestsUpdateIntakeChange, workflow.DefaultVersion, 1) >= 1 {
+						var opened activity.OpenHumanGateResult
+						if err := workflow.ExecuteActivity(dbCtx, activities.OpenHumanGate,
+							activity.OpenHumanGateParams{
+								RunID: params.RunID, NodeExecutionID: tracker.execID,
+								FinalizeMode: finalizeMode, RequestsUpdateIntake: true,
+							},
+						).Get(ctx, &opened); err != nil {
+							logger.Warn("Gate open write failed; its decisions arrive by signal only",
+								"execID", tracker.execID, "err", err)
+						}
+						intake = newGateIntake(ctx, opened.DecisionIntakeConfirmed)
+					} else {
+						workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
+							activity.UpdateNodeExecStatusParams{
+								RunID: params.RunID, NodeExecutionID: tracker.execID, Status: "awaiting_human",
+								FinalizeMode: finalizeMode,
+							},
+						).Get(ctx, nil)
+					}
+					tracker.intake = intake
 
 					// Log: human gate waiting
 					workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
@@ -757,7 +787,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					finalizing := &tracker.finalizing
 					workflow.Go(waitCtx, func(gCtx workflow.Context) {
 						waitForHumanDecision(gCtx, dbCtx, humanCh, completionCh, activities, params.RunID, execID, nodeID, timeoutSecs,
-							params.WorkerTaskQueue, finalizing)
+							params.WorkerTaskQueue, finalizing, intake)
 					})
 				}
 
@@ -1975,6 +2005,7 @@ func waitForHumanDecision(
 	timeoutSecs int,
 	workerTaskQueue string,
 	finalizing *bool,
+	intake *gateIntake,
 ) {
 	finalizer := newGateFinalizer(ctx, acts, runID, execID, nodeID, workerTaskQueue, finalizing)
 	held, claimErr := finalizer.claimHeld()
@@ -2002,6 +2033,9 @@ func waitForHumanDecision(
 	}
 
 	for {
+		if intake != nil {
+			intake.decided, intake.claimID = false, ""
+		}
 		// A fresh timer per wait, stopped before any finalize: a refused approval gets the full
 		// timeout again, and a slow merge cannot time the gate out.
 		timerCtx, timerCancel := workflow.WithCancel(ctx)
@@ -2017,8 +2051,39 @@ func waitForHumanDecision(
 		selector.AddFuture(timeoutFuture, func(f workflow.Future) {
 			timedOut = f.Get(ctx, nil) == nil
 		})
+		if intake != nil {
+			intake.waiting, intake.stopTimer = true, timerCancel
+		}
 		selector.Select(ctx)
+		if intake != nil {
+			intake.waiting, intake.stopTimer = false, nil
+		}
 		timerCancel()
+
+		// An admitted decision wins over a timeout that fired in the same step.
+		if intake != nil && intake.decided {
+			outcome, ok := awaitIntakeOutcome(ctx, intake)
+			if !ok {
+				return
+			}
+			if outcome.err != nil {
+				completionCh.Send(ctx, nodeCompletion{
+					nodeID: nodeID,
+					execID: execID,
+					err:    fmt.Errorf("claim gate decision: %w", outcome.err),
+				})
+				return
+			}
+			if !outcome.refused {
+				if received {
+					workflow.GetLogger(ctx).Warn("Dropping a signalled decision; an Update decided the gate first",
+						"execID", execID)
+				}
+				signal, received = outcome.signal, true
+			} else if !received {
+				continue
+			}
+		}
 
 		if !received {
 			if timedOut {

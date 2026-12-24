@@ -229,6 +229,27 @@ public class InternalRunControllerTest extends SharedContextTest {
                 .andExpect(jsonPath("$.status").value("running"));
     }
 
+    // The orchestrator asks for update intake when it opens a gate; until the server answers it,
+    // an unknown request field must be ignored and no confirmation returned.
+    @Test
+    void updateNodeExecutionStatus_ignoresAnUnansweredUpdateIntakeRequest() throws Exception {
+        NodeExecution exec = new NodeExecution();
+        exec.setWorkflowRunId(run.getId());
+        exec.setTemplateNodeId(templateNode.getId());
+        exec.setGraphVersion(1);
+        exec = execRepo.save(exec);
+
+        Map<String, Object> body =
+                Map.of("status", "awaiting_human", "finalizeMode", "async", "requestsUpdateIntake", true);
+
+        mockMvc.perform(put("/internal/runs/" + run.getId() + "/node-executions/" + exec.getId() + "/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("awaiting_human"))
+                .andExpect(jsonPath("$.decisionIntakeConfirmed").doesNotExist());
+    }
+
     @Test
     void writeExecutionLog_returns201() throws Exception {
         NodeExecution exec = new NodeExecution();

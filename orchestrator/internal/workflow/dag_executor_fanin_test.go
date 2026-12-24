@@ -287,6 +287,11 @@ func (s *DAGExecutorTestSuite) fakeNodeRows(runID uuid.UUID, snapshot string, he
 	s.env.OnActivity("UpdateWorkflowRunStatus", mock.Anything, mock.Anything).Return(r.updateRunStatus)
 	s.env.OnActivity("CreateNodeExecution", mock.Anything, mock.Anything).Return(r.create)
 	s.env.OnActivity("UpdateNodeExecutionStatus", mock.Anything, mock.Anything).Return(r.updateStatus).Maybe()
+	s.onGateOpen = func(ctx context.Context, p activity.OpenHumanGateParams) error {
+		return r.updateStatus(ctx, activity.UpdateNodeExecStatusParams{
+			RunID: p.RunID, NodeExecutionID: p.NodeExecutionID, Status: "awaiting_human", FinalizeMode: p.FinalizeMode,
+		})
+	}
 	s.env.OnActivity("GetNodeDecision", mock.Anything, mock.Anything).Return(r.decision).Maybe()
 	// Registered before the catch-all below: testify takes the first matching expectation.
 	for node, d := range held {
