@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 export const sectionHeadingVariants = cva("", {
   variants: {
     variant: {
-      label: "text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground",
+      label: "text-[11px] leading-4 font-semibold uppercase tracking-[0.04em] text-muted-foreground",
       title: "text-base font-semibold",
     },
   },

@@ -30,6 +30,16 @@ const chain: BlockingChainResponse = {
 };
 
 describe("BlockingChainSection", () => {
+  it("has a section-label heading and no divider rule", () => {
+    render(<BlockingChainSection chain={chain} isLoading={false} />);
+    const section = screen.getByTestId("roadmap-blocking-chain");
+    expect(section.className).not.toContain("border-t");
+    expect(within(section).getByRole("heading", { name: "Blocking chain" })).toHaveAttribute(
+      "data-slot",
+      "section-heading",
+    );
+  });
+
   it("renders nothing when not loading and there is no chain data", () => {
     const { container } = render(<BlockingChainSection chain={undefined} isLoading={false} />);
     expect(container).toBeEmptyDOMElement();

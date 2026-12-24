@@ -20,6 +20,7 @@ import RoadmapThroughputChart from "@/components/analytics/RoadmapThroughputChar
 import UsageDashboard from "@/components/analytics/UsageDashboard";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 function formatDuration(seconds: number | null): string {
   if (seconds == null) return "-";
@@ -88,7 +89,7 @@ export default function AnalyticsPage() {
 
       {/* Run Trend Chart */}
       <Card className="p-4">
-        <h2 className="mb-4 text-sm font-medium text-muted-foreground">Run Trend</h2>
+        <SectionHeading as="h2" className="mb-4">Run Trend</SectionHeading>
         {trendLoading ? (
           <Skeleton className="h-64 w-full" />
         ) : trend ? (
@@ -106,7 +107,7 @@ export default function AnalyticsPage() {
           inflates the grid track and the page scrolls horizontally.
         */}
         <Card className="min-w-0 p-4">
-          <h2 className="mb-4 text-sm font-medium text-muted-foreground">Templates</h2>
+          <SectionHeading as="h2" className="mb-4">Templates</SectionHeading>
           {templatesLoading ? (
             <Skeleton className="h-32 w-full" />
           ) : templates ? (
@@ -121,7 +122,7 @@ export default function AnalyticsPage() {
           own min-content width.
         */}
         <Card className="min-w-0 p-4">
-          <h2 className="mb-4 text-sm font-medium text-muted-foreground">Bottlenecks</h2>
+          <SectionHeading as="h2" className="mb-4">Bottlenecks</SectionHeading>
           {bottlenecksLoading ? (
             <Skeleton className="h-72 w-full" />
           ) : bottlenecks ? (
@@ -132,7 +133,7 @@ export default function AnalyticsPage() {
 
       {/* Node Analytics */}
       <Card className="p-4">
-        <h2 className="mb-4 text-sm font-medium text-muted-foreground">Node Executions</h2>
+        <SectionHeading as="h2" className="mb-4">Node Executions</SectionHeading>
         {nodesLoading ? (
           <Skeleton className="h-32 w-full" />
         ) : nodes ? (
@@ -142,11 +143,11 @@ export default function AnalyticsPage() {
 
       {/* Roadmap Analytics */}
       <Card className="p-4">
-        <h2 className="mb-4 text-sm font-medium text-muted-foreground">Roadmap</h2>
+        <SectionHeading as="h2" className="mb-4">Roadmap</SectionHeading>
         <div className="grid gap-6 lg:grid-cols-2">
           {/* Status Counts */}
           <div className="min-w-0">
-            <h3 className="mb-3 text-xs font-medium text-muted-foreground">Tasks by Status</h3>
+            <SectionHeading as="h3" className="mb-3">Tasks by Status</SectionHeading>
             {statusCountsLoading ? (
               <div className="grid grid-cols-3 gap-3">
                 {Array.from({ length: 3 }).map((_, i) => (
@@ -174,7 +175,7 @@ export default function AnalyticsPage() {
 
           {/* Throughput Chart */}
           <div className="min-w-0">
-            <h3 className="mb-3 text-xs font-medium text-muted-foreground">Task Throughput</h3>
+            <SectionHeading as="h3" className="mb-3">Task Throughput</SectionHeading>
             {throughputLoading ? (
               <Skeleton className="h-48 w-full" />
             ) : throughput ? (

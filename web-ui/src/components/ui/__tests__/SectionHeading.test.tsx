@@ -9,7 +9,7 @@ describe("SectionHeading", () => {
     render(<SectionHeading as="h4">Logs</SectionHeading>);
     const h = screen.getByRole("heading", { level: 4, name: "Logs" });
     expect(h).toHaveAttribute("data-slot", "section-heading");
-    for (const c of ["text-[11px]", "font-semibold", "uppercase", "tracking-[0.04em]", "text-muted-foreground"])
+    for (const c of ["text-[11px]", "font-semibold", "uppercase", "tracking-[0.04em]", "text-muted-foreground", "leading-4"])
       expect(h.className).toContain(c);
   });
 

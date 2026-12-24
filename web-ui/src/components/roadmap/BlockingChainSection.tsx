@@ -3,6 +3,7 @@ import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import { STATUS_TONE_CLASSES } from "@/lib/statusColors";
 import type { BlockingChainNode, BlockingChainResponse } from "@/lib/types";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 interface Props {
   chain: BlockingChainResponse | undefined;
@@ -89,9 +90,9 @@ export default function BlockingChainSection({ chain, isLoading, isError = false
     return (
       <div
         data-testid={status === "loading" ? "roadmap-blocking-chain-loading" : undefined}
-        className="pt-3 border-t space-y-2"
+        className="pt-3 space-y-2"
       >
-        <h3 className="text-sm font-medium text-muted-foreground">Blocking chain</h3>
+        <SectionHeading as="h3">Blocking chain</SectionHeading>
         <ListState
           status={status}
           loading={<Skeleton className="h-8 w-full" />}
@@ -106,8 +107,8 @@ export default function BlockingChainSection({ chain, isLoading, isError = false
   if (!chain) return null;
 
   return (
-    <div data-testid="roadmap-blocking-chain" className="pt-3 border-t space-y-2">
-      <h3 className="text-sm font-medium text-muted-foreground">Blocking chain</h3>
+    <div data-testid="roadmap-blocking-chain" className="pt-3 space-y-2">
+      <SectionHeading as="h3">Blocking chain</SectionHeading>
       <ul className="space-y-1">
         {chain.blockedBy.map((node) => (
           <BlockingChainNodeItem key={`${node.itemType}-${node.itemId}`} node={node} />

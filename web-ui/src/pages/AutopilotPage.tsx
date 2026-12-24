@@ -24,6 +24,7 @@ import {
 } from "@/hooks/useAutopilot";
 import type { AutopilotTaskRef } from "@/lib/types";
 import { ToggleChip } from "@/components/ui/SegmentedControl";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 interface TaskRefListProps {
   testId: string;
@@ -288,7 +289,7 @@ export default function AutopilotPage() {
           </div>
 
           <section className="flex flex-col gap-1.5">
-            <h2 className="text-xs font-semibold uppercase text-muted-foreground">Next up</h2>
+            <SectionHeading as="h2">Next up</SectionHeading>
             <TaskRefList
               testId="autopilot-next-up"
               refs={status.nextUp}
@@ -297,7 +298,7 @@ export default function AutopilotPage() {
           </section>
 
           <section className="flex flex-col gap-1.5">
-            <h2 className="text-xs font-semibold uppercase text-muted-foreground">Why idle</h2>
+            <SectionHeading as="h2">Why idle</SectionHeading>
             {status.whyIdle.length === 0 ? (
               <p data-testid="autopilot-why-idle" className="text-sm text-muted-foreground">
                 Not idle — actively working.
@@ -312,7 +313,7 @@ export default function AutopilotPage() {
           </section>
 
           <section className="flex flex-col gap-1.5">
-            <h2 className="text-xs font-semibold uppercase text-muted-foreground">Awaiting you</h2>
+            <SectionHeading as="h2">Awaiting you</SectionHeading>
             <TaskRefList
               testId="autopilot-awaiting-you"
               refs={status.awaitingYou}
@@ -321,7 +322,7 @@ export default function AutopilotPage() {
           </section>
 
           <section className="flex flex-col gap-1.5">
-            <h2 className="text-xs font-semibold uppercase text-muted-foreground">Held — waiting on you</h2>
+            <SectionHeading as="h2">Held — waiting on you</SectionHeading>
             <TaskRefList
               testId="autopilot-held-tasks"
               refs={status.heldTasks}
@@ -331,7 +332,7 @@ export default function AutopilotPage() {
           </section>
 
           <section className="flex flex-col gap-1.5">
-            <h2 className="text-xs font-semibold uppercase text-muted-foreground">Needs attention</h2>
+            <SectionHeading as="h2">Needs attention</SectionHeading>
             <TaskRefList
               testId="autopilot-needs-attention"
               refs={status.needsAttention}

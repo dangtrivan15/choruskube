@@ -40,6 +40,7 @@ import RollOutPrompt from "@/components/roadmap/RollOutPrompt";
 import EpicDependenciesSection from "@/components/roadmap/EpicDependenciesSection";
 import PageHeader from "@/components/layout/PageHeader";
 import { useNavigate } from "react-router";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 // Client-side Story sort options for the embedded list (the Story list here is
 // fetched whole via useStories, not paginated) — priority only, ranked by
@@ -214,13 +215,13 @@ export default function EpicDetailPage() {
       <EpicDependenciesSection key={epic.id} epicId={epic.id} />
 
       <div data-testid="epic-detail-description">
-        <h3 className="text-sm font-medium text-muted-foreground mb-2">Description</h3>
+        <SectionHeading as="h3" className="mb-2">Description</SectionHeading>
         <MarkdownViewer content={epic.description} maxHeight="max-h-72" />
       </div>
 
       {epic.motivation && (
         <div>
-          <h3 className="text-sm font-medium text-muted-foreground mb-2">Motivation</h3>
+          <SectionHeading as="h3" className="mb-2">Motivation</SectionHeading>
           <MarkdownViewer content={epic.motivation} maxHeight="max-h-48" />
         </div>
       )}

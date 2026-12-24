@@ -174,6 +174,15 @@ describe("AutopilotPage", () => {
     expect(screen.getByTestId("autopilot-why-idle")).toHaveTextContent("Not idle");
   });
 
+  it("headings are section labels", () => {
+    mockUseAutopilot.mockReturnValue({ data: makeStatus({}), isLoading: false, isError: false });
+    renderWithProviders(<AutopilotPage />);
+    expect(screen.getByRole("heading", { level: 2, name: "Next up" })).toHaveAttribute(
+      "data-slot",
+      "section-heading",
+    );
+  });
+
   it("renders next-up, awaiting-you, and needs-attention task refs", () => {
     mockUseAutopilot.mockReturnValue({
       data: makeStatus({

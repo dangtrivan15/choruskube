@@ -8,6 +8,7 @@ import {
 import { groupCommands, type Command } from "@/lib/commands";
 import { isMac } from "@/hooks/useKeyboardShortcuts";
 import { useVisibleCommands } from "@/hooks/useVisibleCommands";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 // ---------------------------------------------------------------------------
 // Props
@@ -43,9 +44,9 @@ export default function ShortcutsHelpDialog({
         <div className="flex flex-col gap-4">
           {groups.map((group) => (
             <div key={group.category}>
-              <h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+              <SectionHeading as="h3" className="mb-2">
                 {group.label}
-              </h3>
+              </SectionHeading>
               <div className="flex flex-col gap-1">
                 {group.commands.map((cmd) => (
                   <ShortcutRow key={cmd.id} command={cmd} />

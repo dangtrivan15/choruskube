@@ -33,6 +33,7 @@ import RollOutPrompt from "@/components/roadmap/RollOutPrompt";
 import StoryRunControls from "@/components/roadmap/StoryRunControls";
 import StorySpecPanel from "@/components/roadmap/StorySpecPanel";
 import PageHeader from "@/components/layout/PageHeader";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 /** Story detail — shows the Story itself plus the Task list underneath it. */
 export default function StoryDetailPage() {
@@ -127,7 +128,7 @@ export default function StoryDetailPage() {
       </div>
 
       <div data-testid="story-detail-description">
-        <h3 className="text-sm font-medium text-muted-foreground mb-2">Description</h3>
+        <SectionHeading as="h3" className="mb-2">Description</SectionHeading>
         <MarkdownViewer content={story.description} maxHeight="max-h-72" />
       </div>
 

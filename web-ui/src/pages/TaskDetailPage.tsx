@@ -26,6 +26,7 @@ import CloseTaskAsDeliveredDialog from "@/components/roadmap/CloseTaskAsDelivere
 import LevelBadge from "@/components/roadmap/LevelBadge";
 import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import PageHeader from "@/components/layout/PageHeader";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 /**
  * Task detail — the leaf of the hierarchy. Shows the Task itself and its full
@@ -142,7 +143,7 @@ export default function TaskDetailPage() {
       </div>
 
       <div data-testid="task-detail-description">
-        <h3 className="text-sm font-medium text-muted-foreground mb-2">Description</h3>
+        <SectionHeading as="h3" className="mb-2">Description</SectionHeading>
         <MarkdownViewer content={task.description} maxHeight="max-h-72" />
       </div>
 

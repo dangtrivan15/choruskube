@@ -2,6 +2,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Field, fieldHintId } from "@/components/ui/field";
 import RepoDependencyGraph from "@/components/repo-groups/RepoDependencyGraph";
 import type { RepoGroupMember, RepoGroupTestScopeRequest } from "@/lib/types";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 interface Props {
   members: RepoGroupMember[];
@@ -18,7 +19,7 @@ interface Props {
 export default function RepoGroupTestScopeSection({ members, value, onChange, error }: Props) {
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="text-sm font-medium">Testing</h3>
+      <SectionHeading as="h3">Testing</SectionHeading>
       <Field
         label="Test only affected repos"
         htmlFor="repo-group-affected-only"

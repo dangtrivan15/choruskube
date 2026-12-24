@@ -22,6 +22,7 @@ import {
   useEpicDependencies,
 } from "@/hooks/useDependencies";
 import type { EpicDependencyResponse, EpicResponse } from "@/lib/types";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 type Direction = EpicDependencyResponse["direction"];
 
@@ -96,7 +97,7 @@ export default function EpicDependenciesSection({ epicId }: { epicId: string }) 
 
   return (
     <section data-testid="epic-dependencies-section" className="space-y-3">
-      <h3 className="text-sm font-medium text-muted-foreground">Dependencies</h3>
+      <SectionHeading as="h3">Dependencies</SectionHeading>
       <ListState
         status={listStatus(
           { isLoading: dependencies.isLoading, isError: dependencies.isError, data: dependencies.data },
@@ -155,9 +156,7 @@ function DependencySide({
 
   return (
     <div className="min-w-0 space-y-2">
-      <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-        {side.heading}
-      </h4>
+      <SectionHeading as="h4">{side.heading}</SectionHeading>
       <ul data-testid={side.listTestId} className="space-y-1">
         {rows.map((dep) => (
           <Card

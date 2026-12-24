@@ -30,6 +30,7 @@ import type {
   DependencyEdgeResponse,
   BlockableItemType,
 } from "@/lib/types";
+import { SectionHeading, sectionHeadingVariants } from "@/components/ui/SectionHeading";
 
 export type RoadmapDetailItem =
   | { itemType: "epic"; item: EpicResponse }
@@ -85,7 +86,7 @@ function ExternalBlockerGroup({
 }) {
   return (
     <div className="space-y-2">
-      <h3 className="text-sm font-medium text-muted-foreground">{heading}</h3>
+      <SectionHeading as="h3">{heading}</SectionHeading>
       <ul className="flex flex-wrap gap-2">
         {blockers.map((blocker) => (
           <li
@@ -121,7 +122,7 @@ function ExternalBlockersSection({ blockers }: { blockers: ExternalBlockerRef[] 
   const blockingUs = blockers.filter((b) => b.direction === "BLOCKING");
   const weBlock = blockers.filter((b) => b.direction === "BLOCKED");
   return (
-    <div data-testid="roadmap-external-blockers" className="pt-3 border-t space-y-2">
+    <div data-testid="roadmap-external-blockers" className="pt-3 space-y-2">
       {blockingUs.length > 0 && (
         <ExternalBlockerGroup heading="Blocked by (other Epics)" blockers={blockingUs} />
       )}
@@ -185,8 +186,8 @@ function BlockingDependenciesSection({
   }
 
   return (
-    <div data-testid="roadmap-blocking-dependencies" className="pt-3 border-t space-y-2">
-      <h3 className="text-sm font-medium text-muted-foreground">Blocked by</h3>
+    <div data-testid="roadmap-blocking-dependencies" className="pt-3 space-y-2">
+      <SectionHeading as="h3">Blocked by</SectionHeading>
       {blockedByEdges.length === 0 ? (
         <EmptyState variant="inline" title="No blocking dependencies." />
       ) : (
@@ -281,7 +282,7 @@ export default function RoadmapGraphDetailPanel({
       <div className="space-y-2">
         <span
           data-testid="roadmap-detail-item-type"
-          className="text-xs font-medium uppercase tracking-wide text-muted-foreground"
+          className={sectionHeadingVariants()}
         >
           {roadmapLevelMeta(itemType).label}
         </span>
@@ -304,20 +305,20 @@ export default function RoadmapGraphDetailPanel({
       </div>
 
       <div data-testid="roadmap-detail-description">
-        <h3 className="text-sm font-medium text-muted-foreground mb-2">Description</h3>
+        <SectionHeading as="h3" className="mb-2">Description</SectionHeading>
         <MarkdownViewer content={item.description} maxHeight="max-h-48" />
       </div>
 
       {itemType === "task" && (
-        <div className="pt-3 border-t">
-          <h3 className="text-sm font-medium text-muted-foreground mb-2">
+        <div className="pt-3">
+          <SectionHeading as="h3" className="mb-2">
             Run history
             {item.totalRunCount > item.recentRuns.length && (
-              <span data-testid="roadmap-detail-run-history-total" className="ml-1 font-normal">
+              <span data-testid="roadmap-detail-run-history-total" className="ml-1 font-normal normal-case tracking-normal">
                 (showing {item.recentRuns.length} of {item.totalRunCount})
               </span>
             )}
-          </h3>
+          </SectionHeading>
           {/* Embedded on the graph response itself — no follow-up
               request needed just to show recent runs. */}
           <TaskRunHistoryList runs={item.recentRuns} isLoading={false} />

@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { STATUS_TONE_CLASSES } from "@/lib/statusColors";
 import StatusCallout from "@/components/ui/StatusCallout";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 function percentage(current: number, limit: number): number {
   if (limit <= 0) return 0;
@@ -97,7 +98,7 @@ export default function UsageDashboard() {
   return (
     <>
       <Card className="p-4">
-        <h2 className="mb-4 text-sm font-medium text-muted-foreground">Resource Usage</h2>
+        <SectionHeading as="h2" className="mb-4">Resource Usage</SectionHeading>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <QuotaBar
             title="Concurrent Runs"
@@ -124,14 +125,14 @@ export default function UsageDashboard() {
         </div>
       </Card>
       <Card className="mt-6 p-4">
-        <h2 className="mb-4 text-sm font-medium text-muted-foreground">
+        <SectionHeading as="h2" className="mb-4">
           Cluster Resources
           {data.k8sAggregate && !data.k8sAggregate.enforced && (
-            <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs font-normal">
+            <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs font-normal normal-case tracking-normal">
               Monitoring Only
             </span>
           )}
-        </h2>
+        </SectionHeading>
         {data.k8sAggregate ? (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <QuotaBar
