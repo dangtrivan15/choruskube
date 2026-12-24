@@ -958,6 +958,12 @@ func (s *DAGExecutorTestSuite) TestHumanGateFinalizeCancelledDuringIssueStepAban
 // gateWaitAlone runs one gate's wait outside DAGExecutorWorkflow, whose loop has no
 // branch for a cancelled workflow, and reports whether the wait sent a completion.
 func gateWaitAlone(ctx workflow.Context, runID, execID, nodeID uuid.UUID) (bool, error) {
+	return waitAlone(ctx, runID, execID, nodeID, new(bool), nil)
+}
+
+func waitAlone(
+	ctx workflow.Context, runID, execID, nodeID uuid.UUID, finalizing *bool, intake *gateIntake,
+) (bool, error) {
 	completionCh := workflow.NewBufferedChannel(ctx, 1)
 	humanCh := workflow.GetSignalChannel(ctx, SignalHumanDecisionPrefix+execID.String())
 	dbCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
@@ -965,7 +971,7 @@ func gateWaitAlone(ctx workflow.Context, runID, execID, nodeID uuid.UUID) (bool,
 	returned := false
 	workflow.Go(ctx, func(gCtx workflow.Context) {
 		waitForHumanDecision(gCtx, dbCtx, humanCh, completionCh, acts, runID, execID, nodeID, 3600, finalizeWorkerQueue,
-			new(bool), nil)
+			finalizing, intake)
 		returned = true
 	})
 	waitCtx, _ := workflow.NewDisconnectedContext(ctx)
