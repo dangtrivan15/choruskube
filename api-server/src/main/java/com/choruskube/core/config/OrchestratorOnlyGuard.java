@@ -47,6 +47,21 @@ public class OrchestratorOnlyGuard {
         throw new ForbiddenException(REFUSED);
     }
 
+    /**
+     * Whether {@code request} may do what only the orchestrator may, without refusing the rest of
+     * the request: true exactly when {@link #require} would return.
+     */
+    public boolean admits(HttpServletRequest request) {
+        if (orchestratorSecretHash == null || orchestratorSecretHash.isBlank() || isOrchestrator(request)) {
+            return true;
+        }
+        if ("warn".equalsIgnoreCase(authMode)) {
+            log.warn("ORCHESTRATOR_ONLY_WARN: {} {}", request.getMethod(), request.getRequestURI());
+            return true;
+        }
+        return false;
+    }
+
     private boolean isOrchestrator(HttpServletRequest request) {
         String header = request.getHeader("Authorization");
         if (header == null || !header.startsWith(BEARER)) {

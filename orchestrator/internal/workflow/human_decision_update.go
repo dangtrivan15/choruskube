@@ -103,7 +103,11 @@ func registerHumanDecisionUpdate(
 		}
 		return execID, findGate(execID)
 	}
-	validator := func(u HumanDecisionUpdate) error {
+	validator := func(ctx workflow.Context, u HumanDecisionUpdate) error {
+		// Checked at admission only: an admitted decision stands however long its claim then takes.
+		if u.AcceptBy != nil && workflow.Now(ctx).After(*u.AcceptBy) {
+			return refuseDecision("the decision on %s arrived after its accept-by time", u.NodeExecutionID)
+		}
 		_, gate := lookup(u)
 		return admitHumanDecision(gate, u)
 	}

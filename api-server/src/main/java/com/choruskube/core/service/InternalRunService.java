@@ -31,6 +31,7 @@ import org.springframework.web.server.ResponseStatusException;
 public class InternalRunService {
 
     private static final Logger log = LoggerFactory.getLogger(InternalRunService.class);
+    static final String WORKFLOW_UPDATE_INTAKE = "{\"kind\":\"workflow_update\"}";
 
     private final WorkflowRunRepository runRepo;
     private final NodeExecutionRepository execRepo;
@@ -179,6 +180,23 @@ public class InternalRunService {
 
     public NodeExecutionResponse updateNodeExecutionStatus(
             UUID runId, UUID nodeExecId, InternalUpdateNodeExecutionRequest req) {
+        return toNodeExecResponse(applyStatus(runId, nodeExecId, req, false));
+    }
+
+    /**
+     * The orchestrator's status write. A gate-open write that asks for update intake marks the gate
+     * when {@code mayMarkIntake}; the reply then says whether the gate is marked, so the workflow and
+     * the API agree on which path its decisions take.
+     */
+    public InternalNodeExecutionStatusResponse updateNodeExecutionStatusFromOrchestrator(
+            UUID runId, UUID nodeExecId, InternalUpdateNodeExecutionRequest req, boolean mayMarkIntake) {
+        NodeExecution exec = applyStatus(runId, nodeExecId, req, mayMarkIntake);
+        Boolean confirmed = req.requestsUpdateIntake() ? exec.getDecisionIntake() != null : null;
+        return new InternalNodeExecutionStatusResponse(toNodeExecResponse(exec), confirmed);
+    }
+
+    private NodeExecution applyStatus(
+            UUID runId, UUID nodeExecId, InternalUpdateNodeExecutionRequest req, boolean mayMarkIntake) {
         NodeExecution exec = execRepo.findById(nodeExecId)
                 .orElseThrow(() -> new NotFoundException("Node execution not found: " + nodeExecId));
 
@@ -188,7 +206,7 @@ public class InternalRunService {
 
         if (exec.getStatus() == NodeExecutionStatus.invalidated) {
             log.info("Ignoring {} for node execution {} of run {}: it was replaced", req.status(), nodeExecId, runId);
-            return toNodeExecResponse(exec);
+            return exec;
         }
 
         // A retried gate-open write can land after a decision claimed the gate: finalizing (an
@@ -202,7 +220,7 @@ public class InternalRunService {
                     nodeExecId,
                     runId,
                     exec.getStatus());
-            return toNodeExecResponse(exec);
+            return exec;
         }
 
         // Defense-in-depth: reject completed status with empty result only on rejection,
@@ -221,6 +239,9 @@ public class InternalRunService {
         if (req.jobSecretHash() != null) exec.setJobSecretHash(req.jobSecretHash());
         if (req.errorMessage() != null) exec.setErrorMessage(req.errorMessage());
         if (req.finalizeMode() != null) exec.setFinalizeMode(req.finalizeMode());
+        if (mayMarkIntake && req.requestsUpdateIntake() && "awaiting_human".equals(req.status())) {
+            exec.setDecisionIntake(WORKFLOW_UPDATE_INTAKE);
+        }
 
         String status = req.status();
         Instant now = Instant.now();
@@ -247,7 +268,7 @@ public class InternalRunService {
             voidApprovalsOfReplacedGate(exec);
         }
         eventPublisher.publishNodeStatusChanged(runId, nodeExecId, status);
-        return toNodeExecResponse(exec);
+        return exec;
     }
 
     /** Left live, a failed gate's approval blocks approving the retried gate: one live approval per gate. */

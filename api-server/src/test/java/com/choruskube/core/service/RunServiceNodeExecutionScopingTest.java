@@ -113,7 +113,8 @@ class RunServiceNodeExecutionScopingTest {
                 null, // runtimeCatalog
                 null, // runtimeCapabilityPreflight
                 null, // storyRunTasks
-                GateDecisionClaimServices.over(claimService));
+                GateDecisionClaimServices.over(claimService),
+                null);
     }
 
     private WorkflowRun stubRun(WorkflowRunStatus status) {

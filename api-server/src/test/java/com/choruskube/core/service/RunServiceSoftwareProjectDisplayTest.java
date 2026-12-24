@@ -132,6 +132,7 @@ class RunServiceSoftwareProjectDisplayTest {
                 null, // runtimeCatalog
                 null, // runtimeCapabilityPreflight
                 null, // storyRunTasks
+                null,
                 null);
     }
 

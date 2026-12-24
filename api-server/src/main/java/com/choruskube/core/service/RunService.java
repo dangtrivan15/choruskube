@@ -7,6 +7,7 @@ import com.choruskube.core.event.MappableCreated;
 import com.choruskube.core.exception.BadRequestException;
 import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.NotFoundException;
+import com.choruskube.core.exception.ServiceUnavailableException;
 import com.choruskube.core.exception.UnknownAgentRuntimeException;
 import com.choruskube.core.exception.ValidationException;
 import com.choruskube.core.model.*;
@@ -35,6 +36,7 @@ import io.temporal.client.WorkflowNotFoundException;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowStub;
 import jakarta.annotation.Nullable;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.Optional;
@@ -72,6 +74,26 @@ public class RunService {
 
     private static final String REJECTION_NEEDS_FEEDBACK =
             "A rejection needs feedback: say what the next pass should change";
+
+    // A gate's workflow refuses its update once past the accept-by time, which is what lets a reply
+    // after it say nothing was recorded. The grace covers clock skew between this server and Temporal.
+    static final Duration UPDATE_ACCEPT_WAIT = Duration.ofSeconds(10);
+    static final Duration UPDATE_ACCEPT_GRACE = Duration.ofSeconds(3);
+    // Every reply must leave before the proxy's 60 s request timeout, or a recorded decision reads as failed.
+    static final Duration UPDATE_REPLY_BUDGET = Duration.ofSeconds(45);
+    static final Duration UPDATE_RESEND_INTERVAL = Duration.ofMillis(250);
+    // Temporal rejects a larger update payload outright, and it is kept in the run's history.
+    static final int UPDATE_MAX_BYTES = 256 * 1024;
+
+    static final String UPDATE_NOT_ACCEPTED =
+            "The run's workflow did not take the decision in time, so nothing was recorded. Decide again.";
+    static final String UPDATE_TOO_LARGE =
+            "The decision is too large to record: shorten the feedback or the edited roadmap and decide again";
+    static final String UPDATE_CLAIM_REFUSED =
+            "The decision could not be recorded and the gate is still open. Review it and decide again.";
+    static final String UPDATE_CLAIM_FAILED =
+            "The decision was taken but could not be recorded, so the gate's step failed. Retry the step.";
+    static final String UPDATE_WORKFLOW_GONE = "Cannot decide: the run's workflow has already ended";
 
     private final WorkflowRunRepository runRepo;
     private final NodeExecutionRepository execRepo;
@@ -116,6 +138,9 @@ public class RunService {
     private final RuntimeCapabilityPreflight runtimeCapabilityPreflight;
     private final StoryRunTaskService storyRunTasks;
     private final GateDecisionClaimService decisionClaims;
+    private final GateDecisionUpdateSender decisionUpdates;
+    private Duration updateAcceptWait = UPDATE_ACCEPT_WAIT;
+    private Duration updateAcceptGrace = UPDATE_ACCEPT_GRACE;
 
     @Value("${temporal.task-queue}")
     private String taskQueue;
@@ -163,7 +188,8 @@ public class RunService {
             AgentRuntimeCatalog runtimeCatalog,
             RuntimeCapabilityPreflight runtimeCapabilityPreflight,
             StoryRunTaskService storyRunTasks,
-            GateDecisionClaimService decisionClaims) {
+            GateDecisionClaimService decisionClaims,
+            GateDecisionUpdateSender decisionUpdates) {
         this.runRepo = runRepo;
         this.execRepo = execRepo;
         this.edgeRepo = edgeRepo;
@@ -207,6 +233,7 @@ public class RunService {
         this.runtimeCapabilityPreflight = runtimeCapabilityPreflight;
         this.storyRunTasks = storyRunTasks;
         this.decisionClaims = decisionClaims;
+        this.decisionUpdates = decisionUpdates;
     }
 
     @Transactional
@@ -571,6 +598,11 @@ public class RunService {
     private SignalResponse decideGate(WorkflowRun run, NodeExecution exec, SignalRequest request) {
         UUID runId = run.getId();
         UUID nodeExecId = exec.getId();
+        // The workflow admits a marked gate's decisions only by update; one signalled there instead
+        // would never be acted on, and the gate's claim would strand it.
+        if (exec.getDecisionIntake() != null) {
+            return decideByUpdate(run, exec, request);
+        }
         PreparedDecision prepared = prepareDecision(
                 run,
                 exec,
@@ -580,25 +612,8 @@ public class RunService {
                 request.editedCandidates());
 
         if (prepared.finalizing()) {
-            StoryRunTaskService.ListedDeletions storyTaskDeletions = null;
-            if (StoryRunConfig.seedsTaskSet(prepared.nodeConfig())) {
-                StoryRunTaskService.PlanReview review = storyRunTasks.reviewAt(runId, exec.getTemplateNodeId());
-                if (!review.violations().isEmpty()) {
-                    throw new ValidationException(review.violations());
-                }
-                Set<UUID> confirmed =
-                        request.confirmedWaits() == null ? Set.of() : new HashSet<>(request.confirmedWaits());
-                storyTaskDeletions = new StoryRunTaskService.ListedDeletions(
-                        review.deletions().stream()
-                                .map(StoryTaskDeletion::taskId)
-                                .toList(),
-                        review.deletions().stream()
-                                .flatMap(d -> d.waiting().stream())
-                                .map(StoryTaskWaiter::dependencyId)
-                                .filter(confirmed::contains)
-                                .distinct()
-                                .toList());
-            }
+            StoryRunTaskService.ListedDeletions storyTaskDeletions =
+                    listedDeletions(runId, exec, prepared, request.confirmedWaits());
             return gateFinalize.requestApproval(
                     run,
                     exec,
@@ -632,6 +647,142 @@ public class RunService {
         }
         afterSignal(runId, nodeExecId);
         return SignalResponse.signaled();
+    }
+
+    /** What a Story run's plan approval deletes as the reviewer sees it; null for any other approval. */
+    private StoryRunTaskService.ListedDeletions listedDeletions(
+            UUID runId, NodeExecution exec, PreparedDecision prepared, List<UUID> confirmedWaits) {
+        if (!prepared.finalizing() || !StoryRunConfig.seedsTaskSet(prepared.nodeConfig())) {
+            return null;
+        }
+        StoryRunTaskService.PlanReview review = storyRunTasks.reviewAt(runId, exec.getTemplateNodeId());
+        if (!review.violations().isEmpty()) {
+            throw new ValidationException(review.violations());
+        }
+        Set<UUID> confirmed = confirmedWaits == null ? Set.of() : new HashSet<>(confirmedWaits);
+        return new StoryRunTaskService.ListedDeletions(
+                review.deletions().stream().map(StoryTaskDeletion::taskId).toList(),
+                review.deletions().stream()
+                        .flatMap(d -> d.waiting().stream())
+                        .map(StoryTaskWaiter::dependencyId)
+                        .filter(confirmed::contains)
+                        .distinct()
+                        .toList());
+    }
+
+    /**
+     * Decides a gate whose workflow takes decisions by Workflow Update: the update is the decision's
+     * first durable write, and its claim makes the same writes a signalled decision's claim does.
+     * The update id is the gate's id and the click's key, so a resent click is answered with the
+     * first one's outcome and decides nothing twice.
+     */
+    private SignalResponse decideByUpdate(WorkflowRun run, NodeExecution exec, SignalRequest request) {
+        UUID runId = run.getId();
+        UUID nodeExecId = exec.getId();
+        String updateId = nodeExecId + "/" + (request.clickKey() != null ? request.clickKey() : UUID.randomUUID());
+        Optional<GateDecisionClaimService.Claim> answered = decisionClaims.recorded(nodeExecId, updateId);
+        if (answered.isPresent()) {
+            return replyFor(answered.get().outcome());
+        }
+
+        PreparedDecision prepared = prepareDecision(
+                run,
+                exec,
+                request.decision(),
+                request.feedback(),
+                request.attachmentRefs(),
+                request.editedCandidates());
+        StoryRunTaskService.ListedDeletions listed = listedDeletions(runId, exec, prepared, request.confirmedWaits());
+        String conflict = prepared.finalizing()
+                ? GateDecisionClaimService.APPROVAL_CONFLICT
+                : GateDecisionClaimService.DECISION_CONFLICT;
+
+        Instant start = Instant.now();
+        Instant acceptBy = start.plus(updateAcceptWait);
+        Instant giveUpAt = acceptBy.plus(updateAcceptGrace);
+        GateDecisionUpdateSender.Update update = new GateDecisionUpdateSender.Update(
+                nodeExecId.toString(),
+                prepared.decision(),
+                request.feedback(),
+                request.attachmentRefs(),
+                prepared.finalizing() && prepared.approvedCandidates() != null
+                        ? objectMapper.valueToTree(prepared.approvedCandidates())
+                        : null,
+                listed != null && !listed.taskIds().isEmpty() ? listed.taskIds() : null,
+                listed != null && !listed.confirmedWaits().isEmpty() ? listed.confirmedWaits() : null,
+                acceptBy.toString());
+        requireWithinUpdateLimit(update);
+
+        while (true) {
+            requireAwaitingDecision(nodeExecId, conflict);
+            Duration completionWait = Duration.between(Instant.now(), start.plus(UPDATE_REPLY_BUDGET));
+            GateDecisionUpdateSender.Outcome outcome =
+                    decisionUpdates.send(run, updateId, update, giveUpAt, completionWait);
+            switch (outcome) {
+                case GateDecisionUpdateSender.Completed completed -> {
+                    return replyFor(completed.decided().outcome());
+                }
+                case GateDecisionUpdateSender.Pending pending -> {
+                    // Admitted is durable: the workflow retries the claim until it lands.
+                    return prepared.finalizing() ? SignalResponse.finalizing() : SignalResponse.signaled();
+                }
+                case GateDecisionUpdateSender.ClaimRefused refused -> {
+                    logger.info("Claim of gate {} decision {} was refused: {}", nodeExecId, updateId, refused.reason());
+                    requireAwaitingDecision(nodeExecId, conflict);
+                    throw new ConflictException(UPDATE_CLAIM_REFUSED);
+                }
+                case GateDecisionUpdateSender.Failed failed -> {
+                    logger.error("Claim of gate {} decision {} failed: {}", nodeExecId, updateId, failed.reason());
+                    throw new ConflictException(UPDATE_CLAIM_FAILED);
+                }
+                case GateDecisionUpdateSender.WorkflowGone gone -> throw new ConflictException(UPDATE_WORKFLOW_GONE);
+                case GateDecisionUpdateSender.Refused refused ->
+                    logger.info("Gate {} decision {} not admitted yet: {}", nodeExecId, updateId, refused.reason());
+                case GateDecisionUpdateSender.NotAccepted notAccepted ->
+                    logger.info("Gate {} decision {} not accepted: {}", nodeExecId, updateId, notAccepted.reason());
+            }
+            // Refused while the gate still awaits a decision: it is opening, or another click's
+            // claim is landing. The same update id is sent again until the accept-by time.
+            if (!Instant.now().plus(UPDATE_RESEND_INTERVAL).isBefore(giveUpAt)) {
+                Optional<GateDecisionClaimService.Claim> late = decisionClaims.recorded(nodeExecId, updateId);
+                if (late.isPresent()) {
+                    return replyFor(late.get().outcome());
+                }
+                requireAwaitingDecision(nodeExecId, conflict);
+                throw new ServiceUnavailableException(UPDATE_NOT_ACCEPTED);
+            }
+            try {
+                Thread.sleep(UPDATE_RESEND_INTERVAL.toMillis());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new ServiceUnavailableException(UPDATE_NOT_ACCEPTED);
+            }
+        }
+    }
+
+    private static SignalResponse replyFor(String claimOutcome) {
+        return GateDecisionClaimService.FINALIZING.equals(claimOutcome)
+                ? SignalResponse.finalizing()
+                : SignalResponse.signaled();
+    }
+
+    private void requireAwaitingDecision(UUID nodeExecId, String conflict) {
+        // The claim lands through another request, so the status must come from the row itself.
+        NodeExecutionStatus current = execRepo.findStatusById(nodeExecId)
+                .orElseThrow(() -> new NotFoundException("Node execution not found: " + nodeExecId));
+        if (current != NodeExecutionStatus.awaiting_human) {
+            throw new ConflictException(conflict);
+        }
+    }
+
+    private void requireWithinUpdateLimit(GateDecisionUpdateSender.Update update) {
+        try {
+            if (objectMapper.writeValueAsBytes(update).length > UPDATE_MAX_BYTES) {
+                throw new BadRequestException(UPDATE_TOO_LARGE);
+            }
+        } catch (JsonProcessingException e) {
+            throw new BadRequestException(UPDATE_TOO_LARGE);
+        }
     }
 
     /**
@@ -685,7 +836,15 @@ public class RunService {
                         withReviewerFeedback(exec.getResult(), request.feedback()),
                         request.attachmentRefs(),
                         null);
-        return decisionClaims.claim(command);
+        GateDecisionClaimService.Claim claim = decisionClaims.claim(command);
+        // A claim made for an update is the decision's only write here; without this the page
+        // learns of it only when the workflow next moves the gate.
+        if (GateDecisionClaimService.FINALIZING.equals(claim.outcome())) {
+            publishGateEvent(runId, nodeExecId, NodeExecutionStatus.finalizing.name());
+        } else {
+            publishGateEvent(runId, nodeExecId, SignalResponse.SIGNALED);
+        }
+        return claim;
     }
 
     /**
@@ -805,10 +964,14 @@ public class RunService {
      * thrown: reporting an error now would misstate a decision the workflow already received.
      */
     private void afterSignal(UUID runId, UUID nodeExecId) {
+        publishGateEvent(runId, nodeExecId, SignalResponse.SIGNALED);
+    }
+
+    private void publishGateEvent(UUID runId, UUID nodeExecId, String status) {
         try {
-            eventPublisher.publishNodeStatusChanged(runId, nodeExecId, "signaled");
+            eventPublisher.publishNodeStatusChanged(runId, nodeExecId, status);
         } catch (RuntimeException e) {
-            logger.warn("Could not publish the signal of gate {} of run {}: {}", nodeExecId, runId, e.getMessage());
+            logger.warn("Could not publish {} of gate {} of run {}: {}", status, nodeExecId, runId, e.getMessage());
         }
     }
 
