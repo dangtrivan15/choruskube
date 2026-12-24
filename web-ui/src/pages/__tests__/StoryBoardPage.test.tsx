@@ -111,6 +111,15 @@ beforeEach(() => {
 });
 
 describe("StoryBoardPage", () => {
+  it("pads the page through PageShell", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([makeStory()]));
+
+    renderWithProviders(<StoryBoardPage />);
+
+    const heading = await screen.findByTestId("story-board-heading");
+    expect(heading.closest('[data-slot="page-shell"]')).not.toBeNull();
+  });
+
   it("renders four columns with Stories grouped by stage", async () => {
     const stories = [
       makeStory({ id: "story-1", title: "Backlog Story", stage: "backlog" }),

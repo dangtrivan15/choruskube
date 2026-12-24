@@ -141,6 +141,15 @@ function makeStory(overrides: Partial<StoryResponse> = {}): StoryResponse {
 }
 
 describe("EpicDetailPage", () => {
+  it("pads the page through a narrow PageShell", () => {
+    mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
+    mockUseStories.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    const shell = screen.getByTestId("epic-detail-title").closest('[data-slot="page-shell"]');
+    expect(shell).not.toBeNull();
+    expect(shell).toHaveClass("max-w-3xl");
+  });
+
   it("shows a loading skeleton while the epic is loading", () => {
     mockUseEpic.mockReturnValue({ data: undefined, isLoading: true });
     mockUseStories.mockReturnValue({ data: undefined, isLoading: true });

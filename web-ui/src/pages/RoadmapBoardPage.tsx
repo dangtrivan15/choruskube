@@ -17,6 +17,7 @@ import { parseFocusParams, focusToSearchParamsInit } from "@/lib/roadmapFocus";
 import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 import EpicBoardCard from "@/components/roadmap/EpicBoardCard";
 import RoadmapReadyToggle from "@/components/roadmap/RoadmapReadyToggle";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
@@ -101,7 +102,7 @@ export default function RoadmapBoardPage() {
   }
 
   return (
-    <div className="flex h-full min-w-0 flex-col p-4 md:p-6">
+    <PageShell fill>
       <PageHeader title="Roadmap Board" data-testid="roadmap-board-heading">
         <RoadmapViewControls
           level="epic"
@@ -156,6 +157,6 @@ export default function RoadmapBoardPage() {
           </div>
         </DndContext>
       </ListState>
-    </div>
+    </PageShell>
   );
 }

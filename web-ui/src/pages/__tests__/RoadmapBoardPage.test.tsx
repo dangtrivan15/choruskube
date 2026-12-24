@@ -154,6 +154,15 @@ beforeEach(() => {
 });
 
 describe("RoadmapBoardPage", () => {
+  it("pads the page through PageShell", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([makeEpic()]));
+
+    renderWithProviders(<RoadmapBoardPage />);
+
+    const heading = await screen.findByTestId("roadmap-board-heading");
+    expect(heading.closest('[data-slot="page-shell"]')).not.toBeNull();
+  });
+
   it("a failed load says so with Retry instead of an empty board", async () => {
     mockApi.getPage.mockRejectedValueOnce(new Error("boom"));
     mockApi.getPage.mockResolvedValueOnce(makePage([makeEpic({ title: "Back again" })]));

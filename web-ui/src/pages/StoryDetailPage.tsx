@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Trash2, Pencil, Plus } from "lucide-react";
+import PageShell from "@/components/layout/PageShell";
 import { BackLink } from "@/components/ui/BackLink";
 import { ListRow } from "@/components/ui/ListRow";
 import Authorized from "@/components/Authorized";
@@ -73,15 +74,15 @@ export default function StoryDetailPage() {
 
   if (isLoading || !story) {
     return (
-      <div className="p-6 space-y-4">
+      <PageShell>
         <Skeleton className="h-6 w-1/3" />
         <Skeleton className="h-24 w-full" />
-      </div>
+      </PageShell>
     );
   }
 
   return (
-    <div className="min-w-0 space-y-6 p-4 md:p-6 max-w-3xl">
+    <PageShell spacing="relaxed" width="narrow">
       <BackLink to={`/roadmap/epics/${epicId}`}>Back to Epic</BackLink>
 
       <div className="flex min-w-0 items-start justify-between gap-4">
@@ -250,6 +251,6 @@ export default function StoryDetailPage() {
         onConfirm={handleDelete}
         confirmTestId="delete-story-confirm"
       />
-    </div>
+    </PageShell>
   );
 }

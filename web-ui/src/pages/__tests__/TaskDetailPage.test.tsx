@@ -111,6 +111,14 @@ function makeTask(overrides: Partial<TaskResponse> = {}): TaskResponse {
 }
 
 describe("TaskDetailPage", () => {
+  it("pads the page through a narrow PageShell", () => {
+    mockUseTask.mockReturnValue({ data: makeTask(), isLoading: false });
+    renderWithProviders(<TaskDetailPage />);
+    const shell = screen.getByTestId("task-detail-title").closest('[data-slot="page-shell"]');
+    expect(shell).not.toBeNull();
+    expect(shell).toHaveClass("max-w-3xl");
+  });
+
   it("renders task title and status", () => {
     mockUseTask.mockReturnValue({ data: makeTask(), isLoading: false });
     renderWithProviders(<TaskDetailPage />);

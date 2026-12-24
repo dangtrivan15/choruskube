@@ -231,13 +231,11 @@ describe("AnalyticsPage", () => {
     // Each sub-heading lives directly inside its column wrapper, which we
     // expect to carry min-w-0 for grid-item-shrink behavior.
     const statusColumn = screen
-      .getByText("Tasks by Status")
-      .closest('[class*="min-w-0"]');
-    expect(statusColumn).not.toBeNull();
+      .getByText("Tasks by Status").parentElement;
+    expect(statusColumn?.className).toContain("min-w-0");
 
     const throughputColumn = screen
-      .getByText("Task Throughput")
-      .closest('[class*="min-w-0"]');
-    expect(throughputColumn).not.toBeNull();
+      .getByText("Task Throughput").parentElement;
+    expect(throughputColumn?.className).toContain("min-w-0");
   });
 });

@@ -111,6 +111,15 @@ beforeEach(() => {
 });
 
 describe("TaskBoardPage", () => {
+  it("pads the page through PageShell", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([makeTask()]));
+
+    renderWithProviders(<TaskBoardPage />);
+
+    const heading = await screen.findByTestId("task-board-heading");
+    expect(heading.closest('[data-slot="page-shell"]')).not.toBeNull();
+  });
+
   it("renders three columns with Tasks grouped by status", async () => {
     const tasks = [
       makeTask({ id: "task-1", title: "Backlog Task", status: "backlog" }),

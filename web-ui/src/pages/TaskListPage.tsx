@@ -14,6 +14,7 @@ import RunStatusBadge from "@/components/runs/RunStatusBadge";
 import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
 import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 
 const PAGE_SIZE = 20;
 
@@ -35,7 +36,7 @@ export default function TaskListPage() {
   useRoadmapSubscription();
 
   return (
-    <div className="flex h-full min-w-0 flex-col p-4 md:p-6">
+    <PageShell fill>
       <PageHeader title="Tasks" data-testid="task-list-heading">
         <RoadmapViewControls level="task" view="list" />
       </PageHeader>
@@ -89,6 +90,6 @@ export default function TaskListPage() {
           <Pagination page={pageData.number} totalPages={pageData.totalPages} onPageChange={setPage} />
         </div>
       )}
-    </div>
+    </PageShell>
   );
 }

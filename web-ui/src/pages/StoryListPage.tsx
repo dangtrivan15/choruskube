@@ -14,6 +14,7 @@ import ReadinessBadge from "@/components/roadmap/ReadinessBadge";
 import StageBadge from "@/components/roadmap/StageBadge";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
 import PageHeader from "@/components/layout/PageHeader";
+import PageShell from "@/components/layout/PageShell";
 
 const PAGE_SIZE = 20;
 
@@ -38,7 +39,7 @@ export default function StoryListPage() {
   useRoadmapSubscription();
 
   return (
-    <div className="flex h-full min-w-0 flex-col p-4 md:p-6">
+    <PageShell fill>
       <PageHeader title="Stories" data-testid="story-list-heading">
         <RoadmapViewControls level="story" view="list" />
       </PageHeader>
@@ -95,6 +96,6 @@ export default function StoryListPage() {
           <Pagination page={pageData.number} totalPages={pageData.totalPages} onPageChange={setPage} />
         </div>
       )}
-    </div>
+    </PageShell>
   );
 }

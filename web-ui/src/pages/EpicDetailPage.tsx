@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { formatDistanceToNow } from "date-fns";
 import { Pencil, Trash2, Plus, GitBranch, Layers } from "lucide-react";
+import PageShell from "@/components/layout/PageShell";
 import { BackLink } from "@/components/ui/BackLink";
 import { ListRow } from "@/components/ui/ListRow";
 import Authorized from "@/components/Authorized";
@@ -116,10 +117,10 @@ export default function EpicDetailPage() {
 
   if (isLoading || !epic) {
     return (
-      <div className="p-6 space-y-4">
+      <PageShell>
         <Skeleton className="h-6 w-1/3" />
         <Skeleton className="h-24 w-full" />
-      </div>
+      </PageShell>
     );
   }
 
@@ -127,7 +128,7 @@ export default function EpicDetailPage() {
   const Icon = sp.type === "repo_group" ? Layers : GitBranch;
 
   return (
-    <div className="min-w-0 space-y-6 p-4 md:p-6 max-w-3xl">
+    <PageShell spacing="relaxed" width="narrow">
       <BackLink to="/roadmap">Back to Roadmap</BackLink>
 
       <div className="flex min-w-0 items-start justify-between gap-4">
@@ -350,6 +351,6 @@ export default function EpicDetailPage() {
         onConfirm={handleDelete}
         confirmTestId="delete-epic-confirm"
       />
-    </div>
+    </PageShell>
   );
 }

@@ -10,6 +10,7 @@ import MobileDrawer from "./MobileDrawer";
 import CommandPalette from "./CommandPalette";
 import ShortcutsHelpDialog from "./ShortcutsHelpDialog";
 import { useResizable } from "@/hooks/useResizable";
+import { cn } from "@/lib/utils";
 import { useTheme } from "@/hooks/useTheme";
 import { useMobileBreakpoint } from "@/hooks/useMobileBreakpoint";
 import { useSidebarDrawer } from "@/hooks/useSidebarDrawer";
@@ -162,9 +163,10 @@ export default function AppLayout() {
             onClose={() => setFeedOpen(false)}
           />
           <main
-            className={
-              fullBleed ? "flex-1 min-h-0 overflow-hidden" : "flex-1 overflow-auto p-4 md:p-6"
-            }
+            className={cn(
+              "relative mx-2 mb-2 min-h-0 min-w-0 flex-1 rounded-xl bg-card shadow-sheet",
+              fullBleed ? "overflow-hidden" : "overflow-auto",
+            )}
           >
             <Outlet />
           </main>

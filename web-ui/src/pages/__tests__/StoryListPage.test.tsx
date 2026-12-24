@@ -61,6 +61,15 @@ beforeEach(() => {
 });
 
 describe("StoryListPage", () => {
+  it("pads the page through PageShell", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([]));
+
+    renderWithProviders(<StoryListPage />);
+
+    const heading = await screen.findByTestId("story-list-heading");
+    expect(heading.closest('[data-slot="page-shell"]')).not.toBeNull();
+  });
+
   it("lists every Story in the org from the org-wide listing endpoint", async () => {
     mockApi.getPage.mockResolvedValue(makePage([makeStory(), makeStory({ id: "story-2", title: "Second" })]));
 

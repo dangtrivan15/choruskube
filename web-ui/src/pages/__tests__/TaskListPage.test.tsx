@@ -61,6 +61,15 @@ beforeEach(() => {
 });
 
 describe("TaskListPage", () => {
+  it("pads the page through PageShell", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([]));
+
+    renderWithProviders(<TaskListPage />);
+
+    const heading = await screen.findByTestId("task-list-heading");
+    expect(heading.closest('[data-slot="page-shell"]')).not.toBeNull();
+  });
+
   it("lists every Task in the org from the org-wide listing endpoint", async () => {
     mockApi.getPage.mockResolvedValue(makePage([makeTask(), makeTask({ id: "task-2", title: "Second" })]));
 

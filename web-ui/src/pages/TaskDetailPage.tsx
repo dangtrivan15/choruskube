@@ -9,6 +9,7 @@ import {
   PackageCheck,
 } from "lucide-react";
 import Authorized from "@/components/Authorized";
+import PageShell from "@/components/layout/PageShell";
 import { BackLink } from "@/components/ui/BackLink";
 import { isTerminalRunStatus } from "@/lib/runStatus";
 import { useTask, useDeleteTask, useCompleteTask } from "@/hooks/useTasks";
@@ -73,10 +74,10 @@ export default function TaskDetailPage() {
 
   if (isLoading || !task) {
     return (
-      <div className="p-6 space-y-4">
+      <PageShell>
         <Skeleton className="h-6 w-1/3" />
         <Skeleton className="h-24 w-full" />
-      </div>
+      </PageShell>
     );
   }
 
@@ -111,7 +112,7 @@ export default function TaskDetailPage() {
   );
 
   return (
-    <div className="min-w-0 space-y-6 p-4 md:p-6 max-w-3xl">
+    <PageShell spacing="relaxed" width="narrow">
       <BackLink to={backTo}>Back to Story</BackLink>
 
       <div className="flex min-w-0 items-start justify-between gap-4">
@@ -242,6 +243,6 @@ export default function TaskDetailPage() {
         onConfirm={handleDelete}
         confirmTestId="delete-task-confirm"
       />
-    </div>
+    </PageShell>
   );
 }

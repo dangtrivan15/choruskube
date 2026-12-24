@@ -232,21 +232,21 @@ describe("AppLayout", () => {
     expect(container.firstElementChild).toHaveClass("h-dvh");
   });
 
-  it("pads the main area by default", () => {
+  it("the page sits on the sheet, which scrolls and pads nothing", () => {
     renderAppLayout(queryClient);
     const main = screen.getByText("Runs Page").closest("main");
-    expect(main).toHaveClass("overflow-auto");
-    expect(main?.className).toMatch(/\bp-4\b/);
-  });
-
-  it("removes padding and scroll when a page opts into full-bleed", () => {
-    renderAppLayout(queryClient, <ToggleableFullBleedPage />);
-    const main = screen.getByTestId("full-bleed-child").closest("main");
-    expect(main).toHaveClass("overflow-hidden");
+    expect(main).toHaveClass("overflow-auto", "bg-card", "rounded-xl", "shadow-sheet");
     expect(main?.className).not.toMatch(/\bp-4\b/);
   });
 
-  it("restores the padded, scrolling main once the full-bleed page unmounts", async () => {
+  it("stops scrolling when a page opts into full-bleed", () => {
+    renderAppLayout(queryClient, <ToggleableFullBleedPage />);
+    const main = screen.getByTestId("full-bleed-child").closest("main");
+    expect(main).toHaveClass("overflow-hidden");
+    expect(main).not.toHaveClass("overflow-auto");
+  });
+
+  it("restores the scrolling main once the full-bleed page unmounts", async () => {
     const user = userEvent.setup();
     renderAppLayout(queryClient, <ToggleableFullBleedPage />);
 
@@ -256,6 +256,5 @@ describe("AppLayout", () => {
     await user.click(screen.getByText("Unmount"));
 
     expect(main).toHaveClass("overflow-auto");
-    expect(main?.className).toMatch(/\bp-4\b/);
   });
 });
