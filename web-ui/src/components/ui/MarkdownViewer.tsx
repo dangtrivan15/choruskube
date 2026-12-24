@@ -10,6 +10,7 @@ import { isAlertKind, remarkAlerts, type AlertKind } from "@/lib/markdownAlerts"
 import { escapeMermaidSemicolons, quoteSequenceParticipantAliases } from "@/lib/mermaid";
 import { mermaidThemeConfig, readMermaidThemeTokens, withDiffStrokes } from "@/lib/mermaidTheme";
 import { useTheme } from "@/hooks/useTheme";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -214,13 +215,15 @@ function MermaidDiagram({ source }: { source: string }) {
 /** Raw / Rendered toggle button rendered in the top-right corner of the viewer. */
 function RawToggleButton({ showRaw, onToggle }: { showRaw: boolean; onToggle: () => void }) {
   return (
-    <button
+    <Button
       type="button"
+      variant="secondary"
+      size="xs"
       onClick={onToggle}
-      className="absolute top-2 right-2 z-10 rounded bg-muted/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+      className="absolute top-2 right-2 z-10"
     >
       {showRaw ? "Rendered" : "Raw"}
-    </button>
+    </Button>
   );
 }
 

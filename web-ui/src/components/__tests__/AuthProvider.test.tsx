@@ -241,6 +241,8 @@ describe("AuthProvider", () => {
     });
     expect(screen.getByText("Retry")).toBeInTheDocument();
     expect(screen.getByText("Logout")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toHaveAttribute("data-slot", "button");
+    expect(screen.getByRole("button", { name: "Logout" })).toHaveAttribute("data-slot", "button");
   });
 
   it("shows the error screen with Retry when init rejects, not the splash", async () => {

@@ -196,16 +196,18 @@ function BlockingDependenciesSection({
             <li key={edge.id}>
               <Badge variant="outline" data-testid="roadmap-blocking-dependency-badge" className="gap-1">
                 {titleFor(edge.blockingItemId)}
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon-xs"
                   aria-label="Remove dependency"
                   data-testid="roadmap-blocking-dependency-remove"
                   onClick={() => deleteDependency.mutate({ id: edge.id })}
                   disabled={deleteDependency.isPending}
-                  className="ml-1 text-muted-foreground hover:text-foreground disabled:opacity-50 disabled:pointer-events-none"
+                  className="ml-1 size-4 rounded-full"
                 >
                   <X className="size-3" />
-                </button>
+                </Button>
               </Badge>
             </li>
           ))}

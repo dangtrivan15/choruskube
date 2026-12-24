@@ -179,6 +179,7 @@ describe("ReviewHistory", () => {
     renderWithProviders(<ReviewHistory runId="run-1" loopGroup="lg-1" />);
 
     expect(screen.getByText("View full review")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "View full review" })).toHaveAttribute("data-slot", "button");
   });
 
   it("does not show 'View full review' for short content", () => {

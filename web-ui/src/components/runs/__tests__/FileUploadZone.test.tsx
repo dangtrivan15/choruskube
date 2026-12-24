@@ -89,6 +89,7 @@ describe("FileUploadZone", () => {
 
     // Click the remove button
     const removeButton = screen.getByRole("button", { name: "Remove remove-me.txt" });
+    expect(removeButton).toHaveAttribute("data-slot", "button");
     await user.click(removeButton);
 
     // File should be removed from the list

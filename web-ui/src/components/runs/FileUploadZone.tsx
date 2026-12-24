@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { Paperclip, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 interface FileUploadZoneProps {
   onFilesChange: (files: File[]) => void;
@@ -74,15 +75,17 @@ export default function FileUploadZone({
           {files.map((f, i) => (
             <li key={`${f.name}-${f.size}`} className="flex items-center justify-between text-xs">
               <span className="truncate">{f.name}</span>
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-xs"
                 onClick={() => removeFile(i)}
                 disabled={disabled}
                 aria-label={`Remove ${f.name}`}
-                className="ml-2 text-muted-foreground hover:text-foreground"
+                className="ml-2"
               >
                 <X className="h-3.5 w-3.5" />
-              </button>
+              </Button>
             </li>
           ))}
         </ul>

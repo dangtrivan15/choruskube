@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useRun } from "@/hooks/useRuns";
 import { useRunSubscription } from "@/hooks/useRunSubscription";
 import { useGateStamps } from "@/hooks/useGateStamps";
@@ -145,14 +146,15 @@ export default function RunMonitorPage() {
                   className="shrink-0 border-l overflow-y-auto overflow-x-hidden flex flex-col"
                 >
                   <div className="flex justify-end px-2 py-1 border-b shrink-0">
-                    <button
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
                       onClick={() => setSidebarVisible(false)}
                       data-testid="sidebar-collapse-button"
-                      className="p-1 text-muted-foreground hover:text-foreground transition-colors"
                       aria-label="Collapse sidebar"
                     >
                       <ChevronRight className="h-4 w-4" />
-                    </button>
+                    </Button>
                   </div>
                   <div className="flex-1 overflow-y-auto overflow-x-hidden">
                     {selectedNodeId ? (
@@ -165,14 +167,15 @@ export default function RunMonitorPage() {
               </>
             ) : (
               <div className="shrink-0 border-l flex flex-col items-center pt-2">
-                <button
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
                   onClick={() => setSidebarVisible(true)}
                   data-testid="sidebar-expand-button"
-                  className="p-1 text-muted-foreground hover:text-foreground transition-colors"
                   aria-label="Expand sidebar"
                 >
                   <ChevronLeft className="h-4 w-4" />
-                </button>
+                </Button>
               </div>
             )}
           </>

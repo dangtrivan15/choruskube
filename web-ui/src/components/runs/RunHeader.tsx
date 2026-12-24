@@ -184,13 +184,9 @@ export default function RunHeader({ run, compact = false }: RunHeaderProps) {
                 {title}
               </TruncatedText>
               <Authorized require="canOperate">
-                <button
-                  onClick={startEditing}
-                  className="text-muted-foreground hover:text-foreground transition-colors"
-                  aria-label="Rename run"
-                >
+                <Button variant="ghost" size="icon-xs" onClick={startEditing} aria-label="Rename run">
                   <Pencil className="size-3" />
-                </button>
+                </Button>
               </Authorized>
             </div>
           )}

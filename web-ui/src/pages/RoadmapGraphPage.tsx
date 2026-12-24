@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useParams } from "react-router";
 import { X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { BackLink } from "@/components/ui/BackLink";
 import { useRoadmapGraph } from "@/hooks/useRoadmapGraph";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
@@ -98,14 +99,15 @@ export default function RoadmapGraphPage() {
         {!isMobile && selected && (
           <div className="w-[360px] shrink-0 overflow-y-auto overflow-x-hidden border-l">
             <div className="flex justify-end px-2 py-1 border-b">
-              <button
+              <Button
+                variant="ghost"
+                size="icon-xs"
                 onClick={() => setSelectedId(null)}
                 data-testid="roadmap-graph-detail-close"
-                className="p-1 text-muted-foreground hover:text-foreground transition-colors"
                 aria-label="Close detail panel"
               >
                 <X className="h-4 w-4" />
-              </button>
+              </Button>
             </div>
             <RoadmapGraphDetailPanel
               detail={selected}

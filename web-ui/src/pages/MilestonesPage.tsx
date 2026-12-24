@@ -164,10 +164,12 @@ export default function MilestonesPage() {
                   </TableCell>
                   <TableCell data-testid="milestone-at-risk-cell">
                     {hasAtRiskItems ? (
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="xs"
                         data-testid="milestone-at-risk-toggle"
-                        className="flex items-center gap-1"
+                        aria-expanded={expanded}
                         onClick={() => setExpandedMilestoneId(expanded ? null : m.id)}
                       >
                         {expanded ? (
@@ -180,7 +182,7 @@ export default function MilestonesPage() {
                           count={m.atRiskItemCount}
                           data-testid="milestone-at-risk-badge"
                         />
-                      </button>
+                      </Button>
                     ) : (
                       <AtRiskBadge
                         atRisk={m.atRisk}

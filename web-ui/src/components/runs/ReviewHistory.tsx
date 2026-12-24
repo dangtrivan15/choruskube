@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { format } from "date-fns";
 import { useReviewHistory } from "@/hooks/useRuns";
+import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { InlineLoading, ListState, listStatus } from "@/components/ui/ListState";
 import { cn } from "@/lib/utils";
@@ -116,13 +117,15 @@ export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) 
                     </p>
                   )}
                   {content && content.length > CONTENT_TRUNCATION_THRESHOLD && (
-                    <button
+                    <Button
                       type="button"
+                      variant="link"
+                      size="xs"
                       onClick={() => setSelectedReview(review)}
-                      className="text-xs font-medium text-primary hover:underline"
+                      className="h-auto px-0"
                     >
                       View full review
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>

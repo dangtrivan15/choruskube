@@ -163,6 +163,13 @@ describe("MarkdownViewer", () => {
     expect(screen.getByText("Raw")).toBeInTheDocument();
   });
 
+  it("makes the Raw toggle the shared Button, without a private type size", () => {
+    renderWithProviders(<MarkdownViewer content="# Hello" />);
+    const toggle = screen.getByRole("button", { name: "Raw" });
+    expect(toggle).toHaveAttribute("data-slot", "button");
+    expect(toggle.className).not.toContain("text-[10px]");
+  });
+
   it("toggles between Raw and Rendered views", async () => {
     const user = userEvent.setup();
     renderWithProviders(
@@ -715,7 +722,8 @@ describe("MarkdownViewer", () => {
     const { container } = renderWithProviders(
       <MarkdownViewer content="Hello" variant="prose" />
     );
-    expect(container.querySelector(".border")).not.toBeInTheDocument();
+    // The Raw toggle is a Button and carries its own transparent border.
+    expect(container.querySelector(".border:not([data-slot='button'])")).not.toBeInTheDocument();
     expect(container.querySelector(".bg-muted\\/30")).not.toBeInTheDocument();
     expect(container.querySelector(".overflow-auto")).not.toBeInTheDocument();
   });
