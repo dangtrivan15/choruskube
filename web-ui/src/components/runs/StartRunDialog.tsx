@@ -7,6 +7,7 @@ import { useStartRun } from "@/hooks/useRuns";
 import { inferRunName } from "@/lib/inferRunName";
 import { repoDisplayName } from "@/lib/utils";
 import SoftwareProjectSelect from "@/components/software-projects/SoftwareProjectSelect";
+import { Field } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -188,10 +189,7 @@ export default function StartRunDialog() {
           </Select>
 
           {selectedTemplateId && (
-            <div className="flex flex-col gap-1">
-              <label htmlFor="run-name" className="text-sm font-medium">
-                Run name
-              </label>
+            <Field label="Run name" htmlFor="run-name">
               <Input
                 id="run-name"
                 data-testid="start-run-name-input"
@@ -201,17 +199,18 @@ export default function StartRunDialog() {
                 placeholder="Auto-generated from inputs"
                 maxLength={30}
               />
-            </div>
+            </Field>
           )}
 
           {schema.length > 0 && (
             <div className="flex flex-col gap-3">
               {schema.map((field) => (
-                <div key={field.name} className="flex flex-col gap-1">
-                  <label htmlFor={`input-${field.name}`} className="text-sm font-medium">
-                    {field.label}
-                    {field.required && <span className="text-destructive ml-1">*</span>}
-                  </label>
+                <Field
+                  key={field.name}
+                  label={field.label}
+                  htmlFor={`input-${field.name}`}
+                  required={field.required}
+                >
                   {field.type === "software_project_id" ? (
                     <SoftwareProjectSelect
                       value={(inputValues[field.name] as string) || ""}
@@ -238,7 +237,7 @@ export default function StartRunDialog() {
                       onChange={(e) => handleInputChange(field.name, e.target.value)}
                     />
                   )}
-                </div>
+                </Field>
               ))}
             </div>
           )}

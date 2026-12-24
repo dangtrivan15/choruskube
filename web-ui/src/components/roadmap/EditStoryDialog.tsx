@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useUpdateStory } from "@/hooks/useStories";
 import { ApiError } from "@/lib/api";
 import type { StoryResponse } from "@/lib/types";
+import { Field } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -73,22 +74,16 @@ export default function EditStoryDialog({ story, open, onOpenChange }: Props) {
         </DialogHeader>
 
         <DialogBody>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="edit-story-title" className="text-sm font-medium">
-              Title <span className="text-destructive">*</span>
-            </label>
+          <Field label="Title" htmlFor="edit-story-title" required>
             <Input
               id="edit-story-title"
               data-testid="edit-story-title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="edit-story-desc" className="text-sm font-medium">
-              Description <span className="text-destructive">*</span>
-            </label>
+          <Field label="Description" htmlFor="edit-story-desc" required>
             <Textarea
               id="edit-story-desc"
               data-testid="edit-story-description"
@@ -96,7 +91,7 @@ export default function EditStoryDialog({ story, open, onOpenChange }: Props) {
               onChange={(e) => setDescription(e.target.value)}
               rows={4}
             />
-          </div>
+          </Field>
         </DialogBody>
 
         <DialogFooter>

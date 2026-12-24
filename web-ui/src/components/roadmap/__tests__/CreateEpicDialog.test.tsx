@@ -90,6 +90,18 @@ describe("CreateEpicDialog", () => {
     ).toBeInTheDocument();
   });
 
+  it("labels name the Software Project and Milestone triggers", () => {
+    renderWithProviders(<CreateEpicDialog open={true} onOpenChange={() => {}} />);
+    expect(screen.getByLabelText("Software Project *")).toHaveAttribute(
+      "data-testid",
+      "create-epic-software-project-select"
+    );
+    expect(screen.getByLabelText("Milestone")).toHaveAttribute(
+      "data-testid",
+      "create-epic-milestone-select"
+    );
+  });
+
   it("Create button is disabled until title, description, and a software project are set", async () => {
     renderWithProviders(<CreateEpicDialog open={true} onOpenChange={() => {}} />);
     const submit = screen.getByTestId("create-epic-submit");

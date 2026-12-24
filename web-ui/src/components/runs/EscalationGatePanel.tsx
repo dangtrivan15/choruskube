@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -106,12 +107,7 @@ export default function EscalationGatePanel({
           <Separator />
 
           <div className="space-y-2">
-            <label
-              htmlFor="escalation-guidance"
-              className="text-xs font-medium uppercase tracking-wide text-muted-foreground"
-            >
-              Guidance
-            </label>
+            <Label htmlFor="escalation-guidance" variant="eyebrow">Guidance</Label>
             <Textarea
               id="escalation-guidance"
               data-testid="escalation-guidance-input"
@@ -124,14 +120,12 @@ export default function EscalationGatePanel({
           </div>
 
           <div className="space-y-2">
-            <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Route to
-            </label>
+            <Label htmlFor="escalation-target" variant="eyebrow">Route to</Label>
             <Select
               value={selectedTarget}
               onValueChange={(value) => setSelectedTarget(value as string | null)}
             >
-              <SelectTrigger data-testid="escalation-target-picker" className="w-full">
+              <SelectTrigger id="escalation-target" data-testid="escalation-target-picker" className="w-full">
                 <SelectValue placeholder="Choose a target node..." />
               </SelectTrigger>
               <SelectContent>

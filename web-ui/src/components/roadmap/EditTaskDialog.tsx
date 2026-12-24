@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useUpdateTask } from "@/hooks/useTasks";
 import { ApiError } from "@/lib/api";
 import type { TaskResponse } from "@/lib/types";
+import { Field } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -73,22 +74,16 @@ export default function EditTaskDialog({ task, open, onOpenChange }: Props) {
         </DialogHeader>
 
         <DialogBody>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="edit-task-title" className="text-sm font-medium">
-              Title <span className="text-destructive">*</span>
-            </label>
+          <Field label="Title" htmlFor="edit-task-title" required>
             <Input
               id="edit-task-title"
               data-testid="edit-task-title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="edit-task-desc" className="text-sm font-medium">
-              Description <span className="text-destructive">*</span>
-            </label>
+          <Field label="Description" htmlFor="edit-task-desc" required>
             <Textarea
               id="edit-task-desc"
               data-testid="edit-task-description"
@@ -96,7 +91,7 @@ export default function EditTaskDialog({ task, open, onOpenChange }: Props) {
               onChange={(e) => setDescription(e.target.value)}
               rows={4}
             />
-          </div>
+          </Field>
         </DialogBody>
 
         <DialogFooter>

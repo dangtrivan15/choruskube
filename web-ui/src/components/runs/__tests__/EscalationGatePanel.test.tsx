@@ -234,6 +234,25 @@ describe("EscalationGatePanel", () => {
     expect(screen.getByTestId("escalation-confirm-button")).toBeInTheDocument();
   });
 
+  it("the Route to label names the target picker", () => {
+    renderWithProviders(
+      <EscalationGatePanel
+        runId="run-1"
+        escalation={null}
+        decisionOptions={routeOptions}
+        guidance=""
+        onGuidanceChange={noop}
+        onConfirm={noop}
+        isPending={false}
+      />
+    );
+
+    expect(screen.getByLabelText("Route to")).toHaveAttribute(
+      "data-testid",
+      "escalation-target-picker"
+    );
+  });
+
   it("does not gate the picker or confirm button on category/summary being null", async () => {
     const user = userEvent.setup();
     const onConfirm = vi.fn();

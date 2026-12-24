@@ -4,6 +4,7 @@ import { useAssignEpicMilestone } from "@/hooks/useMilestones";
 import SoftwareProjectSelect from "@/components/software-projects/SoftwareProjectSelect";
 import PrioritySelect from "@/components/roadmap/PrioritySelect";
 import MilestoneSelect from "@/components/roadmap/MilestoneSelect";
+import { Field } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -113,10 +114,7 @@ export default function CreateEpicDialog({ open, onOpenChange }: Props) {
         </DialogHeader>
 
         <DialogBody>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="epic-title" className="text-sm font-medium">
-              Title <span className="text-destructive">*</span>
-            </label>
+          <Field label="Title" htmlFor="epic-title" required>
             <Input
               id="epic-title"
               data-testid="create-epic-title"
@@ -124,12 +122,9 @@ export default function CreateEpicDialog({ open, onOpenChange }: Props) {
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Short feature name"
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="epic-desc" className="text-sm font-medium">
-              Description <span className="text-destructive">*</span>
-            </label>
+          <Field label="Description" htmlFor="epic-desc" required>
             <Textarea
               id="epic-desc"
               data-testid="create-epic-description"
@@ -138,12 +133,9 @@ export default function CreateEpicDialog({ open, onOpenChange }: Props) {
               placeholder="Detailed description of what to build..."
               rows={4}
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="epic-motivation" className="text-sm font-medium">
-              Motivation
-            </label>
+          <Field label="Motivation" htmlFor="epic-motivation">
             <Textarea
               id="epic-motivation"
               data-testid="create-epic-motivation"
@@ -152,38 +144,35 @@ export default function CreateEpicDialog({ open, onOpenChange }: Props) {
               placeholder="Why this feature matters..."
               rows={2}
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium">
-              Software Project <span className="text-destructive">*</span>
-            </label>
-
+          <Field label="Software Project" htmlFor="epic-software-project" required>
             <SoftwareProjectSelect
+              id="epic-software-project"
               value={softwareProjectId}
               onChange={handleSoftwareProjectChange}
               testId="create-epic-software-project-select"
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium">Priority</label>
+          <Field label="Priority" htmlFor="epic-priority">
             <PrioritySelect
+              id="epic-priority"
               value={priority}
               onChange={setPriority}
               testId="create-epic-priority-select"
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium">Milestone</label>
+          <Field label="Milestone" htmlFor="epic-milestone">
             <MilestoneSelect
+              id="epic-milestone"
               value={milestoneId}
               onChange={setMilestoneId}
               softwareProjectId={softwareProjectId || undefined}
               testId="create-epic-milestone-select"
             />
-          </div>
+          </Field>
         </DialogBody>
 
         <DialogFooter>

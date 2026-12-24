@@ -17,6 +17,7 @@ interface PrioritySelectProps {
   /** Disable while a re-prioritize mutation is in flight. */
   disabled?: boolean;
   testId?: string;
+  id?: string;
 }
 
 /**
@@ -32,6 +33,7 @@ export default function PrioritySelect({
   size = "default",
   disabled,
   testId,
+  id,
 }: PrioritySelectProps) {
   return (
     <Select
@@ -42,6 +44,7 @@ export default function PrioritySelect({
       disabled={disabled}
     >
       <SelectTrigger
+        id={id}
         data-testid={testId}
         aria-label="Priority"
         size={size}

@@ -22,6 +22,7 @@ interface MilestoneSelectProps {
   size?: "sm" | "default";
   disabled?: boolean;
   testId?: string;
+  id?: string;
 }
 
 /**
@@ -36,6 +37,7 @@ export default function MilestoneSelect({
   size = "default",
   disabled,
   testId,
+  id,
 }: MilestoneSelectProps) {
   const { data } = useMilestones(softwareProjectId);
   const milestones = data?.content ?? [];
@@ -48,6 +50,7 @@ export default function MilestoneSelect({
       disabled={disabled || !softwareProjectId}
     >
       <SelectTrigger
+        id={id}
         data-testid={testId ?? "milestone-select"}
         aria-label="Milestone"
         size={size}

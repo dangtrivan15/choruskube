@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useCreateTask } from "@/hooks/useTasks";
+import { Field } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -63,10 +64,7 @@ export default function CreateTaskDialog({ storyId, open, onOpenChange }: Props)
         </DialogHeader>
 
         <DialogBody>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="task-title" className="text-sm font-medium">
-              Title <span className="text-destructive">*</span>
-            </label>
+          <Field label="Title" htmlFor="task-title" required>
             <Input
               id="task-title"
               data-testid="create-task-title"
@@ -74,12 +72,9 @@ export default function CreateTaskDialog({ storyId, open, onOpenChange }: Props)
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Short task name"
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="task-desc" className="text-sm font-medium">
-              Description <span className="text-destructive">*</span>
-            </label>
+          <Field label="Description" htmlFor="task-desc" required>
             <Textarea
               id="task-desc"
               data-testid="create-task-description"
@@ -88,7 +83,7 @@ export default function CreateTaskDialog({ storyId, open, onOpenChange }: Props)
               placeholder="Detailed description of this task..."
               rows={4}
             />
-          </div>
+          </Field>
         </DialogBody>
 
         <DialogFooter>

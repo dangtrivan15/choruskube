@@ -2,6 +2,8 @@ import { useRef, useState } from "react";
 import { FileUp } from "lucide-react";
 import { useImportRoadmap } from "@/hooks/useRoadmapImport";
 import SoftwareProjectSelect from "@/components/software-projects/SoftwareProjectSelect";
+import { Field } from "@/components/ui/field";
+import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError, apiErrorMessage } from "@/lib/api";
@@ -177,22 +179,20 @@ export default function ImportRoadmapDialog({ open, onOpenChange }: Props) {
         </DialogHeader>
 
         <DialogBody>
-          <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium">
-              Software Project <span className="text-destructive">*</span>
-            </label>
+          <Field label="Software Project" htmlFor="import-roadmap-software-project" required>
             <SoftwareProjectSelect
+              id="import-roadmap-software-project"
               value={softwareProjectId}
               onChange={handleProjectChange}
               testId="import-roadmap-project"
             />
-          </div>
+          </Field>
 
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between">
-              <label htmlFor="import-roadmap-json" className="text-sm font-medium">
-                Document <span className="text-destructive">*</span>
-              </label>
+              <Label htmlFor="import-roadmap-json" required>
+                Document
+              </Label>
               <Button
                 variant="ghost"
                 size="sm"

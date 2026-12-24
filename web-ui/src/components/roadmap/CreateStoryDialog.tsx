@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useCreateStory } from "@/hooks/useStories";
 import PrioritySelect from "@/components/roadmap/PrioritySelect";
+import { Field } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -68,10 +69,7 @@ export default function CreateStoryDialog({ epicId, open, onOpenChange }: Props)
         </DialogHeader>
 
         <DialogBody>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="story-title" className="text-sm font-medium">
-              Title <span className="text-destructive">*</span>
-            </label>
+          <Field label="Title" htmlFor="story-title" required>
             <Input
               id="story-title"
               data-testid="create-story-title"
@@ -79,12 +77,9 @@ export default function CreateStoryDialog({ epicId, open, onOpenChange }: Props)
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Short story name"
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="story-desc" className="text-sm font-medium">
-              Description <span className="text-destructive">*</span>
-            </label>
+          <Field label="Description" htmlFor="story-desc" required>
             <Textarea
               id="story-desc"
               data-testid="create-story-description"
@@ -93,16 +88,16 @@ export default function CreateStoryDialog({ epicId, open, onOpenChange }: Props)
               placeholder="Detailed description of this story..."
               rows={4}
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium">Priority</label>
+          <Field label="Priority" htmlFor="story-priority">
             <PrioritySelect
+              id="story-priority"
               value={priority}
               onChange={setPriority}
               testId="create-story-priority-select"
             />
-          </div>
+          </Field>
         </DialogBody>
 
         <DialogFooter>

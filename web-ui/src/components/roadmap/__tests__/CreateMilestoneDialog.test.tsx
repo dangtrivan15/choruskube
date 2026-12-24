@@ -48,6 +48,13 @@ beforeEach(() => {
 });
 
 describe("CreateMilestoneDialog", () => {
+  it("the Target Date label names the date input", () => {
+    renderWithProviders(<CreateMilestoneDialog open={true} onOpenChange={() => {}} />);
+    const input = screen.getByLabelText("Target Date");
+    expect(input).toHaveAttribute("type", "date");
+    expect(input).toHaveAttribute("data-testid", "create-milestone-target-date");
+  });
+
   it("Create button is disabled until name and a software project are set", async () => {
     renderWithProviders(<CreateMilestoneDialog open={true} onOpenChange={() => {}} />);
     const submit = screen.getByTestId("create-milestone-submit");

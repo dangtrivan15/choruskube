@@ -1,6 +1,7 @@
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -260,12 +261,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
           <CardHeader className="flex-row items-start justify-between gap-2">
             <div className="flex-1 space-y-2">
               <div className="flex items-center gap-2">
-                <label
-                  htmlFor={isExisting(epic) ? undefined : `candidate-epic-title-${epicIdx}`}
-                  className="text-xs font-medium uppercase tracking-wide text-muted-foreground"
-                >
-                  Epic Title
-                </label>
+                <Label htmlFor={isExisting(epic) ? undefined : `candidate-epic-title-${epicIdx}`} variant="eyebrow">Epic Title</Label>
                 {isExisting(epic) && (
                   <Badge variant="secondary" data-testid="candidate-existing-badge">
                     Existing epic
@@ -306,12 +302,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
             {!isExisting(epic) && (
               <>
                 <div className="space-y-1.5">
-                  <label
-                    htmlFor={`candidate-epic-description-${epicIdx}`}
-                    className="text-xs font-medium uppercase tracking-wide text-muted-foreground"
-                  >
-                    Description
-                  </label>
+                  <Label htmlFor={`candidate-epic-description-${epicIdx}`} variant="eyebrow">Description</Label>
                   <Textarea
                     id={`candidate-epic-description-${epicIdx}`}
                     data-testid={`candidate-epic-description-${epicIdx}`}
@@ -321,12 +312,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
                 </div>
 
                 <div className="space-y-1.5">
-                  <label
-                    htmlFor={`candidate-epic-motivation-${epicIdx}`}
-                    className="text-xs font-medium uppercase tracking-wide text-muted-foreground"
-                  >
-                    Motivation
-                  </label>
+                  <Label htmlFor={`candidate-epic-motivation-${epicIdx}`} variant="eyebrow">Motivation</Label>
                   <Textarea
                     id={`candidate-epic-motivation-${epicIdx}`}
                     data-testid={`candidate-epic-motivation-${epicIdx}`}
@@ -405,12 +391,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex-1 space-y-1.5">
                       <div className="flex items-center gap-2">
-                        <label
-                          htmlFor={isExisting(story) ? undefined : `candidate-story-title-${epicIdx}-${storyIdx}`}
-                          className="text-xs font-medium uppercase tracking-wide text-muted-foreground"
-                        >
-                          Story Title
-                        </label>
+                        <Label htmlFor={isExisting(story) ? undefined : `candidate-story-title-${epicIdx}-${storyIdx}`} variant="eyebrow">Story Title</Label>
                         {isExisting(story) && (
                           <Badge variant="secondary" data-testid="candidate-existing-badge">
                             Existing story
@@ -454,12 +435,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
                   {!isExisting(story) && (
                     <>
                       <div className="space-y-1.5">
-                        <label
-                          htmlFor={`candidate-story-description-${epicIdx}-${storyIdx}`}
-                          className="text-xs font-medium uppercase tracking-wide text-muted-foreground"
-                        >
-                          Description
-                        </label>
+                        <Label htmlFor={`candidate-story-description-${epicIdx}-${storyIdx}`} variant="eyebrow">Description</Label>
                         <Textarea
                           id={`candidate-story-description-${epicIdx}-${storyIdx}`}
                           data-testid={`candidate-story-description-${epicIdx}-${storyIdx}`}
@@ -514,16 +490,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex-1 space-y-1.5">
                             <div className="flex items-center gap-2">
-                              <label
-                                htmlFor={
-                                  isExisting(task)
-                                    ? undefined
-                                    : `candidate-task-title-${epicIdx}-${storyIdx}-${taskIdx}`
-                                }
-                                className="text-xs font-medium uppercase tracking-wide text-muted-foreground"
-                              >
-                                Task Title
-                              </label>
+                              <Label htmlFor={isExisting(task) ? undefined : `candidate-task-title-${epicIdx}-${storyIdx}-${taskIdx}`} variant="eyebrow">Task Title</Label>
                               {isExisting(task) && (
                                 <Badge variant="secondary" data-testid="candidate-existing-badge">
                                   Existing task
@@ -571,12 +538,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
                         {!isExisting(task) && (
                           <>
                             <div className="space-y-1.5">
-                              <label
-                                htmlFor={`candidate-task-description-${epicIdx}-${storyIdx}-${taskIdx}`}
-                                className="text-xs font-medium uppercase tracking-wide text-muted-foreground"
-                              >
-                                Description
-                              </label>
+                              <Label htmlFor={`candidate-task-description-${epicIdx}-${storyIdx}-${taskIdx}`} variant="eyebrow">Description</Label>
                               <Textarea
                                 id={`candidate-task-description-${epicIdx}-${storyIdx}-${taskIdx}`}
                                 data-testid={`candidate-task-description-${epicIdx}-${storyIdx}-${taskIdx}`}

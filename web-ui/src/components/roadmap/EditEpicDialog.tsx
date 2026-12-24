@@ -4,6 +4,7 @@ import { useAssignEpicMilestone } from "@/hooks/useMilestones";
 import type { EpicResponse } from "@/lib/types";
 import SoftwareProjectSelect from "@/components/software-projects/SoftwareProjectSelect";
 import MilestoneSelect from "@/components/roadmap/MilestoneSelect";
+import { Field } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -104,22 +105,16 @@ export default function EditEpicDialog({ epic, open, onOpenChange }: Props) {
         </DialogHeader>
 
         <DialogBody>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="edit-epic-title" className="text-sm font-medium">
-              Title <span className="text-destructive">*</span>
-            </label>
+          <Field label="Title" htmlFor="edit-epic-title" required>
             <Input
               id="edit-epic-title"
               data-testid="edit-epic-title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="edit-epic-desc" className="text-sm font-medium">
-              Description <span className="text-destructive">*</span>
-            </label>
+          <Field label="Description" htmlFor="edit-epic-desc" required>
             <Textarea
               id="edit-epic-desc"
               data-testid="edit-epic-description"
@@ -127,41 +122,35 @@ export default function EditEpicDialog({ epic, open, onOpenChange }: Props) {
               onChange={(e) => setDescription(e.target.value)}
               rows={4}
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="edit-epic-motivation" className="text-sm font-medium">
-              Motivation
-            </label>
+          <Field label="Motivation" htmlFor="edit-epic-motivation">
             <Textarea
               id="edit-epic-motivation"
               value={motivation}
               onChange={(e) => setMotivation(e.target.value)}
               rows={2}
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium">
-              Software Project <span className="text-destructive">*</span>
-            </label>
-
+          <Field label="Software Project" htmlFor="edit-epic-software-project" required>
             <SoftwareProjectSelect
+              id="edit-epic-software-project"
               value={softwareProjectId}
               onChange={handleSoftwareProjectChange}
               testId="edit-epic-software-project-select"
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium">Milestone</label>
+          <Field label="Milestone" htmlFor="edit-epic-milestone">
             <MilestoneSelect
+              id="edit-epic-milestone"
               value={milestoneId}
               onChange={setMilestoneId}
               softwareProjectId={softwareProjectId || undefined}
               testId="edit-epic-milestone-select"
             />
-          </div>
+          </Field>
         </DialogBody>
 
         <DialogFooter>

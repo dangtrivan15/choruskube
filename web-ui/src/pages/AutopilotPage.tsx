@@ -7,6 +7,7 @@ import PageShell from "@/components/layout/PageShell";
 import { Card, CardHeader, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import EmptyState from "@/components/ui/EmptyState";
@@ -197,9 +198,7 @@ export default function AutopilotPage() {
         <CardHeader className="text-sm font-medium">Configuration</CardHeader>
         <CardContent className="flex flex-wrap items-end gap-4">
           <div className="flex flex-col gap-1">
-            <label htmlFor="autopilot-max-parallel" className="text-xs text-muted-foreground">
-              Max parallel
-            </label>
+            <Label htmlFor="autopilot-max-parallel" variant="muted">Max parallel</Label>
             <Input
               id="autopilot-max-parallel"
               data-testid="autopilot-max-parallel"
@@ -223,9 +222,7 @@ export default function AutopilotPage() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label htmlFor="autopilot-max-awaiting-human" className="text-xs text-muted-foreground">
-              Max awaiting human (0 = unlimited)
-            </label>
+            <Label htmlFor="autopilot-max-awaiting-human" variant="muted">Max awaiting human (0 = unlimited)</Label>
             <Input
               id="autopilot-max-awaiting-human"
               data-testid="autopilot-max-awaiting-human"
