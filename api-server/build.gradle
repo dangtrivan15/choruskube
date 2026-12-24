@@ -97,6 +97,8 @@ dependencies {
     testFixturesImplementation 'com.tngtech.archunit:archunit:1.5.1'
 
     e2eImplementation project
+    // The e2e gate-decision endpoint reads a run's workflow history; the bootJar already ships the SDK.
+    e2eImplementation 'io.temporal:temporal-sdk:1.27.0'
 
     // Testing
     testImplementation sourceSets.e2e.output

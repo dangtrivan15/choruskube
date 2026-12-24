@@ -684,7 +684,23 @@ public class RunService {
         if (answered.isPresent()) {
             return replyFor(answered.get().outcome());
         }
+        try {
+            return sendDecisionUpdate(run, exec, request, updateId);
+        } catch (ConflictException e) {
+            // A resend racing its own first send sees the gate that send's claim moved: it gets
+            // that claim's answer, not a conflict.
+            Optional<GateDecisionClaimService.Claim> own = decisionClaims.recorded(nodeExecId, updateId);
+            if (own.isPresent()) {
+                return replyFor(own.get().outcome());
+            }
+            throw e;
+        }
+    }
 
+    private SignalResponse sendDecisionUpdate(
+            WorkflowRun run, NodeExecution exec, SignalRequest request, String updateId) {
+        UUID runId = run.getId();
+        UUID nodeExecId = exec.getId();
         PreparedDecision prepared = prepareDecision(
                 run,
                 exec,
