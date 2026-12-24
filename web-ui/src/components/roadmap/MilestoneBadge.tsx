@@ -1,4 +1,5 @@
 import { milestoneMeta } from "@/lib/milestoneMeta";
+import { Pill } from "@/components/ui/Pill";
 import { cn } from "@/lib/utils";
 import type { MilestoneRef } from "@/lib/types";
 
@@ -32,25 +33,17 @@ export default function MilestoneBadge({
   if (!milestone) return null;
 
   const meta = milestoneMeta(milestone.id);
-  const Icon = meta.Icon;
-  const compact = size === "compact";
-
   return (
-    <span
+    <Pill
+      tone={meta.tone}
+      dot
+      icon={meta.Icon}
+      size={size}
       data-testid={dataTestId ?? "milestone-badge"}
       title={milestone.name}
-      className={cn(
-        "inline-flex w-fit min-w-0 items-center rounded-full font-medium text-foreground",
-        meta.bgClass,
-        compact
-          ? "gap-0.5 px-1.5 py-0.5 text-[10px]"
-          : cn("gap-1 border px-2 py-0.5 text-xs", meta.borderClass),
-        className,
-      )}
+      className={cn("w-fit min-w-0 shrink", className)}
     >
-      <span className={cn("size-1.5 shrink-0 rounded-full", meta.dotClass)} aria-hidden="true" />
-      <Icon className={cn(compact ? "size-2.5 shrink-0" : "size-3 shrink-0", meta.textClass)} />
       <span className="min-w-0 truncate">{milestone.name}</span>
-    </span>
+    </Pill>
   );
 }

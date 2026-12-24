@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import { ChevronsUp, Equal, ChevronsDown } from "lucide-react";
 import type { Priority } from "@/lib/types";
+import type { StatusTone } from "@/lib/statusColors";
 
 /**
  * Per-priority display metadata — icon, human label, and accent color classes,
@@ -20,6 +21,8 @@ import type { Priority } from "@/lib/types";
 export interface PriorityInfo {
   /** Human-readable label — exactly "High" | "Medium" | "Low". */
   label: string;
+  /** Pill tone: high "error", medium "warning", low "neutral". */
+  tone: StatusTone;
   /** Priority icon. */
   Icon: LucideIcon;
   /** Icon-only accent class — never apply to a text word. */
@@ -36,6 +39,7 @@ const PRIORITY_INFO: Record<Priority, PriorityInfo> = {
   high: {
     label: "High",
     Icon: ChevronsUp,
+    tone: "error",
     textClass: "text-status-error",
     bgClass: "bg-tint-status-error",
     borderClass: "border-status-error/40",
@@ -44,6 +48,7 @@ const PRIORITY_INFO: Record<Priority, PriorityInfo> = {
   medium: {
     label: "Medium",
     Icon: Equal,
+    tone: "warning",
     textClass: "text-status-warning",
     bgClass: "bg-tint-status-warning",
     borderClass: "border-status-warning/40",
@@ -52,6 +57,7 @@ const PRIORITY_INFO: Record<Priority, PriorityInfo> = {
   low: {
     label: "Low",
     Icon: ChevronsDown,
+    tone: "neutral",
     textClass: "text-status-neutral",
     bgClass: "bg-tint-status-neutral",
     borderClass: "border-status-neutral/40",

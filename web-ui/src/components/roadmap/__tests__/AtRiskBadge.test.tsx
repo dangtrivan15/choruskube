@@ -36,7 +36,7 @@ describe("AtRiskBadge", () => {
 
   it("applies the compact size variant", () => {
     renderWithProviders(<AtRiskBadge atRisk count={1} size="compact" data-testid="badge" />);
-    expect(screen.getByTestId("badge").className).toContain("text-[10px]");
+    expect(screen.getByTestId("badge").className).toContain("text-[11px]");
   });
 
   it("applies the default size variant", () => {

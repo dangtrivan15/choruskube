@@ -1,5 +1,6 @@
 import { priorityMeta } from "@/lib/priorityMeta";
 import { cn } from "@/lib/utils";
+import { Pill } from "@/components/ui/Pill";
 
 interface PriorityBadgeProps {
   /**
@@ -38,24 +39,16 @@ export default function PriorityBadge({
   const meta = priorityMeta(priority);
   if (!meta) return null;
 
-  const Icon = meta.Icon;
-  const compact = size === "compact";
-
   return (
-    <span
+    <Pill
+      tone={meta.tone}
+      icon={meta.Icon}
+      size={size}
       data-testid={dataTestId ?? `priority-badge-${priority}`}
       title={`${meta.label} priority`}
-      className={cn(
-        "inline-flex w-fit items-center rounded-full font-medium text-foreground",
-        meta.bgClass,
-        compact
-          ? "gap-0.5 px-1.5 py-0.5 text-[10px]"
-          : cn("gap-1 border px-2 py-0.5 text-xs", meta.borderClass),
-        className,
-      )}
+      className={cn("w-fit", className)}
     >
-      <Icon className={cn(compact ? "size-2.5" : "size-3", meta.textClass)} />
       {meta.label}
-    </span>
+    </Pill>
   );
 }

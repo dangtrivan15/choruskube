@@ -164,7 +164,7 @@ function DependencySide({
             data-testid="epic-dependency-row"
             className="flex min-w-0 items-center gap-2 rounded-md border px-2 py-1.5"
           >
-            <LevelBadge level={dep.itemType} className="px-1.5 py-0.5" />
+            <LevelBadge level={dep.itemType} size="compact" />
             <div className="min-w-0 flex-1">
               <Link
                 to={itemHref(dep)}

@@ -31,6 +31,6 @@ describe("ReadinessBadge", () => {
 
   it("applies the compact size variant", () => {
     renderWithProviders(<ReadinessBadge readiness="BLOCKED" size="compact" data-testid="badge" />);
-    expect(screen.getByTestId("badge").className).toContain("text-[10px]");
+    expect(screen.getByTestId("badge").className).toContain("text-[11px]");
   });
 });
