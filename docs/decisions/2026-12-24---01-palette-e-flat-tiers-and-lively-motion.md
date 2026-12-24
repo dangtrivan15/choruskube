@@ -68,8 +68,8 @@ Controls do not carry their own ring classes.
 UI's `data-starting-style` and `data-ending-style`, so opening animates as well as closing.
 - Exit is always faster than enter.
 - Only `transform`, `opacity` and `filter` animate; a colour transition is allowed for hover feedback. The
-  toast rule restates sonner's own transition list (it also moves `height` and `box-shadow`), changing only
-  the transform easing.
+  toast rule restates sonner's own transition list (it also moves `height` and `box-shadow`), changing the
+  transform to `var(--dur-toast-in)` (420ms) with the `--ease-spring-toast` curve.
 - Keyboard-initiated actions do not animate. Today that covers the command palette, and it covers any
   keyboard-driven navigation motion added later.
 - Under `prefers-reduced-motion`, the `--scale-*` and `--shift-*` tokens go to neutral and `motion-breathe`
@@ -89,8 +89,9 @@ UI's `data-starting-style` and `data-ending-style`, so opening animates as well 
   glyph shares no colour with any action.
 - **A surface-tone panel with a shadow in place of the overlay tone.** Shadows vanish against a dark
   background, so the panel would lose its edge in dark mode; a distinct tone survives in both.
-- **The Crisp motion style.** Shorter, scale-free transitions were the recommendation, but the owner chose
-  Lively's character: springs on dialogs and toasts, and longer, softer timings. Staggered entries and hover
+- **The Crisp motion style.** Crisp used 140–220ms with a strong ease-out and no overshoot, and was the
+  recommendation; the owner chose Lively, which uses 190–340ms with spring curves on dialogs (`--ease-spring`)
+  and toasts (`--ease-spring-toast`). Staggered entries and hover
   lift are the style later page work follows, not something shipped here.
 
 ## Consequences
