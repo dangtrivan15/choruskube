@@ -8,7 +8,8 @@
     --background: #faf4ed;
     --foreground: #575279;
     /* The opaque surface tier: bg-tint-* mixes over it, so a translucent value
-       would make every tint depend on what lies beneath. See docs/decisions/ (palette E entry). */
+       would make every tint depend on what lies beneath.
+       See docs/decisions/2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md. */
     --card: #fffaf3;
     --card-foreground: #575279;
     --popover: #f2e9e1;
@@ -167,7 +168,7 @@
 
 /* Mixed over the opaque surface (--card) so a tint is one solid colour on any tier;
    status-contrast.test.ts parses these two rules to compute tint contrast.
-   See docs/decisions/ (palette E entry). */
+   See docs/decisions/2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md. */
 @utility bg-tint-* {
   background-color: color-mix(in srgb, --value(--color-*) 15%, var(--card));
 }

@@ -1,6 +1,6 @@
 # App text and controls meet WCAG AA contrast in both themes
 
-**Status:** current
+**Status:** current; its correction ladder's second rung (sRGB mix toward text) and its bounded light canvas are superseded by [2026-12-24---01-palette-e-flat-tiers-and-lively-motion](2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md)
 
 ## Context
 

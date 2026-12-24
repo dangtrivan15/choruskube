@@ -19,7 +19,8 @@ import {
 // (web-ui/docs/light-theme-rose-pine-audit.md). Parses the raw :root block rather
 // than importing computed styles so it also catches edits made outside a browser
 // context (e.g. a value changed by hand without running the app). Ink tokens'
-// hue-true recipes are pinned per docs/decisions/ (palette E entry).
+// hue-true recipes are pinned per
+// docs/decisions/2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md.
 const CSS_PATH = path.resolve(__dirname, "../../index.css");
 
 function readRootBlock(): string {
@@ -58,7 +59,8 @@ describe("light theme accent tokens match canonical Rose Pine Dawn", () => {
   // If one of these fails, either the theme drifted or the catalog is stale —
   // update web-ui/docs/light-theme-rose-pine-audit.md alongside the fix.
   // --primary/--sidebar-primary, --destructive and --muted-foreground are text
-  // inks, pinned as hue-true recipes below instead, per docs/decisions/ (palette E entry).
+  // inks, pinned as hue-true recipes below instead, per
+  // docs/decisions/2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md.
   it.each([
     ["primary-foreground", "#faf4ed"], // base
     ["sidebar-primary-foreground", "#faf4ed"], // base

@@ -3,7 +3,7 @@
  * index.css on each test run, so a palette edit that drops a pair below WCAG
  * AA is caught here instead of at eyeball review. See
  * docs/decisions/2026-09-26---01-aa-contrast-text-and-controls.md and
- * docs/decisions/ (palette E entry).
+ * docs/decisions/2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "fs";

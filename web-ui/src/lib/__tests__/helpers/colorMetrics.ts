@@ -308,7 +308,8 @@ export const DARK_OWN_TINT: OwnTint = {
 /**
  * Steps an ink's OKLCH lightness by 0.005 until it clears `min`:1 on `floorHex` and, when `ownTint`
  * is given, on its own tint over each of `ownTint.over`, keeping hue and chroma. The step size fixes
- * the exact hexes the token tests pin; see docs/decisions/ (palette E entry).
+ * the exact hexes the token tests pin; see
+ * docs/decisions/2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md.
  */
 export function adjustInkOklch(
   hex: string,

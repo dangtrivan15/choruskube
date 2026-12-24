@@ -1,6 +1,6 @@
 # A shared status-tone vocabulary, sentence-ink rule, and toast bridge
 
-**Status:** current
+**Status:** current; its accent colour and its --destructive = --status-error pin are superseded by [2026-12-24---01-palette-e-flat-tiers-and-lively-motion](2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md)
 
 ## Context
 
