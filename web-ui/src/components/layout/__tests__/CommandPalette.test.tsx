@@ -309,4 +309,19 @@ describe("CommandPalette", () => {
       expect(screen.queryByText("Go to Organizations")).not.toBeInTheDocument();
     });
   });
+
+  it("the palette has no dividers and no key boxes", () => {
+    renderPalette();
+    const popup = screen
+      .getByPlaceholderText("Type a command...")
+      .closest('[role="dialog"]') as HTMLElement;
+    for (const el of Array.from(popup.querySelectorAll("*"))) {
+      expect(el.getAttribute("class") ?? "").not.toMatch(/\bborder-[bt]\b/);
+    }
+    const kbds = popup.querySelectorAll("kbd");
+    expect(kbds.length).toBeGreaterThan(0);
+    for (const k of Array.from(kbds)) {
+      expect(k.className).not.toMatch(/\bborder\b|text-\[10px\]/);
+    }
+  });
 });

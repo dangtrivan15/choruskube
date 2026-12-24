@@ -168,8 +168,8 @@ export default function CommandPalette({
           </DialogPrimitive.Description>
 
           {/* Search input */}
-          <div className="flex items-center gap-2 border-b px-3">
-            <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <div className="flex items-center gap-2 px-3">
+            <Search className="size-4 shrink-0 text-muted-foreground" />
             <input
               ref={inputRef}
               value={query}
@@ -222,21 +222,21 @@ export default function CommandPalette({
           </div>
 
           {/* Footer */}
-          <div className="flex items-center gap-4 border-t px-3 py-2 text-xs text-muted-foreground">
+          <div className="flex items-center gap-4 px-3 py-2 text-xs text-muted-foreground">
             <span className="flex items-center gap-1">
-              <kbd className="rounded border bg-muted px-1 py-0.5 font-mono text-[10px]">
+              <kbd className="font-mono text-[11px]">
                 {isMac() ? "Cmd" : "Ctrl"}+K
               </kbd>
               to open
             </span>
             <span className="flex items-center gap-1">
-              <kbd className="rounded border bg-muted px-1 py-0.5 font-mono text-[10px]">
+              <kbd className="font-mono text-[11px]">
                 &uarr;&darr;
               </kbd>
               navigate
             </span>
             <span className="flex items-center gap-1">
-              <kbd className="rounded border bg-muted px-1 py-0.5 font-mono text-[10px]">
+              <kbd className="font-mono text-[11px]">
                 Enter
               </kbd>
               select
@@ -319,7 +319,7 @@ function ShortcutBadge({ shortcut }: { shortcut: string }) {
       {parts.map((part, i) => (
         <kbd
           key={i}
-          className="rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+          className="font-mono text-[11px] text-muted-foreground"
         >
           {part.trim()}
         </kbd>

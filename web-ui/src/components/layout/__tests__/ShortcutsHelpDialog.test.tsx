@@ -97,6 +97,9 @@ describe("ShortcutsHelpDialog", () => {
       (_, element) => element?.tagName === "KBD"
     );
     expect(kbds.length).toBeGreaterThan(0);
+    for (const k of kbds) {
+      expect(k.className).not.toMatch(/\bborder\b|\bbg-muted\b/);
+    }
   });
 
   it("lists 'g o' shortcut row for org-bearing user", () => {

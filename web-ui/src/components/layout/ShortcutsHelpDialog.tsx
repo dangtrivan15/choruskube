@@ -83,7 +83,7 @@ function ShortcutRow({ command }: { command: Command }) {
         {parts.map((part, i) => (
           <kbd
             key={i}
-            className="rounded border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
+            className="min-w-4 text-center font-mono text-xs text-muted-foreground"
           >
             {part.trim()}
           </kbd>
