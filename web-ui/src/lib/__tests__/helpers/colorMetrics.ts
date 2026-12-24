@@ -288,22 +288,45 @@ export function oklchToHex({ L, C, H }: { L: number; C: number; H: number }): st
   ]);
 }
 
+/** An ink's own translucent tint (`bg-<ink>/10`) and the opaque tiers it can be painted over. */
+export interface OwnTint {
+  alpha: number;
+  over: string[];
+}
+
+/** Every light tier an ink's own 10% tint renders over: base, surface, the well on surface, overlay. */
+export const LIGHT_OWN_TINT: OwnTint = {
+  alpha: 0.1,
+  over: [DAWN.base, DAWN.surface, blendOver(DAWN.text, 0.04, DAWN.surface), DAWN.overlay],
+};
+/** Same tiers for dark mode, where the well is the lightest of them. */
+export const DARK_OWN_TINT: OwnTint = {
+  alpha: 0.1,
+  over: [MAIN.base, MAIN.surface, blendOver(MAIN.text, 0.05, MAIN.surface), MAIN.overlay],
+};
+
 /**
- * Steps an ink's OKLCH lightness by 0.005 until it clears `min`:1 on `floorHex`, keeping hue and
- * chroma. The step size fixes the exact hexes the token tests pin; see docs/decisions/ (palette E entry).
+ * Steps an ink's OKLCH lightness by 0.005 until it clears `min`:1 on `floorHex` and, when `ownTint`
+ * is given, on its own tint over each of `ownTint.over`, keeping hue and chroma. The step size fixes
+ * the exact hexes the token tests pin; see docs/decisions/ (palette E entry).
  */
 export function adjustInkOklch(
   hex: string,
   floorHex: string,
   min: number,
   direction: "deepen" | "lift",
+  ownTint?: OwnTint,
 ): string {
-  if (contrastRatio(hex, floorHex) >= min) return hex;
+  const clears = (ink: string) =>
+    contrastRatio(ink, floorHex) >= min &&
+    (ownTint === undefined ||
+      ownTint.over.every((base) => contrastRatio(ink, blendOver(ink, ownTint.alpha, base)) >= min));
+  if (clears(hex)) return hex;
   const start = hexToOklch(hex);
   const sign = direction === "deepen" ? -1 : 1;
   for (let k = 1; k <= 200; k++) {
     const candidate = oklchToHex({ ...start, L: start.L + sign * 0.005 * k });
-    if (contrastRatio(candidate, floorHex) >= min) return candidate;
+    if (clears(candidate)) return candidate;
   }
   throw new Error(`No ${direction} step of ${hex} clears ${min}:1 on ${floorHex}`);
 }
@@ -351,8 +374,8 @@ export function readTintUtilities(): { tint: number; tintStrong: number; base: s
 
 /**
  * Composites `token`'s raw color (e.g. `status-success`, `chart-1`, `primary`,
- * `destructive`) over `theme`'s `--popover` at the `bg-tint-*`/`bg-tint-strong-*`
- * percentage read from index.css — the same math `bg-tint-<token>` renders in
+ * `destructive`) over the `bg-tint-*`/`bg-tint-strong-*` base surface at the
+ * percentage, both read from index.css — the same math `bg-tint-<token>` renders in
  * the browser, so a gate comparing against this stays honest if the utility's
  * percentage or base ever changes.
  */
@@ -374,38 +397,4 @@ export function resolveTint(
     throw new Error(`Unknown base surface token ${utilities.base} in ${theme}`);
   }
   return blendOver(rawTokenValue, percent / 100, baseColor);
-}
-
-/**
- * Every `#hex` gradient stop in the light-mode body background, plus each
- * stop composited with each `rgba()` radial overlay at its declared alpha.
- * Overlays are never stacked onto each other: their non-transparent regions
- * don't overlap at their real positions/sizes, so stacking would model a
- * color the page never actually renders.
- */
-export function lightCanvasSamples(): string[] {
-  const css = readFileSync(cssPath(), "utf-8");
-  const match = css.match(
-    /html:not\(\.dark\) body\s*\{\s*background:\s*([\s\S]*?)\s*background-attachment/,
-  );
-  if (!match) {
-    throw new Error("Could not find the light body gradient declaration in index.css");
-  }
-  const declaration = match[1];
-  const stops = Array.from(declaration.matchAll(/#[0-9a-fA-F]{6}/g)).map((m) => m[0]);
-  const overlays = Array.from(declaration.matchAll(/rgba\([^)]*\)/g)).map((m) => m[0]);
-  const samples = new Set<string>(stops);
-  for (const stop of stops) {
-    for (const overlay of overlays) {
-      samples.add(compositeOver(overlay, stop));
-    }
-  }
-  return Array.from(samples);
-}
-
-/** Every `lightCanvasSamples()` result, plus `--background`, with `--card` composited on top. */
-export function lightCardSamples(): string[] {
-  const tokens = readThemeTokens(":root");
-  const canvases = [...lightCanvasSamples(), tokens["background"]];
-  return canvases.map((canvas) => compositeOver(tokens["card"], canvas));
 }

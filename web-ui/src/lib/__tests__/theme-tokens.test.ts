@@ -38,16 +38,16 @@ describe("light :root neutrals equal canonical Rose Pine Dawn", () => {
     ["background", "#faf4ed"],
     ["foreground", "#575279"],
     ["card-foreground", "#575279"],
-    ["popover", "#fffaf3"],
+    ["popover", "#f2e9e1"],
     ["popover-foreground", "#575279"],
-    ["secondary", "#f2e9e1"],
+    ["secondary", "rgba(87,82,121,0.07)"],
     ["secondary-foreground", "#575279"],
-    ["muted", "#f2e9e1"],
-    ["accent", "#f2e9e1"],
+    ["muted", "rgba(87,82,121,0.07)"],
+    ["accent", "rgba(87,82,121,0.07)"],
     ["accent-foreground", "#575279"],
     ["sidebar", "#fffaf3"],
     ["sidebar-foreground", "#575279"],
-    ["sidebar-accent", "#f2e9e1"],
+    ["sidebar-accent", "#f2ebea"],
     ["sidebar-accent-foreground", "#575279"],
     ["input", "#797593"],
   ])("--%s equals canonical Dawn %s", (token, canonical) => {
@@ -132,12 +132,20 @@ describe("toast bridge maps each rich-color type to its matching status token", 
 });
 
 describe("--status-* tokens are pairwise-distinct within a theme", () => {
-  const STATUS_TOKENS = ["status-success", "status-error", "status-info", "status-warning", "status-accent", "status-neutral"];
-
-  it.each([
+  const STATUS_TOKENS = ["status-success", "status-error", "status-info", "status-warning", "status-neutral"];
+  const THEMES = [
     [":root", ":root"],
     [".dark", "\\.dark"],
-  ])("the six --status-* hexes are pairwise-unequal within %s", (_label, selector) => {
+  ];
+
+  // Paused/held is told apart from pending by its pause glyph and status word, not by
+  // colour: giving accent its own hue would share iris with the action colour.
+  it.each(THEMES)("--status-accent equals --status-neutral within %s", (_label, selector) => {
+    const cssBlock = block(selector);
+    expect(tokenValue(cssBlock, "status-accent")).toBe(tokenValue(cssBlock, "status-neutral"));
+  });
+
+  it.each(THEMES)("the other five --status-* hexes are pairwise-unequal within %s", (_label, selector) => {
     const cssBlock = block(selector);
     const values = STATUS_TOKENS.map((token) => tokenValue(cssBlock, token));
     expect(new Set(values).size).toBe(values.length);

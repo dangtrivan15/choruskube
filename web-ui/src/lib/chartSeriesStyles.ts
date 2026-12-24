@@ -37,7 +37,7 @@ export function seriesColor(style: ChartSeriesStyle): string {
 
 /** Raw CSS custom-property names for chart text and the chart's opaque surface — shared by every axis/tooltip/legend. */
 export const CHART_TEXT_TOKEN = "--foreground";
-export const CHART_SURFACE_TOKEN = "--popover";
+export const CHART_SURFACE_TOKEN = "--card";
 
 /** Recharts `tick` prop for an `<XAxis>`/`<YAxis>` — ink text at any font size, instead of a fixed gray. */
 export function chartTickProps(fontSize: number): { fontSize: number; fill: string } {

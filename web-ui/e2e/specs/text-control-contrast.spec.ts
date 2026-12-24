@@ -21,7 +21,7 @@ async function seedTheme(
   await page.context().addCookies([{ name: "theme", value: theme, url: currentBaseURL(testInfo) }]);
 }
 
-const MUTED_FOREGROUND_HEX = { light: "#656083", dark: "#908caa" } as const;
+const MUTED_FOREGROUND_HEX = { light: "#635f7c", dark: "#9b97b5" } as const;
 
 test.describe("text/control contrast — create-git-repo dialog", () => {
   for (const theme of ["light", "dark"] as const) {

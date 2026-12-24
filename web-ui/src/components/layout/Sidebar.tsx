@@ -180,7 +180,7 @@ export default function Sidebar({ onNavigate }: SidebarProps) {
   const showSwitcher = !!organizationSlug && memberships.length > 1;
 
   return (
-    <aside className="flex h-full w-full flex-col border-r border-surface-glass-border bg-surface-glass p-4 backdrop-blur-md">
+    <aside className="flex h-full w-full flex-col bg-sidebar p-4">
       <div className="mb-8">
         <div className="flex items-center gap-2">
           <Logo size={22} />

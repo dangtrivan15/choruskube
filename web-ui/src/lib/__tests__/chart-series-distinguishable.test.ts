@@ -34,9 +34,9 @@ describe("color metrics sanity", () => {
   });
 });
 
-// Charts now render on the opaque --popover surface (CHART_SURFACE_TOKEN) in both themes —
+// Charts now render on the opaque --card surface (CHART_SURFACE_TOKEN) in both themes —
 // see chartTooltipProps()/chartTickProps() in chartSeriesStyles.ts — so series/text contrast
-// is measured against that surface, not against --background/--card.
+// is measured against that surface, not against --background/--popover.
 const THEMES = [
   { theme: "light", selector: ":root" as const },
   { theme: "dark", selector: ".dark" as const },

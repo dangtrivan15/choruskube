@@ -19,7 +19,8 @@ const TOKEN_PROPERTIES: Record<keyof MermaidThemeTokens, string> = {
   background: "--background",
   foreground: "--foreground",
   card: "--card",
-  muted: "--muted",
+  // --muted is a translucent wash; mermaid's cluster and note fills need an opaque tone.
+  muted: "--popover",
   mutedForeground: "--muted-foreground",
   // --border is an 8%-alpha divider (about 1.1:1 on light); --input is the outline token
   // docs/decisions/2026-09-26---01-aa-contrast-text-and-controls.md raised to AA contrast.
