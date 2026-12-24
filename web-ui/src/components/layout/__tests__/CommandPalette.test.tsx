@@ -67,6 +67,8 @@ describe("CommandPalette", () => {
     expect(screen.getByText("Go to Approvals")).toBeInTheDocument();
     expect(screen.getByText("Go to Templates")).toBeInTheDocument();
     expect(screen.getByText("Go to Roadmap")).toBeInTheDocument();
+    expect(screen.getByText("Go to Documentation")).toBeInTheDocument();
+    expect(screen.getByText("Go to Autopilot")).toBeInTheDocument();
   });
 
   it("shows action commands by default", () => {

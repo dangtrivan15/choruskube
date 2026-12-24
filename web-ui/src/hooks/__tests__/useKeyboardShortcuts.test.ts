@@ -115,6 +115,20 @@ describe("useKeyboardShortcuts", () => {
     expect(handlers.onNavigate).toHaveBeenCalledWith("/roadmap");
   });
 
+  it("navigates to /docs on g → d", () => {
+    renderHook(() => useKeyboardShortcuts(handlers));
+    fireKey("g");
+    fireKey("d");
+    expect(handlers.onNavigate).toHaveBeenCalledWith("/docs");
+  });
+
+  it("navigates to /autopilot on g → p", () => {
+    renderHook(() => useKeyboardShortcuts(handlers));
+    fireKey("g");
+    fireKey("p");
+    expect(handlers.onNavigate).toHaveBeenCalledWith("/autopilot");
+  });
+
   it("fires the injected `g o` sequence", () => {
     renderHook(() => useKeyboardShortcuts(handlers));
     fireKey("g");
