@@ -27,10 +27,6 @@ export interface RoadmapLevelInfo {
   Icon: LucideIcon;
   /** Icon-only accent class — never apply to a text word. */
   textClass: string;
-  /** Opaque tint class (`bg-tint-chart-*`) — backdrop-independent, unlike a translucent `/N` modifier. */
-  bgClass: string;
-  /** Border accent class (paired with `/40` opacity). */
-  borderClass: string;
 }
 
 /**
@@ -50,8 +46,6 @@ const LEVEL_INFO: Record<RoadmapLevel, RoadmapLevelInfo> = {
     Icon: Milestone,
     tone: "chart-2",
     textClass: "text-chart-2",
-    bgClass: "bg-tint-chart-2",
-    borderClass: "border-chart-2/40",
   },
   story: {
     label: "Story",
@@ -59,8 +53,6 @@ const LEVEL_INFO: Record<RoadmapLevel, RoadmapLevelInfo> = {
     Icon: BookOpen,
     tone: "chart-3",
     textClass: "text-chart-3",
-    bgClass: "bg-tint-chart-3",
-    borderClass: "border-chart-3/40",
   },
   task: {
     label: "Task",
@@ -68,8 +60,6 @@ const LEVEL_INFO: Record<RoadmapLevel, RoadmapLevelInfo> = {
     Icon: ListTodo,
     tone: "chart-1",
     textClass: "text-chart-1",
-    bgClass: "bg-tint-chart-1",
-    borderClass: "border-chart-1/40",
   },
 };
 

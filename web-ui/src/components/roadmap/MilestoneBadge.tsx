@@ -41,7 +41,7 @@ export default function MilestoneBadge({
       size={size}
       data-testid={dataTestId ?? "milestone-badge"}
       title={milestone.name}
-      className={cn("w-fit min-w-0 shrink", className)}
+      className={cn("min-w-0 shrink", className)}
     >
       <span className="min-w-0 truncate">{milestone.name}</span>
     </Pill>

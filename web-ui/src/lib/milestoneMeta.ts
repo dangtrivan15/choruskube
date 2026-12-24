@@ -10,12 +10,6 @@ export interface MilestoneInfo {
   tone: ChartTone;
   /** Icon-only accent class — never apply to a text word. */
   textClass: string;
-  /** Opaque tint class (`bg-tint-chart-*`) — backdrop-independent, unlike a translucent `/N` modifier. */
-  bgClass: string;
-  /** Border accent class (paired with `/40` opacity). */
-  borderClass: string;
-  /** Solid-fill class for a small leading hue dot beside the (ink) label. */
-  dotClass: string;
 }
 
 /**
@@ -28,11 +22,11 @@ export interface MilestoneInfo {
  * meaning in any one color.
  */
 const PALETTE: Omit<MilestoneInfo, "Icon">[] = [
-  { tone: "chart-1", textClass: "text-chart-1", bgClass: "bg-tint-chart-1", borderClass: "border-chart-1/40", dotClass: "bg-chart-1" },
-  { tone: "chart-2", textClass: "text-chart-2", bgClass: "bg-tint-chart-2", borderClass: "border-chart-2/40", dotClass: "bg-chart-2" },
-  { tone: "chart-3", textClass: "text-chart-3", bgClass: "bg-tint-chart-3", borderClass: "border-chart-3/40", dotClass: "bg-chart-3" },
-  { tone: "chart-4", textClass: "text-chart-4", bgClass: "bg-tint-chart-4", borderClass: "border-chart-4/40", dotClass: "bg-chart-4" },
-  { tone: "chart-5", textClass: "text-chart-5", bgClass: "bg-tint-chart-5", borderClass: "border-chart-5/40", dotClass: "bg-chart-5" },
+  { tone: "chart-1", textClass: "text-chart-1" },
+  { tone: "chart-2", textClass: "text-chart-2" },
+  { tone: "chart-3", textClass: "text-chart-3" },
+  { tone: "chart-4", textClass: "text-chart-4" },
+  { tone: "chart-5", textClass: "text-chart-5" },
 ];
 
 /** Small, non-cryptographic string hash (djb2) — deterministic across renders/reloads. */

@@ -1,5 +1,4 @@
 import { priorityMeta } from "@/lib/priorityMeta";
-import { cn } from "@/lib/utils";
 import { Pill } from "@/components/ui/Pill";
 
 interface PriorityBadgeProps {
@@ -46,7 +45,7 @@ export default function PriorityBadge({
       size={size}
       data-testid={dataTestId ?? `priority-badge-${priority}`}
       title={`${meta.label} priority`}
-      className={cn("w-fit", className)}
+      className={className}
     >
       {meta.label}
     </Pill>

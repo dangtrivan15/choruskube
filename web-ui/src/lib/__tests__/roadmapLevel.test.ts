@@ -13,8 +13,6 @@ describe("roadmapLevelMeta", () => {
     expect(meta.label).toBe(label);
     expect(meta.Icon).toBeDefined();
     expect(meta.textClass).toMatch(/^text-/);
-    expect(meta.bgClass).toMatch(/^bg-/);
-    expect(meta.borderClass).toMatch(/^border-/);
   });
 
   it("gives each level a mutually distinct accent", () => {

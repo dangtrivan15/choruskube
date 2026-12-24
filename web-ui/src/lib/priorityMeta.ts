@@ -27,10 +27,6 @@ export interface PriorityInfo {
   Icon: LucideIcon;
   /** Icon-only accent class — never apply to a text word. */
   textClass: string;
-  /** Opaque tint class (`bg-tint-status-*`) — backdrop-independent, unlike a translucent `/N` modifier. */
-  bgClass: string;
-  /** Border accent class (paired with `/40` opacity). */
-  borderClass: string;
   /** Numeric sort rank: high=3, medium=2, low=1. Higher is more urgent. */
   order: number;
 }
@@ -41,8 +37,6 @@ const PRIORITY_INFO: Record<Priority, PriorityInfo> = {
     Icon: ChevronsUp,
     tone: "error",
     textClass: "text-status-error",
-    bgClass: "bg-tint-status-error",
-    borderClass: "border-status-error/40",
     order: 3,
   },
   medium: {
@@ -50,8 +44,6 @@ const PRIORITY_INFO: Record<Priority, PriorityInfo> = {
     Icon: Equal,
     tone: "warning",
     textClass: "text-status-warning",
-    bgClass: "bg-tint-status-warning",
-    borderClass: "border-status-warning/40",
     order: 2,
   },
   low: {
@@ -59,8 +51,6 @@ const PRIORITY_INFO: Record<Priority, PriorityInfo> = {
     Icon: ChevronsDown,
     tone: "neutral",
     textClass: "text-status-neutral",
-    bgClass: "bg-tint-status-neutral",
-    borderClass: "border-status-neutral/40",
     order: 1,
   },
 };
