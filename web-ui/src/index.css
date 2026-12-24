@@ -271,6 +271,17 @@
   transition: transform var(--dur-toast-in) var(--ease-spring-toast), opacity 400ms ease, height 400ms ease, box-shadow 200ms ease;
 }
 
+/* The rule above outranks sonner's own swipe rule; without this a dragged toast lags the pointer. */
+:root [data-sonner-toaster] [data-sonner-toast][data-swiping='true'] {
+  transition: none;
+}
+
+/* Sonner's collapsed-stack removal rule is (0,5,0) and loads after this sheet, so this one
+   must outrank it. A swiped-out toast is left to sonner's swipe-out keyframes. */
+:root [data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-removed='true'][data-swipe-out='false'] {
+  transition: transform var(--dur-toast-out) var(--ease-out), opacity var(--dur-toast-out) var(--ease-out), height 400ms ease, box-shadow 200ms ease;
+}
+
 :root [data-sonner-toast][data-type='success'] [data-icon] {
   color: var(--status-success);
 }
@@ -302,6 +313,7 @@
   --dur-panel-in: 320ms;
   --dur-panel-out: 180ms;
   --dur-toast-in: 420ms;
+  --dur-toast-out: 180ms;
   --scale-press: 0.97;
   --scale-menu: 0.93;
   --scale-dialog: 0.9;

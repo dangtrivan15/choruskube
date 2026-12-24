@@ -31,6 +31,27 @@ function tokenNames(cssBlock: string): string[] {
   return Array.from(cssBlock.matchAll(/--([a-z0-9-]+):/g)).map((m) => m[1]);
 }
 
+interface CssRule {
+  selector: string;
+  body: string;
+}
+
+/** Flat rules only: a selector of attribute selectors and pseudo-classes, as every toast rule is. */
+function rulesOf(source: string): CssRule[] {
+  const uncommented = source.replace(/\/\*[\s\S]*?\*\//g, "");
+  return Array.from(uncommented.matchAll(/([^{}]+)\{([^{}]*)\}/g)).map((m) => ({ selector: m[1].trim(), body: m[2] }));
+}
+
+const DEFAULT_TOAST_SELECTOR = ":root [data-sonner-toaster] [data-sonner-toast]";
+const toastRules = () => rulesOf(css).filter((r) => r.selector.startsWith(":root [data-sonner-toaster]"));
+const sonnerRules = () =>
+  rulesOf(fs.readFileSync(path.resolve(__dirname, "../../../node_modules/sonner/dist/styles.css"), "utf-8"));
+
+/** The class-column of a selector's specificity: its attribute selectors plus pseudo-classes. */
+function specificity(selector: string): number {
+  return (selector.match(/\[[^\]]*\]|(?<!:):(?!:)[a-z-]+/g) ?? []).length;
+}
+
 describe("light :root neutrals equal canonical Rose Pine Dawn", () => {
   const root = block(":root");
 
@@ -120,6 +141,28 @@ describe("toast bridge maps each rich-color type to its matching status token", 
     const rule = css.match(/:root \[data-sonner-toaster\] \[data-sonner-toast\]\s*\{([^}]*)\}/);
     expect(rule?.[1]).toContain("box-shadow: var(--elevation-overlay)");
     expect(rule?.[1]).toContain("transform var(--dur-toast-in) var(--ease-spring-toast)");
+  });
+
+  it("a toast being swiped is untransitioned, outranking the default toast rule", () => {
+    const rule = toastRules().find((r) => r.selector.includes("[data-swiping='true']"));
+    expect(rule?.body).toMatch(/transition:\s*none/);
+    expect(specificity(rule!.selector)).toBeGreaterThan(specificity(DEFAULT_TOAST_SELECTOR));
+  });
+
+  it("a removed toast exits over --dur-toast-out with ease-out, keeping sonner's height and shadow timings", () => {
+    const rule = toastRules().find((r) => r.selector.includes("[data-removed='true']"));
+    expect(rule?.body).toContain("transform var(--dur-toast-out) var(--ease-out)");
+    expect(rule?.body).toContain("opacity var(--dur-toast-out) var(--ease-out)");
+    expect(rule?.body).toContain("height 400ms ease");
+    expect(rule?.body).toContain("box-shadow 200ms ease");
+  });
+
+  // Sonner appends its sheet after ours at runtime, so a tie loses: only a strictly higher rank wins.
+  it("the removed rule outranks every sonner rule that times a removed toast", () => {
+    const ours = toastRules().find((r) => r.selector.includes("[data-removed='true']"))!;
+    const theirs = sonnerRules().filter((r) => r.selector.includes("[data-removed='true']") && /transition:/.test(r.body));
+    expect(theirs.length).toBeGreaterThan(0);
+    for (const r of theirs) expect(specificity(ours.selector)).toBeGreaterThan(specificity(r.selector));
   });
 
   it.each(TYPES)("has an icon rule using var(--status-%s)", (type, token) => {

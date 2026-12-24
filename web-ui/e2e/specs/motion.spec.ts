@@ -1,6 +1,5 @@
-// The overlays animate through Base UI's data-starting-style / data-ending-style, and reduced
-// motion collapses the scale and shift tokens rather than removing the transitions, so an overlay
-// must still open, close and unmount under both. See
+// Reduced motion collapses the scale and shift tokens but keeps the transitions, so an overlay must
+// still open, close and unmount under both, even when a close interrupts its open. See
 // docs/decisions/2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md.
 import type { Page } from "@playwright/test";
 import { test, expect } from "../fixtures";
@@ -33,13 +32,24 @@ test.describe("overlay motion", () => {
     await expect(dialog).toBeVisible();
     await expect(dialog).not.toHaveAttribute("data-starting-style");
   });
+});
 
-  test("a select toggled twice quickly settles closed with no exit style left behind", async ({ page }) => {
-    await page.goto("/approvals");
-    const trigger = page.getByTestId("sort-dropdown");
-    await trigger.click();
-    await trigger.click();
-    await expect(page.getByRole("listbox")).toHaveCount(0, { timeout: 1000 });
+// A select aligned over its trigger opens without motion, so the interrupted exit is driven through a
+// menu: the run actions menu, which renders on the phone tier only.
+test.describe("menu motion", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("a menu toggled twice quickly settles closed with no exit style left behind", async ({
+    page,
+    runMonitorPage,
+    completedRun,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await runMonitorPage.goto(completedRun.id);
+    await runMonitorPage.actionsMenuTrigger.click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await runMonitorPage.actionsMenuTrigger.click();
+    await expect(page.getByRole("menu")).toHaveCount(0, { timeout: 1000 });
     await expect(page.locator("[data-ending-style]")).toHaveCount(0);
   });
 });

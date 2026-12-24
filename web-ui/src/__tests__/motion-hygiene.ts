@@ -1,10 +1,6 @@
-/**
- * Lexical scanner for motion the design forbids: `transition-all`,
- * tw-animate-css classes, stray `animate-pulse` and `will-change-*`. A
- * helper, not a test file, so Vitest does not collect it;
- * `motion-hygiene.test.ts` and any downstream build that composes this
- * web-ui call `findMotionViolations`.
- */
+/** Scans for motion the design forbids: `transition-all`, tw-animate classes, stray `animate-pulse` and
+ * `will-change-*`. Not a test file, so Vitest skips it; `motion-hygiene.test.ts` and downstream builds
+ * call `findMotionViolations`, so its name and signature are a contract. */
 import fs from "fs";
 import { listScannableFiles } from "./palette-hygiene";
 

@@ -31,6 +31,7 @@ describe("motion tokens", () => {
     ["dur-panel-in", "320ms"],
     ["dur-panel-out", "180ms"],
     ["dur-toast-in", "420ms"],
+    ["dur-toast-out", "180ms"],
     ["scale-press", "0.97"],
     ["scale-menu", "0.93"],
     ["scale-dialog", "0.9"],
@@ -38,7 +39,7 @@ describe("motion tokens", () => {
     ["shift-drawer", "-100%"],
   ])("--%s is %s", (name, v) => expect(prop(motionRoot(), name)).toBe(v));
   it("every exit is faster than its enter", () => {
-    for (const k of ["menu", "dialog", "panel"]) {
+    for (const k of ["menu", "dialog", "panel", "toast"]) {
       expect(parseInt(prop(motionRoot(), `dur-${k}-out`)!)).toBeLessThan(
         parseInt(prop(motionRoot(), `dur-${k}-in`)!),
       );
