@@ -25,7 +25,7 @@ used as-is on fills, lines, dots, rings and other marks.
 **2. Ink tokens are computed, not mixed.** A colour used as text, or as a fill under text, is moved by
 `adjustInkOklch` (`web-ui/src/lib/__tests__/helpers/colorMetrics.ts`): it steps OKLCH lightness by 0.005
 with hue and chroma held, stopping at the first step that clears 4.5:1.
-- The floor is the darkest surface the ink renders on: the overlay tone plus a 7% `--foreground` wash,
+- The floor is the worst-case surface the ink renders on: the overlay tone plus a 7% `--foreground` wash,
   the hovered state of anything floating. Light mode lowers L; dark mode lifts it.
 - `--primary` and `--destructive` are also fills under their own labels, so they must clear 4.5:1 on their
   own 10% tint over base, surface, well and overlay (`LIGHT_OWN_TINT`, `DARK_OWN_TINT`).
@@ -50,16 +50,16 @@ selected-node ring. Card outlines, section separators, panel edges, status badge
 tone and small uppercase section labels do the grouping.
 
 **5. Status tones.** `statusTone` is unchanged except for `accent` (held or paused by a person), which now
-takes neutral's colour and renders a ⏸ glyph (`Pause`, `aria-hidden`) beside its label, as
-`RunStatusBadge` does for paused runs. Colour no longer tells paused from pending; the glyph and label
-do. The `accent` key stays in `StatusTone` and `STATUS_TONE_CLASSES`. The pin that made `--destructive`
-equal `--status-error` is retired: destructive is a deepened ink, status-error stays canonical love, and
-the test asserts they share a hue instead of a hex.
+shares neutral's colour. The paused run badge (`RunStatusBadge`) carries a ⏸ glyph (`Pause`, `aria-hidden`)
+beside its label; the rule for any future paused or held indicator is to carry the glyph beside its word,
+because colour no longer tells paused from pending. The `accent` key stays in `StatusTone` and
+`STATUS_TONE_CLASSES`. The pin that made `--destructive` equal `--status-error` is retired: destructive is a
+deepened ink, status-error stays canonical love, and the test asserts they share a hue instead of a hex.
 
 **6. Tints and charts sit on the surface.** `bg-tint-*` and `bg-tint-strong-*` mix over `--card`, so a
 tint is one solid colour on any tier, and charts render on `--card`.
 
-**7. One focus ring.** A single global `:focus-visible` rule draws a 2px iris outline with a 2px offset.
+**7. One focus ring.** A single global `:focus-visible` rule draws a 2px `--ring` outline (iris in both themes) with a 2px offset.
 Controls do not carry their own ring classes.
 
 **8. Lively motion, in CSS only.** Tokens (`--ease-out`, `--ease-drawer`, `--ease-spring`, and the
@@ -67,9 +67,13 @@ Controls do not carry their own ring classes.
 `motion-sheet`, `motion-drawer`, `motion-breathe` and others) live in `web-ui/src/index.css`, keyed on Base
 UI's `data-starting-style` and `data-ending-style`, so opening animates as well as closing.
 - Exit is always faster than enter.
-- Only `transform`, `opacity` and `filter` animate; a colour transition is allowed for hover feedback.
-- Keyboard-initiated actions do not animate, and the command palette never does.
-- Under `prefers-reduced-motion`, translate, scale, lift and blur go to zero and opacity fades stay.
+- Only `transform`, `opacity` and `filter` animate; a colour transition is allowed for hover feedback. The
+  toast rule restates sonner's own transition list (it also moves `height` and `box-shadow`), changing only
+  the transform easing.
+- Keyboard-initiated actions do not animate. Today that covers the command palette, and it covers any
+  keyboard-driven navigation motion added later.
+- Under `prefers-reduced-motion`, the `--scale-*` and `--shift-*` tokens go to neutral and `motion-breathe`
+  stops; opacity fades stay. Any future lift or blur token joins that block.
 - `web-ui/src/__tests__/motion-hygiene.ts` fails the build on `transition-all`, `will-change`, tw-animate
   classes, and `animate-pulse` outside the skeleton.
 
@@ -86,7 +90,8 @@ UI's `data-starting-style` and `data-ending-style`, so opening animates as well 
 - **A surface-tone panel with a shadow in place of the overlay tone.** Shadows vanish against a dark
   background, so the panel would lose its edge in dark mode; a distinct tone survives in both.
 - **The Crisp motion style.** Shorter, scale-free transitions were the recommendation, but the owner chose
-  Lively: spring dialogs and toasts, staggered entries and hover lift.
+  Lively's character: springs on dialogs and toasts, and longer, softer timings. Staggered entries and hover
+  lift are the style later page work follows, not something shipped here.
 
 ## Consequences
 
