@@ -4,6 +4,8 @@ import { useAuth } from "@/components/AuthProvider";
 import { useGitHubCredential } from "@/hooks/useGitHubCredential";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Field, fieldHintId } from "@/components/ui/field";
+import { Checkbox } from "@/components/ui/checkbox";
 import RuntimeSelect from "@/components/projects/RuntimeSelect";
 import StatusCallout from "@/components/ui/StatusCallout";
 import {
@@ -99,118 +101,87 @@ export default function CreateGitRepoDialog({ open, onOpenChange }: Props) {
             </StatusCallout>
           )}
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="repo-url" className="text-sm font-medium">
-              Repository URL <span className="text-destructive">*</span>
-            </label>
+          <Field label="Repository URL" htmlFor="repo-url" required>
             <Input
               id="repo-url"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://github.com/org/repo"
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="repo-branch" className="text-sm font-medium">
-              Default Branch
-            </label>
+          <Field label="Default Branch" htmlFor="repo-branch">
             <Input
               id="repo-branch"
               value={defaultBranch}
               onChange={(e) => setDefaultBranch(e.target.value)}
               placeholder="main"
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="repo-test-command" className="text-sm font-medium">
-              Test Command
-            </label>
+          <Field label="Test Command" htmlFor="repo-test-command">
             <Input
               id="repo-test-command"
               value={testCommand}
               onChange={(e) => setTestCommand(e.target.value)}
               placeholder="npm test"
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="repo-image" className="text-sm font-medium">
-              Agent Image
-            </label>
+          <Field label="Agent Image" htmlFor="repo-image">
             <Input
               id="repo-image"
               value={agentImage}
               onChange={(e) => setAgentImage(e.target.value)}
               placeholder="agent:latest"
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="repo-runtime" className="text-sm font-medium">
-              Agent runtime
-            </label>
+          <Field label="Agent runtime" htmlFor="repo-runtime">
             <RuntimeSelect id="repo-runtime" value={runtime} onChange={setRuntime} />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="repo-agent-memory" className="text-sm font-medium">
-              Agent memory request
-            </label>
+          <Field label="Agent memory request" htmlFor="repo-agent-memory"
+            description="Memory reserved for the agent container, e.g. 1792Mi. Its limit is 1.4× this. A deployment that caps requests allows at most its default.">
             <Input
               id="repo-agent-memory"
+              aria-describedby={fieldHintId("repo-agent-memory")}
               value={agentMemoryRequest}
               onChange={(e) => setAgentMemoryRequest(e.target.value)}
               placeholder="deployment default"
             />
-            <p className="text-xs text-muted-foreground">
-              Memory reserved for the agent container, e.g. 1792Mi. Its limit is 1.4× this. A deployment that caps requests allows at most its default.
-            </p>
-          </div>
+          </Field>
 
-          <div className="flex items-center gap-2">
-            <input
+          <Field label="Enable Docker-in-Docker" htmlFor="repo-docker" orientation="horizontal">
+            <Checkbox
               id="repo-docker"
-              type="checkbox"
               checked={enableDocker}
               onChange={(e) => setEnableDocker(e.target.checked)}
-              className="size-4 rounded border"
             />
-            <label htmlFor="repo-docker" className="text-sm font-medium">
-              Enable Docker-in-Docker
-            </label>
-          </div>
+          </Field>
 
           {enableDocker && (
-            <div className="flex flex-col gap-1">
-              <label htmlFor="repo-dind-image" className="text-sm font-medium">
-                Custom dind image
-              </label>
+            <Field label="Custom dind image" htmlFor="repo-dind-image">
               <Input
                 id="repo-dind-image"
                 value={dindImage}
                 onChange={(e) => setDindImage(e.target.value)}
                 placeholder="dind:latest"
               />
-            </div>
+            </Field>
           )}
 
           {enableDocker && (
-            <div className="flex flex-col gap-1">
-              <label htmlFor="repo-dind-memory" className="text-sm font-medium">
-                Dind memory request
-              </label>
+            <Field label="Dind memory request" htmlFor="repo-dind-memory"
+              description="Memory reserved for the dind sidecar, e.g. 2Gi. Its limit is 1.4× this. A deployment that caps requests allows at most its default.">
               <Input
                 id="repo-dind-memory"
+                aria-describedby={fieldHintId("repo-dind-memory")}
                 value={dindMemoryRequest}
                 onChange={(e) => setDindMemoryRequest(e.target.value)}
                 placeholder="deployment default"
               />
-              <p className="text-xs text-muted-foreground">
-                Memory reserved for the dind sidecar, e.g. 2Gi. Its limit is 1.4× this. A deployment that caps requests allows at most its default.
-              </p>
-            </div>
+            </Field>
           )}
 
         </DialogBody>

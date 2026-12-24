@@ -1,3 +1,5 @@
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field, fieldHintId } from "@/components/ui/field";
 import RepoDependencyGraph from "@/components/repo-groups/RepoDependencyGraph";
 import type { RepoGroupMember, RepoGroupTestScopeRequest } from "@/lib/types";
 
@@ -17,22 +19,20 @@ export default function RepoGroupTestScopeSection({ members, value, onChange, er
   return (
     <section className="flex flex-col gap-2">
       <h3 className="text-sm font-medium">Testing</h3>
-      <div className="flex items-center gap-2">
-        <input
+      <Field
+        label="Test only affected repos"
+        htmlFor="repo-group-affected-only"
+        orientation="horizontal"
+        description="Runs a repo's tests only when the run changed it or a repo it depends on."
+      >
+        <Checkbox
           id="repo-group-affected-only"
-          type="checkbox"
           role="switch"
+          aria-describedby={fieldHintId("repo-group-affected-only")}
           checked={value.affectedOnly}
           onChange={(e) => onChange({ ...value, affectedOnly: e.target.checked })}
-          className="size-4 rounded border"
         />
-        <label htmlFor="repo-group-affected-only" className="text-sm font-medium">
-          Test only affected repos
-        </label>
-      </div>
-      <p className="text-xs text-muted-foreground">
-        Runs a repo's tests only when the run changed it or a repo it depends on.
-      </p>
+      </Field>
 
       {value.affectedOnly &&
         (members.length < 2 ? (

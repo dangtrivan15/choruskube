@@ -10,6 +10,7 @@ import { isAlertKind, remarkAlerts, type AlertKind } from "@/lib/markdownAlerts"
 import { escapeMermaidSemicolons, quoteSequenceParticipantAliases } from "@/lib/mermaid";
 import { mermaidThemeConfig, readMermaidThemeTokens, withDiffStrokes } from "@/lib/mermaidTheme";
 import { useTheme } from "@/hooks/useTheme";
+import { Checkbox } from "@/components/ui/checkbox";
 import type { StatusTone } from "@/lib/statusColors";
 
 const BASE_MERMAID_CONFIG = {
@@ -469,14 +470,8 @@ function buildMarkdownComponents(
     del: ({ children }) => <del className="line-through">{children}</del>,
 
     // Task lists (GFM)
-    input: ({ checked, ...props }) => (
-      <input
-        type="checkbox"
-        checked={checked}
-        readOnly
-        className="mr-1 align-middle"
-        {...props}
-      />
+    input: ({ checked, type: _type, ...props }) => (
+      <Checkbox checked={checked} readOnly className="mr-1" {...props} />
     ),
   };
 }

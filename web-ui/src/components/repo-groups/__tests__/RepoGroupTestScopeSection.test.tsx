@@ -30,6 +30,14 @@ describe("RepoGroupTestScopeSection", () => {
     expect(screen.queryByTestId("repo-dependency-graph")).not.toBeInTheDocument();
   });
 
+  it("namesTheSwitchAndPointsItAtTheHint", () => {
+    render(<RepoGroupTestScopeSection members={members} value={on} onChange={vi.fn()} />);
+
+    const sw = screen.getByRole("switch", { name: "Test only affected repos" });
+    expect(sw).toBeChecked();
+    expect(sw).toHaveAttribute("aria-describedby", "repo-group-affected-only-hint");
+  });
+
   it("togglingOnCallsOnChange", async () => {
     const onChange = vi.fn();
     const user = userEvent.setup();

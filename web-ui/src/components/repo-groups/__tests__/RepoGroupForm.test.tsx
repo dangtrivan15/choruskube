@@ -19,6 +19,16 @@ const availableRepos = [
 ];
 
 describe("RepoGroupForm", () => {
+  it("clicking a member's label toggles its checkbox", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<RepoGroupForm availableRepos={availableRepos} onSubmit={vi.fn()} />);
+
+    await user.click(screen.getByText("r2"));
+    expect(screen.getByLabelText(/r2/i)).toBeChecked();
+    await user.click(screen.getByText("r2"));
+    expect(screen.getByLabelText(/r2/i)).not.toBeChecked();
+  });
+
   it("save is disabled until at least one member is selected", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
