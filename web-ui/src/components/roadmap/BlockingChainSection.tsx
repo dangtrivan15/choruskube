@@ -8,7 +8,7 @@ interface Props {
   chain: BlockingChainResponse | undefined;
   isLoading: boolean;
   isError?: boolean;
-  onRetry?: () => void;
+  onRetry?: () => unknown;
 }
 
 /**

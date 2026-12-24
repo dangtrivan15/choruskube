@@ -98,7 +98,7 @@ export default function TaskBoardPage() {
       <ListState
         status={listStatus(boardQuery, false)}
         error="Failed to load the board."
-        onRetry={() => void refetch()}
+        onRetry={() => refetch()}
         loading={
           <div className="mt-4 flex flex-1 gap-4">
             {COLUMNS.map((c) => (

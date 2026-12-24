@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { ListState, InlineLoading, listStatus } from "../ListState";
+import { ListState, InlineLoading, TableErrorRow, listStatus } from "../ListState";
 
 const empty = { title: "Nothing", "data-testid": "empty" };
 
@@ -54,6 +54,63 @@ describe("ListState", () => {
     rerender(<ListState status="loading" empty={empty} loading={<i data-testid="custom" />} />);
     expect(screen.getByTestId("custom")).toBeInTheDocument();
     expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0);
+  });
+});
+
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe("Retry feedback", () => {
+  it("reads Retrying… and is disabled while the returned promise is pending", async () => {
+    const retry = deferred();
+    const onRetry = vi.fn(() => retry.promise);
+    render(<ListState status="error" onRetry={onRetry} />);
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Retrying…" }));
+    expect(onRetry).toHaveBeenCalledOnce();
+    retry.resolve();
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeEnabled();
+  });
+
+  it("reads Retry again once the returned promise rejects", async () => {
+    const retry = deferred();
+    render(<ListState status="error" onRetry={() => retry.promise} />);
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+    retry.reject(new Error("still down"));
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeEnabled();
+  });
+
+  it("stays on Retry when onRetry returns nothing", async () => {
+    const onRetry = vi.fn();
+    render(<ListState status="error" onRetry={onRetry} />);
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+  });
+
+  it("is the same in a table error row", async () => {
+    const retry = deferred();
+    render(
+      <table>
+        <tbody>
+          <TableErrorRow colSpan={3} message="Failed to load runs." onRetry={() => retry.promise} />
+        </tbody>
+      </table>,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Failed to load runs.");
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+    retry.resolve();
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeEnabled();
   });
 });
 

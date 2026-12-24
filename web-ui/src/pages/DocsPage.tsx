@@ -25,7 +25,7 @@ function DocsListView() {
             </div>
           }
           error="Failed to load documentation. Please try again."
-          onRetry={() => void refetch()}
+          onRetry={() => refetch()}
           empty={{ title: "No documentation pages found." }}
         >
           <ul className="space-y-2">

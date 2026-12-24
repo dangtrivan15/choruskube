@@ -186,7 +186,7 @@ export default function StoryDetailPage() {
               <Skeleton key={i} className="h-14 w-full mb-2" />
             ))}
             error="Failed to load the Tasks."
-            onRetry={() => void refetchTasks()}
+            onRetry={() => refetchTasks()}
             empty={{
               variant: "block",
               "data-testid": "task-list-empty",

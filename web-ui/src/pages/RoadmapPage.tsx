@@ -164,7 +164,7 @@ export default function RoadmapPage() {
             </>
           }
           error="Failed to load epics."
-          onRetry={() => void refetch()}
+          onRetry={() => refetch()}
           empty={{
             title: (
             readyOnly && priority ? (

@@ -53,7 +53,7 @@ export default function TaskListPage() {
             </>
           }
           error="Failed to load tasks."
-          onRetry={() => void refetch()}
+          onRetry={() => refetch()}
           empty={{ title: "No tasks yet. Open a Story to create one.", "data-testid": "task-list-empty" }}
         >
         {tasks?.map((task) => {

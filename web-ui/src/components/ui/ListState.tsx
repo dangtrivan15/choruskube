@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import EmptyState, { type EmptyStateProps } from "@/components/ui/EmptyState";
@@ -39,11 +39,48 @@ export function InlineLoading({
   );
 }
 
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return typeof value === "object" && value !== null && "then" in value && typeof value.then === "function";
+}
+
+// An errored query stays errored while its refetch backs off, so only this button can show
+// that a retry is running: it waits on whatever promise onRetry returns.
+function ErrorWithRetry({
+  message,
+  onRetry,
+  "data-testid": testId,
+}: {
+  message: string;
+  onRetry?: () => unknown;
+  "data-testid"?: string;
+}) {
+  const [retrying, setRetrying] = useState(false);
+
+  function retry() {
+    const result = onRetry?.();
+    if (!isThenable(result)) return;
+    setRetrying(true);
+    const settle = () => setRetrying(false);
+    result.then(settle, settle);
+  }
+
+  return (
+    <div className="space-y-2" data-testid={testId}>
+      <ErrorAlert message={message} />
+      {onRetry && (
+        <Button variant="ghost" size="sm" disabled={retrying} onClick={retry}>
+          {retrying ? "Retrying…" : "Retry"}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export interface ListStateProps {
   status: ListStatus;
   loading?: ReactNode;
   error?: string;
-  onRetry?: () => void;
+  onRetry?: () => unknown;
   errorTestId?: string;
   // Omit when an empty list shows nothing at all.
   empty?: EmptyStateProps;
@@ -58,18 +95,11 @@ export function TableErrorRow({
 }: {
   colSpan: number;
   message: string;
-  onRetry?: () => void;
+  onRetry?: () => unknown;
 }) {
   return (
     <TableEmptyRow colSpan={colSpan}>
-      <div className="space-y-2">
-        <ErrorAlert message={message} />
-        {onRetry && (
-          <Button variant="ghost" size="sm" onClick={onRetry}>
-            Retry
-          </Button>
-        )}
-      </div>
+      <ErrorWithRetry message={message} onRetry={onRetry} />
     </TableEmptyRow>
   );
 }
@@ -95,16 +125,7 @@ export function ListState({
     );
   }
   if (status === "error") {
-    return (
-      <div className="space-y-2" data-testid={errorTestId}>
-        <ErrorAlert message={error} />
-        {onRetry && (
-          <Button variant="ghost" size="sm" onClick={onRetry}>
-            Retry
-          </Button>
-        )}
-      </div>
-    );
+    return <ErrorWithRetry message={error} onRetry={onRetry} data-testid={errorTestId} />;
   }
   if (status === "empty") return empty ? <EmptyState {...empty} /> : null;
   return <>{children}</>;

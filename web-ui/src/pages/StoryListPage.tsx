@@ -56,7 +56,7 @@ export default function StoryListPage() {
             </>
           }
           error="Failed to load stories."
-          onRetry={() => void refetch()}
+          onRetry={() => refetch()}
           empty={{ title: "No stories yet. Open an Epic to create one.", "data-testid": "story-list-empty" }}
         >
         {stories?.map((story) => (

@@ -367,7 +367,7 @@ export default function RoadmapGraphDetailPanel({
           chain={chainQuery.data}
           isLoading={chainQuery.isLoading}
           isError={chainQuery.isError}
-          onRetry={() => void chainQuery.refetch()}
+          onRetry={() => chainQuery.refetch()}
         />
       )}
     </div>

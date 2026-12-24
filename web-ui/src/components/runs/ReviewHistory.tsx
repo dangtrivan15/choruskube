@@ -56,7 +56,7 @@ export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) 
         status={status === "ready" ? "empty" : status}
         loading={<InlineLoading label="Loading review history..." />}
         error="Failed to load review history."
-        onRetry={() => void refetch()}
+        onRetry={() => refetch()}
         empty={{ variant: "inline", className: "py-2", title: "No prior reviews for this loop group." }}
       />
     );

@@ -75,7 +75,7 @@ export default function ApprovalsPage() {
           </div>
         }
         error="Failed to load pending approvals. Please try again."
-        onRetry={() => void refetch()}
+        onRetry={() => refetch()}
         empty={{
           icon: <CheckCircle className="h-10 w-10" />,
           title: "No pending approvals",

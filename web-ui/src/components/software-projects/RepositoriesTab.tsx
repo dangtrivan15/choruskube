@@ -122,7 +122,7 @@ export default function RepositoriesTab() {
             </TableRow>
           ))}
           {status === "error" && (
-            <TableErrorRow colSpan={100} message="Failed to load git repos." onRetry={() => void refetch()} />
+            <TableErrorRow colSpan={100} message="Failed to load git repos." onRetry={() => refetch()} />
           )}
           {status === "empty" && (
             <TableEmptyRow colSpan={100}>No git repos registered yet. Click "New Repo" to add one.</TableEmptyRow>

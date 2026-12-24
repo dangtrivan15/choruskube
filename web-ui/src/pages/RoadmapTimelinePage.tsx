@@ -78,7 +78,7 @@ export default function RoadmapTimelinePage() {
           <ListState
             status={listStatus({ isLoading, isError, data }, !data || data.epics.length === 0)}
             error="Failed to load epics."
-            onRetry={() => void refetch()}
+            onRetry={() => refetch()}
             empty={{
               title: "No epics yet. Create one from the Roadmap list to see it on the timeline.",
               "data-testid": "roadmap-timeline-empty",

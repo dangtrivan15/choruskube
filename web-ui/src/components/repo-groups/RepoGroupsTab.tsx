@@ -199,7 +199,7 @@ export default function RepoGroupsTab() {
             );
           })}
           {status === "error" && (
-            <TableErrorRow colSpan={100} message="Failed to load repo groups." onRetry={() => void refetch()} />
+            <TableErrorRow colSpan={100} message="Failed to load repo groups." onRetry={() => refetch()} />
           )}
           {status === "empty" && (
             <TableEmptyRow colSpan={100}>No repo groups yet. Click "New Group" to create one.</TableEmptyRow>

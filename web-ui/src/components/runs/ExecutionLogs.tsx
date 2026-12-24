@@ -33,7 +33,7 @@ export default function ExecutionLogs({
         status={status === "ready" ? "empty" : status}
         loading={<InlineLoading label="Loading logs..." />}
         error="Failed to load logs."
-        onRetry={() => void refetch()}
+        onRetry={() => refetch()}
         empty={{ variant: "inline", className: "py-4 text-center", title: "No logs available." }}
       />
     );

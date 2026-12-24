@@ -273,7 +273,7 @@ export default function EpicDetailPage() {
               <Skeleton key={i} className="h-14 w-full mb-2" />
             ))}
             error="Failed to load the Stories."
-            onRetry={() => void refetchStories()}
+            onRetry={() => refetchStories()}
             empty={{
               variant: "block",
               "data-testid": "story-list-empty",

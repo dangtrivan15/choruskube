@@ -10,7 +10,7 @@ interface Props {
   runs: RunSummary[] | undefined;
   isLoading: boolean;
   isError?: boolean;
-  onRetry?: () => void;
+  onRetry?: () => unknown;
 }
 
 /**

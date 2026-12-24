@@ -226,7 +226,7 @@ export default function MilestonesPage() {
             );
           })}
           {status === "error" && (
-            <TableErrorRow colSpan={100} message="Failed to load milestones." onRetry={() => void refetch()} />
+            <TableErrorRow colSpan={100} message="Failed to load milestones." onRetry={() => refetch()} />
           )}
           {status === "empty" && (
             <TableEmptyRow colSpan={100} data-testid="milestone-list-empty">

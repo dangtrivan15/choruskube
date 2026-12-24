@@ -37,7 +37,7 @@ export default function StoryTaskChecklist({ runId }: { runId: string }) {
       }
       error="Failed to load the Story's Tasks."
       errorTestId="story-task-checklist-error"
-      onRetry={() => void refetch()}
+      onRetry={() => refetch()}
       empty={{
         variant: "inline",
         "data-testid": "story-task-checklist-empty",
