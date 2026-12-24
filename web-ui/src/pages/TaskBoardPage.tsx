@@ -15,7 +15,8 @@ import type { TaskResponse } from "@/lib/types";
 import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
-import TaskBoardColumn from "@/components/roadmap/TaskBoardColumn";
+import TaskBoardCard from "@/components/roadmap/TaskBoardCard";
+import { BoardColumn } from "@/components/ui/Board";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
 
 const TASK_STARTS_WITH_STORY_RUN =
@@ -110,12 +111,17 @@ export default function TaskBoardPage() {
         <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
           <div data-testid="task-board" className="mt-4 flex flex-1 gap-4 overflow-x-auto">
             {COLUMNS.map((c) => (
-              <TaskBoardColumn
+              <BoardColumn
                 key={c.status}
-                status={c.status}
-                label={c.label}
-                tasks={byStatus[c.status]}
-              />
+                id={c.status}
+                title={c.label}
+                count={byStatus[c.status].length}
+                emptyTitle="No tasks"
+              >
+                {byStatus[c.status].map((task) => (
+                  <TaskBoardCard key={task.id} task={task} />
+                ))}
+              </BoardColumn>
             ))}
           </div>
         </DndContext>
