@@ -536,4 +536,58 @@ describe("RunListTable", () => {
 
     expect(screen.queryByText("my-repo")).not.toBeInTheDocument();
   });
+
+  it("keeps the cached mobile cards without an alert when a refetch fails", () => {
+    mockUseMobileBreakpoint.mockReturnValue(true);
+    const runs = [
+      {
+        id: "abcdef12-3456-7890-abcd-ef1234567890",
+        templateName: "My Template",
+        name: "Cached Run",
+        status: "running",
+        startedAt: null,
+        completedAt: null,
+        createdAt: "2026-03-01T09:59:00Z",
+      },
+    ];
+    mockUseRuns.mockReturnValue({
+      data: { content: runs, totalElements: 1, totalPages: 1, number: 0, size: 20, first: true, last: true, empty: false },
+      isLoading: false,
+      isError: true,
+      error: new Error("Network error"),
+    });
+    renderWithProviders(<RunListTable />);
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByTestId("run-card")).toHaveTextContent("Cached Run");
+  });
+
+  it("offers Retry on a failed mobile load", async () => {
+    mockUseMobileBreakpoint.mockReturnValue(true);
+    const refetch = vi.fn();
+    mockUseRuns.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new Error("Network error"),
+      refetch,
+    });
+    renderWithProviders(<RunListTable />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Failed to load runs: Network error");
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(refetch).toHaveBeenCalledOnce();
+  });
+
+  it("renders the desktop error as an alert with the same text", () => {
+    mockUseRuns.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new Error("Network error"),
+    });
+    renderWithProviders(<RunListTable />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Failed to load runs: Network error");
+  });
 });

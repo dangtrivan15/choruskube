@@ -87,10 +87,28 @@ describe("UsageDashboard", () => {
   });
 
   it("handles error state", () => {
-    mockUseUsageSummary.mockReturnValue({ data: undefined, isLoading: false, error: new Error("fail") });
+    mockUseUsageSummary.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new Error("fail"),
+    });
     renderWithProviders(<UsageDashboard />);
 
     expect(screen.getByText("Failed to load usage data.")).toBeInTheDocument();
+  });
+
+  it("keeps showing the cached usage when a poll fails", () => {
+    mockUseUsageSummary.mockReturnValue({
+      data: defaultUsageData,
+      isLoading: false,
+      isError: true,
+      error: new Error("fail"),
+    });
+    renderWithProviders(<UsageDashboard />);
+
+    expect(screen.queryByText("Failed to load usage data.")).not.toBeInTheDocument();
+    expect(screen.getByText("Concurrent Runs")).toBeInTheDocument();
   });
 
   it("renders cluster resources section", () => {

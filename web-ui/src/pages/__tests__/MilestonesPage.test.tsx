@@ -167,4 +167,14 @@ describe("MilestonesPage", () => {
     expect(await screen.findByText("Overdue Epic")).toBeInTheDocument();
     expect(screen.getByTestId("milestone-at-risk-item")).toHaveTextContent("EPIC");
   });
+
+  it("says the load failed, with Retry, and never the empty copy, when the listing errors", async () => {
+    mockApi.getPage.mockRejectedValue(new Error("boom"));
+
+    renderWithProviders(<MilestonesPage />);
+
+    await waitFor(() => expect(screen.getByText("Failed to load milestones.")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByTestId("milestone-list-empty")).not.toBeInTheDocument();
+  });
 });

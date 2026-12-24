@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { Dialog, DialogContent, DialogFooter, DialogTitle } from "../dialog";
+import { Dialog, DialogBody, DialogContent, DialogError, DialogFooter, DialogTitle } from "../dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "../select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../tooltip";
@@ -131,5 +131,27 @@ describe("overlay primitives sit on the overlay tier", () => {
     expect(popup.className).not.toMatch(LEGACY);
     const backdrop = document.querySelector(".bg-backdrop")!;
     expect(backdrop.className).not.toContain("motion-");
+  });
+});
+
+describe("dialog body and error blocks", () => {
+  it("DialogBody scrolls and DialogError alerts", () => {
+    render(
+      <Dialog open>
+        <DialogContent>
+          <DialogTitle>t</DialogTitle>
+          <DialogBody>body</DialogBody>
+          <DialogError>boom</DialogError>
+        </DialogContent>
+      </Dialog>
+    );
+    const body = document.querySelector('[data-slot="dialog-body"]')!;
+    for (const t of ["-mx-4", "flex", "min-h-0", "flex-1", "flex-col", "gap-4", "overflow-y-auto", "px-4", "py-2"]) {
+      expect(body.className).toContain(t);
+    }
+    const err = screen.getByRole("alert");
+    expect(err).toHaveTextContent("boom");
+    expect(err).toHaveAttribute("data-slot", "dialog-error");
+    expect(err.className).toContain("text-destructive");
   });
 });

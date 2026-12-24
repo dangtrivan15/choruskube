@@ -305,6 +305,32 @@ describe("StoryDetailPage", () => {
     expect(screen.getByText(/No tasks yet/)).toBeInTheDocument();
   });
 
+  it("renders exactly one task-list-empty with the no-tasks copy", () => {
+    mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
+    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<StoryDetailPage />);
+    expect(screen.getAllByTestId("task-list-empty")).toHaveLength(1);
+    expect(screen.getByTestId("task-list-empty")).toHaveTextContent("No tasks yet.");
+  });
+
+  it("renders exactly one task-list-empty with the filter copy when filtered to none", async () => {
+    mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
+    mockUseTasks.mockReturnValue({ data: [makeTask({ readiness: "BLOCKED" })], isLoading: false });
+    renderWithProviders(<StoryDetailPage />);
+    expect(screen.queryByTestId("task-list-empty")).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByTestId("ready-to-start-toggle"));
+    expect(screen.getAllByTestId("task-list-empty")).toHaveLength(1);
+    expect(screen.getByTestId("task-list-empty")).toHaveTextContent("No tasks are ready to start.");
+  });
+
+  it("says the Tasks failed to load instead of showing the empty copy", () => {
+    mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
+    mockUseTasks.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch: vi.fn() });
+    renderWithProviders(<StoryDetailPage />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Failed to load tasks.");
+    expect(screen.queryByTestId("task-list-empty")).not.toBeInTheDocument();
+  });
+
   // --- "Ready to start" filter (client-side, over already-fetched data) ---
 
   it("toggling the filter hides BLOCKED task rows without re-parameterizing useTasks", async () => {

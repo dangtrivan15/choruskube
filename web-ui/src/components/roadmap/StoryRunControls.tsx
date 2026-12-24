@@ -12,6 +12,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogError,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -167,14 +168,13 @@ export default function StoryRunControls({ story }: { story: StoryResponse }) {
           )}
           <DialogFooter>
             {(startRun.isError || rollOut.isError) && (
-              <p
+              <DialogError
                 data-testid="story-start-run-error"
-                className="text-sm text-destructive mr-auto"
               >
                 {startRun.isError
                   ? apiErrorMessage(startRun.error, "Failed to start the story run.")
                   : apiErrorMessage(rollOut.error, "Failed to roll out the story.")}
-              </p>
+              </DialogError>
             )}
             <Button variant="ghost" onClick={close}>
               Cancel

@@ -12,7 +12,7 @@ import { useRunStoryTasks } from "@/hooks/useStoryRuns";
 const mockUse = useRunStoryTasks as ReturnType<typeof vi.fn>;
 
 function mockTasks(data: StoryRunTaskResponse[] | undefined, isLoading = false, isError = false) {
-  mockUse.mockReturnValue({ data, isLoading, isError });
+  mockUse.mockReturnValue({ data, isLoading, isError, refetch: vi.fn() });
 }
 
 function row(state: StoryTaskState, overrides: Partial<StoryRunTaskResponse> = {}): StoryRunTaskResponse {
@@ -56,6 +56,13 @@ describe("StoryTaskChecklist", () => {
     renderWithProviders(<StoryTaskChecklist runId="r1" />);
     expect(screen.getByTestId("story-task-checklist-error")).toHaveTextContent("Failed to load");
     expect(screen.queryByTestId("story-task-checklist-loading")).toBeNull();
+  });
+
+  it("announces the failure as an alert with a Retry", () => {
+    mockTasks(undefined, false, true);
+    renderWithProviders(<StoryTaskChecklist runId="r1" />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Failed to load the Story's Tasks.");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
   it("explains an empty set", () => {

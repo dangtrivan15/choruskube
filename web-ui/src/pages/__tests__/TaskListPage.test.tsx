@@ -108,4 +108,14 @@ describe("TaskListPage", () => {
     expect(screen.getByTestId("roadmap-view-board")).toHaveAttribute("href", "/roadmap/board/tasks");
     expect(screen.queryByTestId("roadmap-view-timeline")).not.toBeInTheDocument();
   });
+
+  it("says the load failed, with Retry, and never the empty copy, when the listing errors", async () => {
+    mockApi.getPage.mockRejectedValue(new Error("boom"));
+
+    renderWithProviders(<TaskListPage />);
+
+    await waitFor(() => expect(screen.getByText("Failed to load tasks.")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByTestId("task-list-empty")).not.toBeInTheDocument();
+  });
 });

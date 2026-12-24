@@ -1,4 +1,5 @@
 import { useDroppable } from "@dnd-kit/core";
+import EmptyState from "@/components/ui/EmptyState";
 import type { BoardLane } from "@/lib/boardLanes";
 import type { StoryResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -49,12 +50,11 @@ export default function StoryBoardColumn({ lane, label, stories }: Props) {
           <StoryBoardCard key={story.id} story={story} />
         ))}
         {stories.length === 0 && (
-          <div
+          <EmptyState
+            variant="compact"
             data-testid={`board-column-empty-${lane}`}
-            className="rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground"
-          >
-            No stories
-          </div>
+            title="No stories"
+          />
         )}
       </div>
     </div>

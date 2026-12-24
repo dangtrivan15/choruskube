@@ -22,7 +22,8 @@ describe("ExecutionLogs", () => {
       <ExecutionLogs runId="r1" nodeExecId="e1" isActive={true} />
     );
 
-    expect(screen.getByText("Loading logs...")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Loading logs...");
+    expect(screen.getByRole("status")).toHaveClass("justify-center");
   });
 
   it("shows empty state when no logs", () => {

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { Card } from "../card";
-import { Table, TableBody, TableRow, TableCell } from "../table";
+import { Table, TableBody, TableEmptyRow, TableRow, TableCell } from "../table";
 
 describe("Card", () => {
   it("is a borderless well", () => {
@@ -29,5 +29,24 @@ describe("TableRow", () => {
     expect(tokens).toContain("data-[state=selected]:bg-wash");
     expect(tokens).not.toContain("data-[state=selected]:bg-wash-strong");
     expect(tokens).not.toContain("border-b");
+  });
+});
+
+describe("TableEmptyRow", () => {
+  it("spans the table, keeps its test id and centres muted copy", () => {
+    render(
+      <Table>
+        <TableBody>
+          <TableEmptyRow colSpan={5} data-testid="empty-cell">
+            Nothing here
+          </TableEmptyRow>
+        </TableBody>
+      </Table>,
+    );
+    const cell = screen.getByTestId("empty-cell");
+    expect(cell).toHaveAttribute("colspan", "5");
+    expect(cell).toHaveTextContent("Nothing here");
+    expect(cell.className).toContain("h-24");
+    expect(cell.className).toContain("text-center");
   });
 });

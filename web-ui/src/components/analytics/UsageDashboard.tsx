@@ -1,5 +1,6 @@
 import { useCurrentOrg } from "@/hooks/useCurrentOrg";
 import { useUsageSummary } from "@/hooks/useUsage";
+import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import { STATUS_TONE_CLASSES } from "@/lib/statusColors";
 import StatusCallout from "@/components/ui/StatusCallout";
@@ -71,17 +72,14 @@ function QuotaBar({ title, current, limit, subtitle }: QuotaBarProps) {
 
 export default function UsageDashboard() {
   const orgId = useCurrentOrg();
-  const { data, isLoading, error } = useUsageSummary(orgId);
+  const { data, isLoading, isError, refetch } = useUsageSummary(orgId);
+  const status = listStatus({ isLoading, isError, data }, false);
 
-  if (error) {
-    return (
-      <div className="rounded-lg border bg-card p-4">
-        <p className="text-sm text-muted-foreground">Failed to load usage data.</p>
-      </div>
-    );
+  if (status === "error") {
+    return <ListState status="error" error="Failed to load usage data." onRetry={() => refetch()} />;
   }
 
-  if (isLoading || !data) {
+  if (status === "loading" || !data) {
     return (
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (

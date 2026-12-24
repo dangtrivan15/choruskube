@@ -93,7 +93,14 @@ export default function RoadmapTimelineDetailPanel({ epic, story, onClose }: Pro
       )}
 
       {story ? (
-        story.readiness === "BLOCKED" && <BlockingChainSection chain={chainQuery.data} isLoading={chainQuery.isLoading} />
+        story.readiness === "BLOCKED" && (
+          <BlockingChainSection
+            chain={chainQuery.data}
+            isLoading={chainQuery.isLoading}
+            isError={chainQuery.isError}
+            onRetry={() => chainQuery.refetch()}
+          />
+        )
       ) : (
         <EpicStoryRollup epic={epic} />
       )}

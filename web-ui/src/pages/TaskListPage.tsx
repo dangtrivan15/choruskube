@@ -6,6 +6,7 @@ import { useAllTasks } from "@/hooks/useTasks";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import type { PaginationParams } from "@/lib/types";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ListState, listStatus } from "@/components/ui/ListState";
 import TruncatedText from "@/components/ui/TruncatedText";
 import Pagination from "@/components/ui/Pagination";
 import RunStatusBadge from "@/components/runs/RunStatusBadge";
@@ -27,8 +28,9 @@ const PAGE_SIZE = 20;
 export default function TaskListPage() {
   const [page, setPage] = useState(0);
   const pagination: PaginationParams = { page, size: PAGE_SIZE };
-  const { data: pageData, isLoading } = useAllTasks(undefined, pagination);
+  const { data: pageData, isLoading, isError, refetch } = useAllTasks(undefined, pagination);
   const tasks = pageData?.content;
+  const status = listStatus({ isLoading, isError, data: pageData }, tasks?.length === 0);
   useRoadmapSubscription();
 
   return (
@@ -38,13 +40,22 @@ export default function TaskListPage() {
       </PageHeader>
 
       <div data-testid="task-list" className="mt-4 flex-1 overflow-y-auto">
-        {isLoading &&
-          Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="p-3 border-b">
-              <Skeleton className="h-4 w-3/4 mb-2" />
-              <Skeleton className="h-3 w-1/3" />
-            </div>
-          ))}
+        <ListState
+          status={status}
+          loading={
+            <>
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="p-3 border-b">
+                  <Skeleton className="h-4 w-3/4 mb-2" />
+                  <Skeleton className="h-3 w-1/3" />
+                </div>
+              ))}
+            </>
+          }
+          error="Failed to load tasks."
+          onRetry={() => refetch()}
+          empty={{ title: "No tasks yet. Open a Story to create one.", "data-testid": "task-list-empty" }}
+        >
         {tasks?.map((task) => {
           const sp = task.softwareProject;
           const Icon = sp.type === "repo_group" ? Layers : GitBranch;
@@ -73,11 +84,7 @@ export default function TaskListPage() {
             </div>
           );
         })}
-        {tasks && tasks.length === 0 && (
-          <div data-testid="task-list-empty" className="p-6 text-center text-muted-foreground text-sm">
-            No tasks yet. Open a Story to create one.
-          </div>
-        )}
+        </ListState>
       </div>
 
       {pageData && (

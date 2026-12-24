@@ -1,7 +1,8 @@
 import { useState, useEffect } from "react";
 import { format } from "date-fns";
-import { ChevronDown, ChevronRight, FileText, FileX, Loader2 } from "lucide-react";
+import { ChevronDown, ChevronRight, FileText, FileX } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { InlineLoading } from "@/components/ui/ListState";
 import TruncatedText from "@/components/ui/TruncatedText";
 import { Separator } from "@/components/ui/separator";
 import { useArtifacts } from "@/hooks/useArtifacts";
@@ -68,12 +69,7 @@ export default function ArtifactBrowser({
   }
 
   if (isLoading) {
-    return (
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <Loader2 className="h-3 w-3 animate-spin" />
-        Loading artifacts...
-      </div>
-    );
+    return <InlineLoading label="Loading artifacts..." />;
   }
 
   if (!displayArtifacts || displayArtifacts.length === 0) return null;

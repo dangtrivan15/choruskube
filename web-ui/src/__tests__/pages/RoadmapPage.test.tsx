@@ -339,4 +339,13 @@ describe("RoadmapPage", () => {
       "/roadmap/milestones",
     );
   });
+
+  it("says the load failed, with Retry, and never the empty copy, when the query errors", () => {
+    const refetch = vi.fn();
+    mockUseEpics.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch });
+    renderWithProviders(<RoadmapPage />);
+    expect(screen.getByText("Failed to load epics.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByText(/No epics yet/)).not.toBeInTheDocument();
+  });
 });

@@ -69,6 +69,7 @@ describe("DocsPage", () => {
       mockUseDocsList.mockReturnValue({ data: [], isLoading: false, isError: false });
       renderWithProviders(<DocsPage />);
       expect(screen.getByText(/no documentation pages found/i)).toBeInTheDocument();
+      expect(screen.getByTestId("docs-heading")).toBeInTheDocument();
     });
 
     it("shows error message on fetch failure", () => {

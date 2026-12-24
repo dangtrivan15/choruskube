@@ -154,6 +154,26 @@ beforeEach(() => {
 });
 
 describe("RoadmapBoardPage", () => {
+  it("a failed load says so with Retry instead of an empty board", async () => {
+    mockApi.getPage.mockRejectedValueOnce(new Error("boom"));
+    mockApi.getPage.mockResolvedValueOnce(makePage([makeEpic({ title: "Back again" })]));
+
+    renderWithProviders(<RoadmapBoardPage />);
+
+    expect(await screen.findByText("Failed to load the board.")).toBeInTheDocument();
+    expect(screen.queryByTestId("roadmap-board")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Back again")).toBeInTheDocument();
+  });
+
+  it("an empty lane shows the compact empty state", async () => {
+    mockApi.getPage.mockResolvedValueOnce(makePage([]));
+
+    renderWithProviders(<RoadmapBoardPage />);
+
+    expect(await screen.findByTestId("board-column-empty-backlog")).toHaveTextContent("No epics");
+  });
+
   it("renders four columns with Epics placed by stage", async () => {
     const epics = [
       makeEpic({ id: "epic-1", title: "Backlog Epic", stage: "backlog" }),

@@ -1,4 +1,5 @@
 import { useDroppable } from "@dnd-kit/core";
+import EmptyState from "@/components/ui/EmptyState";
 import type { BoardLane } from "@/lib/boardLanes";
 import type { EpicResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -74,12 +75,11 @@ export default function BoardColumn({
           );
         })}
         {epics.length === 0 && (
-          <div
+          <EmptyState
+            variant="compact"
             data-testid={`board-column-empty-${lane}`}
-            className="rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground"
-          >
-            {readyOnly ? "Nothing ready in this stage" : "No epics"}
-          </div>
+            title={readyOnly ? "Nothing ready in this stage" : "No epics"}
+          />
         )}
       </div>
     </div>

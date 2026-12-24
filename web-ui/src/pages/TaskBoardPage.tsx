@@ -12,6 +12,7 @@ import { useActivityFeed } from "@/hooks/useActivityFeed";
 import { showMutationToast } from "@/lib/toast-messages";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import type { TaskResponse } from "@/lib/types";
+import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
 import TaskBoardColumn from "@/components/roadmap/TaskBoardColumn";
@@ -37,7 +38,8 @@ const COLUMNS: { status: "backlog" | "in_progress" | "done"; label: string }[] =
  * the mutation.
  */
 export default function TaskBoardPage() {
-  const { data: pageData, isLoading } = useAllTasks(undefined, TASK_BOARD_PAGINATION);
+  const boardQuery = useAllTasks(undefined, TASK_BOARD_PAGINATION);
+  const { data: pageData, refetch } = boardQuery;
   const updateStatus = useUpdateTaskStatus();
   const { addEntry } = useActivityFeed();
   useRoadmapSubscription();
@@ -93,15 +95,18 @@ export default function TaskBoardPage() {
         <RoadmapViewControls level="task" view="board" />
       </PageHeader>
 
-      {isLoading && (
-        <div className="mt-4 flex flex-1 gap-4">
-          {COLUMNS.map((c) => (
-            <Skeleton key={c.status} className="h-full flex-1" />
-          ))}
-        </div>
-      )}
-
-      {!isLoading && (
+      <ListState
+        status={listStatus(boardQuery, false)}
+        error="Failed to load the board."
+        onRetry={() => refetch()}
+        loading={
+          <div className="mt-4 flex flex-1 gap-4">
+            {COLUMNS.map((c) => (
+              <Skeleton key={c.status} className="h-full flex-1" />
+            ))}
+          </div>
+        }
+      >
         <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
           <div data-testid="task-board" className="mt-4 flex flex-1 gap-4 overflow-x-auto">
             {COLUMNS.map((c) => (
@@ -114,7 +119,7 @@ export default function TaskBoardPage() {
             ))}
           </div>
         </DndContext>
-      )}
+      </ListState>
     </div>
   );
 }

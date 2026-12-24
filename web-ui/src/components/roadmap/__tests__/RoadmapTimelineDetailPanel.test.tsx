@@ -91,6 +91,19 @@ describe("RoadmapTimelineDetailPanel", () => {
     expect(mockApi.get).toHaveBeenCalledWith(`/stories/${story.id}/blocking-chain`);
   });
 
+  it("says the blocking chain failed to load for a BLOCKED Story, and retries", async () => {
+    const epic = makeEpic();
+    const story = makeStory({ readiness: "BLOCKED" });
+    mockApi.get.mockRejectedValue(new Error("boom"));
+
+    renderWithProviders(<RoadmapTimelineDetailPanel epic={epic} story={story} onClose={vi.fn()} />);
+
+    const error = await screen.findByTestId("roadmap-blocking-chain-error");
+    expect(error).toHaveTextContent("Failed to load the blocking chain.");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
+    expect(mockApi.get).toHaveBeenCalledTimes(2);
+  });
+
   it("renders no blocker section and issues no fetch for a READY Story", () => {
     const epic = makeEpic();
     const story = makeStory({ readiness: "READY" });

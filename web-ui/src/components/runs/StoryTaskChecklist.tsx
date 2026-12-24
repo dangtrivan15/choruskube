@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { AlertCircle } from "lucide-react";
 import { Link } from "react-router";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,6 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import TruncatedText from "@/components/ui/TruncatedText";
 import { useRunStoryTasks } from "@/hooks/useStoryRuns";
@@ -18,71 +18,67 @@ import { mergedCount, storyTaskStateTone } from "@/lib/storyRuns";
 
 /** The Story's Tasks as this run sees them: each one's state and the branches it built. */
 export default function StoryTaskChecklist({ runId }: { runId: string }) {
-  const { data, isLoading, isError } = useRunStoryTasks(runId, true);
+  const { data, isLoading, isError, refetch } = useRunStoryTasks(runId, true);
 
-  if (isError && !data) {
-    return (
-      <div
-        data-testid="story-task-checklist-error"
-        className="flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive"
-      >
-        <AlertCircle className="h-3 w-3" />
-        Failed to load the Story&apos;s Tasks.
-      </div>
-    );
-  }
-
-  if (isLoading || !data) {
-    return (
-      <div data-testid="story-task-checklist-loading" className="space-y-2">
-        <Skeleton className="h-8 w-full" />
-        <Skeleton className="h-8 w-full" />
-      </div>
-    );
-  }
-
-  if (data.length === 0) {
-    return (
-      <p data-testid="story-task-checklist-empty" className="text-sm text-muted-foreground">
-        The run&apos;s Tasks are fixed when the plan is approved.
-      </p>
-    );
-  }
+  // A query with neither data nor an error (disabled or paused) must show the skeleton:
+  // listStatus alone would call it ready and render an empty checklist.
+  const status = listStatus(
+    { isLoading: isLoading || (!data && !isError), isError, data },
+    data?.length === 0,
+  );
 
   return (
-    <ul data-testid="story-task-checklist" className="space-y-2">
-      {data.map((task) => (
-        <li
-          key={task.taskId}
-          data-testid="story-task-row"
-          data-task-id={task.taskId}
-          data-state={task.state}
-          className="min-w-0 space-y-1 rounded-md border px-2.5 py-1.5 text-sm"
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <TruncatedText
-              render={<Link to={`/tasks/${task.taskId}`} />}
-              className="min-w-0 flex-1 font-medium text-primary hover:underline"
-            >
-              {task.title}
-            </TruncatedText>
-            <Badge variant="outline" className={STATUS_TONE_CLASSES[storyTaskStateTone(task.state)].badge}>
-              {task.state}
-            </Badge>
-          </div>
-          {task.branches.map((b) => (
-            <p
-              key={`${b.repo}:${b.branch}`}
-              data-testid="story-task-branch"
-              className="break-all font-mono text-xs text-muted-foreground"
-            >
-              {b.repo}: {b.branch} @ {b.sha.slice(0, 7)}
-            </p>
-          ))}
-          {task.note && <p className="text-xs text-muted-foreground">{task.note}</p>}
-        </li>
-      ))}
-    </ul>
+    <ListState
+      status={status}
+      loading={
+        <div data-testid="story-task-checklist-loading" className="space-y-2">
+          <Skeleton className="h-8 w-full" />
+          <Skeleton className="h-8 w-full" />
+        </div>
+      }
+      error="Failed to load the Story's Tasks."
+      errorTestId="story-task-checklist-error"
+      onRetry={() => refetch()}
+      empty={{
+        variant: "inline",
+        "data-testid": "story-task-checklist-empty",
+        title: "The run's Tasks are fixed when the plan is approved.",
+      }}
+    >
+      <ul data-testid="story-task-checklist" className="space-y-2">
+        {data?.map((task) => (
+          <li
+            key={task.taskId}
+            data-testid="story-task-row"
+            data-task-id={task.taskId}
+            data-state={task.state}
+            className="min-w-0 space-y-1 rounded-md border px-2.5 py-1.5 text-sm"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <TruncatedText
+                render={<Link to={`/tasks/${task.taskId}`} />}
+                className="min-w-0 flex-1 font-medium text-primary hover:underline"
+              >
+                {task.title}
+              </TruncatedText>
+              <Badge variant="outline" className={STATUS_TONE_CLASSES[storyTaskStateTone(task.state)].badge}>
+                {task.state}
+              </Badge>
+            </div>
+            {task.branches.map((b) => (
+              <p
+                key={`${b.repo}:${b.branch}`}
+                data-testid="story-task-branch"
+                className="break-all font-mono text-xs text-muted-foreground"
+              >
+                {b.repo}: {b.branch} @ {b.sha.slice(0, 7)}
+              </p>
+            ))}
+            {task.note && <p className="text-xs text-muted-foreground">{task.note}</p>}
+          </li>
+        ))}
+      </ul>
+    </ListState>
   );
 }
 

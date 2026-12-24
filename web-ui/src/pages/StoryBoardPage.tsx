@@ -12,6 +12,7 @@ import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import { useActivityFeed } from "@/hooks/useActivityFeed";
 import { showMutationToast } from "@/lib/toast-messages";
 import { BOARD_LANES, DONE_DROP_REFUSED, boardDrop, boardLane, groupByLane } from "@/lib/boardLanes";
+import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
 import StoryBoardColumn from "@/components/roadmap/StoryBoardColumn";
@@ -27,7 +28,8 @@ import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
  * useUpdateStoryStage) as `boardDrop` allows.
  */
 export default function StoryBoardPage() {
-  const { data: pageData, isLoading } = useAllStories(undefined, STORY_BOARD_PAGINATION);
+  const boardQuery = useAllStories(undefined, STORY_BOARD_PAGINATION);
+  const { data: pageData, refetch } = boardQuery;
   const updateStage = useUpdateStoryStage();
   const { addEntry } = useActivityFeed();
   useRoadmapSubscription();
@@ -60,15 +62,18 @@ export default function StoryBoardPage() {
         <RoadmapViewControls level="story" view="board" />
       </PageHeader>
 
-      {isLoading && (
-        <div className="mt-4 flex flex-1 gap-4">
-          {BOARD_LANES.map((c) => (
-            <Skeleton key={c.lane} className="h-full flex-1" />
-          ))}
-        </div>
-      )}
-
-      {!isLoading && (
+      <ListState
+        status={listStatus(boardQuery, false)}
+        error="Failed to load the board."
+        onRetry={() => refetch()}
+        loading={
+          <div className="mt-4 flex flex-1 gap-4">
+            {BOARD_LANES.map((c) => (
+              <Skeleton key={c.lane} className="h-full flex-1" />
+            ))}
+          </div>
+        }
+      >
         <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
           <div data-testid="story-board" className="mt-4 flex flex-1 gap-4 overflow-x-auto">
             {BOARD_LANES.map((c) => (
@@ -76,7 +81,7 @@ export default function StoryBoardPage() {
             ))}
           </div>
         </DndContext>
-      )}
+      </ListState>
     </div>
   );
 }

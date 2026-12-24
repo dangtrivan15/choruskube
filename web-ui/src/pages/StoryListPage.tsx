@@ -5,6 +5,7 @@ import { useAllStories } from "@/hooks/useStories";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import type { PaginationParams } from "@/lib/types";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ListState, listStatus } from "@/components/ui/ListState";
 import TruncatedText from "@/components/ui/TruncatedText";
 import Pagination from "@/components/ui/Pagination";
 import PriorityBadge from "@/components/roadmap/PriorityBadge";
@@ -30,8 +31,9 @@ const PAGE_SIZE = 20;
 export default function StoryListPage() {
   const [page, setPage] = useState(0);
   const pagination: PaginationParams = { page, size: PAGE_SIZE };
-  const { data: pageData, isLoading } = useAllStories(undefined, pagination);
+  const { data: pageData, isLoading, isError, refetch } = useAllStories(undefined, pagination);
   const stories = pageData?.content;
+  const status = listStatus({ isLoading, isError, data: pageData }, stories?.length === 0);
   useRoadmapSubscription();
 
   return (
@@ -41,13 +43,22 @@ export default function StoryListPage() {
       </PageHeader>
 
       <div data-testid="story-list" className="mt-4 flex-1 overflow-y-auto">
-        {isLoading &&
-          Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="p-3 border-b">
-              <Skeleton className="h-4 w-3/4 mb-2" />
-              <Skeleton className="h-3 w-1/3" />
-            </div>
-          ))}
+        <ListState
+          status={status}
+          loading={
+            <>
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="p-3 border-b">
+                  <Skeleton className="h-4 w-3/4 mb-2" />
+                  <Skeleton className="h-3 w-1/3" />
+                </div>
+              ))}
+            </>
+          }
+          error="Failed to load stories."
+          onRetry={() => refetch()}
+          empty={{ title: "No stories yet. Open an Epic to create one.", "data-testid": "story-list-empty" }}
+        >
         {stories?.map((story) => (
           <div
             key={story.id}
@@ -79,11 +90,7 @@ export default function StoryListPage() {
             </Link>
           </div>
         ))}
-        {stories && stories.length === 0 && (
-          <div data-testid="story-list-empty" className="p-6 text-center text-muted-foreground text-sm">
-            No stories yet. Open an Epic to create one.
-          </div>
-        )}
+        </ListState>
       </div>
 
       {pageData && (

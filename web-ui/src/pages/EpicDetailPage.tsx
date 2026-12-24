@@ -16,18 +16,14 @@ import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import type { SortParam, Priority } from "@/lib/types";
 import { priorityMeta } from "@/lib/priorityMeta";
 import { Button } from "@/components/ui/button";
+import EmptyState from "@/components/ui/EmptyState";
+import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import TruncatedText from "@/components/ui/TruncatedText";
 import SortDropdown from "@/components/ui/SortDropdown";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { apiErrorMessage } from "@/lib/api";
 import EditEpicDialog from "@/components/roadmap/EditEpicDialog";
 import CreateStoryDialog from "@/components/roadmap/CreateStoryDialog";
 import ReadinessBadge from "@/components/roadmap/ReadinessBadge";
@@ -65,7 +61,12 @@ export default function EpicDetailPage() {
   // `false`: this page has no "ready to start" filter, so the hook's optimistic write targets the
   // unfiltered board cache. The detail view itself refreshes off the hook's ["epics"] invalidation.
   const updateEpicStage = useUpdateEpicStage(false);
-  const { data: stories, isLoading: storiesLoading } = useStories(epicId);
+  const {
+    data: stories,
+    isLoading: storiesLoading,
+    isError: storiesError,
+    refetch: refetchStories,
+  } = useStories(epicId);
   const deleteEpic = useDeleteEpic();
   const updateEpicPriority = useUpdateEpicPriority();
   const updateEpicTargetDate = useUpdateEpicTargetDate();
@@ -266,88 +267,88 @@ export default function EpicDetailPage() {
         </PageHeader>
 
         <div data-testid="story-list" className="mt-4">
-          {storiesLoading &&
-            Array.from({ length: 2 }).map((_, i) => <Skeleton key={i} className="h-14 w-full mb-2" />)}
-          {visibleStories?.map((story) => (
-            <Link
-              key={story.id}
-              to={`/roadmap/epics/${epic.id}/stories/${story.id}`}
-              data-testid="story-item"
-              className="flex items-center justify-between gap-4 p-3 border-b transition-colors hover:bg-muted/50"
-            >
-              <div className="min-w-0 flex-1">
-                <TruncatedText as="div" className="font-medium text-sm">
-                  {story.title}
-                </TruncatedText>
-                <div className="mt-1 flex flex-wrap items-center gap-2">
-                  <StageBadge stage={story.stage} data-testid="story-item-stage" />
-                  <PriorityBadge priority={story.priority} size="compact" data-testid="story-item-priority-badge" />
-                  <ReadinessBadge readiness={story.readiness} data-testid="story-item-readiness-badge" />
-                  <span className="text-xs text-muted-foreground">
-                    {story.progress.doneTasks}/{story.progress.totalTasks} tasks done
-                  </span>
-                </div>
-              </div>
-            </Link>
-          ))}
-          {stories && stories.length === 0 && (
-            <div data-testid="story-list-empty" className="p-6 text-center text-muted-foreground text-sm">
-              No stories yet. Click &ldquo;New Story&rdquo; to create one.
-            </div>
-          )}
-          {stories && stories.length > 0 && visibleStories?.length === 0 && (
-            <div data-testid="story-list-empty" className="p-6 text-center text-muted-foreground text-sm">
-              {readyOnly && priorityFilter ? (
-                <>
-                  No stories match the current filters. Try turning off the &ldquo;Ready to start&rdquo; filter or
-                  clearing the priority filter.
-                </>
-              ) : priorityFilter ? (
-                <>No stories match the selected priority. Try clearing the priority filter.</>
-              ) : (
-                <>No stories are ready to start. Try turning off the &ldquo;Ready to start&rdquo; filter.</>
-              )}
-            </div>
-          )}
+          <ListState
+            status={listStatus({ isLoading: storiesLoading, isError: storiesError, data: stories }, stories?.length === 0)}
+            loading={Array.from({ length: 2 }).map((_, i) => (
+              <Skeleton key={i} className="h-14 w-full mb-2" />
+            ))}
+            error="Failed to load stories."
+            onRetry={() => refetchStories()}
+            empty={{
+              variant: "block",
+              "data-testid": "story-list-empty",
+              title: <>No stories yet. Click &ldquo;New Story&rdquo; to create one.</>,
+            }}
+          >
+            {visibleStories?.length === 0 ? (
+              <EmptyState
+                data-testid="story-list-empty"
+                title={
+                  readyOnly && priorityFilter ? (
+                    <>
+                      No stories match the current filters. Try turning off the &ldquo;Ready to start&rdquo; filter or
+                      clearing the priority filter.
+                    </>
+                  ) : priorityFilter ? (
+                    <>No stories match the selected priority. Try clearing the priority filter.</>
+                  ) : (
+                    <>No stories are ready to start. Try turning off the &ldquo;Ready to start&rdquo; filter.</>
+                  )
+                }
+              />
+            ) : (
+              <>
+              {visibleStories?.map((story) => (
+                <Link
+                  key={story.id}
+                  to={`/roadmap/epics/${epic.id}/stories/${story.id}`}
+                  data-testid="story-item"
+                  className="flex items-center justify-between gap-4 p-3 border-b transition-colors hover:bg-muted/50"
+                >
+                  <div className="min-w-0 flex-1">
+                    <TruncatedText as="div" className="font-medium text-sm">
+                      {story.title}
+                    </TruncatedText>
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
+                      <StageBadge stage={story.stage} data-testid="story-item-stage" />
+                      <PriorityBadge priority={story.priority} size="compact" data-testid="story-item-priority-badge" />
+                      <ReadinessBadge readiness={story.readiness} data-testid="story-item-readiness-badge" />
+                      <span className="text-xs text-muted-foreground">
+                        {story.progress.doneTasks}/{story.progress.totalTasks} tasks done
+                      </span>
+                    </div>
+                  </div>
+                </Link>
+              ))}
+              </>
+            )}
+          </ListState>
         </div>
       </div>
 
       <EditEpicDialog epic={editOpen ? epic : null} open={editOpen} onOpenChange={setEditOpen} />
       <CreateStoryDialog epicId={epic.id} open={createStoryOpen} onOpenChange={setCreateStoryOpen} />
 
-      <Dialog
+      <ConfirmDialog
         open={deleteOpen}
         onOpenChange={(open) => {
           setDeleteOpen(open);
           if (!open) deleteEpic.reset();
         }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete Epic</DialogTitle>
-            <DialogDescription>
-              Are you sure you want to delete &ldquo;{epic.title}&rdquo;? This action cannot be
-              undone.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            {deleteEpic.isError && (
-              <p className="text-sm text-destructive mr-auto">Failed to delete.</p>
-            )}
-            <Button variant="ghost" onClick={() => setDeleteOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              data-testid="delete-epic-confirm"
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={deleteEpic.isPending}
-            >
-              {deleteEpic.isPending ? "Deleting..." : "Delete"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        title="Delete Epic"
+        description={
+          <>
+            Are you sure you want to delete &ldquo;{epic.title}&rdquo;? This action cannot be
+            undone.
+          </>
+        }
+        confirmLabel="Delete"
+        pendingLabel="Deleting..."
+        pending={deleteEpic.isPending}
+        error={deleteEpic.isError ? apiErrorMessage(deleteEpic.error, "Failed to delete.") : null}
+        onConfirm={handleDelete}
+        confirmTestId="delete-epic-confirm"
+      />
     </div>
   );
 }

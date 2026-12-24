@@ -6,8 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
+  DialogError,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -70,7 +72,7 @@ export default function CloseTaskAsDeliveredDialog({ task, open, onOpenChange }:
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto py-2 flex flex-col gap-4 -mx-4 px-4">
+        <DialogBody>
           <div className="flex flex-col gap-1">
             <label htmlFor="task-close-delivered-prs" className="text-sm font-medium">
               Pull requests <span className="text-destructive">*</span>
@@ -103,13 +105,13 @@ export default function CloseTaskAsDeliveredDialog({ task, open, onOpenChange }:
               rows={3}
             />
           </div>
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           {closeAsDelivered.isError && (
-            <p data-testid="task-close-delivered-error" className="text-sm text-destructive mr-auto">
+            <DialogError data-testid="task-close-delivered-error">
               {apiErrorMessage(closeAsDelivered.error, "Failed to start the delivery check.")}
-            </p>
+            </DialogError>
           )}
           <Button variant="ghost" onClick={() => handleOpenChange(false)}>
             Cancel

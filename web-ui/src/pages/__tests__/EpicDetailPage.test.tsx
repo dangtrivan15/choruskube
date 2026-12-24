@@ -281,6 +281,35 @@ describe("EpicDetailPage", () => {
     expect(screen.getByText(/No stories yet/)).toBeInTheDocument();
   });
 
+  it("renders exactly one story-list-empty with the no-stories copy", () => {
+    mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
+    mockUseStories.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    expect(screen.getAllByTestId("story-list-empty")).toHaveLength(1);
+    expect(screen.getByTestId("story-list-empty")).toHaveTextContent("No stories yet.");
+  });
+
+  it("says the Stories failed to load instead of showing the empty copy", () => {
+    mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
+    mockUseStories.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch: vi.fn() });
+    renderWithProviders(<EpicDetailPage />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Failed to load stories.");
+    expect(screen.queryByTestId("story-list-empty")).not.toBeInTheDocument();
+  });
+
+  it("renders exactly one story-list-empty with the filter copy when filtered to none", async () => {
+    mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
+    mockUseStories.mockReturnValue({
+      data: [makeStory({ readiness: "BLOCKED", readyTaskCount: 0 })],
+      isLoading: false,
+    });
+    renderWithProviders(<EpicDetailPage />);
+    expect(screen.queryByTestId("story-list-empty")).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByTestId("ready-to-start-toggle"));
+    expect(screen.getAllByTestId("story-list-empty")).toHaveLength(1);
+    expect(screen.getByTestId("story-list-empty")).toHaveTextContent("No stories are ready to start.");
+  });
+
   // --- "Ready to start" filter (client-side, over already-fetched data) ---
 
   it("toggling the filter hides BLOCKED story rows without re-parameterizing useStories", async () => {

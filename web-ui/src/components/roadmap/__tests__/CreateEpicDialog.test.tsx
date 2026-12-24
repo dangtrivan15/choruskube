@@ -78,6 +78,11 @@ beforeEach(() => {
 });
 
 describe("CreateEpicDialog", () => {
+  it("renders its form inside the shared dialog body", () => {
+    renderWithProviders(<CreateEpicDialog open={true} onOpenChange={() => {}} />);
+    expect(document.querySelector('[data-slot="dialog-body"]')).not.toBeNull();
+  });
+
   it("renders the SoftwareProject selector trigger when open", () => {
     renderWithProviders(<CreateEpicDialog open={true} onOpenChange={() => {}} />);
     expect(

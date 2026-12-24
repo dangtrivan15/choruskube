@@ -110,6 +110,29 @@ describe("AutopilotPage", () => {
     expect(screen.getByText("Failed to load Autopilot status.")).toBeInTheDocument();
   });
 
+  it("keeps showing the cached status when a poll fails", () => {
+    mockUseAutopilot.mockReturnValue({
+      data: makeStatus({ inFlight: 2, maxParallel: 3, slots: 1 }),
+      isLoading: false,
+      isError: true,
+    });
+
+    renderWithProviders(<AutopilotPage />);
+
+    expect(screen.queryByText("Failed to load Autopilot status.")).not.toBeInTheDocument();
+    expect(screen.getByTestId("autopilot-in-flight")).toHaveTextContent("of 3 slot(s) in use");
+  });
+
+  it("offers Retry when the status fails to load", async () => {
+    const refetch = vi.fn();
+    mockUseAutopilot.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch });
+
+    renderWithProviders(<AutopilotPage />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(refetch).toHaveBeenCalledOnce();
+  });
+
   it("renders the in-flight count and slots", () => {
     mockUseAutopilot.mockReturnValue({
       data: makeStatus({ inFlight: 2, maxParallel: 3, slots: 1 }),

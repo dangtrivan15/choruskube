@@ -361,4 +361,14 @@ describe("RoadmapTimelinePage", () => {
       screen.getByTestId("roadmap-timeline-mobile-detail-overlay").querySelector('[data-testid="roadmap-timeline-detail-panel"]'),
     ).not.toBeNull();
   });
+
+  it("says the load failed, with Retry, and never the empty copy, when the query errors", async () => {
+    mockApi.get.mockRejectedValue(new Error("boom"));
+
+    renderWithProviders(<RoadmapTimelinePage />);
+
+    await waitFor(() => expect(screen.getByText("Failed to load epics.")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByTestId("roadmap-timeline-empty")).not.toBeInTheDocument();
+  });
 });

@@ -8,8 +8,10 @@ import RuntimeSelect from "@/components/projects/RuntimeSelect";
 import StatusCallout from "@/components/ui/StatusCallout";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
+  DialogError,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -89,7 +91,7 @@ export default function CreateGitRepoDialog({ open, onOpenChange }: Props) {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto py-2 flex flex-col gap-4 -mx-4 px-4">
+        <DialogBody>
           {showCredentialBanner && (
             <StatusCallout tone="warning" role="alert">
               No GitHub credential is configured. Repositories may not be accessible. Configure
@@ -211,13 +213,13 @@ export default function CreateGitRepoDialog({ open, onOpenChange }: Props) {
             </div>
           )}
 
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           {createGitRepo.isError && (
-            <p className="text-sm text-destructive mr-auto">
+            <DialogError>
               Failed to create git repo. It may already exist.
-            </p>
+            </DialogError>
           )}
           <Button
             onClick={handleCreate}

@@ -10,14 +10,15 @@ import {
   TableHead,
   TableRow,
   TableCell,
+  TableEmptyRow,
 } from "@/components/ui/table";
+import { ListState, TableErrorRow, listStatus } from "@/components/ui/ListState";
 import TruncatedText from "@/components/ui/TruncatedText";
 import { Skeleton } from "@/components/ui/skeleton";
 import SortableTableHead from "@/components/ui/SortableTableHead";
 import Pagination from "@/components/ui/Pagination";
 import RunStatusBadge from "./RunStatusBadge";
 import AutopilotRunBadge from "./AutopilotRunBadge";
-import ErrorAlert from "@/components/ui/ErrorAlert";
 import type { SortParam, PaginationParams } from "@/lib/types";
 
 function SkeletonRows() {
@@ -65,9 +66,11 @@ export default function RunListTable({ status }: RunListTableProps) {
   const navigate = useNavigate();
 
   const pagination: PaginationParams = { page, size: 20, sort };
-  const { data: pageData, isLoading, isError, error } = useRuns(status, undefined, pagination);
+  const { data: pageData, isLoading, isError, error, refetch } = useRuns(status, undefined, pagination);
 
   const runs = pageData?.content;
+  const listState = listStatus({ isLoading, isError, data: pageData }, runs?.length === 0);
+  const errorMessage = `Failed to load runs: ${error?.message ?? "Unknown error"}`;
 
   return (
     <div data-testid="run-list-table">
@@ -76,11 +79,11 @@ export default function RunListTable({ status }: RunListTableProps) {
         <div>
           {isLoading && <SkeletonCards />}
 
-          {isError && (
-            <ErrorAlert message={`Failed to load runs: ${error?.message ?? "Unknown error"}`} />
+          {listState === "error" && (
+            <ListState status="error" error={errorMessage} onRetry={() => refetch()} />
           )}
 
-          {runs && runs.length === 0 && (
+          {listState === "empty" && (
             <div className="py-12 text-center text-sm text-muted-foreground">
               No runs found.
             </div>
@@ -137,21 +140,11 @@ export default function RunListTable({ status }: RunListTableProps) {
           <TableBody>
             {isLoading && <SkeletonRows />}
 
-            {isError && (
-              <TableRow>
-                <TableCell colSpan={5} className="text-center text-destructive">
-                  Failed to load runs: {error?.message ?? "Unknown error"}
-                </TableCell>
-              </TableRow>
+            {listState === "error" && (
+              <TableErrorRow colSpan={5} message={errorMessage} onRetry={() => refetch()} />
             )}
 
-            {runs && runs.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={5} className="h-24 text-center text-muted-foreground">
-                  No runs found.
-                </TableCell>
-              </TableRow>
-            )}
+            {listState === "empty" && <TableEmptyRow colSpan={5}>No runs found.</TableEmptyRow>}
 
             {runs?.map((run) => (
               <TableRow

@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { FileText, Loader2, AlertCircle, ImageOff } from "lucide-react";
+import { FileText, ImageOff } from "lucide-react";
+import { InlineLoading, ListState, listStatus } from "@/components/ui/ListState";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import { useArtifactContent } from "@/hooks/useArtifacts";
 import { artifactUrl } from "@/lib/api";
@@ -54,7 +55,7 @@ export default function ArtifactViewerDialog({
   onOpenChange,
   onFileChange,
 }: ArtifactViewerDialogProps) {
-  const { data: content, isLoading, isError } = useArtifactContent(
+  const { data: content, isLoading, isError, refetch } = useArtifactContent(
     runId,
     execId,
     selectedFile && !isBinaryFile(selectedFile) ? selectedFile : null
@@ -101,21 +102,15 @@ export default function ArtifactViewerDialog({
     }
 
     // Loading / error states for text content
-    if (isLoading) {
+    const contentStatus = listStatus({ isLoading, isError, data: content }, false);
+    if (contentStatus === "loading" || contentStatus === "error") {
       return (
-        <div className="flex items-center gap-2 rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
-          <Loader2 className="h-3 w-3 animate-spin" />
-          Loading...
-        </div>
-      );
-    }
-
-    if (isError) {
-      return (
-        <div className="flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
-          <AlertCircle className="h-3 w-3" />
-          Failed to load file content.
-        </div>
+        <ListState
+          status={contentStatus}
+          loading={<InlineLoading label="Loading..." />}
+          error="Failed to load file content."
+          onRetry={() => refetch()}
+        />
       );
     }
 

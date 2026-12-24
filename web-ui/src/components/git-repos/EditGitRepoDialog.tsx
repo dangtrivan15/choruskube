@@ -6,8 +6,10 @@ import { Input } from "@/components/ui/input";
 import RuntimeSelect from "@/components/projects/RuntimeSelect";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
+  DialogError,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -76,7 +78,7 @@ export default function EditGitRepoDialog({ gitRepo, open, onOpenChange }: Props
           <DialogDescription>Update repository configuration.</DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto py-2 flex flex-col gap-4 -mx-4 px-4">
+        <DialogBody>
           <div className="flex flex-col gap-1">
             <label htmlFor="edit-repo-url" className="text-sm font-medium">
               Repository URL <span className="text-destructive">*</span>
@@ -186,13 +188,13 @@ export default function EditGitRepoDialog({ gitRepo, open, onOpenChange }: Props
               </p>
             </div>
           )}
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           {updateGitRepo.isError && (
-            <p className="text-sm text-destructive mr-auto">
+            <DialogError>
               Failed to update git repo.
-            </p>
+            </DialogError>
           )}
           <Button
             onClick={handleSave}

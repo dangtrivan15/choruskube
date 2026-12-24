@@ -9,6 +9,7 @@ import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import type { SortParam, PaginationParams, Priority } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ListState, listStatus } from "@/components/ui/ListState";
 import TruncatedText from "@/components/ui/TruncatedText";
 import Pagination from "@/components/ui/Pagination";
 import SortDropdown from "@/components/ui/SortDropdown";
@@ -115,8 +116,9 @@ export default function RoadmapPage() {
   const [milestoneFilter, setMilestoneFilter] = useState<string | undefined>(undefined);
 
   const pagination: PaginationParams = { page, size: 20, sort };
-  const { data: pageData, isLoading } = useEpics(undefined, pagination, readyOnly, priority, milestoneFilter);
+  const { data: pageData, isLoading, isError, refetch } = useEpics(undefined, pagination, readyOnly, priority, milestoneFilter);
   const epics = pageData?.content;
+  const status = listStatus({ isLoading, isError, data: pageData }, epics?.length === 0);
   useRoadmapSubscription();
 
   return (
@@ -149,13 +151,38 @@ export default function RoadmapPage() {
       </PageHeader>
 
       <div data-testid="epic-list" className="mt-4 flex-1 overflow-y-auto">
-        {isLoading &&
-          Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="p-3 border-b">
-              <Skeleton className="h-4 w-3/4 mb-2" />
-              <Skeleton className="h-3 w-1/3" />
-            </div>
-          ))}
+        <ListState
+          status={status}
+          loading={
+            <>
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="p-3 border-b">
+                  <Skeleton className="h-4 w-3/4 mb-2" />
+                  <Skeleton className="h-3 w-1/3" />
+                </div>
+              ))}
+            </>
+          }
+          error="Failed to load epics."
+          onRetry={() => refetch()}
+          empty={{
+            title: (
+            readyOnly && priority ? (
+              <>
+                No epics match the current filters. Try turning off the &ldquo;Ready to start&rdquo; filter or
+                clearing the priority filter.
+              </>
+            ) : readyOnly ? (
+              <>No epics currently have ready work. Try turning off the &ldquo;Ready to start&rdquo; filter.</>
+            ) : priority ? (
+              <>No epics match the selected priority. Try clearing the priority filter.</>
+            ) : (
+              <>No epics yet. Click &ldquo;New Epic&rdquo; to create one.</>
+            )
+            ),
+            "data-testid": "epic-list-empty",
+          }}
+        >
         {epics?.map((epic) => {
           const sp = epic.softwareProject;
           const Icon = sp.type === "repo_group" ? Layers : GitBranch;
@@ -200,22 +227,7 @@ export default function RoadmapPage() {
             </div>
           );
         })}
-        {epics && epics.length === 0 && (
-          <div data-testid="epic-list-empty" className="p-6 text-center text-muted-foreground text-sm">
-            {readyOnly && priority ? (
-              <>
-                No epics match the current filters. Try turning off the &ldquo;Ready to start&rdquo; filter or
-                clearing the priority filter.
-              </>
-            ) : readyOnly ? (
-              <>No epics currently have ready work. Try turning off the &ldquo;Ready to start&rdquo; filter.</>
-            ) : priority ? (
-              <>No epics match the selected priority. Try clearing the priority filter.</>
-            ) : (
-              <>No epics yet. Click &ldquo;New Epic&rdquo; to create one.</>
-            )}
-          </div>
-        )}
+        </ListState>
       </div>
 
       {pageData && (

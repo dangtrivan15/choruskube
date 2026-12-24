@@ -137,6 +137,27 @@ describe("ArtifactViewerDialog", () => {
     expect(screen.getByText("Failed to load file content.")).toBeInTheDocument();
   });
 
+  it("offers Retry when the content fails to load", async () => {
+    const refetch = vi.fn();
+    mockUseArtifactContent.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch });
+    renderWithProviders(<ArtifactViewerDialog {...defaultProps} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(refetch).toHaveBeenCalledOnce();
+  });
+
+  it("keeps showing the cached content when a refetch fails", () => {
+    mockUseArtifactContent.mockReturnValue({
+      data: '{"result": "cached"}',
+      isLoading: false,
+      isError: true,
+    });
+    renderWithProviders(<ArtifactViewerDialog {...defaultProps} />);
+
+    expect(screen.queryByText("Failed to load file content.")).not.toBeInTheDocument();
+    expect(screen.getByText('{"result": "cached"}')).toBeInTheDocument();
+  });
+
   it("renders file switcher pills for multiple artifacts", () => {
     mockUseArtifactContent.mockReturnValue({
       data: "content",

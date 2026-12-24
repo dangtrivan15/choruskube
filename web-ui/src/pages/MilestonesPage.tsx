@@ -11,21 +11,17 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableEmptyRow,
   TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { TableErrorRow, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import TruncatedText from "@/components/ui/TruncatedText";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { apiErrorMessage } from "@/lib/api";
 import CreateMilestoneDialog from "@/components/roadmap/CreateMilestoneDialog";
 import EditMilestoneDialog from "@/components/roadmap/EditMilestoneDialog";
 import MilestoneProgressBar from "@/components/roadmap/MilestoneProgressBar";
@@ -83,8 +79,9 @@ function AtRiskDrillDownRow({ milestoneId }: { milestoneId: string }) {
  * entry — mirroring how Board/Timeline are in-page links rather than their own nav item.
  */
 export default function MilestonesPage() {
-  const { data: milestonesPage, isLoading } = useMilestones();
+  const { data: milestonesPage, isLoading, isError, refetch } = useMilestones();
   const milestones = milestonesPage?.content ?? [];
+  const status = listStatus({ isLoading, isError, data: milestonesPage }, milestones.length === 0);
   const { data: projects } = useSoftwareProjects();
   const projectNameById = new Map((projects ?? []).map((p) => [p.id, p.name]));
 
@@ -228,12 +225,13 @@ export default function MilestonesPage() {
               </Fragment>
             );
           })}
-          {milestones.length === 0 && !isLoading && (
-            <TableRow>
-              <TableCell colSpan={100} data-testid="milestone-list-empty" className="text-center text-muted-foreground py-8">
-                No milestones yet. Click "New Milestone" to create one.
-              </TableCell>
-            </TableRow>
+          {status === "error" && (
+            <TableErrorRow colSpan={100} message="Failed to load milestones." onRetry={() => refetch()} />
+          )}
+          {status === "empty" && (
+            <TableEmptyRow colSpan={100} data-testid="milestone-list-empty">
+              No milestones yet. Click "New Milestone" to create one.
+            </TableEmptyRow>
           )}
         </TableBody>
       </Table>
@@ -248,7 +246,7 @@ export default function MilestonesPage() {
         }}
       />
 
-      <Dialog
+      <ConfirmDialog
         open={deletingMilestone !== null}
         onOpenChange={(open) => {
           if (!open) {
@@ -256,39 +254,22 @@ export default function MilestonesPage() {
             deleteMut.reset();
           }
         }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete Milestone</DialogTitle>
-            <DialogDescription>
-              Are you sure you want to delete &ldquo;{deletingMilestone?.name}&rdquo;? Its Epics
-              will be un-tagged, not deleted.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            {deleteMut.isError && (
-              <p className="text-sm text-destructive mr-auto">Failed to delete milestone.</p>
-            )}
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setDeletingMilestone(null);
-                deleteMut.reset();
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              data-testid="delete-milestone-confirm"
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={deleteMut.isPending}
-            >
-              {deleteMut.isPending ? "Deleting..." : "Delete"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        title="Delete Milestone"
+        description={
+          <>
+            Are you sure you want to delete &ldquo;{deletingMilestone?.name}&rdquo;? Its Epics will
+            be un-tagged, not deleted.
+          </>
+        }
+        confirmLabel="Delete"
+        pendingLabel="Deleting..."
+        pending={deleteMut.isPending}
+        error={
+          deleteMut.isError ? apiErrorMessage(deleteMut.error, "Failed to delete milestone.") : null
+        }
+        onConfirm={handleDelete}
+        confirmTestId="delete-milestone-confirm"
+      />
     </PageShell>
   );
 }

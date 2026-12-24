@@ -127,6 +127,15 @@ describe("EpicDependenciesSection", () => {
     expect(screen.queryByText("Nothing blocks this Epic.")).not.toBeInTheDocument();
   });
 
+  it("announces a failed load as an alert with a Retry, not as empty sides", async () => {
+    mockApi.get.mockRejectedValue(new Error("boom"));
+    renderWithProviders(<EpicDependenciesSection epicId="epic-1" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to load dependencies.");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByText("Nothing blocks this Epic.")).not.toBeInTheDocument();
+  });
+
   it("hides the add and remove controls from a viewer", async () => {
     asRole("viewer");
     await renderSection();

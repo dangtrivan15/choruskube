@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -148,7 +149,7 @@ export default function StartRunDialog() {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto py-2 flex flex-col gap-4 -mx-4 px-4">
+        <DialogBody>
           <Select
             value={selectedTemplateId}
             onValueChange={handleTemplateChange}
@@ -243,7 +244,7 @@ export default function StartRunDialog() {
           )}
 
           <FileUploadZone onFilesChange={setInputFiles} disabled={startRun.isPending} />
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button

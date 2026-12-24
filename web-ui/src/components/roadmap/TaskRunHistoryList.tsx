@@ -2,19 +2,22 @@ import { Link } from "react-router";
 import { formatDistanceToNow } from "date-fns";
 import { ExternalLink } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { RunSummary } from "@/lib/types";
 
 interface Props {
   runs: RunSummary[] | undefined;
   isLoading: boolean;
+  isError?: boolean;
+  onRetry?: () => unknown;
 }
 
 /**
  * Renders a Task's full run history (its own runs and the story runs that
  * held it, newest first), not just the latest one.
  */
-export default function TaskRunHistoryList({ runs, isLoading }: Props) {
+export default function TaskRunHistoryList({ runs, isLoading, isError = false, onRetry }: Props) {
   // The container carries a stable testid across all three states (loading /
   // empty / populated) so callers (e.g. the Roadmap Graph View detail panel)
   // can assert the run-history region rendered at all, independent of which
@@ -22,19 +25,24 @@ export default function TaskRunHistoryList({ runs, isLoading }: Props) {
   // components in this app expose their outer container's testid.
   return (
     <div data-testid="task-run-history-list">
-      {isLoading ? (
-        <div className="space-y-2">
-          {Array.from({ length: 2 }).map((_, i) => (
-            <Skeleton key={i} className="h-12 w-full" />
-          ))}
-        </div>
-      ) : !runs || runs.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          No runs yet. Start a run from the Story to deliver this Task.
-        </p>
-      ) : (
+      <ListState
+        status={listStatus({ isLoading, isError, data: runs }, !runs || runs.length === 0)}
+        loading={
+          <div className="space-y-2">
+            {Array.from({ length: 2 }).map((_, i) => (
+              <Skeleton key={i} className="h-12 w-full" />
+            ))}
+          </div>
+        }
+        error="Failed to load the run history."
+        onRetry={onRetry}
+        empty={{
+          variant: "inline",
+          title: "No runs yet. Start a run from the Story to deliver this Task.",
+        }}
+      >
         <ul className="divide-y rounded-md border">
-          {runs.map((run) => (
+          {runs?.map((run) => (
             <li
               key={run.id}
               data-testid="task-run-history-item"
@@ -66,7 +74,7 @@ export default function TaskRunHistoryList({ runs, isLoading }: Props) {
             </li>
           ))}
         </ul>
-      )}
+      </ListState>
     </div>
   );
 }
