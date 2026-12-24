@@ -176,7 +176,9 @@ class RunServiceRunQuotaTest {
                                         new com.choruskube.core.runtime.AgentRuntimeProperties.Entry(
                                                 "anthropic", java.util.List.of("repo_sessions"))))),
                 new com.choruskube.core.runtime.RuntimeCapabilityPreflight(snapshotBuilder),
-                null); // storyRunTasks
+                null, // storyRunTasks
+                null,
+                null);
     }
 
     @AfterEach

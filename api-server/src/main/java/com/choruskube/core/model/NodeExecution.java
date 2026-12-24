@@ -73,6 +73,12 @@ public class NodeExecution {
     @Column(name = "finalize_mode")
     private String finalizeMode;
 
+    // Set only when the gate's workflow asked for update intake and read this back: decisions on a
+    // marked gate must go by Workflow Update, which its workflow alone admits.
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "decision_intake", columnDefinition = "jsonb")
+    private String decisionIntake;
+
     @Column(name = "loop_group")
     private String loopGroup;
 
@@ -231,5 +237,13 @@ public class NodeExecution {
 
     public void setFinalizeMode(String finalizeMode) {
         this.finalizeMode = finalizeMode;
+    }
+
+    public String getDecisionIntake() {
+        return decisionIntake;
+    }
+
+    public void setDecisionIntake(String decisionIntake) {
+        this.decisionIntake = decisionIntake;
     }
 }

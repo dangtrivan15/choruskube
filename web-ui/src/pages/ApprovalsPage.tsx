@@ -39,6 +39,7 @@ import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
 import { isEscalationGate, MAX_GATE_FEEDBACK_LENGTH } from "@/lib/decisions";
 import type { PendingGateResponse, SortParam, PaginationParams, RoadmapCandidatesDocument } from "@/lib/types";
+import { newClickKey } from "@/lib/clickKey";
 
 const SORT_OPTIONS = [
   { label: "Waiting (oldest first)", field: "startedAt", direction: "asc" as const },
@@ -140,6 +141,7 @@ function GateCard({ gate }: { gate: PendingGateResponse }) {
         files,
         ...(gate.candidateBreakdown != null ? { editedCandidates } : {}),
         ...(confirmedWaits !== undefined ? { confirmedWaits } : {}),
+        clickKey: newClickKey(),
       },
       {
         onSuccess: () => {

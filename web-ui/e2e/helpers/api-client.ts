@@ -111,6 +111,29 @@ export interface WorkflowRun {
   story?: { id: string; title: string; epicId: string; epicTitle: string } | null;
 }
 
+/**
+ * A reviewer's decision on a gate. `clickKey` names one click and is resent unchanged with every retry
+ * of it, as the web UI does: on a gate decided by Workflow Update, a resend gets the first answer.
+ */
+export interface SignalBody {
+  decision: string;
+  feedback?: string;
+  attachmentRefs?: string;
+  clickKey?: string;
+}
+
+/** What the e2e stack's api-server shows of how a gate was decided. */
+export interface GateDecisionTrace {
+  /** The gate's Workflow Update intake marker as JSON text; null on a gate decided by signal. */
+  decisionIntake: string | null;
+  /** The claims recorded on the gate, oldest first. */
+  claimIds: string[];
+  /** The gate's accepted `human-decision` Updates in its workflow's history, oldest first. */
+  acceptedUpdateIds: string[];
+  /** How many `human-decision-<gate>` signals its workflow's history holds. */
+  decisionSignals: number;
+}
+
 export interface NodeExecution {
   id: string;
   templateNodeId: string;
@@ -508,6 +531,19 @@ export class TestApiClient {
     return { status: res.status, body: await res.text() };
   }
 
+  /** How a gate of runId was decided; served only by the e2e stack's api-server. */
+  async getGateDecisionTrace(runId: string, nodeExecId: string): Promise<GateDecisionTrace> {
+    return this.get(`/api/v1/e2e/runs/${runId}/gates/${nodeExecId}/decision`);
+  }
+
+  /**
+   * Makes the e2e stack's api-server halt its JVM once the next claim of the gate's decision has
+   * committed, before the claim's reply leaves it. The process stays down until it is started again.
+   */
+  async haltApiServerAfterClaim(runId: string, nodeExecId: string): Promise<void> {
+    return this.post(`/api/v1/e2e/runs/${runId}/gates/${nodeExecId}/halt-after-claim`);
+  }
+
   async cancelRun(id: string): Promise<void> {
     return this.post(`/api/v1/runs/${id}/cancel`);
   }
@@ -526,7 +562,7 @@ export class TestApiClient {
   async signalNode(
     runId: string,
     nodeExecId: string,
-    body: { decision: string; feedback?: string; attachmentRefs?: string },
+    body: SignalBody,
   ): Promise<void> {
     return this.post(`/api/v1/runs/${runId}/nodes/${nodeExecId}/signal`, body);
   }
@@ -538,7 +574,7 @@ export class TestApiClient {
   async signalNodeRaw(
     runId: string,
     nodeExecId: string,
-    body: { decision: string; feedback?: string; attachmentRefs?: string },
+    body: SignalBody,
   ): Promise<{ status: number; body: string }> {
     const headers: Record<string, string> = await this.authHeaders();
     headers["Content-Type"] = "application/json";

@@ -35,6 +35,7 @@ import type {
 } from "@/lib/types";
 import type { MergeMethod } from "@/lib/mergeOnApproval";
 import { STATUS_TONE_CLASSES } from "@/lib/statusColors";
+import { newClickKey } from "@/lib/clickKey";
 
 interface PredecessorOutput {
   nodeLabel: string;
@@ -139,6 +140,7 @@ export default function HumanGatePanel({
         files,
         ...(candidateBreakdown != null ? { editedCandidates } : {}),
         ...(confirmedWaits !== undefined ? { confirmedWaits } : {}),
+        clickKey: newClickKey(),
       },
       {
         onSuccess: () => {

@@ -168,8 +168,9 @@ class RunServiceAsyncGateTest {
                 gateFinalize,
                 null, // runtimeCatalog
                 null, // runtimeCapabilityPreflight
-                null // storyRunTasks
-                );
+                null, // storyRunTasks
+                GateDecisionClaimServices.over(nodeExecutionClaimService, gateRecheck),
+                null);
         lenient().when(workflowClients.clientFor(any())).thenReturn(workflowClient);
         lenient().when(workflowClient.newUntypedWorkflowStub("wf-1")).thenReturn(workflowStub);
 

@@ -6,8 +6,8 @@ import com.choruskube.core.dto.*;
 import com.choruskube.core.event.MappableCreated;
 import com.choruskube.core.exception.BadRequestException;
 import com.choruskube.core.exception.ConflictException;
-import com.choruskube.core.exception.GateClaimConflictException;
 import com.choruskube.core.exception.NotFoundException;
+import com.choruskube.core.exception.ServiceUnavailableException;
 import com.choruskube.core.exception.UnknownAgentRuntimeException;
 import com.choruskube.core.exception.ValidationException;
 import com.choruskube.core.model.*;
@@ -36,6 +36,7 @@ import io.temporal.client.WorkflowNotFoundException;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowStub;
 import jakarta.annotation.Nullable;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.Optional;
@@ -68,8 +69,34 @@ public class RunService {
     private static final String ATTACHMENT_REFS_NOT_CONTAINED =
             "attachmentRefs must name objects inside this run's storage";
     private static final String ATTACHMENT_REFS_NOT_PLAIN = "attachmentRefs must name each file by a plain file name";
+    static final String DELETIONS_NEED_PLAN_APPROVAL =
+            "Only the approval of a Story run's plan lists Tasks to delete or waits to confirm";
+
     private static final String REJECTION_NEEDS_FEEDBACK =
             "A rejection needs feedback: say what the next pass should change";
+
+    // A gate's workflow refuses its update once past the accept-by time, which is what lets a reply
+    // after it say nothing was recorded. A workflow task that started before accept-by may still accept
+    // the update up to one workflow-task timeout later (Temporal's default, which no run here changes).
+    static final Duration UPDATE_ACCEPT_WAIT = Duration.ofSeconds(10);
+    static final Duration UPDATE_WORKFLOW_TASK_TIMEOUT = Duration.ofSeconds(10);
+    static final Duration UPDATE_CLOCK_MARGIN = Duration.ofSeconds(2);
+    static final Duration UPDATE_ACCEPT_GRACE = UPDATE_WORKFLOW_TASK_TIMEOUT.plus(UPDATE_CLOCK_MARGIN);
+    // Every reply must leave before the proxy's 60 s request timeout, or a recorded decision reads as failed.
+    static final Duration UPDATE_REPLY_BUDGET = Duration.ofSeconds(45);
+    static final Duration UPDATE_RESEND_INTERVAL = Duration.ofMillis(250);
+    // Temporal rejects a larger update payload outright, and it is kept in the run's history.
+    static final int UPDATE_MAX_BYTES = 256 * 1024;
+
+    static final String UPDATE_NOT_ACCEPTED =
+            "The run's workflow did not take the decision in time, so nothing was recorded. Decide again.";
+    static final String UPDATE_TOO_LARGE =
+            "The decision is too large to record: shorten the feedback or the edited roadmap and decide again";
+    static final String UPDATE_CLAIM_REFUSED =
+            "The decision could not be recorded and the gate is still open. Review it and decide again.";
+    static final String UPDATE_CLAIM_FAILED =
+            "The decision was taken but could not be recorded, so the gate's step failed. Retry the step.";
+    static final String UPDATE_WORKFLOW_GONE = "Cannot decide: the run's workflow has already ended";
 
     private final WorkflowRunRepository runRepo;
     private final NodeExecutionRepository execRepo;
@@ -113,6 +140,10 @@ public class RunService {
     private final AgentRuntimeCatalog runtimeCatalog;
     private final RuntimeCapabilityPreflight runtimeCapabilityPreflight;
     private final StoryRunTaskService storyRunTasks;
+    private final GateDecisionClaimService decisionClaims;
+    private final GateDecisionUpdateSender decisionUpdates;
+    private Duration updateAcceptWait = UPDATE_ACCEPT_WAIT;
+    private Duration updateAcceptGrace = UPDATE_ACCEPT_GRACE;
 
     @Value("${temporal.task-queue}")
     private String taskQueue;
@@ -159,7 +190,9 @@ public class RunService {
             @Lazy GateFinalizeService gateFinalize,
             AgentRuntimeCatalog runtimeCatalog,
             RuntimeCapabilityPreflight runtimeCapabilityPreflight,
-            StoryRunTaskService storyRunTasks) {
+            StoryRunTaskService storyRunTasks,
+            GateDecisionClaimService decisionClaims,
+            GateDecisionUpdateSender decisionUpdates) {
         this.runRepo = runRepo;
         this.execRepo = execRepo;
         this.edgeRepo = edgeRepo;
@@ -202,6 +235,8 @@ public class RunService {
         this.runtimeCatalog = runtimeCatalog;
         this.runtimeCapabilityPreflight = runtimeCapabilityPreflight;
         this.storyRunTasks = storyRunTasks;
+        this.decisionClaims = decisionClaims;
+        this.decisionUpdates = decisionUpdates;
     }
 
     @Transactional
@@ -566,95 +601,48 @@ public class RunService {
     private SignalResponse decideGate(WorkflowRun run, NodeExecution exec, SignalRequest request) {
         UUID runId = run.getId();
         UUID nodeExecId = exec.getId();
-
-        // Every decision's refs are checked first, so a refusal leaves the gate as it was.
-        parseAttachmentRefs(runId, request.attachmentRefs());
-
-        JsonNode snapshot = readSnapshot(run);
-        String decision = validateDecisionAgainstEdges(snapshot, exec.getTemplateNodeId(), request.decision());
-        // The gate's completed write refuses a rejection without a reason; signalled anyway, the
-        // workflow gives up on the gate and the run stalls with it unfinished.
-        if (DecisionOptionsResolver.REJECTED_DECISION.equals(decision)
-                && (request.feedback() == null || request.feedback().isBlank())) {
-            throw new BadRequestException(REJECTION_NEEDS_FEEDBACK);
+        // The workflow admits a marked gate's decisions only by update; one signalled there instead
+        // would never be acted on, and the gate's claim would strand it.
+        if (exec.getDecisionIntake() != null) {
+            return decideByUpdate(run, exec, request);
         }
+        PreparedDecision prepared = prepareDecision(
+                run,
+                exec,
+                request.decision(),
+                request.feedback(),
+                request.attachmentRefs(),
+                request.editedCandidates());
 
-        if ("approved".equalsIgnoreCase(decision) && needsFinalizing(snapshot, exec.getTemplateNodeId())) {
-            // A gate opened before the workflow always marked gates async has no finalizer to drive
-            // the merge, re-check or roadmap write an approval here would need; refusing it is safer
-            // than signalling "approved" without ever doing that work.
-            if (!ASYNC_FINALIZE.equals(exec.getFinalizeMode())) {
-                throw new ConflictException(
-                        "This gate was opened by a workflow that cannot finalize an approval. Cancel the run and "
-                                + "start a new one.");
-            }
-            JsonNode nodeConfig =
-                    decisionOptionsResolver.findNodeConfigOverrides(snapshot.get("nodes"), exec.getTemplateNodeId());
-            Optional<RoadmapMaterializeMode> mode = materializeMode(snapshot, exec.getTemplateNodeId());
-            RoadmapCandidatesDocument doc = mode.isEmpty()
-                    ? null
-                    : request.editedCandidates() != null
-                            ? request.editedCandidates()
-                            : roadmapCandidatesArtifactResolver.resolve(runId, exec.getTemplateNodeId());
-            // Rejected here, the reviewer's edits stay on screen to fix; refused after the claim,
-            // the gate reopens with the server's document and the edits are lost.
-            if (mode.isPresent()) {
-                requireValidRoadmap(runId, mode.get(), doc);
-            }
-            StoryRunTaskService.ListedDeletions storyTaskDeletions = null;
-            if (StoryRunConfig.seedsTaskSet(nodeConfig)) {
-                StoryRunTaskService.PlanReview review = storyRunTasks.reviewAt(runId, exec.getTemplateNodeId());
-                if (!review.violations().isEmpty()) {
-                    throw new ValidationException(review.violations());
-                }
-                Set<UUID> confirmed =
-                        request.confirmedWaits() == null ? Set.of() : new HashSet<>(request.confirmedWaits());
-                storyTaskDeletions = new StoryRunTaskService.ListedDeletions(
-                        review.deletions().stream()
-                                .map(StoryTaskDeletion::taskId)
-                                .toList(),
-                        review.deletions().stream()
-                                .flatMap(d -> d.waiting().stream())
-                                .map(StoryTaskWaiter::dependencyId)
-                                .filter(confirmed::contains)
-                                .distinct()
-                                .toList());
-            }
+        if (prepared.finalizing()) {
+            StoryRunTaskService.ListedDeletions storyTaskDeletions =
+                    listedDeletions(runId, exec, prepared, request.confirmedWaits());
             return gateFinalize.requestApproval(
                     run,
                     exec,
                     request,
-                    snapshot,
-                    DriftRecheckConfig.fromConfigOverrides(nodeConfig).orElse(null),
-                    doc,
+                    prepared.snapshot(),
+                    prepared.recheck(),
+                    prepared.approvedCandidates(),
                     storyTaskDeletions);
         }
 
         // Of two concurrent submissions (double-click, two open tabs, a client retry), only the one
-        // that wins this atomic UPDATE ... WHERE status = awaiting_human may signal the workflow;
-        // the other is refused rather than told a decision the workflow never acts on was applied.
-        int claimed = nodeExecutionClaimService.compareAndSetStatus(
-                nodeExecId, NodeExecutionStatus.awaiting_human, NodeExecutionStatus.running);
-        if (claimed == 0) {
-            throw new GateClaimConflictException(
-                    "Cannot signal decision: node execution is not awaiting a human decision "
-                            + "(already decided, or a concurrent request already claimed it)");
-        }
+        // that wins the claim's atomic UPDATE ... WHERE status = awaiting_human may signal the
+        // workflow; the other is refused rather than told a decision the workflow never acts on was
+        // applied. Each click is its own claim, so a second one is refused, not answered.
+        GateDecisionClaimService.Claim claim = decisionClaims.claim(new GateDecisionClaimService.Command(
+                runId,
+                exec,
+                UUID.randomUUID().toString(),
+                prepared.decision(),
+                withReviewerFeedback(exec.getResult(), request.feedback()),
+                request.attachmentRefs(),
+                null));
 
-        // Any failure from here releases the claim, or the gate is stranded with no decision applied.
+        // A failed signal releases the claim, or the gate is stranded with no decision applied.
         try {
-            gateRecheck.voidPendingFor(runId, exec.getTemplateNodeId(), GateRecheckService.REVIEWER_DECIDED);
-
-            String assembledResult = exec.getResult();
-            if (request.feedback() != null && !request.feedback().isBlank()) {
-                if (assembledResult != null && !assembledResult.isBlank()) {
-                    assembledResult = assembledResult + "\n\n## Reviewer Feedback\n\n" + request.feedback();
-                } else {
-                    assembledResult = request.feedback();
-                }
-            }
-
-            signalGate(run, nodeExecId, decision, assembledResult, request.attachmentRefs(), null);
+            signalGate(run, nodeExecId, claim.decision(), claim.result(), claim.attachmentRefs(), null);
         } catch (RuntimeException e) {
             nodeExecutionClaimService.compareAndSetStatus(
                     nodeExecId, NodeExecutionStatus.running, NodeExecutionStatus.awaiting_human);
@@ -662,6 +650,296 @@ public class RunService {
         }
         afterSignal(runId, nodeExecId);
         return SignalResponse.signaled();
+    }
+
+    /** What a Story run's plan approval deletes as the reviewer sees it; null for any other approval. */
+    private StoryRunTaskService.ListedDeletions listedDeletions(
+            UUID runId, NodeExecution exec, PreparedDecision prepared, List<UUID> confirmedWaits) {
+        if (!prepared.finalizing() || !StoryRunConfig.seedsTaskSet(prepared.nodeConfig())) {
+            return null;
+        }
+        StoryRunTaskService.PlanReview review = storyRunTasks.reviewAt(runId, exec.getTemplateNodeId());
+        if (!review.violations().isEmpty()) {
+            throw new ValidationException(review.violations());
+        }
+        Set<UUID> confirmed = confirmedWaits == null ? Set.of() : new HashSet<>(confirmedWaits);
+        return new StoryRunTaskService.ListedDeletions(
+                review.deletions().stream().map(StoryTaskDeletion::taskId).toList(),
+                review.deletions().stream()
+                        .flatMap(d -> d.waiting().stream())
+                        .map(StoryTaskWaiter::dependencyId)
+                        .filter(confirmed::contains)
+                        .distinct()
+                        .toList());
+    }
+
+    /**
+     * Decides a gate whose workflow takes decisions by Workflow Update: the update is the decision's
+     * first durable write, and its claim makes the same writes a signalled decision's claim does.
+     * The update id is the gate's id and the click's key, so a resent click is answered with the
+     * first one's outcome and decides nothing twice.
+     */
+    private SignalResponse decideByUpdate(WorkflowRun run, NodeExecution exec, SignalRequest request) {
+        UUID runId = run.getId();
+        UUID nodeExecId = exec.getId();
+        String updateId = nodeExecId + "/" + (request.clickKey() != null ? request.clickKey() : UUID.randomUUID());
+        Optional<GateDecisionClaimService.Claim> answered = decisionClaims.recorded(nodeExecId, updateId);
+        if (answered.isPresent()) {
+            return replyFor(answered.get().outcome());
+        }
+        try {
+            return sendDecisionUpdate(run, exec, request, updateId);
+        } catch (ConflictException e) {
+            // A resend racing its own first send sees the gate that send's claim moved: it gets
+            // that claim's answer, not a conflict.
+            Optional<GateDecisionClaimService.Claim> own = decisionClaims.recorded(nodeExecId, updateId);
+            if (own.isPresent()) {
+                return replyFor(own.get().outcome());
+            }
+            throw e;
+        }
+    }
+
+    private SignalResponse sendDecisionUpdate(
+            WorkflowRun run, NodeExecution exec, SignalRequest request, String updateId) {
+        UUID runId = run.getId();
+        UUID nodeExecId = exec.getId();
+        PreparedDecision prepared = prepareDecision(
+                run,
+                exec,
+                request.decision(),
+                request.feedback(),
+                request.attachmentRefs(),
+                request.editedCandidates());
+        StoryRunTaskService.ListedDeletions listed = listedDeletions(runId, exec, prepared, request.confirmedWaits());
+        String conflict = prepared.finalizing()
+                ? GateDecisionClaimService.APPROVAL_CONFLICT
+                : GateDecisionClaimService.DECISION_CONFLICT;
+
+        Instant start = Instant.now();
+        Instant acceptBy = start.plus(updateAcceptWait);
+        Instant giveUpAt = acceptBy.plus(updateAcceptGrace);
+        GateDecisionUpdateSender.Update update = new GateDecisionUpdateSender.Update(
+                nodeExecId.toString(),
+                prepared.decision(),
+                request.feedback(),
+                request.attachmentRefs(),
+                prepared.finalizing() && prepared.approvedCandidates() != null
+                        ? objectMapper.valueToTree(prepared.approvedCandidates())
+                        : null,
+                listed != null && !listed.taskIds().isEmpty() ? listed.taskIds() : null,
+                listed != null && !listed.confirmedWaits().isEmpty() ? listed.confirmedWaits() : null,
+                acceptBy.toString());
+        requireWithinUpdateLimit(update);
+
+        while (true) {
+            requireAwaitingDecision(nodeExecId, conflict);
+            GateDecisionUpdateSender.Outcome outcome =
+                    decisionUpdates.send(run, updateId, update, giveUpAt, start.plus(UPDATE_REPLY_BUDGET));
+            switch (outcome) {
+                case GateDecisionUpdateSender.Completed completed -> {
+                    return replyFor(completed.decided().outcome());
+                }
+                case GateDecisionUpdateSender.Pending pending -> {
+                    // Admitted is durable: the workflow retries the claim until it lands.
+                    return prepared.finalizing() ? SignalResponse.finalizing() : SignalResponse.signaled();
+                }
+                case GateDecisionUpdateSender.ClaimRefused refused -> {
+                    logger.info("Claim of gate {} decision {} was refused: {}", nodeExecId, updateId, refused.reason());
+                    requireAwaitingDecision(nodeExecId, conflict);
+                    throw new ConflictException(UPDATE_CLAIM_REFUSED);
+                }
+                case GateDecisionUpdateSender.Failed failed -> {
+                    logger.error("Claim of gate {} decision {} failed: {}", nodeExecId, updateId, failed.reason());
+                    throw new ConflictException(UPDATE_CLAIM_FAILED);
+                }
+                case GateDecisionUpdateSender.WorkflowGone gone -> throw new ConflictException(UPDATE_WORKFLOW_GONE);
+                case GateDecisionUpdateSender.Refused refused ->
+                    logger.info("Gate {} decision {} not admitted yet: {}", nodeExecId, updateId, refused.reason());
+                case GateDecisionUpdateSender.NotAccepted notAccepted ->
+                    logger.info("Gate {} decision {} not accepted: {}", nodeExecId, updateId, notAccepted.reason());
+            }
+            // Refused while the gate still awaits a decision: it is opening, or another click's
+            // claim is landing. The same update id is sent again until the accept-by time.
+            if (!Instant.now().plus(UPDATE_RESEND_INTERVAL).isBefore(giveUpAt)) {
+                Optional<GateDecisionClaimService.Claim> late = decisionClaims.recorded(nodeExecId, updateId);
+                if (late.isPresent()) {
+                    return replyFor(late.get().outcome());
+                }
+                requireAwaitingDecision(nodeExecId, conflict);
+                throw new ServiceUnavailableException(UPDATE_NOT_ACCEPTED);
+            }
+            try {
+                Thread.sleep(UPDATE_RESEND_INTERVAL.toMillis());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new ServiceUnavailableException(UPDATE_NOT_ACCEPTED);
+            }
+        }
+    }
+
+    private static SignalResponse replyFor(String claimOutcome) {
+        return GateDecisionClaimService.FINALIZING.equals(claimOutcome)
+                ? SignalResponse.finalizing()
+                : SignalResponse.signaled();
+    }
+
+    private void requireAwaitingDecision(UUID nodeExecId, String conflict) {
+        // The claim lands through another request, so the status must come from the row itself.
+        NodeExecutionStatus current = execRepo.findStatusById(nodeExecId)
+                .orElseThrow(() -> new NotFoundException("Node execution not found: " + nodeExecId));
+        if (current != NodeExecutionStatus.awaiting_human) {
+            throw new ConflictException(conflict);
+        }
+    }
+
+    private void requireWithinUpdateLimit(GateDecisionUpdateSender.Update update) {
+        try {
+            if (objectMapper.writeValueAsBytes(update).length > UPDATE_MAX_BYTES) {
+                throw new BadRequestException(UPDATE_TOO_LARGE);
+            }
+        } catch (JsonProcessingException e) {
+            throw new BadRequestException(UPDATE_TOO_LARGE);
+        }
+    }
+
+    /**
+     * The orchestrator's claim of a gate decision: the same checks and the same writes as a
+     * reviewer's click, without telling the workflow. A repeat of a claim id answers with what it
+     * claimed first, before anything is checked again.
+     */
+    public GateDecisionClaimService.Claim claimGateDecision(
+            UUID runId, UUID nodeExecId, ClaimGateDecisionRequest request) {
+        WorkflowRun run = findRunOrThrow(runId);
+        NodeExecution exec = findGateInRun(runId, nodeExecId);
+        Optional<GateDecisionClaimService.Claim> recorded = decisionClaims.recorded(nodeExecId, request.claimId());
+        if (recorded.isPresent()) {
+            return recorded.get();
+        }
+        PreparedDecision prepared = prepareDecision(
+                run,
+                exec,
+                request.decision(),
+                request.feedback(),
+                request.attachmentRefs(),
+                request.approvedCandidates());
+
+        List<UUID> listed = request.listedDeletions() == null ? List.of() : request.listedDeletions();
+        List<UUID> waits = request.confirmedWaits() == null ? List.of() : request.confirmedWaits();
+        boolean seeds = prepared.finalizing() && StoryRunConfig.seedsTaskSet(prepared.nodeConfig());
+        if (!seeds && !(listed.isEmpty() && waits.isEmpty())) {
+            throw new BadRequestException(DELETIONS_NEED_PLAN_APPROVAL);
+        }
+
+        GateDecisionClaimService.Command command = prepared.finalizing()
+                ? new GateDecisionClaimService.Command(
+                        runId,
+                        exec,
+                        request.claimId(),
+                        "approved",
+                        request.feedback(),
+                        request.attachmentRefs(),
+                        new GateDecisionClaimService.Finalizing(
+                                nodeLabel(prepared.snapshot(), exec.getTemplateNodeId()),
+                                prepared.recheck() == null
+                                        ? DriftRecheckConfig.StampMode.always
+                                        : prepared.recheck().stamp(),
+                                prepared.approvedCandidates(),
+                                seeds ? new StoryRunTaskService.ListedDeletions(listed, waits) : null))
+                : new GateDecisionClaimService.Command(
+                        runId,
+                        exec,
+                        request.claimId(),
+                        prepared.decision(),
+                        withReviewerFeedback(exec.getResult(), request.feedback()),
+                        request.attachmentRefs(),
+                        null);
+        GateDecisionClaimService.Claim claim = decisionClaims.claim(command);
+        // A claim made for an update is the decision's only write here; without this the page
+        // learns of it only when the workflow next moves the gate.
+        if (GateDecisionClaimService.FINALIZING.equals(claim.outcome())) {
+            publishGateEvent(runId, nodeExecId, NodeExecutionStatus.finalizing.name());
+        } else {
+            publishGateEvent(runId, nodeExecId, SignalResponse.SIGNALED);
+        }
+        return claim;
+    }
+
+    /**
+     * A decision checked as far as it can be before the gate is claimed. {@code recheck} and {@code
+     * approvedCandidates} apply only to a {@code finalizing} approval; {@code approvedCandidates} is
+     * null where the gate writes no roadmap.
+     */
+    private record PreparedDecision(
+            String decision,
+            JsonNode snapshot,
+            JsonNode nodeConfig,
+            boolean finalizing,
+            DriftRecheckConfig recheck,
+            RoadmapCandidatesDocument approvedCandidates) {}
+
+    private PreparedDecision prepareDecision(
+            WorkflowRun run,
+            NodeExecution exec,
+            String requestedDecision,
+            String feedback,
+            String attachmentRefs,
+            RoadmapCandidatesDocument editedCandidates) {
+        UUID runId = run.getId();
+
+        // Every decision's refs are checked first, so a refusal leaves the gate as it was.
+        parseAttachmentRefs(runId, attachmentRefs);
+
+        JsonNode snapshot = readSnapshot(run);
+        String decision = validateDecisionAgainstEdges(snapshot, exec.getTemplateNodeId(), requestedDecision);
+        // The gate's completed write refuses a rejection without a reason; signalled anyway, the
+        // workflow gives up on the gate and the run stalls with it unfinished.
+        if (DecisionOptionsResolver.REJECTED_DECISION.equals(decision) && (feedback == null || feedback.isBlank())) {
+            throw new BadRequestException(REJECTION_NEEDS_FEEDBACK);
+        }
+
+        if (!("approved".equalsIgnoreCase(decision) && needsFinalizing(snapshot, exec.getTemplateNodeId()))) {
+            return new PreparedDecision(decision, snapshot, null, false, null, null);
+        }
+        // A gate opened before the workflow always marked gates async has no finalizer to drive
+        // the merge, re-check or roadmap write an approval here would need; refusing it is safer
+        // than signalling "approved" without ever doing that work.
+        if (!ASYNC_FINALIZE.equals(exec.getFinalizeMode())) {
+            throw new ConflictException(
+                    "This gate was opened by a workflow that cannot finalize an approval. Cancel the run and "
+                            + "start a new one.");
+        }
+        JsonNode nodeConfig =
+                decisionOptionsResolver.findNodeConfigOverrides(snapshot.get("nodes"), exec.getTemplateNodeId());
+        Optional<RoadmapMaterializeMode> mode = materializeMode(snapshot, exec.getTemplateNodeId());
+        RoadmapCandidatesDocument doc = mode.isEmpty()
+                ? null
+                : editedCandidates != null
+                        ? editedCandidates
+                        : roadmapCandidatesArtifactResolver.resolve(runId, exec.getTemplateNodeId());
+        // Rejected here, the reviewer's edits stay on screen to fix; refused after the claim,
+        // the gate reopens with the server's document and the edits are lost.
+        if (mode.isPresent()) {
+            requireValidRoadmap(runId, mode.get(), doc);
+        }
+        return new PreparedDecision(
+                decision,
+                snapshot,
+                nodeConfig,
+                true,
+                DriftRecheckConfig.fromConfigOverrides(nodeConfig).orElse(null),
+                doc);
+    }
+
+    /** The gate's own result with the reviewer's feedback appended, as the workflow completes it with. */
+    private static String withReviewerFeedback(String result, String feedback) {
+        if (feedback == null || feedback.isBlank()) {
+            return result;
+        }
+        if (result != null && !result.isBlank()) {
+            return result + "\n\n## Reviewer Feedback\n\n" + feedback;
+        }
+        return feedback;
     }
 
     private void parseAttachmentRefs(UUID runId, String attachmentRefs) {
@@ -704,10 +982,14 @@ public class RunService {
      * thrown: reporting an error now would misstate a decision the workflow already received.
      */
     private void afterSignal(UUID runId, UUID nodeExecId) {
+        publishGateEvent(runId, nodeExecId, SignalResponse.SIGNALED);
+    }
+
+    private void publishGateEvent(UUID runId, UUID nodeExecId, String status) {
         try {
-            eventPublisher.publishNodeStatusChanged(runId, nodeExecId, "signaled");
+            eventPublisher.publishNodeStatusChanged(runId, nodeExecId, status);
         } catch (RuntimeException e) {
-            logger.warn("Could not publish the signal of gate {} of run {}: {}", nodeExecId, runId, e.getMessage());
+            logger.warn("Could not publish {} of gate {} of run {}: {}", status, nodeExecId, runId, e.getMessage());
         }
     }
 

@@ -131,8 +131,9 @@ class RunServiceSoftwareProjectDisplayTest {
                 org.mockito.Mockito.mock(GateFinalizeService.class),
                 null, // runtimeCatalog
                 null, // runtimeCapabilityPreflight
-                null // storyRunTasks
-                );
+                null, // storyRunTasks
+                null,
+                null);
     }
 
     // -------------------------------------------------------------------------

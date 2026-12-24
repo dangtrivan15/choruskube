@@ -107,6 +107,8 @@ type nodeTracker struct {
 	// finalizing is set by the gate's wait while an approval is applied. Such a gate is answered:
 	// replacing it would leave the approval's merges or roadmap applied under an invalidated pass.
 	finalizing bool
+	// intake is the open gate's Update intake; nil for a gate opened without asking for one.
+	intake *gateIntake
 	// voidedIteration is the row a replacement created and voided because this pass's approval
 	// started applying meanwhile. It sits past iteration, so the node's next row must go past it.
 	voidedIteration int
@@ -298,6 +300,17 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 	pauseCh := workflow.GetSignalChannel(ctx, SignalPause)
 	resumeCh := workflow.GetSignalChannel(ctx, SignalResume)
 	cancelCh := workflow.GetSignalChannel(ctx, SignalCancel)
+	decisionUpdates, err := registerHumanDecisionUpdate(ctx, activities, params.RunID, func(execID uuid.UUID) *nodeTracker {
+		for _, t := range nodes {
+			if t.execID == execID {
+				return t
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
 
 	// Completion channel for tracking node completions
 	completionCh := workflow.NewChannel(ctx)
@@ -538,8 +551,9 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 
 			// Also listen for human-decision signals for failed human nodes.
 			// If a human gate timed out but the user later clicks approve,
-			// the signal arrives on the original exec's channel. We treat it
-			// as "retry this node with the supplied decision".
+			// the signal arrives on the original exec's channel. A late final
+			// decision retries the node with that decision pre-applied; a late
+			// approval retries it undecided, reopening the gate for a new one.
 			for _, fid := range failedNodeIDs {
 				failedID := fid // capture loop variable
 				failedTracker := nodes[failedID]
@@ -569,6 +583,27 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 						},
 					).Get(ctx, &execID); err != nil {
 						logger.Error("Failed to create retry node execution", "error", err)
+						return
+					}
+
+					// Pre-decided, an approval would complete the gate without its finalize steps:
+					// no pull request merged, no Task set seeded. A history recorded before this
+					// marker must keep the pre-decided retry's commands.
+					if signal.ApprovalID != "" &&
+						workflow.GetVersion(ctx, lateApprovalReopensGateChange, workflow.DefaultVersion, 1) >= 1 {
+						nodes[failedID] = &nodeTracker{
+							status:      "pending",
+							execID:      execID,
+							iteration:   newIteration,
+							reviewPass:  failedTracker.reviewPass,
+							activatedAt: failedTracker.activatedAt,
+						}
+						workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
+							activity.WriteExecutionLogParams{
+								RunID: params.RunID, NodeExecutionID: execID, Level: "info",
+								Message: fmt.Sprintf("Gate retried by a late approval; awaiting a new decision (iteration %d)", newIteration),
+							},
+						).Get(ctx, nil)
 						return
 					}
 
@@ -706,13 +741,31 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					mode := asyncFinalizeMode
 					finalizeMode := &mode
 
-					// Update DB status
-					workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
-						activity.UpdateNodeExecStatusParams{
-							RunID: params.RunID, NodeExecutionID: tracker.execID, Status: "awaiting_human",
-							FinalizeMode: finalizeMode,
-						},
-					).Get(ctx, nil)
+					// Update DB status. Asking for update intake is versioned inside the handler's
+					// marker: a run started without the handler must never have its gates confirmed.
+					var intake *gateIntake
+					if decisionUpdates && workflow.GetVersion(ctx, gateOpenRequestsUpdateIntakeChange, workflow.DefaultVersion, 1) >= 1 {
+						var opened activity.OpenHumanGateResult
+						if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, openGateActivityOptions()),
+							activities.OpenHumanGate,
+							activity.OpenHumanGateParams{
+								RunID: params.RunID, NodeExecutionID: tracker.execID,
+								FinalizeMode: finalizeMode, RequestsUpdateIntake: true,
+							},
+						).Get(ctx, &opened); err != nil {
+							logger.Warn("Gate open write failed; its decisions arrive by signal only",
+								"execID", tracker.execID, "err", err)
+						}
+						intake = newGateIntake(ctx, opened.DecisionIntakeConfirmed)
+					} else {
+						workflow.ExecuteActivity(dbCtx, activities.UpdateNodeExecutionStatus,
+							activity.UpdateNodeExecStatusParams{
+								RunID: params.RunID, NodeExecutionID: tracker.execID, Status: "awaiting_human",
+								FinalizeMode: finalizeMode,
+							},
+						).Get(ctx, nil)
+					}
+					tracker.intake = intake
 
 					// Log: human gate waiting
 					workflow.ExecuteActivity(dbCtx, activities.WriteExecutionLog,
@@ -735,7 +788,7 @@ func DAGExecutorWorkflow(ctx workflow.Context, params DAGExecutorParams) error {
 					finalizing := &tracker.finalizing
 					workflow.Go(waitCtx, func(gCtx workflow.Context) {
 						waitForHumanDecision(gCtx, dbCtx, humanCh, completionCh, activities, params.RunID, execID, nodeID, timeoutSecs,
-							params.WorkerTaskQueue, finalizing)
+							params.WorkerTaskQueue, finalizing, intake)
 					})
 				}
 
@@ -1953,13 +2006,37 @@ func waitForHumanDecision(
 	timeoutSecs int,
 	workerTaskQueue string,
 	finalizing *bool,
+	intake *gateIntake,
 ) {
 	finalizer := newGateFinalizer(ctx, acts, runID, execID, nodeID, workerTaskQueue, finalizing)
-	if held := finalizer.claimHeld(); held != "" && finalizer.settle(held, completionCh) {
+	held, claimErr := finalizer.claimHeld()
+	// The whole branch is versioned, its cancel check too: a history recorded before this marker
+	// went on to the wait loop, whose timer still takes a command sequence id when cancelled.
+	if claimErr != nil && workflow.GetVersion(ctx, heldClaimFailsNodeChange, workflow.DefaultVersion, 1) >= 1 {
+		if ctx.Err() != nil {
+			// Cancelled mid-claim: the run's end voids any approval the claim committed, and a
+			// completion sent now would only fail on the cancelled context.
+			return
+		}
+		completionCh.Send(ctx, nodeCompletion{
+			nodeID: nodeID,
+			execID: execID,
+			err:    fmt.Errorf("claim held approval: %w", claimErr),
+		})
+		return
+	}
+	if claimErr != nil {
+		// Its claim may have committed, leaving the gate finalizing until its timeout or the run's end.
+		workflow.GetLogger(ctx).Warn("Could not claim a held approval; waiting for a decision",
+			"execID", execID, "err", claimErr)
+	} else if held != "" && finalizer.settle(held, completionCh) {
 		return
 	}
 
 	for {
+		if intake != nil {
+			intake.decided, intake.claimID = false, ""
+		}
 		// A fresh timer per wait, stopped before any finalize: a refused approval gets the full
 		// timeout again, and a slow merge cannot time the gate out.
 		timerCtx, timerCancel := workflow.WithCancel(ctx)
@@ -1975,8 +2052,39 @@ func waitForHumanDecision(
 		selector.AddFuture(timeoutFuture, func(f workflow.Future) {
 			timedOut = f.Get(ctx, nil) == nil
 		})
+		if intake != nil {
+			intake.waiting, intake.stopTimer = true, timerCancel
+		}
 		selector.Select(ctx)
+		if intake != nil {
+			intake.waiting, intake.stopTimer = false, nil
+		}
 		timerCancel()
+
+		// An admitted decision wins over a timeout that fired in the same step.
+		if intake != nil && intake.decided {
+			outcome, ok := awaitIntakeOutcome(ctx, intake)
+			if !ok {
+				return
+			}
+			if outcome.err != nil {
+				completionCh.Send(ctx, nodeCompletion{
+					nodeID: nodeID,
+					execID: execID,
+					err:    fmt.Errorf("claim gate decision: %w", outcome.err),
+				})
+				return
+			}
+			if !outcome.refused {
+				if received {
+					workflow.GetLogger(ctx).Warn("Dropping a signalled decision; an Update decided the gate first",
+						"execID", execID)
+				}
+				signal, received = outcome.signal, true
+			} else if !received {
+				continue
+			}
+		}
 
 		if !received {
 			if timedOut {
@@ -2113,20 +2221,13 @@ const (
 )
 
 // claimHeld returns the approval held for this gate, which the API has claimed for finalizing,
-// or "" when there is none.
-func (f *gateFinalizer) claimHeld() string {
+// or "" when there is none. An error means the claim step gave up, committed or not.
+func (f *gateFinalizer) claimHeld() (string, error) {
 	var held string
-	if err := workflow.ExecuteActivity(f.apiCtx, f.acts.ClaimHeldApproval,
+	err := workflow.ExecuteActivity(f.apiCtx, f.acts.ClaimHeldApproval,
 		activity.GateRef{RunID: f.runID, NodeExecutionID: f.execID},
-	).Get(f.ctx, &held); err != nil {
-		// The claim may still have committed, leaving the gate finalizing past a reviewer's reach
-		// until its timeout fails the node or the run ends; either voids the approval. Failing the
-		// node here would end a gate nobody decided whenever the claim did not commit.
-		workflow.GetLogger(f.ctx).Warn("Could not claim a held approval; waiting for a decision",
-			"execID", f.execID, "err", err)
-		return ""
-	}
-	return held
+	).Get(f.ctx, &held)
+	return held, err
 }
 
 // settle finalizes one approval and reports whether the gate's wait is over.
@@ -2149,6 +2250,14 @@ func (f *gateFinalizer) settle(approvalID string, completionCh workflow.Channel)
 
 // gateIssuesOnWorkerChange is the version marker of the roadmap-write-then-issue-filing branch.
 const gateIssuesOnWorkerChange = "gate-issues-on-worker"
+
+// heldClaimFailsNodeChange is the version marker of a gate-open held-approval claim that gives
+// up: at DefaultVersion the gate keeps waiting, at version 1 the gate's node fails.
+const heldClaimFailsNodeChange = "held-claim-fails-node"
+
+// lateApprovalReopensGateChange is the version marker of a late approval on a timed-out gate: at
+// DefaultVersion the retry is pre-decided by it, at version 1 the retry reopens the gate undecided.
+const lateApprovalReopensGateChange = "late-approval-reopens-gate"
 
 // asyncFinalizeMode is the finalize_mode a human gate is opened with; the API refuses to
 // finalize an approval on a gate it did not write this marker onto.

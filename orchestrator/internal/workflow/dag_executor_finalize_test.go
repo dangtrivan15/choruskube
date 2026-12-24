@@ -24,7 +24,8 @@ import (
 
 const finalizeWorkerQueue = "fleet-acme"
 
-// gateRun is a run whose graph is one human gate, final_approval, with no outgoing edges.
+// gateRun is a run whose graph is one human gate, final_approval unless named otherwise, with no
+// outgoing edges.
 type gateRun struct {
 	runID, node, exec uuid.UUID
 }
@@ -36,10 +37,14 @@ func (g gateRun) approval(id string) activity.GateApprovalRef {
 // newGateRun stubs everything around the gate. Status writes, decisions and the gate-finalize
 // steps are left to each test, since testify matches overlapping expectations in registration order.
 func (s *DAGExecutorTestSuite) newGateRun(timeoutSecs int) gateRun {
+	return s.newLabeledGateRun("final_approval", timeoutSecs)
+}
+
+func (s *DAGExecutorTestSuite) newLabeledGateRun(label string, timeoutSecs int) gateRun {
 	g := gateRun{runID: s.dagRunID(), node: uuid.New(), exec: uuid.New()}
 	snapshot := `{
 		"nodes": [
-			{"templateNodeId": "` + g.node.String() + `", "label": "final_approval", "executorType": "human", "timeoutSeconds": ` +
+			{"templateNodeId": "` + g.node.String() + `", "label": "` + label + `", "executorType": "human", "timeoutSeconds": ` +
 		strconv.Itoa(timeoutSecs) + `, "isEntrypoint": true}
 		],
 		"edges": []
@@ -71,11 +76,10 @@ func (s *DAGExecutorTestSuite) signalGate(g gateRun, after time.Duration, decisi
 	}, after)
 }
 
-// expectGateOpened pins the awaiting_human write and the async finalize mode it always carries.
+// expectGateOpened pins the gate-open write, the async finalize mode it always carries and its
+// update-intake request; AfterTest checks it.
 func (s *DAGExecutorTestSuite) expectGateOpened(g gateRun) {
-	s.env.OnActivity("UpdateNodeExecutionStatus", mock.Anything, mock.MatchedBy(func(p activity.UpdateNodeExecStatusParams) bool {
-		return p.NodeExecutionID == g.exec && p.Status == "awaiting_human" && reflect.DeepEqual(p.FinalizeMode, asyncMode)
-	})).Return(nil).Once()
+	s.expectedGateOpens = append(s.expectedGateOpens, g.exec)
 }
 
 func (s *DAGExecutorTestSuite) expectGateCompleted(g gateRun, result, refs string) {
@@ -954,6 +958,12 @@ func (s *DAGExecutorTestSuite) TestHumanGateFinalizeCancelledDuringIssueStepAban
 // gateWaitAlone runs one gate's wait outside DAGExecutorWorkflow, whose loop has no
 // branch for a cancelled workflow, and reports whether the wait sent a completion.
 func gateWaitAlone(ctx workflow.Context, runID, execID, nodeID uuid.UUID) (bool, error) {
+	return waitAlone(ctx, runID, execID, nodeID, new(bool), nil)
+}
+
+func waitAlone(
+	ctx workflow.Context, runID, execID, nodeID uuid.UUID, finalizing *bool, intake *gateIntake,
+) (bool, error) {
 	completionCh := workflow.NewBufferedChannel(ctx, 1)
 	humanCh := workflow.GetSignalChannel(ctx, SignalHumanDecisionPrefix+execID.String())
 	dbCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
@@ -961,7 +971,7 @@ func gateWaitAlone(ctx workflow.Context, runID, execID, nodeID uuid.UUID) (bool,
 	returned := false
 	workflow.Go(ctx, func(gCtx workflow.Context) {
 		waitForHumanDecision(gCtx, dbCtx, humanCh, completionCh, acts, runID, execID, nodeID, 3600, finalizeWorkerQueue,
-			new(bool))
+			finalizing, intake)
 		returned = true
 	})
 	waitCtx, _ := workflow.NewDisconnectedContext(ctx)
@@ -1009,6 +1019,102 @@ func (s *DAGExecutorTestSuite) TestHumanGateCancelledWorkflowWhileWaitingSendsNo
 	var sent bool
 	s.NoError(s.env.GetWorkflowResult(&sent))
 	s.False(sent, "a cancelled wait sent a completion")
+	s.env.AssertActivityNotCalled(s.T(), "SetNodeDecision", mock.Anything, mock.Anything)
+}
+
+// TestHumanGateHeldClaimGivesUpFailsTheNode: at version 1 of heldClaimFailsNodeChange (the
+// default unstubbed GetVersion answer in tests), a held-approval claim that cannot finish fails
+// the gate's node instead of leaving it waiting. No plan is ever made -- there is no approval id
+// to finalize -- and the run reaches awaiting_retry like any other failed node.
+func (s *DAGExecutorTestSuite) TestHumanGateHeldClaimGivesUpFailsTheNode() {
+	g := s.newGateRun(3600)
+	s.heldApprovalErr = errors.New("api error 500: database unavailable")
+
+	s.expectGateOpened(g)
+	s.expectGateFailed(g, "claim held approval")
+	s.anyOtherStatusWrite()
+
+	var sawAwaitingRetry bool
+	s.env.SetOnActivityStartedListener(func(info *temporalactivity.Info, _ context.Context, args converter.EncodedValues) {
+		if info.ActivityType.Name != "UpdateWorkflowRunStatus" {
+			return
+		}
+		var p activity.UpdateRunStatusParams
+		if args.Get(&p) == nil && p.RunID == g.runID && p.Status == "awaiting_retry" {
+			sawAwaitingRetry = true
+		}
+	})
+
+	s.runGate(g)
+
+	s.assertCompleted()
+	s.True(sawAwaitingRetry, "run never reached awaiting_retry")
+	s.env.AssertActivityNotCalled(s.T(), "PlanGateFinalize", mock.Anything, mock.Anything)
+}
+
+// TestHumanGateHeldClaimGivesUpConsumesNoSignal: a gate whose held-approval claim gave up sends
+// its failure and ends its wait, so a decision already buffered on the gate's channel is never
+// taken as that gate's decision. Every started activity is recorded, mocked or not, so a wait
+// that fell through to the decision loop would show its SetNodeDecision here.
+func (s *DAGExecutorTestSuite) TestHumanGateHeldClaimGivesUpConsumesNoSignal() {
+	g := gateRun{runID: s.dagRunID(), node: uuid.New(), exec: uuid.New()}
+	s.heldApprovalErr = errors.New("api error 500: database unavailable")
+	starts := s.recordStarts(nil)
+	s.signalGate(g, 0, "approved", "")
+
+	s.env.ExecuteWorkflow(gateWaitAlone, g.runID, g.exec, g.node)
+
+	s.True(s.env.IsWorkflowCompleted())
+	var sent bool
+	s.NoError(s.env.GetWorkflowResult(&sent))
+	s.True(sent, "a claim that gave up sent no completion")
+	s.NotEmpty(starts.sequence())
+	for _, name := range starts.sequence() {
+		s.Equal("ClaimHeldApproval", name, "the gate's wait ran a step past its failed claim")
+	}
+}
+
+// TestHumanGateHeldClaimGivesUpBeforeTheMarkerWaits: a history recorded before
+// heldClaimFailsNodeChange existed replays the old behaviour -- a claim that cannot finish logs
+// a warning and the gate keeps waiting, decided by a signal.
+func (s *DAGExecutorTestSuite) TestHumanGateHeldClaimGivesUpBeforeTheMarkerWaits() {
+	g := s.newGateRun(3600)
+	s.heldApprovalErr = errors.New("api error 500: database unavailable")
+	// Not .Maybe(): AfterTest's AssertExpectations is what fails a gate that skips this call.
+	s.env.OnGetVersion(heldClaimFailsNodeChange, workflow.DefaultVersion, workflow.Version(1)).
+		Return(workflow.DefaultVersion).Once()
+
+	s.expectGateOpened(g)
+	s.expectGateCompleted(g, "reviewer feedback", "{}")
+	s.anyOtherStatusWrite()
+	s.env.OnActivity("SetNodeDecision", mock.Anything, mock.MatchedBy(func(p activity.SetNodeDecisionParams) bool {
+		return p.NodeExecutionID == g.exec && p.Decision == "approved"
+	})).Return(nil).Once()
+	s.decisionReads(g, "approved")
+	s.signalGate(g, 0, "approved", "")
+
+	s.runGate(g)
+
+	s.assertCompleted()
+	s.env.AssertActivityNotCalled(s.T(), "PlanGateFinalize", mock.Anything, mock.Anything)
+}
+
+// TestHumanGateCancelledWhileClaimingHeldAbandons: a run cancelled while the held-approval claim
+// is still retrying ends the gate's wait without a failed write or a completion -- the same
+// abandonment every other gate step gives a cancelled run.
+func (s *DAGExecutorTestSuite) TestHumanGateCancelledWhileClaimingHeldAbandons() {
+	g := gateRun{runID: s.dagRunID(), node: uuid.New(), exec: uuid.New()}
+	s.heldApprovalErr = errors.New("api error 500: database unavailable")
+	// Lands inside the claim's own retry backoff (attempts at t=0s, 2s, 6s, 14s, 30s), well
+	// before the fifth attempt would exhaust and report back to the workflow.
+	s.env.RegisterDelayedCallback(s.env.CancelWorkflow, time.Second)
+
+	s.env.ExecuteWorkflow(gateWaitAlone, g.runID, g.exec, g.node)
+
+	s.True(s.env.IsWorkflowCompleted())
+	var sent bool
+	s.NoError(s.env.GetWorkflowResult(&sent))
+	s.False(sent, "a cancelled claim sent a completion")
 	s.env.AssertActivityNotCalled(s.T(), "SetNodeDecision", mock.Anything, mock.Anything)
 }
 

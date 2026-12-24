@@ -90,9 +90,23 @@ describe("HumanGatePanel", () => {
     await user.click(screen.getByText("Approve"));
 
     expect(mockMutate).toHaveBeenCalledWith(
-      { nodeExecId: "exec-1", decision: "approved", feedback: "", files: [] },
+      { nodeExecId: "exec-1", decision: "approved", feedback: "", files: [], clickKey: expect.any(String) },
       expect.objectContaining({ onSuccess: expect.any(Function) })
     );
+  });
+
+  it("sends a fresh click key with each click", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<HumanGatePanel {...defaultProps} />);
+
+    await user.click(screen.getByText("Approve"));
+    await user.click(screen.getByText("Approve"));
+
+    expect(mockMutate).toHaveBeenCalledTimes(2);
+    const [first, second] = mockMutate.mock.calls.map(([vars]) => vars.clickKey);
+    expect(first).toEqual(expect.any(String));
+    expect(second).toEqual(expect.any(String));
+    expect(second).not.toBe(first);
   });
 
   it("calls signalNode.mutate with 'rejected' and feedback when Reject is clicked", async () => {
@@ -104,7 +118,7 @@ describe("HumanGatePanel", () => {
     await user.click(screen.getByText("Reject"));
 
     expect(mockMutate).toHaveBeenCalledWith(
-      { nodeExecId: "exec-1", decision: "rejected", feedback: "Needs more detail", files: [] },
+      { nodeExecId: "exec-1", decision: "rejected", feedback: "Needs more detail", files: [], clickKey: expect.any(String) },
       expect.objectContaining({ onSuccess: expect.any(Function) })
     );
   });
@@ -291,6 +305,7 @@ describe("HumanGatePanel", () => {
         decision: "approved",
         feedback: "",
         files: [file],
+        clickKey: expect.any(String),
       },
       expect.objectContaining({ onSuccess: expect.any(Function) })
     );
@@ -522,7 +537,7 @@ describe("HumanGatePanel", () => {
       await user.click(screen.getByText("Approve"));
 
       expect(mockMutate).toHaveBeenCalledWith(
-        { nodeExecId: "exec-1", decision: "approved", feedback: "", files: [] },
+        { nodeExecId: "exec-1", decision: "approved", feedback: "", files: [], clickKey: expect.any(String) },
         expect.objectContaining({ onSuccess: expect.any(Function) })
       );
     });
@@ -611,6 +626,7 @@ describe("HumanGatePanel", () => {
           decision: "route:qa_review",
           feedback: "Send to QA",
           files: [expect.objectContaining({ name: "human_guidance.md" })],
+          clickKey: expect.any(String),
         },
         expect.objectContaining({ onSuccess: expect.any(Function) })
       );
@@ -625,7 +641,7 @@ describe("HumanGatePanel", () => {
       await user.click(screen.getByTestId("escalation-confirm-button"));
 
       expect(mockMutate).toHaveBeenCalledWith(
-        { nodeExecId: "exec-1", decision: "route:implement", feedback: "", files: [] },
+        { nodeExecId: "exec-1", decision: "route:implement", feedback: "", files: [], clickKey: expect.any(String) },
         expect.objectContaining({ onSuccess: expect.any(Function) })
       );
     });
@@ -827,6 +843,22 @@ describe("HumanGatePanel", () => {
           expect.objectContaining({ decision: "approved", confirmedWaits: ["dep-1"] }),
           expect.objectContaining({ onSuccess: expect.any(Function) })
         );
+      });
+
+      it("sends a fresh click key with each confirmation", async () => {
+        const user = userEvent.setup();
+        renderWithProviders(<HumanGatePanel {...defaultProps} storyTaskDeletions={[waited]} />);
+
+        await user.click(screen.getByText("Approve"));
+        await user.click(screen.getByTestId("gate-outside-waits-confirm"));
+        await user.click(screen.getByText("Approve"));
+        await user.click(screen.getByTestId("gate-outside-waits-confirm"));
+
+        expect(mockMutate).toHaveBeenCalledTimes(2);
+        const [first, second] = mockMutate.mock.calls.map(([vars]) => vars.clickKey);
+        expect(first).toEqual(expect.any(String));
+        expect(second).toEqual(expect.any(String));
+        expect(second).not.toBe(first);
       });
 
       it("sends nothing when the reviewer cancels", async () => {
