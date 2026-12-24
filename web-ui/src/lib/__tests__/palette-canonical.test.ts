@@ -208,7 +208,7 @@ describe("dark theme re-pointed and new tokens match their canonical or recipe v
     ["backdrop", "rgba(0,0,0,0.45)"],
     ["elevation-sheet", "none"],
     ["elevation-overlay", "0 1px 3px rgba(0,0,0,0.3), 0 18px 48px -16px rgba(0,0,0,0.6)"],
-    ["elevation-lift", "0 6px 16px -8px rgba(0,0,0,0.6)"],
+    ["elevation-lift", "0 0 0 1px rgba(224,222,244,0.12), 0 6px 16px -8px rgba(0,0,0,0.6)"],
   ])("--%s equals %s", (token, expected) => {
     expect(tokenValue(block, token)).toBe(expected);
   });

@@ -39,9 +39,14 @@ describe("motion tokens", () => {
     ["shift-sheet", "100%"],
     ["shift-drawer", "-100%"],
     ["shift-lift", "-2px"],
+    ["dur-nav-in", "240ms"],
+    ["dur-nav-out", "140ms"],
+    ["shift-nav", "-14px"],
+    ["shift-nav-item", "-6px"],
+    ["stagger-nav", "22ms"],
   ])("--%s is %s", (name, v) => expect(prop(motionRoot(), name)).toBe(v));
   it("every exit is faster than its enter", () => {
-    for (const k of ["menu", "dialog", "panel", "toast"]) {
+    for (const k of ["menu", "dialog", "panel", "toast", "nav"]) {
       expect(parseInt(prop(motionRoot(), `dur-${k}-out`)!)).toBeLessThan(
         parseInt(prop(motionRoot(), `dur-${k}-in`)!),
       );
@@ -54,6 +59,9 @@ describe("motion tokens", () => {
     ["shift-sheet", "0%"],
     ["shift-drawer", "0%"],
     ["shift-lift", "0px"],
+    ["shift-nav", "0px"],
+    ["shift-nav-item", "0px"],
+    ["stagger-nav", "0ms"],
   ])("reduced motion sets --%s to %s", (name, v) => expect(prop(reduced(), name)).toBe(v));
   it("reduced motion stops the breathing ring", () =>
     expect(reduced()).toMatch(/\.motion-breathe\s*{[^}]*animation:\s*none/));
@@ -66,10 +74,11 @@ describe("motion tokens", () => {
     "motion-sheet",
     "motion-drawer",
     "motion-breathe",
+    "motion-nav",
     "hover-lift",
   ])("@utility %s exists", (u) => expect(css).toMatch(new RegExp(`@utility ${u}\\s*{`)));
   it("recipes transition only transform, translate, opacity, filter or colours", () => {
-    const allowed = new Set(["transform", "translate", "opacity", "filter", "background-color", "color"]);
+    const allowed = new Set(["transform", "translate", "opacity", "filter", "background-color", "color", "visibility"]);
     const bodies = [...css.matchAll(/@utility (?:pressable|motion-[a-z]+|hover-lift)\s*{([\s\S]*?)\n}/g)].map(
       (m) => m[1],
     );
@@ -77,6 +86,8 @@ describe("motion tokens", () => {
       for (const decl of body.matchAll(/transition:\s*([^;]+);/g)) {
         for (const part of decl[1].split(","))
           expect(allowed.has(part.trim().split(/\s+/)[0])).toBe(true);
+        for (const part of decl[1].split(",").filter((x) => x.trim().startsWith("visibility")))
+          expect(part.trim()).toMatch(/^visibility 0s\b/);
       }
   });
   it("pressable-toggle transitions transform only and scales by the reduced-motion token", () => {
@@ -93,6 +104,19 @@ describe("motion tokens", () => {
     expect(body).toContain("box-shadow: var(--elevation-lift)");
     for (const decl of body.matchAll(/transition:\s*([^;]+);/g))
       expect(decl[1]).not.toContain("box-shadow");
+  });
+  it("motion-nav hides a closed menu, slides on the nav tokens, staggers its items and has an instant path", () => {
+    const body = css.match(/@utility motion-nav\s*{([\s\S]*?)\n}/)![1];
+    for (const needle of [
+      "visibility: hidden",
+      "translate: var(--shift-nav) 0",
+      "var(--dur-nav-in)",
+      "var(--dur-nav-out)",
+      "[data-instant]",
+      "var(--stagger-nav)",
+    ])
+      expect(body).toContain(needle);
+    expect(css).toMatch(/@keyframes nav-item-in\s*{[^}]*translate: var\(--shift-nav-item\) 0/);
   });
   it("easings are declared in @theme static", () => {
     expect(css).toMatch(/@theme static\s*{[^}]*--ease-out:\s*cubic-bezier\(0\.23, 1, 0\.32, 1\)/);
