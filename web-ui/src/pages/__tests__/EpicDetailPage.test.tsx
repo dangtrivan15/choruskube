@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import EpicDetailPage from "@/pages/EpicDetailPage";
+import { ApiError } from "@/lib/api";
 import type { EpicResponse, StoryResponse } from "@/lib/types";
 
 const mockUseEpic = vi.fn();
@@ -11,6 +12,12 @@ const mockDeleteMutate = vi.fn();
 const mockStageMutate = vi.fn();
 const mockAssignMilestoneMutate = vi.fn();
 const mockUseMilestones = vi.fn();
+
+const allowed = { canRead: true, canOperate: true, canAdmin: true, platformAdmin: true };
+let perms = { ...allowed };
+let params = { epicId: "epic-1" };
+
+vi.mock("@/hooks/usePermission", () => ({ usePermission: () => perms }));
 
 vi.mock("@/hooks/useEpics", () => ({
   useEpic: (id: string) => mockUseEpic(id),
@@ -84,13 +91,18 @@ vi.mock("react-router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-router")>();
   return {
     ...actual,
-    useParams: () => ({ epicId: "epic-1" }),
+    useParams: () => params,
     useNavigate: () => vi.fn(),
   };
 });
 
 beforeEach(() => {
+  // Input modality is module state: a key pressed in an earlier test would make this page enter "instant".
+  fireEvent.pointerDown(document);
+  perms = { ...allowed };
+  params = { epicId: "epic-1" };
   mockUseEpic.mockReset();
+  mockStageMutate.mockReset();
   mockUseStories.mockReset();
   mockDeleteMutate.mockReset();
   mockAssignMilestoneMutate.mockReset();
@@ -179,14 +191,104 @@ describe("EpicDetailPage", () => {
     expect(row.lastElementChild!.className).toContain("flex-wrap");
   });
 
-  it("puts the back link in the header's breadcrumb and the stage in its meta line", () => {
+  it("the trail names the Roadmap above the title and links to it", () => {
     mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
     mockUseStories.mockReturnValue({ data: [], isLoading: false });
     renderWithProviders(<EpicDetailPage />);
     const crumb = document.querySelector('[data-slot="page-header-breadcrumb"]')!;
-    expect(crumb).toContainElement(screen.getByRole("link", { name: "Back to Roadmap" }));
-    const meta = document.querySelector('[data-slot="page-header-meta"]')!;
-    expect(meta).toContainElement(screen.getByTestId("epic-detail-stage"));
+    const link = screen.getByTestId("roadmap-breadcrumb-roadmap");
+    expect(link).toHaveAttribute("href", "/roadmap");
+    expect(crumb).toContainElement(link);
+    expect(link.closest("nav")).toHaveAttribute("aria-label", "Roadmap");
+    expect(screen.queryByRole("link", { name: /Back to Roadmap/ })).not.toBeInTheDocument();
+  });
+
+  it("the meta line holds the Epic's state: level, stage, progress and created", () => {
+    mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
+    mockUseStories.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    const meta = screen.getByTestId("epic-detail-meta");
+    expect(document.querySelector('[data-slot="page-header-meta"]')).toContainElement(meta);
+    const items = within(meta)
+      .getAllByRole("listitem")
+      .map((li) => li.textContent!.replace("·", "").trim());
+    expect(items).toHaveLength(4);
+    expect(items.slice(0, 3)).toEqual(["Epic", "backlog", "1/2 tasks done"]);
+    expect(items[3]).toMatch(/^created /);
+    expect(within(meta).queryByText("Medium")).not.toBeInTheDocument();
+    expect(within(meta).queryByText(/target date/i)).not.toBeInTheDocument();
+  });
+
+  it("each field shows once: an operator's value is its control", () => {
+    mockUseEpic.mockReturnValue({
+      data: makeEpic({ milestone: { id: "m1", name: "Q3 Launch" } }),
+      isLoading: false,
+    });
+    mockUseStories.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    expect(screen.getByTestId("epic-detail-priority-select")).toContainElement(
+      screen.getByTestId("epic-detail-priority-badge"),
+    );
+    expect(within(screen.getByTestId("epic-detail-properties")).getAllByText("Medium")).toHaveLength(1);
+    expect(screen.getByTestId("epic-detail-milestone-select")).toContainElement(
+      screen.getByTestId("epic-detail-milestone-badge"),
+    );
+    expect(screen.getByTestId("epic-detail-milestone-badge")).toHaveTextContent("Q3 Launch");
+    expect(screen.queryByTestId("epic-detail-target-date")).not.toBeInTheDocument();
+    expect(screen.getByTestId("epic-detail-target-date-input")).toBeInTheDocument();
+  });
+
+  it("a viewer sees each field as its value, with no control", () => {
+    perms.canOperate = false;
+    perms.canAdmin = false;
+    mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
+    mockUseStories.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    expect(screen.getByTestId("epic-detail-priority-badge")).toHaveTextContent("Medium");
+    expect(screen.queryByTestId("epic-detail-priority-select")).not.toBeInTheDocument();
+    expect(screen.getByTestId("epic-detail-target-date")).toHaveTextContent("No target date");
+    expect(screen.queryByTestId("epic-detail-target-date-input")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("epic-detail-milestone-select")).not.toBeInTheDocument();
+    const props = screen.getByTestId("epic-detail-properties");
+    expect(within(props).getByText("None")).toBeInTheDocument();
+  });
+
+  it("each field's label names its control", () => {
+    mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
+    mockUseStories.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    expect(screen.getByLabelText("Target date")).toBe(screen.getByTestId("epic-detail-target-date-input"));
+  });
+
+  it("the project and repositories sit in the field list without outlines", () => {
+    mockUseEpic.mockReturnValue({
+      data: makeEpic({
+        repos: [
+          { id: "g1", name: "api", url: "https://example.com/api" },
+          { id: "g2", name: "web", url: "https://example.com/web" },
+        ],
+      }),
+      isLoading: false,
+    });
+    mockUseStories.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    const chip = screen.getByTestId("epic-software-project-chip");
+    expect(screen.getByTestId("epic-detail-properties")).toContainElement(chip);
+    expect(chip.className).not.toMatch(/\bborder\b/);
+    const pills = screen.getAllByTestId("epic-repo-pill");
+    expect(pills.map((a) => a.getAttribute("href"))).toEqual(["https://example.com/api", "https://example.com/web"]);
+    for (const pill of pills) expect(pill.className).not.toMatch(/\bborder\b/);
+  });
+
+  it("Roll out is the title row's action once every Task is done", () => {
+    mockUseEpic.mockReturnValue({
+      data: makeEpic({ progress: { totalTasks: 2, doneTasks: 2, startedTasks: 2 } }),
+      isLoading: false,
+    });
+    mockUseStories.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    const row = document.querySelector('[data-slot="page-header-row"]')!;
+    expect(row).toContainElement(screen.getByTestId("epic-detail-roll-out-button"));
   });
 
   it("renders the Epic's dependencies section for this Epic", () => {
@@ -204,6 +306,7 @@ describe("EpicDetailPage", () => {
   });
 
   it("renders the formatted target date when set", () => {
+    perms.canOperate = false;
     mockUseEpic.mockReturnValue({
       data: makeEpic({ targetDate: "2026-08-13" }),
       isLoading: false,
@@ -214,18 +317,11 @@ describe("EpicDetailPage", () => {
   });
 
   it("renders the empty state when no target date is set", () => {
+    perms.canOperate = false;
     mockUseEpic.mockReturnValue({ data: makeEpic({ targetDate: null }), isLoading: false });
     mockUseStories.mockReturnValue({ data: [], isLoading: false });
     renderWithProviders(<EpicDetailPage />);
     expect(screen.getByTestId("epic-detail-target-date")).toHaveTextContent("No target date");
-  });
-
-  it('keeps the "Back to Roadmap" link unchanged', () => {
-    mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
-    mockUseStories.mockReturnValue({ data: [], isLoading: false });
-    renderWithProviders(<EpicDetailPage />);
-    const link = screen.getByRole("link", { name: /Back to Roadmap/ });
-    expect(link).toHaveAttribute("href", "/roadmap");
   });
 
   it("offers the roll-out move once every descendant Task is done", async () => {
@@ -251,29 +347,41 @@ describe("EpicDetailPage", () => {
     });
     mockUseStories.mockReturnValue({ data: [], isLoading: false });
     renderWithProviders(<EpicDetailPage />);
-    expect(screen.queryByTestId("epic-detail-roll-out")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("epic-detail-roll-out-button")).not.toBeInTheDocument();
   });
 
-  it("shows Edit and Delete buttons while no descendant Task has started", () => {
+  it("Edit and Delete sit in the Epic's actions menu while no Task has started", async () => {
     mockUseEpic.mockReturnValue({
       data: makeEpic({ progress: { totalTasks: 2, doneTasks: 0, startedTasks: 0 } }),
       isLoading: false,
     });
     mockUseStories.mockReturnValue({ data: [], isLoading: false });
     renderWithProviders(<EpicDetailPage />);
-    expect(screen.getByTestId("epic-edit-button")).toBeInTheDocument();
+    expect(screen.queryByTestId("epic-edit-button")).not.toBeInTheDocument();
+    await userEvent.setup({ pointerEventsCheck: 0 }).click(screen.getByTestId("epic-actions-menu-trigger"));
+    expect(await screen.findByTestId("epic-edit-button")).toBeInTheDocument();
     expect(screen.getByTestId("epic-delete-button")).toBeInTheDocument();
   });
 
-  it("hides Edit and Delete buttons once a descendant Task has started", () => {
+  it("once a Task has started the Epic offers no actions menu", () => {
     mockUseEpic.mockReturnValue({
       data: makeEpic({ progress: { totalTasks: 2, doneTasks: 0, startedTasks: 1 } }),
       isLoading: false,
     });
     mockUseStories.mockReturnValue({ data: [], isLoading: false });
     renderWithProviders(<EpicDetailPage />);
-    expect(screen.queryByTestId("epic-edit-button")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("epic-delete-button")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("epic-actions-menu-trigger")).not.toBeInTheDocument();
+  });
+
+  it("a viewer is offered no actions menu", () => {
+    perms.canAdmin = false;
+    mockUseEpic.mockReturnValue({
+      data: makeEpic({ progress: { totalTasks: 2, doneTasks: 0, startedTasks: 0 } }),
+      isLoading: false,
+    });
+    mockUseStories.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    expect(screen.queryByTestId("epic-actions-menu-trigger")).not.toBeInTheDocument();
   });
 
   it("renders the story list with links to each story's detail route", () => {
@@ -447,6 +555,7 @@ describe("EpicDetailPage", () => {
   // --- Milestone badge & inline assignment ---
 
   it("renders the milestone badge when the epic has an assigned milestone", () => {
+    mockUseMilestones.mockReturnValue({ data: { content: [] } });
     mockUseEpic.mockReturnValue({
       data: makeEpic({ milestone: { id: "m1", name: "Q3 Launch" } }),
       isLoading: false,
@@ -498,5 +607,109 @@ describe("EpicDetailPage", () => {
     await user.click(screen.getByTestId("milestone-option-none"));
 
     expect(mockAssignMilestoneMutate).toHaveBeenCalledWith({ id: "epic-1", milestoneId: null });
+  });
+
+  // --- States, enter and route key ---
+
+  it("a failed load says so with Retry under a heading, never an endless skeleton", async () => {
+    const refetch = vi.fn();
+    mockUseEpic.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new Error("x"),
+      refetch,
+    });
+    mockUseStories.mockReturnValue({ data: undefined, isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    expect(screen.getByRole("heading", { level: 1, name: "Epic" })).toBeInTheDocument();
+    expect(screen.getByTestId("epic-load-error")).toHaveTextContent("Failed to load this Epic.");
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  it("a missing Epic says it was not found, under the trail", () => {
+    mockUseEpic.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new ApiError(404, null),
+      refetch: vi.fn(),
+    });
+    mockUseStories.mockReturnValue({ data: undefined, isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    expect(screen.getByTestId("epic-not-found")).toHaveTextContent("Epic not found");
+    expect(screen.getByTestId("roadmap-breadcrumb-roadmap")).toBeInTheDocument();
+  });
+
+  it("loading then loaded keeps one mounted page", () => {
+    mockUseEpic.mockReturnValue({ data: undefined, isLoading: true });
+    mockUseStories.mockReturnValue({ data: undefined, isLoading: true });
+    const { rerender } = renderWithProviders(<EpicDetailPage />);
+    const shell = document.querySelector('[data-slot="page-shell"]')!;
+    expect(shell).toHaveAttribute("data-page-enter", "rise");
+    mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
+    mockUseStories.mockReturnValue({ data: [], isLoading: false });
+    rerender(<EpicDetailPage />);
+    expect(document.querySelector('[data-slot="page-shell"]')).toBe(shell);
+    expect(shell).toHaveAttribute("data-page-enter", "rise");
+    expect(screen.getByTestId("epic-detail-title")).toBeInTheDocument();
+  });
+
+  it("the page rises: the header at 0, then fields, description, stories and dependencies", () => {
+    mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
+    mockUseStories.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    const enter = (el: HTMLElement) => el.style.getPropertyValue("--enter-i");
+    expect(enter(screen.getByTestId("epic-detail-properties"))).toBe("1");
+    expect(enter(screen.getByTestId("epic-detail-description"))).toBe("2");
+    expect(enter(screen.getByTestId("story-list").parentElement!)).toBe("4");
+    expect(enter(screen.getByTestId("epic-dependencies-section").parentElement!)).toBe("5");
+  });
+
+  it("opening another Epic starts it fresh", async () => {
+    mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
+    mockUseStories.mockReturnValue({ data: [makeStory()], isLoading: false });
+    const { rerender } = renderWithProviders(<EpicDetailPage />);
+    const toggle = screen.getByTestId("ready-to-start-toggle");
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    params = { epicId: "epic-2" };
+    mockUseEpic.mockReturnValue({ data: makeEpic({ id: "epic-2" }), isLoading: false });
+    rerender(<EpicDetailPage />);
+    expect(screen.getByTestId("ready-to-start-toggle")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("a heading in the description sits under the Description h2", () => {
+    mockUseEpic.mockReturnValue({ data: makeEpic({ description: "# Scope" }), isLoading: false });
+    mockUseStories.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    expect(screen.getByRole("heading", { level: 3, name: "Scope" })).toBeInTheDocument();
+  });
+
+  it("the description reads as page text, not a capped box", () => {
+    mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
+    mockUseStories.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    const description = screen.getByTestId("epic-detail-description");
+    expect(description.querySelector('[data-slot="card"]')).toBeNull();
+    expect(description.querySelector('[data-slot="markdown-body"]')).not.toBeNull();
+  });
+
+  it("the dependencies follow the Stories", () => {
+    mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
+    mockUseStories.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    const stories = screen.getByTestId("story-list");
+    const deps = screen.getByTestId("epic-dependencies-section");
+    expect(stories.compareDocumentPosition(deps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("a Story row's facts sit on one meta line, with no stray dot", () => {
+    mockUseEpic.mockReturnValue({ data: makeEpic(), isLoading: false });
+    mockUseStories.mockReturnValue({ data: [makeStory({ readiness: null })], isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    const meta = screen.getByTestId("story-item-meta");
+    expect(within(meta).getAllByRole("listitem")).toHaveLength(3);
   });
 });

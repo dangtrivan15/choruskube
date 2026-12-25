@@ -1,12 +1,13 @@
-import { useState } from "react";
-import { Link, useParams } from "react-router";
+import { useId, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
 import { RelativeTime } from "@/components/ui/RelativeTime";
-import { Pencil, Trash2, Plus, GitBranch, Layers } from "lucide-react";
+import { Pencil, Trash2, Plus } from "lucide-react";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
-import { BackLink } from "@/components/ui/BackLink";
+import { ActionsMenu } from "@/components/ui/ActionsMenu";
+import { MetaLine } from "@/components/ui/MetaLine";
+import { Property, PropertyList } from "@/components/ui/PropertyList";
 import { ListRow } from "@/components/ui/ListRow";
-import Authorized from "@/components/Authorized";
 import {
   useEpic,
   useDeleteEpic,
@@ -27,7 +28,10 @@ import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import TruncatedText from "@/components/ui/TruncatedText";
 import SortDropdown from "@/components/ui/SortDropdown";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { apiErrorMessage } from "@/lib/api";
+import { ApiError, apiErrorMessage } from "@/lib/api";
+import { usePermission } from "@/hooks/usePermission";
+import { usePageEnter } from "@/hooks/usePageEnter";
+import { enterStyle } from "@/lib/motion";
 import EditEpicDialog from "@/components/roadmap/EditEpicDialog";
 import CreateStoryDialog from "@/components/roadmap/CreateStoryDialog";
 import ReadinessBadge from "@/components/roadmap/ReadinessBadge";
@@ -35,6 +39,8 @@ import RoadmapReadyToggle from "@/components/roadmap/RoadmapReadyToggle";
 import PriorityBadge from "@/components/roadmap/PriorityBadge";
 import PrioritySelect from "@/components/roadmap/PrioritySelect";
 import PriorityFilter from "@/components/roadmap/PriorityFilter";
+import RoadmapBreadcrumb from "@/components/roadmap/RoadmapBreadcrumb";
+import { SoftwareProjectFact } from "@/components/software-projects/SoftwareProjectFact";
 import MilestoneBadge from "@/components/roadmap/MilestoneBadge";
 import MilestoneSelect from "@/components/roadmap/MilestoneSelect";
 import TargetDateField from "@/components/roadmap/TargetDateField";
@@ -42,7 +48,6 @@ import LevelBadge from "@/components/roadmap/LevelBadge";
 import StageBadge from "@/components/roadmap/StageBadge";
 import RollOutPrompt from "@/components/roadmap/RollOutPrompt";
 import EpicDependenciesSection from "@/components/roadmap/EpicDependenciesSection";
-import { useNavigate } from "react-router";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 
 // Client-side Story sort options for the embedded list (the Story list here is
@@ -54,14 +59,19 @@ const STORY_SORT_OPTIONS = [
   { label: "Priority (Low→High)", field: "priority", direction: "asc" as const },
 ];
 
-
 /** Epic detail — shows the Epic itself plus the Story list underneath it. */
 export default function EpicDetailPage() {
   const { epicId } = useParams<{ epicId: string }>();
+  // Keyed by the route id, so nothing set on one Epic is carried onto the next.
+  return <EpicDetail key={epicId} epicId={epicId ?? ""} />;
+}
+
+function EpicDetail({ epicId }: { epicId: string }) {
   const navigate = useNavigate();
   useRoadmapSubscription();
+  const { canOperate, canAdmin } = usePermission();
 
-  const { data: epic, isLoading } = useEpic(epicId);
+  const { data: epic, isLoading, isError, error, refetch } = useEpic(epicId);
   // `false`: this page has no "ready to start" filter, so the hook's optimistic write targets the
   // unfiltered board cache. The detail view itself refreshes off the hook's ["epics"] invalidation.
   const updateEpicStage = useUpdateEpicStage(false);
@@ -82,6 +92,11 @@ export default function EpicDetailPage() {
   const [readyOnly, setReadyOnly] = useState(false);
   const [priorityFilter, setPriorityFilter] = useState<Priority | undefined>(undefined);
   const [storySort, setStorySort] = useState<SortParam | null>(null);
+
+  const priorityId = useId();
+  const targetDateId = useId();
+  const milestoneId = useId();
+  const pageEnter = usePageEnter(!isLoading);
 
   // Client-side filter + sort over the whole embedded Story list — mirrors the
   // existing `readyOnly` filter above, chained with the priority filter, then
@@ -116,140 +131,193 @@ export default function EpicDetailPage() {
     });
   }
 
-  if (isLoading || !epic) {
+  const trail = <RoadmapBreadcrumb variant="inline" root className="min-w-0" />;
+
+  if (isLoading) {
     return (
-      <PageShell>
-        <Skeleton className="h-6 w-1/3" />
+      <PageShell spacing="relaxed" width="narrow" {...pageEnter}>
+        <Skeleton className="h-3 w-24" />
+        <Skeleton className="h-6 w-2/3" />
+        <Skeleton className="h-3 w-1/2" />
         <Skeleton className="h-24 w-full" />
       </PageShell>
     );
   }
 
-  const sp = epic.softwareProject;
-  const Icon = sp.type === "repo_group" ? Layers : GitBranch;
+  if (!epic && isError && !(error instanceof ApiError && error.status === 404)) {
+    return (
+      <PageShell spacing="relaxed" width="narrow" {...pageEnter}>
+        <PageHeader title="Epic" breadcrumb={trail} />
+        <ListState
+          status="error"
+          error="Failed to load this Epic."
+          errorTestId="epic-load-error"
+          onRetry={() => refetch()}
+        />
+      </PageShell>
+    );
+  }
+
+  if (!epic) {
+    return (
+      <PageShell spacing="relaxed" width="narrow" {...pageEnter}>
+        <PageHeader title="Epic not found" data-testid="epic-not-found" breadcrumb={trail} />
+        <p className="text-sm text-muted-foreground">It may have been deleted.</p>
+      </PageShell>
+    );
+  }
+
+  const repos = epic.repos ?? [];
+  const canEditOrDelete = canAdmin && epic.progress.startedTasks === 0;
+  const filteredEmptyTitle =
+    readyOnly && priorityFilter ? (
+      <>
+        No stories match the current filters. Try turning off the &ldquo;Ready to start&rdquo; filter or clearing the
+        priority filter.
+      </>
+    ) : priorityFilter ? (
+      <>No stories match the selected priority. Try clearing the priority filter.</>
+    ) : (
+      <>No stories are ready to start. Try turning off the &ldquo;Ready to start&rdquo; filter.</>
+    );
 
   return (
-    <PageShell spacing="relaxed" width="narrow">
-      <div className="flex min-w-0 flex-col gap-2">
-        <PageHeader
-          title={epic.title}
-          data-testid="epic-detail-title"
-          breadcrumb={<BackLink to="/roadmap">Back to Roadmap</BackLink>}
-          meta={
-            <>
-              <LevelBadge level="epic" />
-              <StageBadge stage={epic.stage} data-testid="epic-detail-stage" />
-              <PriorityBadge priority={epic.priority} data-testid="epic-detail-priority-badge" />
-              <MilestoneBadge milestone={epic.milestone} data-testid="epic-detail-milestone-badge" />
-              <TargetDateField value={epic.targetDate} readOnly testId="epic-detail-target-date" />
-              <span data-testid="epic-detail-progress">
-                {epic.progress.doneTasks}/{epic.progress.totalTasks} tasks done
-              </span>
-              <RelativeTime date={epic.createdAt} />
-            </>
+    <PageShell spacing="relaxed" width="narrow" {...pageEnter}>
+      <PageHeader
+        title={epic.title}
+        data-testid="epic-detail-title"
+        enterIndex={0}
+        breadcrumb={trail}
+        meta={
+          <MetaLine data-testid="epic-detail-meta">
+            <LevelBadge level="epic" />
+            <StageBadge stage={epic.stage} data-testid="epic-detail-stage" />
+            <span data-testid="epic-detail-progress">
+              {epic.progress.doneTasks}/{epic.progress.totalTasks} tasks done
+            </span>
+            <RelativeTime date={epic.createdAt} prefix="created" />
+          </MetaLine>
+        }
+      >
+        <RollOutPrompt
+          stage={epic.stage}
+          progress={epic.progress}
+          pending={updateEpicStage.isPending}
+          onRollOut={() => updateEpicStage.mutate({ id: epic.id, stage: "rolled_out" })}
+          testId="epic-detail-roll-out"
+        />
+        <ActionsMenu
+          aria-label="Epic actions"
+          data-testid="epic-actions-menu-trigger"
+          items={
+            canEditOrDelete
+              ? [
+                  {
+                    label: "Edit…",
+                    icon: Pencil,
+                    onSelect: () => setEditOpen(true),
+                    "data-testid": "epic-edit-button",
+                  },
+                  {
+                    label: "Delete…",
+                    icon: Trash2,
+                    destructive: true,
+                    onSelect: () => setDeleteOpen(true),
+                    "data-testid": "epic-delete-button",
+                  },
+                ]
+              : []
           }
         />
-        <Authorized require="canOperate">
-          <div className="flex items-center gap-2">
-            <span className="text-sm text-muted-foreground">Priority</span>
+      </PageHeader>
+
+      <PropertyList data-testid="epic-detail-properties" className="motion-enter" style={enterStyle(1)}>
+        <Property label="Priority" htmlFor={canOperate ? priorityId : undefined}>
+          {canOperate ? (
             <PrioritySelect
+              id={priorityId}
               value={epic.priority}
               size="sm"
+              display="badge"
+              badgeTestId="epic-detail-priority-badge"
               disabled={updateEpicPriority.isPending}
               onChange={(p) => updateEpicPriority.mutate({ id: epic.id, priority: p })}
               testId="epic-detail-priority-select"
             />
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-sm text-muted-foreground">Target date</span>
+          ) : (
+            <PriorityBadge priority={epic.priority} data-testid="epic-detail-priority-badge" />
+          )}
+        </Property>
+        <Property label="Target date" htmlFor={canOperate ? targetDateId : undefined}>
+          {canOperate ? (
             <TargetDateField
+              id={targetDateId}
               value={epic.targetDate}
               disabled={updateEpicTargetDate.isPending}
               onChange={(targetDate) => updateEpicTargetDate.mutate({ id: epic.id, targetDate })}
               testId="epic-detail-target-date-input"
             />
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-sm text-muted-foreground">Milestone</span>
+          ) : (
+            <TargetDateField value={epic.targetDate} readOnly testId="epic-detail-target-date" />
+          )}
+        </Property>
+        <Property label="Milestone" htmlFor={canOperate ? milestoneId : undefined}>
+          {canOperate ? (
             <MilestoneSelect
+              id={milestoneId}
               value={epic.milestone?.id ?? null}
               softwareProjectId={epic.softwareProject.id}
-              disabled={assignMilestone.isPending}
-              onChange={(milestoneId) => assignMilestone.mutate({ id: epic.id, milestoneId })}
               size="sm"
+              display="badge"
+              badgeTestId="epic-detail-milestone-badge"
+              assigned={epic.milestone}
+              disabled={assignMilestone.isPending}
+              onChange={(id) => assignMilestone.mutate({ id: epic.id, milestoneId: id })}
               testId="epic-detail-milestone-select"
             />
-          </div>
-        </Authorized>
-        <div data-testid="epic-software-project" className="flex flex-wrap items-center gap-2">
-          <span
-            data-testid="epic-software-project-chip"
-            title={sp.name}
-            className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-1 text-xs font-medium"
-          >
-            <Icon className="size-3.5 shrink-0" />
-            <span className="min-w-0 flex-1 truncate">{sp.name}</span>
-          </span>
-          {(epic.repos ?? []).map((r) => (
-            <a
-              key={r.id}
-              data-testid="epic-repo-pill"
-              href={r.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={r.name}
-              className="inline-block max-w-full truncate rounded-full border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50"
-            >
-              {r.name}
-            </a>
-          ))}
-        </div>
-      </div>
+          ) : epic.milestone ? (
+            <MilestoneBadge milestone={epic.milestone} data-testid="epic-detail-milestone-badge" />
+          ) : (
+            <span className="text-muted-foreground">None</span>
+          )}
+        </Property>
+        <Property label="Project" data-testid="epic-software-project">
+          <SoftwareProjectFact project={epic.softwareProject} data-testid="epic-software-project-chip" />
+        </Property>
+        {repos.length > 0 && (
+          <Property label="Repositories">
+            <MetaLine>
+              {repos.map((r) => (
+                <a
+                  key={r.id}
+                  data-testid="epic-repo-pill"
+                  href={r.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={r.name}
+                  className="block max-w-full truncate text-primary hover:underline"
+                >
+                  {r.name}
+                </a>
+              ))}
+            </MetaLine>
+          </Property>
+        )}
+      </PropertyList>
 
-      {/* Keyed so a pick half-made on one Epic is not carried to the next when navigating between them. */}
-      <EpicDependenciesSection key={epic.id} epicId={epic.id} />
-
-      <div data-testid="epic-detail-description">
+      <section data-testid="epic-detail-description" className="motion-enter" style={enterStyle(2)}>
         <SectionHeading as="h2" className="mb-2">Description</SectionHeading>
-        <MarkdownViewer content={epic.description} maxHeight="max-h-72" />
-      </div>
+        <MarkdownViewer content={epic.description} variant="body" headingLevel={3} />
+      </section>
 
       {epic.motivation && (
-        <div>
+        <section className="motion-enter" style={enterStyle(3)}>
           <SectionHeading as="h2" className="mb-2">Motivation</SectionHeading>
-          <MarkdownViewer content={epic.motivation} maxHeight="max-h-48" />
-        </div>
+          <MarkdownViewer content={epic.motivation} variant="body" headingLevel={3} />
+        </section>
       )}
 
-      <RollOutPrompt
-        stage={epic.stage}
-        progress={epic.progress}
-        pending={updateEpicStage.isPending}
-        onRollOut={() => updateEpicStage.mutate({ id: epic.id, stage: "rolled_out" })}
-        testId="epic-detail-roll-out"
-      />
-
-      {epic.progress.startedTasks === 0 && (
-        <div className="flex flex-wrap gap-2 pt-2">
-          <Authorized require="canAdmin">
-            <Button data-testid="epic-edit-button" variant="ghost" size="sm" onClick={() => setEditOpen(true)}>
-              <Pencil className="size-4" />
-              Edit
-            </Button>
-            <Button
-              data-testid="epic-delete-button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setDeleteOpen(true)}
-            >
-              <Trash2 className="size-4" />
-              Delete
-            </Button>
-          </Authorized>
-        </div>
-      )}
-
-      <div className="pt-4">
+      <section className="motion-enter" style={enterStyle(4)}>
         <SectionHeading
           as="h2"
           variant="title"
@@ -258,12 +326,12 @@ export default function EpicDetailPage() {
               <RoadmapReadyToggle checked={readyOnly} onChange={setReadyOnly} />
               <PriorityFilter value={priorityFilter} onChange={setPriorityFilter} />
               <SortDropdown options={STORY_SORT_OPTIONS} currentSort={storySort} onSort={setStorySort} />
-              <Authorized require="canOperate">
+              {canOperate && (
                 <Button data-testid="new-story-button" size="sm" onClick={() => setCreateStoryOpen(true)}>
                   <Plus className="size-4" />
                   New Story
                 </Button>
-              </Authorized>
+              )}
             </>
           }
         >
@@ -285,46 +353,41 @@ export default function EpicDetailPage() {
             }}
           >
             {visibleStories?.length === 0 ? (
-              <EmptyState
-                data-testid="story-list-empty"
-                title={
-                  readyOnly && priorityFilter ? (
-                    <>
-                      No stories match the current filters. Try turning off the &ldquo;Ready to start&rdquo; filter or
-                      clearing the priority filter.
-                    </>
-                  ) : priorityFilter ? (
-                    <>No stories match the selected priority. Try clearing the priority filter.</>
-                  ) : (
-                    <>No stories are ready to start. Try turning off the &ldquo;Ready to start&rdquo; filter.</>
-                  )
-                }
-              />
+              <EmptyState data-testid="story-list-empty" title={filteredEmptyTitle} />
             ) : (
-            visibleStories?.map((story) => (
-              <ListRow
-                key={story.id}
-                render={<Link to={`/roadmap/epics/${epic.id}/stories/${story.id}`} />}
-                data-testid="story-item"
-              >
-                <div className="min-w-0 flex-1">
-                  <TruncatedText as="div" className="font-medium text-sm">
-                    {story.title}
-                  </TruncatedText>
-                  <div className="mt-1 flex flex-wrap items-center gap-2">
-                    <StageBadge stage={story.stage} data-testid="story-item-stage" />
-                    <PriorityBadge priority={story.priority} size="compact" data-testid="story-item-priority-badge" />
-                    <ReadinessBadge readiness={story.readiness} data-testid="story-item-readiness-badge" />
-                    <span className="text-xs text-muted-foreground">
-                      {story.progress.doneTasks}/{story.progress.totalTasks} tasks done
-                    </span>
+              visibleStories?.map((story) => (
+                <ListRow
+                  key={story.id}
+                  render={<Link to={`/roadmap/epics/${epic.id}/stories/${story.id}`} />}
+                  data-testid="story-item"
+                >
+                  <div className="min-w-0 flex-1">
+                    <TruncatedText as="div" className="font-medium text-sm">
+                      {story.title}
+                    </TruncatedText>
+                    <MetaLine className="mt-1" data-testid="story-item-meta">
+                      <StageBadge stage={story.stage} data-testid="story-item-stage" />
+                      {priorityMeta(story.priority) && (
+                        <PriorityBadge priority={story.priority} size="compact" data-testid="story-item-priority-badge" />
+                      )}
+                      {story.readiness === "BLOCKED" && (
+                        <ReadinessBadge readiness={story.readiness} data-testid="story-item-readiness-badge" />
+                      )}
+                      <span data-testid="story-item-progress">
+                        {story.progress.doneTasks}/{story.progress.totalTasks} tasks done
+                      </span>
+                    </MetaLine>
                   </div>
-                </div>
-              </ListRow>
-            ))
+                </ListRow>
+              ))
             )}
           </ListState>
         </div>
+      </section>
+
+      {/* A div, not a section: the dependencies component is its own section with its own heading. */}
+      <div className="motion-enter" style={enterStyle(5)}>
+        <EpicDependenciesSection epicId={epic.id} />
       </div>
 
       <EditEpicDialog epic={editOpen ? epic : null} open={editOpen} onOpenChange={setEditOpen} />
