@@ -98,7 +98,7 @@ test.describe("Story run UI", () => {
 
       await page.goto(`/tasks/${keep.id}`);
       await expect(page.getByTestId("task-run-state")).toHaveText(
-        `· merged in run ${runId.slice(0, 8)}`,
+        `merged in run ${runId.slice(0, 8)}`,
       );
       await page.goto(`/roadmap/epics/${epic.id}/stories/${story.id}`);
       await expect(roadmapPage.storyRunLive.getByRole("link")).toHaveAttribute(

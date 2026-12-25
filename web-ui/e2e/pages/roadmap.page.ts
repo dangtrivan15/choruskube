@@ -36,6 +36,7 @@ export class RoadmapPage {
   readonly epicDetailTargetDateInput: Locator;
   readonly storyDetailTargetDate: Locator;
   readonly storyDetailTargetDateInput: Locator;
+  readonly epicActionsMenuTrigger: Locator;
   readonly epicEditButton: Locator;
   readonly epicDeleteButton: Locator;
   readonly newStoryButton: Locator;
@@ -44,6 +45,7 @@ export class RoadmapPage {
 
   // Story detail
   readonly storyDetailTitle: Locator;
+  readonly storyActionsMenuTrigger: Locator;
   readonly storyEditButton: Locator;
   readonly storyDeleteButton: Locator;
   readonly newTaskButton: Locator;
@@ -65,6 +67,7 @@ export class RoadmapPage {
   readonly taskDetailTitle: Locator;
   readonly taskDetailStatus: Locator;
   readonly taskCompleteButton: Locator;
+  readonly taskActionsMenuTrigger: Locator;
   readonly taskEditButton: Locator;
   readonly taskDeleteButton: Locator;
   readonly taskRunHistoryList: Locator;
@@ -158,6 +161,7 @@ export class RoadmapPage {
     this.epicDetailTargetDateInput = page.getByTestId("epic-detail-target-date-input");
     this.storyDetailTargetDate = page.getByTestId("story-detail-target-date");
     this.storyDetailTargetDateInput = page.getByTestId("story-detail-target-date-input");
+    this.epicActionsMenuTrigger = page.getByTestId("epic-actions-menu-trigger");
     this.epicEditButton = page.getByTestId("epic-edit-button");
     this.epicDeleteButton = page.getByTestId("epic-delete-button");
     this.newStoryButton = page.getByTestId("new-story-button");
@@ -165,6 +169,7 @@ export class RoadmapPage {
     this.storyItems = page.getByTestId("story-item");
 
     this.storyDetailTitle = page.getByTestId("story-detail-title");
+    this.storyActionsMenuTrigger = page.getByTestId("story-actions-menu-trigger");
     this.storyEditButton = page.getByTestId("story-edit-button");
     this.storyDeleteButton = page.getByTestId("story-delete-button");
     this.newTaskButton = page.getByTestId("new-task-button");
@@ -184,12 +189,13 @@ export class RoadmapPage {
     this.taskDetailTitle = page.getByTestId("task-detail-title");
     this.taskDetailStatus = page.getByTestId("task-detail-status");
     this.taskCompleteButton = page.getByTestId("task-complete-button");
+    this.taskActionsMenuTrigger = page.getByTestId("task-actions-menu-trigger");
     this.taskEditButton = page.getByTestId("task-edit-button");
     this.taskDeleteButton = page.getByTestId("task-delete-button");
     this.taskRunHistoryList = page.getByTestId("task-run-history-list");
     this.taskCloseDeliveredButton = page.getByTestId("task-close-delivered-button");
     this.taskRunsWithStory = page.getByTestId("task-runs-with-story");
-    this.backToStoryLink = page.getByRole("link", { name: "Back to Story" });
+    this.backToStoryLink = page.getByTestId("roadmap-breadcrumb-story");
 
     // Create Epic dialog
     //
@@ -269,8 +275,24 @@ export class RoadmapPage {
     await expect(this.taskDetailTitle).toContainText(title);
   }
 
+  async openEpicActions(): Promise<void> {
+    await this.epicActionsMenuTrigger.click();
+    await expect(this.page.getByRole("menu")).toBeVisible();
+  }
+
+  async openStoryActions(): Promise<void> {
+    await this.storyActionsMenuTrigger.click();
+    await expect(this.page.getByRole("menu")).toBeVisible();
+  }
+
+  async openTaskActions(): Promise<void> {
+    await this.taskActionsMenuTrigger.click();
+    await expect(this.page.getByRole("menu")).toBeVisible();
+  }
+
   /** From an already-open Story detail page, edit its title/description and save. */
   async editStory(title: string, description: string) {
+    await this.openStoryActions();
     await this.storyEditButton.click();
     // The dialog moves focus to its first field once it opens; a fill before that is redirected.
     await expect(this.editStoryTitleInput).toBeFocused();
@@ -281,6 +303,7 @@ export class RoadmapPage {
 
   /** From an already-open Task detail page, edit its title/description and save. */
   async editTask(title: string, description: string) {
+    await this.openTaskActions();
     await this.taskEditButton.click();
     // The dialog moves focus to its first field once it opens; a fill before that is redirected.
     await expect(this.editTaskTitleInput).toBeFocused();
@@ -454,6 +477,7 @@ export class RoadmapPage {
 
   async deleteEpic(title: string) {
     await this.openEpic(title);
+    await this.openEpicActions();
     await this.epicDeleteButton.click();
     await this.deleteEpicConfirmButton.click();
   }
