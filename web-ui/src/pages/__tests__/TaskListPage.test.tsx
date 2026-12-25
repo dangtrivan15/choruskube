@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { PAGE_ENTER_SETTLE_MS } from "@/hooks/usePageEnter";
-import { renderWithProviders } from "@/__tests__/test-utils";
+import { createTestHookWrapper, renderWithProviders } from "@/__tests__/test-utils";
 import TaskListPage from "@/pages/TaskListPage";
 import type { PageResponse, TaskResponse } from "@/lib/types";
 
@@ -172,17 +172,43 @@ describe("TaskListPage", () => {
     expect(enterIndex(await screen.findByTestId("task-item"))).toBe("1");
   });
 
-  it("rows mounted after the page settled appear in place (regression guard)", async () => {
+  it("a row that arrives after the page settled appears on the same mounted page (guard against a remount or a loading fall-back)", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      mockApi.getPage.mockResolvedValue(makePage([makeTask()]));
-      renderWithProviders(<TaskListPage />);
+      let resolveRefetch!: (p: ReturnType<typeof makePage>) => void;
+      mockApi.getPage
+        .mockResolvedValueOnce(makePage([makeTask()]))
+        .mockReturnValueOnce(new Promise((r) => (resolveRefetch = r)));
+      const { queryClient, wrapper } = createTestHookWrapper();
+      render(<TaskListPage />, { wrapper });
       await screen.findByTestId("task-item");
       act(() => {
         vi.advanceTimersByTime(PAGE_ENTER_SETTLE_MS);
       });
       const shell = document.querySelector('[data-slot="page-shell"]')!;
       expect(shell).toHaveAttribute("data-page-enter", "done");
+      const firstRow = screen.getByTestId("task-item");
+
+      let refetch!: Promise<void>;
+      act(() => {
+        refetch = queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      });
+      // Query notifications are timer-batched; let the in-flight state reach the page.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(screen.getByTestId("task-item")).toBe(firstRow);
+      expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+      await act(async () => {
+        resolveRefetch(makePage([makeTask({ id: "task-2" }), makeTask()]));
+        await refetch;
+      });
+
+      await waitFor(() => expect(screen.getAllByTestId("task-item")).toHaveLength(2));
+      expect(document.querySelector('[data-slot="page-shell"]')).toBe(shell);
+      expect(shell).toHaveAttribute("data-page-enter", "done");
+      expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+      expect(screen.getAllByTestId("task-item")).toContain(firstRow);
     } finally {
       vi.useRealTimers();
     }

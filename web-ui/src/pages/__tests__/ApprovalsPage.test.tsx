@@ -164,6 +164,8 @@ describe("ApprovalsPage", () => {
     expect(screen.getByText("Human Review")).toBeInTheDocument();
     expect(screen.getByText("Code Review Workflow")).toBeInTheDocument();
     expect(screen.getByTestId("gate-card-run-link")).toHaveTextContent("Code Review Workflow");
+    // The link sits inside muted text, so colour alone must not be the only cue (WCAG 1.4.1).
+    expect(screen.getByTestId("gate-card-run-link")).toHaveClass("underline");
     expect(screen.getByTestId("gate-card-meta")).not.toHaveTextContent(/iteration/i);
     expect(screen.getByText("Approve")).toBeInTheDocument();
     expect(screen.getByText("Reject")).toBeInTheDocument();

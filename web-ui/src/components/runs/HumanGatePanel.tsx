@@ -159,7 +159,6 @@ export default function HumanGatePanel({
           onConfirm={handleSubmit}
           isPending={signalMutation.isPending}
           readOnly={!canOperate}
-         
         />
       ) : (
         <>

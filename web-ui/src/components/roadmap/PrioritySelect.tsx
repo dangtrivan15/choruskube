@@ -20,6 +20,9 @@ interface PrioritySelectProps {
   id?: string;
 }
 
+// The Root's `items` give the trigger the label; without them it shows the raw key.
+const ITEMS = PRIORITY_ORDER.map((level) => ({ value: level, label: priorityMeta(level)!.label }));
+
 /**
  * High/Medium/Low priority picker — reuses the shared `select.tsx` primitive
  * (Base UI). Used both in the create dialogs (setting the initial priority) and
@@ -27,9 +30,6 @@ interface PrioritySelectProps {
  * priority endpoint). Each option renders its `priorityMeta` icon + label so
  * the accent colour matches `PriorityBadge` everywhere the value is shown.
  */
-// The Root's `items` give the trigger the label; without them it shows the raw key.
-const ITEMS = PRIORITY_ORDER.map((level) => ({ value: level, label: priorityMeta(level)!.label }));
-
 export default function PrioritySelect({
   value,
   onChange,

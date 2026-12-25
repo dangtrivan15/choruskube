@@ -139,6 +139,8 @@ test.describe("Story run UI", () => {
       });
       runId = (await api.startStoryRun(story.id)).id;
       await api.waitForNodeStatus(runId, "approve_plan", ["awaiting_human"], 240_000);
+      // The run's status is written by a separate call from the node's, and the list refetches slowly.
+      await api.waitForRunStatus(runId, ["awaiting_human"], 60_000);
 
       await runListPage.goto();
       await runListPage.filterByStatus("Awaiting Human");
@@ -146,15 +148,14 @@ test.describe("Story run UI", () => {
         page.locator(`[data-run-id="${runId}"] [data-testid="run-row-title"]`),
       ).toHaveText(story.title);
 
-      await approvalsPage.goto();
       const card = approvalsPage.cardFor("approve_plan").filter({ hasText: story.title });
-      // The pending-gates projection can lag the node status, so reload until the card shows.
+      // The pending-gates projection can lag the node status, so reload until the card shows. The
+      // oldest gate sorts first, so a reload resets the sort and the newest-first pick is made again.
       await expect(async () => {
-        if ((await card.count()) === 0) {
-          await page.reload();
-          await expect(approvalsPage.heading).toBeVisible();
-        }
-        await expect(card).toBeVisible();
+        await approvalsPage.goto();
+        await page.getByTestId("sort-dropdown").click();
+        await page.getByRole("option", { name: "Waiting (newest first)" }).click();
+        await expect(card).toBeVisible({ timeout: 5_000 });
       }).toPass({ timeout: 30_000 });
       await expect(card.getByTestId("gate-card-title")).toHaveText("Approve Plan");
     } finally {

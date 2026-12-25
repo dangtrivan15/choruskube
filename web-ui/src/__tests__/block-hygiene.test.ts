@@ -123,9 +123,9 @@ describe("scanBlockSource self-tests", () => {
     expect(scanBlockSource(other, source)).toEqual([]);
   });
 
-  it("reports a muted outlined box as both a hand card and an outlined box", () => {
+  it("flags a muted outlined box as an outlined box", () => {
     const found = scanBlockSource(other, '<div className="rounded-md border bg-muted/30 p-3" />');
-    expect(found.map((f) => f.recipe).sort()).toEqual(["hand-card", "outlined-box"]);
+    expect(found.map((f) => f.recipe)).toEqual(["outlined-box"]);
   });
 
   it("lets PagedList define the paged-list region and nothing else", () => {

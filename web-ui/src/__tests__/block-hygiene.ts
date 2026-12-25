@@ -68,7 +68,6 @@ const RECIPES: { name: string; tokens: string[] }[] = [
   { name: "list-row", tokens: ["rounded-lg", "p-3", "hover:bg-wash"] },
   { name: "hand-card", tokens: ["rounded-lg", "border", "bg-card"] },
   { name: "hand-card", tokens: ["rounded-lg", "border", "bg-popover"] },
-  { name: "hand-card", tokens: ["rounded-md", "border", "bg-muted/30", "p-3"] },
   { name: "outlined-box", tokens: ["rounded-md", "border", "p-3"] },
   { name: "outlined-box", tokens: ["rounded-md", "border", "p-2"] },
   { name: "paged-list", tokens: ["mt-4", "flex-1", "overflow-y-auto"] },

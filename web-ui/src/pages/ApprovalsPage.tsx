@@ -159,7 +159,7 @@ function GateCard({ gate, enterIndex }: { gate: PendingGateResponse; enterIndex:
           <Link
             to={`/runs/${gate.runId}`}
             data-testid="gate-card-run-link"
-            className="min-w-0 text-primary hover:underline"
+            className="min-w-0 text-primary underline underline-offset-2"
           >
             <TruncatedText>{gateRunTitle(gate)}</TruncatedText>
           </Link>

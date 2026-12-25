@@ -15,7 +15,7 @@ export interface RelativeTimeProps {
 export function RelativeTime({ date, addSuffix = true, prefix, className, "data-testid": testId }: RelativeTimeProps) {
   const now = useNow();
   const d = new Date(date);
-  // A date a little ahead of this clock (skew) reads as just now, never "in …".
+  // A date a little ahead of this clock (skew) reads "less than a minute", never "in …".
   const distance = formatDistance(d, Math.max(now, d.getTime()), { addSuffix });
   return (
     <time

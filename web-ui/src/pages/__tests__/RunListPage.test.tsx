@@ -223,7 +223,7 @@ describe("RunListPage", () => {
     expect(shell).toHaveAttribute("data-page-enter", "done");
   });
 
-  it("a failed load says so with Retry and never the empty copy", async () => {
+  it("a failed load says so with Retry and never the empty copy (guard against a failed load reading as empty)", async () => {
     const refetch = vi.fn();
     mockUseRuns.mockReturnValue({
       data: undefined,
