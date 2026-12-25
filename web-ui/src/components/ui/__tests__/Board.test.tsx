@@ -130,9 +130,9 @@ describe("Board", () => {
     expect(board).toContainElement(screen.getByTestId("board-column-backlog"));
   });
 
-  it("the board's two rows size the headers to their content and give the cards the rest (guard)", () => {
+  it("the board's two rows size the headers to their content and give the cards the rest, growing past it for a tall lane (guard)", () => {
     renderBoard();
-    expect(screen.getByTestId("board")).toHaveClass("grid-rows-[auto_1fr]");
+    expect(screen.getByTestId("board")).toHaveClass("grid-rows-[auto_minmax(min-content,1fr)]");
   });
 
   it("BoardSkeleton lays one full-height bar per column on the board's own track", () => {

@@ -164,6 +164,15 @@ describe("StoryBoardCard", () => {
     );
   });
 
+  it("a Blocked Task row reads with a space between its badge and its status", async () => {
+    mockApi.get.mockResolvedValue([makeTask({ readiness: "BLOCKED", status: "in_progress" })]);
+    renderWithProviders(<StoryBoardCard story={makeStory()} />);
+    await userEvent.setup().click(screen.getByTestId("story-board-card-expand"));
+
+    const row = await screen.findByTestId("story-board-card-task");
+    expect(row.textContent).toBe("Implement toggle component Blocked in progress");
+  });
+
   it("does not show a blocked badge on a Task whose readiness is READY", async () => {
     mockApi.get.mockResolvedValue([makeTask({ readiness: "READY" })]);
     renderWithProviders(<StoryBoardCard story={makeStory()} />);

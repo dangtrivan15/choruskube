@@ -59,7 +59,7 @@ export function Board({ "data-testid": testId, onDragEnd, enterIndex, children }
         <div
           data-testid={testId}
           data-slot="board"
-          className={cn(BOARD_TRACK, "grid-rows-[auto_1fr]", enterIndex !== undefined && "motion-enter")}
+          className={cn(BOARD_TRACK, "grid-rows-[auto_minmax(min-content,1fr)]", enterIndex !== undefined && "motion-enter")}
           style={enterIndex === undefined ? undefined : enterStyle(enterIndex)}
         >
           {children}

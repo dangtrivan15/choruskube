@@ -104,6 +104,7 @@ export default function StoryBoardCard({ story }: Props) {
                       size="compact"
                       data-testid="story-board-card-task-blocked"
                     />
+                    {task.readiness === "BLOCKED" && " "}
                     <span className="text-muted-foreground">
                       <span data-testid="story-board-card-task-status">{task.status.replace(/_/g, " ")}</span>
                       {task.storyRun && (
