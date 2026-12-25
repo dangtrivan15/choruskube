@@ -31,6 +31,80 @@ test.describe("Roadmap Board", () => {
     await expect(page).toHaveURL(/\/roadmap\/board$/);
   });
 
+  test("column headers share one row, so the Done caption pushes nothing down", async ({
+    roadmapBoardPage,
+    api,
+    workerRepo,
+  }) => {
+    const title = uniqueName("E2E Board Dot Epic");
+    const epic = await api.createEpic({
+      title,
+      description: "Epic for the board header and meta-line check",
+      softwareProjectId: workerRepo.gitRepo.id,
+    });
+    try {
+      await roadmapBoardPage.page.setViewportSize({ width: 1280, height: 800 });
+      await roadmapBoardPage.goto();
+      await expect(roadmapBoardPage.cardByTitle(title)).toBeVisible();
+
+      const tops = (selector: string) =>
+        roadmapBoardPage.board
+          .locator(selector)
+          .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().top));
+      const sameRow = (values: number[]) => {
+        expect(values.length).toBeGreaterThan(1);
+        expect(Math.max(...values) - Math.min(...values)).toBeLessThanOrEqual(1);
+      };
+      sameRow(await tops("[data-slot=board-column-cards]"));
+      sameRow(await tops('[data-testid^="board-column-count-"]'));
+
+      // The card's meta line holds a priority and a progress fact, so it has a dot, inside its list.
+      const inside = await roadmapBoardPage
+        .cardByTitle(title)
+        .locator("[data-slot=meta-line]")
+        .first()
+        .evaluate((list) => {
+          const left = list.getBoundingClientRect().left;
+          const dots = [...list.querySelectorAll("[data-slot=meta-line-dot]")];
+          return { count: dots.length, allInside: dots.every((d) => d.getBoundingClientRect().left >= left) };
+        });
+      expect(inside.count).toBeGreaterThan(0);
+      expect(inside.allInside).toBe(true);
+    } finally {
+      await api.deleteEpic(epic.id);
+    }
+  });
+
+  test("a card moved with the keyboard lands in its new column and keeps focus (Review Focus 1)", async ({
+    roadmapBoardPage,
+    api,
+    workerRepo,
+  }) => {
+    const title = uniqueName("E2E Board Keyboard Epic");
+    const epic = await api.createEpic({
+      title,
+      description: "Epic for the keyboard move E2E test",
+      softwareProjectId: workerRepo.gitRepo.id,
+    });
+    try {
+      await roadmapBoardPage.goto();
+      await roadmapBoardPage.expectCardInColumn(title, "backlog");
+
+      const response = await roadmapBoardPage.keyboardMoveCardToColumn(title, "in_progress");
+      expect(response.ok(), `PATCH stage: ${response.status()}`).toBe(true);
+
+      await roadmapBoardPage.expectCardInColumn(title, "in_progress");
+      await expect(
+        roadmapBoardPage.column("in_progress").getByTestId("epic-board-card").filter({ hasText: title }),
+      ).toBeFocused();
+
+      await roadmapBoardPage.goto();
+      await roadmapBoardPage.expectCardInColumn(title, "in_progress");
+    } finally {
+      await api.deleteEpic(epic.id);
+    }
+  });
+
   test("expand a card, drag it to a new column, and confirm the move persists on reload", async ({
     roadmapBoardPage,
     api,
