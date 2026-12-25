@@ -62,8 +62,8 @@ function getStatusColors(status: string) {
   const tokens = statusColorTokens(mapped);
   const tone = statusTone(mapped);
   return {
-    // The well alone reads about 1.1:1 against the canvas, so a neutral tile keeps a full-strength edge (3:1 or more).
-    surface: tone === "neutral" || tone === "accent" ? "bg-well border border-status-neutral" : tokens.tint,
+    // A tint or the well alone reads 1.0–1.4:1 against the canvas, so every tile keeps a full-strength edge in its tone.
+    surface: cn(tone === "neutral" || tone === "accent" ? "bg-well" : tokens.tint, "border", tokens.border),
     text: tokens.text,
   };
 }

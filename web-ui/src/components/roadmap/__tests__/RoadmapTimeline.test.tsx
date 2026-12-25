@@ -342,18 +342,21 @@ describe("RoadmapTimeline", () => {
       };
     }
 
-    it("a tile is a borderless tint with one tooltip", () => {
+    it("a tile is a tint with a 1px edge in its own tone, and one tooltip", () => {
       renderWithProviders(<RoadmapTimeline data={blockedBacklog()} />);
       const lane = screen.getByTestId("roadmap-timeline-epic-lane");
       const marker = screen.getByTestId("roadmap-timeline-story-node");
 
-      for (const tile of [lane, marker]) {
+      for (const [tile, fill, edge] of [
+        [lane, "bg-tint-status-info", "border-status-info"],
+        [marker, "bg-well", "border-status-neutral"],
+      ] as const) {
         expect(tile).not.toHaveAttribute("title");
-        expect(tile).not.toHaveClass("border", "border-2", "shadow-sm");
-        expect([...tile.classList].filter((c) => c.startsWith("border") || c.includes("/40"))).toEqual([]);
+        expect(tile).toHaveClass(fill, "border", edge);
+        expect(tile).not.toHaveClass("border-2", "shadow-sm");
+        expect([...tile.classList].filter((c) => c.startsWith("border"))).toEqual(["border", edge]);
+        expect([...tile.classList].filter((c) => c.includes("/"))).toEqual([]);
       }
-      expect(marker).toHaveClass("bg-well");
-      expect(lane).toHaveClass("bg-tint-status-info");
     });
 
     it("a focused tile rings in iris offset in the canvas tone", () => {

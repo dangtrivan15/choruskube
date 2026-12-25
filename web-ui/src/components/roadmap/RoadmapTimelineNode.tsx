@@ -57,8 +57,9 @@ function EpicLaneNode({ data }: NodeProps<TimelineEpicLaneNodeType>) {
             tabIndex={0}
             onKeyDown={handleKeyDown}
             className={cn(
-              "flex w-[240px] cursor-pointer flex-col gap-1 rounded-lg px-3 py-2 hover-lift",
+              "flex w-[240px] cursor-pointer flex-col gap-1 rounded-lg border px-3 py-2 hover-lift",
               colors.bg,
+              colors.border,
               data.isFocused && "ring-2 ring-ring ring-offset-2 ring-offset-card",
             )}
           />
@@ -119,8 +120,9 @@ function StoryNode({ data }: NodeProps<TimelineStoryNodeType>) {
             tabIndex={0}
             onKeyDown={handleKeyDown}
             className={cn(
-              "flex w-[176px] cursor-pointer flex-col gap-1 rounded-lg px-2 py-1.5 text-xs hover-lift",
+              "flex w-[176px] cursor-pointer flex-col gap-1 rounded-lg border px-2 py-1.5 text-xs hover-lift",
               colors.bg,
+              colors.border,
               data.isFocused && "ring-2 ring-ring ring-offset-2 ring-offset-card",
             )}
           />

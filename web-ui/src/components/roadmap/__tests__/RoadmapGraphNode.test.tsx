@@ -138,29 +138,21 @@ describe("RoadmapGraphNode layout", () => {
     expect(node).toHaveClass(`w-[${ROADMAP_NODE_WIDTH}px]`, `h-[${ROADMAP_NODE_HEIGHT}px]`);
   });
 
-  it("a neutral node is the well with a 1px neutral edge", () => {
-    for (const status of ["backlog", "paused"]) {
-      const { unmount } = renderNode({ status });
-      const neutral = screen.getByTestId("roadmap-graph-node");
-      expect(neutral).toHaveClass("bg-well", "border", "border-status-neutral");
-      expect(neutral).not.toHaveClass("border-2", "shadow-sm", "transition-shadow");
-      expect([...neutral.classList].filter((c) => c.startsWith("border"))).toEqual(["border", "border-status-neutral"]);
-      unmount();
-    }
-  });
-
-  it("a toned node is a borderless tint", () => {
-    for (const [status, tint] of [
-      ["in_progress", "bg-tint-status-info"],
-      ["done", "bg-tint-status-success"],
-    ]) {
-      const { unmount } = renderNode({ status });
-      const toned = screen.getByTestId("roadmap-graph-node");
-      expect(toned).toHaveClass(tint);
-      expect(toned).not.toHaveClass("bg-well");
-      expect([...toned.classList].filter((c) => c.startsWith("border"))).toEqual([]);
-      unmount();
-    }
+  it.each([
+    ["backlog", null, "bg-well", "border-status-neutral"],
+    ["paused", null, "bg-well", "border-status-accent"],
+    ["in_progress", null, "bg-tint-status-info", "border-status-info"],
+    ["done", null, "bg-tint-status-success", "border-status-success"],
+    ["rolled_out", null, "bg-tint-status-success", "border-status-success"],
+    ["failed", null, "bg-tint-status-error", "border-status-error"],
+    ["backlog", "BLOCKED", "bg-well", "border-status-neutral"],
+    ["in_progress", "BLOCKED", "bg-tint-status-info", "border-status-info"],
+  ] as const)("the %s tile (readiness %s) keeps a 1px edge in its own tone", (status, readiness, fill, edge) => {
+    renderNode({ status, readiness });
+    const tile = screen.getByTestId("roadmap-graph-node");
+    expect(tile).toHaveClass(fill, "border", edge);
+    expect(tile).not.toHaveClass("border-2", "shadow-sm", "transition-shadow");
+    expect([...tile.classList].filter((c) => c.startsWith("border"))).toEqual(["border", edge]);
   });
 
   it("a selected node rings in iris offset in the canvas tone", () => {
