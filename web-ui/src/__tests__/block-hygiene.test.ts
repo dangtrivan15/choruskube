@@ -3,6 +3,7 @@ import path from "path";
 import {
   ACCEPTED_BLOCK_EXCEPTIONS,
   ACCEPTED_BUTTON_EXCEPTIONS,
+  ACCEPTED_DND_EXCEPTIONS,
   ACCEPTED_FOCUS_EXCEPTIONS,
   findBlockCopies,
   scanBlockSource,
@@ -178,5 +179,23 @@ describe("scanBlockSource self-tests", () => {
     expect(scanBlockSource(other, '<Label htmlFor="x">Name</Label>')).toEqual([]);
     expect(scanBlockSource(other, "// route:<label> is the escalation route")).toEqual([]);
     expect(scanBlockSource("src/components/ui/label.tsx", '<label htmlFor="x" />')).toEqual([]);
+  });
+
+  it("flags a DndContext outside Board, and lets Board and a comment name it", () => {
+    expect(scanBlockSource("src/pages/X.tsx", "<DndContext sensors={s}>")).toEqual([
+      expect.objectContaining({ recipe: "board-dnd", line: 1 }),
+    ]);
+    expect(scanBlockSource("src/components/ui/Board.tsx", "<DndContext sensors={s}>")).toEqual([]);
+    expect(scanBlockSource("src/pages/X.tsx", "// a board wraps <DndContext> once")).toEqual([]);
+    expect(scanBlockSource("src/lib/x.ts", "const a = `<DndContext`;")).toEqual([]);
+  });
+
+  it("keeps the DndContext exception to Board alone, and leaves the other rules on it", () => {
+    expect(ACCEPTED_DND_EXCEPTIONS).toEqual([
+      { file: "src/components/ui/Board.tsx", reason: "Board wraps the one DndContext." },
+    ]);
+    expect(scanBlockSource("src/components/ui/Board.tsx", '<label htmlFor="x" />')).toEqual([
+      expect.objectContaining({ recipe: "raw-label" }),
+    ]);
   });
 });
