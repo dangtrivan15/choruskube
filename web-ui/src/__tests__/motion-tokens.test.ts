@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { PAGE_ENTER_SETTLE_MS } from "@/hooks/usePageEnter";
 import { VIEWPORT_EASE_POINTS } from "@/lib/motion";
 
 const css = readFileSync(path.resolve(__dirname, "../index.css"), "utf-8");
@@ -143,10 +144,14 @@ describe("motion tokens", () => {
     for (const needle of [
       "page-enter var(--dur-enter)",
       "min(var(--enter-i, 0), 6) * var(--stagger-enter)",
-      '[data-page-enter="instant"] &',
+      ':is([data-page-enter="instant"], [data-page-enter="done"]) &',
     ])
       expect(body).toContain(needle);
     expect(css).toMatch(/@keyframes page-enter\s*{[^}]*translate: 0 var\(--shift-enter\)/);
+  });
+  it("the settle window outlasts the rise and the capped stagger", () => {
+    const ms = (name: string) => Number(css.match(new RegExp(`${name}:\\s*(\\d+)ms`))![1]);
+    expect(PAGE_ENTER_SETTLE_MS).toBeGreaterThan(ms("--dur-enter") + 6 * ms("--stagger-enter"));
   });
   it("motion-panel slides from the right on the panel tokens and hides a closed panel", () => {
     const body = css.match(/@utility motion-panel\s*{([\s\S]*?)\n}/)![1];

@@ -1,13 +1,84 @@
+import { useContext, useLayoutEffect } from "react";
 import type * as React from "react";
 import { Link } from "react-router";
-import { useDraggable, useDroppable } from "@dnd-kit/core";
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
 import { ChevronDown, ChevronRight, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import EmptyState from "@/components/ui/EmptyState";
 import { SectionHeading } from "@/components/ui/SectionHeading";
+import { Skeleton } from "@/components/ui/skeleton";
 import TruncatedText from "@/components/ui/TruncatedText";
+import { BoardStateContext, KEYBOARD_DROP_FOCUS_MS, useBoardStateValue } from "@/hooks/useBoardState";
+import { enterStyle } from "@/lib/motion";
 import { cn } from "@/lib/utils";
+
+// `BoardSkeleton` lays its bars on this track too, so a board that loads keeps its columns' width.
+const BOARD_TRACK = "grid min-h-0 flex-1 auto-cols-[minmax(15rem,1fr)] grid-flow-col gap-x-4 overflow-x-auto";
+
+export interface BoardProps {
+  "data-testid": string;
+  onDragEnd: (event: DragEndEvent) => void;
+  /** Stagger position of the page enter: the board rises as one unit, never column by column. */
+  enterIndex?: number;
+  /** The board's `BoardColumn`s. */
+  children: React.ReactNode;
+}
+
+export function Board({ "data-testid": testId, onDragEnd, enterIndex, children }: BoardProps) {
+  const boardState = useBoardStateValue();
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    // The library default is smooth; this sensor only runs from the keyboard, and a keyboard action
+    // never animates.
+    useSensor(KeyboardSensor, { scrollBehavior: "auto" }),
+  );
+
+  function handleDragEnd(event: DragEndEvent) {
+    if (event.over && event.activatorEvent instanceof KeyboardEvent) {
+      boardState.pendingFocus.current = {
+        id: String(event.active.id),
+        until: Date.now() + KEYBOARD_DROP_FOCUS_MS,
+      };
+    }
+    onDragEnd(event);
+  }
+
+  return (
+    <BoardStateContext.Provider value={boardState}>
+      <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
+        <div
+          data-testid={testId}
+          data-slot="board"
+          className={cn(BOARD_TRACK, "grid-rows-[auto_minmax(min-content,1fr)]", enterIndex !== undefined && "motion-enter")}
+          style={enterIndex === undefined ? undefined : enterStyle(enterIndex)}
+        >
+          {children}
+        </div>
+      </DndContext>
+    </BoardStateContext.Provider>
+  );
+}
+
+/** A loading `Board`: one bar per column. */
+export function BoardSkeleton({ columns }: { columns: number }) {
+  return (
+    <div data-slot="board-skeleton" className={BOARD_TRACK}>
+      {Array.from({ length: columns }, (_, i) => (
+        <Skeleton key={i} className="h-full" />
+      ))}
+    </div>
+  );
+}
 
 export interface BoardColumnProps {
   /** The droppable id; it names `board-column-${id}`, `-count-${id}`, `-empty-${id}` and `-${id}-caption`. */
@@ -30,25 +101,27 @@ export function BoardColumn({ id, title, count, caption, disabled, emptyTitle, c
       ref={setNodeRef}
       data-testid={`board-column-${id}`}
       className={cn(
-        "flex min-w-0 flex-1 flex-col gap-3 rounded-lg bg-muted/20 p-3",
+        "row-span-2 grid min-w-0 grid-rows-subgrid gap-3 rounded-lg bg-muted/20 p-3",
         isOver && "bg-muted/50 ring-2 ring-inset ring-ring",
       )}
     >
-      <div className="flex items-center justify-between px-1">
-        <div>
-          <SectionHeading as="h3">{title}</SectionHeading>
-          {caption && (
-            <p data-testid={`board-column-${id}-caption`} className="text-xs text-muted-foreground">
-              {caption}
-            </p>
-          )}
+      <div data-slot="board-column-header" className="flex min-w-0 flex-col gap-0.5 px-1">
+        <div className="flex items-baseline justify-between gap-2">
+          <SectionHeading as="h2">{title}</SectionHeading>
+          <span data-testid={`board-column-count-${id}`} className="text-xs text-muted-foreground">
+            {count}
+          </span>
         </div>
-        <span data-testid={`board-column-count-${id}`} className="text-xs text-muted-foreground">
-          {count}
-        </span>
+        {caption && (
+          <p data-testid={`board-column-${id}-caption`} className="text-xs text-muted-foreground">
+            {caption}
+          </p>
+        )}
       </div>
 
-      <div className="flex flex-col gap-2">
+      {/* `min-w-0`: as a grid item its min-content would size the column's track, so a long card
+          title would widen the cards past the column instead of truncating. */}
+      <div data-slot="board-column-cards" className="flex min-h-0 min-w-0 flex-col gap-2">
         {children}
         {count === 0 && (
           <EmptyState variant="compact" data-testid={`board-column-empty-${id}`} title={emptyTitle} />
@@ -79,16 +152,30 @@ export function BoardCard({
   style,
   ...rest
 }: BoardCardProps) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+  const { attributes, listeners, node, setNodeRef, setActivatorNodeRef, transform, isDragging } = useDraggable({
     id: dragId,
     data: dragData,
     disabled: dragDisabled,
   });
+  const pendingFocus = useContext(BoardStateContext)?.pendingFocus;
+
+  // Only a keyboard drop refocuses: a removed element fires no blur that would tell a move from a
+  // click elsewhere. The pending focus is not cleared here, so a rollback's remount refocuses too.
+  useLayoutEffect(() => {
+    const pending = pendingFocus?.current;
+    if (!pending || pending.id !== dragId || Date.now() > pending.until) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    node.current?.focus();
+  }, [pendingFocus, dragId, node]);
 
   return (
     <Card
       ref={(node) => {
         setNodeRef(node);
+        // The keyboard sensor then starts only on a key pressed on the card itself, so Enter or
+        // Space on a control inside it keeps that control's own action.
+        setActivatorNodeRef(node);
         nodeRef?.(node);
       }}
       style={transform ? { ...style, transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` } : style}
@@ -112,8 +199,7 @@ export interface BoardCardTitleProps {
 const stopPropagation = (e: React.SyntheticEvent) => e.stopPropagation();
 
 // The link stops pointerdown so a drag cannot start on it: a drag that starts on the link ends on it,
-// and the drop would navigate. Its click must not reach a card's focus handler, and its keydown must
-// not reach the card's sensor, which would preventDefault Enter/Space and pick the card up.
+// and the drop would navigate. Its click must not reach a card's focus handler.
 export function BoardCardTitle({
   to,
   icon: Icon,
@@ -133,7 +219,6 @@ export function BoardCardTitle({
             className="text-sm hover:underline"
             draggable={false}
             onPointerDown={stopPropagation}
-            onKeyDown={stopPropagation}
             onClick={stopPropagation}
           />
         }
@@ -168,7 +253,6 @@ export function BoardCardExpandButton({
       aria-label={`${expanded ? "Collapse" : "Expand"} ${noun}`}
       className="text-muted-foreground hover:text-foreground"
       onPointerDown={stopPropagation}
-      onKeyDown={stopPropagation}
       onClick={(e) => {
         e.stopPropagation();
         onToggle();

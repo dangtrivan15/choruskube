@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor, fireEvent } from "@testing-library/react";
+import { screen, waitFor, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import EpicBoardCard from "@/components/roadmap/EpicBoardCard";
@@ -65,6 +65,7 @@ function makeStory(overrides: Partial<StoryResponse> = {}): StoryResponse {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockApi.get.mockReset();
 });
 
 describe("EpicBoardCard", () => {
@@ -154,6 +155,14 @@ describe("EpicBoardCard", () => {
     expect(screen.getByTestId("epic-board-card").className).toMatch(/ring-2/);
   });
 
+  it("a focused card's ring is offset in the canvas tone", () => {
+    renderWithProviders(<EpicBoardCard epic={makeEpic()} isFocused />);
+    const cls = screen.getByTestId("epic-board-card").className;
+    expect(cls).toMatch(/ring-offset-2/);
+    expect(cls).toMatch(/ring-offset-card/);
+    expect(cls).not.toMatch(/ring-offset-1/);
+  });
+
   it("does not apply the highlight styling when isFocused is false/omitted", () => {
     renderWithProviders(<EpicBoardCard epic={makeEpic()} />);
     expect(screen.getByTestId("epic-board-card")).toHaveAttribute("data-focused", "false");
@@ -236,14 +245,56 @@ describe("EpicBoardCard", () => {
     expect(screen.getByTestId("epic-board-card-stories")).toBeInTheDocument();
   });
 
-  it("lifts at rest, expands with a Button, and shows each Story row as a Card without a border", async () => {
-    mockApi.get.mockResolvedValue([makeStory()]);
-    renderWithProviders(<EpicBoardCard epic={makeEpic()} initiallyExpanded />);
+  it("lifts at rest and expands with a Button", () => {
+    renderWithProviders(<EpicBoardCard epic={makeEpic()} />);
     expect(screen.getByTestId("epic-board-card").className).toContain("hover-lift");
     expect(screen.getByTestId("epic-board-card-expand")).toHaveAttribute("data-slot", "button");
+  });
+
+  it("Story rows are plain list items, not nested cards", async () => {
+    mockApi.get.mockResolvedValue([makeStory()]);
+    renderWithProviders(<EpicBoardCard epic={makeEpic()} initiallyExpanded />);
     const row = await screen.findByTestId("epic-board-card-story");
-    expect(row).toHaveAttribute("data-slot", "card");
-    expect(row.className).not.toMatch(/\bborder\b/);
+    expect(row.tagName).toBe("LI");
+    expect(row).not.toHaveAttribute("data-slot", "card");
+    expect(row.className).not.toMatch(/\bbg-/);
+  });
+
+  it("the card's facts sit on one meta line: priority, progress, ready", () => {
+    renderWithProviders(<EpicBoardCard epic={makeEpic({ readyItemCount: 2 })} />);
+    const items = within(screen.getByTestId("epic-board-card-meta")).getAllByRole("listitem");
+    expect(items).toHaveLength(3);
+    expect(within(items[0]).getByTestId("epic-board-card-priority")).toBeInTheDocument();
+    expect(within(items[1]).getByTestId("epic-board-card-progress")).toBeInTheDocument();
+    expect(within(items[2]).getByTestId("epic-board-card-ready-count")).toBeInTheDocument();
+  });
+
+  it("an unknown priority leaves no stray dot", () => {
+    renderWithProviders(
+      <EpicBoardCard epic={makeEpic({ priority: "urgent" as EpicResponse["priority"], readyItemCount: 0 })} />,
+    );
+    const meta = screen.getByTestId("epic-board-card-meta");
+    expect(within(meta).getAllByRole("listitem")).toHaveLength(1);
+    expect(meta.querySelectorAll('[data-slot="meta-line-dot"]')).toHaveLength(0);
+  });
+
+  it("a failed Story load says so with Retry, and Retry refetches", async () => {
+    mockApi.get.mockRejectedValueOnce(new Error("boom")).mockResolvedValue([makeStory()]);
+    renderWithProviders(<EpicBoardCard epic={makeEpic()} initiallyExpanded />);
+
+    const error = await screen.findByTestId("epic-board-card-stories-error");
+    expect(error).toHaveTextContent("Failed to load stories.");
+
+    await userEvent.setup().click(within(error).getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByTestId("epic-board-card-story")).toHaveTextContent("Dark theme toggle");
+    expect(screen.queryByTestId("epic-board-card-stories-error")).not.toBeInTheDocument();
+  });
+
+  it("an Epic with no Stories says so", async () => {
+    mockApi.get.mockResolvedValue([]);
+    renderWithProviders(<EpicBoardCard epic={makeEpic()} initiallyExpanded />);
+    expect(await screen.findByText("No stories yet.")).toBeInTheDocument();
   });
 
   it("focusedStoryId matching a loaded Story highlights that row only", async () => {

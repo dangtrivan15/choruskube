@@ -77,6 +77,13 @@ describe("RoadmapViewControls — view axis", () => {
   });
 });
 
+describe("RoadmapViewControls — layout", () => {
+  it("draws no rule between its groups", () => {
+    const { container } = renderWithProviders(<RoadmapViewControls level="epic" view="board" />);
+    expect(container.querySelector('[data-slot="separator"]')).toBeNull();
+  });
+});
+
 describe("RoadmapViewControls — Graph action", () => {
   it("links to the focused Epic's graph", () => {
     renderWithProviders(<RoadmapViewControls level="epic" view="board" focusedEpicId="epic-1" />);

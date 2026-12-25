@@ -1,4 +1,4 @@
-import { type Page, type Locator, expect } from "@playwright/test";
+import { type Page, type Locator, type Response, expect } from "@playwright/test";
 import { RoadmapViewControls } from "./roadmap-view-controls.page";
 import { dragBoardCard } from "../helpers/board-drag";
 
@@ -95,5 +95,47 @@ export class RoadmapBoardPage {
       response.ok(),
       `PATCH stage of "${title}" -> ${targetStage}: ${response.status()}`,
     ).toBe(true);
+  }
+
+  /**
+   * Moves the Epic card titled `title` into `targetStage` with the keyboard alone and returns the
+   * write response. Focuses the card itself, which is its own activator, and picks it up with Space;
+   * ArrowRight then walks the columns until the target shows its drop ring, and Space drops it.
+   */
+  async keyboardMoveCardToColumn(title: string, targetStage: EpicStage): Promise<Response> {
+    const card = this.cardByTitle(title);
+    const epicId = await card.getAttribute("data-epic-id");
+    expect(epicId, `data-epic-id on "${title}"`).not.toBeNull();
+    const target = this.column(targetStage);
+    const { keyboard } = this.page;
+
+    await card.focus();
+    await expect(card).toBeFocused();
+    await keyboard.press("Space");
+    await expect(card).toHaveAttribute("aria-pressed", "true");
+
+    const maxPresses = 40;
+    let over = false;
+    for (let presses = 0; presses < maxPresses && !over; presses++) {
+      await keyboard.press("ArrowRight");
+      over = await expect(target)
+        .toHaveClass(/ring-inset/, { timeout: 500 })
+        .then(
+          () => true,
+          () => false,
+        );
+    }
+    if (!over) {
+      await keyboard.press("Escape");
+      throw new Error(`"${targetStage}" never showed its drop ring in ${maxPresses} ArrowRight presses`);
+    }
+
+    const [response] = await Promise.all([
+      this.page.waitForResponse(
+        (r) => r.request().method() === "PATCH" && r.url().endsWith(`/api/v1/epics/${epicId}/stage`),
+      ),
+      keyboard.press("Space"),
+    ]);
+    return response;
   }
 }

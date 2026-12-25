@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import TaskBoardCard from "@/components/roadmap/TaskBoardCard";
@@ -27,14 +27,32 @@ function makeTask(overrides: Partial<TaskResponse> = {}): TaskResponse {
 }
 
 describe("TaskBoardCard", () => {
-  it("renders the title and status badge", () => {
+  it("the column says the status, so the card does not", () => {
     renderWithProviders(
       <TaskBoardCard task={makeTask({ title: "Implement dark mode toggle", status: "in_progress" })} />
     );
     expect(screen.getByTestId("task-board-card-title")).toHaveTextContent(
       "Implement dark mode toggle"
     );
-    expect(screen.getByTestId("task-board-card-status")).toHaveTextContent("in progress");
+    expect(screen.getByTestId("task-board-card-status")).toBeInTheDocument();
+    expect(screen.getByTestId("task-board-card")).not.toHaveTextContent(/in[ _]progress/i);
+  });
+
+  it("the card's facts sit on one meta line: priority, latest run, run state", () => {
+    renderWithProviders(
+      <TaskBoardCard
+        task={makeTask({
+          priority: "high",
+          latestRunStatus: "completed",
+          storyRun: { runId: "r1", state: "started" },
+        })}
+      />
+    );
+    const items = within(screen.getByTestId("task-board-card-status")).getAllByRole("listitem");
+    expect(items).toHaveLength(3);
+    expect(within(items[0]).getByTestId("task-board-card-priority-badge")).toBeInTheDocument();
+    expect(within(items[1]).getByTestId("task-board-card-run-status")).toBeInTheDocument();
+    expect(within(items[2]).getByTestId("task-run-state")).toBeInTheDocument();
   });
 
   it("renders the latest run status when present", () => {
@@ -86,7 +104,8 @@ describe("TaskBoardCard", () => {
       <TaskBoardCard task={makeTask({ status: "in_progress", storyRun: { runId: "r1", state: "started" } })} />
     );
     expect(screen.getByTestId("task-board-card")).toHaveAttribute("aria-disabled", "true");
-    expect(screen.getByTestId("task-run-state")).toHaveTextContent("· started in run r1");
+    expect(screen.getByTestId("task-run-state")).toHaveTextContent("started in run r1");
+    expect(screen.getByTestId("task-run-state")).not.toHaveTextContent("·");
   });
 
   it("can be dragged when its Task is in no run", () => {

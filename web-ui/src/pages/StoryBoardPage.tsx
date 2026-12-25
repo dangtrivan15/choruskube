@@ -1,23 +1,16 @@
 import { useMemo } from "react";
-import {
-  DndContext,
-  PointerSensor,
-  KeyboardSensor,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
+import type { DragEndEvent } from "@dnd-kit/core";
 import { useAllStories, useUpdateStoryStage, STORY_BOARD_PAGINATION } from "@/hooks/useStories";
+import { usePageEnter } from "@/hooks/usePageEnter";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import { useActivityFeed } from "@/hooks/useActivityFeed";
 import { showMutationToast } from "@/lib/toast-messages";
 import { BOARD_LANES, DONE_DROP_REFUSED, boardDrop, boardLane, groupByLane } from "@/lib/boardLanes";
 import { ListState, listStatus } from "@/components/ui/ListState";
-import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
 import StoryBoardCard from "@/components/roadmap/StoryBoardCard";
-import { BoardColumn } from "@/components/ui/Board";
+import { Board, BoardColumn, BoardSkeleton } from "@/components/ui/Board";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
 
 /**
@@ -35,11 +28,8 @@ export default function StoryBoardPage() {
   const updateStage = useUpdateStoryStage();
   const { addEntry } = useActivityFeed();
   useRoadmapSubscription();
-
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor)
-  );
+  const boardStatus = listStatus(boardQuery, false);
+  const pageEnter = usePageEnter(boardStatus !== "loading");
 
   const stories = pageData?.content;
   const byLane = useMemo(() => groupByLane(stories ?? [], "Story Board", "story"), [stories]);
@@ -59,25 +49,19 @@ export default function StoryBoardPage() {
   }
 
   return (
-    <PageShell fill>
-      <PageHeader title="Story Board" data-testid="story-board-heading">
+    <PageShell fill {...pageEnter}>
+      <PageHeader title="Roadmap" data-testid="story-board-heading" enterIndex={0}>
         <RoadmapViewControls level="story" view="board" />
       </PageHeader>
 
-      <ListState
-        status={listStatus(boardQuery, false)}
-        error="Failed to load the board."
-        onRetry={() => refetch()}
-        loading={
-          <div className="mt-4 flex flex-1 gap-4">
-            {BOARD_LANES.map((c) => (
-              <Skeleton key={c.lane} className="h-full flex-1" />
-            ))}
-          </div>
-        }
-      >
-        <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
-          <div data-testid="story-board" className="mt-4 flex flex-1 gap-4 overflow-x-auto">
+      <div className="mt-4 flex min-h-0 flex-1 flex-col">
+        <ListState
+          status={boardStatus}
+          error="Failed to load the board."
+          onRetry={() => refetch()}
+          loading={<BoardSkeleton columns={BOARD_LANES.length} />}
+        >
+          <Board data-testid="story-board" enterIndex={1} onDragEnd={handleDragEnd}>
             {BOARD_LANES.map((c) => (
               <BoardColumn
                 key={c.lane}
@@ -93,9 +77,9 @@ export default function StoryBoardPage() {
                 ))}
               </BoardColumn>
             ))}
-          </div>
-        </DndContext>
-      </ListState>
+          </Board>
+        </ListState>
+      </div>
     </PageShell>
   );
 }

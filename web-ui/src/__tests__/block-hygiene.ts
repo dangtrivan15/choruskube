@@ -1,5 +1,5 @@
 /** Scans for copies of shared-block class recipes, raw label/checkbox/tab/button elements, hand-built
- * back links, motion-class clashes and private focus styles. Not a test file; `block-hygiene.test.ts` and downstream builds call `findBlockCopies`,
+ * back links, a drag context outside `Board`, motion-class clashes and private focus styles. Not a test file; `block-hygiene.test.ts` and downstream builds call `findBlockCopies`,
  * so its name and signature are a contract. */
 import fs from "fs";
 import { listScannableFiles } from "./palette-hygiene";
@@ -38,6 +38,11 @@ export const ACCEPTED_BUTTON_EXCEPTIONS: AcceptedBlockException[] = [
   { file: "src/components/roadmap/RoadmapViewControls.tsx", reason: "The disabled twin of a chip link, sharing its variants." },
   { file: "src/components/runs/ArtifactViewerDialog.tsx", reason: "File-switcher chips." },
   { file: "src/components/OrgPicker.tsx", reason: "An auth-only chooser outside the app frame." },
+];
+
+/** Files allowed a `DndContext`; the `board-dnd` rule skips them and every other rule still runs. */
+export const ACCEPTED_DND_EXCEPTIONS: AcceptedBlockException[] = [
+  { file: "src/components/ui/Board.tsx", reason: "Board wraps the one DndContext." },
 ];
 
 /** Files allowed a private focus style; the `self-ring` rule skips them and every other rule still runs. */
@@ -80,6 +85,9 @@ const ELEMENT_PATTERNS: { name: string; pattern: RegExp }[] = [
   { name: "raw-tab", pattern: /role="tab(list)?"/ },
   { name: "back-link", pattern: /<ArrowLeft\b/ },
 ];
+
+// A board composes `Board`, which owns the drag context and its sensors.
+const DND_CONTEXT = /<DndContext\b/;
 
 // A button element opening, however its attributes wrap; `render={<button` hands the element to a block.
 const RAW_BUTTON = /(?<!render=\{)<button(?![\w-])/;
@@ -151,6 +159,7 @@ export function scanBlockSource(relPath: string, text: string): BlockFinding[] {
     });
   }
   if (relPath.endsWith(".tsx")) {
+    const dndAllowed = ACCEPTED_DND_EXCEPTIONS.some((exception) => exception.file === relPath);
     const rawButtonAllowed = ACCEPTED_BUTTON_EXCEPTIONS.some((exception) => exception.file === relPath);
     text.split("\n").forEach((lineText, index) => {
       if (COMMENT_LINE.test(lineText.trim())) return;
@@ -158,6 +167,9 @@ export function scanBlockSource(relPath: string, text: string): BlockFinding[] {
         if (pattern.test(lineText)) {
           findings.push({ file: relPath, line: index + 1, recipe: name, match: lineText.trim() });
         }
+      }
+      if (!dndAllowed && DND_CONTEXT.test(lineText)) {
+        findings.push({ file: relPath, line: index + 1, recipe: "board-dnd", match: lineText.trim() });
       }
       if (!rawButtonAllowed && RAW_BUTTON.test(lineText)) {
         findings.push({ file: relPath, line: index + 1, recipe: "raw-button", match: lineText.trim() });

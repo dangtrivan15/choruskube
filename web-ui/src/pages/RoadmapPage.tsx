@@ -7,7 +7,11 @@ import { useEpics } from "@/hooks/useEpics";
 import { useMilestones } from "@/hooks/useMilestones";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import type { SortParam, PaginationParams, Priority } from "@/lib/types";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { MetaLine } from "@/components/ui/MetaLine";
+import { priorityMeta } from "@/lib/priorityMeta";
+import { enterStyle } from "@/lib/motion";
+import { usePageEnter } from "@/hooks/usePageEnter";
 import { ListRow } from "@/components/ui/ListRow";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ListState, listStatus } from "@/components/ui/ListState";
@@ -25,7 +29,6 @@ import StageBadge from "@/components/roadmap/StageBadge";
 import MilestoneBadge from "@/components/roadmap/MilestoneBadge";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
-import { Separator } from "@/components/ui/separator";
 
 const SORT_OPTIONS = [
   { label: "Newest first", field: "createdAt", direction: "desc" as const },
@@ -93,6 +96,7 @@ export default function RoadmapPage() {
   const epics = pageData?.content;
   const status = listStatus({ isLoading, isError, data: pageData }, epics?.length === 0);
   useRoadmapSubscription();
+  const pageEnter = usePageEnter(status !== "loading");
 
   const emptyTitle =
     readyOnly && priority ? (
@@ -109,35 +113,44 @@ export default function RoadmapPage() {
     );
 
   return (
-    <PageShell fill>
-      <PageHeader title="Roadmap" data-testid="roadmap-heading">
+    <PageShell fill {...pageEnter}>
+      <PageHeader
+        title="Roadmap"
+        data-testid="roadmap-heading"
+        enterIndex={0}
+        toolbar={
+          <>
+            <RoadmapReadyToggle checked={readyOnly} onChange={setReadyOnly} />
+            <PriorityFilter value={priority} onChange={setPriority} />
+            <MilestoneFilter value={milestoneFilter} onChange={setMilestoneFilter} />
+            <div className="ml-auto">
+              <SortDropdown options={SORT_OPTIONS} currentSort={sort} onSort={setSort} />
+            </div>
+          </>
+        }
+      >
         <RoadmapViewControls level="epic" view="list" />
         <Link
           to="/roadmap/milestones"
           data-testid="roadmap-milestones-link"
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+          className={buttonVariants({ variant: "ghost", size: "sm" })}
         >
-          <MilestoneIcon className="size-4" />
+          <MilestoneIcon aria-hidden className="size-4" />
           Milestones
         </Link>
-        <Separator orientation="vertical" className="h-6 w-px" />
-        <RoadmapReadyToggle checked={readyOnly} onChange={setReadyOnly} />
-        <PriorityFilter value={priority} onChange={setPriority} />
-        <MilestoneFilter value={milestoneFilter} onChange={setMilestoneFilter} />
-        <SortDropdown options={SORT_OPTIONS} currentSort={sort} onSort={setSort} />
         <Authorized require="canOperate">
           <Button data-testid="import-roadmap-button" size="sm" variant="outline" onClick={() => setImportOpen(true)}>
-            <FileUp className="size-4" />
+            <FileUp aria-hidden className="size-4" />
             Import JSON
           </Button>
           <Button data-testid="new-epic-button" size="sm" onClick={() => setCreateOpen(true)}>
-            <Plus className="size-4" />
+            <Plus aria-hidden className="size-4" />
             New Epic
           </Button>
         </Authorized>
       </PageHeader>
 
-      <div data-testid="epic-list" className="mt-4 flex-1 overflow-y-auto">
+      <div data-testid="epic-list" className="mt-4 flex-1 overflow-y-auto pb-2.5">
         <ListState
           status={status}
           loading={
@@ -154,41 +167,40 @@ export default function RoadmapPage() {
           onRetry={() => refetch()}
           empty={{ title: emptyTitle, "data-testid": "epic-list-empty" }}
         >
-          {epics?.map((epic) => {
+          {epics?.map((epic, i) => {
             const sp = epic.softwareProject;
             const Icon = sp.type === "repo_group" ? Layers : GitBranch;
             return (
-              <ListRow key={epic.id} data-testid="epic-item">
+              <ListRow key={epic.id} data-testid="epic-item" className="motion-enter" style={enterStyle(1 + i)}>
                 <Link to={`/roadmap/epics/${epic.id}`} className="min-w-0 flex-1">
                   <TruncatedText as="div" className="font-medium text-sm">
                     {epic.title}
                   </TruncatedText>
-                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <MetaLine className="mt-1" data-testid="epic-item-meta">
                     <StageBadge stage={epic.stage} data-testid="epic-stage-badge" />
-                    <PriorityBadge priority={epic.priority} size="compact" data-testid="epic-priority-badge" />
-                    <MilestoneBadge milestone={epic.milestone} size="compact" data-testid="epic-milestone-badge" />
-                    <span
-                      data-testid="epic-progress"
-                      className="text-xs text-muted-foreground"
-                    >
+                    {priorityMeta(epic.priority) && (
+                      <PriorityBadge priority={epic.priority} size="compact" data-testid="epic-priority-badge" />
+                    )}
+                    {epic.milestone && (
+                      <MilestoneBadge milestone={epic.milestone} size="compact" data-testid="epic-milestone-badge" />
+                    )}
+                    <span data-testid="epic-progress">
                       {epic.progress.doneTasks}/{epic.progress.totalTasks} tasks done
                     </span>
-                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                      <Icon className="size-3" />
+                    <span className="inline-flex items-center gap-1">
+                      <Icon aria-hidden className="size-3" />
                       {sp.name}
                     </span>
-                    <span className="text-xs text-muted-foreground">
-                      {formatDistanceToNow(new Date(epic.createdAt), { addSuffix: true })}
-                    </span>
-                  </div>
+                    <span>{formatDistanceToNow(new Date(epic.createdAt), { addSuffix: true })}</span>
+                  </MetaLine>
                 </Link>
                 <Link
                   to={`/roadmap/epics/${epic.id}/graph`}
                   data-testid="epic-graph-link"
                   aria-label={`View graph for ${epic.title}`}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                  className={buttonVariants({ variant: "ghost", size: "xs" })}
                 >
-                  <Network className="size-3.5" />
+                  <Network aria-hidden className="size-3.5" />
                   Graph
                 </Link>
               </ListRow>

@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import StoryBoardPage from "@/pages/StoryBoardPage";
-import type { PageResponse, StoryResponse } from "@/lib/types";
+import type { PageResponse, StoryResponse, TaskResponse } from "@/lib/types";
 
 // --- @/lib/api ---------------------------------------------------------
 vi.mock("@/lib/api", () => ({
@@ -91,6 +92,27 @@ function makeStory(overrides: Partial<StoryResponse> = {}): StoryResponse {
   };
 }
 
+function makeTask(overrides: Partial<TaskResponse> = {}): TaskResponse {
+  return {
+    id: "task-1",
+    storyId: "story-1",
+    title: "Implement toggle component",
+    description: "desc",
+    status: "backlog",
+    softwareProject: { id: "r1", type: "git_repo", name: "backend-api" },
+    repos: [],
+    latestRunId: null,
+    latestRunStatus: null,
+    readiness: null,
+    recentRuns: [],
+    totalRunCount: 0,
+    createdAt: "2026-04-01T00:00:00Z",
+    updatedAt: "2026-04-01T00:00:00Z",
+    priority: "medium",
+    ...overrides,
+  };
+}
+
 function makePage(content: StoryResponse[]): PageResponse<StoryResponse> {
   return {
     content,
@@ -105,7 +127,11 @@ function makePage(content: StoryResponse[]): PageResponse<StoryResponse> {
 }
 
 beforeEach(() => {
+  fireEvent.pointerDown(document);
   vi.clearAllMocks();
+  mockApi.getPage.mockReset();
+  mockApi.get.mockReset();
+  mockApi.patch.mockReset();
   dndState.onDragEnd = undefined;
   stompState.callback = undefined;
 });
@@ -277,6 +303,37 @@ describe("StoryBoardPage", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("an expanded Story a successful drag moves stays expanded", async () => {
+    const story = makeStory({ id: "story-1", title: "Movable Story", stage: "backlog" });
+    mockApi.getPage
+      .mockResolvedValueOnce(makePage([story]))
+      .mockResolvedValue(makePage([{ ...story, stage: "in_progress" }]));
+    mockApi.get.mockResolvedValue([makeTask({ id: "task-1", title: "Toggle Task" })]);
+    mockApi.patch.mockResolvedValueOnce({ ...story, stage: "in_progress" });
+    const user = userEvent.setup();
+
+    renderWithProviders(<StoryBoardPage />);
+    await user.click(await screen.findByTestId("story-board-card-expand"));
+    expect(
+      await within(screen.getByTestId("board-column-backlog")).findByTestId("story-board-card-task")
+    ).toHaveTextContent("Toggle Task");
+
+    act(() =>
+      dndState.onDragEnd!({
+        active: { id: "story-1", data: { current: { stage: "backlog" } } },
+        over: { id: "in_progress" },
+      })
+    );
+
+    await waitFor(() =>
+      expect(mockApi.patch).toHaveBeenCalledWith("/stories/story-1/stage", { stage: "in_progress" })
+    );
+    const row = await within(screen.getByTestId("board-column-in_progress")).findByTestId(
+      "story-board-card-task"
+    );
+    expect(row).toHaveTextContent("Toggle Task");
+  });
+
   it("dropping a card back into its own column is a no-op and does not call the mutation", async () => {
     const story = makeStory({ id: "story-1", title: "Stationary Story", stage: "backlog" });
     mockApi.getPage.mockResolvedValue(makePage([story]));
@@ -329,5 +386,53 @@ describe("StoryBoardPage", () => {
     stompState.callback!({ body: "{}" });
 
     await waitFor(() => expect(mockApi.getPage).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("StoryBoardPage frame and page enter", () => {
+  it("the heading reads Roadmap", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([makeStory()]));
+    renderWithProviders(<StoryBoardPage />);
+    expect(screen.getByTestId("story-board-heading")).toHaveTextContent(/^Roadmap$/);
+    await screen.findByTestId("story-board");
+  });
+
+  it("a loading board keeps the board's 15rem columns and sideways scroll, so it doesn't jump when it loads", () => {
+    mockApi.getPage.mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<StoryBoardPage />);
+    const bars = [...document.querySelectorAll('[data-slot="skeleton"]')];
+    expect(bars).toHaveLength(4);
+    expect(bars[0].parentElement).toHaveClass(
+      "grid",
+      "auto-cols-[minmax(15rem,1fr)]",
+      "grid-flow-col",
+      "gap-x-4",
+      "overflow-x-auto",
+    );
+    for (const bar of bars) expect(bar).not.toHaveClass("flex-1");
+  });
+
+  it("loading then loaded keeps one mounted page, and the board rises at 1", async () => {
+    let resolve!: (page: ReturnType<typeof makePage>) => void;
+    mockApi.getPage.mockReturnValue(new Promise((r) => (resolve = r)));
+    renderWithProviders(<StoryBoardPage />);
+    const shell = document.querySelector('[data-slot="page-shell"]')!;
+    expect(shell).toHaveAttribute("data-page-enter", "rise");
+    await act(async () => resolve(makePage([makeStory()])));
+    const board = await screen.findByTestId("story-board");
+    expect(shell.contains(board)).toBe(true);
+    expect(document.querySelector('[data-slot="page-shell"]')).toBe(shell);
+    expect(board).toHaveClass("motion-enter");
+    expect(board.style.getPropertyValue("--enter-i")).toBe("1");
+  });
+
+  it("a failed load says so with Retry instead of an empty board", async () => {
+    mockApi.getPage.mockRejectedValueOnce(new Error("boom"));
+    mockApi.getPage.mockResolvedValueOnce(makePage([makeStory({ title: "Back again" })]));
+    renderWithProviders(<StoryBoardPage />);
+    expect(await screen.findByText("Failed to load the board.")).toBeInTheDocument();
+    expect(screen.queryByTestId("story-board")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Back again")).toBeInTheDocument();
   });
 });

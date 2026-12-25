@@ -1,28 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
-import {
-  DndContext,
-  PointerSensor,
-  KeyboardSensor,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
+import type { DragEndEvent } from "@dnd-kit/core";
 import { useEpics, useUpdateEpicStage, EPIC_BOARD_PAGINATION } from "@/hooks/useEpics";
+import { usePageEnter } from "@/hooks/usePageEnter";
+import { scrollBehavior } from "@/lib/motion";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import { useActivityFeed } from "@/hooks/useActivityFeed";
 import { showMutationToast } from "@/lib/toast-messages";
 import { BOARD_LANES, DONE_DROP_REFUSED, boardDrop, boardLane, groupByLane } from "@/lib/boardLanes";
 import { parseFocusParams, focusToSearchParamsInit } from "@/lib/roadmapFocus";
 import { ListState, listStatus } from "@/components/ui/ListState";
-import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
 import EpicBoardCard from "@/components/roadmap/EpicBoardCard";
 import RoadmapReadyToggle from "@/components/roadmap/RoadmapReadyToggle";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
-import { BoardColumn } from "@/components/ui/Board";
-import { Separator } from "@/components/ui/separator";
+import { Board, BoardColumn, BoardSkeleton } from "@/components/ui/Board";
 
 /**
  * Roadmap Board — a Kanban view of Epics grouped into columns by `stage`. An
@@ -38,11 +31,8 @@ export default function RoadmapBoardPage() {
   const { addEntry } = useActivityFeed();
   const [searchParams, setSearchParams] = useSearchParams();
   useRoadmapSubscription();
-
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor)
-  );
+  const boardStatus = listStatus(boardQuery, false);
+  const pageEnter = usePageEnter(boardStatus !== "loading");
 
   const epics = pageData?.content;
 
@@ -79,7 +69,7 @@ export default function RoadmapBoardPage() {
   useEffect(() => {
     if (!focusedEpicId) return;
     const node = cardNodesRef.current.get(focusedEpicId);
-    node?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    node?.scrollIntoView?.({ behavior: scrollBehavior(), block: "nearest" });
     // Re-run once the Epics list (re)loads too, not just when focusedEpicId itself changes — on
     // first mount with a focus already in the URL, the focused card's ref only exists once `epics`
     // has actually rendered it.
@@ -102,32 +92,29 @@ export default function RoadmapBoardPage() {
   }
 
   return (
-    <PageShell fill>
-      <PageHeader title="Roadmap Board" data-testid="roadmap-board-heading">
+    <PageShell fill {...pageEnter}>
+      <PageHeader
+        title="Roadmap"
+        data-testid="roadmap-board-heading"
+        enterIndex={0}
+        toolbar={<RoadmapReadyToggle checked={readyOnly} onChange={setReadyOnly} />}
+      >
         <RoadmapViewControls
           level="epic"
           view="board"
           focusedEpicId={focusedEpicId}
           focusedStoryId={focusedStoryId}
         />
-        <Separator orientation="vertical" className="h-6 w-px" />
-        <RoadmapReadyToggle checked={readyOnly} onChange={setReadyOnly} />
       </PageHeader>
 
-      <ListState
-        status={listStatus(boardQuery, false)}
-        error="Failed to load the board."
-        onRetry={() => refetch()}
-        loading={
-          <div className="mt-4 flex flex-1 gap-4">
-            {BOARD_LANES.map((c) => (
-              <Skeleton key={c.lane} className="h-full flex-1" />
-            ))}
-          </div>
-        }
-      >
-        <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
-          <div data-testid="roadmap-board" className="mt-4 flex flex-1 gap-4 overflow-x-auto">
+      <div className="mt-4 flex min-h-0 flex-1 flex-col">
+        <ListState
+          status={boardStatus}
+          error="Failed to load the board."
+          onRetry={() => refetch()}
+          loading={<BoardSkeleton columns={BOARD_LANES.length} />}
+        >
+          <Board data-testid="roadmap-board" enterIndex={1} onDragEnd={handleDragEnd}>
             {BOARD_LANES.map((c) => (
               <BoardColumn
                 key={c.lane}
@@ -154,9 +141,9 @@ export default function RoadmapBoardPage() {
                 })}
               </BoardColumn>
             ))}
-          </div>
-        </DndContext>
-      </ListState>
+          </Board>
+        </ListState>
+      </div>
     </PageShell>
   );
 }

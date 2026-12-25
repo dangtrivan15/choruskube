@@ -25,6 +25,7 @@ describe("scanMotionSource self-tests", () => {
     ["<path style={{ animation: x }} />", "animation:", "inline-motion"],
     ["<path style={{ transition: 'opacity 1s' }} />", "transition:", "inline-motion"],
     ["`@keyframes spin {`", "@keyframes ", "inline-motion"],
+    ['el.scrollIntoView({ behavior: "smooth" });', 'behavior: "smooth"', "smooth-scroll"],
   ])("flags %s", (source, match, category) => {
     expect(scanMotionSource("src/components/Other.tsx", source)).toEqual([
       expect.objectContaining({ match, category }),
@@ -54,5 +55,19 @@ describe("scanMotionSource self-tests", () => {
     for (const cls of ["transition-colors", "motion-breathe", "animate-spin", "pressable"]) {
       expect(scanMotionSource("src/components/Other.tsx", `<a className="${cls}" />`)).toEqual([]);
     }
+  });
+
+  it("flags a smooth scroll in a .ts file too, in either quote", () => {
+    expect(scanMotionSource("src/lib/x.ts", "el.scrollTo({ behavior: 'smooth' });")).toEqual([
+      expect.objectContaining({ match: "behavior: 'smooth'", category: "smooth-scroll" }),
+    ]);
+  });
+
+  it("leaves a scroll that goes through the helper, a CSS rule and a comment alone", () => {
+    const file = "src/components/Other.tsx";
+    expect(scanMotionSource(file, "el.scrollIntoView({ behavior: scrollBehavior() });")).toEqual([]);
+    expect(scanMotionSource(file, "html { scroll-behavior: smooth; }")).toEqual([]);
+    expect(scanMotionSource(file, '// never scrollIntoView({ behavior: "smooth" }) here')).toEqual([]);
+    expect(scanMotionSource("src/lib/motion.ts", 'return reduced ? "auto" : "smooth";')).toEqual([]);
   });
 });

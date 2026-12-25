@@ -384,6 +384,8 @@ export class RoadmapPage {
   async openCreateDialog() {
     await this.newEpicButton.click();
     await expect(this.createDialogTitle).toBeVisible();
+    // The dialog moves focus to its first field on open, so a fill before then is redirected.
+    await expect(this.createTitleInput).toBeFocused();
   }
 
   async createEpic(

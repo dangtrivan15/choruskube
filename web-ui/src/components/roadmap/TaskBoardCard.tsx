@@ -3,7 +3,9 @@ import { BoardCard, BoardCardTitle } from "@/components/ui/Board";
 import { CardHeader } from "@/components/ui/card";
 import RunStatusBadge from "@/components/runs/RunStatusBadge";
 import PriorityBadge from "@/components/roadmap/PriorityBadge";
-import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
+import { MetaLine } from "@/components/ui/MetaLine";
+import { priorityMeta } from "@/lib/priorityMeta";
+import { storyRunFact } from "@/lib/storyRuns";
 import { roadmapLevelMeta } from "@/lib/roadmapLevel";
 
 const levelMeta = roadmapLevelMeta("task");
@@ -13,11 +15,12 @@ interface Props {
 }
 
 /**
- * A single Task Board card. Draggable via dnd-kit (`useDraggable`); the drop
- * is resolved by TaskBoardPage's `DndContext`. Unlike EpicBoardCard, a Task
+ * A single Task Board card. Draggable via dnd-kit (`useDraggable`); the page
+ * resolves the drop in its `onDragEnd`, through `Board`. Unlike EpicBoardCard, a Task
  * has no nested children to expand — it's the leaf of the roadmap hierarchy —
- * so this is a flat, non-expandable summary showing the title, its `status`
- * badge, and (if present) its most recent run's status.
+ * so this is a flat, non-expandable summary showing the title, then one meta line
+ * of priority, its most recent run's status and its story-run state. It never says its own
+ * status: a Task card always sits in the column of that status.
  *
  * Deliberately does not render a readiness badge: the listing endpoint's
  * shared mapper hardcodes `TaskResponse.readiness` to `null`, so a badge here
@@ -42,15 +45,19 @@ export default function TaskBoardCard({ task }: Props) {
         >
           {task.title}
         </BoardCardTitle>
-        <span data-testid="task-board-card-status" className="flex flex-wrap items-center gap-1.5">
-          <TaskStatusBadge status={task.status} storyRun={task.storyRun} />
-          <PriorityBadge priority={task.priority} size="compact" data-testid="task-board-card-priority-badge" />
-          {task.latestRunStatus && (
-            <span data-testid="task-board-card-run-status">
-              <RunStatusBadge status={task.latestRunStatus} />
-            </span>
-          )}
-        </span>
+        <div data-testid="task-board-card-status">
+          <MetaLine>
+            {priorityMeta(task.priority) && (
+              <PriorityBadge priority={task.priority} size="compact" data-testid="task-board-card-priority-badge" />
+            )}
+            {task.latestRunStatus && (
+              <span data-testid="task-board-card-run-status">
+                <RunStatusBadge status={task.latestRunStatus} />
+              </span>
+            )}
+            {task.storyRun && <span data-testid="task-run-state">{storyRunFact(task.storyRun)}</span>}
+          </MetaLine>
+        </div>
       </CardHeader>
     </BoardCard>
   );

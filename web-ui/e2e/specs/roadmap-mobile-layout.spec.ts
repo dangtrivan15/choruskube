@@ -12,6 +12,7 @@
 // existing className-correctness Vitest assertions plus the existing
 // EpicDetailPage desktop tests.
 import { test, expect } from "../fixtures";
+import { uniqueName } from "../helpers/api-client";
 
 const FAKE_EPIC_ID = "00000000-0000-0000-0000-000000000001";
 
@@ -222,6 +223,109 @@ test.describe("Roadmap Board mobile layout", () => {
     expect(rights.length).toBeGreaterThan(0);
     for (const right of rights) {
       expect(right).toBeLessThanOrEqual(375);
+    }
+  });
+
+  test("a wrapped card meta line starts without a dot, and its padding covers a focus ring", async ({
+    page,
+  }) => {
+    await page.goto("/roadmap/board");
+    await expect(page.getByTestId("roadmap-board")).toBeVisible();
+    await expect(page.getByTestId("epic-board-card").first()).toBeVisible();
+
+    const result = await page.evaluate(() => {
+      let lineStarts = 0;
+      let dotsOutside = 0;
+      let clipped = true;
+      for (const list of document.querySelectorAll("[data-slot=meta-line]")) {
+        const listBox = list.getBoundingClientRect();
+        if (!getComputedStyle(list).clipPath.includes("inset(")) clipped = false;
+        const items = [...list.children];
+        items.forEach((li, i) => {
+          if (i === 0) return;
+          const prev = items[i - 1].getBoundingClientRect();
+          if (li.getBoundingClientRect().top < prev.bottom - 1) return;
+          lineStarts++;
+          const dot = li.querySelector("[data-slot=meta-line-dot]");
+          if (dot && dot.getBoundingClientRect().right > listBox.left + 0.5) dotsOutside++;
+        });
+      }
+      return { lineStarts, dotsOutside, clipped };
+    });
+    expect(result.lineStarts, "a wrapped meta line").toBeGreaterThan(0);
+    expect(result.dotsOutside).toBe(0);
+    expect(result.clipped).toBe(true);
+
+    let onCard = false;
+    for (let presses = 0; presses < 30 && !onCard; presses++) {
+      await page.keyboard.press("Tab");
+      onCard = await page.evaluate(
+        () => document.activeElement?.getAttribute("data-testid") === "epic-board-card",
+      );
+    }
+    expect(onCard, "Tab reaches an Epic card within 30 presses").toBe(true);
+    const reach = await page.evaluate(() => {
+      const style = getComputedStyle(document.activeElement as Element);
+      const list = document.querySelector("[data-slot=meta-line]") as Element;
+      return {
+        ring: parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset),
+        padding: parseFloat(getComputedStyle(list).paddingLeft),
+      };
+    });
+    expect(reach.ring).toBeLessThanOrEqual(reach.padding);
+  });
+
+  test("columns keep 15rem and the board scrolls sideways inside itself", async ({
+    roadmapBoardPage,
+    page,
+  }) => {
+    await roadmapBoardPage.goto();
+    for (const lane of ["backlog", "in_progress", "done", "rolled_out"] as const) {
+      const box = await roadmapBoardPage.column(lane).boundingBox();
+      expect(box, `${lane} column`).not.toBeNull();
+      expect(box!.width, `${lane} column width`).toBeGreaterThanOrEqual(240);
+    }
+
+    const scroll = await roadmapBoardPage.board.evaluate((el) => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    }));
+    expect(scroll.scrollWidth).toBeGreaterThan(scroll.clientWidth + 1);
+
+    const docOverflow = await page.evaluate(() => {
+      const el = document.documentElement;
+      return el.scrollWidth - el.clientWidth;
+    });
+    expect(docOverflow).toBeLessThanOrEqual(1);
+  });
+});
+
+// Real data, not the mock above: the title is created through the API.
+test.describe("Roadmap Board long titles at 375 px", () => {
+  test("a card with a long Epic title stays inside its column", async ({
+    roadmapBoardPage,
+    api,
+    workerRepo,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 800 });
+    const title = uniqueName("E2E Board Long Title Epic that keeps going well past one line of a card");
+    const epic = await api.createEpic({
+      title,
+      description: "Epic for the long-title check",
+      softwareProjectId: workerRepo.gitRepo.id,
+    });
+    try {
+      await roadmapBoardPage.goto();
+      const card = roadmapBoardPage.cardByTitle(title);
+      await expect(card).toBeVisible();
+      const cardBox = await card.boundingBox();
+      const columnBox = await roadmapBoardPage.column("backlog").boundingBox();
+      expect(cardBox).not.toBeNull();
+      expect(columnBox).not.toBeNull();
+      expect(cardBox!.x + cardBox!.width).toBeLessThanOrEqual(columnBox!.x + columnBox!.width + 1);
+    } finally {
+      await api.deleteEpic(epic.id);
     }
   });
 });

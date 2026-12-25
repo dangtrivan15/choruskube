@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import RoadmapBoardPage from "@/pages/RoadmapBoardPage";
@@ -71,7 +71,11 @@ vi.mock("@/lib/stomp", () => ({
 // --- @dnd-kit/core — capture onDragEnd so tests can simulate a drop ----
 const dndState = vi.hoisted(() => ({
   onDragEnd: undefined as
-    | ((event: { active: { id: string; data: { current?: { stage?: string } } }; over: { id: string } | null }) => void)
+    | ((event: {
+        active: { id: string; data: { current?: { stage?: string } } };
+        over: { id: string } | null;
+        activatorEvent?: Event;
+      }) => void)
     | undefined,
 }));
 vi.mock("@dnd-kit/core", async (importOriginal) => {
@@ -146,11 +150,20 @@ function makePage(content: EpicResponse[]): PageResponse<EpicResponse> {
 }
 
 beforeEach(() => {
+  fireEvent.pointerDown(document);
   vi.clearAllMocks();
+  mockApi.getPage.mockReset();
+  mockApi.get.mockReset();
+  mockApi.patch.mockReset();
   dndState.onDragEnd = undefined;
   stompState.callback = undefined;
   searchParamsSpy.calls = [];
   searchParamsSpy.latestSearch = "";
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("RoadmapBoardPage", () => {
@@ -173,6 +186,18 @@ describe("RoadmapBoardPage", () => {
     expect(screen.queryByTestId("roadmap-board")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Back again")).toBeInTheDocument();
+  });
+
+  it("the board's loading, error and ready states share its spacing", async () => {
+    mockApi.getPage.mockRejectedValueOnce(new Error("boom"));
+    mockApi.getPage.mockResolvedValueOnce(makePage([makeEpic()]));
+
+    renderWithProviders(<RoadmapBoardPage />);
+
+    const frame = (await screen.findByText("Failed to load the board.")).closest(".mt-4");
+    expect(frame).not.toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect((await screen.findByTestId("roadmap-board")).closest(".mt-4")).toBe(frame);
   });
 
   it("an empty lane shows the compact empty state", async () => {
@@ -342,6 +367,127 @@ describe("RoadmapBoardPage", () => {
     expect(
       within(screen.getByTestId("board-column-in_progress")).queryByText("Rollback Epic")
     ).not.toBeInTheDocument();
+  });
+
+  describe("a moved card", () => {
+    const keyboardDrop = (over: string) =>
+      act(() =>
+        dndState.onDragEnd!({
+          active: { id: "epic-1", data: { current: { stage: "backlog" } } },
+          over: { id: over },
+          activatorEvent: new KeyboardEvent("keydown", { code: "Space" }),
+        })
+      );
+    const cardIn = (lane: string) =>
+      within(screen.getByTestId(`board-column-${lane}`)).findByTestId("epic-board-card");
+
+    async function renderFocused(epic: EpicResponse) {
+      mockApi.getPage.mockResolvedValue(makePage([epic]));
+      renderWithProviders(<RoadmapBoardPage />);
+      const card = await screen.findByTestId("epic-board-card");
+      act(() => card.focus());
+      expect(document.activeElement).toBe(card);
+      return card;
+    }
+
+    it("a card moved with the keyboard keeps focus in its new lane", async () => {
+      mockApi.patch.mockReturnValue(new Promise(() => {}));
+      await renderFocused(makeEpic({ id: "epic-1", stage: "backlog" }));
+
+      keyboardDrop("in_progress");
+
+      const moved = await cardIn("in_progress");
+      expect(document.activeElement).toBe(moved);
+    });
+
+    it("a pointer drop moves the card and leaves focus alone", async () => {
+      mockApi.patch.mockReturnValue(new Promise(() => {}));
+      await renderFocused(makeEpic({ id: "epic-1", stage: "backlog" }));
+
+      act(() =>
+        dndState.onDragEnd!({
+          active: { id: "epic-1", data: { current: { stage: "backlog" } } },
+          over: { id: "in_progress" },
+          activatorEvent: new MouseEvent("pointerdown"),
+        })
+      );
+
+      const moved = await cardIn("in_progress");
+      expect(document.activeElement).not.toBe(moved);
+    });
+
+    it("a refused keyboard drop keeps focus where it was (regression guard)", async () => {
+      const card = await renderFocused(
+        makeEpic({ id: "epic-1", stage: "backlog", progress: { totalTasks: 3, doneTasks: 3, startedTasks: 3 } })
+      );
+
+      keyboardDrop("in_progress");
+
+      expect(showMutationToast).toHaveBeenCalledWith(expect.stringContaining("Tasks are all done"), "info");
+      expect(screen.getByTestId("epic-board-card")).toBe(card);
+      expect(document.activeElement).toBe(card);
+    });
+
+    it("a keyboard-moved card whose PATCH fails keeps focus after the rollback", async () => {
+      // Rejected only once the card has moved: a PATCH that fails at once rolls back before the
+      // optimistic move ever renders, and the card never leaves its lane.
+      let rejectPatch!: (error: Error) => void;
+      mockApi.patch.mockReturnValueOnce(
+        new Promise((_resolve, reject) => {
+          rejectPatch = reject;
+        })
+      );
+      await renderFocused(makeEpic({ id: "epic-1", stage: "backlog" }));
+
+      keyboardDrop("in_progress");
+      await cardIn("in_progress");
+      await act(async () => rejectPatch(new Error("boom")));
+
+      await waitFor(() => expect(showMutationToast).toHaveBeenCalledWith("Failed to move epic", "error"));
+      const back = await cardIn("backlog");
+      await waitFor(() => expect(document.activeElement).toBe(back));
+    });
+
+    it("a rollback's remount leaves focus on a control the user moved to", async () => {
+      let rejectPatch!: (error: Error) => void;
+      mockApi.patch.mockReturnValueOnce(
+        new Promise((_resolve, reject) => {
+          rejectPatch = reject;
+        })
+      );
+      await renderFocused(makeEpic({ id: "epic-1", stage: "backlog" }));
+
+      keyboardDrop("in_progress");
+      await cardIn("in_progress");
+      const toggle = screen.getByTestId("ready-to-start-toggle");
+      act(() => toggle.focus());
+      await act(async () => rejectPatch(new Error("boom")));
+
+      await waitFor(() => expect(showMutationToast).toHaveBeenCalledWith("Failed to move epic", "error"));
+      await cardIn("backlog");
+      expect(document.activeElement).toBe(toggle);
+    });
+
+    it("an expanded card a live update moves stays expanded", async () => {
+      const epic = makeEpic({ id: "epic-1", stage: "backlog" });
+      mockApi.getPage.mockResolvedValue(makePage([epic]));
+      mockApi.get.mockResolvedValue([makeStory({ id: "story-1", title: "Live Story" })]);
+      const user = userEvent.setup();
+      renderWithProviders(<RoadmapBoardPage />);
+
+      await user.click(await screen.findByTestId("epic-board-card-expand"));
+      expect(
+        await within(screen.getByTestId("board-column-backlog")).findByTestId("epic-board-card-story")
+      ).toHaveTextContent("Live Story");
+
+      mockApi.getPage.mockResolvedValue(makePage([{ ...epic, stage: "in_progress" }]));
+      act(() => stompState.callback!({ body: "{}" }));
+
+      const row = await within(screen.getByTestId("board-column-in_progress")).findByTestId(
+        "epic-board-card-story"
+      );
+      expect(row).toHaveTextContent("Live Story");
+    });
   });
 
   it("an epic with an unrecognized stage is skipped from the board instead of crashing the page", async () => {
@@ -590,6 +736,101 @@ describe("RoadmapBoardPage", () => {
       ).toHaveAttribute("data-focused", "false");
       expect(screen.queryByTestId("epic-board-card-stories")).not.toBeInTheDocument();
       expect(screen.getByTestId("roadmap-graph-action")).toBeDisabled();
+    });
+  });
+});
+
+describe("RoadmapBoardPage frame and page enter", () => {
+  const enterIndex = (el: Element) => (el as HTMLElement).style.getPropertyValue("--enter-i");
+
+  it("the heading names the roadmap; the controls name the slice", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([makeEpic()]));
+    renderWithProviders(<RoadmapBoardPage />);
+    expect(screen.getByTestId("roadmap-board-heading")).toHaveTextContent(/^Roadmap$/);
+    expect(screen.getByTestId("roadmap-view-board")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("roadmap-level-select")).toHaveTextContent("Epics");
+    await screen.findByTestId("roadmap-board");
+  });
+
+  it("Ready sits on the toolbar row with no rule beside it", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([makeEpic()]));
+    renderWithProviders(<RoadmapBoardPage />);
+    const toolbar = document.querySelector<HTMLElement>('[data-slot="page-header-toolbar"]')!;
+    expect(within(toolbar).getByTestId("ready-to-start-toggle")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="separator"]')).toBeNull();
+    await screen.findByTestId("roadmap-board");
+  });
+
+  it("the page rises: header at 0, then the board as one at 1; no column rises", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([makeEpic()]));
+    renderWithProviders(<RoadmapBoardPage />);
+    const header = screen.getByTestId("roadmap-board-heading").closest('[data-slot="page-header"]')!;
+    expect(header).toHaveClass("motion-enter");
+    expect(enterIndex(header)).toBe("0");
+    const board = await screen.findByTestId("roadmap-board");
+    expect(board).toHaveClass("motion-enter");
+    expect(enterIndex(board)).toBe("1");
+    expect(screen.getByTestId("board-column-backlog")).not.toHaveClass("motion-enter");
+  });
+
+  it("a loading board keeps the board's 15rem columns and sideways scroll, so it doesn't jump when it loads", () => {
+    mockApi.getPage.mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<RoadmapBoardPage />);
+    const bars = [...document.querySelectorAll('[data-slot="skeleton"]')];
+    expect(bars).toHaveLength(4);
+    expect(bars[0].parentElement).toHaveClass(
+      "grid",
+      "auto-cols-[minmax(15rem,1fr)]",
+      "grid-flow-col",
+      "gap-x-4",
+      "overflow-x-auto",
+    );
+    for (const bar of bars) expect(bar).not.toHaveClass("flex-1");
+  });
+
+  it("loading then loaded keeps one mounted page", async () => {
+    let resolve!: (page: PageResponse<EpicResponse>) => void;
+    mockApi.getPage.mockReturnValue(new Promise((r) => (resolve = r)));
+    renderWithProviders(<RoadmapBoardPage />);
+    const shell = document.querySelector('[data-slot="page-shell"]')!;
+    expect(shell).toHaveAttribute("data-page-enter", "rise");
+    await act(async () => resolve(makePage([makeEpic()])));
+    const board = await screen.findByTestId("roadmap-board");
+    expect(shell.contains(board)).toBe(true);
+    expect(document.querySelector('[data-slot="page-shell"]')).toBe(shell);
+  });
+
+  describe("a focused card's scroll", () => {
+    let scrollIntoView: ReturnType<typeof vi.fn>;
+    beforeEach(() => {
+      scrollIntoView = vi.fn();
+      Object.defineProperty(Element.prototype, "scrollIntoView", {
+        configurable: true,
+        writable: true,
+        value: scrollIntoView,
+      });
+      mockApi.getPage.mockResolvedValue(makePage([makeEpic({ id: "epic-1" })]));
+    });
+    afterEach(() => {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    });
+
+    it("scrolls into view without motion under reduced motion", async () => {
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        matches: query.includes("prefers-reduced-motion"),
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }));
+      renderWithProviders(<RoadmapBoardPage />, { initialEntries: ["/roadmap/board?epic=epic-1"] });
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+      expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "auto", block: "nearest" });
+    });
+
+    it("scrolls smoothly when motion is allowed", async () => {
+      renderWithProviders(<RoadmapBoardPage />, { initialEntries: ["/roadmap/board?epic=epic-1"] });
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+      expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "nearest" });
     });
   });
 });

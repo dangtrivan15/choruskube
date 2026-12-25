@@ -1,23 +1,16 @@
 import { useMemo } from "react";
-import {
-  DndContext,
-  PointerSensor,
-  KeyboardSensor,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
+import type { DragEndEvent } from "@dnd-kit/core";
 import { useAllTasks, useUpdateTaskStatus, TASK_BOARD_PAGINATION } from "@/hooks/useTasks";
 import { useActivityFeed } from "@/hooks/useActivityFeed";
 import { showMutationToast } from "@/lib/toast-messages";
+import { usePageEnter } from "@/hooks/usePageEnter";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import type { TaskResponse } from "@/lib/types";
 import { ListState, listStatus } from "@/components/ui/ListState";
-import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
 import TaskBoardCard from "@/components/roadmap/TaskBoardCard";
-import { BoardColumn } from "@/components/ui/Board";
+import { Board, BoardColumn, BoardSkeleton } from "@/components/ui/Board";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
 
 const TASK_STARTS_WITH_STORY_RUN =
@@ -45,11 +38,8 @@ export default function TaskBoardPage() {
   const updateStatus = useUpdateTaskStatus();
   const { addEntry } = useActivityFeed();
   useRoadmapSubscription();
-
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor)
-  );
+  const boardStatus = listStatus(boardQuery, false);
+  const pageEnter = usePageEnter(boardStatus !== "loading");
 
   const tasks = pageData?.content;
   const byStatus = useMemo(() => {
@@ -92,25 +82,19 @@ export default function TaskBoardPage() {
   }
 
   return (
-    <PageShell fill>
-      <PageHeader title="Task Board" data-testid="task-board-heading">
+    <PageShell fill {...pageEnter}>
+      <PageHeader title="Roadmap" data-testid="task-board-heading" enterIndex={0}>
         <RoadmapViewControls level="task" view="board" />
       </PageHeader>
 
-      <ListState
-        status={listStatus(boardQuery, false)}
-        error="Failed to load the board."
-        onRetry={() => refetch()}
-        loading={
-          <div className="mt-4 flex flex-1 gap-4">
-            {COLUMNS.map((c) => (
-              <Skeleton key={c.status} className="h-full flex-1" />
-            ))}
-          </div>
-        }
-      >
-        <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
-          <div data-testid="task-board" className="mt-4 flex flex-1 gap-4 overflow-x-auto">
+      <div className="mt-4 flex min-h-0 flex-1 flex-col">
+        <ListState
+          status={boardStatus}
+          error="Failed to load the board."
+          onRetry={() => refetch()}
+          loading={<BoardSkeleton columns={COLUMNS.length} />}
+        >
+          <Board data-testid="task-board" enterIndex={1} onDragEnd={handleDragEnd}>
             {COLUMNS.map((c) => (
               <BoardColumn
                 key={c.status}
@@ -124,9 +108,9 @@ export default function TaskBoardPage() {
                 ))}
               </BoardColumn>
             ))}
-          </div>
-        </DndContext>
-      </ListState>
+          </Board>
+        </ListState>
+      </div>
     </PageShell>
   );
 }

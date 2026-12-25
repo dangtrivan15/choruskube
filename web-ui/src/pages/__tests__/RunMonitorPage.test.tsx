@@ -88,6 +88,7 @@ let mockGateStamps: GateStampResponse[] = [];
 // A settable flag stands in for "the last input was a key"; the page reads it per action.
 let mockKeyboard = false;
 vi.mock("@/lib/inputModality", () => ({
+  KEYBOARD_ACTION_WINDOW_MS: 1000,
   lastInputWasKeyboard: () => mockKeyboard,
   installInputModality: () => {},
 }));

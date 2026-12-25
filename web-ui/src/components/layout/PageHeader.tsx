@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { enterStyle } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 interface PageHeaderProps {
@@ -10,6 +11,10 @@ interface PageHeaderProps {
   breadcrumb?: ReactNode;
   /** Muted facts under the title. */
   meta?: ReactNode;
+  /** Controls that filter or order the page, on their own row under the title. */
+  toolbar?: ReactNode;
+  /** Stagger position of the header's page enter; omitted, the header does not rise. */
+  enterIndex?: number;
 }
 
 const SLOT = "flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground";
@@ -20,11 +25,19 @@ export default function PageHeader({
   children,
   breadcrumb,
   meta,
+  toolbar,
+  enterIndex,
 }: PageHeaderProps) {
+  const bare = !breadcrumb && !meta && !toolbar;
+  const rise = enterIndex === undefined ? undefined : enterStyle(enterIndex);
   const row = (
     <div
       data-slot="page-header-row"
-      className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between"
+      className={cn(
+        "flex flex-col gap-2 md:flex-row md:items-start md:justify-between",
+        bare && rise && "motion-enter",
+      )}
+      style={bare ? rise : undefined}
     >
       <h1
         data-testid={testId}
@@ -49,10 +62,14 @@ export default function PageHeader({
     </div>
   );
 
-  if (!breadcrumb && !meta) return row;
+  if (bare) return row;
 
   return (
-    <div data-slot="page-header" className="flex min-w-0 flex-col gap-1.5">
+    <div
+      data-slot="page-header"
+      className={cn("flex min-w-0 flex-col gap-1.5", rise && "motion-enter")}
+      style={rise}
+    >
       {breadcrumb && (
         <div data-slot="page-header-breadcrumb" className={SLOT}>
           {breadcrumb}
@@ -62,6 +79,11 @@ export default function PageHeader({
       {meta && (
         <div data-slot="page-header-meta" className={SLOT}>
           {meta}
+        </div>
+      )}
+      {toolbar && (
+        <div data-slot="page-header-toolbar" className="flex min-w-0 flex-wrap items-center gap-2 pt-1.5">
+          {toolbar}
         </div>
       )}
     </div>

@@ -33,6 +33,34 @@ test.describe("Roadmap drill-down", () => {
     await expect(roadmapPage.newEpicButton).toBeVisible();
   });
 
+  test("the Epic list settles after its rise, so rows that arrive later appear in place", async ({
+    roadmapPage,
+    api,
+    workerRepo,
+  }) => {
+    const title = uniqueName("E2E Settle Epic");
+    const epic = await api.createEpic({
+      title,
+      description: "Epic for the page-enter settle check",
+      softwareProjectId: workerRepo.gitRepo.id,
+    });
+    try {
+      await roadmapPage.goto();
+      await expect(roadmapPage.epicItems.filter({ hasText: title })).toBeVisible();
+
+      const shell = roadmapPage.page.locator("[data-slot=page-shell]");
+      await expect.poll(() => shell.getAttribute("data-page-enter")).toBe("done");
+
+      const names = await roadmapPage.page
+        .locator('[data-testid="epic-item"], [data-slot=page-header]')
+        .evaluateAll((els) => els.map((el) => getComputedStyle(el).animationName));
+      expect(names.length).toBeGreaterThan(1);
+      expect(names.every((n) => n === "none")).toBe(true);
+    } finally {
+      await api.deleteEpic(epic.id);
+    }
+  });
+
   test("opens create epic dialog", async ({ roadmapPage }) => {
     await roadmapPage.goto();
     await roadmapPage.openCreateDialog();

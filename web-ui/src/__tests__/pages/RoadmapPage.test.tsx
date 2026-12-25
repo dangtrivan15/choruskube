@@ -1,5 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import { buttonVariants } from "@/components/ui/button";
+import { PAGE_ENTER_SETTLE_MS } from "@/hooks/usePageEnter";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import RoadmapPage from "@/pages/RoadmapPage";
@@ -37,6 +39,7 @@ vi.mock("@/hooks/useMilestones", () => ({
 }));
 
 beforeEach(() => {
+  fireEvent.pointerDown(document);
   mockUseEpics.mockReset();
   mockUseMilestones.mockReset();
   mockUseMilestones.mockReturnValue({ data: { content: [] } });
@@ -371,5 +374,119 @@ describe("RoadmapPage", () => {
     expect(screen.getByText("Failed to load epics.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
     expect(screen.queryByText(/No epics yet/)).not.toBeInTheDocument();
+  });
+});
+
+describe("RoadmapPage layout and page enter", () => {
+  const listPage = (...epics: EpicResponse[]) => ({
+    ...emptyPage,
+    content: epics,
+    totalElements: epics.length,
+    empty: false,
+  });
+  const enterIndex = (el: Element) => (el as HTMLElement).style.getPropertyValue("--enter-i");
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("the title row holds navigation and the actions; the filters and Sort sit on the toolbar row", () => {
+    mockUseEpics.mockReturnValue({ data: emptyPage, isLoading: false });
+    renderWithProviders(<RoadmapPage />);
+    const row = document.querySelector<HTMLElement>('[data-slot="page-header-row"]')!;
+    const toolbar = document.querySelector<HTMLElement>('[data-slot="page-header-toolbar"]')!;
+    for (const id of ["roadmap-view-controls", "roadmap-milestones-link", "import-roadmap-button", "new-epic-button"]) {
+      expect(within(row).getByTestId(id)).toBeInTheDocument();
+    }
+    for (const id of ["ready-to-start-toggle", "priority-filter", "milestone-filter", "sort-dropdown"]) {
+      expect(within(toolbar).getByTestId(id)).toBeInTheDocument();
+    }
+  });
+
+  it("no rule separates the header's controls", () => {
+    mockUseEpics.mockReturnValue({ data: emptyPage, isLoading: false });
+    renderWithProviders(<RoadmapPage />);
+    expect(document.querySelector('[data-slot="separator"]')).toBeNull();
+  });
+
+  it("the Milestones and Graph links are borderless ghost links", () => {
+    mockUseEpics.mockReturnValue({ data: listPage(makeEpic()), isLoading: false });
+    renderWithProviders(<RoadmapPage />);
+    expect(screen.getByTestId("roadmap-milestones-link")).toHaveAttribute(
+      "class",
+      buttonVariants({ variant: "ghost", size: "sm" }),
+    );
+    expect(screen.getByTestId("epic-graph-link")).toHaveAttribute(
+      "class",
+      buttonVariants({ variant: "ghost", size: "xs" }),
+    );
+  });
+
+  it("each row's facts sit on one meta line", () => {
+    mockUseEpics.mockReturnValue({
+      data: listPage(
+        makeEpic({ stage: "in_progress", progress: { totalTasks: 3, doneTasks: 1, startedTasks: 1 } }),
+      ),
+      isLoading: false,
+    });
+    renderWithProviders(<RoadmapPage />);
+    const meta = screen.getByTestId("epic-item-meta");
+    expect(within(meta).getByText("in progress")).toBeInTheDocument();
+    expect(within(meta).getByTestId("epic-priority-badge")).toBeInTheDocument();
+    expect(within(meta).getByTestId("epic-progress")).toHaveTextContent("1/3 tasks done");
+  });
+
+  it("the page rises in: the header first, then rows from 1", () => {
+    mockUseEpics.mockReturnValue({
+      data: listPage(makeEpic({ id: "a" }), makeEpic({ id: "b", title: "Other" })),
+      isLoading: false,
+    });
+    renderWithProviders(<RoadmapPage />);
+    const header = screen.getByTestId("roadmap-heading").closest('[data-slot="page-header"]')!;
+    expect(header).toHaveClass("motion-enter");
+    expect(enterIndex(header)).toBe("0");
+    const rows = screen.getAllByTestId("epic-item");
+    expect(rows.map(enterIndex)).toEqual(["1", "2"]);
+    expect(rows[0]).toHaveClass("motion-enter");
+    expect(screen.getByTestId("epic-list")).not.toHaveClass("motion-enter");
+  });
+
+  it("loading then loaded on one mounted page keeps its hooks in order and the rows rise", () => {
+    mockUseEpics.mockReturnValue({ data: undefined, isLoading: true });
+    const { rerender } = renderWithProviders(<RoadmapPage />);
+    const shell = document.querySelector('[data-slot="page-shell"]');
+    mockUseEpics.mockReturnValue({ data: listPage(makeEpic()), isLoading: false });
+    rerender(<RoadmapPage />);
+    expect(document.querySelector('[data-slot="page-shell"]')).toBe(shell);
+    expect(enterIndex(screen.getByTestId("epic-item"))).toBe("1");
+  });
+
+  it("rows mounted after the page settled appear in place (regression guard)", () => {
+    vi.useFakeTimers();
+    mockUseEpics.mockReturnValue({ data: listPage(makeEpic()), isLoading: false });
+    const { rerender } = renderWithProviders(<RoadmapPage />);
+    act(() => {
+      vi.advanceTimersByTime(PAGE_ENTER_SETTLE_MS);
+    });
+    const shell = document.querySelector('[data-slot="page-shell"]')!;
+    expect(shell).toHaveAttribute("data-page-enter", "done");
+    mockUseEpics.mockReturnValue({ data: listPage(makeEpic({ id: "e2", title: "Later" })), isLoading: false });
+    rerender(<RoadmapPage />);
+    expect(screen.getByText("Later")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="page-shell"]')).toBe(shell);
+    expect(shell).toHaveAttribute("data-page-enter", "done");
+  });
+
+  it("a page reached by a key enters instantly", () => {
+    fireEvent.keyDown(document, { key: "g" });
+    mockUseEpics.mockReturnValue({ data: emptyPage, isLoading: false });
+    renderWithProviders(<RoadmapPage />);
+    expect(document.querySelector('[data-slot="page-shell"]')).toHaveAttribute("data-page-enter", "instant");
+  });
+
+  it("the list scroll container pads its end so the last row's rise never overflows it", () => {
+    mockUseEpics.mockReturnValue({ data: emptyPage, isLoading: false });
+    renderWithProviders(<RoadmapPage />);
+    expect(screen.getByTestId("epic-list")).toHaveClass("pb-2.5");
   });
 });

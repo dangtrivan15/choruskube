@@ -68,4 +68,13 @@ describe("PageShell", () => {
     );
     expect(container.firstChild).toHaveClass("max-w-3xl");
   });
+
+  it("forwards data-page-enter to its root", () => {
+    const { container } = render(
+      <PageShell data-page-enter="done">
+        <p>Content</p>
+      </PageShell>,
+    );
+    expect(container.firstChild).toHaveAttribute("data-page-enter", "done");
+  });
 });

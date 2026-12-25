@@ -1,10 +1,10 @@
 /** Scans for motion the design forbids: `transition-all`, tw-animate classes, stray `animate-pulse`,
- * `will-change-*` and inline `animation:`/`transition:`/`@keyframes` in `.tsx`. Not a test file, so Vitest skips it; `motion-hygiene.test.ts` and downstream builds
+ * `will-change-*`, a literal smooth scroll and inline `animation:`/`transition:`/`@keyframes` in `.tsx`. Not a test file, so Vitest skips it; `motion-hygiene.test.ts` and downstream builds
  * call `findMotionViolations`, so its name and signature are a contract. */
 import fs from "fs";
 import { listScannableFiles } from "./palette-hygiene";
 
-export type MotionCategory = "transition-all" | "tw-animate" | "pulse" | "will-change" | "inline-motion";
+export type MotionCategory = "transition-all" | "tw-animate" | "pulse" | "will-change" | "inline-motion" | "smooth-scroll";
 
 export interface MotionFinding {
   file: string;
@@ -43,6 +43,9 @@ const PATTERNS: { category: MotionCategory; re: RegExp }[] = [
 // outside the `index.css` recipes, where reduced motion cannot reach it.
 const INLINE_MOTION = /(?<![\w-])(?:animation|transition)\s*:|@keyframes\s/g;
 
+// Scroll motion goes through `scrollBehavior()`, where reduced motion and the keyboard reach it.
+const SMOOTH_SCROLL = /(?<![\w-])behavior:\s*["']smooth["']/g;
+
 // A comment line can name any property without declaring it.
 const COMMENT_LINE = /^(\/\/|\/\*|\*|\{\/\*)/;
 
@@ -57,11 +60,15 @@ export function scanMotionSource(relPath: string, text: string): MotionFinding[]
   const findings: MotionFinding[] = [];
 
   const tsx = relPath.endsWith(".tsx");
-  const patterns = tsx ? [...PATTERNS, { category: "inline-motion" as const, re: INLINE_MOTION }] : PATTERNS;
+  const patterns = [
+    ...PATTERNS,
+    { category: "smooth-scroll" as const, re: SMOOTH_SCROLL },
+    ...(tsx ? [{ category: "inline-motion" as const, re: INLINE_MOTION }] : []),
+  ];
 
   text.split("\n").forEach((line, idx) => {
     for (const { category, re } of patterns) {
-      if (category === "inline-motion" && COMMENT_LINE.test(line.trim())) continue;
+      if ((category === "inline-motion" || category === "smooth-scroll") && COMMENT_LINE.test(line.trim())) continue;
       re.lastIndex = 0;
       let match: RegExpExecArray | null;
       while ((match = re.exec(line)) !== null) {
