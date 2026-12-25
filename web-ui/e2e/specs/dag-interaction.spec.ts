@@ -205,7 +205,6 @@ test.describe("DAG Interaction", () => {
     await expect(runMonitorPage.page.locator(".react-flow__minimap")).not.toBeAttached();
   });
 
-
   test("✕ hides the panel and clears ?node; Details reopens it on the empty state; a node click reopens it on that node", async ({
     runMonitorPage,
     api,

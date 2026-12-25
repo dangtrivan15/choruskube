@@ -81,7 +81,7 @@ describe("RunAttentionBanner", () => {
     expect(banner.querySelector("[data-tone]")).toHaveAttribute("data-tone", "error");
     expect(banner.textContent).toBe("Build Step failed 5 minutes ago — Tests failed: 3 View logs");
     expect(banner.querySelector("time")).toHaveTextContent("5 minutes ago");
-    expect(banner).not.toHaveAttribute("role");
+    expect(banner.querySelector("[role]")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "View logs" }));
     expect(onSelectNode).toHaveBeenCalledWith("build");

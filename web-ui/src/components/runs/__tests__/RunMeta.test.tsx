@@ -177,16 +177,33 @@ describe("RunMeta", () => {
     expect(screen.getByTestId("pull-request-link")).toHaveClass("max-w-xs");
   });
 
+  // Status, short id and time are the facts every run has.
+  const BARE_FACTS = 3;
+
   it("shows a held approval", () => {
     renderMeta(makeRun(), { heldApproval: HELD });
 
     expect(screen.getByTestId("run-summary-held-approval")).toHaveTextContent("round 1 of 2");
   });
 
+  it("without a held approval, has no chip and no fact for it", () => {
+    renderMeta(makeRun(), { heldApproval: null });
+
+    expect(screen.queryByTestId("run-summary-held-approval")).toBeNull();
+    expect(within(screen.getByTestId("run-header-meta")).getAllByRole("listitem")).toHaveLength(BARE_FACTS);
+  });
+
   it("names the spec version a run planned against", () => {
     renderMeta(makeRun({ storySpecVersion: 3 }));
 
     expect(screen.getByTestId("run-summary-spec-version")).toHaveTextContent("Planned against spec v3");
+  });
+
+  it("without a spec version, has no note and no fact for it", () => {
+    renderMeta(makeRun({ storySpecVersion: null }));
+
+    expect(screen.queryByTestId("run-summary-spec-version")).toBeNull();
+    expect(within(screen.getByTestId("run-header-meta")).getAllByRole("listitem")).toHaveLength(BARE_FACTS);
   });
 
   it("marks autopilot only when set", () => {

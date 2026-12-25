@@ -76,8 +76,8 @@ function buildSegments(task: BreadcrumbTask): Segment[] {
 }
 
 /**
- * Epic › Story › Task chain, shared by the run summary strip/sheet and (via its
- * stacked variant) anywhere the full chain needs to wrap instead of truncate.
+ * Epic › Story › Task chain: inline in the run header, and stacked in the Run info
+ * sheet, where the full chain wraps instead of truncating.
  * Given a Story instead (a run that has no Task) it ends at the Story.
  * Missing levels degrade gracefully: no story renders Epic › Task, no epic
  * renders Task alone.

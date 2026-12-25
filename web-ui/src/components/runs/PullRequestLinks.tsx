@@ -21,9 +21,8 @@ const STATUS_BADGE_CLASS: Record<Exclude<PullRequestStatus, "unknown">, string> 
 interface PullRequestLinksProps {
   pullRequests: RunPullRequestResponse[];
   /**
-   * `"list"` (default) is today's bordered block with a heading and companion-count
-   * footer. `"inline"` is a bare run of chips for embedding in the run summary strip,
-   * with no heading, wrapper border/padding, or footer.
+   * `"list"` (default) is a block with a heading and a companion-count footer. `"inline"`
+   * is a bare run of chips for the run header's meta line, with no heading or footer.
    */
   variant?: "list" | "inline";
 }

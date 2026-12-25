@@ -11,28 +11,20 @@ function RunHeader(props: Omit<ComponentProps<typeof RunHeaderBase>, "onSelectNo
   return <RunHeaderBase onSelectNode={vi.fn()} {...props} />;
 }
 
-const mockPauseMutate = vi.fn();
-const mockResumeMutate = vi.fn();
-const mockCancelMutate = vi.fn();
 const mockRenameMutate = vi.fn();
-
-let pauseIsPending = false;
-let resumeIsPending = false;
-let cancelIsPending = false;
-let mockCanOperate = true;
 
 vi.mock("@/hooks/useRuns", () => ({
   usePauseRun: vi.fn(() => ({
-    mutate: mockPauseMutate,
-    isPending: pauseIsPending,
+    mutate: vi.fn(),
+    isPending: false,
   })),
   useResumeRun: vi.fn(() => ({
-    mutate: mockResumeMutate,
-    isPending: resumeIsPending,
+    mutate: vi.fn(),
+    isPending: false,
   })),
   useCancelRun: vi.fn(() => ({
-    mutate: mockCancelMutate,
-    isPending: cancelIsPending,
+    mutate: vi.fn(),
+    isPending: false,
     isError: false,
     error: null,
     reset: vi.fn(),
@@ -50,7 +42,7 @@ vi.mock("@/hooks/useRuns", () => ({
 vi.mock("@/hooks/usePermission", () => ({
   usePermission: () => ({
     canRead: true,
-    canOperate: mockCanOperate,
+    canOperate: true,
     canAdmin: true,
     platformAdmin: true,
   }),
@@ -84,10 +76,6 @@ function makeRun(overrides: Partial<RunResponse> = {}): RunResponse {
 describe("RunHeader", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    pauseIsPending = false;
-    resumeIsPending = false;
-    cancelIsPending = false;
-    mockCanOperate = true;
   });
 
   // --- Template name & ID ---
@@ -143,7 +131,7 @@ describe("RunHeader", () => {
       />,
     );
 
-    expect(screen.getByTestId("run-header-title")).toHaveTextContent("Theming");
+    expect(screen.getByTestId("run-header-title")).toHaveTextContent(/^Theming$/);
     expect(screen.getByTestId("roadmap-breadcrumb-story")).toHaveTextContent("Story");
     expect(screen.getByTestId("roadmap-breadcrumb-epic")).toHaveTextContent("UI");
   });

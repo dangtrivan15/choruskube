@@ -114,7 +114,7 @@ export default function DagViewportController({
     }
     if (!nodesMeasured) return;
     apply();
-    // `apply` reads everything else from the store or from refs at call time.
+    // The inset is left out: the effect below refits on its change, and may animate it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nodesMeasured, resetKey, focusNodeId, compact]);
 
@@ -124,7 +124,8 @@ export default function DagViewportController({
     if (lastInsetRef.current === insetRight) return;
     lastInsetRef.current = insetRight;
     if (nodesMeasured) apply(animateRefit);
-    // `apply` reads everything else from the store or from refs at call time.
+    // Keyed on the inset alone, so no other prop change refits here; this render's `apply` already
+    // holds the new inset.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insetRight]);
 

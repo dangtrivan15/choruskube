@@ -6,7 +6,7 @@ import { createTestHookWrapper, renderWithProviders } from "@/__tests__/test-uti
 import { useArtifacts } from "@/hooks/useArtifacts";
 import DetailPanel from "../DetailPanel";
 import { useStompSubscription } from "@/hooks/useStompSubscription";
-import type { GateStampResponse, RunResponse } from "@/lib/types";
+import type { ArtifactEntry, GateStampResponse, RunResponse } from "@/lib/types";
 
 let mockGateStamps: GateStampResponse[] = [];
 
@@ -124,6 +124,8 @@ describe("DetailPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGateStamps = [];
+    const none: ArtifactEntry[] = [];
+    vi.mocked(useArtifacts).mockReturnValue({ data: none, isLoading: false } as ReturnType<typeof useArtifacts>);
   });
 
   it("the header names the node by its label once, keeping the raw label in data-label", () => {
@@ -192,6 +194,10 @@ describe("DetailPanel", () => {
   });
 
   it("sections are h3 and nothing draws a separator", () => {
+    vi.mocked(useArtifacts).mockReturnValue({
+      data: [{ name: "report.md", size: 64, lastModified: "2026-01-01T00:00:00Z" }],
+      isLoading: false,
+    } as ReturnType<typeof useArtifacts>);
     const base = makeRun();
     const { container } = renderWithProviders(
       <DetailPanel
@@ -205,6 +211,7 @@ describe("DetailPanel", () => {
 
     const headings = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
     expect(headings).toEqual(expect.arrayContaining(["Result", "Logs"]));
+    expect(screen.getByRole("heading", { level: 3, name: /^Artifacts/ })).toBeInTheDocument();
     expect(screen.queryAllByRole("heading", { level: 4 })).toHaveLength(0);
     expect(container.querySelector("[data-slot=separator]")).toBeNull();
     expect(container.querySelector(".border-t")).toBeNull();

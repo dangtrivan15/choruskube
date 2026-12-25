@@ -254,7 +254,6 @@ describe("RunMonitorPage graph fit", () => {
   beforeEach(() => {
     fitRenders.length = 0;
     localStorage.clear();
-    Element.prototype.setPointerCapture ??= () => {};
   });
 
   it("the docked panel's width plus 28 is the graph's right inset, and 0 while hidden", async () => {
@@ -439,9 +438,13 @@ describe("RunMonitorPage", () => {
     });
 
     it("the docked panel is a floating overlay with one close control", () => {
-      mockRun = makeRun({ graphSnapshot: makeSnapshot([{ id: "a" }]) });
-      renderPage();
+      mockRun = makeRun({
+        graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
+        nodeExecutions: [makeExecution({ templateNodeId: "a", status: "pending" })],
+      });
+      renderPage("/runs/run-1?node=a");
 
+      expect(screen.getByTestId("detail-panel")).toBeInTheDocument();
       expect(screen.getByRole("complementary", { name: "Node details" })).toBe(screen.getByTestId("run-node-panel"));
       const close = screen.getByTestId("detail-panel-close-button");
       expect(close).toHaveAttribute("data-slot", "button");
@@ -718,7 +721,7 @@ describe("RunMonitorPage", () => {
       mockTier = "tablet";
     });
 
-    it("the banner shows and a node opens a sheet; no docked panel", () => {
+    it("the banner shows; no docked panel or empty state", () => {
       mockRun = makeRun({
         status: "awaiting_retry",
         graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
@@ -757,7 +760,7 @@ describe("RunMonitorPage", () => {
       expect(screen.getByTestId("run-summary-held-approval")).toHaveTextContent("round 1 of 2");
     });
 
-    it("renders the mobile bar, not the strip or docked panel", () => {
+    it("renders the mobile bar, not the header summary", () => {
       mockRun = makeRun({ graphSnapshot: makeSnapshot([{ id: "a" }]) });
       renderPage();
       expect(screen.getByTestId("run-summary-mobile-bar")).toBeInTheDocument();

@@ -31,7 +31,7 @@ export default function RunMeta({ run, title, status, heldApproval }: RunMetaPro
       {title !== run.templateName && run.templateName}
       <span className="font-mono">{shortRunId(run.id)}</span>
       {isStoryRun(run) && <StoryTaskProgressChip runId={run.id} />}
-      {(run.pullRequests?.length ?? 0) > 0 &&<PullRequestLinks pullRequests={run.pullRequests} variant="inline" />}
+      {(run.pullRequests?.length ?? 0) > 0 && <PullRequestLinks pullRequests={run.pullRequests} variant="inline" />}
       {run.storySpecVersion != null && <SpecVersionNote version={run.storySpecVersion} />}
       {run.autopilotId != null && <AutopilotRunBadge autopilotId={run.autopilotId} />}
       <time dateTime={since} title={format(new Date(since), "MMM d, HH:mm:ss")}>
