@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { DragEndEvent } from "@dnd-kit/core";
 import { useAllStories, useUpdateStoryStage, STORY_BOARD_PAGINATION } from "@/hooks/useStories";
+import { usePageEnter } from "@/hooks/usePageEnter";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import { useActivityFeed } from "@/hooks/useActivityFeed";
 import { showMutationToast } from "@/lib/toast-messages";
@@ -28,6 +29,8 @@ export default function StoryBoardPage() {
   const updateStage = useUpdateStoryStage();
   const { addEntry } = useActivityFeed();
   useRoadmapSubscription();
+  const boardStatus = listStatus(boardQuery, false);
+  const pageEnter = usePageEnter(boardStatus !== "loading");
 
   const stories = pageData?.content;
   const byLane = useMemo(() => groupByLane(stories ?? [], "Story Board", "story"), [stories]);
@@ -47,14 +50,14 @@ export default function StoryBoardPage() {
   }
 
   return (
-    <PageShell fill>
-      <PageHeader title="Story Board" data-testid="story-board-heading">
+    <PageShell fill {...pageEnter}>
+      <PageHeader title="Roadmap" data-testid="story-board-heading" enterIndex={0}>
         <RoadmapViewControls level="story" view="board" />
       </PageHeader>
 
       <div className="mt-4 flex min-h-0 flex-1 flex-col">
         <ListState
-          status={listStatus(boardQuery, false)}
+          status={boardStatus}
           error="Failed to load the board."
           onRetry={() => refetch()}
           loading={
@@ -65,7 +68,7 @@ export default function StoryBoardPage() {
             </div>
           }
         >
-          <Board data-testid="story-board" onDragEnd={handleDragEnd}>
+          <Board data-testid="story-board" enterIndex={1} onDragEnd={handleDragEnd}>
             {BOARD_LANES.map((c) => (
               <BoardColumn
                 key={c.lane}

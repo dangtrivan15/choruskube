@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import StoryBoardPage from "@/pages/StoryBoardPage";
@@ -127,6 +127,7 @@ function makePage(content: StoryResponse[]): PageResponse<StoryResponse> {
 }
 
 beforeEach(() => {
+  fireEvent.pointerDown(document);
   vi.clearAllMocks();
   mockApi.getPage.mockReset();
   mockApi.get.mockReset();
@@ -385,5 +386,38 @@ describe("StoryBoardPage", () => {
     stompState.callback!({ body: "{}" });
 
     await waitFor(() => expect(mockApi.getPage).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("StoryBoardPage frame and page enter", () => {
+  it("the heading reads Roadmap", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([makeStory()]));
+    renderWithProviders(<StoryBoardPage />);
+    expect(screen.getByTestId("story-board-heading")).toHaveTextContent(/^Roadmap$/);
+    await screen.findByTestId("story-board");
+  });
+
+  it("loading then loaded keeps one mounted page, and the board rises at 1", async () => {
+    let resolve!: (page: ReturnType<typeof makePage>) => void;
+    mockApi.getPage.mockReturnValue(new Promise((r) => (resolve = r)));
+    renderWithProviders(<StoryBoardPage />);
+    const shell = document.querySelector('[data-slot="page-shell"]')!;
+    expect(shell).toHaveAttribute("data-page-enter", "rise");
+    await act(async () => resolve(makePage([makeStory()])));
+    const board = await screen.findByTestId("story-board");
+    expect(shell.contains(board)).toBe(true);
+    expect(document.querySelector('[data-slot="page-shell"]')).toBe(shell);
+    expect(board).toHaveClass("motion-enter");
+    expect(board.style.getPropertyValue("--enter-i")).toBe("1");
+  });
+
+  it("a failed load says so with Retry instead of an empty board", async () => {
+    mockApi.getPage.mockRejectedValueOnce(new Error("boom"));
+    mockApi.getPage.mockResolvedValueOnce(makePage([makeStory({ title: "Back again" })]));
+    renderWithProviders(<StoryBoardPage />);
+    expect(await screen.findByText("Failed to load the board.")).toBeInTheDocument();
+    expect(screen.queryByTestId("story-board")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Back again")).toBeInTheDocument();
   });
 });

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import TaskBoardPage from "@/pages/TaskBoardPage";
 import type { PageResponse, TaskResponse } from "@/lib/types";
@@ -105,6 +106,7 @@ function makePage(content: TaskResponse[]): PageResponse<TaskResponse> {
 }
 
 beforeEach(() => {
+  fireEvent.pointerDown(document);
   vi.clearAllMocks();
   mockApi.getPage.mockReset();
   mockApi.get.mockReset();
@@ -274,5 +276,38 @@ describe("TaskBoardPage", () => {
     stompState.callback!({ body: "{}" });
 
     await waitFor(() => expect(mockApi.getPage).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("TaskBoardPage frame and page enter", () => {
+  it("the heading reads Roadmap", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([makeTask()]));
+    renderWithProviders(<TaskBoardPage />);
+    expect(screen.getByTestId("task-board-heading")).toHaveTextContent(/^Roadmap$/);
+    await screen.findByTestId("task-board");
+  });
+
+  it("loading then loaded keeps one mounted page, and the board rises at 1", async () => {
+    let resolve!: (page: ReturnType<typeof makePage>) => void;
+    mockApi.getPage.mockReturnValue(new Promise((r) => (resolve = r)));
+    renderWithProviders(<TaskBoardPage />);
+    const shell = document.querySelector('[data-slot="page-shell"]')!;
+    expect(shell).toHaveAttribute("data-page-enter", "rise");
+    await act(async () => resolve(makePage([makeTask()])));
+    const board = await screen.findByTestId("task-board");
+    expect(shell.contains(board)).toBe(true);
+    expect(document.querySelector('[data-slot="page-shell"]')).toBe(shell);
+    expect(board).toHaveClass("motion-enter");
+    expect(board.style.getPropertyValue("--enter-i")).toBe("1");
+  });
+
+  it("a failed load says so with Retry instead of an empty board", async () => {
+    mockApi.getPage.mockRejectedValueOnce(new Error("boom"));
+    mockApi.getPage.mockResolvedValueOnce(makePage([makeTask({ title: "Back again" })]));
+    renderWithProviders(<TaskBoardPage />);
+    expect(await screen.findByText("Failed to load the board.")).toBeInTheDocument();
+    expect(screen.queryByTestId("task-board")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Back again")).toBeInTheDocument();
   });
 });

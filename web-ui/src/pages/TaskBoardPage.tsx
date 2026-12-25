@@ -3,6 +3,7 @@ import type { DragEndEvent } from "@dnd-kit/core";
 import { useAllTasks, useUpdateTaskStatus, TASK_BOARD_PAGINATION } from "@/hooks/useTasks";
 import { useActivityFeed } from "@/hooks/useActivityFeed";
 import { showMutationToast } from "@/lib/toast-messages";
+import { usePageEnter } from "@/hooks/usePageEnter";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import type { TaskResponse } from "@/lib/types";
 import { ListState, listStatus } from "@/components/ui/ListState";
@@ -38,6 +39,8 @@ export default function TaskBoardPage() {
   const updateStatus = useUpdateTaskStatus();
   const { addEntry } = useActivityFeed();
   useRoadmapSubscription();
+  const boardStatus = listStatus(boardQuery, false);
+  const pageEnter = usePageEnter(boardStatus !== "loading");
 
   const tasks = pageData?.content;
   const byStatus = useMemo(() => {
@@ -80,14 +83,14 @@ export default function TaskBoardPage() {
   }
 
   return (
-    <PageShell fill>
-      <PageHeader title="Task Board" data-testid="task-board-heading">
+    <PageShell fill {...pageEnter}>
+      <PageHeader title="Roadmap" data-testid="task-board-heading" enterIndex={0}>
         <RoadmapViewControls level="task" view="board" />
       </PageHeader>
 
       <div className="mt-4 flex min-h-0 flex-1 flex-col">
         <ListState
-          status={listStatus(boardQuery, false)}
+          status={boardStatus}
           error="Failed to load the board."
           onRetry={() => refetch()}
           loading={
@@ -98,7 +101,7 @@ export default function TaskBoardPage() {
             </div>
           }
         >
-          <Board data-testid="task-board" onDragEnd={handleDragEnd}>
+          <Board data-testid="task-board" enterIndex={1} onDragEnd={handleDragEnd}>
             {COLUMNS.map((c) => (
               <BoardColumn
                 key={c.status}

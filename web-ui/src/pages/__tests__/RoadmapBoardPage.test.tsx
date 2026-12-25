@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import RoadmapBoardPage from "@/pages/RoadmapBoardPage";
@@ -150,6 +150,7 @@ function makePage(content: EpicResponse[]): PageResponse<EpicResponse> {
 }
 
 beforeEach(() => {
+  fireEvent.pointerDown(document);
   vi.clearAllMocks();
   mockApi.getPage.mockReset();
   mockApi.get.mockReset();
@@ -158,6 +159,11 @@ beforeEach(() => {
   stompState.callback = undefined;
   searchParamsSpy.calls = [];
   searchParamsSpy.latestSearch = "";
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("RoadmapBoardPage", () => {
@@ -730,6 +736,86 @@ describe("RoadmapBoardPage", () => {
       ).toHaveAttribute("data-focused", "false");
       expect(screen.queryByTestId("epic-board-card-stories")).not.toBeInTheDocument();
       expect(screen.getByTestId("roadmap-graph-action")).toBeDisabled();
+    });
+  });
+});
+
+describe("RoadmapBoardPage frame and page enter", () => {
+  const enterIndex = (el: Element) => (el as HTMLElement).style.getPropertyValue("--enter-i");
+
+  it("the heading names the roadmap; the controls name the slice", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([makeEpic()]));
+    renderWithProviders(<RoadmapBoardPage />);
+    expect(screen.getByTestId("roadmap-board-heading")).toHaveTextContent(/^Roadmap$/);
+    expect(screen.getByTestId("roadmap-view-board")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("roadmap-level-select")).toHaveTextContent("Epics");
+    await screen.findByTestId("roadmap-board");
+  });
+
+  it("Ready sits on the toolbar row with no rule beside it", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([makeEpic()]));
+    renderWithProviders(<RoadmapBoardPage />);
+    const toolbar = document.querySelector<HTMLElement>('[data-slot="page-header-toolbar"]')!;
+    expect(within(toolbar).getByTestId("ready-to-start-toggle")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="separator"]')).toBeNull();
+    await screen.findByTestId("roadmap-board");
+  });
+
+  it("the page rises: header at 0, then the board as one at 1; no column rises", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([makeEpic()]));
+    renderWithProviders(<RoadmapBoardPage />);
+    const header = screen.getByTestId("roadmap-board-heading").closest('[data-slot="page-header"]')!;
+    expect(header).toHaveClass("motion-enter");
+    expect(enterIndex(header)).toBe("0");
+    const board = await screen.findByTestId("roadmap-board");
+    expect(board).toHaveClass("motion-enter");
+    expect(enterIndex(board)).toBe("1");
+    expect(screen.getByTestId("board-column-backlog")).not.toHaveClass("motion-enter");
+  });
+
+  it("loading then loaded keeps one mounted page", async () => {
+    let resolve!: (page: PageResponse<EpicResponse>) => void;
+    mockApi.getPage.mockReturnValue(new Promise((r) => (resolve = r)));
+    renderWithProviders(<RoadmapBoardPage />);
+    const shell = document.querySelector('[data-slot="page-shell"]')!;
+    expect(shell).toHaveAttribute("data-page-enter", "rise");
+    await act(async () => resolve(makePage([makeEpic()])));
+    const board = await screen.findByTestId("roadmap-board");
+    expect(shell.contains(board)).toBe(true);
+    expect(document.querySelector('[data-slot="page-shell"]')).toBe(shell);
+  });
+
+  describe("a focused card's scroll", () => {
+    let scrollIntoView: ReturnType<typeof vi.fn>;
+    beforeEach(() => {
+      scrollIntoView = vi.fn();
+      Object.defineProperty(Element.prototype, "scrollIntoView", {
+        configurable: true,
+        writable: true,
+        value: scrollIntoView,
+      });
+      mockApi.getPage.mockResolvedValue(makePage([makeEpic({ id: "epic-1" })]));
+    });
+    afterEach(() => {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    });
+
+    it("scrolls into view without motion under reduced motion", async () => {
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        matches: query.includes("prefers-reduced-motion"),
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }));
+      renderWithProviders(<RoadmapBoardPage />, { initialEntries: ["/roadmap/board?epic=epic-1"] });
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+      expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "auto", block: "nearest" });
+    });
+
+    it("scrolls smoothly when motion is allowed", async () => {
+      renderWithProviders(<RoadmapBoardPage />, { initialEntries: ["/roadmap/board?epic=epic-1"] });
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+      expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "nearest" });
     });
   });
 });
