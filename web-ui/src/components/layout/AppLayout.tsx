@@ -1,5 +1,5 @@
-import { useState, useCallback, useMemo } from "react";
-import { Outlet, useNavigate } from "react-router";
+import { useState, useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import { Outlet, useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import TopBar from "./TopBar";
 import NavMenu from "./NavMenu";
@@ -43,6 +43,14 @@ export default function AppLayout() {
   const [feedOpen, setFeedOpen] = useState(false);
   const [fullBleed, setFullBleed] = useState(false);
   const mainLayoutValue = useMemo(() => ({ setFullBleed }), []);
+
+  // The sheet scrolls, not the window, so no router scroll restoration reaches it: each path starts at
+  // the top, while a query-string change alone keeps the place. A layout effect never paints scrolled.
+  const { pathname } = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [pathname]);
 
   const openPalette = useCallback(() => {
     setShortcutsOpen(false);
@@ -151,6 +159,7 @@ export default function AppLayout() {
         <div className="flex min-h-0 flex-1">
           {!narrow && nav.pinned && <NavMenu variant="rail" />}
           <main
+            ref={mainRef}
             className={cn(
               "relative mb-2 min-h-0 min-w-0 flex-1 rounded-xl bg-card shadow-sheet",
               !narrow && nav.pinned ? "ml-0 mr-2" : "mx-2",

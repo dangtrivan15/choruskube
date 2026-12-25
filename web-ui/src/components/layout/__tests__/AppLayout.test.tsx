@@ -4,7 +4,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import AppLayout from "@/components/layout/AppLayout";
 import { useFullBleedMain } from "@/components/layout/MainLayoutContext";
 import { ActivityFeedProvider } from "@/hooks/useActivityFeed";
@@ -59,6 +59,7 @@ function renderAppLayout(queryClient: QueryClient, extraRoute?: React.ReactNode)
           <Routes>
             <Route element={<AppLayout />}>
               <Route path="/runs" element={extraRoute ?? <div>Runs Page</div>} />
+              <Route path="/runs/:runId" element={<div>Run Page</div>} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -83,6 +84,17 @@ function ToggleableFullBleedPage() {
   );
 }
 
+function LinkingPage() {
+  const { search } = useLocation();
+  return (
+    <div>
+      <Link to="/runs/r1">Open run</Link>
+      <Link to="/runs?node=n1">Select node</Link>
+      <span data-testid="search">{search}</span>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -96,6 +108,7 @@ describe("AppLayout", () => {
     localStorage.clear();
     // The wide-tier tests assume unpinned; they must not ride on the default.
     localStorage.setItem("nav-pinned", "false");
+    mockUseMobileBreakpoint.mockReset();
     mockUseMobileBreakpoint.mockReturnValue(false);
   });
 
@@ -319,6 +332,30 @@ describe("AppLayout", () => {
     const main = screen.getByTestId("full-bleed-child").closest("main");
     expect(main).toHaveClass("overflow-hidden");
     expect(main).not.toHaveClass("overflow-auto");
+  });
+
+  it("a new page starts at the top of the sheet", async () => {
+    const user = userEvent.setup();
+    renderAppLayout(queryClient, <LinkingPage />);
+    const main = screen.getByText("Open run").closest("main")!;
+    main.scrollTop = 500;
+
+    await user.click(screen.getByText("Open run"));
+
+    expect(screen.getByText("Run Page")).toBeInTheDocument();
+    expect(main.scrollTop).toBe(0);
+  });
+
+  it("a query-string change keeps the sheet's scroll", async () => {
+    const user = userEvent.setup();
+    renderAppLayout(queryClient, <LinkingPage />);
+    const main = screen.getByText("Select node").closest("main")!;
+    main.scrollTop = 500;
+
+    await user.click(screen.getByText("Select node"));
+
+    expect(screen.getByTestId("search")).toHaveTextContent("?node=n1");
+    expect(main.scrollTop).toBe(500);
   });
 
   it("restores the scrolling main once the full-bleed page unmounts", async () => {
