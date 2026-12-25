@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import StoryBoardCard from "@/components/roadmap/StoryBoardCard";
@@ -66,6 +66,7 @@ function makeTask(overrides: Partial<TaskResponse> = {}): TaskResponse {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockApi.get.mockReset();
 });
 
 describe("StoryBoardCard", () => {
@@ -174,6 +175,57 @@ describe("StoryBoardCard", () => {
     await user.click(screen.getByTestId("story-board-card-expand"));
     await waitFor(() => expect(screen.getByTestId("story-board-card-task")).toBeInTheDocument());
     expect(mockApi.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("Task rows say their status in words", async () => {
+    mockApi.get.mockResolvedValue([makeTask({ status: "in_progress" })]);
+    renderWithProviders(<StoryBoardCard story={makeStory()} />);
+    await userEvent.setup().click(screen.getByTestId("story-board-card-expand"));
+    const status = await screen.findByTestId("story-board-card-task-status");
+    expect(status).toHaveTextContent("in progress");
+    expect(status).not.toHaveTextContent("in_progress");
+  });
+
+  it("Task rows are plain list items", async () => {
+    mockApi.get.mockResolvedValue([makeTask()]);
+    renderWithProviders(<StoryBoardCard story={makeStory()} />);
+    await userEvent.setup().click(screen.getByTestId("story-board-card-expand"));
+    const row = await screen.findByTestId("story-board-card-task");
+    expect(row.tagName).toBe("LI");
+    expect(row).not.toHaveAttribute("data-slot", "card");
+    expect(row.className).not.toMatch(/\bbg-/);
+  });
+
+  it("the meta line holds priority and progress", () => {
+    renderWithProviders(<StoryBoardCard story={makeStory()} />);
+    const items = within(screen.getByTestId("story-board-card-meta")).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(within(items[0]).getByTestId("story-board-card-priority")).toBeInTheDocument();
+    expect(within(items[1]).getByTestId("story-board-card-progress")).toBeInTheDocument();
+  });
+
+  it("a failed Task load says so with Retry, and Retry refetches", async () => {
+    mockApi.get.mockRejectedValueOnce(new Error("boom")).mockResolvedValue([makeTask()]);
+    renderWithProviders(<StoryBoardCard story={makeStory()} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId("story-board-card-expand"));
+
+    const error = await screen.findByTestId("story-board-card-tasks-error");
+    expect(error).toHaveTextContent("Failed to load tasks.");
+
+    await user.click(within(error).getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByTestId("story-board-card-task")).toHaveTextContent(
+      "Implement toggle component",
+    );
+    expect(screen.queryByTestId("story-board-card-tasks-error")).not.toBeInTheDocument();
+  });
+
+  it("a Story with no Tasks says so", async () => {
+    mockApi.get.mockResolvedValue([]);
+    renderWithProviders(<StoryBoardCard story={makeStory()} />);
+    await userEvent.setup().click(screen.getByTestId("story-board-card-expand"));
+    expect(await screen.findByText("No tasks yet.")).toBeInTheDocument();
   });
 
   it("hovering the title shows the full title", async () => {

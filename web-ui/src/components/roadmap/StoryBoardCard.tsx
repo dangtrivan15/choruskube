@@ -3,11 +3,13 @@ import { useBoardCardExpanded } from "@/hooks/useBoardState";
 import { useTasks } from "@/hooks/useTasks";
 import type { StoryResponse } from "@/lib/types";
 import { BoardCard, BoardCardExpandButton, BoardCardTitle } from "@/components/ui/Board";
-import { Card, CardHeader, CardContent } from "@/components/ui/card";
-import EmptyState from "@/components/ui/EmptyState";
+import { CardHeader, CardContent } from "@/components/ui/card";
+import { ListState, listStatus } from "@/components/ui/ListState";
+import { MetaLine } from "@/components/ui/MetaLine";
 import { Skeleton } from "@/components/ui/skeleton";
 import ReadinessBadge from "@/components/roadmap/ReadinessBadge";
 import PriorityBadge from "@/components/roadmap/PriorityBadge";
+import { priorityMeta } from "@/lib/priorityMeta";
 import { roadmapLevelMeta } from "@/lib/roadmapLevel";
 import { storyRunNote } from "@/lib/storyRuns";
 import TruncatedText from "@/components/ui/TruncatedText";
@@ -33,9 +35,10 @@ export default function StoryBoardCard({ story }: Props) {
 
   // The board holds `expanded`, so it can turn true without this card's toggle; an open list must
   // never sit on a disabled query, which renders as an empty list that never fetches.
-  const { data: tasks, isLoading: tasksLoading } = useTasks(
+  const tasksQuery = useTasks(
     hasLoadedTasks || expanded ? story.id : undefined
   );
+  const tasks = tasksQuery.data;
 
   function toggleExpand() {
     setExpanded(!expanded);
@@ -66,47 +69,53 @@ export default function StoryBoardCard({ story }: Props) {
             data-testid="story-board-card-expand"
           />
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <PriorityBadge priority={story.priority} size="compact" data-testid="story-board-card-priority" />
-          <span data-testid="story-board-card-progress" className="text-xs text-muted-foreground">
+        <MetaLine data-testid="story-board-card-meta">
+          {priorityMeta(story.priority) && (
+            <PriorityBadge priority={story.priority} size="compact" data-testid="story-board-card-priority" />
+          )}
+          <span data-testid="story-board-card-progress">
             {story.progress.doneTasks} of {story.progress.totalTasks} tasks complete
           </span>
-        </div>
+        </MetaLine>
       </CardHeader>
 
       {expanded && (
-        <CardContent
-          data-testid="story-board-card-tasks"
-          className="flex flex-col gap-1.5 p-3 pt-0"
-        >
-          {tasksLoading && <Skeleton className="h-4 w-full" />}
-          {tasks?.map((task) => (
-            <Card
-              key={task.id}
-              data-testid="story-board-card-task"
-              className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-xs"
-            >
-              <TruncatedText className="min-w-0 flex-1">{task.title}</TruncatedText>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <ReadinessBadge
-                  readiness={task.readiness}
-                  size="compact"
-                  data-testid="story-board-card-task-blocked"
-                />
-                <span data-testid="story-board-card-task-status" className="text-muted-foreground">
-                  {task.status}
-                </span>
-                {task.storyRun && (
-                  <span data-testid="story-board-card-task-run-state" className="text-muted-foreground">
-                    {storyRunNote(task.storyRun)}
-                  </span>
-                )}
-              </div>
-            </Card>
-          ))}
-          {tasks && tasks.length === 0 && (
-            <EmptyState variant="inline" className="text-xs" title="No tasks yet." />
-          )}
+        <CardContent data-testid="story-board-card-tasks" className="p-3 pt-0">
+          <ListState
+            status={listStatus(tasksQuery, tasks?.length === 0)}
+            loading={<Skeleton className="h-4 w-full" />}
+            error="Failed to load tasks."
+            errorTestId="story-board-card-tasks-error"
+            onRetry={() => tasksQuery.refetch()}
+            empty={{ variant: "inline", title: "No tasks yet.", className: "text-xs" }}
+          >
+            <ul className="flex flex-col gap-0.5">
+              {tasks?.map((task) => (
+                <li
+                  key={task.id}
+                  data-testid="story-board-card-task"
+                  className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-xs"
+                >
+                  <TruncatedText className="min-w-0 flex-1">{task.title}</TruncatedText>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <ReadinessBadge
+                      readiness={task.readiness}
+                      size="compact"
+                      data-testid="story-board-card-task-blocked"
+                    />
+                    <span data-testid="story-board-card-task-status" className="text-muted-foreground">
+                      {task.status.replace(/_/g, " ")}
+                    </span>
+                    {task.storyRun && (
+                      <span data-testid="story-board-card-task-run-state" className="text-muted-foreground">
+                        {storyRunNote(task.storyRun)}
+                      </span>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </ListState>
         </CardContent>
       )}
     </BoardCard>
