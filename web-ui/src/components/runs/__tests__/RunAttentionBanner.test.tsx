@@ -79,14 +79,19 @@ describe("RunAttentionBanner", () => {
 
     const banner = screen.getByTestId("run-attention-banner");
     expect(banner.querySelector("[data-tone]")).toHaveAttribute("data-tone", "error");
-    expect(banner).toHaveTextContent("Build Step failed");
+    expect(banner.textContent).toBe("Build Step failed 5 minutes ago — Tests failed: 3 View logs");
     expect(banner.querySelector("time")).toHaveTextContent("5 minutes ago");
-    expect(banner).toHaveTextContent("Tests failed: 3");
-    expect(banner).not.toHaveTextContent("stack trace line");
     expect(banner).not.toHaveAttribute("role");
 
     await user.click(screen.getByRole("button", { name: "View logs" }));
     expect(onSelectNode).toHaveBeenCalledWith("build");
+  });
+
+  it("a failed node with no completion time reads without one", () => {
+    const failed = exec("build", "failed", { errorMessage: "Tests failed: 3" });
+    render(<RunAttentionBanner run={makeRun("awaiting_retry", [failed])} onSelectNode={vi.fn()} />);
+
+    expect(screen.getByTestId("run-attention-banner").textContent).toBe("Build Step failed — Tests failed: 3 View logs");
   });
 
   it("a waiting gate on an awaiting-human run: warning tone, waiting for review for how long, and no link", () => {
@@ -95,9 +100,14 @@ describe("RunAttentionBanner", () => {
 
     const banner = screen.getByTestId("run-attention-banner");
     expect(banner.querySelector("[data-tone]")).toHaveAttribute("data-tone", "warning");
-    expect(banner).toHaveTextContent("Review Gate has been waiting for review for 3 minutes");
-    expect(banner).toHaveTextContent("3 minutes");
+    expect(banner.textContent).toBe("Review Gate has been waiting for review for 3 minutes");
     expect(screen.queryByTestId("run-attention-button")).not.toBeInTheDocument();
+  });
+
+  it("a waiting gate with no start time says it is waiting, without a dangling 'for'", () => {
+    render(<RunAttentionBanner run={makeRun("awaiting_human", [exec("gate", "awaiting_human")])} onSelectNode={vi.fn()} />);
+
+    expect(screen.getByTestId("run-attention-banner").textContent).toBe("Review Gate is waiting for review");
   });
 
   it("a gate on an awaiting-retry run keeps its Review link, because the header's action there is Retry", async () => {
@@ -117,8 +127,7 @@ describe("RunAttentionBanner", () => {
     render(<RunAttentionBanner run={makeRun("running", [gate, failedExec])} onSelectNode={onSelectNode} />);
 
     const banner = screen.getByTestId("run-attention-banner");
-    expect(banner).toHaveTextContent("Review Gate has been waiting for review for less than a minute");
-    expect(banner).toHaveTextContent("+1 more");
+    expect(banner.textContent).toBe("Review Gate has been waiting for review for less than a minute +1 more Review");
     await user.click(screen.getByRole("button", { name: "Review" }));
     expect(onSelectNode).toHaveBeenCalledWith("gate");
   });

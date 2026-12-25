@@ -42,25 +42,43 @@ export default function RunAttentionBanner({ run, onSelectNode, className, style
   const action = primaryRunAction(run);
   const headerReviews = action?.kind === "review" && action.target.nodeId === nodeId;
 
+  const sentence = failed ? (
+    <>
+      <span className="font-medium">{label} failed</span>
+      {when && <>{" "}<Since iso={when} ago /></>}
+      {errorLine && ` — ${errorLine}`}
+    </>
+  ) : when ? (
+    <>
+      <span className="font-medium">{label} has been waiting for review for</span>
+      {" "}<Since iso={when} ago={false} />
+    </>
+  ) : (
+    <span className="font-medium">{label} is waiting for review</span>
+  );
+
+  // A space between flex items renders nothing, but keeps the text content (copy, and some screen
+  // readers) from running the items together.
   return (
     <div data-testid="run-attention-banner" className={className} style={style}>
       <StatusCallout tone={failed ? "error" : "warning"} className="items-center px-3.5 py-2">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="font-medium">{failed ? `${label} failed` : `${label} has been waiting for review for `}</span>
-          {when && <Since iso={when} ago={failed} />}
-          {errorLine && <span className="min-w-0 break-words">{`— ${errorLine}`}</span>}
-          {more > 0 && <span>+{more} more</span>}
+          <span className="min-w-0 break-words">{sentence}</span>
+          {more > 0 && <>{" "}<span>+{more} more</span></>}
           {!headerReviews && (
-            <Button
-              type="button"
-              variant="link"
-              size="xs"
-              className="h-auto px-0"
-              data-testid="run-attention-button"
-              onClick={() => onSelectNode(nodeId)}
-            >
-              {failed ? "View logs" : "Review"}
-            </Button>
+            <>
+              {" "}
+              <Button
+                type="button"
+                variant="link"
+                size="xs"
+                className="h-auto px-0"
+                data-testid="run-attention-button"
+                onClick={() => onSelectNode(nodeId)}
+              >
+                {failed ? "View logs" : "Review"}
+              </Button>
+            </>
           )}
         </div>
       </StatusCallout>
