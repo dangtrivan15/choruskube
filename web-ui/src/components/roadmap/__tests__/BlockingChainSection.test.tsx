@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import type { ReactElement } from "react";
 import { render, screen, within } from "@testing-library/react";
 import BlockingChainSection from "@/components/roadmap/BlockingChainSection";
 import type { BlockingChainNode, BlockingChainResponse } from "@/lib/types";
@@ -38,6 +39,24 @@ describe("BlockingChainSection", () => {
       "data-slot",
       "section-heading",
     );
+  });
+
+  it.each<[string, () => ReactElement]>([
+    ["loading", () => <BlockingChainSection chain={undefined} isLoading={true} />],
+    ["failing", () => <BlockingChainSection chain={undefined} isLoading={false} isError />],
+    ["loaded", () => <BlockingChainSection chain={chain} isLoading={false} />],
+  ])("shares one heading when %s", (_state, element) => {
+    const { container } = render(element());
+    expect(container.querySelectorAll("section")).toHaveLength(1);
+    const headings = within(container.querySelector("section")!).getAllByRole("heading");
+    expect(headings).toHaveLength(1);
+    expect(headings[0].tagName).toBe("H3");
+    expect(headings[0]).toHaveTextContent("Blocking chain");
+  });
+
+  it("adds no top padding of its own", () => {
+    const { container } = render(<BlockingChainSection chain={chain} isLoading={false} />);
+    expect(container.querySelector("section")!.className).not.toContain("pt-3");
   });
 
   it("renders nothing when not loading and there is no chain data", () => {

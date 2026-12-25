@@ -48,8 +48,8 @@ function nodeStatusBadge(status: BlockingChainNode["status"]) {
 function BlockingChainNodeItem({ node }: { node: BlockingChainNode }) {
   const hasChildren = node.blockedBy.length > 0;
   const label = (
-    <span className="inline-flex items-center gap-2">
-      <span className="text-sm">{node.title}</span>
+    <span className="inline-flex max-w-full items-center gap-2 align-top">
+      <span className="min-w-0 text-sm wrap-anywhere">{node.title}</span>
       {nodeStatusBadge(node.status)}
     </span>
   );
@@ -86,39 +86,37 @@ export default function BlockingChainSection({ chain, isLoading, isError = false
   const status = listStatus({ isLoading, isError, data: chain }, !chain || chain.blockedBy.length === 0);
   if (status === "empty") return null;
 
-  if (status === "loading" || status === "error") {
-    return (
-      <div
-        data-testid={status === "loading" ? "roadmap-blocking-chain-loading" : undefined}
-        className="pt-3 space-y-2"
-      >
-        <SectionHeading as="h3">Blocking chain</SectionHeading>
-        <ListState
-          status={status}
-          loading={<Skeleton className="h-8 w-full" />}
-          error="Failed to load the blocking chain."
-          errorTestId="roadmap-blocking-chain-error"
-          onRetry={onRetry}
-        />
-      </div>
-    );
-  }
-
-  if (!chain) return null;
-
+  // One heading for every state, so loading, failing and loaded read as the same section.
   return (
-    <div data-testid="roadmap-blocking-chain" className="pt-3 space-y-2">
+    <section
+      data-testid={
+        status === "ready" ? "roadmap-blocking-chain" : status === "loading" ? "roadmap-blocking-chain-loading" : undefined
+      }
+      className="space-y-2"
+    >
       <SectionHeading as="h3">Blocking chain</SectionHeading>
-      <ul className="space-y-1">
-        {chain.blockedBy.map((node) => (
-          <BlockingChainNodeItem key={`${node.itemType}-${node.itemId}`} node={node} />
-        ))}
-      </ul>
-      {chain.truncated && (
-        <p data-testid="roadmap-blocking-chain-truncated" className="text-xs text-muted-foreground">
-          Not all blockers shown — the chain is very large.
-        </p>
-      )}
-    </div>
+      <ListState
+        status={status}
+        loading={<Skeleton className="h-8 w-full" />}
+        error="Failed to load the blocking chain."
+        errorTestId="roadmap-blocking-chain-error"
+        onRetry={onRetry}
+      >
+        {chain && (
+          <>
+            <ul className="space-y-1">
+              {chain.blockedBy.map((node) => (
+                <BlockingChainNodeItem key={`${node.itemType}-${node.itemId}`} node={node} />
+              ))}
+            </ul>
+            {chain.truncated && (
+              <p data-testid="roadmap-blocking-chain-truncated" className="text-xs text-muted-foreground">
+                Not all blockers shown — the chain is very large.
+              </p>
+            )}
+          </>
+        )}
+      </ListState>
+    </section>
   );
 }
