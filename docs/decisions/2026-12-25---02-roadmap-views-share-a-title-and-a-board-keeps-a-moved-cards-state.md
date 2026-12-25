@@ -4,12 +4,13 @@
 
 ## Context
 
-The Epic list and the three boards each hand-built their header: ten controls in one wrapping row split by
-rules, a different title per view that repeated the control beside it, and a board made of a flex row of
-squeezed columns (about 46px of card at 375px). A column's header put its count beside a title and caption, so
-Done's caption pushed its cards down. A keyboard drop lost focus, because the card remounts in its new lane and
-the library only restores focus when the old element still holds it. Once the list's rows rose, every row a
-later page or a live update mounted rose again, since the enter never ended.
+The Epic list and the three boards each hand-built their header. The Epic list put ten controls in one
+wrapping row split by rules; each board had its own title, which repeated a control beside it, and laid its
+lanes out as a flex row of squeezed columns (about 46px of card at 375px). A column's header put its count
+beside a title and caption, so Done's caption pushed its cards down. A keyboard drop lost focus. When a drag
+ends, the library restores focus only if focus has already left the dragged card; here the old card still
+holds it then, and loses it afterwards, when the card remounts in its new lane. Rows that rise on entry would
+rise again whenever a later page or a live update mounted them, because a page's enter never ended.
 
 ## Decision
 
@@ -41,10 +42,11 @@ itself, so Enter or Space on a control inside it, such as the expand button, the
 that control. The keyboard sensor scrolls instantly, because a keyboard action never animates.
 
 **6. A moved card keeps its state.** The `Board` holds each card's expansion across a lane change, and an
-expanded card that remounts in a new lane loads its sub-list rather than showing an empty one. A keyboard drop
-refocuses the card in its new lane for 3 seconds, and only while focus has fallen to the page, so a rollback
-after a slow failed move still returns focus. A card someone else moves does not take focus back, and an
-element that holds focus keeps it.
+expanded card that remounts in a new lane loads its sub-list rather than showing an empty one. For 3 seconds
+after a keyboard drop, the card takes focus back whenever it remounts, and only while focus has fallen to the
+page, so focus lands on it in its new lane. A rollback within those 3 seconds returns focus too; a move that
+fails later leaves it on the page. A card someone else moves does not take focus back, and an element that
+holds focus keeps it.
 
 **7. Board cards put their facts on `MetaLine`.** A card carries no fact its column already says (a Task card
 has no status word), lists its children as plain rows without a nested fill, and says when that list fails,
@@ -62,6 +64,7 @@ scroll behavior in `.ts` and `.tsx`. Both run in the unit suite.
 
 - A new roadmap view composes `PageShell`, `PageHeader` with a toolbar and, for a lane view, `Board` and
   `BoardColumn`; it never opens its own drag context.
-- A page that wants its rows to appear in place after the first paint passes `settled` to `usePageEnter`.
+- A page that wants rows it mounts after its enter has played to appear in place passes `settled` to
+  `usePageEnter`.
 - A phone user reaches Done by scrolling the board sideways; flipping this is a row-flow grid below `md`.
 - A board's end-to-end checks drive the keyboard move through the card itself, not its title link.
