@@ -82,12 +82,22 @@ describe("analytics charts reference tokens directly, not through hsl()", () => 
   });
 });
 
-describe("AnalyticsPage.tsx chart containers are shared Cards", () => {
-  it("renders its panels as Cards, with no hand-rolled outlined box", () => {
+describe("AnalyticsPage composes its sections and draws no box of its own", () => {
+  it("every section is an AnalyticsSection, and the page holds no Card or outlined box", () => {
     const source = read("src/pages/AnalyticsPage.tsx");
-    expect((source.match(/<Card\b/g) ?? []).length).toBeGreaterThanOrEqual(5);
+    expect((source.match(/<AnalyticsSection\b/g) ?? []).length).toBeGreaterThanOrEqual(6);
+    expect(source).not.toMatch(/<Card\b/);
     expect(source).not.toMatch(/className="[^"]*rounded-lg border[^"]*"/);
   });
+
+  it.each(["src/components/analytics/TemplateTable.tsx", "src/components/analytics/NodeTable.tsx"])(
+    "%s composes ui/table",
+    (relPath) => {
+      const source = read(relPath);
+      expect(source).toContain('from "@/components/ui/table"');
+      expect(source).not.toContain("<table");
+    },
+  );
 });
 
 describe("git-repo dialog renders its notice through the shared callout primitive", () => {

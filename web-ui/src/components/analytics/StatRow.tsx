@@ -23,7 +23,8 @@ export function StatRow({
 }: {
   stats: readonly Stat[];
   columns: 3 | 6;
-  "aria-label": string;
+  /** Omit when a section already names the row. */
+  "aria-label"?: string;
   "data-testid"?: string;
 }) {
   return (

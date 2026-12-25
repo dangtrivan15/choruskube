@@ -8,26 +8,22 @@ import {
   useRoadmapStatusCounts,
   useRoadmapThroughput,
 } from "@/hooks/useAnalytics";
-import { Card } from "@/components/ui/card";
+import { usePageEnter } from "@/hooks/usePageEnter";
 import { Skeleton } from "@/components/ui/skeleton";
+import { AnalyticsSection } from "@/components/analytics/AnalyticsSection";
+import { OverviewStats } from "@/components/analytics/OverviewStats";
+import { StatRow, StatRowSkeleton } from "@/components/analytics/StatRow";
 import PeriodSelector from "@/components/analytics/PeriodSelector";
-import StatCard from "@/components/analytics/StatCard";
 import RunTrendChart from "@/components/analytics/RunTrendChart";
 import BottleneckChart from "@/components/analytics/BottleneckChart";
 import TemplateTable from "@/components/analytics/TemplateTable";
 import NodeTable from "@/components/analytics/NodeTable";
 import RoadmapThroughputChart from "@/components/analytics/RoadmapThroughputChart";
+import UsageAttention from "@/components/analytics/UsageAttention";
 import UsageDashboard from "@/components/analytics/UsageDashboard";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
-import { SectionHeading } from "@/components/ui/SectionHeading";
-
-function formatDuration(seconds: number | null): string {
-  if (seconds == null) return "-";
-  if (seconds < 60) return `${seconds.toFixed(0)}s`;
-  if (seconds < 3600) return `${(seconds / 60).toFixed(1)}m`;
-  return `${(seconds / 3600).toFixed(1)}h`;
-}
+import { enterStyle } from "@/lib/motion";
 
 const STATUS_LABELS: Record<string, string> = {
   backlog: "Backlog",
@@ -38,152 +34,117 @@ const STATUS_LABELS: Record<string, string> = {
 export default function AnalyticsPage() {
   const [period, setPeriod] = useState("30d");
 
-  const { data: overview, isLoading: overviewLoading } = useAnalyticsOverview(period);
-  const { data: trend, isLoading: trendLoading } = useRunTrend(period);
-  const { data: templates, isLoading: templatesLoading } = useTemplateAnalytics(period);
-  const { data: nodes, isLoading: nodesLoading } = useNodeAnalytics(period);
-  const { data: bottlenecks, isLoading: bottlenecksLoading } = useBottlenecks(period);
-  const { data: statusCounts, isLoading: statusCountsLoading } = useRoadmapStatusCounts();
-  const { data: throughput, isLoading: throughputLoading } = useRoadmapThroughput(period);
+  const overview = useAnalyticsOverview(period);
+  const trend = useRunTrend(period);
+  const templates = useTemplateAnalytics(period);
+  const nodes = useNodeAnalytics(period);
+  const bottlenecks = useBottlenecks(period);
+  const statusCounts = useRoadmapStatusCounts();
+  const throughput = useRoadmapThroughput(period);
+
+  // Each section owns its loading, so the page is settled from its first render.
+  const pageEnter = usePageEnter(true);
+  const updating = [overview, trend, templates, nodes, bottlenecks, statusCounts, throughput].some(
+    (q) => q.isPlaceholderData,
+  );
 
   return (
-    <PageShell spacing="relaxed">
-      {/* Header */}
-      <PageHeader title="Analytics">
-        <PeriodSelector value={period} onChange={setPeriod} />
-      </PageHeader>
-
-      {/* Resource Usage */}
-      <UsageDashboard />
-
-      {/* Overview Stats */}
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-4 lg:grid-cols-7">
-        {overviewLoading ? (
-          Array.from({ length: 7 }).map((_, i) => (
-            <Card key={i} className="p-4">
-              <Skeleton className="mb-2 h-3 w-20" />
-              <Skeleton className="h-7 w-16" />
-            </Card>
-          ))
-        ) : overview ? (
+    <PageShell spacing="relaxed" {...pageEnter}>
+      <PageHeader
+        title="Analytics"
+        enterIndex={0}
+        toolbar={
           <>
-            <StatCard title="Total Runs" value={overview.totalRuns} />
-            <StatCard title="Completed" value={overview.completedRuns} />
-            <StatCard title="Failed" value={overview.failedRuns} />
-            <StatCard title="Success Rate" value={`${overview.successRate.toFixed(1)}%`} />
-            <StatCard
-              title="Avg Duration"
-              value={formatDuration(overview.avgDurationSeconds)}
-            />
-            <StatCard
-              title="P50 Duration"
-              value={formatDuration(overview.p50DurationSeconds)}
-            />
-            <StatCard
-              title="P95 Duration"
-              value={formatDuration(overview.p95DurationSeconds)}
-            />
+            <PeriodSelector value={period} onChange={setPeriod} />
+            {updating && (
+              <span role="status" className="text-xs text-muted-foreground">
+                Updating…
+              </span>
+            )}
           </>
-        ) : null}
+        }
+      />
+
+      <UsageAttention enterIndex={1} />
+
+      <OverviewStats query={overview} enterIndex={2} />
+
+      <AnalyticsSection
+        title="Run Trend"
+        data-testid="analytics-run-trend"
+        query={trend}
+        error="Failed to load the run trend."
+        loading={<Skeleton className="h-64 w-full" />}
+        enterIndex={3}
+      >
+        {trend.data && <RunTrendChart points={trend.data.points} />}
+      </AnalyticsSection>
+
+      <div className="motion-enter grid gap-6 lg:grid-cols-2" style={enterStyle(4)}>
+        <AnalyticsSection
+          title="Templates"
+          data-testid="analytics-templates"
+          query={templates}
+          error="Failed to load template analytics."
+          loading={<Skeleton className="h-32 w-full" />}
+        >
+          {templates.data && <TemplateTable templates={templates.data.templates} />}
+        </AnalyticsSection>
+        <AnalyticsSection
+          title="Bottlenecks"
+          data-testid="analytics-bottlenecks"
+          query={bottlenecks}
+          error="Failed to load bottlenecks."
+          loading={<Skeleton className="h-72 w-full" />}
+        >
+          {bottlenecks.data && <BottleneckChart bottlenecks={bottlenecks.data.bottlenecks} />}
+        </AnalyticsSection>
       </div>
 
-      {/* Run Trend Chart */}
-      <Card className="p-4">
-        <SectionHeading as="h2" className="mb-4">Run Trend</SectionHeading>
-        {trendLoading ? (
-          <Skeleton className="h-64 w-full" />
-        ) : trend ? (
-          <RunTrendChart points={trend.points} />
-        ) : null}
-      </Card>
+      <AnalyticsSection
+        title="Node Executions"
+        data-testid="analytics-nodes"
+        query={nodes}
+        error="Failed to load node executions."
+        loading={<Skeleton className="h-32 w-full" />}
+        enterIndex={5}
+      >
+        {nodes.data && <NodeTable nodes={nodes.data.nodes} />}
+      </AnalyticsSection>
 
-      {/* Two-column: Templates & Bottlenecks */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* Template Analytics */}
-        {/*
-          min-w-0 lets this grid item shrink below its content's min-content
-          width so the inner overflow-x-auto wrapper on TemplateTable can
-          actually take effect. Without it, the table's intrinsic width
-          inflates the grid track and the page scrolls horizontally.
-        */}
-        <Card className="min-w-0 p-4">
-          <SectionHeading as="h2" className="mb-4">Templates</SectionHeading>
-          {templatesLoading ? (
-            <Skeleton className="h-32 w-full" />
-          ) : templates ? (
-            <TemplateTable templates={templates.templates} />
-          ) : null}
-        </Card>
-
-        {/* Bottleneck Chart */}
-        {/*
-          min-w-0 lets Recharts' ResponsiveContainer measure this grid item
-          at the column's 1fr share instead of being inflated by the chart's
-          own min-content width.
-        */}
-        <Card className="min-w-0 p-4">
-          <SectionHeading as="h2" className="mb-4">Bottlenecks</SectionHeading>
-          {bottlenecksLoading ? (
-            <Skeleton className="h-72 w-full" />
-          ) : bottlenecks ? (
-            <BottleneckChart bottlenecks={bottlenecks.bottlenecks} />
-          ) : null}
-        </Card>
+      <div className="motion-enter grid gap-6 lg:grid-cols-2" style={enterStyle(6)}>
+        <AnalyticsSection
+          title="Tasks right now"
+          data-testid="analytics-tasks-now"
+          query={statusCounts}
+          error="Failed to load task counts."
+          loading={<StatRowSkeleton count={3} columns={3} />}
+        >
+          {statusCounts.data && (
+            <StatRow
+              aria-label="Tasks right now"
+              columns={3}
+              stats={(["backlog", "in_progress", "done"] as const).map((status) => ({
+                key: status,
+                label: STATUS_LABELS[status],
+                value: statusCounts.data.statuses.find((s) => s.status === status)?.count ?? 0,
+                "data-testid": `analytics-stat-${status.replace("_", "-")}`,
+              }))}
+            />
+          )}
+        </AnalyticsSection>
+        <AnalyticsSection
+          title="Task Throughput"
+          data-testid="analytics-throughput"
+          query={throughput}
+          error="Failed to load task throughput."
+          loading={<Skeleton className="h-48 w-full" />}
+        >
+          {throughput.data && <RoadmapThroughputChart points={throughput.data.points} />}
+        </AnalyticsSection>
       </div>
 
-      {/* Node Analytics */}
-      <Card className="p-4">
-        <SectionHeading as="h2" className="mb-4">Node Executions</SectionHeading>
-        {nodesLoading ? (
-          <Skeleton className="h-32 w-full" />
-        ) : nodes ? (
-          <NodeTable nodes={nodes.nodes} />
-        ) : null}
-      </Card>
-
-      {/* Roadmap Analytics */}
-      <Card className="p-4">
-        <SectionHeading as="h2" className="mb-4">Roadmap</SectionHeading>
-        <div className="grid gap-6 lg:grid-cols-2">
-          {/* Status Counts */}
-          <div className="min-w-0">
-            <SectionHeading as="h3" className="mb-3">Tasks by Status</SectionHeading>
-            {statusCountsLoading ? (
-              <div className="grid grid-cols-3 gap-3">
-                {Array.from({ length: 3 }).map((_, i) => (
-                  <Card key={i} className="p-3">
-                    <Skeleton className="mb-2 h-3 w-16" />
-                    <Skeleton className="h-6 w-10" />
-                  </Card>
-                ))}
-              </div>
-            ) : statusCounts ? (
-              <div className="grid grid-cols-3 gap-3">
-                {(["backlog", "in_progress", "done"] as const).map((status) => {
-                  const entry = statusCounts.statuses.find((s) => s.status === status);
-                  return (
-                    <StatCard
-                      key={status}
-                      title={STATUS_LABELS[status]}
-                      value={entry?.count ?? 0}
-                    />
-                  );
-                })}
-              </div>
-            ) : null}
-          </div>
-
-          {/* Throughput Chart */}
-          <div className="min-w-0">
-            <SectionHeading as="h3" className="mb-3">Task Throughput</SectionHeading>
-            {throughputLoading ? (
-              <Skeleton className="h-48 w-full" />
-            ) : throughput ? (
-              <RoadmapThroughputChart points={throughput.points} />
-            ) : null}
-          </div>
-        </div>
-      </Card>
+      <UsageDashboard enterIndex={6} />
     </PageShell>
   );
 }

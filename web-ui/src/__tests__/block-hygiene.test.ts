@@ -5,6 +5,7 @@ import {
   ACCEPTED_BUTTON_EXCEPTIONS,
   ACCEPTED_DND_EXCEPTIONS,
   ACCEPTED_FOCUS_EXCEPTIONS,
+  ACCEPTED_TABLE_EXCEPTIONS,
   findBlockCopies,
   scanBlockSource,
 } from "./block-hygiene";
@@ -218,6 +219,40 @@ describe("scanBlockSource self-tests", () => {
     ]);
     expect(scanBlockSource("src/components/ui/Board.tsx", '<label htmlFor="x" />')).toEqual([
       expect.objectContaining({ recipe: "raw-label" }),
+    ]);
+  });
+});
+
+describe("the raw-table rule", () => {
+  const other = "src/components/Other.tsx";
+
+  it("flags a raw table in another file", () => {
+    expect(scanBlockSource(other, '<table className="w-full">')).toEqual([
+      expect.objectContaining({ recipe: "raw-table", line: 1 }),
+    ]);
+  });
+
+  it("flags a raw table whose attributes wrap, and ignores a comment naming one", () => {
+    expect(scanBlockSource(other, "<table\n  className=\"w-full\"\n>")).toEqual([
+      expect.objectContaining({ recipe: "raw-table", line: 1 }),
+    ]);
+    expect(scanBlockSource(other, "// a native <table> scrolls its page")).toEqual([]);
+    expect(scanBlockSource(other, "<TableBody>")).toEqual([]);
+  });
+
+  it("the two files that define tables skip it, but every other rule still runs there", () => {
+    for (const file of ["src/components/ui/table.tsx", "src/components/ui/MarkdownViewer.tsx"]) {
+      expect(scanBlockSource(file, "<table>")).toEqual([]);
+      expect(scanBlockSource(file, "<button>Go</button>")).toEqual([
+        expect.objectContaining({ recipe: "raw-button" }),
+      ]);
+    }
+  });
+
+  it("the allowlist is exactly those two files", () => {
+    expect(ACCEPTED_TABLE_EXCEPTIONS.map((e) => e.file).sort()).toEqual([
+      "src/components/ui/MarkdownViewer.tsx",
+      "src/components/ui/table.tsx",
     ]);
   });
 });

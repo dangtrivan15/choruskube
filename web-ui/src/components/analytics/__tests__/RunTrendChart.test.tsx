@@ -1,8 +1,20 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { screen } from "@testing-library/react";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import RunTrendChart from "@/components/analytics/RunTrendChart";
 import type { RunTrendPoint } from "@/lib/types";
+
+// Records what the chart hands Recharts; happy-dom measures 0, so the real chart draws nothing to read.
+const seen = vi.hoisted(() => ({} as Record<string, Record<string, unknown>>));
+vi.mock("recharts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("recharts")>();
+  const record = (name: string) =>
+    function Recorder(props: Record<string, unknown>) {
+      seen[name] = props;
+      return <>{props.children as React.ReactNode}</>;
+    };
+  return { ...actual, ResponsiveContainer: record("ResponsiveContainer"), AreaChart: record("AreaChart"), Tooltip: record("Tooltip") };
+});
 
 function makePoint(overrides: Partial<RunTrendPoint> = {}): RunTrendPoint {
   return {
@@ -38,5 +50,11 @@ describe("RunTrendChart", () => {
 
     expect(screen.queryByText("No run data for this period")).not.toBeInTheDocument();
     expect(screen.getByTestId("run-trend-chart")).toBeInTheDocument();
+  });
+
+  it("the hover cursor is a wash line, with no band fill", () => {
+    renderWithProviders(<RunTrendChart points={[makePoint()]} />);
+
+    expect(seen.Tooltip.cursor).toEqual({ stroke: "var(--wash-strong)" });
   });
 });

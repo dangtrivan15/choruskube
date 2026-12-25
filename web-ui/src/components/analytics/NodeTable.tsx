@@ -1,6 +1,9 @@
 import type { NodeAnalytics } from "@/lib/types";
-import TruncatedText from "@/components/ui/TruncatedText";
+import { formatNodeLabel } from "@/lib/nodeLabel";
+import EmptyState from "@/components/ui/EmptyState";
 import StatusDot from "@/components/ui/StatusDot";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import TruncatedText from "@/components/ui/TruncatedText";
 
 interface NodeTableProps {
   nodes: NodeAnalytics[];
@@ -9,48 +12,48 @@ interface NodeTableProps {
 export default function NodeTable({ nodes }: NodeTableProps) {
   if (nodes.length === 0) {
     return (
-      <div className="flex h-32 items-center justify-center text-sm text-muted-foreground">
-        No node execution data for this period
-      </div>
+      <EmptyState
+        variant="inline"
+        title="No node execution data for this period"
+        className="flex h-32 items-center justify-center"
+      />
     );
   }
 
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b text-left text-muted-foreground">
-            <th className="pb-2 pr-4 font-medium">Node</th>
-            <th className="pb-2 pr-4 text-right font-medium">Executions</th>
-            <th className="pb-2 pr-4 text-right font-medium">
-              <span className="inline-flex items-center gap-1">
-                <StatusDot tone="success" />
-                Completed
-              </span>
-            </th>
-            <th className="pb-2 pr-4 text-right font-medium">
-              <span className="inline-flex items-center gap-1">
-                <StatusDot tone="error" />
-                Failed
-              </span>
-            </th>
-            <th className="pb-2 text-right font-medium">Success Rate</th>
-          </tr>
-        </thead>
-        <tbody>
-          {nodes.map((n) => (
-            <tr key={n.label} className="border-b last:border-0">
-              <td className="py-2 pr-4 font-medium max-w-xs">
-                <TruncatedText>{n.label}</TruncatedText>
-              </td>
-              <td className="py-2 pr-4 text-right tabular-nums">{n.executionCount}</td>
-              <td className="py-2 pr-4 text-right tabular-nums text-foreground">{n.completedCount}</td>
-              <td className="py-2 pr-4 text-right tabular-nums text-foreground">{n.failedCount}</td>
-              <td className="py-2 text-right tabular-nums">{n.successRate.toFixed(1)}%</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Node</TableHead>
+          <TableHead className="text-right">Executions</TableHead>
+          <TableHead className="text-right">
+            <span className="inline-flex items-center gap-1">
+              <StatusDot tone="success" />
+              Completed
+            </span>
+          </TableHead>
+          <TableHead className="text-right">
+            <span className="inline-flex items-center gap-1">
+              <StatusDot tone="error" />
+              Failed
+            </span>
+          </TableHead>
+          <TableHead className="text-right">Success Rate</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {nodes.map((r) => (
+          <TableRow key={r.label}>
+            <TableCell className="max-w-xs font-medium">
+              <TruncatedText>{formatNodeLabel(r.label)}</TruncatedText>
+            </TableCell>
+            <TableCell className="text-right tabular-nums">{r.executionCount}</TableCell>
+            <TableCell className="text-right tabular-nums">{r.completedCount}</TableCell>
+            <TableCell className="text-right tabular-nums">{r.failedCount}</TableCell>
+            <TableCell className="text-right tabular-nums">{r.successRate.toFixed(1)}%</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
   );
 }

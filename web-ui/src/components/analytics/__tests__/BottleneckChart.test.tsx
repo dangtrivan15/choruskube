@@ -1,8 +1,26 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen } from "@testing-library/react";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import BottleneckChart from "@/components/analytics/BottleneckChart";
 import type { BottleneckNode } from "@/lib/types";
+
+// Records what the chart hands Recharts; happy-dom measures 0, so the real chart draws nothing to read.
+const seen = vi.hoisted(() => ({} as Record<string, Record<string, unknown>>));
+vi.mock("recharts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("recharts")>();
+  const record = (name: string) =>
+    function Recorder(props: Record<string, unknown>) {
+      seen[name] = props;
+      return <>{props.children as React.ReactNode}</>;
+    };
+  return {
+    ...actual,
+    ResponsiveContainer: record("ResponsiveContainer"),
+    BarChart: record("BarChart"),
+    XAxis: record("XAxis"),
+    Tooltip: record("Tooltip"),
+  };
+});
 
 function makeBottleneck(overrides: Partial<BottleneckNode> = {}): BottleneckNode {
   return {
@@ -59,5 +77,32 @@ describe("BottleneckChart", () => {
     expect(
       screen.queryByText("No bottleneck data for this period"),
     ).not.toBeInTheDocument();
+  });
+
+  describe("what it hands the chart", () => {
+    beforeEach(() => {
+      for (const key of Object.keys(seen)) delete seen[key];
+    });
+
+    it("rows are the ten slowest, each named in words", () => {
+      const data = Array.from({ length: 12 }, (_, i) =>
+        makeBottleneck({ label: i === 0 ? "approve_spec_and_plan" : `node_${i}` }),
+      );
+      renderWithProviders(<BottleneckChart bottlenecks={data} />);
+
+      const rows = seen.BarChart.data as BottleneckNode[];
+      expect(rows).toHaveLength(10);
+      expect(rows[0].label).toBe("Approve Spec And Plan");
+    });
+
+    it("durations read through the shared formatter, on the axis and in the tooltip", () => {
+      renderWithProviders(<BottleneckChart bottlenecks={[makeBottleneck()]} />);
+
+      const tooltip = seen.Tooltip.formatter as (value: unknown) => string;
+      const axis = seen.XAxis.tickFormatter as (value: number) => string;
+      expect(tooltip(125)).toBe("2.1m");
+      expect(tooltip(7200)).toBe("2.0h");
+      expect(axis(45)).toBe("45s");
+    });
   });
 });
