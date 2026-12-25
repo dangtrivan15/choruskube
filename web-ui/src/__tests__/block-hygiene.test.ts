@@ -69,6 +69,7 @@ describe("scanBlockSource self-tests", () => {
       "src/components/ui/EmptyState.tsx",
       "src/components/ui/ListRow.tsx",
       "src/components/ui/ListState.tsx",
+      "src/components/ui/PagedList.tsx",
       "src/components/ui/SectionHeading.tsx",
       "src/components/ui/checkbox.tsx",
       "src/components/ui/dialog.tsx",
@@ -85,13 +86,16 @@ describe("scanBlockSource self-tests", () => {
     ["list-row", '<li className="rounded-lg p-3 hover:bg-wash" />'],
     ["hand-card", '<div className="rounded-lg border bg-card p-4" />'],
     ["hand-card", '<div className="rounded-lg border bg-popover" />'],
-    ["hand-card", '<div className="rounded-md border bg-muted/30 p-3" />'],
     ["motion-clash", 'cn("pressable transition-colors")'],
     ["motion-clash", '<div className="hover-lift transition-transform" />'],
     ["motion-clash", '<div className="hover-lift pressable" />'],
     ["back-link", '<ArrowLeft className="size-4" />'],
     ["raw-button", '<button type="button">'],
     ["raw-button", "  <button"],
+    ["relative-time", "<span>{formatDistanceToNow(d)}</span>"],
+    ["outlined-box", '<div className="space-y-2 rounded-md border p-3" />'],
+    ["outlined-box", '<div className="rounded-md border p-2" />'],
+    ["paged-list", '<div className="mt-4 flex-1 overflow-y-auto" />'],
   ])("flags the %s rule in %s", (recipe, source) => {
     expect(scanBlockSource(other, source)).toEqual([expect.objectContaining({ recipe, line: 1 })]);
   });
@@ -112,8 +116,22 @@ describe("scanBlockSource self-tests", () => {
     ["a lift beside no transition", '<div className="hover-lift p-4" />'],
     ["a transition beside no motion class", '<div className="transition-colors hover:bg-wash" />'],
     ["a label that only starts like a button", "<buttonGroup />"],
+    ["a relative time that names its base", "<span>{formatDistance(d, now)}</span>"],
+    ["a comment naming the live clock call", "// not formatDistanceToNow( here"],
+    ["a rounded border with row padding", '<div className="rounded-md border px-2 py-1" />'],
   ])("does not flag %s", (_name, source) => {
     expect(scanBlockSource(other, source)).toEqual([]);
+  });
+
+  it("reports a muted outlined box as both a hand card and an outlined box", () => {
+    const found = scanBlockSource(other, '<div className="rounded-md border bg-muted/30 p-3" />');
+    expect(found.map((f) => f.recipe).sort()).toEqual(["hand-card", "outlined-box"]);
+  });
+
+  it("lets PagedList define the paged-list region and nothing else", () => {
+    const source = '<div className="mt-4 flex-1 overflow-y-auto" />';
+    expect(scanBlockSource("src/components/ui/PagedList.tsx", source)).toEqual([]);
+    expect(scanBlockSource(other, source)).toHaveLength(1);
   });
 
   it("skips a commented line for the focus rule too", () => {
