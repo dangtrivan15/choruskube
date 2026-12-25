@@ -80,6 +80,18 @@ test.describe("Roadmap Milestones", () => {
     await api.deleteEpic(untaggedEpic.id);
   });
 
+  test("the Milestones page names the Roadmap above its title and links back to it", async ({
+    milestonesPage,
+    page,
+  }) => {
+    await milestonesPage.goto();
+    await expect(milestonesPage.heading).toHaveText("Milestones");
+
+    await page.getByTestId("milestones-breadcrumb-roadmap").click();
+
+    await expect(page).toHaveURL(/\/roadmap(\?.*)?$/);
+  });
+
   test("assigns and clears a Milestone from the Create/Edit Epic dialogs", async ({
     roadmapPage,
     api,

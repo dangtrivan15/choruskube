@@ -290,3 +290,158 @@ test.describe("Run detail — phone", () => {
     expect(overflow).toBeLessThanOrEqual(1);
   });
 });
+
+function pageOf<T>(content: T[]) {
+  return {
+    content,
+    totalElements: content.length,
+    totalPages: 1,
+    size: 20,
+    number: 0,
+    first: true,
+    last: true,
+    empty: content.length === 0,
+  };
+}
+
+function mockedRun(overrides: Record<string, unknown>) {
+  const now = new Date().toISOString();
+  return {
+    id: "00000000-0000-0000-0000-000000000000",
+    graphTemplateId: "00000000-0000-0000-0000-0000000000aa",
+    templateName: "e2e-linear-pipeline",
+    name: null,
+    status: "completed",
+    startedAt: now,
+    completedAt: now,
+    createdAt: now,
+    autopilotId: null,
+    softwareProject: null,
+    storySpecVersion: null,
+    story: null,
+    ...overrides,
+  };
+}
+
+const LONG_STORY_TITLE =
+  "Make the story run list read as the story it belongs to even when the title runs well past a phone";
+const LONG_PROJECT = "p".repeat(80);
+
+test.describe("Run list — phone", () => {
+  test.use({ viewport: { width: 375, height: 812 } });
+
+  test("the run list keeps every row inside the viewport and truncates long titles", async ({ page, runListPage }) => {
+    const runs = [
+      mockedRun({
+        id: "00000000-0000-0000-0000-000000000001",
+        name: `Story run: ${LONG_STORY_TITLE}`,
+        status: "awaiting_human",
+        story: { id: "s1", title: LONG_STORY_TITLE, epicId: "e1", epicTitle: "Epic" },
+      }),
+      mockedRun({
+        id: "00000000-0000-0000-0000-000000000002",
+        name: "Run with an unbreakable project",
+        status: "running",
+        autopilotId: "00000000-0000-0000-0000-0000000000bb",
+        softwareProject: { id: "sp1", type: "repo_group", name: LONG_PROJECT },
+      }),
+      mockedRun({ id: "00000000-0000-0000-0000-000000000003", name: "plain" }),
+    ];
+    await page.route("**/api/v1/runs?**", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(pageOf(runs)) }),
+    );
+
+    await runListPage.goto();
+    await expect(page.getByTestId("run-row")).toHaveCount(3);
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+
+    const rights = await page.getByTestId("run-row").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().right));
+    for (const right of rights) expect(right).toBeLessThanOrEqual(375);
+
+    const storyTitle = page.locator('[data-run-id="00000000-0000-0000-0000-000000000001"] [data-testid="run-row-title"]');
+    await expect(storyTitle).toHaveText(LONG_STORY_TITLE);
+    const truncated = await storyTitle.evaluate((el) => el.scrollWidth > el.clientWidth);
+    expect(truncated).toBe(true);
+  });
+});
+
+test.describe("Run list — desktop", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("the run list scrolls inside itself and settles after its rise", async ({ page, runListPage }) => {
+    const runs = Array.from({ length: 30 }, (_, i) =>
+      mockedRun({
+        id: `00000000-0000-0000-0000-${String(i + 1).padStart(12, "0")}`,
+        name: `scroll run ${i + 1}`,
+      }),
+    );
+    await page.route("**/api/v1/runs?**", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(pageOf(runs)) }),
+    );
+
+    await runListPage.goto();
+    await expect(page.getByTestId("run-row")).toHaveCount(30);
+
+    const region = await page.getByTestId("run-list-table").evaluate((el) => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    }));
+    expect(region.scrollHeight).toBeGreaterThan(region.clientHeight);
+    const doc = await page.evaluate(() => ({
+      scrollHeight: document.documentElement.scrollHeight,
+      innerHeight: window.innerHeight,
+    }));
+    expect(doc.scrollHeight).toBeLessThanOrEqual(doc.innerHeight + 1);
+
+    const shell = page.locator("[data-slot=page-shell]");
+    await expect.poll(() => shell.getAttribute("data-page-enter")).toBe("done");
+    const names = await page.getByTestId("run-row").evaluateAll((els) => els.map((el) => getComputedStyle(el).animationName));
+    expect(names).toHaveLength(30);
+    expect(names.every((n) => n === "none")).toBe(true);
+  });
+});
+
+test.describe("Approvals — phone", () => {
+  test.use({ viewport: { width: 375, height: 812 } });
+
+  test("a gate card stays inside the viewport with its label in words and its buttons stacked", async ({
+    page,
+    approvalsPage,
+  }) => {
+    const gate = {
+      nodeExecutionId: "00000000-0000-0000-0000-0000000000c1",
+      runId: "00000000-0000-0000-0000-0000000000c2",
+      runStatus: "awaiting_human",
+      runName: "r".repeat(90),
+      nodeLabel: "approve_plan",
+      iteration: 2,
+      timeoutSeconds: null,
+      waitingSince: new Date().toISOString(),
+      status: "awaiting_human",
+      predecessorOutputs: [],
+      requiredArtifacts: null,
+      candidateBreakdown: null,
+    };
+    await page.route("**/api/v1/pending-gates?**", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(pageOf([gate])) }),
+    );
+
+    await approvalsPage.goto();
+    const card = approvalsPage.cardFor("approve_plan");
+    await expect(card).toBeVisible();
+    await expect(card.getByTestId("gate-card-title")).toHaveText("Approve Plan");
+
+    const right = await card.evaluate((el) => el.getBoundingClientRect().right);
+    expect(right).toBeLessThanOrEqual(375);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+
+    const approve = await card.getByTestId("gate-card-approve-button").boundingBox();
+    const reject = await card.getByTestId("gate-card-reject-button").boundingBox();
+    expect(approve).not.toBeNull();
+    expect(reject).not.toBeNull();
+    expect(Math.abs(approve!.x - reject!.x)).toBeLessThanOrEqual(1);
+  });
+});

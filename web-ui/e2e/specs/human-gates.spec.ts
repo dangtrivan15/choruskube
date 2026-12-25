@@ -30,7 +30,7 @@ test.describe("Human Gates", () => {
   }) => {
     await gateCard(approvalsPage, parkedGateRun.name!);
     await expect(approvalsPage.pendingBadge).toBeVisible();
-    await expect(approvalsPage.pendingBadge).toContainText("pending");
+    await expect(approvalsPage.pendingBadge).toContainText("awaiting approval");
   });
 
   test("human gate in run monitor shows approve/reject buttons", async ({
@@ -184,7 +184,7 @@ test.describe("Human Gates", () => {
       await approvalsPage.goto();
       await approvalsPage.waitForGateCards();
 
-      const card = approvalsPage.gateCards.filter({ hasText: "approve_spec_and_plan" });
+      const card = approvalsPage.cardFor("approve_spec_and_plan");
       await expect(card.getByTestId("gate-card-approve-button")).toBeVisible();
       await expect(card.getByTestId("gate-card-rereview-button")).toBeVisible();
       await expect(card.getByTestId("gate-card-redraft-button")).toBeVisible();
