@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { ListRow } from "@/components/ui/ListRow";
 import { ListState, listStatus } from "@/components/ui/ListState";
 import { Skeleton } from "@/components/ui/skeleton";
+import { runTitle } from "@/lib/runTitle";
 import type { RunSummary } from "@/lib/types";
 
 interface Props {
@@ -51,7 +52,7 @@ export default function TaskRunHistoryList({ runs, isLoading, isError = false, o
                   className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
                 >
                   <ExternalLink className="size-3.5" />
-                  {run.name ?? run.templateName}
+                  {runTitle(run)}
                 </Link>
                 <div className="mt-1 text-xs text-muted-foreground">
                   <RelativeTime date={run.createdAt} />
