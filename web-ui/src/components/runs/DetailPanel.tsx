@@ -11,7 +11,7 @@ import { statusBadgeClass } from "@/lib/statusColors";
 import { useRetryNode } from "@/hooks/useRuns";
 import { retryTarget } from "@/lib/runActions";
 import Authorized from "@/components/Authorized";
-import { formatNodeLabel } from "./DagNode";
+import { formatNodeLabel } from "@/lib/nodeLabel";
 import ExecutionLogs from "./ExecutionLogs";
 import HumanGatePanel from "./HumanGatePanel";
 import FinalizingPanel from "./FinalizingPanel";

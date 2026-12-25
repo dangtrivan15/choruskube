@@ -27,9 +27,9 @@ export const ELK_NODE_WIDTH = 160;
 export const ELK_NODE_HEIGHT = 64;
 
 /** Width the edge-state glyph adds to a label in a snapshot that declares kinds. */
-const STATE_GLYPH_RESERVE = 12;
+const STATE_GLYPH_RESERVE = 15;
 /** Width of the label slot a glyph-only (condition-less) edge reserves. */
-const GLYPH_LABEL_WIDTH = 14;
+const GLYPH_LABEL_WIDTH = 18;
 /** Clear space between the rightmost drawn element and the Supervisor. */
 const HUB_GAP = 64;
 /** How far the escalate and re-route lanes sit left of the Supervisor. */
@@ -44,13 +44,13 @@ const HUB_ROW_GAP = 48;
 
 /**
  * Conservative width estimate for an edge-condition label, in pixels.
- * Sized for the DagEdge label rendering (9 px font + 6 px horizontal padding
- * × 2 + 2 px border × 2). Drives the minimum inter-layer gap, so keep this in
+ * Sized for the DagEdge label rendering (11 px font at 0.6 em per character,
+ * 4 px horizontal padding × 2, no border). Drives the minimum inter-layer gap, so keep this in
  * lockstep with the actual rendered label width — too small and labels overlap
  * neighbor edges; too large and the DAG stretches needlessly wide.
  */
 function estimateLabelWidth(text: string): number {
-  return Math.ceil(text.length * 5.4) + 14;
+  return Math.ceil(text.length * 6.6) + 8;
 }
 
 const elk = new ELK();

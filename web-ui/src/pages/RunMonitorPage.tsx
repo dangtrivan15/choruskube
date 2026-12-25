@@ -31,7 +31,7 @@ import { classifyActiveNodes, pickFocusNode, attentionKind } from "@/lib/runFocu
 import { pendingStamp } from "@/lib/gateStamps";
 import { runTitle } from "@/lib/runTitle";
 import { cn } from "@/lib/utils";
-import { formatNodeLabel } from "@/components/runs/DagNode";
+import { formatNodeLabel } from "@/lib/nodeLabel";
 import type { RunResponse } from "@/lib/types";
 
 /** The `?node=` value, valid only when it names a node in the run's current snapshot. */
@@ -80,6 +80,18 @@ export default function RunMonitorPage() {
     maxWidth: 600,
     storageKey: "detail-panel-width",
   });
+
+  // The fit leaves the panel's width plus its 14px inset and 14px of clear space. A drag holds the
+  // inset it started with and the graph re-fits once, instantly, when it ends.
+  const liveFitInset = isDocked && panel.open ? resize.width + 28 : 0;
+  const [dragStartInset, setDragStartInset] = useState<number | null>(null);
+  const dragging = resize.isDragging;
+  useEffect(() => {
+    setDragStartInset(dragging ? liveFitInset : null);
+    // Sampled when the drag starts or ends, not on each width the drag passes through.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dragging]);
+  const fitInsetRight = dragging && dragStartInset !== null ? dragStartInset : liveFitInset;
 
   // `quiet` is the auto-focus on load: it never takes focus, but motion still follows the last input.
   function select(nodeId: string | null, quiet = false) {
@@ -221,6 +233,9 @@ export default function RunMonitorPage() {
           focusNodeId={focusNodeId}
           compact={isMobile}
           viewportKey={run.id}
+          fitInsetRight={fitInsetRight}
+          animateRefit={!panel.instant && dragStartInset === null}
+          enterMotion
         />
         <SidePanel
           docked={isDocked}

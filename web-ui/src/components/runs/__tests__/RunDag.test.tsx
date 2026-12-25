@@ -54,7 +54,7 @@ vi.mock("@xyflow/react", () => {
         className?: string;
         sourceHandle?: string;
         targetHandle?: string;
-        data?: { kind?: string | null; state?: string | null };
+        data?: { kind?: string | null; state?: string | null; isActive?: boolean; isFlowing?: boolean };
       }[];
       nodeTypes: Record<string, ComponentType<{ id: string; data: unknown; selected: boolean }>>;
       onNodeClick?: (event: unknown, node: { id: string }) => void;
@@ -93,6 +93,8 @@ vi.mock("@xyflow/react", () => {
             data-target-handle={e.targetHandle}
             data-kind={e.data?.kind ?? undefined}
             data-state={e.data?.state ?? undefined}
+            data-active={String(e.data?.isActive ?? false)}
+            data-flowing={String(e.data?.isFlowing ?? false)}
             className={["react-flow__edge", e.className].filter(Boolean).join(" ")}
           />
         ))}
@@ -100,7 +102,6 @@ vi.mock("@xyflow/react", () => {
       </div>
     ),
     Controls: () => null,
-    Background: () => null,
     MarkerType: { ArrowClosed: "arrowclosed" },
     Handle: ({ type, id }: { type: string; id?: string }) => (
       <div data-testid={id ? `handle-${id}` : `handle-${type}`} />
@@ -322,9 +323,17 @@ function exec(templateNodeId: string, overrides: Partial<NodeExecutionResponse> 
   return makeExecution({ templateNodeId, status: "completed", ...overrides });
 }
 
-function dag(run: RunResponse, props: { selectedNodeId?: string | null; onNodeSelect?: () => void } = {}) {
+function dag(
+  run: RunResponse,
+  props: { selectedNodeId?: string | null; onNodeSelect?: () => void; enterMotion?: boolean } = {},
+) {
   return (
-    <RunDag run={run} onNodeSelect={props.onNodeSelect ?? vi.fn()} selectedNodeId={props.selectedNodeId} />
+    <RunDag
+      run={run}
+      onNodeSelect={props.onNodeSelect ?? vi.fn()}
+      selectedNodeId={props.selectedNodeId}
+      enterMotion={props.enterMotion}
+    />
   );
 }
 
@@ -427,6 +436,55 @@ describe("RunDag — Supervisor and End rendering", () => {
     expect(await screen.findByTestId("mock-node-supervisor")).toBeInTheDocument();
     expect(screen.getByTestId("run-dag-container")).toHaveAttribute("data-elk-fallback", "true");
     consoleError.mockRestore();
+  });
+});
+
+describe("RunDag — motion", () => {
+  const edgeId = `rf__edge-${elkEdgeId(START_ID, CODE_REVIEW_ID, null)}`;
+  const flowing = async (targetStatus: string) => {
+    const run = runOf(snapshotWithoutSupervisor(), {
+      nodeExecutions: [
+        exec(START_ID, { traversedEdgeIds: ["e1"] }),
+        makeExecution({ templateNodeId: CODE_REVIEW_ID, status: targetStatus }),
+      ],
+    });
+    renderWithProviders(dag(run));
+    await waitForGraphReady();
+    return screen.getByTestId(edgeId);
+  };
+
+  it.each(["running", "finalizing"])("a fired edge into a %s node flows", async (status) => {
+    const edge = await flowing(status);
+    expect(edge).toHaveAttribute("data-active", "true");
+    expect(edge).toHaveAttribute("data-flowing", "true");
+  });
+
+  it("an awaiting_human target is active, not flowing", async () => {
+    const edge = await flowing("awaiting_human");
+    expect(edge).toHaveAttribute("data-active", "true");
+    expect(edge).toHaveAttribute("data-flowing", "false");
+  });
+
+  it("an edge that did not fire into a running node does not flow", async () => {
+    const run = runOf(snapshotWithoutSupervisor(), {
+      nodeExecutions: [exec(START_ID), makeExecution({ templateNodeId: CODE_REVIEW_ID, status: "running" })],
+    });
+    renderWithProviders(dag(run));
+    await waitForGraphReady();
+    expect(screen.getByTestId(edgeId)).toHaveAttribute("data-flowing", "false");
+  });
+
+  it("enterMotion numbers nodes from 2", async () => {
+    renderWithProviders(dag(runOf(snapshotWithoutSupervisor()), { enterMotion: true }));
+    await waitForGraphReady();
+    const nodes = screen.getAllByTestId("dag-node");
+    expect(nodes.map((n) => n.style.getPropertyValue("--enter-i"))).toEqual(["2", "3"]);
+  });
+
+  it("no enterMotion leaves nodes still", async () => {
+    renderWithProviders(dag(runOf(snapshotWithoutSupervisor())));
+    await waitForGraphReady();
+    for (const n of screen.getAllByTestId("dag-node")) expect(n.className).not.toContain("motion-enter");
   });
 });
 

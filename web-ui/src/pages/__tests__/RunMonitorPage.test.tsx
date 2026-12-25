@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { render } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -30,6 +30,7 @@ vi.mock("@/hooks/useMediaQuery", () => ({
 // tests can simulate a node click and inspect viewportKey/focusNodeId/etc.
 // without exercising ELK/React-Flow at all.
 // ---------------------------------------------------------------------------
+const fitRenders: Array<{ inset: number | undefined; animate: boolean | undefined }> = [];
 vi.mock("@/components/runs/RunDag", () => ({
   default: (props: {
     run: RunResponse;
@@ -38,13 +39,21 @@ vi.mock("@/components/runs/RunDag", () => ({
     focusNodeId?: string | null;
     compact?: boolean;
     viewportKey?: string;
-  }) => (
+    fitInsetRight?: number;
+    animateRefit?: boolean;
+    enterMotion?: boolean;
+  }) => {
+    fitRenders.push({ inset: props.fitInsetRight, animate: props.animateRefit });
+    return (
     <div
       data-testid="rundag-stub"
       data-selected={props.selectedNodeId ?? ""}
       data-focus={props.focusNodeId ?? ""}
       data-compact={props.compact ? "true" : "false"}
       data-viewport-key={props.viewportKey ?? ""}
+      data-fit-inset={String(props.fitInsetRight ?? "")}
+      data-animate-refit={String(props.animateRefit ?? "")}
+      data-enter-motion={String(props.enterMotion ?? false)}
     >
       {props.run.graphSnapshot?.nodes.map((n) => (
         <button key={n.template_node_id} onClick={() => props.onNodeSelect(n.template_node_id)}>
@@ -53,7 +62,8 @@ vi.mock("@/components/runs/RunDag", () => ({
       ))}
       <button onClick={() => props.onNodeSelect(null)}>deselect-pane</button>
     </div>
-  ),
+    );
+  },
 }));
 
 // ---------------------------------------------------------------------------
@@ -222,6 +232,64 @@ beforeEach(() => {
   mockError = null;
   mockKeyboard = false;
   mockGateStamps = [];
+});
+
+describe("RunMonitorPage graph fit", () => {
+  const graphRun = () =>
+    makeRun({
+      graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
+      nodeExecutions: [makeExecution({ templateNodeId: "a", status: "completed" })],
+    });
+  const stub = () => screen.getByTestId("rundag-stub");
+
+  beforeEach(() => {
+    fitRenders.length = 0;
+    localStorage.clear();
+    Element.prototype.setPointerCapture ??= () => {};
+  });
+
+  it("the docked panel's width plus 28 is the graph's right inset, and 0 while hidden", async () => {
+    const user = userEvent.setup();
+    mockRun = graphRun();
+    renderPage();
+    expect(stub()).toHaveAttribute("data-fit-inset", "358");
+    expect(stub()).toHaveAttribute("data-enter-motion", "true");
+
+    await user.click(screen.getByTestId("detail-panel-close-button"));
+    expect(stub()).toHaveAttribute("data-fit-inset", "0");
+    expect(stub()).toHaveAttribute("data-animate-refit", "true");
+
+    await user.click(screen.getByTestId("detail-panel-open-button"));
+    expect(stub()).toHaveAttribute("data-fit-inset", "358");
+  });
+
+  it("a keyboard open or close re-fits without animation", async () => {
+    const user = userEvent.setup();
+    mockRun = graphRun();
+    renderPage();
+    mockKeyboard = true;
+    await user.click(screen.getByTestId("detail-panel-close-button"));
+    expect(stub()).toHaveAttribute("data-animate-refit", "false");
+  });
+
+  it("holds the inset while the panel is dragged, then re-fits once, instantly", () => {
+    mockRun = graphRun();
+    renderPage();
+    const handle = screen.getByRole("separator");
+
+    fireEvent.pointerDown(handle, { clientX: 500, pointerId: 1 });
+    fireEvent.pointerMove(document, { clientX: 460 });
+    fireEvent.pointerMove(document, { clientX: 440 });
+    expect(stub()).toHaveAttribute("data-fit-inset", "358");
+
+    fitRenders.length = 0;
+    fireEvent.pointerUp(document);
+    expect(stub()).toHaveAttribute("data-fit-inset", "418");
+    // The render that carries the new inset is the one that must not animate; later renders keep it.
+    const refit = fitRenders.filter((r, i) => r.inset !== (fitRenders[i - 1]?.inset ?? 358));
+    expect(refit).toEqual([{ inset: 418, animate: false }]);
+    expect(new Set(fitRenders.map((r) => r.inset))).toEqual(new Set([418]));
+  });
 });
 
 describe("RunMonitorPage", () => {

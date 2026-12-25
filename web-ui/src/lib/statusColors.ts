@@ -183,11 +183,10 @@ export interface StatusColorTokens {
   border: string;
   text: string;
   tint: string;
-  tintStrong: string;
   borderSoft: string;
 }
 
 export function statusColorTokens(status: string): StatusColorTokens {
-  const { bg, border, text, tint, tintStrong, borderSoft } = STATUS_TONE_CLASSES[statusTone(status)];
-  return { bg, border, text, tint, tintStrong, borderSoft };
+  const { bg, border, text, tint, borderSoft } = STATUS_TONE_CLASSES[statusTone(status)];
+  return { bg, border, text, tint, borderSoft };
 }

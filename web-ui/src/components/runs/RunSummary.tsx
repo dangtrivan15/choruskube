@@ -8,7 +8,7 @@ import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import StoryTaskChecklist from "./StoryTaskChecklist";
 import PullRequestLinks from "./PullRequestLinks";
 import PromptViewerDialog from "./PromptViewerDialog";
-import { formatNodeLabel } from "./DagNode";
+import { formatNodeLabel } from "@/lib/nodeLabel";
 import { firstLinePreview } from "@/lib/textPreview";
 import { cn } from "@/lib/utils";
 import { roadmapLevelMeta } from "@/lib/roadmapLevel";

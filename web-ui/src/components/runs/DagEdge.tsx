@@ -6,6 +6,7 @@ import {
   type Edge,
 } from "@xyflow/react";
 import { getEdgeColor } from "@/lib/dagLayout";
+import { cn } from "@/lib/utils";
 import {
   edgeLabelText,
   edgeStateGlyph,
@@ -21,11 +22,13 @@ export interface DagEdgeData {
    * Colour-only signal. `"failed"` for traversed rejected/failed branches
    * (red), the target's status for the active running edge, otherwise
    * `"pending"` (muted grey). Decoupled from `isActive` so a running edge
-   * with a negative condition can render red *and* animate.
+   * with a negative condition can render red while it flows.
    */
   effectiveStatus: string;
   /** True when this edge is the most-recently-routed edge into an active node. */
   isActive: boolean;
+  /** The fired edge into a running or finalizing node: the only edge whose dash moves. */
+  isFlowing?: boolean;
   points?: ElkPoint[];
   labelPosition?: { x: number; y: number };
   kind?: EdgeKind | null;
@@ -84,6 +87,7 @@ function DagEdge({
   const effectiveStatus = data?.effectiveStatus ?? "pending";
   const color = getEdgeColor(effectiveStatus);
   const isActive = data?.isActive ?? false;
+  const isFlowing = data?.isFlowing ?? false;
   // Traversed-but-not-active negative branches render red — kept slightly more
   // opaque than the neutral mute so the colour signal isn't washed out.
   const isNegativeMuted = !isActive && effectiveStatus === "failed";
@@ -128,6 +132,7 @@ function DagEdge({
         id={id}
         path={edgePath}
         markerEnd={markerEnd}
+        className={isFlowing ? "motion-flow" : undefined}
         style={{
           stroke: color,
           // Active (running) edges dominate; everything else recedes into the
@@ -136,7 +141,6 @@ function DagEdge({
           // fades along with the line.
           strokeWidth: stroke.strokeWidth,
           strokeDasharray: stroke.strokeDasharray,
-          animation: isActive ? "dagEdgeDash 0.5s linear infinite" : undefined,
           opacity: isActive ? 1 : isNegativeMuted ? 0.5 : 0.3,
         }}
       />
@@ -150,7 +154,10 @@ function DagEdge({
               transform: `translate(-50%, -50%) translate(${labelPos.x}px,${labelPos.y}px)`,
               pointerEvents: "all",
             }}
-            className="nodrag nopan rounded-md border bg-background px-1.5 py-0.5 text-[9px] font-medium text-muted-foreground shadow-sm"
+            className={cn(
+              "nodrag nopan rounded-sm bg-card px-1 text-[11px] font-medium leading-4 text-muted-foreground",
+              kind === "send_back" && "italic",
+            )}
           >
             {labelText && <span>{labelText}</span>}
             {labelText && state && " "}

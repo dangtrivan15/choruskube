@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render } from "@testing-library/react";
 import type { RefObject } from "react";
 import DagViewportController from "../DagViewportController";
+import { VIEWPORT_DURATION_MS, VIEWPORT_EASE } from "@/lib/motion";
 
 interface MockInternalNode {
   measured: { width?: number; height?: number };
@@ -28,7 +29,15 @@ vi.mock("@xyflow/react", () => ({
   useStore: (selector: (s: typeof mockState) => unknown) => selector(mockState),
 }));
 
+let mockReducedMotion = false;
+vi.mock("@/lib/motion", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/motion")>()),
+  prefersReducedMotion: () => mockReducedMotion,
+}));
+
 interface RenderControllerProps {
+  insetRight?: number;
+  animateRefit?: boolean;
   resetKey?: string;
   focusNodeId?: string | null;
   compact?: boolean;
@@ -44,15 +53,30 @@ function renderController(props: RenderControllerProps = {}) {
       resetKey={props.resetKey ?? "run-1#topo-1"}
       focusNodeId={props.focusNodeId ?? null}
       compact={props.compact ?? false}
+      insetRight={props.insetRight}
+      animateRefit={props.animateRefit}
       userMovedRef={userMovedRef}
       onApplied={onApplied}
     />,
   );
-  return { ...utils, userMovedRef, onApplied };
+  const rerenderWith = (next: RenderControllerProps) =>
+    utils.rerender(
+      <DagViewportController
+        resetKey={next.resetKey ?? props.resetKey ?? "run-1#topo-1"}
+        focusNodeId={null}
+        compact={false}
+        insetRight={next.insetRight}
+        animateRefit={next.animateRefit}
+        userMovedRef={userMovedRef}
+        onApplied={onApplied}
+      />,
+    );
+  return { ...utils, userMovedRef, onApplied, rerenderWith };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockReducedMotion = false;
   mockState.width = 1000;
   mockState.height = 600;
   mockState.nodeLookup = measuredNodes("a", "b");
@@ -191,5 +215,58 @@ describe("DagViewportController", () => {
 
     expect(setViewport).not.toHaveBeenCalled();
     expect(onApplied).not.toHaveBeenCalled();
+  });
+
+  describe("insetRight", () => {
+    it("a new insetRight re-applies with the drawer easing when animated", () => {
+      const { rerenderWith } = renderController({ insetRight: 0, animateRefit: true });
+      expect(setViewport).toHaveBeenCalledTimes(1);
+      expect(setViewport.mock.calls[0][1]).toBeUndefined();
+
+      rerenderWith({ insetRight: 358, animateRefit: true });
+
+      expect(setViewport).toHaveBeenCalledTimes(2);
+      expect(setViewport.mock.calls[1][1]).toEqual({ duration: VIEWPORT_DURATION_MS, ease: VIEWPORT_EASE });
+      const first = setViewport.mock.calls[0][0] as { x: number };
+      const second = setViewport.mock.calls[1][0] as { x: number };
+      expect(second.x).toBeLessThan(first.x);
+    });
+
+    it("re-applies instantly when not animated, or under reduced motion", () => {
+      const { rerenderWith } = renderController({ insetRight: 0, animateRefit: false });
+      rerenderWith({ insetRight: 358, animateRefit: false });
+      expect(setViewport).toHaveBeenCalledTimes(2);
+      expect(setViewport.mock.calls[1][1]).toBeUndefined();
+
+      mockReducedMotion = true;
+      rerenderWith({ insetRight: 0, animateRefit: true });
+      expect(setViewport).toHaveBeenCalledTimes(3);
+      expect(setViewport.mock.calls[2][1]).toBeUndefined();
+    });
+
+    it("does not re-apply once the user moved the view", () => {
+      const { rerenderWith, userMovedRef } = renderController({ insetRight: 0, animateRefit: true });
+      userMovedRef.current = true;
+      rerenderWith({ insetRight: 358, animateRefit: true });
+      expect(setViewport).toHaveBeenCalledTimes(1);
+    });
+
+    it("a re-render with the same insetRight does not re-apply", () => {
+      const { rerenderWith } = renderController({ insetRight: 358, animateRefit: true });
+      rerenderWith({ insetRight: 358, animateRefit: true });
+      rerenderWith({ insetRight: 358, animateRefit: false });
+      expect(setViewport).toHaveBeenCalledTimes(1);
+    });
+
+    it("the first apply and a pane resize stay instant even when animateRefit is on", () => {
+      const { rerenderWith } = renderController({ insetRight: 358, animateRefit: true });
+      expect(setViewport.mock.calls[0][1]).toBeUndefined();
+
+      mockState.width = 1200;
+      rerenderWith({ insetRight: 358, animateRefit: true });
+      vi.advanceTimersByTime(150);
+      expect(setViewport).toHaveBeenCalledTimes(2);
+      expect(setViewport.mock.calls[1][1]).toBeUndefined();
+    });
   });
 });

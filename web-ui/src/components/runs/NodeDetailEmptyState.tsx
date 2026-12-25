@@ -1,6 +1,6 @@
 import { ListRow } from "@/components/ui/ListRow";
 import { classifyActiveNodes } from "@/lib/runFocus";
-import { formatNodeLabel } from "./DagNode";
+import { formatNodeLabel } from "@/lib/nodeLabel";
 import StoryTaskChecklist from "./StoryTaskChecklist";
 import { isStoryRun } from "@/lib/storyRuns";
 import type { RunResponse, SnapshotNode } from "@/lib/types";

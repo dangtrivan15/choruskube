@@ -1,7 +1,7 @@
 import { format, formatDistanceToNow } from "date-fns";
 import { Button } from "@/components/ui/button";
 import StatusCallout from "@/components/ui/StatusCallout";
-import { formatNodeLabel } from "./DagNode";
+import { formatNodeLabel } from "@/lib/nodeLabel";
 import { attentionKind, classifyActiveNodes, latestExecution } from "@/lib/runFocus";
 import { primaryRunAction } from "@/lib/runActions";
 import type { RunResponse } from "@/lib/types";

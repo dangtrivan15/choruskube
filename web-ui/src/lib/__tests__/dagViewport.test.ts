@@ -137,6 +137,30 @@ describe("computeInitialViewport", () => {
   });
 });
 
+describe("computeInitialViewport insetRight", () => {
+  const graph: Rect = { x: 100, y: 50, w: 600, h: 300 };
+
+  it("insetRight fits and centres the graph in the width left of it", () => {
+    const result = computeInitialViewport({ width: 1000, height: 600, graph, focus: null, compact: false, insetRight: 400 });
+    const usable = 600;
+    expect(result!.zoom).toBeCloseTo(Math.min((usable - 2 * PAD) / 600, (600 - 2 * PAD) / 300, FIT_MAX_ZOOM), 5);
+    expect(result!.x + (graph.x + graph.w / 2) * result!.zoom).toBeCloseTo(usable / 2, 5);
+    expect(result!.y + (graph.y + graph.h / 2) * result!.zoom).toBeCloseTo(300, 5);
+  });
+
+  it("insetRight 0 is today's fit", () => {
+    const base = computeInitialViewport({ width: 1000, height: 600, graph, focus: null, compact: false });
+    expect(computeInitialViewport({ width: 1000, height: 600, graph, focus: null, compact: false, insetRight: 0 })).toEqual(base);
+  });
+
+  it("compact ignores insetRight", () => {
+    const wide: Rect = { x: 0, y: 0, w: 2000, h: 1000 };
+    const focus: Rect = { x: 900, y: 400, w: 160, h: 64 };
+    const input = { width: 390, height: 844, graph: wide, focus, compact: true };
+    expect(computeInitialViewport({ ...input, insetRight: 200 })).toEqual(computeInitialViewport(input));
+  });
+});
+
 function clampToFitMax(zoom: number): number {
   return Math.min(FIT_MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
 }

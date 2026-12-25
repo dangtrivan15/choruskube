@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ReactFlow,
   Controls,
-  Background,
   MarkerType,
   type Node,
   type Edge,
@@ -40,6 +39,12 @@ interface RunDagProps {
    * the run id, so switching to a different run (even of the same template, hence the same
    * topology key) doesn't inherit the previous run's pan/zoom. */
   viewportKey?: string;
+  /** Px kept clear on the right of the fit, for the floating node panel. */
+  fitInsetRight?: number;
+  /** Eases a change of `fitInsetRight` instead of jumping. */
+  animateRefit?: boolean;
+  /** Nodes rise in after the page's own elements; the playground leaves it off. */
+  enterMotion?: boolean;
 }
 
 const nodeTypes = { dag: DagNode };
@@ -109,6 +114,9 @@ export default function RunDag({
   focusNodeId = null,
   compact = false,
   viewportKey = "",
+  fitInsetRight = 0,
+  animateRefit = false,
+  enterMotion = false,
 }: RunDagProps) {
   const snapshot = run.graphSnapshot;
 
@@ -157,7 +165,8 @@ export default function RunDag({
     // predates V55, or node still running) is treated as "no edges fired".
     const statusByNode = new Map<string, string>();
     const firedEdgesBySource = new Map<string, Set<string>>();
-    const flowNodes: Node<DagNodeData>[] = snapshot.nodes.map((sn) => {
+    const flowNodes: Node<DagNodeData>[] = snapshot.nodes.map((sn, snapshotIndex) => {
+      const enter = enterMotion ? { enterIndex: 2 + snapshotIndex } : {};
       const pos = layout.nodes.get(sn.template_node_id) ?? { x: 0, y: 0 };
       if (isEndNode(sn)) {
         // End never executes; it reports the run's outcome and is never a detail-panel target.
@@ -169,7 +178,7 @@ export default function RunDag({
           position: { x: pos.x, y: pos.y },
           selected: false,
           selectable: false,
-          data: { label: sn.label, executorType: sn.executor_type, status, iteration: 0, isEnd: true },
+          data: { label: sn.label, executorType: sn.executor_type, status, iteration: 0, isEnd: true, ...enter },
         };
       }
       const exec = findLatestExecution(run.nodeExecutions, sn.template_node_id);
@@ -189,6 +198,7 @@ export default function RunDag({
           status,
           iteration: exec?.iteration ?? 0,
           ...(isRoutingHub(sn) ? { isRoutingHub: true } : {}),
+          ...enter,
         },
       };
     });
@@ -225,13 +235,14 @@ export default function RunDag({
         const targetActive = activeNodeIds.has(se.target_node_id);
         const edgeFired = firedEdgesBySource.get(se.source_node_id)?.has(se.template_edge_id) ?? false;
         const isRunningEdge = targetActive && edgeFired;
+        const isFlowing = edgeFired && (targetStatus === "running" || targetStatus === "finalizing");
         const isNegative = NEGATIVE_EDGE_CONDITIONS.has(se.condition ?? "");
         // Colour rule:
         //   - fired + negative condition  → red (--status-error)
-        //   - fired + active target       → target's status colour (animated)
+        //   - fired + active target       → target's status colour
         //   - everything else             → muted neutral
-        // Animation (`isActive`) is independent of colour, so a fired edge
-        // whose condition is rejected/failed animates *in red*.
+        // `isActive` keeps the colour and weight of an edge into any active node; only
+        // `isFlowing` moves the dash.
         const effectiveStatus =
           edgeFired && isNegative ? "failed" : isRunningEdge ? targetStatus : "pending";
         const edge: Edge<DagEdgeData> = {
@@ -254,6 +265,7 @@ export default function RunDag({
             state,
             effectiveStatus,
             isActive: isRunningEdge,
+            isFlowing,
             points: route.points,
             labelPosition: route.label
               ? { x: route.label.x + route.label.width / 2, y: route.label.y + route.label.height / 2 }
@@ -264,7 +276,7 @@ export default function RunDag({
       });
 
     return { nodes: flowNodes, edges: flowEdges };
-  }, [layout, run.nodeExecutions, run.edgeStates, run.status, snapshot, selectedNodeId]);
+  }, [layout, run.nodeExecutions, run.edgeStates, run.status, snapshot, selectedNodeId, enterMotion]);
 
   const onNodeClick: NodeMouseHandler<Node<DagNodeData>> = useCallback(
     (_event, node) => {
@@ -305,11 +317,6 @@ export default function RunDag({
       data-elk-fallback={fallback ? "true" : "false"}
       data-viewport-ready={viewportReady ? "true" : "false"}
     >
-      <style>{`
-        @keyframes dagEdgeDash {
-          to { stroke-dashoffset: -10; }
-        }
-      `}</style>
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -329,6 +336,8 @@ export default function RunDag({
           resetKey={resetKey}
           focusNodeId={focusNodeId}
           compact={compact}
+          insetRight={fitInsetRight}
+          animateRefit={animateRefit}
           userMovedRef={userMovedRef}
           onApplied={setAppliedViewportKey}
         />
@@ -339,7 +348,6 @@ export default function RunDag({
           onZoomOut={markUserMoved}
           onFitView={markUserMoved}
         />
-        <Background gap={16} size={1} />
       </ReactFlow>
     </div>
   );

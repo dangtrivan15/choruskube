@@ -27,6 +27,8 @@ export interface ComputeInitialViewportInput {
   focus: Rect | null;
   /** Phone tier — readability is capped from below; desktop/tablet always fit the whole graph. */
   compact: boolean;
+  /** Px kept clear on the right (a floating panel); the fit and its centre use `width - insetRight`. Ignored when compact. */
+  insetRight?: number;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -51,8 +53,9 @@ export function computeInitialViewport(input: ComputeInitialViewportInput): View
   if (width <= 0 || height <= 0) return null;
   if (graph.w <= 0 || graph.h <= 0) return null;
 
+  const usableWidth = compact ? width : Math.max(width - (input.insetRight ?? 0), 0);
   const fitZoom = clamp(
-    Math.min((width - 2 * PAD) / graph.w, (height - 2 * PAD) / graph.h),
+    Math.min((usableWidth - 2 * PAD) / graph.w, (height - 2 * PAD) / graph.h),
     MIN_ZOOM,
     FIT_MAX_ZOOM,
   );
@@ -61,7 +64,7 @@ export function computeInitialViewport(input: ComputeInitialViewportInput): View
     const graphCenterX = graph.x + graph.w / 2;
     const graphCenterY = graph.y + graph.h / 2;
     return {
-      x: width / 2 - graphCenterX * fitZoom,
+      x: usableWidth / 2 - graphCenterX * fitZoom,
       y: height / 2 - graphCenterY * fitZoom,
       zoom: fitZoom,
     };

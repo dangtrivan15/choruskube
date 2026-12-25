@@ -277,7 +277,7 @@ describe("computeElkLayout — edge kinds", () => {
     for (const e of storyRun.edges.filter((e) => e.kind === "forward" || e.kind === "end"))
       expect(r.nodes.get(e.target_node_id)!.y).toBeGreaterThan(r.nodes.get(e.source_node_id)!.y);
     const ready = r.edges.get(elkEdgeId("plan", "approve_plan", "ready"))!;
-    expect(ready.label!.width).toBe(Math.ceil(5 * 5.4) + 14 + 12);
+    expect(ready.label!.width).toBe(Math.ceil(5 * 6.6) + 8 + 15);
   });
 
   it("routes a send-back between left sides and a self-loop over bottom and top", async () => {
@@ -316,7 +316,7 @@ describe("computeElkLayout — edge kinds", () => {
     const back = r.edges.get(elkEdgeId("supervisor", "build", "route:build"))!;
     expect(back.points[1].x).toBe(hub.x - 20);
     expect(back.points[back.points.length - 1]).toEqual({ x: build.x + W, y: build.y + H / 2 });
-    expect(back.label!.width).toBe(14);
+    expect(back.label!.width).toBe(18);
   });
 
   it("draws straight bottom-to-top hub edges when only some edges declare a kind", async () => {

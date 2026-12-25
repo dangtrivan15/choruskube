@@ -2,8 +2,10 @@ import { memo } from "react";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import { Bot, Pause, Terminal, User, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { statusColorTokens } from "@/lib/statusColors";
+import { statusColorTokens, statusTone } from "@/lib/statusColors";
+import { enterStyle } from "@/lib/motion";
 import TruncatedText from "@/components/ui/TruncatedText";
+import { formatNodeLabel } from "@/lib/nodeLabel";
 
 export interface DagNodeData {
   label: string;
@@ -12,25 +14,20 @@ export interface DagNodeData {
   iteration: number;
   isRoutingHub?: boolean;
   isEnd?: boolean;
+  /** Rise-in position; set only when RunDag's enterMotion is on. */
+  enterIndex?: number;
   [key: string]: unknown;
 }
 
 export type DagNodeType = Node<DagNodeData, "dag">;
 
-/**
- * Append DagNode-specific active-state variants to the base semantic tokens.
- *
- * `bgActive` / `borderActive` are higher-saturation variants used to make a
- * running / awaiting-human node visually pop next to its
- * completed neighbours (which sit at the calm tint + soft-border baseline).
- */
+/** A neutral or accent (paused) node sits on the well; every other tone is its 15% tint. */
 function getStatusColors(status: string) {
   const tokens = statusColorTokens(status);
+  const tone = statusTone(status);
   return {
-    bg: tokens.tint,
-    bgActive: tokens.tintStrong,
-    border: tokens.borderSoft,
-    borderActive: tokens.border,
+    bg: tone === "neutral" || tone === "accent" ? "bg-well" : tokens.tint,
+    ring: tokens.border,
     text: tokens.text,
   };
 }
@@ -50,15 +47,6 @@ function ExecutorIcon({ type }: { type: string }) {
     default:
       return <Bot className="size-5" />;
   }
-}
-
-/** Title-case the snake_case slug for display. */
-// eslint-disable-next-line react-refresh/only-export-components
-export function formatNodeLabel(label: string): string {
-  return label
-    .split("_")
-    .map((word) => (word ? word.charAt(0).toUpperCase() + word.slice(1) : word))
-    .join(" ");
 }
 
 /** Primary handle style: visible dot (left-target, right-source). */
@@ -87,15 +75,15 @@ function DagNode({ data, selected }: NodeProps<DagNodeType>) {
         data-routing-hub={isRoutingHub ? "true" : "false"}
         data-end={isEnd ? "true" : "false"}
         data-selected={selected ? "true" : "false"}
+        style={data.enterIndex !== undefined ? enterStyle(data.enterIndex) : undefined}
         className={cn(
-          "relative border-2 px-3 py-2 transition-shadow",
-          "w-[160px]",
+          "relative w-[160px] px-3 py-2",
           isEnd ? "rounded-full" : "rounded-lg",
-          isActive ? colors.bgActive : colors.bg,
-          isActive ? colors.borderActive : colors.border,
-          isActive ? "shadow-md" : "shadow-sm",
-          isRoutingHub && "border-dashed",
-          selected && "ring-2 ring-ring ring-offset-2 ring-offset-background",
+          colors.bg,
+          !isEnd && "hover-lift",
+          isRoutingHub && "border border-dashed border-muted-foreground",
+          selected && "ring-2 ring-ring ring-offset-2 ring-offset-card",
+          data.enterIndex !== undefined && "motion-enter",
         )}
       >
         {/* Breathing ring for active nodes */}
@@ -104,7 +92,7 @@ function DagNode({ data, selected }: NodeProps<DagNodeType>) {
             className={cn(
               "absolute inset-0 border-2 motion-breathe",
               isEnd ? "rounded-full" : "rounded-lg",
-              colors.borderActive,
+              colors.ring,
             )}
           />
         )}
@@ -128,7 +116,7 @@ function DagNode({ data, selected }: NodeProps<DagNodeType>) {
             </span>
           </span>
           {data.iteration > 1 && (
-            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">
               iter {data.iteration}
             </span>
           )}

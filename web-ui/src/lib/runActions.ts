@@ -1,4 +1,4 @@
-import { formatNodeLabel } from "@/components/runs/DagNode";
+import { formatNodeLabel } from "@/lib/nodeLabel";
 import { classifyActiveNodes, latestExecution } from "@/lib/runFocus";
 import { isTerminalRunStatus } from "@/lib/runStatus";
 import type { RunResponse } from "@/lib/types";
