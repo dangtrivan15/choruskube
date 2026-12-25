@@ -99,8 +99,9 @@ export function StoryTaskProgressChip({ runId }: { runId: string }) {
     <>
       <Button
         type="button"
-        variant="outline"
-        size="sm"
+        variant="link"
+        size="xs"
+        className="h-auto px-0"
         data-testid="run-summary-story-tasks"
         onClick={() => setOpen(true)}
       >

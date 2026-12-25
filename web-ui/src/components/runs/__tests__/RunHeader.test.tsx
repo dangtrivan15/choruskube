@@ -1,9 +1,15 @@
+import type { ComponentProps } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
-import RunHeader from "../RunHeader";
+import RunHeaderBase from "../RunHeader";
+import PageHeader from "@/components/layout/PageHeader";
 import type { RunResponse } from "@/lib/types";
+
+function RunHeader(props: Omit<ComponentProps<typeof RunHeaderBase>, "onSelectNode">) {
+  return <RunHeaderBase onSelectNode={vi.fn()} {...props} />;
+}
 
 const mockPauseMutate = vi.fn();
 const mockResumeMutate = vi.fn();
@@ -102,6 +108,107 @@ describe("RunHeader", () => {
     renderWithProviders(<RunHeader run={makeRun()} />);
 
     expect(screen.getByText("abc12345")).toBeInTheDocument();
+  });
+
+  // --- Title, breadcrumb and meta ---
+
+  it("has one h1 in the page-title type, wrapping to two lines", () => {
+    const { unmount } = renderWithProviders(<PageHeader title="T" data-testid="page-h1" />);
+    const tokens = screen
+      .getByTestId("page-h1")
+      .className.split(/\s+/)
+      .filter((c) => c && c !== "break-words" && c !== "min-w-0");
+    unmount();
+
+    renderWithProviders(<RunHeader run={makeRun()} />);
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    const title = screen.getByTestId("run-header-title");
+    expect(title).toHaveClass(...tokens, "line-clamp-2");
+  });
+
+  it("titles a story run by its Story, with the level word as the breadcrumb leaf", () => {
+    renderWithProviders(
+      <RunHeader
+        run={makeRun({
+          name: "Story run: Theming",
+          story: { id: "s1", title: "Theming", epicId: "e1", epicTitle: "UI" },
+        })}
+      />,
+    );
+
+    expect(screen.getByTestId("run-header-title")).toHaveTextContent("Theming");
+    expect(screen.getByTestId("roadmap-breadcrumb-story")).toHaveTextContent("Story");
+    expect(screen.getByTestId("roadmap-breadcrumb-epic")).toHaveTextContent("UI");
+  });
+
+  it("leads the breadcrumb with the project", () => {
+    renderWithProviders(
+      <RunHeader
+        run={makeRun({
+          softwareProject: { id: "sp-1", type: "git_repo", name: "my-repo" },
+          story: { id: "s1", title: "Theming", epicId: "e1", epicTitle: "UI" },
+        })}
+      />,
+    );
+
+    const items = screen.getByTestId("roadmap-breadcrumb").querySelectorAll("ol > li");
+    expect(items[0]).toContainElement(screen.getByTestId("run-summary-software-project"));
+    expect(screen.getByTestId("run-summary-software-project")).toHaveTextContent("my-repo");
+  });
+
+  it("ends a task run's breadcrumb at the Task, with its status", () => {
+    renderWithProviders(
+      <RunHeader
+        run={makeRun({
+          task: {
+            id: "task-1",
+            title: "Add dark mode",
+            status: "in_progress",
+            softwareProject: { id: "sp-1", type: "git_repo", name: "my-repo" },
+            storyId: "story-1",
+            storyTitle: "Theming",
+            epicId: "epic-1",
+            epicTitle: "UI Overhaul",
+          },
+        })}
+      />,
+    );
+
+    expect(screen.getByTestId("roadmap-breadcrumb-task")).toHaveTextContent("Add dark mode");
+    expect(screen.getByTestId("run-summary-task-status")).toHaveTextContent("in progress");
+  });
+
+  it("has no breadcrumb row without a project, Story or Task", () => {
+    renderWithProviders(<RunHeader run={makeRun()} />);
+    expect(screen.queryByTestId("roadmap-breadcrumb")).toBeNull();
+  });
+
+  it("is the run summary", () => {
+    renderWithProviders(<RunHeader run={makeRun()} />);
+    expect(screen.getByTestId("run-summary")).toHaveAttribute("data-variant", "header");
+  });
+
+  it("announces a status change once, and not a refetch with the same status", () => {
+    const { rerender } = renderWithProviders(<RunHeader run={makeRun({ status: "running" })} />);
+    const live = () => screen.getByTestId("run-status-announcement");
+    expect(live()).toHaveTextContent("");
+
+    rerender(<RunHeader run={makeRun({ status: "running" })} />);
+    expect(live()).toHaveTextContent("");
+
+    rerender(<RunHeader run={makeRun({ status: "awaiting_retry" })} />);
+    expect(live()).toHaveTextContent("Run status: awaiting retry");
+
+    rerender(<RunHeader run={makeRun({ status: "awaiting_retry" })} />);
+    expect(live()).toHaveTextContent("Run status: awaiting retry");
+  });
+
+  it("pops the status dot only after a change", () => {
+    const { rerender } = renderWithProviders(<RunHeader run={makeRun({ status: "running" })} />);
+    expect(screen.getByTestId("run-header-status")).not.toHaveClass("motion-pop");
+
+    rerender(<RunHeader run={makeRun({ status: "paused" })} />);
+    expect(screen.getByTestId("run-header-status")).toHaveClass("motion-pop");
   });
 
   // --- Rename (pencil icon) ---
@@ -303,6 +410,26 @@ describe("RunHeader", () => {
   // --- compact (phone) layout ---
 
   describe("compact", () => {
+    it("is one line of title and status, with no breadcrumb and no run-summary", () => {
+      renderWithProviders(
+        <RunHeader
+          run={makeRun({
+            name: "Add dark mode",
+            story: { id: "s1", title: "Theming", epicId: "e1", epicTitle: "UI" },
+          })}
+          compact
+        />,
+      );
+
+      const title = screen.getByTestId("run-header-title");
+      expect(title).toHaveClass("truncate", "text-base", "font-[650]");
+      expect(title).not.toHaveClass("line-clamp-2");
+      expect(screen.getByTestId("run-header-status")).toBeInTheDocument();
+      expect(screen.queryByTestId("roadmap-breadcrumb")).toBeNull();
+      expect(screen.queryByTestId("run-summary")).toBeNull();
+      expect(screen.getByTestId("run-status-announcement")).toBeInTheDocument();
+    });
+
     it("renders the actions menu trigger", () => {
       renderWithProviders(<RunHeader run={makeRun({ status: "running" })} compact />);
       expect(screen.getByTestId("run-actions-menu-trigger")).toBeInTheDocument();

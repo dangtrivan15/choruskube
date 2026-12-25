@@ -32,3 +32,15 @@ export function firstLinePreview(markdown: string | null): string {
     .replace(EMPHASIS_MARKERS, "$1")
     .trim();
 }
+
+/**
+ * The markdown without its first non-blank line when that line, as a preview, is just `title`,
+ * and without the blank lines after it. Anything else is returned untouched.
+ */
+export function withoutLeadingTitle(markdown: string, title: string): string {
+  if (firstLinePreview(markdown) !== title.trim()) return markdown;
+  const lines = markdown.split("\n");
+  let rest = lines.findIndex((l) => l.trim().length > 0) + 1;
+  while (rest < lines.length && lines[rest].trim().length === 0) rest++;
+  return lines.slice(rest).join("\n");
+}

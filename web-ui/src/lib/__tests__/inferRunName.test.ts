@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { inferRunName } from "../inferRunName";
+import { inferRunName, trimRunName } from "../inferRunName";
 import type { InputSchemaField } from "../types";
 
 function field(overrides: Partial<InputSchemaField> = {}): InputSchemaField {
@@ -155,5 +155,15 @@ describe("inferRunName", () => {
       feature: "  Add dark mode  \nMore details here",
     });
     expect(result).toBe("Add dark mode");
+  });
+});
+
+describe("trimRunName", () => {
+  it("keeps up to 30 characters", () => {
+    expect(trimRunName("a".repeat(30))).toBe("a".repeat(30));
+  });
+
+  it("cuts 31 characters to 29 plus an ellipsis", () => {
+    expect(trimRunName("a".repeat(31))).toBe("a".repeat(29) + "…");
   });
 });

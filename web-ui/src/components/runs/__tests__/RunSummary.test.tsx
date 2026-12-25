@@ -1,8 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
-import { RunSummaryStrip, RunSummaryMobileBar, RunSummaryDetails } from "../RunSummary";
+import { RunSummaryMobileBar, RunSummaryDetails } from "../RunSummary";
 import type { AttentionNodeRef } from "../RunSummary";
 import type { GateStampResponse, GraphSnapshot, RunResponse, RunTaskSummary } from "@/lib/types";
 
@@ -72,12 +72,6 @@ const ATTENTION_GATE: AttentionNodeRef = {
   kind: "awaiting_human",
 };
 
-const ATTENTION_FAILED: AttentionNodeRef = {
-  templateNodeId: "node-2",
-  label: "code_review",
-  kind: "failed",
-};
-
 const HELD_APPROVAL: GateStampResponse = {
   id: "stamp-1",
   gateTemplateNodeId: "node-gate",
@@ -91,180 +85,6 @@ const HELD_APPROVAL: GateStampResponse = {
   createdAt: "2026-10-11T00:00:00Z",
   updatedAt: "2026-10-11T00:00:00Z",
 };
-
-beforeEach(() => {
-  localStorage.clear();
-});
-
-describe("RunSummaryStrip", () => {
-  it("returns null with no metadata and no attention node", () => {
-    const { container } = renderWithProviders(<RunSummaryStrip run={makeRun()} />);
-    expect(container.firstChild).toBeNull();
-  });
-
-  it("renders just the attention button when there is no metadata", () => {
-    renderWithProviders(
-      <RunSummaryStrip run={makeRun()} attentionNode={ATTENTION_GATE} onSelectNode={vi.fn()} />,
-    );
-    expect(screen.getByTestId("run-attention-button")).toBeInTheDocument();
-  });
-
-  it("renders the software project", () => {
-    renderWithProviders(
-      <RunSummaryStrip
-        run={makeRun({ softwareProject: { id: "sp-1", type: "git_repo", name: "my-repo" } })}
-      />,
-    );
-    expect(screen.getByTestId("run-summary-software-project")).toHaveTextContent("my-repo");
-  });
-
-  it("renders the roadmap breadcrumb and task status for a task-triggered run", () => {
-    const task = makeTask({
-      epicId: "epic-1",
-      epicTitle: "UI Overhaul",
-      storyId: "story-1",
-      storyTitle: "Theming",
-      status: "in_progress",
-    });
-    renderWithProviders(<RunSummaryStrip run={makeRun({ task })} />);
-
-    const breadcrumb = screen.getByTestId("roadmap-breadcrumb");
-    expect(breadcrumb).toHaveTextContent("UI Overhaul");
-    expect(breadcrumb).toHaveTextContent("Theming");
-    expect(screen.getByTestId("run-summary-task-status")).toHaveTextContent("in progress");
-  });
-
-  it("names the Story spec version a Task Delivery run planned against", () => {
-    renderWithProviders(<RunSummaryStrip run={makeRun({ task: makeTask(), storySpecVersion: 3 })} />);
-
-    expect(screen.getByTestId("run-summary-spec-version")).toHaveTextContent("Planned against spec v3");
-  });
-
-  it("names no spec version for a run that planned against none", () => {
-    renderWithProviders(<RunSummaryStrip run={makeRun({ task: makeTask(), storySpecVersion: null })} />);
-
-    expect(screen.queryByTestId("run-summary-spec-version")).not.toBeInTheDocument();
-  });
-
-  it("degrades gracefully when a task has an Epic but no resolvable Story", () => {
-    const task = makeTask({ epicId: "epic-1", epicTitle: "UI Overhaul", storyId: null, storyTitle: null });
-    renderWithProviders(<RunSummaryStrip run={makeRun({ task })} />);
-
-    expect(screen.queryByTestId("roadmap-breadcrumb-story")).not.toBeInTheDocument();
-    expect(screen.getByTestId("roadmap-breadcrumb-task")).toHaveTextContent("Add dark mode");
-  });
-
-  it("renders PR links inline", () => {
-    renderWithProviders(
-      <RunSummaryStrip
-        run={makeRun({
-          pullRequests: [
-            {
-              id: "pr-1",
-              workflowRunId: "run-1",
-              gitRepoId: "repo-1",
-              nodeExecutionId: null,
-              prUrl: "https://github.com/org/repo/pull/42",
-              prNumber: 42,
-              title: "Add feature",
-              repoName: "my-repo",
-              repoUrl: "https://github.com/org/repo",
-              createdAt: "2024-01-01T00:00:00Z",
-              state: null,
-              mergedAt: null,
-            },
-          ],
-        })}
-      />,
-    );
-    expect(screen.getByTestId("pull-request-links")).toBeInTheDocument();
-    expect(screen.getByTestId("pull-request-link")).toBeInTheDocument();
-  });
-
-  it("shows the first-line preview collapsed by default", () => {
-    renderWithProviders(
-      <RunSummaryStrip run={makeRun({ promptText: "## Add a logout button\n\nmore detail" })} />,
-    );
-    expect(screen.getByTestId("run-summary-prompt")).toHaveTextContent("Add a logout button");
-  });
-
-  it("the toggle expands to markdown and persists to localStorage", async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<RunSummaryStrip run={makeRun({ promptText: "Add a logout button" })} />);
-
-    await user.click(screen.getByTestId("run-summary-prompt-toggle"));
-
-    expect(localStorage.getItem("run-summary-expanded")).toBe("true");
-    expect(screen.getByTestId("run-summary-prompt-toggle")).toHaveAttribute("aria-expanded", "true");
-  });
-
-  it("renders expanded when localStorage already holds \"true\"", () => {
-    localStorage.setItem("run-summary-expanded", "true");
-    renderWithProviders(<RunSummaryStrip run={makeRun({ promptText: "Add a logout button" })} />);
-
-    expect(screen.getByTestId("run-summary-prompt-toggle")).toHaveAttribute("aria-expanded", "true");
-  });
-
-  it("the expand button opens the prompt dialog", async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<RunSummaryStrip run={makeRun({ promptText: "Add a logout button" })} />);
-
-    await user.click(screen.getByTestId("run-summary-prompt-expand"));
-
-    const matches = screen.getAllByText("Add a logout button");
-    expect(matches.length).toBeGreaterThanOrEqual(2);
-  });
-
-  it("the attention button appears only when both props are given, and calls onSelectNode with the id", async () => {
-    const user = userEvent.setup();
-    const onSelectNode = vi.fn();
-    const { rerender } = renderWithProviders(
-      <RunSummaryStrip run={makeRun({ promptText: "x" })} attentionNode={ATTENTION_GATE} />,
-    );
-    expect(screen.queryByTestId("run-attention-button")).not.toBeInTheDocument();
-
-    rerender(
-      <RunSummaryStrip
-        run={makeRun({ promptText: "x" })}
-        attentionNode={ATTENTION_GATE}
-        onSelectNode={onSelectNode}
-      />,
-    );
-    await user.click(screen.getByTestId("run-attention-button"));
-    expect(onSelectNode).toHaveBeenCalledWith("node-1");
-  });
-
-  it("labels an awaiting_human attention node as Review …", () => {
-    renderWithProviders(
-      <RunSummaryStrip run={makeRun()} attentionNode={ATTENTION_GATE} onSelectNode={vi.fn()} />,
-    );
-    expect(screen.getByTestId("run-attention-button")).toHaveTextContent("Review Review Gate");
-  });
-
-  it("labels a failed attention node as Failed: …", () => {
-    renderWithProviders(
-      <RunSummaryStrip run={makeRun()} attentionNode={ATTENTION_FAILED} onSelectNode={vi.fn()} />,
-    );
-    expect(screen.getByTestId("run-attention-button")).toHaveTextContent("Failed: Code Review");
-  });
-
-  it("shows a held approval even when there is no other metadata", () => {
-    renderWithProviders(<RunSummaryStrip run={makeRun()} heldApproval={HELD_APPROVAL} />);
-    expect(screen.getByTestId("run-summary-held-approval")).toHaveTextContent(
-      "Approval held — re-checking against main (round 1 of 2)",
-    );
-  });
-
-  it("shows no held-approval chip without one", () => {
-    renderWithProviders(
-      <RunSummaryStrip
-        run={makeRun({ softwareProject: { id: "sp-1", type: "git_repo", name: "my-repo" } })}
-        heldApproval={null}
-      />,
-    );
-    expect(screen.queryByTestId("run-summary-held-approval")).not.toBeInTheDocument();
-  });
-});
 
 describe("RunSummaryMobileBar", () => {
   it("the info button calls onOpenInfo", async () => {
@@ -293,6 +113,24 @@ describe("RunSummaryMobileBar", () => {
     );
     expect(screen.getByText("My Task Title")).toBeInTheDocument();
     expect(screen.queryByText("my-repo")).not.toBeInTheDocument();
+  });
+
+  it("skips a Story title that is already the page title, falling back to the project", () => {
+    renderWithProviders(
+      <RunSummaryMobileBar
+        run={makeRun({ story: STORY, softwareProject: { id: "sp-1", type: "git_repo", name: "my-repo" } })}
+        title={STORY.title}
+        onOpenInfo={vi.fn()}
+        onSelectNode={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(STORY.title)).not.toBeInTheDocument();
+    expect(screen.getByText("my-repo")).toBeInTheDocument();
+  });
+
+  it("draws no bottom border", () => {
+    renderWithProviders(<RunSummaryMobileBar run={makeRun()} onOpenInfo={vi.fn()} onSelectNode={vi.fn()} />);
+    expect(screen.getByTestId("run-summary-mobile-bar").className).not.toMatch(/\bborder-b\b/);
   });
 
   it("falls back to the project name when there is no task", () => {
@@ -371,6 +209,15 @@ describe("RunSummaryDetails", () => {
     expect(screen.queryByTestId("run-summary-spec-version")).not.toBeInTheDocument();
   });
 
+  it("its sections are h3", () => {
+    renderWithProviders(
+      <RunSummaryDetails run={makeRun({ story: STORY, graphSnapshot: STORY_SNAPSHOT, promptText: "x" })} />,
+    );
+    expect(screen.getByRole("heading", { level: 3, name: "Feature Request" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 3, name: "Story Tasks" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 4 })).toBeNull();
+  });
+
   it("lists the Story's Tasks on a story run", () => {
     renderWithProviders(<RunSummaryDetails run={makeRun({ story: STORY, graphSnapshot: STORY_SNAPSHOT })} />);
     expect(screen.getByTestId("run-summary-story-tasks-section")).toBeInTheDocument();
@@ -420,28 +267,6 @@ describe("RunSummaryDetails", () => {
 });
 
 describe("story run", () => {
-  it("strip shows the chip and the Story breadcrumb on a story run", () => {
-    renderWithProviders(
-      <RunSummaryStrip run={makeRun({ story: STORY, graphSnapshot: STORY_SNAPSHOT })} />,
-    );
-    expect(screen.getByTestId("run-summary-story-tasks")).toBeInTheDocument();
-    expect(screen.getByTestId("roadmap-breadcrumb-story")).toHaveAttribute(
-      "href",
-      "/roadmap/epics/e1/stories/s1",
-    );
-  });
-
-  it("strip shows no chip on a run that has a Story but is not a story run", () => {
-    renderWithProviders(<RunSummaryStrip run={makeRun({ story: STORY })} />);
-    expect(screen.queryByTestId("run-summary-story-tasks")).toBeNull();
-    expect(screen.getByTestId("roadmap-breadcrumb-story")).toBeInTheDocument();
-  });
-
-  it("strip shows no chip on another run", () => {
-    renderWithProviders(<RunSummaryStrip run={makeRun({ promptText: "x" })} />);
-    expect(screen.queryByTestId("run-summary-story-tasks")).toBeNull();
-  });
-
   it("mobile bar names the Story when the run has no Task", () => {
     renderWithProviders(
       <RunSummaryMobileBar run={makeRun({ story: STORY })} onOpenInfo={vi.fn()} onSelectNode={vi.fn()} />,

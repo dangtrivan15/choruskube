@@ -10,7 +10,7 @@ import { useMobileBreakpoint } from "@/hooks/useMobileBreakpoint";
 import { useMediaQuery, DOCKED_PANEL_QUERY } from "@/hooks/useMediaQuery";
 import { useFullBleedMain } from "@/components/layout/MainLayoutContext";
 import RunHeader from "@/components/runs/RunHeader";
-import { RunSummaryStrip, RunSummaryMobileBar, RunSummaryDetails } from "@/components/runs/RunSummary";
+import { RunSummaryMobileBar, RunSummaryDetails } from "@/components/runs/RunSummary";
 import type { AttentionNodeRef } from "@/components/runs/RunSummary";
 import RunDag from "@/components/runs/RunDag";
 import DetailPanel from "@/components/runs/DetailPanel";
@@ -20,6 +20,7 @@ import ResizeHandle from "@/components/ui/ResizeHandle";
 import { Skeleton } from "@/components/ui/skeleton";
 import { classifyActiveNodes, pickFocusNode, attentionKind } from "@/lib/runFocus";
 import { pendingStamp } from "@/lib/gateStamps";
+import { runTitle } from "@/lib/runTitle";
 import { formatNodeLabel } from "@/components/runs/DagNode";
 import type { RunResponse } from "@/lib/types";
 
@@ -102,21 +103,23 @@ export default function RunMonitorPage() {
 
   return (
     <div className={`flex h-full flex-col${detailPanel.isDragging ? " select-none" : ""}`}>
-      <RunHeader run={run} compact={isMobile} />
-      {isMobile ? (
+      <div className={isMobile ? undefined : "px-4 py-3"}>
+        <RunHeader
+          key={run.id}
+          run={run}
+          compact={isMobile}
+          heldApproval={heldApproval}
+          onSelectNode={select}
+        />
+      </div>
+      {isMobile && (
         <RunSummaryMobileBar
           run={run}
+          title={runTitle(run)}
           attentionNode={attentionNode}
           heldApproval={heldApproval}
           onOpenInfo={() => setInfoOpen(true)}
           onSelectNode={select}
-        />
-      ) : (
-        <RunSummaryStrip
-          run={run}
-          attentionNode={isDocked ? undefined : attentionNode}
-          onSelectNode={select}
-          heldApproval={heldApproval}
         />
       )}
 

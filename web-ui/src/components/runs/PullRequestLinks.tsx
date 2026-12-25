@@ -35,7 +35,7 @@ export default function PullRequestLinks({ pullRequests, variant = "list" }: Pul
 
   return (
     <div
-      className={isInline ? "flex flex-wrap gap-1.5" : "flex flex-col gap-2 border-b px-4 py-3"}
+      className={isInline ? "flex flex-wrap gap-1.5" : "flex flex-col gap-2"}
       data-testid="pull-request-links"
     >
       {!isInline && (
@@ -65,18 +65,15 @@ export default function PullRequestLinks({ pullRequests, variant = "list" }: Pul
               }
               data-testid="pull-request-link"
               className={cn(
-                "flex min-w-0 items-center gap-1.5 rounded-md border transition-colors hover:bg-muted",
+                "flex min-w-0 items-center gap-1.5 rounded-md bg-wash transition-colors hover:bg-wash-strong",
                 isInline
                   ? "max-w-xs px-2 py-1 text-xs"
                   : "w-full max-w-full px-2.5 py-1.5 text-sm sm:w-auto sm:max-w-md",
               )}
             >
-              <Badge
-                variant="outline"
-                className="max-w-[40%] shrink-0 truncate text-xs"
-              >
+              <span className="max-w-[40%] shrink-0 truncate font-mono text-muted-foreground">
                 {pr.repoName ?? "repo"}
-              </Badge>
+              </span>
               <span className="min-w-0 flex-1 truncate">{label}</span>
               {status !== "unknown" && (
                 <Badge

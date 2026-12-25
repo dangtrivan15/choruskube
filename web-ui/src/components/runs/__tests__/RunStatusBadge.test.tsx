@@ -64,6 +64,11 @@ describe("RunStatusBadge", () => {
     expect(screen.getByText("pending").parentElement?.querySelector("svg")).toBeNull();
   });
 
+  it("passes className", () => {
+    render(<RunStatusBadge status="running" className="motion-pop" data-testid="b" />);
+    expect(screen.getByTestId("b")).toHaveClass("motion-pop");
+  });
+
   it("passes data-testid through", () => {
     render(<RunStatusBadge status="running" data-testid="run-header-status" />);
     expect(screen.getByTestId("run-header-status")).toHaveTextContent("running");

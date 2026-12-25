@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { GitBranch, Info, Maximize2 } from "lucide-react";
+import { Info, Maximize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import TruncatedText from "@/components/ui/TruncatedText";
 import RoadmapBreadcrumb from "@/components/roadmap/RoadmapBreadcrumb";
 import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
-import StoryTaskChecklist, { StoryTaskProgressChip } from "./StoryTaskChecklist";
+import StoryTaskChecklist from "./StoryTaskChecklist";
 import PullRequestLinks from "./PullRequestLinks";
 import PromptViewerDialog from "./PromptViewerDialog";
 import { formatNodeLabel } from "./DagNode";
@@ -14,32 +14,14 @@ import { cn } from "@/lib/utils";
 import { roadmapLevelMeta } from "@/lib/roadmapLevel";
 import { isStoryRun } from "@/lib/storyRuns";
 import type { GateStampResponse, RunResponse } from "@/lib/types";
-import { SectionHeading, sectionHeadingVariants } from "@/components/ui/SectionHeading";
-
-const EXPANDED_STORAGE_KEY = "run-summary-expanded";
+import { SectionHeading } from "@/components/ui/SectionHeading";
 
 /** The node a "Review …"/"Failed: …" shortcut points at — not a bare `SnapshotNode`, since the
- * strip/bar need to know which of the two attention kinds it is to choose the right wording. */
+ * bar needs to know which of the two attention kinds it is to choose the right wording. */
 export interface AttentionNodeRef {
   templateNodeId: string;
   label: string;
   kind: "awaiting_human" | "failed";
-}
-
-function readStoredExpanded(): boolean {
-  try {
-    return localStorage.getItem(EXPANDED_STORAGE_KEY) === "true";
-  } catch {
-    return false;
-  }
-}
-
-function writeStoredExpanded(expanded: boolean): void {
-  try {
-    localStorage.setItem(EXPANDED_STORAGE_KEY, expanded ? "true" : "false");
-  } catch {
-    // Storage full or unavailable — ignore, same as useResizable's width persistence.
-  }
 }
 
 function hasRunMetadata(run: RunResponse): boolean {
@@ -54,7 +36,7 @@ function hasRunMetadata(run: RunResponse): boolean {
   );
 }
 
-function SpecVersionNote({ version, className }: { version: number; className?: string }) {
+export function SpecVersionNote({ version, className }: { version: number; className?: string }) {
   return (
     <span data-testid="run-summary-spec-version" className={cn("text-xs text-muted-foreground", className)}>
       Planned against spec v{version}
@@ -67,7 +49,7 @@ function attentionButtonLabel(attentionNode: AttentionNodeRef): string {
   return attentionNode.kind === "awaiting_human" ? `Review ${label}` : `Failed: ${label}`;
 }
 
-function HeldApprovalChip({ stamp, className }: { stamp: GateStampResponse; className?: string }) {
+export function HeldApprovalChip({ stamp, className }: { stamp: GateStampResponse; className?: string }) {
   const text = `Approval held — re-checking against main (round ${stamp.recheckRounds} of ${stamp.maxRecheckRounds})`;
   return (
     <span data-testid="run-summary-held-approval" title={text} className={cn("text-xs text-muted-foreground", className)}>
@@ -76,110 +58,10 @@ function HeldApprovalChip({ stamp, className }: { stamp: GateStampResponse; clas
   );
 }
 
-interface RunSummaryStripProps {
-  run: RunResponse;
-  attentionNode?: AttentionNodeRef | null;
-  onSelectNode?: (nodeId: string) => void;
-  heldApproval?: GateStampResponse | null;
-}
-
-/** Tablet/desktop summary strip under the run header — request preview, project, roadmap
- * chain and PR links, always visible alongside the selected node's detail. */
-export function RunSummaryStrip({ run, attentionNode, onSelectNode, heldApproval }: RunSummaryStripProps) {
-  const [expanded, setExpanded] = useState(readStoredExpanded);
-  const [promptDialogOpen, setPromptDialogOpen] = useState(false);
-
-  const hasMetadata = hasRunMetadata(run);
-  const hasAttentionButton = !!attentionNode && !!onSelectNode;
-
-  if (!hasMetadata && !hasAttentionButton && !heldApproval) return null;
-
-  function toggleExpanded() {
-    setExpanded((prev) => {
-      const next = !prev;
-      writeStoredExpanded(next);
-      return next;
-    });
-  }
-
-  return (
-    <section data-testid="run-summary" data-variant="strip" className="border-b px-4 py-2 text-sm">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5">
-        {run.softwareProject && (
-          <div className="flex min-w-0 items-center gap-1.5" data-testid="run-summary-software-project">
-            <GitBranch className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <TruncatedText className="max-w-56 font-medium">{run.softwareProject.name}</TruncatedText>
-          </div>
-        )}
-        {run.task && (
-          <div className="flex min-w-0 max-w-full flex-1 items-center gap-2">
-            <RoadmapBreadcrumb task={run.task} variant="inline" className="min-w-0 max-w-full flex-1" />
-            <span data-testid="run-summary-task-status"><TaskStatusBadge status={run.task.status} /></span>
-          </div>
-        )}
-        {run.story && !run.task && (
-          <RoadmapBreadcrumb story={run.story} variant="inline" className="min-w-0 max-w-full flex-1" />
-        )}
-        {isStoryRun(run) && <StoryTaskProgressChip runId={run.id} />}
-        {run.storySpecVersion != null && <SpecVersionNote version={run.storySpecVersion} />}
-        <PullRequestLinks pullRequests={run.pullRequests} variant="inline" />
-        {heldApproval && <HeldApprovalChip stamp={heldApproval} />}
-        {hasAttentionButton && (
-          <Button
-            data-testid="run-attention-button"
-            variant="outline"
-            size="sm"
-            onClick={() => onSelectNode!(attentionNode!.templateNodeId)}
-          >
-            {attentionButtonLabel(attentionNode!)}
-          </Button>
-        )}
-      </div>
-      {run.promptText && (
-        <div className="mt-1.5 flex min-w-0 items-start gap-2" data-testid="run-summary-prompt">
-          <span className={cn(sectionHeadingVariants(), "mt-0.5 shrink-0")}>
-            Request
-          </span>
-          <div className="min-w-0 flex-1">
-            {expanded ? (
-              <MarkdownViewer content={run.promptText} maxHeight="max-h-48" />
-            ) : (
-              <p className="min-w-0 flex-1 truncate">{firstLinePreview(run.promptText)}</p>
-            )}
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <Button
-              variant="ghost"
-              size="sm"
-              data-testid="run-summary-prompt-toggle"
-              aria-expanded={expanded}
-              onClick={toggleExpanded}
-            >
-              {expanded ? "Less" : "More"}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              data-testid="run-summary-prompt-expand"
-              aria-label="Expand feature request"
-              onClick={() => setPromptDialogOpen(true)}
-            >
-              <Maximize2 className="h-3.5 w-3.5" />
-            </Button>
-          </div>
-          <PromptViewerDialog
-            promptText={run.promptText}
-            open={promptDialogOpen}
-            onOpenChange={setPromptDialogOpen}
-          />
-        </div>
-      )}
-    </section>
-  );
-}
-
 interface RunSummaryMobileBarProps {
   run: RunResponse;
+  /** The page's title; the bar's context skips a fact equal to it. */
+  title?: string;
   attentionNode?: AttentionNodeRef | null;
   heldApproval?: GateStampResponse | null;
   onOpenInfo: () => void;
@@ -190,35 +72,33 @@ interface RunSummaryMobileBarProps {
  * waiting or a node failed) the "Review …"/"Failed: …" shortcut. */
 export function RunSummaryMobileBar({
   run,
+  title,
   attentionNode,
   heldApproval,
   onOpenInfo,
   onSelectNode,
 }: RunSummaryMobileBarProps) {
-  const taskMeta = run.task ? roadmapLevelMeta("task") : null;
-  const storyMeta = run.story && !run.task ? roadmapLevelMeta("story") : null;
+  const task = run.task ? { meta: roadmapLevelMeta("task"), text: run.task.title } : null;
+  const story = run.story && !run.task ? { meta: roadmapLevelMeta("story"), text: run.story.title } : null;
+  const levelFact = [task, story].find((f) => f && f.text !== title);
+  const plainFact = [run.softwareProject?.name, run.promptText ? firstLinePreview(run.promptText) : null].find(
+    (text) => text && text !== title,
+  );
 
   return (
-    <div data-testid="run-summary-mobile-bar" className="flex items-center gap-2 border-b px-3 py-1.5">
+    <div data-testid="run-summary-mobile-bar" className="flex items-center gap-2 px-3 py-1.5">
       <Button variant="ghost" size="sm" data-testid="run-info-open-button" onClick={onOpenInfo}>
         <Info className="size-3.5" data-icon="inline-start" />
         Run info
       </Button>
       <div className="flex min-w-0 flex-1 items-center gap-1 text-xs text-muted-foreground">
-        {run.task && taskMeta ? (
+        {levelFact ? (
           <>
-            <taskMeta.Icon className={`size-3.5 shrink-0 ${taskMeta.textClass}`} aria-hidden="true" />
-            <TruncatedText className="min-w-0">{run.task.title}</TruncatedText>
+            <levelFact.meta.Icon className={`size-3.5 shrink-0 ${levelFact.meta.textClass}`} aria-hidden="true" />
+            <TruncatedText className="min-w-0">{levelFact.text}</TruncatedText>
           </>
-        ) : run.story && storyMeta ? (
-          <>
-            <storyMeta.Icon className={`size-3.5 shrink-0 ${storyMeta.textClass}`} aria-hidden="true" />
-            <TruncatedText className="min-w-0">{run.story.title}</TruncatedText>
-          </>
-        ) : run.softwareProject ? (
-          <TruncatedText className="min-w-0">{run.softwareProject.name}</TruncatedText>
-        ) : run.promptText ? (
-          <TruncatedText className="min-w-0">{firstLinePreview(run.promptText)}</TruncatedText>
+        ) : plainFact ? (
+          <TruncatedText className="min-w-0">{plainFact}</TruncatedText>
         ) : null}
       </div>
       {heldApproval && <HeldApprovalChip stamp={heldApproval} className="min-w-0 shrink truncate" />}
@@ -254,7 +134,7 @@ export function RunSummaryDetails({ run }: RunSummaryDetailsProps) {
       {run.promptText && (
         <div className="space-y-1.5" data-testid="run-summary-prompt">
           <div className="flex items-center justify-between">
-            <SectionHeading as="h4">
+            <SectionHeading as="h3">
               Feature Request
             </SectionHeading>
             <Button
@@ -264,7 +144,7 @@ export function RunSummaryDetails({ run }: RunSummaryDetailsProps) {
               aria-label="Expand feature request"
               onClick={() => setPromptDialogOpen(true)}
             >
-              <Maximize2 className="h-3.5 w-3.5" />
+              <Maximize2 className="size-3.5" />
             </Button>
           </div>
           <MarkdownViewer content={run.promptText} maxHeight="max-h-64" />
@@ -293,7 +173,7 @@ export function RunSummaryDetails({ run }: RunSummaryDetailsProps) {
       {run.story && !run.task && <RoadmapBreadcrumb story={run.story} variant="stacked" />}
       {isStoryRun(run) && (
         <div className="space-y-1.5" data-testid="run-summary-story-tasks-section">
-          <SectionHeading as="h4">Story Tasks</SectionHeading>
+          <SectionHeading as="h3">Story Tasks</SectionHeading>
           <StoryTaskChecklist runId={run.id} />
         </div>
       )}

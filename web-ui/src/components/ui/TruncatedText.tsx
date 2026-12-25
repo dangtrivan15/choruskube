@@ -13,6 +13,8 @@ interface TruncatedTextProps extends Omit<React.ComponentPropsWithoutRef<"span">
   render?: React.ReactElement;
   /** Tooltip content override; defaults to `children`. */
   tooltip?: ReactNode;
+  /** 2 wraps to two lines before it clips; the default is one clipped line. */
+  lines?: 1 | 2;
 }
 
 export default function TruncatedText({
@@ -21,13 +23,14 @@ export default function TruncatedText({
   className,
   render,
   tooltip,
+  lines = 1,
   ...rest
 }: TruncatedTextProps) {
   return (
     <Tooltip>
       <TooltipTrigger
         render={render ?? <As />}
-        className={cn("block truncate", className)}
+        className={cn(lines === 2 ? "line-clamp-2 break-words" : "block truncate", className)}
         {...rest}
       >
         {children}

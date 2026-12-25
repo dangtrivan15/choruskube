@@ -4,6 +4,13 @@ const URL_PATTERN = /^https?:\/\//i;
 const MAX_NAME_LENGTH = 30;
 const TRUNCATION_MARKER = "…";
 
+/** Mirrors the backend's RunService.trimName: at most 30 chars, else 29 plus "…". */
+export function trimRunName(name: string): string {
+  return name.length > MAX_NAME_LENGTH
+    ? name.slice(0, MAX_NAME_LENGTH - TRUNCATION_MARKER.length) + TRUNCATION_MARKER
+    : name;
+}
+
 /**
  * Infers a run name from the current input values.
  *
@@ -36,9 +43,7 @@ export function inferRunName(
     if (!value) continue;
     if (URL_PATTERN.test(value)) continue;
 
-    return value.length > MAX_NAME_LENGTH
-      ? value.slice(0, MAX_NAME_LENGTH - TRUNCATION_MARKER.length) + TRUNCATION_MARKER
-      : value;
+    return trimRunName(value);
   }
 
   return "";

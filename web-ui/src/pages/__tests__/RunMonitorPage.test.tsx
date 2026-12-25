@@ -219,11 +219,11 @@ describe("RunMonitorPage", () => {
   });
 
   describe("docked (desktop) tier", () => {
-    it("renders the strip and the empty state side by side", () => {
+    it("renders the header summary and the empty state side by side", () => {
       mockRun = makeRun({ promptText: "Add a thing", graphSnapshot: makeSnapshot([{ id: "a" }]) });
       renderPage();
 
-      expect(screen.getByTestId("run-summary")).toBeInTheDocument();
+      expect(screen.getByTestId("run-summary")).toHaveAttribute("data-variant", "header");
       expect(screen.getByTestId("node-detail-empty")).toBeInTheDocument();
     });
 
@@ -234,7 +234,7 @@ describe("RunMonitorPage", () => {
       expect(screen.getByTestId("sidebar-collapse-button")).toHaveAttribute("data-slot", "button");
     });
 
-    it("shows the run's pending held approval in the strip", () => {
+    it("shows the run's pending held approval in the header", () => {
       mockRun = makeRun({ graphSnapshot: makeSnapshot([{ id: "a" }]) });
       mockGateStamps = [makeStamp("consumed"), makeStamp("pending")];
       renderPage();
