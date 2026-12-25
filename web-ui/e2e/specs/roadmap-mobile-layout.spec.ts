@@ -226,7 +226,7 @@ test.describe("Roadmap Board mobile layout", () => {
     }
   });
 
-  test("a wrapped card meta line starts without a dot, and its padding covers a focus ring (Review Focus 4)", async ({
+  test("a wrapped card meta line starts without a dot, and its padding covers a focus ring", async ({
     page,
   }) => {
     await page.goto("/roadmap/board");
@@ -275,7 +275,7 @@ test.describe("Roadmap Board mobile layout", () => {
     expect(reach.ring).toBeLessThanOrEqual(reach.padding);
   });
 
-  test("columns keep 15rem and the board scrolls sideways inside itself (Review Focus 3)", async ({
+  test("columns keep 15rem and the board scrolls sideways inside itself", async ({
     roadmapBoardPage,
     page,
   }) => {

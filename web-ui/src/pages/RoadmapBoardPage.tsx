@@ -10,13 +10,12 @@ import { showMutationToast } from "@/lib/toast-messages";
 import { BOARD_LANES, DONE_DROP_REFUSED, boardDrop, boardLane, groupByLane } from "@/lib/boardLanes";
 import { parseFocusParams, focusToSearchParamsInit } from "@/lib/roadmapFocus";
 import { ListState, listStatus } from "@/components/ui/ListState";
-import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
 import EpicBoardCard from "@/components/roadmap/EpicBoardCard";
 import RoadmapReadyToggle from "@/components/roadmap/RoadmapReadyToggle";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
-import { Board, BoardColumn } from "@/components/ui/Board";
+import { Board, BoardColumn, BoardSkeleton } from "@/components/ui/Board";
 
 /**
  * Roadmap Board — a Kanban view of Epics grouped into columns by `stage`. An
@@ -113,13 +112,7 @@ export default function RoadmapBoardPage() {
           status={boardStatus}
           error="Failed to load the board."
           onRetry={() => refetch()}
-          loading={
-            <div className="flex min-h-0 flex-1 gap-4">
-              {BOARD_LANES.map((c) => (
-                <Skeleton key={c.lane} className="h-full flex-1" />
-              ))}
-            </div>
-          }
+          loading={<BoardSkeleton columns={BOARD_LANES.length} />}
         >
           <Board data-testid="roadmap-board" enterIndex={1} onDragEnd={handleDragEnd}>
             {BOARD_LANES.map((c) => (

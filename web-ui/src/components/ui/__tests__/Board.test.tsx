@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { Layers } from "lucide-react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Board, BoardCard, BoardCardExpandButton, BoardCardTitle, BoardColumn } from "../Board";
+import { Board, BoardCard, BoardCardExpandButton, BoardCardTitle, BoardColumn, BoardSkeleton } from "../Board";
 
 const dnd = vi.hoisted(() => ({
   isOver: false,
@@ -128,6 +128,29 @@ describe("Board", () => {
     expect(board).toHaveAttribute("data-slot", "board");
     expect(board).toHaveClass("grid", "auto-cols-[minmax(15rem,1fr)]", "grid-flow-col", "overflow-x-auto");
     expect(board).toContainElement(screen.getByTestId("board-column-backlog"));
+  });
+
+  it("the board's two rows size the headers to their content and give the cards the rest (guard)", () => {
+    renderBoard();
+    expect(screen.getByTestId("board")).toHaveClass("grid-rows-[auto_1fr]");
+  });
+
+  it("BoardSkeleton lays one full-height bar per column on the board's own track", () => {
+    renderBoard();
+    const boardClasses = [...screen.getByTestId("board").classList];
+    render(<BoardSkeleton columns={3} />);
+    const skeleton = document.querySelector('[data-slot="board-skeleton"]')!;
+    expect(skeleton).toHaveClass(
+      "grid",
+      "auto-cols-[minmax(15rem,1fr)]",
+      "grid-flow-col",
+      "gap-x-4",
+      "overflow-x-auto",
+    );
+    expect(boardClasses).toEqual(expect.arrayContaining([...skeleton.classList]));
+    const bars = skeleton.querySelectorAll('[data-slot="skeleton"]');
+    expect(bars).toHaveLength(3);
+    for (const bar of bars) expect(bar).toHaveClass("h-full");
   });
 
   it("enterIndex rises the board as one", () => {

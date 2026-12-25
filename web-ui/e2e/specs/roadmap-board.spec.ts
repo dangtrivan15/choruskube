@@ -75,7 +75,7 @@ test.describe("Roadmap Board", () => {
     }
   });
 
-  test("a card moved with the keyboard lands in its new column and keeps focus (Review Focus 1)", async ({
+  test("a card moved with the keyboard lands in its new column and keeps focus", async ({
     roadmapBoardPage,
     api,
     workerRepo,

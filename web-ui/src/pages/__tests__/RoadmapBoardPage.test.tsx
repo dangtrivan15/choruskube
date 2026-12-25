@@ -390,7 +390,7 @@ describe("RoadmapBoardPage", () => {
       return card;
     }
 
-    it("a card moved with the keyboard keeps focus in its new lane (Review Focus 1)", async () => {
+    it("a card moved with the keyboard keeps focus in its new lane", async () => {
       mockApi.patch.mockReturnValue(new Promise(() => {}));
       await renderFocused(makeEpic({ id: "epic-1", stage: "backlog" }));
 
@@ -468,7 +468,7 @@ describe("RoadmapBoardPage", () => {
       expect(document.activeElement).toBe(toggle);
     });
 
-    it("an expanded card a live update moves stays expanded (Review Focus 2)", async () => {
+    it("an expanded card a live update moves stays expanded", async () => {
       const epic = makeEpic({ id: "epic-1", stage: "backlog" });
       mockApi.getPage.mockResolvedValue(makePage([epic]));
       mockApi.get.mockResolvedValue([makeStory({ id: "story-1", title: "Live Story" })]);
@@ -771,6 +771,21 @@ describe("RoadmapBoardPage frame and page enter", () => {
     expect(board).toHaveClass("motion-enter");
     expect(enterIndex(board)).toBe("1");
     expect(screen.getByTestId("board-column-backlog")).not.toHaveClass("motion-enter");
+  });
+
+  it("a loading board keeps the board's 15rem columns and sideways scroll, so it doesn't jump when it loads", () => {
+    mockApi.getPage.mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<RoadmapBoardPage />);
+    const bars = [...document.querySelectorAll('[data-slot="skeleton"]')];
+    expect(bars).toHaveLength(4);
+    expect(bars[0].parentElement).toHaveClass(
+      "grid",
+      "auto-cols-[minmax(15rem,1fr)]",
+      "grid-flow-col",
+      "gap-x-4",
+      "overflow-x-auto",
+    );
+    for (const bar of bars) expect(bar).not.toHaveClass("flex-1");
   });
 
   it("loading then loaded keeps one mounted page", async () => {

@@ -16,10 +16,14 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import EmptyState from "@/components/ui/EmptyState";
 import { SectionHeading } from "@/components/ui/SectionHeading";
+import { Skeleton } from "@/components/ui/skeleton";
 import TruncatedText from "@/components/ui/TruncatedText";
 import { BoardStateContext, KEYBOARD_DROP_FOCUS_MS, useBoardStateValue } from "@/hooks/useBoardState";
 import { enterStyle } from "@/lib/motion";
 import { cn } from "@/lib/utils";
+
+// `BoardSkeleton` lays its bars on this track too, so a board that loads keeps its columns' width.
+const BOARD_TRACK = "grid min-h-0 flex-1 auto-cols-[minmax(15rem,1fr)] grid-flow-col gap-x-4 overflow-x-auto";
 
 export interface BoardProps {
   "data-testid": string;
@@ -55,16 +59,24 @@ export function Board({ "data-testid": testId, onDragEnd, enterIndex, children }
         <div
           data-testid={testId}
           data-slot="board"
-          className={cn(
-            "grid min-h-0 flex-1 auto-cols-[minmax(15rem,1fr)] grid-flow-col grid-rows-[auto_1fr] gap-x-4 overflow-x-auto",
-            enterIndex !== undefined && "motion-enter",
-          )}
+          className={cn(BOARD_TRACK, "grid-rows-[auto_1fr]", enterIndex !== undefined && "motion-enter")}
           style={enterIndex === undefined ? undefined : enterStyle(enterIndex)}
         >
           {children}
         </div>
       </DndContext>
     </BoardStateContext.Provider>
+  );
+}
+
+/** A loading `Board`: one bar per column. */
+export function BoardSkeleton({ columns }: { columns: number }) {
+  return (
+    <div data-slot="board-skeleton" className={BOARD_TRACK}>
+      {Array.from({ length: columns }, (_, i) => (
+        <Skeleton key={i} className="h-full" />
+      ))}
+    </div>
   );
 }
 

@@ -287,6 +287,21 @@ describe("TaskBoardPage frame and page enter", () => {
     await screen.findByTestId("task-board");
   });
 
+  it("a loading board keeps the board's 15rem columns and sideways scroll, so it doesn't jump when it loads", () => {
+    mockApi.getPage.mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<TaskBoardPage />);
+    const bars = [...document.querySelectorAll('[data-slot="skeleton"]')];
+    expect(bars).toHaveLength(3);
+    expect(bars[0].parentElement).toHaveClass(
+      "grid",
+      "auto-cols-[minmax(15rem,1fr)]",
+      "grid-flow-col",
+      "gap-x-4",
+      "overflow-x-auto",
+    );
+    for (const bar of bars) expect(bar).not.toHaveClass("flex-1");
+  });
+
   it("loading then loaded keeps one mounted page, and the board rises at 1", async () => {
     let resolve!: (page: ReturnType<typeof makePage>) => void;
     mockApi.getPage.mockReturnValue(new Promise((r) => (resolve = r)));

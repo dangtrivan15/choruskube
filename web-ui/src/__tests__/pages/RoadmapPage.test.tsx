@@ -472,6 +472,8 @@ describe("RoadmapPage layout and page enter", () => {
     expect(shell).toHaveAttribute("data-page-enter", "done");
     mockUseEpics.mockReturnValue({ data: listPage(makeEpic({ id: "e2", title: "Later" })), isLoading: false });
     rerender(<RoadmapPage />);
+    expect(screen.getByText("Later")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="page-shell"]')).toBe(shell);
     expect(shell).toHaveAttribute("data-page-enter", "done");
   });
 

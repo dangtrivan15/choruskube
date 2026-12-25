@@ -7,11 +7,10 @@ import { useActivityFeed } from "@/hooks/useActivityFeed";
 import { showMutationToast } from "@/lib/toast-messages";
 import { BOARD_LANES, DONE_DROP_REFUSED, boardDrop, boardLane, groupByLane } from "@/lib/boardLanes";
 import { ListState, listStatus } from "@/components/ui/ListState";
-import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
 import StoryBoardCard from "@/components/roadmap/StoryBoardCard";
-import { Board, BoardColumn } from "@/components/ui/Board";
+import { Board, BoardColumn, BoardSkeleton } from "@/components/ui/Board";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
 
 /**
@@ -60,13 +59,7 @@ export default function StoryBoardPage() {
           status={boardStatus}
           error="Failed to load the board."
           onRetry={() => refetch()}
-          loading={
-            <div className="flex min-h-0 flex-1 gap-4">
-              {BOARD_LANES.map((c) => (
-                <Skeleton key={c.lane} className="h-full flex-1" />
-              ))}
-            </div>
-          }
+          loading={<BoardSkeleton columns={BOARD_LANES.length} />}
         >
           <Board data-testid="story-board" enterIndex={1} onDragEnd={handleDragEnd}>
             {BOARD_LANES.map((c) => (

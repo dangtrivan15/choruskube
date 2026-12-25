@@ -135,7 +135,7 @@ export default function RoadmapPage() {
           data-testid="roadmap-milestones-link"
           className={buttonVariants({ variant: "ghost", size: "sm" })}
         >
-          <MilestoneIcon aria-hidden />
+          <MilestoneIcon aria-hidden className="size-4" />
           Milestones
         </Link>
         <Authorized require="canOperate">
@@ -200,7 +200,7 @@ export default function RoadmapPage() {
                   aria-label={`View graph for ${epic.title}`}
                   className={buttonVariants({ variant: "ghost", size: "xs" })}
                 >
-                  <Network aria-hidden />
+                  <Network aria-hidden className="size-3.5" />
                   Graph
                 </Link>
               </ListRow>

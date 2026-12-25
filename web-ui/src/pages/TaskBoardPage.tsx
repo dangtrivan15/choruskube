@@ -7,11 +7,10 @@ import { usePageEnter } from "@/hooks/usePageEnter";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import type { TaskResponse } from "@/lib/types";
 import { ListState, listStatus } from "@/components/ui/ListState";
-import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
 import TaskBoardCard from "@/components/roadmap/TaskBoardCard";
-import { Board, BoardColumn } from "@/components/ui/Board";
+import { Board, BoardColumn, BoardSkeleton } from "@/components/ui/Board";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
 
 const TASK_STARTS_WITH_STORY_RUN =
@@ -93,13 +92,7 @@ export default function TaskBoardPage() {
           status={boardStatus}
           error="Failed to load the board."
           onRetry={() => refetch()}
-          loading={
-            <div className="flex min-h-0 flex-1 gap-4">
-              {COLUMNS.map((c) => (
-                <Skeleton key={c.status} className="h-full flex-1" />
-              ))}
-            </div>
-          }
+          loading={<BoardSkeleton columns={COLUMNS.length} />}
         >
           <Board data-testid="task-board" enterIndex={1} onDragEnd={handleDragEnd}>
             {COLUMNS.map((c) => (

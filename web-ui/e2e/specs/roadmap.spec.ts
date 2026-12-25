@@ -33,7 +33,7 @@ test.describe("Roadmap drill-down", () => {
     await expect(roadmapPage.newEpicButton).toBeVisible();
   });
 
-  test("the Epic list settles after its rise, so rows that arrive later appear in place (Review Focus 5)", async ({
+  test("the Epic list settles after its rise, so rows that arrive later appear in place", async ({
     roadmapPage,
     api,
     workerRepo,
