@@ -35,9 +35,13 @@ export function storyRunNoteParts(ref: TaskStoryRunRef): { lead: string; run: st
   return { lead: `· ${ref.state} in`, run: `run ${shortRunId(ref.runId)}` };
 }
 
+/** The same note without its leading dot, for a caller whose line supplies the separator. */
+export function storyRunFact(ref: TaskStoryRunRef): string {
+  return `${ref.state} in run ${shortRunId(ref.runId)}`;
+}
+
 export function storyRunNote(ref: TaskStoryRunRef): string {
-  const { lead, run } = storyRunNoteParts(ref);
-  return `${lead} ${run}`;
+  return `· ${storyRunFact(ref)}`;
 }
 
 export function mergedCount(rows: StoryRunTaskResponse[]): { merged: number; total: number } {

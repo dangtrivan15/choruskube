@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isStoryRun, mergedCount, storyRunOpen, shortRunId, storyRunNote, storyTaskStateTone } from "@/lib/storyRuns";
+import { isStoryRun, mergedCount, storyRunOpen, shortRunId, storyRunFact, storyRunNote, storyTaskStateTone } from "@/lib/storyRuns";
 import type { StoryRunTaskResponse, StoryTaskState } from "@/lib/types";
 
 const runWith = (o: Record<string, unknown>) => ({
@@ -36,6 +36,7 @@ describe("storyRuns", () => {
   it("writes the Task run note, tones states and counts merged rows", () => {
     expect(shortRunId("1a2b3c4d-5e6f")).toBe("1a2b3c4d");
     expect(storyRunNote({ runId: "1a2b3c4d-5e6f", state: "merged" })).toBe("· merged in run 1a2b3c4d");
+    expect(storyRunFact({ runId: "1a2b3c4d-5e6f", state: "merged" })).toBe("merged in run 1a2b3c4d");
     expect((["planned", "started", "built", "merged"] as StoryTaskState[]).map(storyTaskStateTone)).toEqual([
       "neutral",
       "info",
