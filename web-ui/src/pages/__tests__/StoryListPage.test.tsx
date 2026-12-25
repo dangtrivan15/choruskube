@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { PAGE_ENTER_SETTLE_MS } from "@/hooks/usePageEnter";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import StoryListPage from "@/pages/StoryListPage";
 import type { PageResponse, StoryResponse } from "@/lib/types";
@@ -56,8 +57,12 @@ function makePage(content: StoryResponse[]): PageResponse<StoryResponse> {
   };
 }
 
+const enterIndex = (el: Element) => (el as HTMLElement).style.getPropertyValue("--enter-i");
+
 beforeEach(() => {
   vi.clearAllMocks();
+  mockApi.getPage.mockReset();
+  fireEvent.pointerDown(document);
 });
 
 describe("StoryListPage", () => {
@@ -124,5 +129,77 @@ describe("StoryListPage", () => {
     await waitFor(() => expect(screen.getByText("Failed to load stories.")).toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
     expect(screen.queryByTestId("story-list-empty")).not.toBeInTheDocument();
+  });
+
+  it("the heading names the roadmap; the view controls name the slice", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([]));
+    renderWithProviders(<StoryListPage />);
+    await screen.findByTestId("story-list-empty");
+    expect(screen.getByTestId("story-list-heading")).toHaveTextContent("Roadmap");
+    expect(screen.getByTestId("roadmap-level-select")).toHaveTextContent("Stories");
+  });
+
+  it("rows sit in the shared paged list", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([makeStory()]));
+    renderWithProviders(<StoryListPage />);
+    await screen.findByTestId("story-item");
+    expect(screen.getByTestId("story-list")).toHaveAttribute("data-slot", "paged-list");
+  });
+
+  it("the page rises: the header at 0, then rows from 1", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([makeStory(), makeStory({ id: "story-2", title: "Second" })]));
+    renderWithProviders(<StoryListPage />);
+    await screen.findAllByTestId("story-item");
+    const header = screen.getByTestId("story-list-heading").closest('[data-slot="page-header-row"]')!;
+    expect(header).toHaveClass("motion-enter");
+    expect(enterIndex(header)).toBe("0");
+    const rows = screen.getAllByTestId("story-item");
+    expect(rows.map(enterIndex)).toEqual(["1", "2"]);
+    expect(rows[0]).toHaveClass("motion-enter");
+  });
+
+  it("loading then loaded keeps one mounted page", async () => {
+    let resolve!: (p: PageResponse<StoryResponse>) => void;
+    mockApi.getPage.mockReturnValue(new Promise((r) => (resolve = r)));
+    renderWithProviders(<StoryListPage />);
+    const shell = document.querySelector('[data-slot="page-shell"]');
+    expect(shell).toHaveAttribute("data-page-enter", "rise");
+    await act(async () => resolve(makePage([makeStory()])));
+    expect(document.querySelector('[data-slot="page-shell"]')).toBe(shell);
+    expect(enterIndex(await screen.findByTestId("story-item"))).toBe("1");
+  });
+
+  it("rows mounted after the page settled appear in place (regression guard)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mockApi.getPage.mockResolvedValue(makePage([makeStory()]));
+      renderWithProviders(<StoryListPage />);
+      await screen.findByTestId("story-item");
+      act(() => {
+        vi.advanceTimersByTime(PAGE_ENTER_SETTLE_MS);
+      });
+      const shell = document.querySelector('[data-slot="page-shell"]')!;
+      expect(shell).toHaveAttribute("data-page-enter", "done");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("each row's facts sit on one meta line: stage, priority, progress, created", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([makeStory({ readiness: "BLOCKED" })]));
+    renderWithProviders(<StoryListPage />);
+    const meta = await screen.findByTestId("story-item-meta");
+    expect(meta).toHaveAttribute("data-slot", "meta-line");
+    for (const id of ["story-item-stage", "story-item-priority-badge", "story-item-readiness-badge", "story-item-progress"]) {
+      expect(meta).toContainElement(screen.getByTestId(id));
+    }
+    expect(meta.querySelector("time")).not.toBeNull();
+  });
+
+  it("an unknown priority and no readiness leave no stray dot", async () => {
+    mockApi.getPage.mockResolvedValue(makePage([makeStory({ priority: "bogus" as never, readiness: null })]));
+    renderWithProviders(<StoryListPage />);
+    const meta = await screen.findByTestId("story-item-meta");
+    expect(meta.children).toHaveLength(3);
   });
 });

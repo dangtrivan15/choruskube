@@ -1,16 +1,19 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { formatDistanceToNow } from "date-fns";
-import { GitBranch, Layers } from "lucide-react";
 import { useAllTasks } from "@/hooks/useTasks";
+import { usePageEnter } from "@/hooks/usePageEnter";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
+import { enterStyle } from "@/lib/motion";
+import { storyRunFact } from "@/lib/storyRuns";
 import type { PaginationParams } from "@/lib/types";
 import { ListRow } from "@/components/ui/ListRow";
-import { Skeleton } from "@/components/ui/skeleton";
-import { ListState, listStatus } from "@/components/ui/ListState";
+import { listStatus } from "@/components/ui/ListState";
+import { MetaLine } from "@/components/ui/MetaLine";
+import { PagedList } from "@/components/ui/PagedList";
+import { RelativeTime } from "@/components/ui/RelativeTime";
 import TruncatedText from "@/components/ui/TruncatedText";
-import Pagination from "@/components/ui/Pagination";
 import RunStatusBadge from "@/components/runs/RunStatusBadge";
+import { SoftwareProjectFact } from "@/components/software-projects/SoftwareProjectFact";
 import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
 import PageHeader from "@/components/layout/PageHeader";
@@ -34,62 +37,40 @@ export default function TaskListPage() {
   const tasks = pageData?.content;
   const status = listStatus({ isLoading, isError, data: pageData }, tasks?.length === 0);
   useRoadmapSubscription();
+  const pageEnter = usePageEnter(status !== "loading");
 
   return (
-    <PageShell fill>
-      <PageHeader title="Tasks" data-testid="task-list-heading">
+    <PageShell fill {...pageEnter}>
+      <PageHeader title="Roadmap" data-testid="task-list-heading" enterIndex={0}>
         <RoadmapViewControls level="task" view="list" />
       </PageHeader>
 
-      <div data-testid="task-list" className="mt-4 flex-1 overflow-y-auto">
-        <ListState
-          status={status}
-          loading={
-            <>
-              {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="p-3">
-                  <Skeleton className="h-4 w-3/4 mb-2" />
-                  <Skeleton className="h-3 w-1/3" />
-                </div>
-              ))}
-            </>
-          }
-          error="Failed to load tasks."
-          onRetry={() => refetch()}
-          empty={{ title: "No tasks yet. Open a Story to create one.", "data-testid": "task-list-empty" }}
-        >
-          {tasks?.map((task) => {
-            const sp = task.softwareProject;
-            const Icon = sp.type === "repo_group" ? Layers : GitBranch;
-            return (
-              <ListRow key={task.id} data-testid="task-item">
-                <Link to={`/tasks/${task.id}`} className="min-w-0 flex-1">
-                  <TruncatedText as="div" className="font-medium text-sm">
-                    {task.title}
-                  </TruncatedText>
-                  <div className="mt-1 flex flex-wrap items-center gap-2">
-                    <TaskStatusBadge status={task.status} storyRun={task.storyRun} />
-                    {task.latestRunStatus && <RunStatusBadge status={task.latestRunStatus} />}
-                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                      <Icon className="size-3" />
-                      {sp.name}
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      {formatDistanceToNow(new Date(task.createdAt), { addSuffix: true })}
-                    </span>
-                  </div>
-                </Link>
-              </ListRow>
-            );
-          })}
-        </ListState>
-      </div>
-
-      {pageData && (
-        <div className="p-2">
-          <Pagination page={pageData.number} totalPages={pageData.totalPages} onPageChange={setPage} />
-        </div>
-      )}
+      <PagedList
+        data-testid="task-list"
+        status={status}
+        error="Failed to load tasks."
+        onRetry={() => refetch()}
+        empty={{ title: "No tasks yet. Open a Story to create one.", "data-testid": "task-list-empty" }}
+        page={pageData}
+        onPageChange={setPage}
+      >
+        {tasks?.map((task, i) => (
+          <ListRow key={task.id} data-testid="task-item" className="motion-enter" style={enterStyle(1 + i)}>
+            <Link to={`/tasks/${task.id}`} className="min-w-0 flex-1">
+              <TruncatedText as="div" className="font-medium text-sm">
+                {task.title}
+              </TruncatedText>
+              <MetaLine className="mt-1" data-testid="task-item-meta">
+                <TaskStatusBadge status={task.status} />
+                {task.storyRun && <span data-testid="task-run-state">{storyRunFact(task.storyRun)}</span>}
+                {task.latestRunStatus && <RunStatusBadge status={task.latestRunStatus} />}
+                <SoftwareProjectFact project={task.softwareProject} data-testid="task-item-project" />
+                <RelativeTime date={task.createdAt} />
+              </MetaLine>
+            </Link>
+          </ListRow>
+        ))}
+      </PagedList>
     </PageShell>
   );
 }
