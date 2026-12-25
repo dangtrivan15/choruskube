@@ -1,6 +1,6 @@
 # Pages enter with a rise, and the run page leads with its run
 
-**Status:** current; extends [2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md](2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md), [2026-12-24---02-pages-compose-shared-blocks.md](2026-12-24---02-pages-compose-shared-blocks.md) and [2026-12-24---05-the-frame-is-a-top-bar-over-one-sheet.md](2026-12-24---05-the-frame-is-a-top-bar-over-one-sheet.md), and supersedes the summary strip and the docked panel of [2026-10-08---05-run-detail-responsive-layout.md](2026-10-08---05-run-detail-responsive-layout.md)
+**Status:** current; extends [2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md](2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md), [2026-12-24---02-pages-compose-shared-blocks.md](2026-12-24---02-pages-compose-shared-blocks.md) and [2026-12-24---05-the-frame-is-a-top-bar-over-one-sheet.md](2026-12-24---05-the-frame-is-a-top-bar-over-one-sheet.md), and supersedes the summary strip, the docked panel and the one-line run title of [2026-10-08---05-run-detail-responsive-layout.md](2026-10-08---05-run-detail-responsive-layout.md)
 
 ## Context
 
@@ -29,7 +29,7 @@ repeating it.
 Phones keep the summary bar and the Run info sheet.
 
 **5. Actions by state.**
-- A failed run's primary is Retry for its first failed node.
+- An awaiting-retry run's primary is Retry for its first failed node.
 - A paused run's primary is Resume.
 - A run waiting on a person gets Review for its first waiting gate on tablet and desktop. The button only
   selects a node, so it is rendered for every user. Phones keep the summary bar's button and add none.
@@ -49,7 +49,7 @@ portaled popup. The graph keeps the full width: its fit and re-fit leave the pan
 
 **8. The graph.**
 - Nodes are borderless tints, with the well for neutral.
-- A dashed edge appears only on a routing hub.
+- Only the routing hub keeps a border, dashed.
 - A selected node has the iris ring, offset in the canvas tone, and nodes lift on hover.
 - Edge labels are 11px and plain, italic on a send-back.
 - The moving dash runs only on an edge into a running or finalizing node, and reduced motion stops it.
@@ -70,8 +70,8 @@ crossfade, because colour does not animate.
 
 - A later page gets its entrance from `usePageEnter` and `motion-enter`, and its keyboard behaviour from
   `lib/inputModality.ts`, without a new motion of its own.
-- The run page's `h1` is the run's title and its panel sections are `h3`, so a test or a screen reader
-  reaches the panel's node by `data-label`, not by its displayed text.
+- The run page's `h1` is the run's title and its panel sections are `h3`. A test finds the panel's node by
+  `data-label`, the raw label; the `h2` shows the formatted one.
 - Cancel is two steps. A caller that cancels a run opens the ⋯ menu, chooses Cancel run and confirms.
 - A banner without a height animation appears and disappears in place. Giving it one would animate layout,
   which the motion rule forbids.
