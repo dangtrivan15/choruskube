@@ -290,4 +290,97 @@ describe("RoadmapTimeline", () => {
       expect(screen.getByTestId("roadmap-timeline-epic-lane")).toHaveAttribute("data-risk", "blocked-stalled");
     });
   });
+
+  describe("axis", () => {
+    function monthApart(): RoadmapTimelineResponse {
+      return {
+        epics: [
+          makeEpic({
+            id: "epic-1",
+            stories: [
+              makeStory({ id: "story-1", epicId: "epic-1", createdAt: "2026-04-01T00:00:00Z" }),
+              makeStory({ id: "story-2", epicId: "epic-1", createdAt: "2026-05-01T00:00:00Z" }),
+            ],
+          }),
+        ],
+      };
+    }
+
+    it("the axis renders a caption and its ticks", () => {
+      renderWithProviders(<RoadmapTimeline data={monthApart()} />);
+
+      expect(screen.getByTestId("roadmap-timeline-axis-caption")).toHaveTextContent("Created");
+      expect(screen.getAllByTestId("roadmap-timeline-axis-tick").length).toBeGreaterThanOrEqual(1);
+    });
+
+    it("clicking a tick focuses nothing", async () => {
+      const onFocusChange = vi.fn();
+      renderWithProviders(<RoadmapTimeline data={monthApart()} onFocusChange={onFocusChange} />);
+      const user = userEvent.setup();
+
+      const tick = screen.getAllByTestId("roadmap-timeline-axis-tick")[0];
+      await user.click(tick.closest<HTMLElement>('[data-testid^="mock-node-"]')!);
+      await user.click(screen.getByTestId("roadmap-timeline-axis-caption"));
+
+      expect(onFocusChange).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("tiles", () => {
+    function blockedBacklog(): RoadmapTimelineResponse {
+      return {
+        epics: [
+          makeEpic({
+            id: "epic-1",
+            title: "Payments Overhaul",
+            stage: "in_progress",
+            stories: [
+              makeStory({ id: "story-1", epicId: "epic-1", title: "Add refund flow", readiness: "BLOCKED", stalled: true }),
+            ],
+          }),
+        ],
+      };
+    }
+
+    it("a tile is a borderless tint with one tooltip", () => {
+      renderWithProviders(<RoadmapTimeline data={blockedBacklog()} />);
+      const lane = screen.getByTestId("roadmap-timeline-epic-lane");
+      const marker = screen.getByTestId("roadmap-timeline-story-node");
+
+      for (const tile of [lane, marker]) {
+        expect(tile).not.toHaveAttribute("title");
+        expect(tile).not.toHaveClass("border", "border-2", "shadow-sm");
+        expect([...tile.classList].filter((c) => c.startsWith("border") || c.includes("/40"))).toEqual([]);
+      }
+      expect(marker).toHaveClass("bg-well");
+      expect(lane).toHaveClass("bg-tint-status-info");
+    });
+
+    it("a focused tile rings in iris offset in the canvas tone", () => {
+      renderWithProviders(<RoadmapTimeline data={blockedBacklog()} focusedEpicId="epic-1" focusedStoryId="story-1" />);
+
+      for (const tile of [screen.getByTestId("roadmap-timeline-epic-lane"), screen.getByTestId("roadmap-timeline-story-node")]) {
+        expect(tile).toHaveClass("ring-2", "ring-ring", "ring-offset-2", "ring-offset-card");
+        expect(tile).not.toHaveClass("ring-offset-1");
+      }
+    });
+
+    it("a tile's badges share their own row under the title", () => {
+      renderWithProviders(<RoadmapTimeline data={blockedBacklog()} />);
+
+      const marker = screen.getByTestId("roadmap-timeline-story-node");
+      const priority = screen.getByTestId("roadmap-timeline-story-priority-badge");
+      const row = priority.parentElement;
+      expect(screen.getByTestId("roadmap-timeline-story-blocked-badge").parentElement).toBe(row);
+      expect(screen.getByTestId("roadmap-timeline-story-stalled-badge").parentElement).toBe(row);
+      const title = marker.querySelector("span.truncate")!;
+      expect(title).toHaveTextContent("Add refund flow");
+      expect(title.parentElement).not.toBe(row);
+      expect(row).not.toBe(marker);
+
+      const laneRow = screen.getByTestId("roadmap-timeline-epic-priority-badge").parentElement;
+      expect(screen.getByTestId("roadmap-timeline-epic-blocked-badge").parentElement).toBe(laneRow);
+      expect(laneRow).not.toBe(screen.getByTestId("roadmap-timeline-epic-lane"));
+    });
+  });
 });

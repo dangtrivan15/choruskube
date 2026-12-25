@@ -4,20 +4,18 @@ import { Milestone, BookOpen } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { stageColors } from "@/lib/timelineStage";
 import { useTimelineFocusActivate } from "@/lib/timelineFocus";
-import type { TimelineEpicLaneNodeType, TimelineStoryNodeType } from "@/lib/timelineLayout";
+import type {
+  TimelineAxisTickNodeType,
+  TimelineEpicLaneNodeType,
+  TimelineStoryNodeType,
+} from "@/lib/timelineLayout";
 import { riskDisplayOrder } from "@/lib/timelineRisk";
 import ReadinessBadge from "@/components/roadmap/ReadinessBadge";
 import StalledBadge from "@/components/roadmap/StalledBadge";
 import PriorityBadge from "@/components/roadmap/PriorityBadge";
 import RoadmapTimelineItemPreview from "@/components/roadmap/RoadmapTimelineItemPreview";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
-
-/**
- * Highlight styling applied to a lane/marker whose `data.isFocused` is true — the same
- * ring treatment `EpicBoardCard` uses for its own focused-Epic highlight, so a focused item reads
- * consistently across Board and Timeline.
- */
-const FOCUS_RING_CLASS = "ring-2 ring-ring ring-offset-1";
+import { sectionHeadingVariants } from "@/components/ui/SectionHeading";
 
 /** Enter/Space activates a node the same way a click does (item-detail hover/click). */
 function isActivationKey(event: KeyboardEvent<HTMLDivElement>): boolean {
@@ -38,13 +36,6 @@ function EpicLaneNode({ data }: NodeProps<TimelineEpicLaneNodeType>) {
   const colors = stageColors(data.stage);
   const risk = riskDisplayOrder(data);
   const activate = useTimelineFocusActivate();
-  const title = [
-    data.title,
-    data.blocked && "Contains a blocked item",
-    data.stalled && "Contains a stalled item",
-  ]
-    .filter(Boolean)
-    .join(" — ");
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (!isActivationKey(event)) return;
@@ -56,38 +47,40 @@ function EpicLaneNode({ data }: NodeProps<TimelineEpicLaneNodeType>) {
     <Tooltip>
       <TooltipTrigger
         render={
+          // The Tooltip is the one preview; a native `title` would show a second.
           <div
             data-testid="roadmap-timeline-epic-lane"
             data-label={data.title}
             data-focused={data.isFocused ? "true" : "false"}
             data-risk={risk}
-            title={title}
             role="button"
             tabIndex={0}
             onKeyDown={handleKeyDown}
             className={cn(
-              "flex w-[200px] cursor-pointer items-center gap-2 rounded-lg border-2 px-3 py-2 shadow-sm transition-shadow",
+              "flex w-[240px] cursor-pointer flex-col gap-1 rounded-lg px-3 py-2 hover-lift",
               colors.bg,
-              colors.border,
-              data.isFocused && FOCUS_RING_CLASS,
-              data.blocked ? "ring-1 ring-status-warning/40" : data.stalled ? "ring-1 ring-status-neutral/40" : "",
+              data.isFocused && "ring-2 ring-ring ring-offset-2 ring-offset-card",
             )}
           />
         }
       >
-        <span className={cn("shrink-0", colors.text)}>
-          <Milestone className="size-4" />
+        <span className="flex min-w-0 items-center gap-2">
+          <span className={cn("shrink-0", colors.text)}>
+            <Milestone aria-hidden className="size-4" />
+          </span>
+          <span className="truncate text-sm font-medium">{data.title}</span>
         </span>
-        <span className="truncate text-sm font-medium">{data.title}</span>
-        <PriorityBadge priority={data.priority} size="compact" data-testid="roadmap-timeline-epic-priority-badge" />
-        <ReadinessBadge
-          readiness={data.blocked ? "BLOCKED" : null}
-          size="compact"
-          data-testid="roadmap-timeline-epic-blocked-badge"
-        />
-        {data.stalled && (
-          <StalledBadge stalled size="compact" data-testid="roadmap-timeline-epic-stalled-badge" />
-        )}
+        <span className="flex flex-wrap items-center gap-1">
+          <PriorityBadge priority={data.priority} size="compact" data-testid="roadmap-timeline-epic-priority-badge" />
+          <ReadinessBadge
+            readiness={data.blocked ? "BLOCKED" : null}
+            size="compact"
+            data-testid="roadmap-timeline-epic-blocked-badge"
+          />
+          {data.stalled && (
+            <StalledBadge stalled size="compact" data-testid="roadmap-timeline-epic-stalled-badge" />
+          )}
+        </span>
       </TooltipTrigger>
       <TooltipContent>
         <RoadmapTimelineItemPreview item={data} />
@@ -98,7 +91,7 @@ function EpicLaneNode({ data }: NodeProps<TimelineEpicLaneNodeType>) {
 
 /**
  * Story marker node — plotted along its Epic's lane at an X position derived from the Story's
- * `createdAt` (see computeRoadmapTimelineLayout's time scale). A small dot-plus-label rather than
+ * `createdAt` (see computeRoadmapTimelineLayout's time scale). A compact two-row tile rather than
  * the full card RoadmapGraphNode renders, since a lane can hold many markers side by side.
  * Clickable, keyboard-activatable, and hover-previewed — see EpicLaneNode's doc comment above.
  */
@@ -106,13 +99,6 @@ function StoryNode({ data }: NodeProps<TimelineStoryNodeType>) {
   const colors = stageColors(data.stage);
   const risk = riskDisplayOrder(data);
   const activate = useTimelineFocusActivate();
-  const title = [
-    data.title,
-    data.blocked && "Blocked by an unfinished dependency",
-    data.stalled && "Stalled — no recent activity",
-  ]
-    .filter(Boolean)
-    .join(" — ");
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (!isActivationKey(event)) return;
@@ -129,33 +115,34 @@ function StoryNode({ data }: NodeProps<TimelineStoryNodeType>) {
             data-label={data.title}
             data-focused={data.isFocused ? "true" : "false"}
             data-risk={risk}
-            title={title}
             role="button"
             tabIndex={0}
             onKeyDown={handleKeyDown}
             className={cn(
-              "flex w-[140px] cursor-pointer items-center gap-1.5 rounded-md border px-1.5 py-1 text-xs shadow-sm transition-shadow",
+              "flex w-[176px] cursor-pointer flex-col gap-1 rounded-lg px-2 py-1.5 text-xs hover-lift",
               colors.bg,
-              colors.border,
-              data.isFocused && FOCUS_RING_CLASS,
-              data.blocked ? "ring-1 ring-status-warning/40" : data.stalled ? "ring-1 ring-status-neutral/40" : "",
+              data.isFocused && "ring-2 ring-ring ring-offset-2 ring-offset-card",
             )}
           />
         }
       >
-        <span className={cn("shrink-0", colors.text)}>
-          <BookOpen className="size-3" />
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className={cn("shrink-0", colors.text)}>
+            <BookOpen aria-hidden className="size-3" />
+          </span>
+          <span className="truncate">{data.title}</span>
         </span>
-        <span className="truncate">{data.title}</span>
-        <PriorityBadge priority={data.priority} size="compact" data-testid="roadmap-timeline-story-priority-badge" />
-        <ReadinessBadge
-          readiness={data.blocked ? "BLOCKED" : null}
-          size="compact"
-          data-testid="roadmap-timeline-story-blocked-badge"
-        />
-        {data.stalled && (
-          <StalledBadge stalled size="compact" data-testid="roadmap-timeline-story-stalled-badge" />
-        )}
+        <span className="flex flex-wrap items-center gap-1">
+          <PriorityBadge priority={data.priority} size="compact" data-testid="roadmap-timeline-story-priority-badge" />
+          <ReadinessBadge
+            readiness={data.blocked ? "BLOCKED" : null}
+            size="compact"
+            data-testid="roadmap-timeline-story-blocked-badge"
+          />
+          {data.stalled && (
+            <StalledBadge stalled size="compact" data-testid="roadmap-timeline-story-stalled-badge" />
+          )}
+        </span>
       </TooltipTrigger>
       <TooltipContent>
         <RoadmapTimelineItemPreview item={data} />
@@ -164,5 +151,25 @@ function StoryNode({ data }: NodeProps<TimelineStoryNodeType>) {
   );
 }
 
+function AxisTickNode({ data }: NodeProps<TimelineAxisTickNodeType>) {
+  if (data.caption) {
+    return (
+      <span data-testid="roadmap-timeline-axis-caption" className={sectionHeadingVariants()}>
+        {data.label}
+      </span>
+    );
+  }
+  return (
+    <div
+      data-testid="roadmap-timeline-axis-tick"
+      className="flex flex-col items-start gap-1 whitespace-nowrap text-xs text-muted-foreground"
+    >
+      <span aria-hidden className="h-1.5 w-px bg-muted-foreground" />
+      {data.label}
+    </div>
+  );
+}
+
 export const RoadmapTimelineEpicLaneNode = memo(EpicLaneNode);
 export const RoadmapTimelineStoryNode = memo(StoryNode);
+export const RoadmapTimelineAxisTick = memo(AxisTickNode);

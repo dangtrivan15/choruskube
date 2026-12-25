@@ -33,7 +33,7 @@ interface StatusToneClassSet {
   tint: string;
   /** Opaque 25% tint over `--card`, for hover/emphasis states. */
   tintStrong: string;
-  /** `/60` border to pair with `tint` on a node; `border` is solid. */
+  /** Kept for downstream consumers of the recipe interface, though nothing in core reads it. */
   borderSoft: string;
 }
 
@@ -183,10 +183,9 @@ export interface StatusColorTokens {
   border: string;
   text: string;
   tint: string;
-  borderSoft: string;
 }
 
 export function statusColorTokens(status: string): StatusColorTokens {
-  const { bg, border, text, tint, borderSoft } = STATUS_TONE_CLASSES[statusTone(status)];
-  return { bg, border, text, tint, borderSoft };
+  const { bg, border, text, tint } = STATUS_TONE_CLASSES[statusTone(status)];
+  return { bg, border, text, tint };
 }

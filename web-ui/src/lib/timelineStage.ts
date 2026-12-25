@@ -19,7 +19,9 @@ export function stageTone(stage: string): StatusTone {
   return statusTone(STAGE_TOKEN_MAP[stage] ?? stage);
 }
 
-export function stageColors(stage: string) {
+/** Neutral reads as the well, as the run graph's nodes do. */
+export function stageColors(stage: string): { bg: string; text: string } {
   const tokens = statusColorTokens(STAGE_TOKEN_MAP[stage] ?? stage);
-  return { bg: tokens.tint, border: tokens.borderSoft, text: tokens.text };
+  const tone = stageTone(stage);
+  return { bg: tone === "neutral" || tone === "accent" ? "bg-well" : tokens.tint, text: tokens.text };
 }

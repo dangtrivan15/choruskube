@@ -5,11 +5,12 @@ import "@xyflow/react/dist/style.css";
 import type { RoadmapTimelineResponse } from "@/lib/types";
 import { computeRoadmapTimelineLayout, type TimelineFlowNode } from "@/lib/timelineLayout";
 import { TimelineFocusProvider } from "@/lib/timelineFocus";
-import { RoadmapTimelineEpicLaneNode, RoadmapTimelineStoryNode } from "./RoadmapTimelineNode";
+import { RoadmapTimelineAxisTick, RoadmapTimelineEpicLaneNode, RoadmapTimelineStoryNode } from "./RoadmapTimelineNode";
 
 const nodeTypes = {
   "timeline-epic-lane": RoadmapTimelineEpicLaneNode,
   "timeline-story": RoadmapTimelineStoryNode,
+  "timeline-axis-tick": RoadmapTimelineAxisTick,
 };
 
 /** Zoom level / animation duration (ms) used when panning to a newly-focused node. */

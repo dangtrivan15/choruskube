@@ -64,4 +64,11 @@ describe("RoadmapTimelineItemPreview", () => {
     rerender(<RoadmapTimelineItemPreview item={makeStoryData({ stalled: false })} />);
     expect(screen.queryByText("Stalled")).not.toBeInTheDocument();
   });
+
+  it("the parent Epic reads in muted ink on the overlay tooltip", () => {
+    renderWithProviders(<RoadmapTimelineItemPreview item={makeStoryData()} />);
+    const parent = screen.getByTestId("roadmap-timeline-item-preview-parent");
+    expect(parent).toHaveClass("text-muted-foreground");
+    expect(parent).not.toHaveClass("text-background");
+  });
 });
