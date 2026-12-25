@@ -35,7 +35,7 @@ longer resolves. The run list and a Task's run history title a run with `runTitl
 with `gateRunTitle`, which reads "Run" and the short id when the run has no name. The command palette still titles a
 run by its name. A gate card is titled by its node's label in words, at `h2`, and carries the raw label in
 `data-node-label`. Every gate section is `h3` on every surface, and the predecessor output's Markdown renders from
-`h4`. The run is the card's link, its iteration shows only from the second pass, and the wait is live.
+`h4`. The run is the card's link, its iteration shows only from the second pass, and the wait, wherever the gate carries `waitingSince`, reads as a live relative time.
 
 **4. Relative times tick.** `RelativeTime` reads one shared 30-second clock (`useNow`), whose interval lives only
 while a caller is mounted, and titles itself with the absolute time. A date a little ahead of the clock reads
