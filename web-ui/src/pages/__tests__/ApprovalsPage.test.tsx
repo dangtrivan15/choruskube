@@ -1,9 +1,14 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createTestHookWrapper, renderWithProviders } from "@/__tests__/test-utils";
 import ApprovalsPage from "@/pages/ApprovalsPage";
 import { MAX_GATE_FEEDBACK_LENGTH } from "@/lib/decisions";
+import { NOW_TICK_MS } from "@/hooks/useNow";
+import { PAGE_ENTER_SETTLE_MS } from "@/hooks/usePageEnter";
+import { trimRunName } from "@/lib/inferRunName";
+import { STORY_RUN_NAME_PREFIX } from "@/lib/runTitle";
+import type { PaginationParams, PendingGateResponse } from "@/lib/types";
 
 vi.mock("@/hooks/usePendingGates", () => ({
   usePendingGates: vi.fn(),
@@ -39,15 +44,27 @@ vi.mock("@/components/runs/ArtifactList", () => ({
 }));
 
 import { useStompSubscription } from "@/hooks/useStompSubscription";
-import { usePendingGates } from "@/hooks/usePendingGates";
+import { usePendingGates, useSignalFromDashboard } from "@/hooks/usePendingGates";
 import { useArtifacts } from "@/hooks/useArtifacts";
 
 const mockUsePendingGates = usePendingGates as ReturnType<typeof vi.fn>;
+const mockUseSignalFromDashboard = useSignalFromDashboard as ReturnType<typeof vi.fn>;
 const mockUseArtifacts = useArtifacts as ReturnType<typeof vi.fn>;
+
+const enterIndex = (el: Element) => (el as HTMLElement).style.getPropertyValue("--enter-i");
 
 describe("ApprovalsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    fireEvent.pointerDown(document);
+    mockUsePendingGates.mockReset();
+    // Several tests set their own mutate; clearAllMocks keeps it for the tests after them.
+    mockUseSignalFromDashboard.mockReturnValue({ mutate: vi.fn(), isPending: false });
+    mockUseArtifacts.mockImplementation(() => ({ data: [], isLoading: false }));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("shows loading skeletons when loading", () => {
@@ -146,8 +163,8 @@ describe("ApprovalsPage", () => {
 
     expect(screen.getByText("Human Review")).toBeInTheDocument();
     expect(screen.getByText("Code Review Workflow")).toBeInTheDocument();
-    expect(screen.getByText("Iteration 1")).toBeInTheDocument();
-    expect(screen.getByText("View Run")).toBeInTheDocument();
+    expect(screen.getByTestId("gate-card-run-link")).toHaveTextContent("Code Review Workflow");
+    expect(screen.getByTestId("gate-card-meta")).not.toHaveTextContent(/iteration/i);
     expect(screen.getByText("Approve")).toBeInTheDocument();
     expect(screen.getByText("Reject")).toBeInTheDocument();
 
@@ -194,7 +211,7 @@ describe("ApprovalsPage", () => {
 
     expect(screen.getByText("Gate 1")).toBeInTheDocument();
     expect(screen.getByText("Gate 2")).toBeInTheDocument();
-    expect(screen.getByText("2 pending")).toBeInTheDocument();
+    expect(screen.getAllByTestId("gate-card-title").map((h) => h.textContent)).toEqual(["Gate 1", "Gate 2"]);
   });
 
   it("renders predecessor outputs with markdown formatting when expanded", async () => {
@@ -231,7 +248,9 @@ describe("ApprovalsPage", () => {
     // Expand the predecessor outputs
     await user.click(screen.getByText(/Previous Step Output/));
 
-    expect(screen.getByText("Analysis").tagName).toBe("H3");
+    expect(screen.getByRole("heading", { level: 3, name: /Previous Step Output/ })).toBeInTheDocument();
+    // `##` sits under the h3 section of an h2 card, so it renders at h5.
+    expect(screen.getByText("Analysis").tagName).toBe("H5");
     expect(screen.getByText("3 issues").tagName).toBe("STRONG");
   });
 
@@ -949,5 +968,274 @@ describe("ApprovalsPage", () => {
     renderWithProviders(<ApprovalsPage />);
     expect(useStompSubscription).toHaveBeenCalledWith(null, expect.any(Function));
     expect(useStompSubscription).not.toHaveBeenCalledWith("/topic/roadmap-items", expect.any(Function));
+  });
+
+  describe("the gate card and its list", () => {
+    function makeGate(overrides: Partial<PendingGateResponse> = {}): PendingGateResponse {
+      return {
+        nodeExecutionId: "exec-1",
+        runId: "run-1",
+        runStatus: "awaiting_human",
+        runName: "Code Review Workflow",
+        nodeLabel: "human_review",
+        iteration: 1,
+        timeoutSeconds: null,
+        waitingSince: null,
+        status: "awaiting_human",
+        predecessorOutputs: [],
+        requiredArtifacts: null,
+        candidateBreakdown: null,
+        ...overrides,
+      };
+    }
+
+    function pageAt(content: PendingGateResponse[], number: number, totalPages: number) {
+      return {
+        data: { content, totalElements: content.length, totalPages, number, size: 20, first: number === 0, last: true, empty: content.length === 0 },
+        isLoading: false,
+        isError: false,
+        refetch: vi.fn(),
+      };
+    }
+
+    const lastPagination = (): PaginationParams =>
+      mockUsePendingGates.mock.calls[mockUsePendingGates.mock.calls.length - 1][0];
+
+    const cardFor = (nodeLabel: string) =>
+      screen.getAllByTestId("gate-card").find((c) => c.getAttribute("data-node-label") === nodeLabel)!;
+
+    it("a gate card is titled by its node's label in words, at h2 under the page's h1", () => {
+      mockUsePendingGates.mockReturnValue(pageOf([makeGate({ nodeLabel: "approve_plan" })]));
+      renderWithProviders(<ApprovalsPage />);
+
+      expect(screen.getByRole("heading", { level: 1, name: "Approvals" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { level: 2, name: "Approve Plan" })).toHaveAttribute(
+        "data-testid",
+        "gate-card-title",
+      );
+      expect(screen.getByTestId("gate-card")).toHaveAttribute("data-node-label", "approve_plan");
+    });
+
+    it("the card names its run by the Story for a generated story run, and that name is the link", () => {
+      const storyTitle = "Approve every waiting gate from one list";
+      expect(storyTitle).toHaveLength(40);
+      mockUsePendingGates.mockReturnValue(
+        pageOf([
+          makeGate({
+            runName: trimRunName(STORY_RUN_NAME_PREFIX + storyTitle),
+            story: { id: "s1", title: storyTitle, epicId: "e1", epicTitle: "Epic" },
+          }),
+        ]),
+      );
+      renderWithProviders(<ApprovalsPage />);
+
+      const link = screen.getByTestId("gate-card-run-link");
+      expect(link.textContent).toBe(storyTitle);
+      expect(link).toHaveAttribute("href", "/runs/run-1");
+      expect(screen.queryByText(/View Run/)).not.toBeInTheDocument();
+    });
+
+    it("a run with no name reads Run and its short id", () => {
+      mockUsePendingGates.mockReturnValue(pageOf([makeGate({ runName: "", runId: "1a2b3c4d-5e6f-7a8b" })]));
+      renderWithProviders(<ApprovalsPage />);
+
+      expect(screen.getByTestId("gate-card-run-link").textContent).toBe("Run 1a2b3c4d");
+    });
+
+    it("the first pass carries no iteration; a later pass says which", () => {
+      mockUsePendingGates.mockReturnValue(
+        pageOf([
+          makeGate({ nodeExecutionId: "a", nodeLabel: "first_pass", iteration: 1 }),
+          makeGate({ nodeExecutionId: "b", nodeLabel: "later_pass", iteration: 3 }),
+        ]),
+      );
+      renderWithProviders(<ApprovalsPage />);
+
+      const [first, later] = screen.getAllByTestId("gate-card-meta");
+      expect(first).not.toHaveTextContent(/iteration/i);
+      expect(later).toHaveTextContent("iteration 3");
+    });
+
+    it("the wait is a live relative time", () => {
+      vi.useFakeTimers();
+      const waitingSince = new Date(Date.now() - 5 * 60_000).toISOString();
+      mockUsePendingGates.mockReturnValue(pageOf([makeGate({ waitingSince })]));
+      renderWithProviders(<ApprovalsPage />);
+
+      const time = screen.getByTestId("gate-card-meta").querySelector("time")!;
+      expect(time.textContent).toBe("waiting 5 minutes");
+      expect(time).toHaveAttribute("dateTime", waitingSince);
+      act(() => {
+        vi.advanceTimersByTime(2 * NOW_TICK_MS);
+      });
+      expect(time.textContent).toBe("waiting 6 minutes");
+    });
+
+    it("no rule divides a card", () => {
+      mockUsePendingGates.mockReturnValue(
+        pageOf([
+          makeGate({
+            predecessorOutputs: [
+              { templateNodeId: "p", label: "Plan", result: "r", artifactRefs: "{}", nodeExecutionId: "px" },
+            ],
+            requiredArtifacts: [{ nodeExecutionId: "px", nodeLabel: "Plan", artifacts: [] }],
+          }),
+        ]),
+      );
+      renderWithProviders(<ApprovalsPage />);
+
+      expect(screen.getByTestId("gate-card").querySelector('[data-slot="separator"]')).toBeNull();
+    });
+
+    it("the page shows no pending count of its own, and Sort sits on the toolbar row", () => {
+      mockUsePendingGates.mockReturnValue(pageOf([makeGate()]));
+      renderWithProviders(<ApprovalsPage />);
+
+      expect(screen.queryByTestId("approvals-pending-badge")).not.toBeInTheDocument();
+      expect(screen.queryByText(/\d+ pending/)).not.toBeInTheDocument();
+      const toolbar = document.querySelector<HTMLElement>('[data-slot="page-header-toolbar"]')!;
+      expect(within(toolbar).getByTestId("sort-dropdown").parentElement).toHaveClass("ml-auto");
+    });
+
+    it("changing the sort goes back to the first page", async () => {
+      mockUsePendingGates.mockImplementation((p: PaginationParams) => pageAt([makeGate()], p.page ?? 0, 3));
+      renderWithProviders(<ApprovalsPage />);
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+
+      await user.click(screen.getByRole("button", { name: "Next page" }));
+      expect(lastPagination().page).toBe(1);
+      await user.click(screen.getByTestId("sort-dropdown"));
+      await user.click(await screen.findByRole("option", { name: "Waiting (newest first)" }));
+      expect(lastPagination()).toEqual({ page: 0, size: 20, sort: { field: "startedAt", direction: "desc" } });
+    });
+
+    it("deciding the last gate on the last page moves back a page", async () => {
+      const kept = makeGate({ nodeExecutionId: "kept", nodeLabel: "kept_gate" });
+      const last = makeGate({ nodeExecutionId: "last", nodeLabel: "last_gate" });
+      mockUsePendingGates.mockImplementation((p: PaginationParams) =>
+        pageAt(p.page === 1 ? [last] : [kept], p.page ?? 0, 2),
+      );
+      const { rerender } = renderWithProviders(<ApprovalsPage />);
+      await userEvent.setup().click(screen.getByRole("button", { name: "Next page" }));
+      expect(lastPagination().page).toBe(1);
+
+      // The last gate is decided: page 1 no longer exists.
+      mockUsePendingGates.mockImplementation((p: PaginationParams) =>
+        pageAt(p.page === 1 ? [] : [kept], p.page ?? 0, 1),
+      );
+      rerender(<ApprovalsPage />);
+
+      const pages = mockUsePendingGates.mock.calls.map(([p]) => (p as PaginationParams).page);
+      expect(pages).toContain(1);
+      expect(pages[pages.length - 1]).toBe(0);
+      expect(screen.getByRole("heading", { level: 2, name: "Kept Gate" })).toBeInTheDocument();
+      expect(screen.queryByText("No pending approvals")).not.toBeInTheDocument();
+    });
+
+    it("a live refetch keeps a card's typed feedback, its open outputs and its edited breakdown (guard against keying cards by position)", async () => {
+      const gateA = makeGate({
+        nodeExecutionId: "exec-a",
+        runId: "run-a",
+        nodeLabel: "review_candidates",
+        predecessorOutputs: [
+          { templateNodeId: "pa", label: "Analyzer", result: "Analyzer findings", artifactRefs: "{}", nodeExecutionId: null },
+        ],
+        candidateBreakdown: {
+          milestones: [],
+          epics: [{ title: "Add dark mode", description: "", motivation: "", repos: [], priority: "High", stories: [] }],
+          dependencies: [],
+        },
+      });
+      const gateB = makeGate({
+        nodeExecutionId: "exec-b",
+        runId: "run-b",
+        nodeLabel: "approve_plan",
+        predecessorOutputs: [
+          { templateNodeId: "pb", label: "Planner", result: "Planner findings", artifactRefs: "{}", nodeExecutionId: null },
+        ],
+      });
+      mockUsePendingGates.mockReturnValue(pageOf([gateA]));
+      const user = userEvent.setup();
+      const { rerender } = renderWithProviders(<ApprovalsPage />);
+
+      const a = cardFor("review_candidates");
+      await user.type(within(a).getByTestId("gate-card-feedback"), "Split the epic");
+      await user.click(within(a).getByRole("button", { name: /Previous Step Output/ }));
+      await user.click(within(a).getByTestId("candidate-view-cards"));
+      const epicTitle = within(a).getByDisplayValue("Add dark mode");
+      await user.clear(epicTitle);
+      await user.type(epicTitle, "Add a theme switch");
+
+      mockUsePendingGates.mockReturnValue(pageOf([gateB, { ...gateA }]));
+      rerender(<ApprovalsPage />);
+
+      expect(screen.getAllByTestId("gate-card").map((c) => c.getAttribute("data-node-label"))).toEqual([
+        "approve_plan",
+        "review_candidates",
+      ]);
+      const keptA = cardFor("review_candidates");
+      expect(within(keptA).getByTestId("gate-card-feedback")).toHaveValue("Split the epic");
+      expect(within(keptA).getByRole("button", { name: /Previous Step Output/ })).toHaveAttribute("aria-expanded", "true");
+      expect(within(keptA).getByText("Analyzer findings")).toBeInTheDocument();
+      expect(within(keptA).getByDisplayValue("Add a theme switch")).toBeInTheDocument();
+
+      const b = cardFor("approve_plan");
+      expect(within(b).getByTestId("gate-card-feedback")).toHaveValue("");
+      expect(within(b).getByRole("button", { name: /Previous Step Output/ })).toHaveAttribute("aria-expanded", "false");
+      expect(within(b).queryByText("Planner findings")).not.toBeInTheDocument();
+    });
+
+    it("the page rises: the header at 0, cards from 1; a gate that arrives after the page settled appears in place", () => {
+      vi.useFakeTimers();
+      const first = makeGate({ nodeExecutionId: "a", nodeLabel: "first_gate" });
+      const second = makeGate({ nodeExecutionId: "b", nodeLabel: "second_gate" });
+      mockUsePendingGates.mockReturnValue(pageOf([first, second]));
+      const { rerender } = renderWithProviders(<ApprovalsPage />);
+
+      const header = screen.getByTestId("approvals-heading").closest('[data-slot="page-header"]')!;
+      expect(header).toHaveClass("motion-enter");
+      expect(enterIndex(header)).toBe("0");
+      const cards = screen.getAllByTestId("gate-card");
+      expect(cards.map(enterIndex)).toEqual(["1", "2"]);
+      expect(cards[0]).toHaveClass("motion-enter");
+      expect(screen.getByTestId("approvals-list")).toHaveAttribute("data-slot", "paged-list");
+      expect(screen.getByTestId("approvals-list")).not.toHaveClass("motion-enter");
+
+      const shell = document.querySelector('[data-slot="page-shell"]')!;
+      act(() => {
+        vi.advanceTimersByTime(PAGE_ENTER_SETTLE_MS);
+      });
+      expect(shell).toHaveAttribute("data-page-enter", "done");
+      // Settling swaps no element, so a card's typed state survives it.
+      expect(screen.getAllByTestId("gate-card")).toEqual(cards);
+
+      mockUsePendingGates.mockReturnValue(pageOf([makeGate({ nodeExecutionId: "c", nodeLabel: "later_gate" }), first, second]));
+      rerender(<ApprovalsPage />);
+      expect(screen.getByRole("heading", { level: 2, name: "Later Gate" })).toBeInTheDocument();
+      expect(document.querySelector('[data-slot="page-shell"]')).toBe(shell);
+      expect(shell).toHaveAttribute("data-page-enter", "done");
+      expect(screen.getAllByTestId("gate-card").slice(1)).toEqual(cards);
+    });
+
+    it("loading then loaded keeps one mounted page and the cards rise", () => {
+      mockUsePendingGates.mockReturnValue({ data: undefined, isLoading: true, isError: false, refetch: vi.fn() });
+      const { rerender } = renderWithProviders(<ApprovalsPage />);
+      const shell = document.querySelector('[data-slot="page-shell"]');
+      expect(shell).toHaveAttribute("data-page-enter", "rise");
+
+      mockUsePendingGates.mockReturnValue(pageOf([makeGate()]));
+      rerender(<ApprovalsPage />);
+      expect(document.querySelector('[data-slot="page-shell"]')).toBe(shell);
+      expect(enterIndex(screen.getByTestId("gate-card"))).toBe("1");
+    });
+
+    it("a failed load's Retry refetches (guard against a dead Retry)", async () => {
+      const refetch = vi.fn();
+      mockUsePendingGates.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch });
+      renderWithProviders(<ApprovalsPage />);
+
+      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(refetch).toHaveBeenCalled();
+    });
   });
 });
