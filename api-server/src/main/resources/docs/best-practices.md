@@ -38,8 +38,8 @@ The system prompt sets the agent's operating context. Include:
 
 ### 5. Check Artifacts and Logs Before Approving
 
-Before approving a human gate, open the **Artifact Browser** and **Log Panel** for the preceding
-AI Agent node. Read the summary artifact and scan the logs for warnings. Approving without reviewing
+Before approving a human gate, open the detail panel of the preceding AI Agent node. Read the
+summary artifact and scan the logs for warnings. Approving without reviewing
 can let subtle errors slip through.
 
 ## Repository Management
@@ -53,16 +53,16 @@ individually reported) within a single run.
 ### 7. Ensure RBAC Provisioning Completes Before Starting Runs
 
 Newly created Git Repos require Kubernetes RBAC provisioning before they can be used in a run.
-Check the repo's status in **Settings → Git Repos** — it must show `READY` before you select it
-in the Start Run dialog. Starting a run against an unprovisioned repo will fail at the first agent node.
+Check the repo's status in **Software Projects → Repositories** — it must show `READY` before you
+select it in the Start Run dialog. Starting a run against an unprovisioned repo will fail at the first agent node.
 
 ## Operations
 
 ### 8. Review PR Diffs Before Approving a Gate
 
 When an AI agent opens a Pull Request and the workflow pauses at a gate, open the PR link in
-GitHub and review the diff before approving. The PR links appear in the run summary at the top of
-the Run Monitor. Do not approve based solely on the agent's summary.
+GitHub and review the diff before approving. The PR links appear on the line of facts under the
+run's title in the Run Monitor. Do not approve based solely on the agent's summary.
 
 > [!WARNING]
 > On a gate configured to merge pull requests (the Final Approval of Feature Development or of a

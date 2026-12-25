@@ -29,7 +29,7 @@ Follow these steps to kick off your first automated workflow end-to-end.
 
 ### Step 1 — Create an Epic, a Story, and a Task
 
-1. Navigate to **Roadmap** in the left sidebar.
+1. Open **Roadmap** from the navigation menu (☰ at the top left).
 2. Click **New Epic**. Enter a title (e.g., "Add user authentication"), a description, an
    optional motivation, and pick the **Git Repository** or **Repository Group** it targets.
    Click **Create**.
@@ -52,18 +52,21 @@ Follow these steps to kick off your first automated workflow end-to-end.
 ### Step 3 — Monitor the Run
 
 1. Click the run row to open the **Run Monitor**.
-2. The DAG view shows each workflow node (AI agents, human gates, script nodes) with live status:
-   - 🟡 **Running** — node is currently executing
-   - 🟢 **Completed** — node finished successfully
-   - 🔴 **Failed** — node encountered an error
-   - ⏸ **Waiting** — paused at a human gate, awaiting your decision
-3. Click any node to open its **Log Panel** and view real-time output.
+2. The DAG view shows each workflow node (AI agents, human gates, script nodes) with its live
+   status, written on the node and shown in its color:
+   - Pine blue — **running**: the node is executing
+   - Teal — **completed**: the node finished successfully
+   - Rose red — **failed**: the node encountered an error
+   - Gold — **awaiting human**: a human gate is waiting for your decision
+   - Grey — **pending** or **skipped**; a **paused** node is grey too and carries ⏸
+3. Click any node to open its details panel and follow its logs in real time.
 
 ### Step 4 — Handle Approval Requests
 
 If the workflow reaches a **Human Gate** node:
 
-1. A badge appears on **Approvals** in the sidebar.
+1. The top bar shows how many gates are awaiting approval, and **Approvals** in the navigation
+   menu carries the same count.
 2. Navigate to **Approvals** and open the pending request.
 3. Review the context, attached artifacts, and AI agent output.
 4. Click **Approve** or **Reject** — the workflow continues based on your decision.
@@ -74,21 +77,26 @@ Once all nodes complete:
 
 1. Return to the **Runs** page and click the completed run.
 2. In the **Run Monitor**, each node shows its final status.
-3. If an AI agent opened a Pull Request, the PR link appears in the run summary at the top of the Run Monitor.
+3. If an AI agent opened a Pull Request, the PR link appears on the line of facts under the run's
+   title (on a phone, under **Run info**).
 4. Browse output artifacts in the node detail panel.
 
 ## Navigating the Interface
 
-### Sidebar Sections
+### Navigation Menu
+
+The navigation menu opens from ☰ at the top left. On a wide screen, clicking ☰ pins it beside the
+page.
 
 | Section | Purpose |
 |---|---|
-| **Runs** | List all workflow runs; start a new run |
-| **Approvals** | Respond to pending human gate requests |
-| **Roadmap** | Organize work as Epics, Stories, and Tasks, and start runs from a Story |
 | **Analytics** | View run trends and performance metrics |
+| **Roadmap** | Organize work as Epics, Stories, and Tasks, and start runs from a Story |
+| **Approvals** | Respond to pending human gate requests |
+| **Runs** | List all workflow runs; start a new run |
+| **Software Projects** | Repositories and repository groups |
 | **Documentation** | This documentation (you are here) |
-| **Settings** | Repositories and preferences |
+| **Autopilot** | Let ChorusKube start story runs on its own |
 
 ### Keyboard Shortcuts
 
@@ -96,10 +104,14 @@ Once all nodes complete:
 |---|---|
 | `g r` | Go to Runs |
 | `g a` | Go to Approvals |
-| `g d` | Go to Roadmap |
+| `g m` | Go to Roadmap |
 | `g n` | Go to Analytics |
-| `g s` | Go to Settings |
-| `Ctrl/Cmd + K` | Open command palette |
+| `g g` | Go to Software Projects |
+| `g d` | Go to Documentation |
+| `g p` | Go to Autopilot |
+| `t t` | Toggle the theme |
+| `?` | Show keyboard shortcuts |
+| `Ctrl/Cmd + K` | Open the command palette |
 
 ## Key Concepts
 

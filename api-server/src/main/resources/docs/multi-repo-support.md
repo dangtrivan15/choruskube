@@ -30,7 +30,7 @@ repo in the group, running the same node graph against each repo simultaneously.
 
 ### Creating and Managing Groups
 
-1. Navigate to **Settings → Repository Groups**.
+1. Navigate to **Software Projects → Repo Groups**.
 2. Click **New Group** and give it a name (e.g., "Backend Services").
 3. Add one or more Git Repos to the group.
 4. Save — the group is immediately available in the **Start Run** dialog.
