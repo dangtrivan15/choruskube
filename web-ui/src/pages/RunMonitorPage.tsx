@@ -155,6 +155,20 @@ function RunMonitor({ id }: { id: string }) {
     if (focusWasInPanel) closeRef.current?.focus();
   }
 
+  // A graph re-measure can drop focus to `body`, where no work-area handler sees Escape.
+  const bodyEscapeRef = useRef({ isDocked, selectedNodeId, select });
+  bodyEscapeRef.current = { isDocked, selectedNodeId, select };
+  useEffect(() => {
+    function onDocumentKeyDown(e: KeyboardEvent) {
+      const { isDocked, selectedNodeId, select } = bodyEscapeRef.current;
+      if (e.key !== "Escape" || e.target !== document.body) return;
+      if (!isDocked || !selectedNodeId || e.defaultPrevented) return;
+      select(null);
+    }
+    document.addEventListener("keydown", onDocumentKeyDown);
+    return () => document.removeEventListener("keydown", onDocumentKeyDown);
+  }, []);
+
   const focusNodeId = useMemo(() => (run ? pickFocusNode(run) : null), [run]);
   const attentionNode = useMemo(() => (run ? buildAttentionNode(run) : null), [run]);
 

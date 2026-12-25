@@ -469,6 +469,38 @@ describe("RunMonitorPage", () => {
       expect(screen.getByTestId("node-detail-empty")).toBeInTheDocument();
     });
 
+    it("Escape on body deselects on the docked tier", () => {
+      mockRun = makeRun({
+        graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
+        nodeExecutions: [makeExecution({ templateNodeId: "a", status: "pending" })],
+      });
+      renderPage("/runs/run-1?node=a");
+      expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-selected", "a");
+
+      fireEvent.keyDown(document.body, { key: "Escape" });
+
+      expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-selected", "");
+      expect(screen.getByTestId("run-node-panel")).toHaveAttribute("data-open");
+      expect(screen.getByTestId("node-detail-empty")).toBeInTheDocument();
+    });
+
+    it("an Escape on body that something already handled keeps the node", () => {
+      mockRun = makeRun({
+        graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
+        nodeExecutions: [makeExecution({ templateNodeId: "a", status: "pending" })],
+      });
+      renderPage("/runs/run-1?node=a");
+      const claim = (e: Event) => e.preventDefault();
+      document.addEventListener("keydown", claim, true);
+      try {
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      } finally {
+        document.removeEventListener("keydown", claim, true);
+      }
+
+      expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-selected", "a");
+    });
+
     it("Escape inside the gate feedback keeps the node and the text", async () => {
       const user = userEvent.setup();
       mockRun = makeRun({
@@ -729,6 +761,22 @@ describe("RunMonitorPage", () => {
       });
       renderPage();
       expect(screen.getByTestId("run-attention-banner")).toBeInTheDocument();
+      expect(screen.queryByTestId("run-node-panel")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("node-detail-empty")).not.toBeInTheDocument();
+    });
+
+    it("Escape on body does nothing on the tablet tier", () => {
+      mockRun = makeRun({
+        graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
+        nodeExecutions: [makeExecution({ templateNodeId: "a", status: "pending" })],
+      });
+      renderPage("/runs/run-1?node=a");
+      expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-selected", "a");
+
+      fireEvent.keyDown(document.body, { key: "Escape" });
+
+      // The sheet's own dialog closes itself on Escape; the docked listener must add nothing
+      // beside it (no docked panel, no empty state).
       expect(screen.queryByTestId("run-node-panel")).not.toBeInTheDocument();
       expect(screen.queryByTestId("node-detail-empty")).not.toBeInTheDocument();
     });
