@@ -21,7 +21,19 @@ vi.mock("@/hooks/useStorySpec", () => ({
 
 // Stands in for the real renderer so the test can see exactly what content was handed to it.
 vi.mock("@/components/ui/MarkdownViewer", () => ({
-  default: ({ content }: { content: string }) => <div data-testid="markdown-viewer">{content}</div>,
+  default: ({
+    content,
+    variant,
+    headingLevel,
+  }: {
+    content: string;
+    variant?: string;
+    headingLevel?: number;
+  }) => (
+    <div data-testid="markdown-viewer" data-variant={variant} data-heading-level={headingLevel}>
+      {content}
+    </div>
+  ),
 }));
 
 function makeStory(overrides: Partial<StoryResponse> = {}): StoryResponse {
@@ -130,6 +142,48 @@ describe("StorySpecPanel", () => {
 
       expect(screen.getByTestId("story-spec-run-link")).toHaveAttribute("href", "/runs/design-run-2");
       expect(screen.getByTestId("story-spec-run-link")).toHaveTextContent("run");
+    });
+
+    it("the spec reads as page text, its headings under the Spec h2", () => {
+      renderWithProviders(<StorySpecPanel story={makeStory({ specVersion: 2 })} />);
+
+      const viewer = screen.getByTestId("markdown-viewer");
+      expect(viewer).toHaveAttribute("data-variant", "body");
+      expect(viewer).toHaveAttribute("data-heading-level", "3");
+      expect(screen.getByTestId("story-spec-panel").querySelector("[data-slot=card]")).toBeNull();
+    });
+
+    it("the section adds no top padding of its own", () => {
+      renderWithProviders(<StorySpecPanel story={makeStory({ specVersion: 2 })} />);
+
+      expect(screen.getByTestId("story-spec-panel").className).not.toContain("pt-4");
+    });
+
+    it("a failed spec load says so with Retry", async () => {
+      const user = userEvent.setup();
+      const refetch = vi.fn();
+      mockUseStorySpec.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch });
+      renderWithProviders(<StorySpecPanel story={makeStory({ specVersion: 2 })} />);
+
+      expect(screen.getByTestId("story-spec-error")).toHaveTextContent("Failed to load the Story spec.");
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      expect(refetch).toHaveBeenCalledOnce();
+    });
+
+    it("a failed older version says so with Retry", async () => {
+      const user = userEvent.setup();
+      const refetch = vi.fn();
+      mockUseStorySpecVersion.mockImplementation((_id: string | undefined, v: number | null) =>
+        v === 1 ? { data: undefined, isLoading: false, isError: true, refetch } : { data: undefined, isLoading: false }
+      );
+      renderWithProviders(<StorySpecPanel story={makeStory({ specVersion: 2 })} />);
+
+      await user.click(screen.getByTestId("story-spec-version-select"));
+      await user.click(screen.getByTestId("story-spec-version-option-1"));
+
+      expect(screen.getByTestId("story-spec-version-error")).toHaveTextContent("Failed to load spec v1.");
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      expect(refetch).toHaveBeenCalledOnce();
     });
 
     it("shows an older version once it is picked", async () => {

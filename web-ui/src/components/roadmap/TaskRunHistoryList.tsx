@@ -1,25 +1,42 @@
 import { Link } from "react-router";
-import { RelativeTime } from "@/components/ui/RelativeTime";
-import { ExternalLink } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import AutopilotRunBadge from "@/components/runs/AutopilotRunBadge";
+import RunStatusBadge from "@/components/runs/RunStatusBadge";
 import { ListRow } from "@/components/ui/ListRow";
 import { ListState, listStatus } from "@/components/ui/ListState";
+import { MetaLine } from "@/components/ui/MetaLine";
+import Pagination from "@/components/ui/Pagination";
+import { RelativeTime } from "@/components/ui/RelativeTime";
 import { Skeleton } from "@/components/ui/skeleton";
+import TruncatedText from "@/components/ui/TruncatedText";
+import { usePageClamp } from "@/hooks/usePageClamp";
 import { runTitle } from "@/lib/runTitle";
 import type { RunSummary } from "@/lib/types";
+
+const NOOP = () => {};
 
 interface Props {
   runs: RunSummary[] | undefined;
   isLoading: boolean;
   isError?: boolean;
   onRetry?: () => unknown;
+  /** The server's page of runs; Pagination sits under the rows when there is more than one. */
+  page?: { number: number; totalPages: number };
+  onPageChange?: (page: number) => void;
 }
 
 /**
  * Renders a Task's full run history (its own runs and the story runs that
  * held it, newest first), not just the latest one.
  */
-export default function TaskRunHistoryList({ runs, isLoading, isError = false, onRetry }: Props) {
+export default function TaskRunHistoryList({
+  runs,
+  isLoading,
+  isError = false,
+  onRetry,
+  page,
+  onPageChange,
+}: Props) {
+  usePageClamp(page, onPageChange ?? NOOP);
   // The container carries a stable testid across all three states (loading /
   // empty / populated) so callers (e.g. the Roadmap Graph View detail panel)
   // can assert the run-history region rendered at all, independent of which
@@ -44,35 +61,37 @@ export default function TaskRunHistoryList({ runs, isLoading, isError = false, o
         }}
       >
         <ul>
-          {runs?.map((run) => (
-            <ListRow key={run.id} render={<li />} data-testid="task-run-history-item">
-              <div className="min-w-0">
-                <Link
-                  to={`/runs/${run.id}`}
-                  className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
-                >
-                  <ExternalLink className="size-3.5" />
-                  {runTitle(run)}
-                </Link>
-                <div className="mt-1 text-xs text-muted-foreground">
-                  <RelativeTime date={run.createdAt} />
-                  {run.storySpecVersion != null && (
-                    <>
-                      {" · "}
+          {runs?.map((run) => {
+            const title = runTitle(run);
+            return (
+              <ListRow key={run.id} render={<li />} data-testid="task-run-history-item">
+                <Link to={`/runs/${run.id}`} className="min-w-0 flex-1">
+                  <TruncatedText as="div" data-testid="task-run-history-title" className="text-sm font-medium">
+                    {title}
+                  </TruncatedText>
+                  <MetaLine className="mt-1" data-testid="task-run-history-meta">
+                    <RunStatusBadge status={run.status} data-testid="task-run-history-status" />
+                    {run.autopilotId != null && <AutopilotRunBadge autopilotId={run.autopilotId} />}
+                    {title !== run.templateName && <span>{run.templateName}</span>}
+                    {run.storySpecVersion != null && (
                       <span data-testid="task-run-history-spec-version">
                         planned against spec v{run.storySpecVersion}
                       </span>
-                    </>
-                  )}
-                </div>
-              </div>
-              <Badge variant="outline" data-testid="task-run-history-status">
-                {run.status}
-              </Badge>
-            </ListRow>
-          ))}
+                    )}
+                    <RelativeTime
+                      date={run.startedAt ?? run.createdAt}
+                      prefix={run.startedAt ? "started" : "created"}
+                    />
+                  </MetaLine>
+                </Link>
+              </ListRow>
+            );
+          })}
         </ul>
       </ListState>
+      {page && onPageChange && (
+        <Pagination page={page.number} totalPages={page.totalPages} onPageChange={onPageChange} />
+      )}
     </div>
   );
 }
