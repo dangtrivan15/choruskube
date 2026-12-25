@@ -334,4 +334,112 @@ test.describe("Roadmap Graph View", () => {
       await api.deleteEpic(epic.id);
     }
   });
+
+  test("the graph names its Epic, opens its panel on what is blocked, and shows each item's fields", async ({
+    roadmapGraphPage,
+    api,
+    workerRepo,
+    page,
+  }) => {
+    const epic = await api.createEpic({
+      title: uniqueName("E2E Graph Header Epic"),
+      description: "desc",
+      softwareProjectId: workerRepo.gitRepo.id,
+    });
+    const milestone = await api.createMilestone({
+      name: uniqueName("E2E Graph Milestone"),
+      softwareProjectId: workerRepo.gitRepo.id,
+    });
+
+    try {
+      await api.setEpicTargetDate(epic.id, "2026-08-13");
+      await api.assignEpicToMilestone(epic.id, milestone.id);
+      const blocker = await api.createStory(epic.id, { title: uniqueName("Graph Blocker"), description: "desc" });
+      const blocked = await api.createStory(epic.id, { title: uniqueName("Graph Blocked"), description: "desc" });
+      const task = await api.createTask(blocked.id, { title: uniqueName("Graph Blocked Task"), description: "desc" });
+      await api.createDependency({
+        blockingItemType: "story",
+        blockingItemId: blocker.id,
+        blockedItemType: "story",
+        blockedItemId: blocked.id,
+      });
+
+      await roadmapGraphPage.goto(epic.id);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+      await expect(roadmapGraphPage.heading).toHaveText("Roadmap");
+      await expect(roadmapGraphPage.trail.getByTestId("roadmap-breadcrumb-roadmap")).toHaveAttribute("href", "/roadmap");
+      await expect(roadmapGraphPage.backToEpicLink).toHaveText(epic.title);
+      await expect(roadmapGraphPage.backToEpicLink).toHaveAttribute("href", `/roadmap/epics/${epic.id}`);
+
+      await expect(roadmapGraphPage.panel).toBeVisible();
+      await expect(roadmapGraphPage.panelEmptyItems).toHaveCount(1);
+      await expect(roadmapGraphPage.panelEmptyItems).toHaveText(blocked.title);
+
+      await roadmapGraphPage.panelEmptyItems.click();
+      await expect(roadmapGraphPage.detailTitle).toHaveText(blocked.title);
+      await expect(roadmapGraphPage.detailPanel.getByTestId("roadmap-detail-readiness-badge")).toBeVisible();
+      await expect(roadmapGraphPage.detailPanel.getByTestId("roadmap-detail-progress")).toHaveText("0/1 tasks done");
+      await expect(roadmapGraphPage.detailOpenLink).toHaveAttribute(
+        "href",
+        `/roadmap/epics/${epic.id}/stories/${blocked.id}`,
+      );
+
+      await roadmapGraphPage.selectNode(task.title);
+      await expect(roadmapGraphPage.detailProperties.getByTestId("roadmap-detail-priority-badge")).toHaveText(/Medium/);
+      await expect(roadmapGraphPage.detailOpenLink).toHaveAttribute("href", `/tasks/${task.id}`);
+
+      await roadmapGraphPage.selectNode(epic.title);
+      await expect(roadmapGraphPage.detailPanel.getByTestId("roadmap-detail-progress")).toHaveText("0/1 tasks done");
+      await expect(roadmapGraphPage.detailProperties.getByTestId("roadmap-detail-target-date")).toHaveText(
+        "Aug 13, 2026",
+      );
+      await expect(roadmapGraphPage.detailProperties.getByTestId("roadmap-detail-milestone-badge")).toHaveText(
+        milestone.name,
+      );
+      await expect(roadmapGraphPage.detailOpenLink).toHaveAttribute("href", `/roadmap/epics/${epic.id}`);
+
+      await roadmapGraphPage.detailClose.click();
+      await expect(roadmapGraphPage.panel).not.toBeVisible();
+      await expect(roadmapGraphPage.panelOpenButton).toBeVisible();
+      await roadmapGraphPage.panelOpenButton.click();
+      await expect(roadmapGraphPage.panelEmpty).toBeVisible();
+      await expect(roadmapGraphPage.panelOpenButton).toHaveCount(0);
+    } finally {
+      await api.deleteEpic(epic.id);
+      await api.deleteMilestone(milestone.id).catch(() => {});
+    }
+  });
+
+  test("a picked blocker is named in its picker", async ({ roadmapGraphPage, api, workerRepo }) => {
+    const epic = await api.createEpic({
+      title: uniqueName("E2E Graph Picker Epic"),
+      description: "desc",
+      softwareProjectId: workerRepo.gitRepo.id,
+    });
+    const story = await api.createStory(epic.id, { title: uniqueName("Picker Story"), description: "desc" });
+    const blockingTask = await api.createTask(story.id, {
+      title: uniqueName("Picked Blocking Task"),
+      description: "desc",
+    });
+    const blockedTask = await api.createTask(story.id, {
+      title: uniqueName("Picker Blocked Task"),
+      description: "desc",
+    });
+
+    try {
+      await roadmapGraphPage.goto(epic.id);
+      await roadmapGraphPage.selectNode(blockedTask.title);
+
+      await roadmapGraphPage.addBlockerSelect.click();
+      await roadmapGraphPage.page.getByRole("option", { name: blockingTask.title }).click();
+      await expect(roadmapGraphPage.addBlockerSelect).toContainText(blockingTask.title);
+      await expect(roadmapGraphPage.addBlockerSelect).not.toContainText(blockingTask.id);
+
+      await roadmapGraphPage.addBlockerSubmit.click();
+      await expect(roadmapGraphPage.blockingDependencies).toBeVisible();
+      await expect(roadmapGraphPage.blockingDependencyBadges).toContainText(blockingTask.title);
+    } finally {
+      await api.deleteEpic(epic.id);
+    }
+  });
 });

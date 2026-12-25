@@ -7,7 +7,9 @@
 // there, and test 3 covers the reflow of the Repositories row. "Detail page long
 // titles beside the page's actions" runs at 1440 px as well: a long unbreakable
 // title must stay inside its header beside the actions, and the Task page's
-// trail, fields and run rows must stay inside a phone.
+// trail, fields and run rows must stay inside a phone. "Roadmap canvases on a
+// phone" opens the roadmap graph at 375 px: it must start at a readable zoom with
+// its header and key inside the screen.
 import { test, expect } from "../fixtures";
 import { uniqueName } from "../helpers/api-client";
 
@@ -505,5 +507,124 @@ test.describe("Task list long names at 375 px", () => {
     const factRight = await row.getByTestId("task-item-project").evaluate((el) => el.getBoundingClientRect().right);
     const rowRight = await row.evaluate((el) => el.getBoundingClientRect().right);
     expect(factRight).toBeLessThanOrEqual(rowRight);
+  });
+});
+
+const CANVAS_EPIC_ID = "00000000-0000-0000-0000-0000000000c1";
+
+function canvasId(kind: number, n: number): string {
+  return `00000000-0000-0000-00${String(kind).padStart(2, "0")}-${String(n).padStart(12, "0")}`;
+}
+
+// Twenty Tasks over three Stories, one blocked. At most eight per Story, so none starts collapsed
+// and the tree stays too wide to fit a phone at a readable zoom.
+function canvasGraph() {
+  const now = new Date().toISOString();
+  const project = { id: "sp-canvas", type: "git_repo", name: "backend-api" };
+  const storyIds = [canvasId(1, 1), canvasId(1, 2), canvasId(1, 3)];
+  const stories = storyIds.map((id, i) => ({
+    id,
+    epicId: CANVAS_EPIC_ID,
+    title: `Canvas Story ${i + 1}`,
+    description: "d",
+    stage: "backlog",
+    priority: "medium",
+    targetDate: null,
+    readiness: i === 1 ? "BLOCKED" : "READY",
+    readyTaskCount: 0,
+    progress: { totalTasks: i === 2 ? 6 : 7, doneTasks: 0, startedTasks: 0 },
+    createdAt: now,
+    updatedAt: now,
+    specVersion: null,
+    specUnderRevision: false,
+    openDesignRunId: null,
+    latestRun: null,
+  }));
+  const tasks = Array.from({ length: 20 }, (_, n) => {
+    const story = n < 7 ? 0 : n < 14 ? 1 : 2;
+    return {
+      id: canvasId(2, n + 1),
+      storyId: storyIds[story],
+      title: `Canvas Task ${n + 1}`,
+      description: "d",
+      status: "backlog",
+      softwareProject: project,
+      repos: [],
+      latestRunId: null,
+      latestRunStatus: null,
+      readiness: story === 1 ? "BLOCKED" : "READY",
+      recentRuns: [],
+      totalRunCount: 0,
+      createdAt: now,
+      updatedAt: now,
+      priority: "medium",
+      storyRun: null,
+    };
+  });
+  return {
+    epic: {
+      ...FAKE_EPIC,
+      id: CANVAS_EPIC_ID,
+      softwareProject: project,
+      repos: [],
+      progress: { totalTasks: 20, doneTasks: 0, startedTasks: 0 },
+    },
+    stories,
+    tasks,
+    dependencies: [
+      {
+        id: canvasId(3, 1),
+        blockingItemType: "story",
+        blockingItemId: storyIds[0],
+        blockedItemType: "story",
+        blockedItemId: storyIds[1],
+        createdAt: now,
+      },
+    ],
+    externalBlockers: [],
+  };
+}
+
+test.describe("Roadmap canvases on a phone", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+  });
+
+  test("the graph opens readable at a phone's width", async ({ roadmapGraphPage, page }) => {
+    await page.route(`**/api/v1/epics/${CANVAS_EPIC_ID}/graph`, (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(canvasGraph()) }),
+    );
+
+    await roadmapGraphPage.goto(CANVAS_EPIC_ID);
+
+    const m = await page.evaluate(() => {
+      const right = (el: Element) => el.getBoundingClientRect().right;
+      const viewport = document.querySelector(".react-flow__viewport")!;
+      const main = document.querySelector("main")!;
+      return {
+        scale: new DOMMatrix(getComputedStyle(viewport).transform).a,
+        docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        mainOverflow: main.scrollWidth - main.clientWidth,
+        headingRight: right(document.querySelector('[data-testid="roadmap-graph-heading"]')!),
+        controlRights: [
+          ...document.querySelectorAll(
+            '[data-testid="roadmap-level-select"], [data-testid="roadmap-view-list"], [data-testid="roadmap-view-board"], [data-testid="roadmap-view-timeline"], [data-testid="roadmap-graph-action"]',
+          ),
+        ].map(right),
+        crumbRight: right(document.querySelector('[data-testid="roadmap-breadcrumb-epic"]')!),
+        // Each key row, not the key itself, whose width the page column bounds anyway.
+        legendRights: [...document.querySelectorAll('[data-testid="roadmap-graph-legend"] > *')].map(right),
+      };
+    });
+    expect(m.scale).toBeGreaterThanOrEqual(0.85);
+    expect(m.scale).toBeLessThanOrEqual(0.95);
+    expect(m.docOverflow).toBeLessThanOrEqual(1);
+    expect(m.mainOverflow).toBeLessThanOrEqual(1);
+    expect(m.headingRight).toBeLessThanOrEqual(375);
+    expect(m.controlRights.length).toBeGreaterThan(0);
+    for (const r of m.controlRights) expect(r).toBeLessThanOrEqual(375);
+    expect(m.crumbRight).toBeLessThanOrEqual(375);
+    expect(m.legendRights).toHaveLength(4);
+    for (const r of m.legendRights) expect(r).toBeLessThanOrEqual(375);
   });
 });
