@@ -44,7 +44,7 @@ export default function AnalyticsPage() {
 
   // Each section owns its loading, so the page is settled from its first render.
   const pageEnter = usePageEnter(true);
-  const updating = [overview, trend, templates, nodes, bottlenecks, statusCounts, throughput].some(
+  const updating = [overview, trend, templates, nodes, bottlenecks, throughput].some(
     (q) => q.isPlaceholderData,
   );
 
@@ -56,11 +56,9 @@ export default function AnalyticsPage() {
         toolbar={
           <>
             <PeriodSelector value={period} onChange={setPeriod} />
-            {updating && (
-              <span role="status" className="text-xs text-muted-foreground">
-                Updating…
-              </span>
-            )}
+            <span role="status" className="text-xs text-muted-foreground">
+              {updating ? "Updating…" : ""}
+            </span>
           </>
         }
       />

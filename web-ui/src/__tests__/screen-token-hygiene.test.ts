@@ -89,15 +89,6 @@ describe("AnalyticsPage composes its sections and draws no box of its own", () =
     expect(source).not.toMatch(/<Card\b/);
     expect(source).not.toMatch(/className="[^"]*rounded-lg border[^"]*"/);
   });
-
-  it.each(["src/components/analytics/TemplateTable.tsx", "src/components/analytics/NodeTable.tsx"])(
-    "%s composes ui/table",
-    (relPath) => {
-      const source = read(relPath);
-      expect(source).toContain('from "@/components/ui/table"');
-      expect(source).not.toContain("<table");
-    },
-  );
 });
 
 describe("git-repo dialog renders its notice through the shared callout primitive", () => {

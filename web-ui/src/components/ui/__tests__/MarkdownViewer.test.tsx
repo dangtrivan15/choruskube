@@ -804,15 +804,18 @@ describe("MarkdownViewer", () => {
   // Prose variant heading sizes follow the rendered level, all under the page title
   it("prose headings are sized by their rendered level, under the page title", () => {
     const { container } = renderWithProviders(
-      <MarkdownViewer content={"# One\n\n## Two\n\n### Three\n\n#### Four"} variant="prose" />
+      <MarkdownViewer content={"# One\n\n## Two\n\n### Three\n\n#### Four\n\n##### Five\n\n###### Six"} variant="prose" />
     );
     const size = (tag: string) => container.querySelector(tag);
-    expect(size("h2")).toHaveClass("text-base");
+    expect(size("h2")).toHaveClass("text-base", "font-bold");
     expect(size("h3")).toHaveClass("text-sm", "font-semibold");
     expect(size("h4")).toHaveClass("text-[13px]", "font-semibold");
     expect(size("h5")).toHaveClass("text-[13px]", "font-semibold");
-    for (const tag of ["h2", "h3", "h4", "h5"]) {
-      expect(size(tag)).not.toHaveClass("text-2xl", "text-xl", "text-lg");
+    const h6s = container.querySelectorAll("h6");
+    expect(h6s).toHaveLength(2);
+    for (const h6 of h6s) expect(h6).toHaveClass("text-[13px]", "font-semibold");
+    for (const tag of ["h2", "h3", "h4", "h5", "h6"]) {
+      for (const cls of ["text-2xl", "text-xl", "text-lg"]) expect(size(tag)).not.toHaveClass(cls);
     }
   });
 

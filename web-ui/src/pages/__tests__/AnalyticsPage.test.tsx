@@ -277,20 +277,44 @@ describe("AnalyticsPage", () => {
     expect(other).not.toHaveAttribute("aria-busy");
   });
 
-  it("the toolbar says nothing while no section is stale (guard)", () => {
+  it("the toolbar status region is mounted and empty while no section is stale", () => {
     setupMocks();
     renderPage();
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
-  it("while any section shows the previous period, the toolbar says Updating…", () => {
+  it("the status region that announces Updating… is the one already mounted", () => {
     setupMocks();
-    mockBottlenecks.mockReturnValue(ok({ bottlenecks: [] }, { isPlaceholderData: true }));
-    renderPage();
+    const { rerender } = renderPage();
+    const region = screen.getByRole("status");
 
-    const status = screen.getByRole("status");
-    expect(status).toHaveTextContent("Updating…");
-    expect(status.closest('[data-slot="page-header-toolbar"]')).not.toBeNull();
+    mockBottlenecks.mockReturnValue(ok({ bottlenecks: [] }, { isPlaceholderData: true }));
+    rerender(<AnalyticsPage />);
+
+    expect(screen.getByRole("status")).toBe(region);
+    expect(region).toHaveTextContent("Updating…");
+    expect(region.closest('[data-slot="page-header-toolbar"]')).not.toBeNull();
+  });
+
+  it.each([
+    ["overview", mockOverview, OVERVIEW],
+    ["run trend", mockRunTrend, { points: [] }],
+    ["templates", mockTemplateAnalytics, { templates: [] }],
+    ["nodes", mockNodeAnalytics, { nodes: [] }],
+    ["bottlenecks", mockBottlenecks, { bottlenecks: [] }],
+    ["throughput", mockRoadmapThroughput, { points: [] }],
+  ])("while %s shows the previous period, the toolbar says Updating…", (_name, mock, data) => {
+    setupMocks();
+    mock.mockReturnValue(ok(data, { isPlaceholderData: true }));
+    renderPage();
+    expect(screen.getByRole("status")).toHaveTextContent("Updating…");
+  });
+
+  it("tasks right now takes no period, so it never raises Updating…", () => {
+    setupMocks();
+    mockRoadmapStatusCounts.mockReturnValue(ok({ total: 0, statuses: [] }, { isPlaceholderData: true }));
+    renderPage();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
   it("the page draws no box", () => {
