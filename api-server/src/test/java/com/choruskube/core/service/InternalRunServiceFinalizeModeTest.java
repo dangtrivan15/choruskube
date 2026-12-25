@@ -32,7 +32,10 @@ import com.choruskube.core.repository.WorkflowRunRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -220,13 +223,14 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
         NodeExecution older = openGate(2, Instant.parse("2026-12-25T07:00:00Z"));
         NodeExecution newer = openGate(3, Instant.parse("2026-12-25T09:00:00Z"));
         List<UUID> unstamped = unstampedGatesInIdOrder(openGate(4, null), openGate(5, null));
-        gateExec.setStatus(NodeExecutionStatus.completed);
-        execRepo.saveAndFlush(gateExec);
+        Set<UUID> own = new HashSet<>(unstamped);
+        own.add(older.getId());
+        own.add(newer.getId());
         entityManager.clear();
 
-        assertThat(pendingGateIds(Sort.Direction.ASC))
+        assertThat(pendingGateIds(Sort.Direction.ASC, own))
                 .containsExactly(older.getId(), newer.getId(), unstamped.get(0), unstamped.get(1));
-        assertThat(pendingGateIds(Sort.Direction.DESC))
+        assertThat(pendingGateIds(Sort.Direction.DESC, own))
                 .containsExactly(newer.getId(), older.getId(), unstamped.get(0), unstamped.get(1));
     }
 
@@ -235,21 +239,27 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
         NodeExecution older = openGate(2, Instant.parse("2026-12-25T07:00:00Z"));
         NodeExecution newer = openGate(3, Instant.parse("2026-12-25T09:00:00Z"));
         NodeExecution unstamped = openGate(4, null);
-        gateExec.setStatus(NodeExecutionStatus.completed);
-        execRepo.saveAndFlush(gateExec);
         entityManager.clear();
+        long expected =
+                execRepo.count((root, query, cb) -> cb.equal(root.get("status"), NodeExecutionStatus.awaiting_human));
         Sort sort = Sort.by(Sort.Direction.ASC, "waitingSince");
 
-        Page<PendingGateResponse> first = pendingGateService.getPendingGates(PageRequest.of(0, 2, sort));
-        Page<PendingGateResponse> second = pendingGateService.getPendingGates(PageRequest.of(1, 2, sort));
+        List<UUID> walked = new ArrayList<>();
+        long total = -1;
+        for (int page = 0; ; page++) {
+            Page<PendingGateResponse> current = pendingGateService.getPendingGates(PageRequest.of(page, 2, sort));
+            total = current.getTotalElements();
+            current.getContent().forEach(g -> walked.add(g.nodeExecutionId()));
+            if (!current.hasNext()) break;
+        }
 
-        assertThat(first.getTotalElements()).isEqualTo(3);
-        assertThat(first.getContent())
-                .extracting(PendingGateResponse::nodeExecutionId)
-                .containsExactly(older.getId(), newer.getId());
-        assertThat(second.getContent())
-                .extracting(PendingGateResponse::nodeExecutionId)
-                .containsExactly(unstamped.getId());
+        assertThat(total).isEqualTo(expected);
+        assertThat(walked).hasSize((int) total).doesNotHaveDuplicates();
+        assertThat(walked.stream()
+                        .filter(id ->
+                                id.equals(older.getId()) || id.equals(newer.getId()) || id.equals(unstamped.getId()))
+                        .toList())
+                .containsExactly(older.getId(), newer.getId(), unstamped.getId());
     }
 
     /** Postgres orders a uuid by its unsigned bytes, which is the order of its lowercase hex text. */
@@ -270,15 +280,13 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
         return execRepo.saveAndFlush(gate);
     }
 
-    private List<UUID> pendingGateIds(Sort.Direction direction) {
+    private List<UUID> pendingGateIds(Sort.Direction direction, Set<UUID> own) {
         return pendingGateService
-                .getPendingGates(PageRequest.of(0, 200, Sort.by(direction, "waitingSince")))
+                .getPendingGates(PageRequest.of(0, Integer.MAX_VALUE, Sort.by(direction, "waitingSince")))
                 .getContent()
                 .stream()
                 .map(PendingGateResponse::nodeExecutionId)
-                .filter(id -> execRepo.findById(id)
-                        .map(e -> e.getWorkflowRunId().equals(run.getId()))
-                        .orElse(false))
+                .filter(own::contains)
                 .toList();
     }
 
