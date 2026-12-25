@@ -58,15 +58,12 @@ describe("ArtifactBrowser", () => {
     expect(refetch).toHaveBeenCalledTimes(1);
   });
 
-  it("headingAs h3 sets the heading, and the default stays h4", () => {
+  it("the section heading is an h3", () => {
     mockUseArtifacts.mockReturnValue({
       data: [{ name: "a.txt", size: 1, lastModified: "2026-01-01T00:00:00Z" }],
       isLoading: false,
     });
-    const { unmount } = renderWithProviders(<ArtifactBrowser runId="r1" execId="e1" />);
-    expect(screen.getByRole("heading", { level: 4, name: /Artifacts/ })).toBeInTheDocument();
-    unmount();
-    renderWithProviders(<ArtifactBrowser runId="r1" execId="e1" headingAs="h3" />);
+    renderWithProviders(<ArtifactBrowser runId="r1" execId="e1" />);
     expect(screen.getByRole("heading", { level: 3, name: /Artifacts/ })).toBeInTheDocument();
   });
 

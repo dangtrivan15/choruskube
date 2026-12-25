@@ -309,7 +309,7 @@ function CompletedPanel({
       )}
 
       {/* Artifacts */}
-      <ArtifactBrowser runId={run.id} execId={exec.id} expiredAt={run.artifactsExpiredAt} headingAs="h3" />
+      <ArtifactBrowser runId={run.id} execId={exec.id} expiredAt={run.artifactsExpiredAt} />
 
       {/* Logs */}
       <section className="space-y-1.5">

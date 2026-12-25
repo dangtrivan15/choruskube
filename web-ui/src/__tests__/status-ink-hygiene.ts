@@ -27,13 +27,7 @@ export interface AcceptedException {
 }
 
 /** Deliberate, reviewed exceptions to the scanner. Any new one needs a deliberate edit here. */
-export const ACCEPTED_EXCEPTIONS: AcceptedException[] = [
-  {
-    file: "src/components/runs/DecisionButtons.tsx",
-    pattern: "hover:bg-status-success/90",
-    reason: "A control fill (button hover state), not a text label or a badge/callout tint — out of scope for this change.",
-  },
-];
+export const ACCEPTED_EXCEPTIONS: AcceptedException[] = [];
 
 const TONE_TEXT_RE = /\btext-(?:(?:status|chart)-[a-z0-9-]+|emphasis\b)/g;
 // `(?:[a-z-]+:)*` swallows a variant prefix (`hover:`, `dark:`) so the finding

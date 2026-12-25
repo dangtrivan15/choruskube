@@ -19,4 +19,11 @@ describe("ArtifactRow", () => {
     await user.click(row);
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
+
+  it("a hovered row's size switches to foreground ink", () => {
+    renderWithProviders(<ArtifactRow label="plan.md" size={1024} onOpen={vi.fn()} />);
+    const row = screen.getByRole("button");
+    expect(row).toHaveClass("group");
+    expect(screen.getByText("1.0 KB")).toHaveClass("text-muted-foreground", "group-hover:text-foreground");
+  });
 });

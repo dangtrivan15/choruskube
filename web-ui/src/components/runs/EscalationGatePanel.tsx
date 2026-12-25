@@ -41,8 +41,6 @@ export interface EscalationGatePanelProps {
   isPending: boolean;
   /** Hides the guidance textarea, target picker, and confirm button for read-only viewers. */
   readOnly?: boolean;
-  /** Level of the artifact and review-history section headings; defaults to each section's own. */
-  headingAs?: "h3" | "h4";
 }
 
 /** `route:qa_review` → `Qa Review`. Mirrors DecisionButtons' fallback label formatting. */
@@ -73,10 +71,11 @@ export default function EscalationGatePanel({
   onConfirm,
   isPending,
   readOnly = false,
-  headingAs,
 }: EscalationGatePanelProps) {
   const [selectedTarget, setSelectedTarget] = useState<string | null>(null);
   const trigger = parseEscalationCategory(escalation?.category ?? null);
+  // The Root's `items` give the trigger the label; without them it shows the raw `route:<label>`.
+  const targetItems = decisionOptions.map((option) => ({ value: option, label: targetLabel(option) }));
 
   return (
     <div className="space-y-5" data-testid="escalation-gate-panel">
@@ -95,14 +94,14 @@ export default function EscalationGatePanel({
       </div>
 
       {requiredArtifacts != null && requiredArtifacts.length > 0 && (
-        <ArtifactList runId={runId} groups={requiredArtifacts} headingAs={headingAs} />
+        <ArtifactList runId={runId} groups={requiredArtifacts} />
       )}
 
       {escalation?.escalatorExecId && (
-        <ArtifactBrowser runId={runId} execId={escalation.escalatorExecId} headingAs={headingAs} />
+        <ArtifactBrowser runId={runId} execId={escalation.escalatorExecId} />
       )}
 
-      <ReviewHistory runId={runId} loopGroup={escalation?.escalatorLoopGroup ?? null} headingAs={headingAs} />
+      <ReviewHistory runId={runId} loopGroup={escalation?.escalatorLoopGroup ?? null} />
 
       {!readOnly && (
         <>
@@ -123,6 +122,7 @@ export default function EscalationGatePanel({
             <Label htmlFor="escalation-target" variant="eyebrow">Route to</Label>
             <Select
               value={selectedTarget}
+              items={targetItems}
               onValueChange={(value) => setSelectedTarget(value as string | null)}
             >
               <SelectTrigger

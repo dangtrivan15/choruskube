@@ -37,11 +37,9 @@ function hasDisplayableDecision(review: ReviewHistoryResponse): boolean {
 interface ReviewHistoryProps {
   runId: string;
   loopGroup: string | null;
-  /** The section heading's level; the approvals page keeps h4. */
-  headingAs?: "h3" | "h4";
 }
 
-export default function ReviewHistory({ runId, loopGroup, headingAs = "h4" }: ReviewHistoryProps) {
+export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) {
   const [isExpanded, setIsExpanded] = useState(true);
   const [selectedReview, setSelectedReview] =
     useState<ReviewHistoryResponse | null>(null);
@@ -66,7 +64,7 @@ export default function ReviewHistory({ runId, loopGroup, headingAs = "h4" }: Re
   if (status === "error" || !history) {
     return (
       <div className="space-y-1">
-        <SectionHeading as={headingAs}>Review History</SectionHeading>
+        <SectionHeading as="h3">Review History</SectionHeading>
         <ListState
           status="error"
           error="Failed to load review history."
@@ -78,7 +76,7 @@ export default function ReviewHistory({ runId, loopGroup, headingAs = "h4" }: Re
 
   return (
     <div className="space-y-1">
-      <SectionHeading as={headingAs} expanded={isExpanded} onExpandedChange={setIsExpanded}>
+      <SectionHeading as="h3" expanded={isExpanded} onExpandedChange={setIsExpanded}>
         Review History ({history.length})
       </SectionHeading>
 

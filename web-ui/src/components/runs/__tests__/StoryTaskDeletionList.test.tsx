@@ -12,6 +12,20 @@ describe("StoryTaskDeletionList", () => {
     expect(screen.getByTestId("gate-story-task-deletion")).toHaveAttribute("data-task-id", "t1");
   });
 
+  it("nothing in the warning callout is muted", () => {
+    render(
+      <StoryTaskDeletionList
+        deletions={[
+          {
+            ...del,
+            waiting: [{ dependencyId: "d1", type: "epic", id: "e1", title: "Big Epic", parentType: null, parentId: null, parentTitle: null }],
+          },
+        ]}
+      />
+    );
+    expect(screen.getByTestId("gate-story-task-deletions").querySelector(".text-muted-foreground")).toBeNull();
+  });
+
   it("names the work outside the Story that waits on a Task, and where it sits", () => {
     render(
       <StoryTaskDeletionList

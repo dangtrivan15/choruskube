@@ -10,8 +10,6 @@ import { SectionHeading } from "@/components/ui/SectionHeading";
 interface ArtifactListProps {
   runId: string;
   groups: ResolvedArtifactGroup[];
-  /** The section heading's level; the approvals page keeps h4. */
-  headingAs?: "h3" | "h4";
 }
 
 interface FlatArtifact {
@@ -21,7 +19,7 @@ interface FlatArtifact {
   size: number;
 }
 
-export default function ArtifactList({ runId, groups, headingAs = "h4" }: ArtifactListProps) {
+export default function ArtifactList({ runId, groups }: ArtifactListProps) {
   const [expanded, setExpanded] = useState(true);
   const [selected, setSelected] = useState<{ execId: string; filename: string } | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -69,7 +67,7 @@ export default function ArtifactList({ runId, groups, headingAs = "h4" }: Artifa
   return (
     <div data-testid="artifact-list" className="space-y-2">
       <SectionHeading
-        as={headingAs}
+        as="h3"
         expanded={ready ? expanded : undefined}
         onExpandedChange={ready ? setExpanded : undefined}
       >

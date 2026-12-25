@@ -151,14 +151,11 @@ describe("ArtifactList", () => {
     expect(refetchB).toHaveBeenCalledTimes(1);
   });
 
-  it("headingAs h3 sets the heading, and the default stays h4", () => {
+  it("the section heading is an h3", () => {
     mockUseArtifactsForGroups.mockReturnValue([
       { data: [{ name: "spec.md", size: 500, lastModified: "" }], isLoading: false, isSuccess: true },
     ]);
-    const { unmount } = renderWithProviders(<ArtifactList runId="run-1" groups={defaultGroups} />);
-    expect(screen.getByRole("heading", { level: 4, name: /Artifacts/ })).toBeInTheDocument();
-    unmount();
-    renderWithProviders(<ArtifactList runId="run-1" groups={defaultGroups} headingAs="h3" />);
+    renderWithProviders(<ArtifactList runId="run-1" groups={defaultGroups} />);
     expect(screen.getByRole("heading", { level: 3, name: /Artifacts/ })).toBeInTheDocument();
   });
 

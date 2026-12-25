@@ -72,13 +72,8 @@ describe("scanStatusInkSource self-tests", () => {
     ).toEqual([]);
   });
 
-  it("the DecisionButtons.tsx allowlist entry is not flagged in its own file but is flagged elsewhere", () => {
-    expect(
-      scanStatusInkSource("src/components/runs/DecisionButtons.tsx", '<button className="hover:bg-status-success/90" />'),
-    ).toEqual([]);
-    expect(
-      scanStatusInkSource("src/components/Other.tsx", '<button className="hover:bg-status-success/90" />'),
-    ).toHaveLength(1);
+  it("no file is allowed a translucent status fill", () => {
+    expect(ACCEPTED_EXCEPTIONS).toEqual([]);
   });
 
   it("every allowlist key matches the path the walker reports for its real file", () => {
