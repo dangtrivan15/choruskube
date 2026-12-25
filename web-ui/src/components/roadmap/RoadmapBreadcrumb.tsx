@@ -164,7 +164,7 @@ export default function RoadmapBreadcrumb({
           </li>
         )}
         {lead && (
-          <li className="flex min-w-0 shrink-[0.5] items-center gap-1">
+          <li className="flex min-w-0 shrink-2 items-center gap-1">
             {root && <ChevronRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />}
             {lead}
           </li>
@@ -178,9 +178,9 @@ export default function RoadmapBreadcrumb({
               className={cn(
                 "flex items-center gap-1",
                 // A non-leaf keeps a floor: beside a long leaf it would otherwise shrink to its icon.
-                // A sole crumb takes the full shrink: shrink factors summing under 1 absorb only
-                // that share of the overflow, so a long lone title would spill past its slot.
-                isLeaf ? (idx === 0 ? "min-w-0 shrink" : "min-w-0 shrink-[0.25]") : "min-w-16 max-w-48 shrink",
+                // The leaf has no floor, so it is left shrinking once the others stop; it keeps a factor of 1,
+                // since factors summing under 1 absorb only that share of the overflow and a long leaf spills.
+                isLeaf ? "min-w-0 shrink" : "min-w-16 max-w-48 shrink-4",
               )}
             >
               {(idx > 0 || lead || root) && (

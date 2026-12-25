@@ -194,8 +194,15 @@ describe("RoadmapBreadcrumb", () => {
     expect(lone).toHaveClass("shrink");
     expect(lone).not.toHaveClass("shrink-[0.25]");
     unmount();
-    renderWithProviders(<RoadmapBreadcrumb task={FULL_TASK} variant="inline" />);
-    expect(screen.getByTestId("roadmap-breadcrumb-task").closest("li")).toHaveClass("shrink-[0.25]");
+    renderWithProviders(<RoadmapBreadcrumb task={FULL_TASK} lead={<span>web</span>} variant="inline" />);
+    // The leaf keeps a factor of 1, so once its ancestors reach their floor it still absorbs the
+    // whole overflow; the others shrink faster in the same ratios.
+    const leaf = screen.getByTestId("roadmap-breadcrumb-task").closest("li")!;
+    expect(leaf).toHaveClass("shrink");
+    expect(leaf).not.toHaveClass("shrink-[0.25]");
+    expect(screen.getByTestId("roadmap-breadcrumb-epic").closest("li")).toHaveClass("shrink-4");
+    expect(screen.getByTestId("roadmap-breadcrumb-story").closest("li")).toHaveClass("shrink-4");
+    expect(screen.getByText("web").closest("li")).toHaveClass("shrink-2");
   });
 
   it("the Roadmap crumb never shrinks beside a long trail", () => {

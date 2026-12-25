@@ -1,32 +1,38 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import {
-  Trash2,
-  Pencil,
-  CheckCircle2,
-  GitBranch,
-  Layers,
-  PackageCheck,
-} from "lucide-react";
+import { CheckCircle2, PackageCheck, Pencil, Trash2 } from "lucide-react";
 import Authorized from "@/components/Authorized";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
-import { BackLink } from "@/components/ui/BackLink";
+import { ActionsMenu, type ActionsMenuItem } from "@/components/ui/ActionsMenu";
+import ErrorAlert from "@/components/ui/ErrorAlert";
+import { ListState } from "@/components/ui/ListState";
+import { MetaLine } from "@/components/ui/MetaLine";
+import { Property, PropertyList } from "@/components/ui/PropertyList";
+import { RelativeTime } from "@/components/ui/RelativeTime";
 import { isTerminalRunStatus } from "@/lib/runStatus";
+import { shortRunId } from "@/lib/storyRuns";
 import { useTask, useDeleteTask, useCompleteTask } from "@/hooks/useTasks";
 import { useStory } from "@/hooks/useStories";
+import { useEpic } from "@/hooks/useEpics";
 import { useTaskRuns } from "@/hooks/useTaskRuns";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
+import { usePermission } from "@/hooks/usePermission";
+import { usePageEnter } from "@/hooks/usePageEnter";
+import { enterStyle } from "@/lib/motion";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { apiErrorMessage } from "@/lib/api";
+import { ApiError, apiErrorMessage } from "@/lib/api";
 import TaskRunHistoryList from "@/components/roadmap/TaskRunHistoryList";
 import EditTaskDialog from "@/components/roadmap/EditTaskDialog";
 import CloseTaskAsDeliveredDialog from "@/components/roadmap/CloseTaskAsDeliveredDialog";
 import LevelBadge from "@/components/roadmap/LevelBadge";
+import PriorityBadge from "@/components/roadmap/PriorityBadge";
+import RoadmapBreadcrumb from "@/components/roadmap/RoadmapBreadcrumb";
 import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
+import { SoftwareProjectFact } from "@/components/software-projects/SoftwareProjectFact";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 
 /**
@@ -35,35 +41,44 @@ import { SectionHeading } from "@/components/ui/SectionHeading";
  */
 export default function TaskDetailPage() {
   const { id } = useParams<{ id: string }>();
+  // Keyed by the route id, so nothing set on one Task is carried onto the next.
+  return <TaskDetail key={id} id={id ?? ""} />;
+}
+
+function TaskDetail({ id }: { id: string }) {
   const navigate = useNavigate();
   useRoadmapSubscription();
+  const { canOperate, canAdmin } = usePermission();
 
-  const { data: task, isLoading } = useTask(id);
-  // Called unconditionally (before the isLoading/!task early return below) so hook order
-  // stays stable across renders — `useStory` is itself `enabled: !!id`, so passing
-  // `task?.storyId` (undefined while `task` hasn't loaded) is a safe no-op query rather than
-  // a conditional hook call. Resolves the parent Story client-side since the
-  // Task route/DTO carry `storyId` but not the `epicId` the Story route also needs.
+  const { data: task, isLoading, isError, error, refetch } = useTask(id);
+  // The parent queries run before the early returns so hook order holds; each waits for its id.
   const { data: parentStory } = useStory(task?.storyId);
+  const { data: parentEpic } = useEpic(parentStory?.epicId);
+  const [runsPage, setRunsPage] = useState(0);
   const {
-    data: runsPage,
+    data: runs,
     isLoading: runsLoading,
     isError: runsError,
     refetch: refetchRuns,
-  } = useTaskRuns(id);
+  } = useTaskRuns(id, { page: runsPage, size: 20 });
   const deleteTask = useDeleteTask(task?.storyId ?? "");
   const completeTask = useCompleteTask();
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [closeDeliveredOpen, setCloseDeliveredOpen] = useState(false);
+  const pageEnter = usePageEnter(!isLoading);
+
+  const storyHref = parentStory
+    ? `/roadmap/epics/${parentStory.epicId}/stories/${parentStory.id}`
+    : "/roadmap";
 
   function handleDelete() {
     if (!id) return;
     deleteTask.mutate(id, {
       onSuccess: () => {
         setDeleteOpen(false);
-        navigate(-1);
+        navigate(storyHref);
       },
     });
   }
@@ -73,11 +88,54 @@ export default function TaskDetailPage() {
     completeTask.mutate(id);
   }
 
-  if (isLoading || !task) {
+  // Roadmap alone until both parents load.
+  const trail =
+    parentStory && parentEpic ? (
+      <RoadmapBreadcrumb
+        variant="inline"
+        root
+        className="min-w-0"
+        story={{
+          id: parentStory.id,
+          title: parentStory.title,
+          epicId: parentStory.epicId,
+          epicTitle: parentEpic.title,
+        }}
+      />
+    ) : (
+      <RoadmapBreadcrumb variant="inline" root className="min-w-0" />
+    );
+
+  if (isLoading) {
     return (
-      <PageShell>
-        <Skeleton className="h-6 w-1/3" />
+      <PageShell spacing="relaxed" width="narrow" {...pageEnter}>
+        <Skeleton className="h-3 w-24" />
+        <Skeleton className="h-6 w-2/3" />
+        <Skeleton className="h-3 w-1/2" />
         <Skeleton className="h-24 w-full" />
+      </PageShell>
+    );
+  }
+
+  if (!task && isError && !(error instanceof ApiError && error.status === 404)) {
+    return (
+      <PageShell spacing="relaxed" width="narrow" {...pageEnter}>
+        <PageHeader title="Task" breadcrumb={trail} />
+        <ListState
+          status="error"
+          error="Failed to load this Task."
+          errorTestId="task-load-error"
+          onRetry={() => refetch()}
+        />
+      </PageShell>
+    );
+  }
+
+  if (!task) {
+    return (
+      <PageShell spacing="relaxed" width="narrow" {...pageEnter}>
+        <PageHeader title="Task not found" data-testid="task-not-found" breadcrumb={trail} />
+        <p className="text-sm text-muted-foreground">It may have been deleted.</p>
       </PageShell>
     );
   }
@@ -91,129 +149,130 @@ export default function TaskDetailPage() {
         task.latestRunStatus != null &&
         isTerminalRunStatus(task.latestRunStatus)));
 
-  const sp = task.softwareProject;
-  const Icon = sp.type === "repo_group" ? Layers : GitBranch;
-  // Degrades to the roadmap root while the parent Story is resolving (or if it errored) —
-  // normally already in the React Query cache from the drill-down path, so this
-  // window is sub-second and the fallback is always a safe, valid destination.
-  const backTo = parentStory
-    ? `/roadmap/epics/${parentStory.epicId}/stories/${parentStory.id}`
-    : "/roadmap";
+  const runsWithStory = task.status === "backlog" && task.storyRun == null;
 
-  const closeDeliveredButton = canCloseDelivered && (
-    <Button
-      data-testid="task-close-delivered-button"
-      variant="outline"
-      size="sm"
-      onClick={() => setCloseDeliveredOpen(true)}
-    >
-      <PackageCheck className="size-4" />
-      Close as delivered
-    </Button>
-  );
+  const actions: ActionsMenuItem[] = [
+    ...(canOperate && canCloseDelivered
+      ? [
+          {
+            label: "Close as delivered…",
+            icon: PackageCheck,
+            onSelect: () => setCloseDeliveredOpen(true),
+            "data-testid": "task-close-delivered-button",
+          },
+        ]
+      : []),
+    ...(canAdmin && task.status === "backlog"
+      ? [
+          {
+            label: "Edit…",
+            icon: Pencil,
+            onSelect: () => setEditOpen(true),
+            "data-testid": "task-edit-button",
+          },
+          {
+            label: "Delete…",
+            icon: Trash2,
+            destructive: true,
+            onSelect: () => setDeleteOpen(true),
+            "data-testid": "task-delete-button",
+          },
+        ]
+      : []),
+  ];
 
   return (
-    <PageShell spacing="relaxed" width="narrow">
+    <PageShell spacing="relaxed" width="narrow" {...pageEnter}>
       <PageHeader
         title={task.title}
         data-testid="task-detail-title"
-        breadcrumb={<BackLink to={backTo}>Back to Story</BackLink>}
+        enterIndex={0}
+        breadcrumb={trail}
         meta={
-          <>
+          <MetaLine data-testid="task-detail-meta">
             <LevelBadge level="task" />
             <span data-testid="task-detail-status">
-              <TaskStatusBadge status={task.status} storyRun={task.storyRun} linkRun />
+              <TaskStatusBadge status={task.status} />
             </span>
-            <span
-              data-testid="task-software-project-chip"
-              className="inline-flex items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-1 text-xs font-medium"
-            >
-              <Icon className="size-3.5 shrink-0" />
-              {sp.name}
-            </span>
-          </>
+            {task.storyRun && (
+              <span data-testid="task-run-state">
+                {task.storyRun.state} in{" "}
+                <Link
+                  to={`/runs/${task.storyRun.runId}`}
+                  className="underline underline-offset-2 hover:no-underline"
+                >
+                  run {shortRunId(task.storyRun.runId)}
+                </Link>
+              </span>
+            )}
+            <RelativeTime date={task.createdAt} prefix="created" />
+          </MetaLine>
         }
-      />
-
-      <div data-testid="task-detail-description">
-        <SectionHeading as="h2" className="mb-2">Description</SectionHeading>
-        <MarkdownViewer content={task.description} maxHeight="max-h-72" />
-      </div>
-
-      {task.status === "backlog" && task.storyRun == null && (
-        <p data-testid="task-runs-with-story" className="text-sm text-muted-foreground">
-          {parentStory?.latestRun != null && !isTerminalRunStatus(parentStory.latestRun.status) ? (
-            <>
-              This Task joins its <Link to={backTo} className="underline">Story</Link>'s next run.
-            </>
-          ) : (
-            <>
-              A Task runs with its Story. Start a run from the <Link to={backTo} className="underline">Story</Link>.
-            </>
-          )}
-        </p>
-      )}
-
-      <div className="flex flex-wrap gap-2 pt-2">
-        {task.status === "backlog" && (
-          <>
-            <Authorized require="canOperate">
-              {closeDeliveredButton}
-            </Authorized>
-            <Authorized require="canAdmin">
-              <Button
-                data-testid="task-edit-button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setEditOpen(true)}
-              >
-                <Pencil className="size-4" />
-                Edit
-              </Button>
-              <Button
-                data-testid="task-delete-button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setDeleteOpen(true)}
-              >
-                <Trash2 className="size-4" />
-                Delete
-              </Button>
-            </Authorized>
-          </>
-        )}
-        {task.status === "in_progress" && (
+      >
+        {canComplete && (
           <Authorized require="canOperate">
             <Button
               data-testid="task-complete-button"
               size="sm"
+              disabled={completeTask.isPending}
               onClick={handleComplete}
-              disabled={!canComplete || completeTask.isPending}
             >
-              <CheckCircle2 className="size-4" />
+              <CheckCircle2 aria-hidden data-icon="inline-start" />
               {completeTask.isPending ? "Completing..." : "Complete"}
             </Button>
-            {closeDeliveredButton}
           </Authorized>
         )}
-      </div>
-      {completeTask.isError && (
-        <p className="text-sm text-destructive">Failed to complete.</p>
+        <ActionsMenu aria-label="Task actions" data-testid="task-actions-menu-trigger" items={actions} />
+      </PageHeader>
+
+      {(runsWithStory || completeTask.isError) && (
+        <div className="motion-enter space-y-2" style={enterStyle(1)}>
+          {runsWithStory && (
+            <p data-testid="task-runs-with-story" className="text-sm text-muted-foreground">
+              {parentStory?.latestRun != null && !isTerminalRunStatus(parentStory.latestRun.status) ? (
+                <>
+                  This Task joins its <Link to={storyHref} className="underline">Story</Link>'s next run.
+                </>
+              ) : (
+                <>
+                  A Task runs with its Story. Start a run from the <Link to={storyHref} className="underline">Story</Link>.
+                </>
+              )}
+            </p>
+          )}
+          {completeTask.isError && <ErrorAlert message="Failed to complete." />}
+        </div>
       )}
 
-      <div className="pt-4">
+      <PropertyList data-testid="task-detail-properties" className="motion-enter" style={enterStyle(2)}>
+        <Property label="Priority">
+          <PriorityBadge priority={task.priority} data-testid="task-detail-priority-badge" />
+        </Property>
+        <Property label="Project">
+          <SoftwareProjectFact project={task.softwareProject} data-testid="task-software-project-chip" />
+        </Property>
+      </PropertyList>
+
+      <section data-testid="task-detail-description" className="motion-enter" style={enterStyle(3)}>
+        <SectionHeading as="h2" className="mb-2">Description</SectionHeading>
+        <MarkdownViewer content={task.description} variant="body" headingLevel={3} />
+      </section>
+
+      <section className="motion-enter" style={enterStyle(4)}>
         <SectionHeading as="h2" variant="title">
           Run History
         </SectionHeading>
         <div className="mt-4">
           <TaskRunHistoryList
-            runs={runsPage?.content}
+            runs={runs?.content}
             isLoading={runsLoading}
             isError={runsError}
             onRetry={() => refetchRuns()}
+            page={runs}
+            onPageChange={setRunsPage}
           />
         </div>
-      </div>
+      </section>
 
       <EditTaskDialog task={task} open={editOpen} onOpenChange={setEditOpen} />
       <CloseTaskAsDeliveredDialog

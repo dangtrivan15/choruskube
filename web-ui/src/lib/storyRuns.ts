@@ -30,12 +30,7 @@ export function storyTaskStateTone(state: StoryTaskState): StatusTone {
   }
 }
 
-/** The pinned Task note as its two halves, so a caller can link the second one. */
-export function storyRunNoteParts(ref: TaskStoryRunRef): { lead: string; run: string } {
-  return { lead: `· ${ref.state} in`, run: `run ${shortRunId(ref.runId)}` };
-}
-
-/** The same note without its leading dot, for a caller whose line supplies the separator. */
+/** A Task's run note without its leading dot, for a caller whose line supplies the separator. */
 export function storyRunFact(ref: TaskStoryRunRef): string {
   return `${ref.state} in run ${shortRunId(ref.runId)}`;
 }
