@@ -907,6 +907,69 @@ describe("MarkdownViewer", () => {
     expect(ol).not.toHaveClass("pl-6");
   });
 
+  describe("body variant", () => {
+    it("the body variant reads as page text: no well and no height cap", () => {
+      const { container } = renderWithProviders(
+        <MarkdownViewer content="Some page text" variant="body" maxHeight="max-h-72" />
+      );
+      expect(container.querySelector('[data-slot="card"]')).toBeNull();
+      expect(container.querySelector(".max-h-72")).toBeNull();
+      expect(container.querySelector('[data-slot="markdown-body"]')).toHaveClass("text-sm");
+    });
+
+    it("its Raw toggle floats beside the text", () => {
+      renderWithProviders(<MarkdownViewer content="Some page text" variant="body" />);
+      const toggle = screen.getByRole("button", { name: "Raw" });
+      expect(toggle).toHaveClass("float-right");
+      expect(toggle).not.toHaveClass("absolute");
+    });
+
+    it("its raw view is preformatted page text, not a well", async () => {
+      const user = userEvent.setup();
+      const { container } = renderWithProviders(<MarkdownViewer content="**bold**" variant="body" />);
+      await user.click(screen.getByRole("button", { name: "Raw" }));
+      const pre = container.querySelector("pre")!;
+      expect(pre).toHaveTextContent("**bold**");
+      expect(pre).toHaveClass("whitespace-pre-wrap", "font-mono", "text-xs");
+      expect(container.querySelector('[data-slot="card"]')).toBeNull();
+    });
+
+    it("a heading that opens the body text keeps no top margin beside the floated toggle", () => {
+      renderWithProviders(<MarkdownViewer content={"# Plan\n\nText"} variant="body" headingLevel={3} />);
+      const heading = screen.getByRole("heading", { level: 3, name: "Plan" });
+      expect(heading).toHaveClass("first:mt-0");
+      expect(heading.parentElement!.firstElementChild).toBe(heading);
+    });
+
+    it("a # at headingLevel 3 in the body variant is an h3 at section scale", () => {
+      renderWithProviders(<MarkdownViewer content="# Plan" variant="body" headingLevel={3} />);
+      expect(screen.getByRole("heading", { level: 3, name: "Plan" })).toHaveClass("text-base");
+    });
+
+    it("a ## in the body variant is at section scale, not the compact well's", () => {
+      renderWithProviders(<MarkdownViewer content="## Approach" variant="body" headingLevel={3} />);
+      const heading = screen.getByRole("heading", { level: 4, name: "Approach" });
+      expect(heading).toHaveClass("text-base");
+      expect(heading).not.toHaveClass("text-sm");
+    });
+
+    it("a #### in the body variant is body-sized, not the compact well's", () => {
+      renderWithProviders(<MarkdownViewer content="#### Notes" variant="body" headingLevel={3} />);
+      const heading = screen.getByRole("heading", { level: 6, name: "Notes" });
+      expect(heading).toHaveClass("text-sm");
+      expect(heading).not.toHaveClass("text-xs");
+    });
+
+    it("its lists and alerts read as page text", () => {
+      const { container } = renderWithProviders(
+        <MarkdownViewer content={"- one\n- two\n\n1. first\n\n> [!NOTE]\n> Alert body"} variant="body" />
+      );
+      expect(container.querySelector("ul")).toHaveClass("pl-6");
+      expect(container.querySelector("ol")).toHaveClass("pl-6");
+      expect(screen.getByTestId("markdown-alert")).not.toHaveClass("p-2");
+    });
+  });
+
   // linkBase bare-slug resolution
   it("linkBase: bare slug resolves to linkBase/slug via React Router Link", () => {
     renderWithProviders(

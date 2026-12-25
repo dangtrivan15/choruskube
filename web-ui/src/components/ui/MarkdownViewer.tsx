@@ -59,15 +59,16 @@ interface MarkdownViewerProps {
   content: string;
   /**
    * Maximum height CSS class (e.g. "max-h-48", "max-h-72"). Defaults to "max-h-48".
-   * @note Ignored when `variant="prose"` — prose mode has no height constraint.
+   * @note Ignored when `variant="prose"` or `variant="body"` — neither has a height constraint.
    */
   maxHeight?: string;
   /** When provided, relative image paths are resolved as artifact URLs. */
   artifactContext?: ArtifactContext;
   /** Rendering mode. "card" shows the embedded viewer chrome (border, height cap, Raw/Rendered
    *  toggle). "prose" renders markdown directly without a border or height cap, but still
-   *  includes a Raw/Rendered toggle, suitable for full-page doc views. */
-  variant?: "card" | "prose";
+   *  includes a Raw/Rendered toggle, suitable for full-page doc views. "body" renders a detail
+   *  page's text at body size, with no well or height cap and a Raw/Rendered toggle floated beside it. */
+  variant?: "card" | "prose" | "body";
   /**
    * Base path for resolving bare-slug links (e.g. `linkBase="/docs"` resolves
    * `[Foo](bar)` → `/docs/bar` via React Router Link). Has no effect on links
@@ -218,14 +219,22 @@ function MermaidDiagram({ source }: { source: string }) {
 }
 
 /** Raw / Rendered toggle button rendered in the top-right corner of the viewer. */
-function RawToggleButton({ showRaw, onToggle }: { showRaw: boolean; onToggle: () => void }) {
+function RawToggleButton({
+  showRaw,
+  onToggle,
+  className,
+}: {
+  showRaw: boolean;
+  onToggle: () => void;
+  className?: string;
+}) {
   return (
     <Button
       type="button"
       variant="secondary"
       size="xs"
       onClick={onToggle}
-      className="absolute top-2 right-2 z-10"
+      className={cn("absolute top-2 right-2 z-10", className)}
     >
       {showRaw ? "Rendered" : "Raw"}
     </Button>
@@ -238,13 +247,14 @@ function RawToggleButton({ showRaw, onToggle }: { showRaw: boolean; onToggle: ()
  * - Uses react-markdown + remark-gfm for safe, XSS-free rendering.
  * - GitHub alerts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`) render as tone callouts.
  * - Styles applied via Tailwind classes on component overrides (no @tailwindcss/typography).
- * - Includes a Raw / Rendered toggle button in the top-right corner (both "card" and "prose" modes).
+ * - Includes a Raw / Rendered toggle button in the top-right corner (every mode).
  * - Images are rendered inline with graceful fallback on load errors.
  * - SVGs are rendered via <img> tags only (prevents embedded script execution).
  * - Internal links (e.g. /docs/slug) navigate via React Router pushState.
  * - External links (http/https) open in a new tab.
  * - "card" variant (default): embedded Card well, height cap, and toggle.
  * - "prose" variant: no border or height cap, but still includes the Raw/Rendered toggle.
+ * - "body" variant: a detail page's text at body size; no well or height cap, the toggle floated.
  * - HTML comments are stripped from the rendered view (raw view still shows the original).
  * - `linkBase` resolves bare-slug links (e.g. "workflow-templates") to SPA routes.
  */
@@ -292,6 +302,29 @@ function MarkdownViewerInner({
     );
   }
 
+  // Page text, not a capped box, so a long description scrolls with the page; the toggle floats so
+  // the text wraps around it, and the text keeps its own block so its first heading is a first child.
+  if (variant === "body") {
+    return (
+      <div data-slot="markdown-body" className="flow-root text-sm">
+        <RawToggleButton
+          showRaw={showRaw}
+          onToggle={() => setShowRaw((prev) => !prev)}
+          className="static float-right mb-1 ml-3"
+        />
+        {showRaw ? (
+          <pre className="whitespace-pre-wrap font-mono text-xs">{content}</pre>
+        ) : (
+          <div>
+            <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={markdownComponents}>
+              {strippedContent}
+            </ReactMarkdown>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="relative">
       <RawToggleButton showRaw={showRaw} onToggle={() => setShowRaw((prev) => !prev)} />
@@ -322,11 +355,13 @@ function MarkdownViewerInner({
  *  typography; card mode uses compact sizes that fit the small viewer chrome. */
 function buildMarkdownComponents(
   artifactContext?: ArtifactContext,
-  variant?: "card" | "prose",
+  variant?: "card" | "prose" | "body",
   linkBase?: string,
   headingLevel: 2 | 3 | 4 = 2,
 ): ComponentPropsWithoutRef<typeof ReactMarkdown>["components"] {
   const isProse = variant === "prose";
+  // Body sizes go by Markdown level: `#` and `##` at section scale, `####` at body size.
+  const isBody = variant === "body";
   // Markdown `#` renders at `headingLevel`, each deeper one a level lower; nothing passes h6.
   const tag = (md: number) => `h${Math.min(6, headingLevel + md - 1)}` as "h2" | "h3" | "h4" | "h5" | "h6";
 
@@ -337,7 +372,7 @@ function buildMarkdownComponents(
     },
     h2: ({ children }) => {
       const Tag = tag(2);
-      return <Tag className={`mb-2 mt-3 ${isProse ? "text-2xl" : "text-sm"} font-bold first:mt-0`}>{children}</Tag>;
+      return <Tag className={`mb-2 mt-3 ${isBody ? "text-base" : isProse ? "text-2xl" : "text-sm"} font-bold first:mt-0`}>{children}</Tag>;
     },
     h3: ({ children }) => {
       const Tag = tag(3);
@@ -345,7 +380,7 @@ function buildMarkdownComponents(
     },
     h4: ({ children }) => {
       const Tag = tag(4);
-      return <Tag className={`mb-1 mt-2 ${isProse ? "text-lg" : "text-xs"} font-semibold first:mt-0`}>{children}</Tag>;
+      return <Tag className={`mb-1 mt-2 ${isBody ? "text-sm" : isProse ? "text-lg" : "text-xs"} font-semibold first:mt-0`}>{children}</Tag>;
     },
     h5: ({ children }) => {
       const Tag = tag(5);
@@ -365,7 +400,7 @@ function buildMarkdownComponents(
             title={title}
             icon={icon}
             data-testid="markdown-alert"
-            className={`mb-2 text-[length:inherit] last:mb-0 ${isProse ? "" : "p-2"}`}
+            className={`mb-2 text-[length:inherit] last:mb-0 ${isBody ? "" : isProse ? "" : "p-2"}`}
           >
             {children}
           </StatusCallout>
@@ -381,10 +416,10 @@ function buildMarkdownComponents(
 
     // Lists — prose uses wider indentation for visual hierarchy; card uses compact.
     ul: ({ children }) => (
-      <ul className={`mb-2 list-disc ${isProse ? "pl-6 space-y-1" : "pl-4"} last:mb-0`}>{children}</ul>
+      <ul className={`mb-2 list-disc ${isBody ? "pl-6 space-y-1" : isProse ? "pl-6 space-y-1" : "pl-4"} last:mb-0`}>{children}</ul>
     ),
     ol: ({ children }) => (
-      <ol className={`mb-2 list-decimal ${isProse ? "pl-6 space-y-1" : "pl-4"} last:mb-0`}>{children}</ol>
+      <ol className={`mb-2 list-decimal ${isBody ? "pl-6 space-y-1" : isProse ? "pl-6 space-y-1" : "pl-4"} last:mb-0`}>{children}</ol>
     ),
     li: ({ children }) => <li className="mb-0.5">{children}</li>,
 

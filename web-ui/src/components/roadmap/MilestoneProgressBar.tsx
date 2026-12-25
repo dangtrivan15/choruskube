@@ -7,13 +7,8 @@ interface MilestoneProgressBarProps {
 }
 
 /**
- * Stacked done / in-progress / not-started bar for a Milestone's descendant-Task rollup — the
- * Milestone-tier counterpart to the plain `doneTasks/totalTasks` text already shown for Epics/
- * Stories elsewhere. Reuses the same semantic status tokens `statusColorTokens` maps run statuses
- * onto (`status-success` for done, `status-info` for in-progress, `status-neutral` for not
- * started) so the bar reads consistently with the rest of the roadmap UI. Renders an all-empty
- * track when `progress.totalTasks === 0` — `milestoneProgressSegments` returns all-zero widths
- * rather than `NaN` for that case.
+ * Done and in-progress segments over a Milestone's descendant-Task track, in the status tokens
+ * the rest of the roadmap uses (`status-success`, `status-info`). With no Tasks it is an empty track.
  */
 export default function MilestoneProgressBar({
   progress,
@@ -26,9 +21,10 @@ export default function MilestoneProgressBar({
       title={`${progress.doneTasks}/${progress.totalTasks} tasks done`}
       className="flex h-2 w-full min-w-16 overflow-hidden rounded-full bg-tint-status-neutral"
     >
+      {/* Not started is the track, so a Milestone with nothing started reads empty, not full. The count
+          beside the bar carries the number. */}
       <div className="h-full bg-status-success" style={{ width: `${segments.done}%` }} />
       <div className="h-full bg-status-info" style={{ width: `${segments.inProgress}%` }} />
-      <div className="h-full bg-status-neutral" style={{ width: `${segments.notStarted}%` }} />
     </div>
   );
 }
