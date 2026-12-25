@@ -35,6 +35,12 @@ describe("UsageDashboard", () => {
     vi.clearAllMocks();
   });
 
+  it("renders nothing for a build that serves no usage", () => {
+    mockUseUsageSummary.mockReturnValue({ data: null, isLoading: false, isError: false });
+    const { container } = renderWithProviders(<UsageDashboard />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it("renders all four usage metrics", () => {
     mockUseUsageSummary.mockReturnValue({ data: defaultUsageData, isLoading: false, error: null });
     renderWithProviders(<UsageDashboard />);

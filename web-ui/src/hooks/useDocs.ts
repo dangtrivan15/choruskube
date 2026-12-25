@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import type { DocsIndexEntry, DocsPageResponse } from "@/lib/types";
 
 export function useDocsList() {
@@ -11,9 +11,16 @@ export function useDocsList() {
 }
 
 export function useDocsPage(slug: string) {
-  return useQuery({
+  return useQuery<DocsPageResponse | null>({
     queryKey: ["docs", slug],
-    queryFn: () => api.get<DocsPageResponse>(`/docs/${slug}`),
+    queryFn: async () => {
+      try {
+        return await api.get<DocsPageResponse>(`/docs/${slug}`);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return null;
+        throw e;
+      }
+    },
     enabled: !!slug,
     staleTime: 60_000,
   });

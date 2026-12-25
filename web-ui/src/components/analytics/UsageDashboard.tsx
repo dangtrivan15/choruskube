@@ -81,6 +81,8 @@ export default function UsageDashboard() {
     return <ListState status="error" error="Failed to load usage data." onRetry={() => refetch()} />;
   }
 
+  if (data === null) return null;
+
   if (status === "loading" || !data) {
     return (
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
