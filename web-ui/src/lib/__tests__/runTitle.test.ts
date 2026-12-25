@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isGeneratedStoryRunName, runTitle, STORY_RUN_NAME_PREFIX } from "../runTitle";
+import { gateRunTitle, isGeneratedStoryRunName, runTitle, STORY_RUN_NAME_PREFIX } from "../runTitle";
 import { trimRunName } from "../inferRunName";
 
 const story = { id: "s1", title: "Theming", epicId: "e1", epicTitle: "UI" };
@@ -28,5 +28,28 @@ describe("runTitle", () => {
 
   it("a Story without a generated name keeps the name", () => {
     expect(runTitle({ name: "Add dark mode", templateName: "T", story })).toBe("Add dark mode");
+  });
+});
+
+describe("gateRunTitle", () => {
+  const runId = "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d";
+
+  it("a trimmed generated name with its Story gives the full Story title", () => {
+    const title = "B".repeat(40);
+    const runName = trimRunName(STORY_RUN_NAME_PREFIX + title);
+    expect(runName).not.toBe(STORY_RUN_NAME_PREFIX + title);
+    expect(gateRunTitle({ runId, runName, story: { ...story, title } })).toBe(title);
+  });
+
+  it("a renamed run keeps its name", () => {
+    expect(gateRunTitle({ runId, runName: "My plan", story })).toBe("My plan");
+  });
+
+  it("a run with no name is named by its short id", () => {
+    expect(gateRunTitle({ runId, runName: "", story })).toBe("Run 1a2b3c4d");
+  });
+
+  it("a gate from an older server with no story keeps the name", () => {
+    expect(gateRunTitle({ runId, runName: `${STORY_RUN_NAME_PREFIX}Theming` })).toBe(`${STORY_RUN_NAME_PREFIX}Theming`);
   });
 });

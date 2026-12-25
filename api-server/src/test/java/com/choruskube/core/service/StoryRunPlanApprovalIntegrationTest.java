@@ -33,6 +33,7 @@ import com.choruskube.core.dto.NodeExecutionResponse;
 import com.choruskube.core.dto.PendingGateResponse;
 import com.choruskube.core.dto.RoadmapCandidatesDocument;
 import com.choruskube.core.dto.RunResponse;
+import com.choruskube.core.dto.RunStorySummary;
 import com.choruskube.core.dto.SignalRequest;
 import com.choruskube.core.dto.StoryTaskBlocker;
 import com.choruskube.core.dto.StoryTaskDeletion;
@@ -82,6 +83,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -258,6 +260,24 @@ class StoryRunPlanApprovalIntegrationTest extends SharedContextTest {
         assertThat(pending.storyTaskDeletions())
                 .hasSize(2)
                 .isEqualTo(gateOf(runService.getRun(runId)).storyTaskDeletions());
+    }
+
+    /** Unpaged, so the gate is found whatever other committed gates the shared database holds. */
+    @Test
+    void thePendingGatesViewNamesItsRunsStory() {
+        RunStorySummary expected = runService.getRun(runId).story();
+        assertThat(expected).isNotNull();
+
+        assertThat(pendingGateService.getPendingGates())
+                .filteredOn(g -> g.nodeExecutionId().equals(gateExec))
+                .singleElement()
+                .extracting(PendingGateResponse::story)
+                .isEqualTo(expected);
+        assertThat(pendingGateService.getPendingGates(Pageable.unpaged()).getContent())
+                .filteredOn(g -> g.nodeExecutionId().equals(gateExec))
+                .singleElement()
+                .extracting(PendingGateResponse::story)
+                .isEqualTo(expected);
     }
 
     @Test

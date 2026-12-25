@@ -13,6 +13,7 @@ import com.choruskube.core.config.StoryRunGraph;
 import com.choruskube.core.controller.InternalRunController;
 import com.choruskube.core.dto.InternalCreateTaskRequest;
 import com.choruskube.core.dto.RoadmapGraphSnapshot;
+import com.choruskube.core.dto.RunStorySummary;
 import com.choruskube.core.dto.RunSummary;
 import com.choruskube.core.dto.TaskResponse;
 import com.choruskube.core.dto.TaskStoryRun;
@@ -294,6 +295,20 @@ class StoryRunSetSurfacesIntegrationTest extends SharedContextTest {
         assertThat(taskService.get(a).latestRunId()).isEqualTo(runId);
         assertThat(taskService.listRuns(outsideSet, PageRequest.of(0, 20)).getContent())
                 .isEmpty();
+    }
+
+    /** A Task's own run carries its Story id too; only a run with a Story and no Task names it. */
+    @Test
+    void aTasksRunHistoryNamesTheStoryOfItsStoryRun_only() {
+        UUID ownRun = newRun("completed", storyId, a, "2026-05-01T00:00:00Z");
+
+        List<RunSummary> runs = taskService
+                .listRuns(a, PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "createdAt")))
+                .getContent();
+
+        assertThat(runs).extracting(RunSummary::id).containsExactly(runId, ownRun);
+        assertThat(runs.get(0).story()).isEqualTo(new RunStorySummary(storyId, "The Story", epicId, "e"));
+        assertThat(runs.get(1).story()).isNull();
     }
 
     @Test

@@ -10,7 +10,9 @@ import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
+import com.choruskube.core.repository.EpicRepository;
 import com.choruskube.core.repository.NodeExecutionRepository;
+import com.choruskube.core.repository.StoryRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
@@ -51,7 +53,9 @@ class PendingGateServiceTest {
                 new DecisionOptionsResolver(),
                 Mockito.mock(RoadmapCandidatesArtifactResolver.class),
                 new EscalationContextResolver(artifactResolutionService, artifactService),
-                null); // storyRunTasks
+                null, // storyRunTasks
+                Mockito.mock(StoryRepository.class),
+                Mockito.mock(EpicRepository.class));
     }
 
     /** The two IDs a test needs to stub {@code artifactService.getArtifactContent(...)}. */
@@ -352,7 +356,9 @@ class PendingGateServiceTest {
                 new DecisionOptionsResolver(),
                 Mockito.mock(RoadmapCandidatesArtifactResolver.class),
                 new EscalationContextResolver(mockResolutionService, artifactService),
-                null); // storyRunTasks
+                null, // storyRunTasks
+                Mockito.mock(StoryRepository.class),
+                Mockito.mock(EpicRepository.class));
 
         String snapshot = """
                 {"nodes": [{"template_node_id": "%s", "label": "Gate"}], "edges": []}

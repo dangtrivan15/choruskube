@@ -10,7 +10,9 @@ import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.NodeExecutionStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
+import com.choruskube.core.repository.EpicRepository;
 import com.choruskube.core.repository.NodeExecutionRepository;
+import com.choruskube.core.repository.StoryRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.Validation;
@@ -71,7 +73,9 @@ class PendingGateServiceCandidateBreakdownTest {
                 new DecisionOptionsResolver(),
                 candidatesArtifactResolver,
                 new EscalationContextResolver(artifactResolutionService, artifactService),
-                null); // storyRunTasks
+                null, // storyRunTasks
+                Mockito.mock(StoryRepository.class),
+                Mockito.mock(EpicRepository.class));
     }
 
     private void stubGate(String snapshot, List<ResolvedArtifactGroup> requiredArtifacts) {

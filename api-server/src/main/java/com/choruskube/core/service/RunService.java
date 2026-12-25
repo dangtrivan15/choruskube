@@ -379,6 +379,8 @@ public class RunService {
             }
         });
 
+        Map<UUID, RunStorySummary> storyByRunId = RunStorySummaries.byRunId(page.getContent(), storyRepo, epicRepo);
+
         return page.map(run -> {
             String templateName = templateNames.getOrDefault(run.getGraphTemplateId(), "Unknown");
             return new RunSummary(
@@ -392,7 +394,8 @@ public class RunService {
                     run.getCreatedAt(),
                     run.getAutopilotId(),
                     softwareProjectByRunId.get(run.getId()),
-                    run.getStorySpecVersion());
+                    run.getStorySpecVersion(),
+                    storyByRunId.get(run.getId()));
         });
     }
 
@@ -1249,15 +1252,7 @@ public class RunService {
     }
 
     private @Nullable RunStorySummary buildStorySummary(WorkflowRun run) {
-        if (run.getStoryId() == null || run.getTaskId() != null) {
-            return null;
-        }
-        return storyRepo
-                .findById(run.getStoryId())
-                .flatMap(story -> epicRepo.findById(story.getEpicId())
-                        .map(epic ->
-                                new RunStorySummary(story.getId(), story.getTitle(), epic.getId(), epic.getTitle())))
-                .orElse(null);
+        return RunStorySummaries.byRunId(List.of(run), storyRepo, epicRepo).get(run.getId());
     }
 
     private List<EdgeStateEntry> parseEdgeStates(WorkflowRun run) {

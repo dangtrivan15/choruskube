@@ -1,6 +1,7 @@
 package com.choruskube.core.service;
 
 import com.choruskube.core.dto.RepoRef;
+import com.choruskube.core.dto.RunStorySummary;
 import com.choruskube.core.dto.RunSummary;
 import com.choruskube.core.dto.SoftwareProjectRef;
 import com.choruskube.core.dto.TaskRequest;
@@ -455,6 +456,10 @@ public class DefaultTaskService implements TaskService {
                 .map(this::toProjectRef)
                 .orElse(null);
 
+        // The roadmap graph reads this page once per Task: a page with a story run costs it two more
+        // queries, and a page with none must stay free, so keep the lookup's empty-set short-circuit.
+        Map<UUID, RunStorySummary> storyByRunId = RunStorySummaries.byRunId(page.getContent(), storyRepo, epicRepo);
+
         return page.map(run -> new RunSummary(
                 run.getId(),
                 run.getGraphTemplateId(),
@@ -466,7 +471,8 @@ public class DefaultTaskService implements TaskService {
                 run.getCreatedAt(),
                 run.getAutopilotId(),
                 projectRef,
-                run.getStorySpecVersion()));
+                run.getStorySpecVersion(),
+                storyByRunId.get(run.getId())));
     }
 
     /** Story runs count: a live one holding the Task keeps it from being re-started, completed or reopened. */
