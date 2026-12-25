@@ -313,7 +313,7 @@ describe("RoadmapTimeline", () => {
       expect(screen.getAllByTestId("roadmap-timeline-axis-tick").length).toBeGreaterThanOrEqual(1);
     });
 
-    it("clicking a tick focuses nothing", async () => {
+    it("(guard: a tick never reaches the lane or Story branch) clicking a tick focuses nothing", async () => {
       const onFocusChange = vi.fn();
       renderWithProviders(<RoadmapTimeline data={monthApart()} onFocusChange={onFocusChange} />);
       const user = userEvent.setup();

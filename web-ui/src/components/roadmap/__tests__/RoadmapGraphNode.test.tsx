@@ -138,19 +138,29 @@ describe("RoadmapGraphNode layout", () => {
     expect(node).toHaveClass(`w-[${ROADMAP_NODE_WIDTH}px]`, `h-[${ROADMAP_NODE_HEIGHT}px]`);
   });
 
-  it("a node is a borderless tint, the well when neutral", () => {
-    const { unmount } = renderNode({ status: "backlog" });
-    const neutral = screen.getByTestId("roadmap-graph-node");
-    expect(neutral).toHaveClass("bg-well");
-    expect(neutral).not.toHaveClass("border-2", "shadow-sm", "transition-shadow");
-    expect([...neutral.classList].filter((c) => c.startsWith("border"))).toEqual([]);
-    unmount();
+  it("a neutral node is the well with a 1px neutral edge", () => {
+    for (const status of ["backlog", "paused"]) {
+      const { unmount } = renderNode({ status });
+      const neutral = screen.getByTestId("roadmap-graph-node");
+      expect(neutral).toHaveClass("bg-well", "border", "border-status-neutral");
+      expect(neutral).not.toHaveClass("border-2", "shadow-sm", "transition-shadow");
+      expect([...neutral.classList].filter((c) => c.startsWith("border"))).toEqual(["border", "border-status-neutral"]);
+      unmount();
+    }
+  });
 
-    renderNode({ status: "in_progress" });
-    const active = screen.getByTestId("roadmap-graph-node");
-    expect(active).toHaveClass("bg-tint-status-info");
-    expect(active).not.toHaveClass("bg-well");
-    expect([...active.classList].filter((c) => c.startsWith("border"))).toEqual([]);
+  it("a toned node is a borderless tint", () => {
+    for (const [status, tint] of [
+      ["in_progress", "bg-tint-status-info"],
+      ["done", "bg-tint-status-success"],
+    ]) {
+      const { unmount } = renderNode({ status });
+      const toned = screen.getByTestId("roadmap-graph-node");
+      expect(toned).toHaveClass(tint);
+      expect(toned).not.toHaveClass("bg-well");
+      expect([...toned.classList].filter((c) => c.startsWith("border"))).toEqual([]);
+      unmount();
+    }
   });
 
   it("a selected node rings in iris offset in the canvas tone", () => {

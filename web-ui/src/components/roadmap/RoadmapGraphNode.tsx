@@ -62,7 +62,8 @@ function getStatusColors(status: string) {
   const tokens = statusColorTokens(mapped);
   const tone = statusTone(mapped);
   return {
-    bg: tone === "neutral" || tone === "accent" ? "bg-well" : tokens.tint,
+    // The well alone reads about 1.1:1 against the canvas, so a neutral tile keeps a full-strength edge (3:1 or more).
+    surface: tone === "neutral" || tone === "accent" ? "bg-well border border-status-neutral" : tokens.tint,
     text: tokens.text,
   };
 }
@@ -94,7 +95,7 @@ function RoadmapGraphNode({ id, data, selected }: NodeProps<RoadmapGraphNodeType
         data-selected={selected ? "true" : "false"}
         className={cn(
           "flex h-[80px] w-[176px] flex-col justify-between rounded-lg px-3 py-2 hover-lift",
-          colors.bg,
+          colors.surface,
           selected && "ring-2 ring-ring ring-offset-2 ring-offset-card",
         )}
       >

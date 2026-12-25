@@ -8,7 +8,9 @@ export const TIMELINE_LANE_HEIGHT = 96;
 /** The lane header's `w-[240px]` must match, or the axis origin overlaps a header. */
 export const TIMELINE_LANE_HEADER_WIDTH = 240;
 
-export const TIMELINE_AXIS_ORIGIN_X = TIMELINE_LANE_HEADER_WIDTH + 20;
+const TIMELINE_AXIS_GAP = 20;
+
+export const TIMELINE_AXIS_ORIGIN_X = TIMELINE_LANE_HEADER_WIDTH + TIMELINE_AXIS_GAP;
 
 /** Total horizontal span (px) the time axis stretches across, from the earliest to the latest Story. */
 export const TIMELINE_AXIS_WIDTH = 2400;

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import {
   computeRoadmapTimelineLayout,
   timelineAxisTicks,
@@ -337,6 +337,22 @@ describe("computeRoadmapTimelineLayout", () => {
 describe("timelineAxisTicks", () => {
   const identity = (ms: number) => ms;
 
+  // West of UTC, a UTC midnight is the previous local day, so a local-time read moves every tick.
+  let savedTz: string | undefined;
+  beforeAll(() => {
+    savedTz = process.env.TZ;
+    process.env.TZ = "America/Los_Angeles";
+  });
+  afterAll(() => {
+    if (savedTz === undefined) delete process.env.TZ;
+    else process.env.TZ = savedTz;
+  });
+
+  it("(guard: the zone pin takes effect) runs west of UTC, where a UTC Monday is a local Sunday", () => {
+    expect(new Date(Date.UTC(2026, 2, 9)).getDay()).toBe(0);
+    expect(new Date(Date.UTC(2026, 2, 9)).getUTCDay()).toBe(1);
+  });
+
   it.each([
     [
       "ticks each UTC Monday across two months or less",
@@ -372,6 +388,20 @@ describe("timelineAxisTicks", () => {
       Date.UTC(2026, 2, 5),
       ["Mar 3, 2026"],
       [Date.UTC(2026, 2, 3)],
+    ],
+    [
+      "ticks a range that opens at a UTC Monday's midnight from that Monday",
+      Date.UTC(2026, 2, 2),
+      Date.UTC(2026, 2, 16),
+      ["Mar 2", "Mar 9", "Mar 16"],
+      [Date.UTC(2026, 2, 2), Date.UTC(2026, 2, 9), Date.UTC(2026, 2, 16)],
+    ],
+    [
+      "ticks a range that opens at a UTC 1st's midnight from that month",
+      Date.UTC(2025, 11, 1),
+      Date.UTC(2026, 2, 1),
+      ["Dec 2025", "Jan 2026", "Feb", "Mar"],
+      [Date.UTC(2025, 11, 1), Date.UTC(2026, 0, 1), Date.UTC(2026, 1, 1), Date.UTC(2026, 2, 1)],
     ],
   ])("%s", (_title, min, max, labels, xs) => {
     const ticks = timelineAxisTicks(min, max, identity);
