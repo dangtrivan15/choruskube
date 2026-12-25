@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { RelativeTime } from "@/components/ui/RelativeTime";
 import { Skeleton } from "@/components/ui/skeleton";
 import EmptyState from "@/components/ui/EmptyState";
-import ErrorAlert from "@/components/ui/ErrorAlert";
+import { ListState, listStatus } from "@/components/ui/ListState";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -40,7 +40,7 @@ export default function StorySpecPanel({ story }: StorySpecPanelProps) {
   }
 
   return (
-    <section data-testid="story-spec-panel" className="pt-4 space-y-4">
+    <section data-testid="story-spec-panel" className="space-y-4">
       <SectionHeading
         as="h2"
         variant="title"
@@ -87,8 +87,22 @@ export default function StorySpecPanel({ story }: StorySpecPanelProps) {
         />
       )}
 
-      {hasSpec && specQuery.isError && <ErrorAlert message="Failed to load the Story spec." />}
-      {viewingOlder && olderQuery.isError && <ErrorAlert message={`Failed to load spec v${pickedVersion}.`} />}
+      {hasSpec && (
+        <ListState
+          status={listStatus(specQuery, false) === "error" ? "error" : "ready"}
+          error="Failed to load the Story spec."
+          errorTestId="story-spec-error"
+          onRetry={() => specQuery.refetch()}
+        />
+      )}
+      {viewingOlder && (
+        <ListState
+          status={listStatus(olderQuery, false) === "error" ? "error" : "ready"}
+          error={`Failed to load spec v${pickedVersion}.`}
+          errorTestId="story-spec-version-error"
+          onRetry={() => olderQuery.refetch()}
+        />
+      )}
       {hasSpec && shownLoading && <Skeleton className="h-24 w-full" />}
       {shown && !shownLoading && (
         <div className="space-y-2">
@@ -103,7 +117,7 @@ export default function StorySpecPanel({ story }: StorySpecPanelProps) {
               </>
             )}
           </p>
-          <MarkdownViewer content={shown.content} maxHeight="max-h-96" />
+          <MarkdownViewer content={shown.content} variant="body" headingLevel={3} />
         </div>
       )}
     </section>

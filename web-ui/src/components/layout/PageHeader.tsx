@@ -15,6 +15,9 @@ interface PageHeaderProps {
   toolbar?: ReactNode;
   /** Stagger position of the header's page enter; omitted, the header does not rise. */
   enterIndex?: number;
+  /** For an item's own title, which may hold a word wider than the row: beside a few actions it takes the
+   *  width they leave and breaks only such a word, and the actions keep one row. */
+  titleYields?: boolean;
 }
 
 const SLOT = "flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground";
@@ -27,6 +30,7 @@ export default function PageHeader({
   meta,
   toolbar,
   enterIndex,
+  titleYields,
 }: PageHeaderProps) {
   const bare = !breadcrumb && !meta && !toolbar;
   const rise = enterIndex === undefined ? undefined : enterStyle(enterIndex);
@@ -41,11 +45,12 @@ export default function PageHeader({
     >
       <h1
         data-testid={testId}
-        // Beside actions the h1 keeps its min-content width, so a short title wraps at spaces, not
-        // mid-word; alone it must shrink, or one long word overflows the row from md up.
+        // Beside actions a title keeps its longest word, so a short one never splits as the row shrinks;
+        // a yielding title shrinks instead, and breaking anywhere changes only its minimum width.
         className={cn(
-          "break-words text-[19px] leading-snug font-[650] tracking-[-0.01em]",
-          !children && "min-w-0",
+          titleYields ? "min-w-0 wrap-anywhere" : "break-words",
+          "text-[19px] leading-snug font-[650] tracking-[-0.01em]",
+          !titleYields && !children && "min-w-0",
         )}
       >
         {title}
@@ -55,7 +60,7 @@ export default function PageHeader({
         // primary action side by side here, which cannot fit a phone's width. Without wrapping the
         // row simply overflows the viewport and takes the whole document into horizontal scroll,
         // since nothing in this column establishes a scroll container of its own.
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={cn("flex flex-wrap items-center gap-2 empty:hidden", titleYields && "md:shrink-0")}>
           {children}
         </div>
       )}

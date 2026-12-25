@@ -5,6 +5,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import PriorityBadge from "@/components/roadmap/PriorityBadge";
 import { priorityMeta, PRIORITY_ORDER } from "@/lib/priorityMeta";
 import { cn } from "@/lib/utils";
 import type { Priority } from "@/lib/types";
@@ -18,6 +19,10 @@ interface PrioritySelectProps {
   disabled?: boolean;
   testId?: string;
   id?: string;
+  /** `"badge"` shows the value as its `PriorityBadge`, so the control reads like the fact. */
+  display?: "label" | "badge";
+  /** The badge's test id when `display="badge"`. */
+  badgeTestId?: string;
 }
 
 // The Root's `items` give the trigger the label; without them it shows the raw key.
@@ -37,6 +42,8 @@ export default function PrioritySelect({
   disabled,
   testId,
   id,
+  display = "label",
+  badgeTestId,
 }: PrioritySelectProps) {
   return (
     <Select
@@ -54,16 +61,22 @@ export default function PrioritySelect({
         size={size}
         className="w-auto"
       >
-        <SelectValue />
+        {display === "badge" ? (
+          <SelectValue>
+            <PriorityBadge priority={value} data-testid={badgeTestId} />
+          </SelectValue>
+        ) : (
+          <SelectValue />
+        )}
       </SelectTrigger>
       <SelectContent>
-        {PRIORITY_ORDER.map((level) => {
+        {ITEMS.map(({ value: level, label }) => {
           const meta = priorityMeta(level)!;
           const Icon = meta.Icon;
           return (
             <SelectItem key={level} value={level} data-testid={`priority-option-${level}`}>
-              <Icon className={cn("size-3.5", meta.textClass)} />
-              {meta.label}
+              <Icon aria-hidden="true" className={cn("size-3.5", meta.textClass)} />
+              {label}
             </SelectItem>
           );
         })}

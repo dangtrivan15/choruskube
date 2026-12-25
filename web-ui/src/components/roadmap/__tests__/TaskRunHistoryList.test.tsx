@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { screen } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { screen, within } from "@testing-library/react";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import TaskRunHistoryList from "@/components/roadmap/TaskRunHistoryList";
 import { trimRunName } from "@/lib/inferRunName";
@@ -24,7 +24,7 @@ function makeRun(overrides: Partial<RunSummary> = {}): RunSummary {
 }
 
 describe("TaskRunHistoryList", () => {
-  it("a story run with a generated name shows the Story's title", () => {
+  it("a story run with a generated name is titled by its Story, and the title is its run's link", () => {
     const title = "Checkout redesign for returning customers";
     const name = trimRunName(STORY_RUN_NAME_PREFIX + title);
     renderWithProviders(
@@ -34,7 +34,104 @@ describe("TaskRunHistoryList", () => {
       />
     );
 
-    expect(screen.getByRole("link", { name: title })).toHaveAttribute("href", "/runs/run-1");
+    const heading = screen.getByTestId("task-run-history-title");
+    expect(heading).toHaveTextContent(title);
+    expect(heading.closest("a")).toHaveAttribute("href", "/runs/run-1");
+  });
+
+  it("a row says its status in words beside the run's facts", () => {
+    renderWithProviders(
+      <TaskRunHistoryList runs={[makeRun({ status: "awaiting_human" })]} isLoading={false} />
+    );
+
+    const status = screen.getByTestId("task-run-history-status");
+    expect(status).toHaveTextContent("awaiting human");
+    expect(screen.getByTestId("task-run-history-meta")).toContainElement(status);
+  });
+
+  it("a row repeats neither the Task's project nor an icon", () => {
+    renderWithProviders(
+      <TaskRunHistoryList
+        runs={[makeRun({ softwareProject: { id: "p1", name: "Storefront" } as RunSummary["softwareProject"] })]}
+        isLoading={false}
+      />
+    );
+
+    const item = screen.getByTestId("task-run-history-item");
+    expect(item).not.toHaveTextContent("Storefront");
+    expect(item.querySelector("svg.lucide-external-link")).toBeNull();
+  });
+
+  it("a started run says when it started; one not started, when it was created", () => {
+    renderWithProviders(
+      <TaskRunHistoryList
+        runs={[
+          makeRun({ id: "run-2", startedAt: "2026-10-02T00:00:00Z" }),
+          makeRun({ id: "run-1", startedAt: null }),
+        ]}
+        isLoading={false}
+      />
+    );
+
+    const [started, created] = screen.getAllByTestId("task-run-history-meta");
+    expect(started).toHaveTextContent(/started .* ago/);
+    expect(created).toHaveTextContent(/created .* ago/);
+  });
+
+  it("a run with no spec version leaves no stray dot (guard: MetaLine drops an absent item)", () => {
+    renderWithProviders(<TaskRunHistoryList runs={[makeRun()]} isLoading={false} />);
+
+    const meta = screen.getByTestId("task-run-history-meta");
+    expect(within(meta).getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("names the Autopilot and the template only when each adds something", () => {
+    renderWithProviders(
+      <TaskRunHistoryList
+        runs={[makeRun({ name: "Fix the cart", autopilotId: "ap-1", templateName: "Task Delivery" })]}
+        isLoading={false}
+      />
+    );
+
+    const meta = screen.getByTestId("task-run-history-meta");
+    expect(within(meta).getByTestId("autopilot-run-badge")).toBeInTheDocument();
+    expect(meta).toHaveTextContent("Task Delivery");
+  });
+
+  it("pagination sits under the rows only when the server has more than one page", () => {
+    const { rerender } = renderWithProviders(
+      <TaskRunHistoryList
+        runs={[makeRun()]}
+        isLoading={false}
+        page={{ number: 0, totalPages: 2 }}
+        onPageChange={vi.fn()}
+      />
+    );
+    expect(screen.getByText("Page 1 of 2")).toBeInTheDocument();
+
+    rerender(
+      <TaskRunHistoryList
+        runs={[makeRun()]}
+        isLoading={false}
+        page={{ number: 0, totalPages: 1 }}
+        onPageChange={vi.fn()}
+      />
+    );
+    expect(screen.queryByText(/Page 1 of/)).toBeNull();
+  });
+
+  it("a list that shrinks under its page moves back to its last page", () => {
+    const onPageChange = vi.fn();
+    renderWithProviders(
+      <TaskRunHistoryList
+        runs={[makeRun()]}
+        isLoading={false}
+        page={{ number: 1, totalPages: 1 }}
+        onPageChange={onPageChange}
+      />
+    );
+
+    expect(onPageChange).toHaveBeenCalledWith(0);
   });
 
   it("names the Story spec version each run planned against", () => {

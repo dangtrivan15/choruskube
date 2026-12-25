@@ -23,4 +23,13 @@ describe("SoftwareProjectFact", () => {
     expect(screen.getByText("x".repeat(80))).toHaveClass("truncate");
     expect(group.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
   });
+
+  it("is capped at its container's width, so a long name truncates in a block too", () => {
+    renderWithProviders(
+      <dd>
+        <SoftwareProjectFact project={{ id: "r", type: "git_repo", name: "x".repeat(80) }} data-testid="repo" />
+      </dd>,
+    );
+    expect(screen.getByTestId("repo")).toHaveClass("max-w-full");
+  });
 });

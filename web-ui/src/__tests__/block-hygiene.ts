@@ -1,6 +1,6 @@
-/** Scans for hand-built relative times, outlined boxes and list regions, copies of shared-block class
- * recipes, raw label/checkbox/tab/button elements, hand-built back links, a drag context outside `Board`,
- * motion-class clashes and private focus styles. Not a test file; `block-hygiene.test.ts` and downstream
+/** Scans for hand-built relative times, outlined boxes, outlined pills and project chips, and list regions,
+ * copies of shared-block class recipes, raw label/checkbox/tab/button elements, hand-built back links,
+ * a drag context outside `Board`, motion-class clashes and private focus styles. Not a test file; `block-hygiene.test.ts` and downstream
  * builds call `findBlockCopies`, so its name and signature are a contract. */
 import fs from "fs";
 import { listScannableFiles } from "./palette-hygiene";
@@ -70,6 +70,8 @@ const RECIPES: { name: string; tokens: string[] }[] = [
   { name: "hand-card", tokens: ["rounded-lg", "border", "bg-popover"] },
   { name: "outlined-box", tokens: ["rounded-md", "border", "p-3"] },
   { name: "outlined-box", tokens: ["rounded-md", "border", "p-2"] },
+  { name: "outlined-pill", tokens: ["rounded-full", "border", "px-2"] },
+  { name: "outlined-chip", tokens: ["rounded-md", "border", "bg-muted/40"] },
   { name: "paged-list", tokens: ["mt-4", "flex-1", "overflow-y-auto"] },
   { name: "page-padding", tokens: ["p-4", "md:p-6"] },
   { name: "artifact-row", tokens: ["w-full", "items-center", "gap-2", "px-3", "py-2", "text-left"] },

@@ -90,33 +90,26 @@ describe("StoryRunControls", () => {
     expect(screen.getByTestId("story-start-run-dialog")).toBeInTheDocument();
   });
 
-  it("links the live run instead of offering a start", () => {
-    renderWithProviders(
+  it("renders no start while a run is live", () => {
+    const { container } = renderWithProviders(
       <StoryRunControls
         story={story({ latestRun: { id: "r1", status: "awaiting_human" } })}
       />,
     );
-    expect(screen.getByTestId("story-run-live")).toHaveTextContent(
-      "Story run in progress",
-    );
-    expect(screen.getByRole("link", { name: "Open the run" })).toHaveAttribute(
-      "href",
-      "/runs/r1",
-    );
-    expect(screen.queryByTestId("story-start-run-button")).toBeNull();
+    expect(container).toBeEmptyDOMElement();
   });
 
-  it("explains a blocked last run and still offers a start", () => {
+  it("a blocked last run still offers a start", () => {
     renderWithProviders(
       <StoryRunControls
         story={story({ latestRun: { id: "r2", status: "blocked" } })}
       />,
     );
-    expect(screen.getByTestId("story-run-last-blocked")).toBeInTheDocument();
     expect(screen.getByTestId("story-start-run-button")).toBeEnabled();
+    expect(screen.queryByTestId("story-run-last-blocked")).toBeNull();
   });
 
-  it("disables the start while the Story is blocked and says by what", async () => {
+  it("a blocked Story's start is disabled and described by the page's reason", () => {
     chain = {
       readiness: "BLOCKED",
       status: "backlog",
@@ -130,21 +123,25 @@ describe("StoryRunControls", () => {
         },
       ],
     };
-    renderWithProviders(<StoryRunControls story={story()} />);
-    expect(screen.getByTestId("story-start-run-button")).toBeDisabled();
-    expect(screen.getByTestId("story-start-run-reason")).toHaveTextContent(
-      "Other Story",
-    );
-    await userEvent.hover(
-      screen.getByTestId("story-start-run-button-tooltip-trigger"),
-    );
-    expect(
-      await screen.findByTestId("story-start-run-blocked-tooltip"),
-    ).toHaveTextContent("Other Story");
+    renderWithProviders(<StoryRunControls story={story()} reasonId="reason" />);
+    const button = screen.getByTestId("story-start-run-button");
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-describedby", "reason");
+    expect(screen.queryByTestId("story-start-run-button-tooltip-trigger")).toBeNull();
   });
 
-  it("treats a completed story run that still holds the Story as a run in progress", () => {
-    renderWithProviders(
+  it("beside Roll out the start is the outline action", () => {
+    renderWithProviders(<StoryRunControls story={story()} secondary />);
+    expect(screen.getByTestId("story-start-run-button").className).not.toContain("bg-primary");
+  });
+
+  it("alone the start is the primary action (guard: secondary must not become the default)", () => {
+    renderWithProviders(<StoryRunControls story={story()} />);
+    expect(screen.getByTestId("story-start-run-button").className).toContain("bg-primary");
+  });
+
+  it("treats a completed story run that still holds the Story as live: no start", () => {
+    const { container } = renderWithProviders(
       <StoryRunControls
         story={story({
           openDesignRunId: "r3",
@@ -152,10 +149,7 @@ describe("StoryRunControls", () => {
         })}
       />,
     );
-    expect(screen.getByTestId("story-run-live")).toHaveTextContent(
-      "Story run in progress",
-    );
-    expect(screen.queryByTestId("story-start-run-button")).toBeNull();
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("offers a start after a completed run the server no longer reports open", () => {
@@ -165,7 +159,6 @@ describe("StoryRunControls", () => {
       />,
     );
     expect(screen.getByTestId("story-start-run-button")).toBeInTheDocument();
-    expect(screen.queryByTestId("story-run-live")).toBeNull();
   });
 
   it("on a Story whose Tasks are all done, Start offers the roll-out first", async () => {
@@ -239,7 +232,7 @@ describe("StoryRunControls", () => {
     expect(screen.getByTestId("story-start-run-confirm")).toHaveTextContent("Start run");
   });
 
-  it("renders nothing for a viewer when there is nothing to explain", () => {
+  it("renders nothing for a viewer", () => {
     canOperate = false;
     const { container } = renderWithProviders(
       <StoryRunControls story={story()} />,

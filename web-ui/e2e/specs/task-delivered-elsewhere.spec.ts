@@ -57,6 +57,7 @@ test.describe("Close a Task as delivered elsewhere", () => {
     const { task } = await backlogTask(api, group.id, "Merged");
 
     await page.goto(`/tasks/${task.id}`);
+    await roadmapPage.openTaskActions();
     await roadmapPage.taskCloseDeliveredButton.click();
     await expect(roadmapPage.closeDeliveredDialog).toBeVisible();
     await expect(roadmapPage.closeDeliveredSubmit).toBeDisabled();
@@ -74,10 +75,15 @@ test.describe("Close a Task as delivered elsewhere", () => {
     expect((await api.getRun(runId!)).status).toBe("completed");
 
     await expect(roadmapPage.taskDetailStatus).toHaveText("done", { timeout: 30_000 });
-    await expect(roadmapPage.taskCloseDeliveredButton).toBeHidden();
+    await expect(roadmapPage.taskActionsMenuTrigger).toHaveCount(0);
     const runLink = roadmapPage.taskRunHistoryList.locator(`a[href="/runs/${runId}"]`);
     await expect(runLink).toBeVisible({ timeout: 30_000 });
     await expect(runLink).toContainText("Delivery check");
+    const runRow = roadmapPage.taskRunHistoryList
+      .getByTestId("task-run-history-item")
+      .filter({ has: page.locator(`a[href="/runs/${runId}"]`) });
+    await expect(runRow.getByTestId("task-run-history-status")).toHaveText("completed", { timeout: 30_000 });
+    await expect(runRow.locator("time")).toHaveCount(1);
 
     // No cleanup: a Task that ran keeps its Epic and RepoGroup from being deleted cleanly, and
     // uniqueName() keeps them apart from every other test's.
@@ -145,6 +151,7 @@ test.describe("Close a Task as delivered elsewhere", () => {
       ).rejects.toThrow(/→ 400:/);
 
       await page.goto(`/tasks/${task.id}`);
+      await roadmapPage.openTaskActions();
       await roadmapPage.taskCloseDeliveredButton.click();
       await roadmapPage.closeDeliveredPullRequests.fill(outsideUrl);
       await roadmapPage.closeDeliveredNote.fill("Delivered in a repository this Task does not span.");

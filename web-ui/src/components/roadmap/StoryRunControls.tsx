@@ -1,13 +1,6 @@
-import { useId, useState } from "react";
-import { Link } from "react-router";
+import { useState } from "react";
 import { Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import StatusCallout from "@/components/ui/StatusCallout";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import {
   Dialog,
   DialogContent,
@@ -17,33 +10,31 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { useBlockingChain } from "@/hooks/useBlockingChain";
+import { useStoryRunState } from "@/hooks/useStoryRunState";
 import { useStartStoryRun } from "@/hooks/useStoryRuns";
 import { useUpdateStoryStage } from "@/hooks/useStories";
 import { readyToRollOut, tasksAllDone } from "@/lib/boardLanes";
 import { apiErrorMessage } from "@/lib/api";
 import { usePermission } from "@/hooks/usePermission";
-import { isTerminalRunStatus } from "@/lib/runStatus";
-import { storyRunOpen as isStoryRunOpen } from "@/lib/storyRuns";
 import type { StoryResponse } from "@/lib/types";
 
 /** Where work on a Story starts: one story run plans it, then builds, reviews and tests every Task. */
-export default function StoryRunControls({ story }: { story: StoryResponse }) {
+export default function StoryRunControls({
+  story,
+  reasonId,
+  secondary,
+}: {
+  story: StoryResponse;
+  /** The id of the page's text that says what blocks the Story. */
+  reasonId?: string;
+  /** Beside Roll out, Start is the outline action. */
+  secondary?: boolean;
+}) {
   const startRun = useStartStoryRun();
   const rollOut = useUpdateStoryStage();
-  const reasonId = useId();
   const { canOperate } = usePermission();
+  const { live, blocked } = useStoryRunState(story);
   const [open, setOpen] = useState(false);
-
-  const latest = story.latestRun ?? null;
-  // The server's start guard refuses while `openDesignRunId` is set, which only the Story's latest
-  // story run can do: a completed run that has no plan to record holds nothing.
-  const storyRunOpen = isStoryRunOpen(story);
-  const live =
-    latest != null && (storyRunOpen || !isTerminalRunStatus(latest.status));
-
-  const chainQuery = useBlockingChain("story", story.id, !live);
-  const isBlocked = chainQuery.data?.readiness === "BLOCKED";
 
   function close() {
     setOpen(false);
@@ -51,90 +42,26 @@ export default function StoryRunControls({ story }: { story: StoryResponse }) {
     rollOut.reset();
   }
 
-  if (live) {
-    return (
-      <StatusCallout
-        tone="info"
-        data-testid="story-run-live"
-        title="Story run in progress"
-      >
-        <Link to={`/runs/${latest.id}`} className="underline">
-          Open the run
-        </Link>
-      </StatusCallout>
-    );
-  }
+  if (live || !canOperate) return null;
 
-  const lastBlocked = latest?.status === "blocked";
-  if (!lastBlocked && !canOperate) return null;
-
-  // A disabled native <button> receives no pointer events, so the Tooltip's trigger is a wrapping span.
-  const button = (
-    <Button
-      data-testid="story-start-run-button"
-      size="sm"
-      onClick={() => setOpen(true)}
-      disabled={isBlocked}
-      aria-describedby={isBlocked ? reasonId : undefined}
-    >
-      <Play className="size-4" />
-      Start run
-    </Button>
-  );
-  const blockers = chainQuery.data?.blockedBy ?? [];
   // A finished Story can still take a new run (more work for it), so Start asks rather than refuses.
   const finished = tasksAllDone(story.progress);
   const canRollOut = readyToRollOut(story.stage, story.progress);
   const busy = startRun.isPending || rollOut.isPending;
 
   return (
-    <div className="space-y-3">
-      {lastBlocked && (
-        <StatusCallout tone="neutral" data-testid="story-run-last-blocked">
-          <p>
-            The last run ended blocked: a Task in its plan waits on work outside
-            this Story. The Autopilot starts the Story again once that work
-            merges.
-          </p>
-          <Link to={`/runs/${latest.id}`} className="underline">
-            Open the run
-          </Link>
-        </StatusCallout>
-      )}
-
-      {canOperate && (
-        <>
-          {isBlocked ? (
-            <Tooltip>
-              <TooltipTrigger
-                data-testid="story-start-run-button-tooltip-trigger"
-                render={<span className="inline-flex" />}
-              >
-                {button}
-              </TooltipTrigger>
-              <TooltipContent data-testid="story-start-run-blocked-tooltip">
-                <p className="font-medium">Blocked by</p>
-                <ul className="list-disc pl-4">
-                  {blockers.map((b) => (
-                    <li key={`${b.itemType}-${b.itemId}`}>{b.title}</li>
-                  ))}
-                </ul>
-              </TooltipContent>
-            </Tooltip>
-          ) : (
-            button
-          )}
-          {isBlocked && (
-            <p
-              id={reasonId}
-              data-testid="story-start-run-reason"
-              className="text-sm text-muted-foreground"
-            >
-              Blocked by: {blockers.map((b) => b.title).join(", ")}
-            </p>
-          )}
-        </>
-      )}
+    <>
+      <Button
+        data-testid="story-start-run-button"
+        size="sm"
+        variant={secondary ? "outline" : "default"}
+        onClick={() => setOpen(true)}
+        disabled={blocked}
+        aria-describedby={blocked ? reasonId : undefined}
+      >
+        <Play aria-hidden data-icon="inline-start" />
+        Start run
+      </Button>
 
       <Dialog
         open={open}
@@ -210,6 +137,6 @@ export default function StoryRunControls({ story }: { story: StoryResponse }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </>
   );
 }

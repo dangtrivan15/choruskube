@@ -5,7 +5,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import MilestoneBadge from "@/components/roadmap/MilestoneBadge";
 import { useMilestones } from "@/hooks/useMilestones";
+import type { MilestoneRef } from "@/lib/types";
 
 /** Sentinel value for the "None" option — Base UI `Select` items need a non-empty string value,
  * so `null` (unassigned) is represented as this string and translated back to `null` in
@@ -23,6 +25,12 @@ interface MilestoneSelectProps {
   disabled?: boolean;
   testId?: string;
   id?: string;
+  /** `"badge"` shows the assigned Milestone as its `MilestoneBadge`, so the control reads like the fact. */
+  display?: "label" | "badge";
+  /** The badge's test id when `display="badge"`. */
+  badgeTestId?: string;
+  /** The assigned Milestone as the item reports it, shown until the project's list loads. */
+  assigned?: MilestoneRef | null;
 }
 
 /**
@@ -38,10 +46,15 @@ export default function MilestoneSelect({
   disabled,
   testId,
   id,
+  display = "label",
+  badgeTestId,
+  assigned,
 }: MilestoneSelectProps) {
   const { data } = useMilestones(softwareProjectId);
   const milestones = data?.content ?? [];
-  const selected = milestones.find((m) => m.id === value);
+  // Shown until the list loads, or the trigger would read "None" for an assigned Milestone.
+  const selected =
+    milestones.find((m) => m.id === value) ?? (assigned && assigned.id === value ? assigned : undefined);
 
   return (
     <Select
@@ -54,9 +67,19 @@ export default function MilestoneSelect({
         data-testid={testId ?? "milestone-select"}
         aria-label="Milestone"
         size={size}
-        className="w-full"
+        className={display === "badge" ? "w-auto max-w-full" : "w-full"}
       >
-        <SelectValue placeholder="None">{selected ? selected.name : "None"}</SelectValue>
+        {display === "badge" ? (
+          <SelectValue placeholder="None">
+            {selected ? (
+              <MilestoneBadge milestone={selected} data-testid={badgeTestId} />
+            ) : (
+              <span className="text-muted-foreground">None</span>
+            )}
+          </SelectValue>
+        ) : (
+          <SelectValue placeholder="None">{selected ? selected.name : "None"}</SelectValue>
+        )}
       </SelectTrigger>
       <SelectContent>
         <SelectItem value={NONE_VALUE} data-testid="milestone-option-none">

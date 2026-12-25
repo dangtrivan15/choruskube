@@ -166,8 +166,8 @@ test.describe("Roadmap drill-down", () => {
       "An edited task description",
     );
 
-    // The Task's real parent is its Story, not the roadmap root — clicking
-    // "Back to Story" must land on the parent Story's detail page.
+    // The Task's real parent is its Story, not the roadmap root — the trail's Story crumb
+    // must land on the parent Story's detail page.
     await roadmapPage.backToStoryLink.click();
     await expect(roadmapPage.storyDetailTitle).toContainText(editedStoryTitle);
 
@@ -203,8 +203,10 @@ test.describe("Roadmap drill-down", () => {
     await roadmapPage.page.goto(`/tasks/${task.id}`);
     await expect(roadmapPage.taskDetailTitle).toContainText(taskTitle);
     await expect(roadmapPage.taskRunsWithStory).toBeVisible();
+    await roadmapPage.openTaskActions();
     await expect(roadmapPage.taskEditButton).toBeVisible();
     await expect(roadmapPage.taskDeleteButton).toBeVisible();
+    await roadmapPage.page.keyboard.press("Escape");
 
     // Clean up
     await api.deleteEpic(epic.id);
@@ -235,10 +237,12 @@ test.describe("Roadmap drill-down", () => {
 
     await roadmapPage.page.goto(`/tasks/${task.id}`);
     await expect(roadmapPage.taskDetailStatus).toHaveText(/in progress/);
-    await expect(roadmapPage.taskEditButton).not.toBeVisible();
+    await expect(roadmapPage.taskActionsMenuTrigger).toHaveCount(0);
 
     await roadmapPage.page.goto(`/roadmap/epics/${epic.id}/stories/${story.id}`);
-    await expect(roadmapPage.storyEditButton).not.toBeVisible();
+    // Loaded first: while the page loads there is no menu either.
+    await expect(roadmapPage.storyDetailTitle).toBeVisible();
+    await expect(roadmapPage.storyActionsMenuTrigger).toHaveCount(0);
 
     // No cleanup: DefaultEpicService#delete rejects an Epic with any started
     // descendant Task, and that's permanent — the Story's run above means this
@@ -257,6 +261,7 @@ test.describe("Roadmap drill-down", () => {
     await roadmapPage.openEpic(uniqueTitle);
 
     // Click delete
+    await roadmapPage.openEpicActions();
     await roadmapPage.epicDeleteButton.click();
 
     // Confirmation dialog should appear
@@ -443,17 +448,17 @@ test.describe("Roadmap drill-down", () => {
     });
 
     await roadmapPage.page.goto(`/roadmap/epics/${epic.id}`);
-    await expect(roadmapPage.epicDetailTargetDate).toHaveText(/No target date/);
+    await expect(roadmapPage.epicDetailTargetDateInput).toHaveValue("");
 
     await roadmapPage.fillTargetDate(roadmapPage.epicDetailTargetDateInput, "2026-08-13");
-    await expect(roadmapPage.epicDetailTargetDate).toHaveText(/Aug 13, 2026/);
+    await expect(roadmapPage.epicDetailTargetDateInput).toHaveValue("2026-08-13");
 
     // Reload — the value must have persisted server-side, not just in local state.
     await roadmapPage.page.reload();
-    await expect(roadmapPage.epicDetailTargetDate).toHaveText(/Aug 13, 2026/);
+    await expect(roadmapPage.epicDetailTargetDateInput).toHaveValue("2026-08-13");
 
     await roadmapPage.clearTargetDate(roadmapPage.epicDetailTargetDateInput);
-    await expect(roadmapPage.epicDetailTargetDate).toHaveText(/No target date/);
+    await expect(roadmapPage.epicDetailTargetDateInput).toHaveValue("");
 
     // Clean up.
     await api.deleteEpic(epic.id);
@@ -475,20 +480,79 @@ test.describe("Roadmap drill-down", () => {
     });
 
     await roadmapPage.page.goto(`/roadmap/epics/${epic.id}/stories/${story.id}`);
-    await expect(roadmapPage.storyDetailTargetDate).toHaveText(/No target date/);
+    await expect(roadmapPage.storyDetailTargetDateInput).toHaveValue("");
 
     await roadmapPage.fillTargetDate(roadmapPage.storyDetailTargetDateInput, "2026-08-13");
-    await expect(roadmapPage.storyDetailTargetDate).toHaveText(/Aug 13, 2026/);
+    await expect(roadmapPage.storyDetailTargetDateInput).toHaveValue("2026-08-13");
 
     // Reload — the value must have persisted server-side, not just in local state.
     await roadmapPage.page.reload();
-    await expect(roadmapPage.storyDetailTargetDate).toHaveText(/Aug 13, 2026/);
+    await expect(roadmapPage.storyDetailTargetDateInput).toHaveValue("2026-08-13");
 
     await roadmapPage.clearTargetDate(roadmapPage.storyDetailTargetDateInput);
-    await expect(roadmapPage.storyDetailTargetDate).toHaveText(/No target date/);
+    await expect(roadmapPage.storyDetailTargetDateInput).toHaveValue("");
 
     // Clean up.
     await api.deleteEpic(epic.id);
+  });
+
+  test("the detail pages name their place on the roadmap, say what blocks a Story, and show each field once", async ({
+    roadmapPage,
+    api,
+    workerRepo,
+  }) => {
+    const page = roadmapPage.page;
+    const epic = await api.createEpic({
+      title: uniqueName("E2E Detail Epic"),
+      description: "desc",
+      softwareProjectId: workerRepo.gitRepo.id,
+    });
+    let dep: { id: string } | undefined;
+    try {
+      const blocker = await api.createStory(epic.id, { title: uniqueName("E2E Detail Blocker"), description: "desc" });
+      const blocked = await api.createStory(epic.id, { title: uniqueName("E2E Detail Blocked"), description: "desc" });
+      const task = await api.createTask(blocked.id, { title: uniqueName("E2E Detail Task"), description: "desc" });
+      dep = await api.createDependency({
+        blockingItemType: "story",
+        blockingItemId: blocker.id,
+        blockedItemType: "story",
+        blockedItemId: blocked.id,
+      });
+
+      await page.goto(`/roadmap/epics/${epic.id}`);
+      await expect(roadmapPage.epicDetailTitle).toHaveText(epic.title);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+      await expect(page.getByTestId("roadmap-breadcrumb-roadmap")).toHaveAttribute("href", "/roadmap");
+      await expect(page.getByTestId("epic-detail-meta").locator("time")).toHaveCount(1);
+      await expect(roadmapPage.epicDetailPrioritySelect.getByTestId("epic-detail-priority-badge")).toHaveText("Medium");
+
+      await page.goto(`/roadmap/epics/${epic.id}/stories/${blocked.id}`);
+      await expect(roadmapPage.storyDetailTitle).toHaveText(blocked.title);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+      const epicCrumb = page.getByTestId("roadmap-breadcrumb-epic");
+      await expect(epicCrumb).toHaveText(epic.title);
+      await expect(epicCrumb).toHaveAttribute("href", `/roadmap/epics/${epic.id}`);
+      const reason = page.getByTestId("story-start-run-reason");
+      await expect(reason).toContainText(blocker.title);
+      await expect(roadmapPage.storyStartRunButton).toBeDisabled();
+      await expect(roadmapPage.storyStartRunButton).toHaveAccessibleDescription(`Blocked by: ${blocker.title}`);
+      const reasonLeads = await reason.evaluate((el) => {
+        const fields = document.querySelector('[data-testid="story-detail-properties"]');
+        return fields != null && (el.compareDocumentPosition(fields) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+      });
+      expect(reasonLeads, "what blocks the Story sits above its fields").toBe(true);
+
+      await page.goto(`/tasks/${task.id}`);
+      await expect(roadmapPage.taskDetailTitle).toHaveText(task.title);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+      await expect(page.getByTestId("roadmap-breadcrumb-epic")).toHaveText(epic.title);
+      await expect(roadmapPage.backToStoryLink).toHaveText(blocked.title);
+      await expect(page.getByTestId("task-detail-priority-badge")).toHaveText("Medium");
+      await expect(page.getByTestId("task-detail-meta").locator("time")).toHaveCount(1);
+    } finally {
+      if (dep) await api.deleteDependency(dep.id);
+      await api.deleteEpic(epic.id);
+    }
   });
 
   test("'Ready to start' filter on the Roadmap list shows only Epics with unblocked work", async ({

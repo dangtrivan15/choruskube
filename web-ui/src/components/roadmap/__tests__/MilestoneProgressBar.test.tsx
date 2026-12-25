@@ -34,12 +34,23 @@ describe("MilestoneProgressBar", () => {
         data-testid="bar"
       />
     );
-    const [done, inProgress, notStarted] = Array.from(
-      screen.getByTestId("bar").querySelectorAll("div")
-    ) as HTMLElement[];
+    const segments = Array.from(screen.getByTestId("bar").querySelectorAll("div")) as HTMLElement[];
+    expect(segments).toHaveLength(2);
+    const [done, inProgress] = segments;
     expect(done.style.width).toBe("25%");
     expect(inProgress.style.width).toBe("25%");
-    expect(notStarted.style.width).toBe("50%");
+  });
+
+  it("a Milestone with nothing started reads as an empty track, not a full bar", () => {
+    renderWithProviders(
+      <MilestoneProgressBar
+        progress={{ totalTasks: 1, doneTasks: 0, inProgressTasks: 0, notStartedTasks: 1 }}
+        data-testid="bar"
+      />
+    );
+    const segments = Array.from(screen.getByTestId("bar").querySelectorAll("div")) as HTMLElement[];
+    expect(segments).toHaveLength(2);
+    expect(segments.map((segment) => segment.style.width)).toEqual(["0%", "0%"]);
   });
 
   it("forwards data-testid", () => {

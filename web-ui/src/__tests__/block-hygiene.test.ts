@@ -96,6 +96,8 @@ describe("scanBlockSource self-tests", () => {
     ["outlined-box", '<div className="space-y-2 rounded-md border p-3" />'],
     ["outlined-box", '<div className="rounded-md border p-2" />'],
     ["paged-list", '<div className="mt-4 flex-1 overflow-y-auto" />'],
+    ["outlined-pill", '<span className="rounded-full border px-2 py-0.5 text-xs" />'],
+    ["outlined-chip", '<span className="inline-flex rounded-md border bg-muted/40 px-2 py-1" />'],
   ])("flags the %s rule in %s", (recipe, source) => {
     expect(scanBlockSource(other, source)).toEqual([expect.objectContaining({ recipe, line: 1 })]);
   });
@@ -119,6 +121,8 @@ describe("scanBlockSource self-tests", () => {
     ["a relative time that names its base", "<span>{formatDistance(d, now)}</span>"],
     ["a comment naming the live clock call", "// not formatDistanceToNow( here"],
     ["a rounded border with row padding", '<div className="rounded-md border px-2 py-1" />'],
+    ["the Badge base recipe, whose padding is in its size variant", '<span className="rounded-full border border-transparent py-0.5" />'],
+    ["a graph handle", '<Handle className="rounded-full border bg-background" />'],
   ])("does not flag %s", (_name, source) => {
     expect(scanBlockSource(other, source)).toEqual([]);
   });

@@ -12,8 +12,7 @@ interface Props {
  * level's accent color. The single rendering of `roadmapLevel.ts`'s per-level
  * identity, reused on all three detail pages and their board
  * cards so Epic/Story/Task read as distinct and consistent everywhere they
- * appear. Chip form factor matches the existing `epic-software-project-chip`
- * styling (EpicDetailPage.tsx).
+ * appear.
  */
 export default function LevelBadge({ level, size = "default", className }: Props) {
   const meta = roadmapLevelMeta(level);

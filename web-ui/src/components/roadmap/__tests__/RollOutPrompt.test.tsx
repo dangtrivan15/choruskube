@@ -12,21 +12,12 @@ const progress = (totalTasks: number, doneTasks: number): WorkItemProgress => ({
 });
 
 describe("RollOutPrompt", () => {
-  it("reports the finished count and offers the move", () => {
+  it("offers the move as one button and no sentence", () => {
     renderWithProviders(
       <RollOutPrompt stage="backlog" progress={progress(4, 4)} onRollOut={vi.fn()} />,
     );
-    expect(screen.getByTestId("roll-out-prompt")).toHaveTextContent(
-      "All 4 tasks are done — not yet rolled out.",
-    );
     expect(screen.getByTestId("roll-out-prompt-button")).toBeInTheDocument();
-  });
-
-  it("says 'task is' rather than 'tasks are' for a single Task", () => {
-    renderWithProviders(
-      <RollOutPrompt stage="backlog" progress={progress(1, 1)} onRollOut={vi.fn()} />,
-    );
-    expect(screen.getByTestId("roll-out-prompt")).toHaveTextContent("All 1 task is done");
+    expect(screen.queryByText(/not yet rolled out/)).toBeNull();
   });
 
   it("calls onRollOut when the button is pressed", async () => {
@@ -47,6 +38,6 @@ describe("RollOutPrompt", () => {
     renderWithProviders(
       <RollOutPrompt stage="rolled_out" progress={progress(2, 2)} onRollOut={vi.fn()} />,
     );
-    expect(screen.queryByTestId("roll-out-prompt")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("roll-out-prompt-button")).not.toBeInTheDocument();
   });
 });

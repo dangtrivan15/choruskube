@@ -18,10 +18,13 @@ type RoadmapBreadcrumbProps = {
   lead?: React.ReactNode;
   /** Inline only: `"level"` shows the leaf's level word ("Story") and keeps its title in the tooltip. */
   leaf?: "title" | "level";
+  /** Inline only: a first "Roadmap" crumb linking to /roadmap. */
+  root?: boolean;
 } & (
-  | { task: BreadcrumbTask; story?: never }
-  | { story: RunStorySummary; task?: never }
-  | { lead: React.ReactNode; task?: never; story?: never }
+  | { task: BreadcrumbTask; story?: never; epic?: never }
+  | { story: RunStorySummary; task?: never; epic?: never }
+  | { epic: { id: string; title: string }; task?: never; story?: never }
+  | { task?: never; story?: never; epic?: never }
 );
 
 interface Segment {
@@ -44,6 +47,17 @@ function buildStorySegments(story: RunStorySummary): Segment[] {
       testId: "roadmap-breadcrumb-story",
       href: `/roadmap/epics/${story.epicId}/stories/${story.id}`,
       title: story.title,
+    },
+  ];
+}
+
+function buildEpicSegments(epic: { id: string; title: string }): Segment[] {
+  return [
+    {
+      level: "epic",
+      testId: "roadmap-breadcrumb-epic",
+      href: `/roadmap/epics/${epic.id}`,
+      title: epic.title,
     },
   ];
 }
@@ -78,19 +92,28 @@ function buildSegments(task: BreadcrumbTask): Segment[] {
 /**
  * Epic › Story › Task chain: inline in the run header, and stacked in the Run info
  * sheet, where the full chain wraps instead of truncating.
- * Given a Story instead (a run that has no Task) it ends at the Story.
+ * Given a Story instead (a run that has no Task) it ends at the Story, and given an Epic it
+ * ends at the Epic.
  * Missing levels degrade gracefully: no story renders Epic › Task, no epic
  * renders Task alone.
  */
 export default function RoadmapBreadcrumb({
   task,
   story,
+  epic,
   variant,
   className,
   lead,
   leaf = "title",
+  root = false,
 }: RoadmapBreadcrumbProps) {
-  const segments = story ? buildStorySegments(story) : task ? buildSegments(task) : [];
+  const segments = story
+    ? buildStorySegments(story)
+    : task
+      ? buildSegments(task)
+      : epic
+        ? buildEpicSegments(epic)
+        : [];
 
   if (variant === "stacked") {
     return (
@@ -128,7 +151,24 @@ export default function RoadmapBreadcrumb({
   return (
     <nav aria-label="Roadmap" data-testid="roadmap-breadcrumb" data-variant="inline" className={className}>
       <ol className="flex min-w-0 items-center gap-1">
-        {lead && <li className="flex min-w-0 shrink-[0.5] items-center gap-1">{lead}</li>}
+        {root && (
+          // Never shrinks, so a long trail truncates its titles, not the way back.
+          <li className="flex shrink-0 items-center">
+            <Link
+              to="/roadmap"
+              data-testid="roadmap-breadcrumb-roadmap"
+              className="font-medium text-primary hover:underline"
+            >
+              Roadmap
+            </Link>
+          </li>
+        )}
+        {lead && (
+          <li className="flex min-w-0 shrink-2 items-center gap-1">
+            {root && <ChevronRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />}
+            {lead}
+          </li>
+        )}
         {segments.map((segment, idx) => {
           const meta = roadmapLevelMeta(segment.level);
           const isLeaf = idx === segments.length - 1;
@@ -138,10 +178,12 @@ export default function RoadmapBreadcrumb({
               className={cn(
                 "flex items-center gap-1",
                 // A non-leaf keeps a floor: beside a long leaf it would otherwise shrink to its icon.
-                isLeaf ? "min-w-0 shrink-[0.25]" : "min-w-16 max-w-48 shrink",
+                // The leaf has no floor, so it is left shrinking once the others stop; it keeps a factor of 1,
+                // since factors summing under 1 absorb only that share of the overflow and a long leaf spills.
+                isLeaf ? "min-w-0 shrink" : "min-w-16 max-w-48 shrink-4",
               )}
             >
-              {(idx > 0 || lead) && (
+              {(idx > 0 || lead || root) && (
                 <ChevronRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
               )}
               <meta.Icon className={cn("size-3.5 shrink-0", meta.textClass)} aria-hidden="true" />

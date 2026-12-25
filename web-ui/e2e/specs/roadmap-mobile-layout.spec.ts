@@ -3,14 +3,11 @@
 // Pinned to a hermetic mock so the test does not depend on seed data or login
 // state.
 //
-// All three tests run at 375 px. There is intentionally NO desktop branch:
-// with the deliberately-long mock data the chip + pills row sums to ~1055 px
-// max-content, while the desktop detail content area is ~640 px — flex-wrap
-// is unavoidable, so any "single row at 1280 px" assertion would fail
-// deterministically. Tests 1 and 2 cover the actual bug (overflow at 375 px);
-// Test 3 covers the reflow invariant. Desktop layout health is covered by the
-// existing className-correctness Vitest assertions plus the existing
-// EpicDetailPage desktop tests.
+// "Epic detail mobile layout" runs at 375 px only: tests 1 and 2 cover overflow
+// there, and test 3 covers the reflow of the Repositories row. "Detail page long
+// titles beside the page's actions" runs at 1440 px as well: a long unbreakable
+// title must stay inside its header beside the actions, and the Task page's
+// trail, fields and run rows must stay inside a phone.
 import { test, expect } from "../fixtures";
 import { uniqueName } from "../helpers/api-client";
 
@@ -29,6 +26,11 @@ const FAKE_EPIC = {
   description: "A short description.",
   motivation: null,
   progress: { totalTasks: 0, doneTasks: 0, startedTasks: 0 },
+  stage: "backlog",
+  priority: "medium",
+  targetDate: null,
+  milestone: null,
+  readyItemCount: 0,
   softwareProject: {
     id: "sp-long",
     type: "repo_group",
@@ -111,24 +113,146 @@ test.describe("Epic detail mobile layout", () => {
     await expect(chip).toBeVisible();
     await expect(pills).toHaveCount(2);
 
-    // Distinct top values across the chip and pills → flex-wrap actually
-    // triggered, the items did not collapse on top of each other or
-    // overflow horizontally. We assert size > 1, not == specific number,
-    // because exactly which pill ends up on which row is implementation-
-    // dependent on subpixel widths.
-    //
-    // No desktop branch. With the deliberately long mock
-    // names, chip + pill1 + pill2 max-content sums to ~1055 px, well in
-    // excess of the ~640 px detail content area at 1280 px viewport, so
-    // any "single row at desktop" assertion would fail deterministically.
-    const chipTop = await chip.evaluate(
-      (el) => el.getBoundingClientRect().top,
-    );
+    // The chip is the Project field and the pills the Repositories field, so
+    // only the pills share a row, and their tops differ only once that row
+    // wraps. The long first pill fills the row at 375 px, so the second must
+    // move under it rather than overflow or overlap.
     const pillTops = await pills.evaluateAll((els) =>
       els.map((el) => el.getBoundingClientRect().top),
     );
-    const allTops = [chipTop, ...pillTops];
-    expect(new Set(allTops).size).toBeGreaterThan(1);
+    expect(new Set(pillTops).size).toBeGreaterThan(1);
+  });
+});
+
+const DETAIL_EPIC_ID = "00000000-0000-0000-0000-0000000000e1";
+const DETAIL_STORY_ID = "00000000-0000-0000-0000-0000000000e2";
+const DETAIL_TASK_ID = "00000000-0000-0000-0000-0000000000e3";
+
+/** `n` characters of `word` repeated with spaces, so a title can wrap but not fit. */
+function longWords(word: string, n: number): string {
+  return `${word} `.repeat(Math.ceil(n / (word.length + 1))).slice(0, n).trim();
+}
+
+test.describe("Detail page long titles beside the page's actions", () => {
+  test("a long unbreakable title beside the page's actions stays inside its header at 1440", async ({
+    page,
+  }) => {
+    await page.route(`**/api/v1/epics/${FAKE_EPIC_ID}`, (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(FAKE_EPIC) }),
+    );
+    await page.route(`**/api/v1/epics/${FAKE_EPIC_ID}/stories`, (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([]) }),
+    );
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    await page.goto(`/roadmap/epics/${FAKE_EPIC_ID}`);
+    await expect(page.getByTestId("epic-detail-title")).toBeVisible();
+    await expect(page.getByTestId("epic-actions-menu-trigger")).toBeVisible();
+
+    const { titleRight, rowRight, docOverflow } = await page.evaluate(() => {
+      const title = document.querySelector('[data-testid="epic-detail-title"]')!;
+      const row = document.querySelector("[data-slot=page-header-row]")!;
+      return {
+        titleRight: title.getBoundingClientRect().right,
+        rowRight: row.getBoundingClientRect().right,
+        docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      };
+    });
+    expect(titleRight).toBeLessThanOrEqual(rowRight + 1);
+    expect(docOverflow).toBeLessThanOrEqual(1);
+  });
+
+  test("the Task page keeps its trail, fields and run rows inside a phone", async ({ page }) => {
+    const now = new Date().toISOString();
+    const project = { id: "sp-long-detail", type: "git_repo", name: "p".repeat(80) };
+    const epic = { ...FAKE_EPIC, id: DETAIL_EPIC_ID, title: longWords("Epic", 90), softwareProject: project, repos: [] };
+    const story = {
+      id: DETAIL_STORY_ID,
+      epicId: DETAIL_EPIC_ID,
+      title: longWords("Story", 90),
+      description: "d",
+      stage: "in_progress",
+      priority: "medium",
+      targetDate: null,
+      readiness: null,
+      readyTaskCount: 0,
+      progress: { totalTasks: 1, doneTasks: 0, startedTasks: 1 },
+      createdAt: now,
+      updatedAt: now,
+      specVersion: null,
+      specUnderRevision: false,
+      openDesignRunId: null,
+      latestRun: null,
+    };
+    const task = {
+      id: DETAIL_TASK_ID,
+      storyId: DETAIL_STORY_ID,
+      title: "t".repeat(120),
+      description: "A description.",
+      status: "in_progress",
+      softwareProject: project,
+      repos: [],
+      latestRunId: "00000000-0000-0000-0000-000000000f00",
+      latestRunStatus: "completed",
+      readiness: null,
+      recentRuns: [],
+      totalRunCount: 25,
+      createdAt: now,
+      updatedAt: now,
+      priority: "medium",
+      storyRun: null,
+    };
+    const runs = Array.from({ length: 20 }, (_, i) => ({
+      id: `00000000-0000-0000-0000-000000000f${String(i).padStart(2, "0")}`,
+      graphTemplateId: "00000000-0000-0000-0000-0000000000a1",
+      templateName: "Task Delivery",
+      name: longWords(`Run${i}`, 90),
+      status: i % 2 ? "completed" : "failed",
+      startedAt: now,
+      completedAt: now,
+      createdAt: now,
+      autopilotId: null,
+      softwareProject: project,
+      storySpecVersion: null,
+    }));
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    await page.route(`**/api/v1/epics/${DETAIL_EPIC_ID}`, (route) => route.fulfill(json(epic)));
+    await page.route(`**/api/v1/stories/${DETAIL_STORY_ID}`, (route) => route.fulfill(json(story)));
+    await page.route(`**/api/v1/tasks/${DETAIL_TASK_ID}`, (route) => route.fulfill(json(task)));
+    await page.route(`**/api/v1/tasks/${DETAIL_TASK_ID}/runs**`, (route) =>
+      route.fulfill(
+        json({ content: runs, totalElements: 25, totalPages: 2, size: 20, number: 0, first: true, last: false, empty: false }),
+      ),
+    );
+    await page.setViewportSize({ width: 375, height: 812 });
+
+    await page.goto(`/tasks/${DETAIL_TASK_ID}`);
+    await expect(page.getByTestId("task-detail-title")).toBeVisible();
+    await expect(page.getByTestId("roadmap-breadcrumb-story")).toBeVisible();
+    await expect(page.getByTestId("task-run-history-item")).toHaveCount(20);
+    await expect(page.getByText("Page 1 of 2")).toBeVisible();
+
+    const m = await page.evaluate(() => {
+      const right = (el: Element) => el.getBoundingClientRect().right;
+      const main = document.querySelector("main")!;
+      const trail = document.querySelector('[data-testid="roadmap-breadcrumb"]')!;
+      const titles = [...document.querySelectorAll('[data-testid="task-run-history-title"]')];
+      return {
+        docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        // The sheet scrolls on its own, so an overflow inside it never reaches the document.
+        mainOverflow: main.scrollWidth - main.clientWidth,
+        itemRights: [...document.querySelectorAll('[data-testid="task-run-history-item"]')].map(right),
+        clippedTitles: titles.filter((t) => t.scrollWidth > t.clientWidth).length,
+        trailRight: right(trail),
+        crumbOverhang: Math.max(...[...trail.querySelectorAll("ol > li")].map((li) => right(li) - right(trail))),
+      };
+    });
+    expect(m.docOverflow).toBeLessThanOrEqual(1);
+    expect(m.mainOverflow).toBeLessThanOrEqual(1);
+    for (const r of m.itemRights) expect(r).toBeLessThanOrEqual(375);
+    expect(m.clippedTitles).toBeGreaterThan(0);
+    expect(m.trailRight).toBeLessThanOrEqual(375);
+    expect(m.crumbOverhang).toBeLessThanOrEqual(0.5);
   });
 });
 

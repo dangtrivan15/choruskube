@@ -123,6 +123,7 @@ test.describe("Roadmap Milestones", () => {
 
     // Clear the assignment via the Edit Epic dialog's "None" option.
     await roadmapPage.openEpic(epicTitle);
+    await roadmapPage.openEpicActions();
     await roadmapPage.epicEditButton.click();
     // Scope to the value slot, not the whole trigger button: Base UI's Select renders a
     // hidden decorative chevron as a sibling text node inside the trigger, which a bare

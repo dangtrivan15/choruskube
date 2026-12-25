@@ -11,12 +11,9 @@ interface TargetDateFieldProps {
   /** Disable the input while a set/clear mutation is in flight. */
   disabled?: boolean;
   /**
-   * `true` renders the formatted display chip (badge-row placement, mirroring
-   * `PriorityBadge`); `false`/omitted (the default) renders the editable native
-   * date input (`Authorized` row placement, mirroring `PrioritySelect`). A
-   * single component with two explicit modes, rather than a disabled input
-   * standing in for the display, keeps both detail pages DRY without
-   * conflating "not editable here" with "can't be edited at all".
+   * `true` renders the formatted date as plain text, for a viewer; `false`/omitted (the default)
+   * renders the editable native date input. Two explicit modes, rather than a disabled input
+   * standing in for the display, keep "not editable here" apart from "can't be edited at all".
    */
   readOnly?: boolean;
   testId?: string;
@@ -43,12 +40,9 @@ export default function TargetDateField({
     return (
       <span
         data-testid={testId}
-        className={cn(
-          "inline-flex w-fit items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium",
-          "border-border bg-muted/40 text-muted-foreground"
-        )}
+        className={cn("inline-flex w-fit items-center gap-1 text-sm", !value && "text-muted-foreground")}
       >
-        <CalendarDays className="size-3" />
+        <CalendarDays aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
         {value ? format(parseISO(value), "MMM d, yyyy") : "No target date"}
       </span>
     );

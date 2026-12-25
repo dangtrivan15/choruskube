@@ -84,6 +84,37 @@ describe("MilestoneSelect", () => {
     expect(screen.getByTestId("milestone-select")).toHaveTextContent("Q3 Launch");
   });
 
+  it("the badge display shows the Milestone's pill, or None", () => {
+    const { rerender } = renderWithProviders(
+      <MilestoneSelect value="m1" onChange={() => {}} softwareProjectId="r1" display="badge" badgeTestId="b" />
+    );
+    expect(screen.getByTestId("milestone-select")).toContainElement(screen.getByTestId("b"));
+    expect(screen.getByTestId("b")).toHaveTextContent("Q3 Launch");
+
+    rerender(
+      <MilestoneSelect value={null} onChange={() => {}} softwareProjectId="r1" display="badge" badgeTestId="b" />
+    );
+    expect(screen.getByTestId("milestone-select")).toHaveTextContent("None");
+    expect(screen.queryByTestId("b")).toBeNull();
+  });
+
+  it("shows the assigned Milestone before the project's list loads", () => {
+    mockUseMilestones.mockReset();
+    mockUseMilestones.mockReturnValue({ data: undefined });
+    renderWithProviders(
+      <MilestoneSelect
+        value="m1"
+        onChange={() => {}}
+        softwareProjectId="r1"
+        display="badge"
+        badgeTestId="b"
+        assigned={{ id: "m1", name: "Q3 Launch" }}
+      />
+    );
+    expect(screen.getByTestId("b")).toHaveTextContent("Q3 Launch");
+    expect(screen.getByTestId("milestone-select")).not.toHaveTextContent("None");
+  });
+
   it("is disabled when no software project is selected yet", () => {
     renderWithProviders(
       <MilestoneSelect value={null} onChange={() => {}} softwareProjectId={undefined} />

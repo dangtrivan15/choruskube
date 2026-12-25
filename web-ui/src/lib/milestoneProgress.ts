@@ -1,10 +1,9 @@
 import type { MilestoneProgress } from "@/lib/types";
 
-/** Percentage widths (0-100) for the three segments of a stacked Milestone progress bar. */
+/** Percentage widths (0-100) for the done and in-progress segments of a Milestone progress bar. */
 export interface MilestoneProgressSegments {
   done: number;
   inProgress: number;
-  notStarted: number;
 }
 
 /**
@@ -14,13 +13,12 @@ export interface MilestoneProgressSegments {
  * and break the rendered `width` style.
  */
 export function milestoneProgressSegments(progress: MilestoneProgress): MilestoneProgressSegments {
-  const { totalTasks, doneTasks, inProgressTasks, notStartedTasks } = progress;
+  const { totalTasks, doneTasks, inProgressTasks } = progress;
   if (totalTasks === 0) {
-    return { done: 0, inProgress: 0, notStarted: 0 };
+    return { done: 0, inProgress: 0 };
   }
   return {
     done: (doneTasks / totalTasks) * 100,
     inProgress: (inProgressTasks / totalTasks) * 100,
-    notStarted: (notStartedTasks / totalTasks) * 100,
   };
 }
