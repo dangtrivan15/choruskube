@@ -37,8 +37,8 @@ import type { PendingGateResponse, SortParam, PaginationParams, RoadmapCandidate
 import { SectionHeading } from "@/components/ui/SectionHeading";
 
 const SORT_OPTIONS = [
-  { label: "Waiting (oldest first)", field: "startedAt", direction: "asc" as const },
-  { label: "Waiting (newest first)", field: "startedAt", direction: "desc" as const },
+  { label: "Waiting (oldest first)", field: "waitingSince", direction: "asc" as const },
+  { label: "Waiting (newest first)", field: "waitingSince", direction: "desc" as const },
 ];
 
 export default function ApprovalsPage() {

@@ -1108,7 +1108,7 @@ describe("ApprovalsPage", () => {
       expect(lastPagination().page).toBe(1);
       await user.click(screen.getByTestId("sort-dropdown"));
       await user.click(await screen.findByRole("option", { name: "Waiting (newest first)" }));
-      expect(lastPagination()).toEqual({ page: 0, size: 20, sort: { field: "startedAt", direction: "desc" } });
+      expect(lastPagination()).toEqual({ page: 0, size: 20, sort: { field: "waitingSince", direction: "desc" } });
     });
 
     it("deciding the last gate on the last page moves back a page", async () => {

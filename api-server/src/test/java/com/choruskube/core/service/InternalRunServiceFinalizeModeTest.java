@@ -7,6 +7,7 @@ import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.TemplateEnds;
 import com.choruskube.core.dto.InternalUpdateNodeExecutionRequest;
 import com.choruskube.core.dto.InternalUpdateRunStatusRequest;
+import com.choruskube.core.dto.PendingGateResponse;
 import com.choruskube.core.dto.SignalRequest;
 import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.GateClaimConflictException;
@@ -28,12 +29,22 @@ import com.choruskube.core.repository.NodeExecutionRepository;
 import com.choruskube.core.repository.TemplateEdgeRepository;
 import com.choruskube.core.repository.TemplateNodeRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.transaction.annotation.Transactional;
 
 @Transactional
@@ -68,6 +79,15 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
 
     @Autowired
     private TemplateEdgeRepository templateEdgeRepo;
+
+    @Autowired
+    private NodeExecutionClaimService claimService;
+
+    @Autowired
+    private PendingGateService pendingGateService;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     private WorkflowRun run;
     private TemplateNode templateNode;
@@ -134,6 +154,144 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
 
         assertThat(execRepo.findById(gateExec.getId()).orElseThrow().getFinalizeMode())
                 .isEqualTo("async");
+    }
+
+    private static final Instant EARLIER = Instant.parse("2026-12-25T08:00:00Z");
+
+    private NodeExecution reload() {
+        execRepo.flush();
+        entityManager.clear();
+        return execRepo.findById(gateExec.getId()).orElseThrow();
+    }
+
+    @Test
+    void openingAGate_stampsWaitingSince_andLeavesStartedAtNull() {
+        gateExec.setStatus(NodeExecutionStatus.pending);
+        execRepo.save(gateExec);
+
+        internalRunService.updateNodeExecutionStatus(run.getId(), gateExec.getId(), awaitingHuman());
+
+        NodeExecution reloaded = reload();
+        assertThat(reloaded.getWaitingSince()).isBetween(Instant.now().minusSeconds(5), Instant.now());
+        assertThat(reloaded.getStartedAt()).isNull();
+    }
+
+    @Test
+    void aRetriedOpenWrite_keepsTheStamp() {
+        gateExec.setStatus(NodeExecutionStatus.awaiting_human);
+        gateExec.setWaitingSince(EARLIER);
+        execRepo.save(gateExec);
+
+        internalRunService.updateNodeExecutionStatus(run.getId(), gateExec.getId(), awaitingHuman());
+
+        assertThat(reload().getWaitingSince()).isEqualTo(EARLIER);
+    }
+
+    @Test
+    void aRetriedOpenWriteAfterAClaim_keepsTheStamp() {
+        gateExec.setStatus(NodeExecutionStatus.running);
+        gateExec.setWaitingSince(EARLIER);
+        execRepo.save(gateExec);
+
+        internalRunService.updateNodeExecutionStatus(run.getId(), gateExec.getId(), awaitingHuman());
+
+        NodeExecution reloaded = reload();
+        assertThat(reloaded.getStatus()).isEqualTo(NodeExecutionStatus.awaiting_human);
+        assertThat(reloaded.getWaitingSince()).isEqualTo(EARLIER);
+    }
+
+    @Test
+    void theClaimAndItsRelease_keepTheStamp() {
+        gateExec.setStatus(NodeExecutionStatus.awaiting_human);
+        gateExec.setWaitingSince(EARLIER);
+        execRepo.saveAndFlush(gateExec);
+
+        assertThat(claimService.compareAndSetStatus(
+                        gateExec.getId(), NodeExecutionStatus.awaiting_human, NodeExecutionStatus.running))
+                .isEqualTo(1);
+        assertThat(claimService.compareAndSetStatus(
+                        gateExec.getId(), NodeExecutionStatus.running, NodeExecutionStatus.awaiting_human))
+                .isEqualTo(1);
+
+        NodeExecution reloaded = reload();
+        assertThat(reloaded.getStatus()).isEqualTo(NodeExecutionStatus.awaiting_human);
+        assertThat(reloaded.getWaitingSince()).isEqualTo(EARLIER);
+    }
+
+    @Test
+    void pendingGates_areOrderedByWaitingSince_withUnstampedGatesLast() {
+        NodeExecution older = openGate(2, Instant.parse("2026-12-25T07:00:00Z"));
+        NodeExecution newer = openGate(3, Instant.parse("2026-12-25T09:00:00Z"));
+        List<UUID> unstamped = unstampedGatesInIdOrder(openGate(4, null), openGate(5, null));
+        Set<UUID> own = new HashSet<>(unstamped);
+        own.add(older.getId());
+        own.add(newer.getId());
+        entityManager.clear();
+
+        assertThat(pendingGateIds(Sort.Direction.ASC, own))
+                .containsExactly(older.getId(), newer.getId(), unstamped.get(0), unstamped.get(1));
+        assertThat(pendingGateIds(Sort.Direction.DESC, own))
+                .containsExactly(newer.getId(), older.getId(), unstamped.get(0), unstamped.get(1));
+    }
+
+    @Test
+    void pendingGates_pageInWaitingOrder_andCountEveryGate() {
+        NodeExecution older = openGate(2, Instant.parse("2026-12-25T07:00:00Z"));
+        NodeExecution newer = openGate(3, Instant.parse("2026-12-25T09:00:00Z"));
+        NodeExecution unstamped = openGate(4, null);
+        entityManager.clear();
+        long expected =
+                execRepo.count((root, query, cb) -> cb.equal(root.get("status"), NodeExecutionStatus.awaiting_human));
+        Sort sort = Sort.by(Sort.Direction.ASC, "waitingSince");
+
+        List<UUID> walked = new ArrayList<>();
+        long total = -1;
+        for (int page = 0; ; page++) {
+            Page<PendingGateResponse> current = pendingGateService.getPendingGates(PageRequest.of(page, 2, sort));
+            total = current.getTotalElements();
+            current.getContent().forEach(g -> walked.add(g.nodeExecutionId()));
+            if (!current.hasNext()) break;
+        }
+
+        assertThat(total).isEqualTo(expected);
+        assertThat(walked).hasSize((int) total).doesNotHaveDuplicates();
+        assertThat(walked.stream()
+                        .filter(id ->
+                                id.equals(older.getId()) || id.equals(newer.getId()) || id.equals(unstamped.getId()))
+                        .toList())
+                .containsExactly(older.getId(), newer.getId(), unstamped.getId());
+    }
+
+    /** Postgres orders a uuid by its unsigned bytes, which is the order of its lowercase hex text. */
+    private static List<UUID> unstampedGatesInIdOrder(NodeExecution a, NodeExecution b) {
+        return java.util.stream.Stream.of(a.getId(), b.getId())
+                .sorted(java.util.Comparator.comparing(UUID::toString))
+                .toList();
+    }
+
+    private NodeExecution openGate(int iteration, Instant waitingSince) {
+        NodeExecution gate = new NodeExecution();
+        gate.setWorkflowRunId(run.getId());
+        gate.setTemplateNodeId(templateNode.getId());
+        gate.setGraphVersion(1);
+        gate.setIteration(iteration);
+        gate.setStatus(NodeExecutionStatus.awaiting_human);
+        gate.setWaitingSince(waitingSince);
+        return execRepo.saveAndFlush(gate);
+    }
+
+    private List<UUID> pendingGateIds(Sort.Direction direction, Set<UUID> own) {
+        return pendingGateService
+                .getPendingGates(PageRequest.of(0, Integer.MAX_VALUE, Sort.by(direction, "waitingSince")))
+                .getContent()
+                .stream()
+                .map(PendingGateResponse::nodeExecutionId)
+                .filter(own::contains)
+                .toList();
+    }
+
+    private static InternalUpdateNodeExecutionRequest awaitingHuman() {
+        return new InternalUpdateNodeExecutionRequest("awaiting_human", null, null, null, null, null, null);
     }
 
     @Test

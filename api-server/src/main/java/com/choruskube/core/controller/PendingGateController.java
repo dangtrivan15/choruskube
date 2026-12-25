@@ -25,7 +25,7 @@ public class PendingGateController {
     @PreAuthorize("@orgSecurity.canRead()")
     @GetMapping
     public Page<PendingGateResponse> getPendingGates(
-            @PageableDefault(size = 20, sort = "startedAt", direction = Sort.Direction.ASC) Pageable pageable) {
+            @PageableDefault(size = 20, sort = "waitingSince", direction = Sort.Direction.ASC) Pageable pageable) {
         return pendingGateService.getPendingGates(pageable);
     }
 
