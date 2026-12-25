@@ -195,6 +195,7 @@ test.describe("Documentation", () => {
 
     await docsPage.pagerNext.click();
     await page.waitForURL(`**/docs/${docs[2].slug}`);
+    await expect.poll(() => page.locator("main").evaluate((m) => m.scrollTop)).toBe(0);
     await expect(docsPage.pageTitle).toContainText(docs[2].title);
   });
 

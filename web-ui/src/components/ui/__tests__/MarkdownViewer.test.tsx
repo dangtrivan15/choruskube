@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
-import { screen, fireEvent, act, waitFor } from "@testing-library/react";
+import { screen, fireEvent, act, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import { THEME_COOKIE, getCookie, setCookie, type Theme } from "@/lib/theme";
@@ -882,6 +882,29 @@ describe("MarkdownViewer", () => {
     expect(container.querySelector("h5")).toBeNull();
   });
 
+  it("each variant's headings keep their weight (guard: a size refactor must not drop it)", () => {
+    const prose = within(
+      renderWithProviders(<MarkdownViewer content={"# One\n\n## Two\n\n#### Four"} variant="prose" />).container
+    );
+    expect(prose.getByRole("heading", { level: 2, name: "One" })).toHaveClass("font-bold");
+    // Prose weight follows the rendered level, so the h3 a `##` renders is semibold, not bold.
+    expect(prose.getByRole("heading", { level: 3, name: "Two" })).toHaveClass("font-semibold");
+    expect(prose.getByRole("heading", { level: 3, name: "Two" })).not.toHaveClass("font-bold");
+    expect(prose.getByRole("heading", { level: 5, name: "Four" })).toHaveClass("font-semibold");
+
+    const card = within(renderWithProviders(<MarkdownViewer content={"## Two\n\n#### Four"} />).container);
+    expect(card.getByRole("heading", { level: 3, name: "Two" })).toHaveClass("font-bold");
+    expect(card.getByRole("heading", { level: 5, name: "Four" })).toHaveClass("font-semibold");
+
+    const body = within(
+      renderWithProviders(
+        <MarkdownViewer content={"## Approach\n\n#### Notes"} variant="body" headingLevel={3} />
+      ).container
+    );
+    expect(body.getByRole("heading", { level: 4, name: "Approach" })).toHaveClass("font-bold");
+    expect(body.getByRole("heading", { level: 6, name: "Notes" })).toHaveClass("font-semibold");
+  });
+
   // Prose variant list indentation
   it("prose variant ul has pl-6 class", () => {
     const { container } = renderWithProviders(
@@ -972,12 +995,6 @@ describe("MarkdownViewer", () => {
       const heading = screen.getByRole("heading", { level: 6, name: "Notes" });
       expect(heading).toHaveClass("text-sm");
       expect(heading).not.toHaveClass("text-xs");
-    });
-
-    it("the body variant's headings keep their weight (guard: a size refactor must not drop it)", () => {
-      renderWithProviders(<MarkdownViewer content={"## Approach\n\n#### Notes"} variant="body" headingLevel={3} />);
-      expect(screen.getByRole("heading", { level: 4, name: "Approach" })).toHaveClass("font-bold");
-      expect(screen.getByRole("heading", { level: 6, name: "Notes" })).toHaveClass("font-semibold");
     });
 
     it("its lists and alerts read as page text", () => {

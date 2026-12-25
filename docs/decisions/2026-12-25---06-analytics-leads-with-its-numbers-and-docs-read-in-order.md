@@ -83,6 +83,9 @@ foreground ink and clears 4.5:1 on the tooltip's tier: 6.07:1 in light and 11.51
 - A document links to the document before it and after it in the index's order, at its end. The owner chose
   previous and next over a breadcrumb alone, and over a rail beside the document, though the redesign's scope was
   presentation: docs written as an ordered sequence had no way on except back to the index.
+- A document reached by previous or next opens at the top of the sheet, because the frame starts every path at the
+  top ([2026-12-25---05-detail-pages-name-their-place-act-by-state-and-show-each-field-once.md](2026-12-25---05-detail-pages-name-their-place-act-by-state-and-show-each-field-once.md));
+  the doc page keeps no reset of its own.
 - The index keeps its clickable cards, which lift. A card rises from its list item, because the entrance and the lift
   both move `translate`.
 
@@ -91,8 +94,6 @@ back to Runs. Only the title says "not found". More links would be a menu the fr
 
 ## What stays open
 
-- The doc page keeps no scroll reset of its own. Whether the next document opens at its top is the frame's to
-  settle, because the frame's `main` is the scroll container and keeps its scroll across routes.
 - The run trend is not zero-filled: it plots the days the server returns, and a day without runs is absent from
   the line.
 - A downstream usage endpoint that answers 404 for another reason hides the section instead of reporting it.
