@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { format, formatDistanceToNow } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { MetaLine } from "@/components/ui/MetaLine";
+import { RelativeTime } from "@/components/ui/RelativeTime";
 import { StoryTaskProgressChip } from "./StoryTaskChecklist";
 import PullRequestLinks from "./PullRequestLinks";
 import PromptViewerDialog from "./PromptViewerDialog";
@@ -34,9 +34,7 @@ export default function RunMeta({ run, title, status, heldApproval }: RunMetaPro
       {(run.pullRequests?.length ?? 0) > 0 && <PullRequestLinks pullRequests={run.pullRequests} variant="inline" />}
       {run.storySpecVersion != null && <SpecVersionNote version={run.storySpecVersion} />}
       {run.autopilotId != null && <AutopilotRunBadge autopilotId={run.autopilotId} />}
-      <time dateTime={since} title={format(new Date(since), "MMM d, HH:mm:ss")}>
-        {run.startedAt ? "started" : "created"} {formatDistanceToNow(new Date(since), { addSuffix: true })}
-      </time>
+      <RelativeTime date={since} prefix={run.startedAt ? "started" : "created"} />
       {run.promptText && (
         <>
           <Button

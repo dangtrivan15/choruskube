@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router";
-import { formatDistanceToNow } from "date-fns";
+import { RelativeTime } from "@/components/ui/RelativeTime";
 import { Pencil, Trash2, Plus, GitBranch, Layers } from "lucide-react";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
@@ -145,7 +145,7 @@ export default function EpicDetailPage() {
               <span data-testid="epic-detail-progress">
                 {epic.progress.doneTasks}/{epic.progress.totalTasks} tasks done
               </span>
-              <span>{formatDistanceToNow(new Date(epic.createdAt), { addSuffix: true })}</span>
+              <RelativeTime date={epic.createdAt} />
             </>
           }
         />

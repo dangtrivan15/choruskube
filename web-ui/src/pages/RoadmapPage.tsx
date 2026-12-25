@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { formatDistanceToNow } from "date-fns";
+import { RelativeTime } from "@/components/ui/RelativeTime";
 import { Plus, FileUp, GitBranch, Layers, Network, Milestone as MilestoneIcon } from "lucide-react";
 import Authorized from "@/components/Authorized";
 import { useEpics } from "@/hooks/useEpics";
@@ -191,7 +191,7 @@ export default function RoadmapPage() {
                       <Icon aria-hidden className="size-3" />
                       {sp.name}
                     </span>
-                    <span>{formatDistanceToNow(new Date(epic.createdAt), { addSuffix: true })}</span>
+                    <RelativeTime date={epic.createdAt} />
                   </MetaLine>
                 </Link>
                 <Link

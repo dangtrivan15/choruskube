@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { formatDistanceToNow } from "date-fns";
+import { RelativeTime } from "@/components/ui/RelativeTime";
 import { ExternalLink } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { ListRow } from "@/components/ui/ListRow";
@@ -54,7 +54,7 @@ export default function TaskRunHistoryList({ runs, isLoading, isError = false, o
                   {run.name ?? run.templateName}
                 </Link>
                 <div className="mt-1 text-xs text-muted-foreground">
-                  {formatDistanceToNow(new Date(run.createdAt), { addSuffix: true })}
+                  <RelativeTime date={run.createdAt} />
                   {run.storySpecVersion != null && (
                     <>
                       {" · "}
