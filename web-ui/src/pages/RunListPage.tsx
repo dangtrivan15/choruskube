@@ -19,6 +19,7 @@ import { useRuns } from "@/hooks/useRuns";
 import { enterStyle } from "@/lib/motion";
 import type { SortParam } from "@/lib/types";
 
+// Also the Select's `items`, which give its trigger the label; without them it shows the raw value.
 const STATUS_OPTIONS = [
   { value: "all", label: "All statuses" },
   { value: "running", label: "Running" },
@@ -63,6 +64,7 @@ export default function RunListPage() {
           <>
             <Select
               value={statusFilter}
+              items={STATUS_OPTIONS}
               onValueChange={(v) => {
                 setStatusFilter(v ?? "all");
                 setPage(0);

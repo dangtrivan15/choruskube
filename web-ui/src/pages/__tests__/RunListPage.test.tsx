@@ -137,6 +137,23 @@ describe("RunListPage", () => {
     expect(within(toolbar).getByTestId("sort-dropdown").parentElement).toHaveClass("ml-auto");
   });
 
+  it("the status filter and Sort name their choice in words, at rest and after a pick", async () => {
+    renderWithProviders(<RunListPage />);
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const shown = (testId: string) =>
+      screen.getByTestId(testId).querySelector('[data-slot="select-value"]')!.textContent;
+    expect(shown("run-list-status-filter")).toBe("All statuses");
+    expect(shown("sort-dropdown")).toBe("Default sort");
+
+    await user.click(screen.getByTestId("run-list-status-filter"));
+    await user.click(await screen.findByRole("option", { name: "Awaiting Human" }));
+    await user.click(screen.getByTestId("sort-dropdown"));
+    await user.click(await screen.findByRole("option", { name: "Name A-Z" }));
+
+    expect(shown("run-list-status-filter")).toBe("Awaiting Human");
+    expect(shown("sort-dropdown")).toBe("Name A-Z");
+  });
+
   it("changing the status filter or the sort goes back to the first page", async () => {
     mockUseRuns.mockImplementation((_status: string | undefined, _name: undefined, p: PaginationParams) => ({
       data: page([makeRun()], p.page, 3),

@@ -245,8 +245,6 @@ export interface NodeExecutionResponse {
   storyTaskDeletions?: StoryTaskDeletion[] | null;
   /** What approving would leave waiting outside the Story; `null` exactly when `storyTaskDeletions` is. */
   storyTaskBlockers?: StoryTaskBlocker[] | null;
-  /** Set when the gate's run has a Story and no Task; absent from an older API pod. */
-  story?: RunStorySummary | null;
 }
 
 export interface ExecutionLogResponse {
