@@ -489,4 +489,42 @@ describe("RoadmapPage layout and page enter", () => {
     renderWithProviders(<RoadmapPage />);
     expect(screen.getByTestId("epic-list")).toHaveClass("pb-2.5");
   });
+
+  it("changing a filter or the sort goes back to the first page", async () => {
+    mockUseEpics.mockImplementation((_s, pagination) => ({
+      data: { ...emptyPage, content: [makeEpic()], totalPages: 3, number: pagination.page },
+      isLoading: false,
+    }));
+    renderWithProviders(<RoadmapPage />);
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const lastPage = () => mockUseEpics.mock.calls[mockUseEpics.mock.calls.length - 1][1].page;
+
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(lastPage()).toBe(2);
+    await user.click(screen.getByTestId("ready-to-start-toggle"));
+    expect(lastPage()).toBe(0);
+
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(lastPage()).toBe(1);
+    await user.click(screen.getByTestId("sort-dropdown"));
+    await user.click(screen.getByText(/Priority \(High/));
+    expect(lastPage()).toBe(0);
+  });
+
+  it("a long project name truncates inside its fact", () => {
+    mockUseEpics.mockReturnValue({
+      data: {
+        ...emptyPage,
+        content: [makeEpic({ softwareProject: { id: "r1", type: "git_repo", name: "p".repeat(80) } })],
+        empty: false,
+      },
+      isLoading: false,
+    });
+    renderWithProviders(<RoadmapPage />);
+    const meta = screen.getByTestId("epic-item-meta");
+    const name = within(meta).getByText("p".repeat(80));
+    expect(name).toHaveClass("truncate");
+    expect(name.parentElement).toHaveClass("min-w-0");
+  });
 });

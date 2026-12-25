@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { RelativeTime } from "@/components/ui/RelativeTime";
-import { Plus, FileUp, GitBranch, Layers, Network, Milestone as MilestoneIcon } from "lucide-react";
+import { Plus, FileUp, Network, Milestone as MilestoneIcon } from "lucide-react";
 import Authorized from "@/components/Authorized";
 import { useEpics } from "@/hooks/useEpics";
 import { useMilestones } from "@/hooks/useMilestones";
@@ -13,10 +13,10 @@ import { priorityMeta } from "@/lib/priorityMeta";
 import { enterStyle } from "@/lib/motion";
 import { usePageEnter } from "@/hooks/usePageEnter";
 import { ListRow } from "@/components/ui/ListRow";
-import { Skeleton } from "@/components/ui/skeleton";
-import { ListState, listStatus } from "@/components/ui/ListState";
+import { listStatus } from "@/components/ui/ListState";
+import { PagedList } from "@/components/ui/PagedList";
+import { SoftwareProjectFact } from "@/components/software-projects/SoftwareProjectFact";
 import TruncatedText from "@/components/ui/TruncatedText";
-import Pagination from "@/components/ui/Pagination";
 import SortDropdown from "@/components/ui/SortDropdown";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import CreateEpicDialog from "@/components/roadmap/CreateEpicDialog";
@@ -120,11 +120,11 @@ export default function RoadmapPage() {
         enterIndex={0}
         toolbar={
           <>
-            <RoadmapReadyToggle checked={readyOnly} onChange={setReadyOnly} />
-            <PriorityFilter value={priority} onChange={setPriority} />
-            <MilestoneFilter value={milestoneFilter} onChange={setMilestoneFilter} />
+            <RoadmapReadyToggle checked={readyOnly} onChange={(v) => { setReadyOnly(v); setPage(0); }} />
+            <PriorityFilter value={priority} onChange={(v) => { setPriority(v); setPage(0); }} />
+            <MilestoneFilter value={milestoneFilter} onChange={(v) => { setMilestoneFilter(v); setPage(0); }} />
             <div className="ml-auto">
-              <SortDropdown options={SORT_OPTIONS} currentSort={sort} onSort={setSort} />
+              <SortDropdown options={SORT_OPTIONS} currentSort={sort} onSort={(s) => { setSort(s); setPage(0); }} />
             </div>
           </>
         }
@@ -150,70 +150,48 @@ export default function RoadmapPage() {
         </Authorized>
       </PageHeader>
 
-      <div data-testid="epic-list" className="mt-4 flex-1 overflow-y-auto pb-2.5">
-        <ListState
-          status={status}
-          loading={
-            <>
-              {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="p-3">
-                  <Skeleton className="h-4 w-3/4 mb-2" />
-                  <Skeleton className="h-3 w-1/3" />
-                </div>
-              ))}
-            </>
-          }
-          error="Failed to load epics."
-          onRetry={() => refetch()}
-          empty={{ title: emptyTitle, "data-testid": "epic-list-empty" }}
-        >
-          {epics?.map((epic, i) => {
-            const sp = epic.softwareProject;
-            const Icon = sp.type === "repo_group" ? Layers : GitBranch;
-            return (
-              <ListRow key={epic.id} data-testid="epic-item" className="motion-enter" style={enterStyle(1 + i)}>
-                <Link to={`/roadmap/epics/${epic.id}`} className="min-w-0 flex-1">
-                  <TruncatedText as="div" className="font-medium text-sm">
-                    {epic.title}
-                  </TruncatedText>
-                  <MetaLine className="mt-1" data-testid="epic-item-meta">
-                    <StageBadge stage={epic.stage} data-testid="epic-stage-badge" />
-                    {priorityMeta(epic.priority) && (
-                      <PriorityBadge priority={epic.priority} size="compact" data-testid="epic-priority-badge" />
-                    )}
-                    {epic.milestone && (
-                      <MilestoneBadge milestone={epic.milestone} size="compact" data-testid="epic-milestone-badge" />
-                    )}
-                    <span data-testid="epic-progress">
-                      {epic.progress.doneTasks}/{epic.progress.totalTasks} tasks done
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <Icon aria-hidden className="size-3" />
-                      {sp.name}
-                    </span>
-                    <RelativeTime date={epic.createdAt} />
-                  </MetaLine>
-                </Link>
-                <Link
-                  to={`/roadmap/epics/${epic.id}/graph`}
-                  data-testid="epic-graph-link"
-                  aria-label={`View graph for ${epic.title}`}
-                  className={buttonVariants({ variant: "ghost", size: "xs" })}
-                >
-                  <Network aria-hidden className="size-3.5" />
-                  Graph
-                </Link>
-              </ListRow>
-            );
-          })}
-        </ListState>
-      </div>
-
-      {pageData && (
-        <div className="p-2">
-          <Pagination page={pageData.number} totalPages={pageData.totalPages} onPageChange={setPage} />
-        </div>
-      )}
+      <PagedList
+        data-testid="epic-list"
+        status={status}
+        error="Failed to load epics."
+        onRetry={() => refetch()}
+        empty={{ title: emptyTitle, "data-testid": "epic-list-empty" }}
+        page={pageData}
+        onPageChange={setPage}
+      >
+        {epics?.map((epic, i) => (
+          <ListRow key={epic.id} data-testid="epic-item" className="motion-enter" style={enterStyle(1 + i)}>
+            <Link to={`/roadmap/epics/${epic.id}`} className="min-w-0 flex-1">
+              <TruncatedText as="div" className="font-medium text-sm">
+                {epic.title}
+              </TruncatedText>
+              <MetaLine className="mt-1" data-testid="epic-item-meta">
+                <StageBadge stage={epic.stage} data-testid="epic-stage-badge" />
+                {priorityMeta(epic.priority) && (
+                  <PriorityBadge priority={epic.priority} size="compact" data-testid="epic-priority-badge" />
+                )}
+                {epic.milestone && (
+                  <MilestoneBadge milestone={epic.milestone} size="compact" data-testid="epic-milestone-badge" />
+                )}
+                <span data-testid="epic-progress">
+                  {epic.progress.doneTasks}/{epic.progress.totalTasks} tasks done
+                </span>
+                <SoftwareProjectFact project={epic.softwareProject} />
+                <RelativeTime date={epic.createdAt} />
+              </MetaLine>
+            </Link>
+            <Link
+              to={`/roadmap/epics/${epic.id}/graph`}
+              data-testid="epic-graph-link"
+              aria-label={`View graph for ${epic.title}`}
+              className={buttonVariants({ variant: "ghost", size: "xs" })}
+            >
+              <Network aria-hidden className="size-3.5" />
+              Graph
+            </Link>
+          </ListRow>
+        ))}
+      </PagedList>
 
       <CreateEpicDialog open={createOpen} onOpenChange={setCreateOpen} />
       <ImportRoadmapDialog open={importOpen} onOpenChange={setImportOpen} />
