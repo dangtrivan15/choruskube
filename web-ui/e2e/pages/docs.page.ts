@@ -15,6 +15,11 @@ export class DocsPage {
   // Inline markdown links have no data-testid; page.locator() targets specific href values.
   readonly internalLink: Locator;
   readonly externalLink: Locator;
+  readonly breadcrumb: Locator;
+  readonly pagerPrev: Locator;
+  readonly pagerNext: Locator;
+  /** The page's h1 when the slug names no doc. */
+  readonly notFound: Locator;
 
   constructor(page: Page) {
     this.page = page;
@@ -24,8 +29,12 @@ export class DocsPage {
     this.pageContent     = page.getByTestId("docs-page-content");
     this.mermaidDiagrams = page.getByTestId("mermaid-diagram");
     this.alerts          = page.getByTestId("markdown-alert");
-    this.internalLink    = page.locator('a[href="/docs/features"]');
+    this.internalLink    = page.locator('[data-testid="docs-page-content"] a[href="/docs/features"]');
     this.externalLink    = page.locator('a[href^="https://github.com"]');
+    this.breadcrumb      = page.getByTestId("docs-breadcrumb");
+    this.pagerPrev       = page.getByTestId("docs-pager-prev");
+    this.pagerNext       = page.getByTestId("docs-pager-next");
+    this.notFound        = page.getByTestId("docs-not-found");
   }
 
   async goto() {

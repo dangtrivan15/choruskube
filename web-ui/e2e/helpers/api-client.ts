@@ -16,6 +16,7 @@ import type {
   MilestoneRef,
   Readiness,
   AutopilotStatus,
+  DocsIndexEntry,
   EpicDependencyResponse,
   ExecutionLogResponse,
   GateStampResponse,
@@ -410,6 +411,12 @@ export class TestApiClient {
       );
     }
     return match;
+  }
+
+  // ── Docs ─────────────────────────────────────────────────────────
+
+  async listDocs(): Promise<DocsIndexEntry[]> {
+    return this.get("/api/v1/docs");
   }
 
   // ── Git Repos ────────────────────────────────────────────────────

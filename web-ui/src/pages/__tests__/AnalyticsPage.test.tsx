@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import AnalyticsPage from "@/pages/AnalyticsPage";
@@ -50,6 +50,20 @@ const mockBottlenecks = useBottlenecks as ReturnType<typeof vi.fn>;
 const mockRoadmapStatusCounts = useRoadmapStatusCounts as ReturnType<typeof vi.fn>;
 const mockRoadmapThroughput = useRoadmapThroughput as ReturnType<typeof vi.fn>;
 
+function ok(data: unknown, extra: Record<string, unknown> = {}) {
+  return { data, isLoading: false, isError: false, isPlaceholderData: false, refetch: vi.fn(), ...extra };
+}
+
+const OVERVIEW = {
+  totalRuns: 42,
+  completedRuns: 35,
+  failedRuns: 5,
+  successRate: 83.33,
+  avgDurationSeconds: 120.5,
+  p50DurationSeconds: 100.0,
+  p95DurationSeconds: 300.0,
+};
+
 function setupMocks(overrides?: {
   overview?: Record<string, unknown>;
   trend?: Record<string, unknown>;
@@ -59,114 +73,113 @@ function setupMocks(overrides?: {
   statusCounts?: Record<string, unknown>;
   throughput?: Record<string, unknown>;
 }) {
-  mockOverview.mockReturnValue({
-    data: overrides?.overview ?? {
-      totalRuns: 42,
-      completedRuns: 35,
-      failedRuns: 5,
-      successRate: 83.33,
-      avgDurationSeconds: 120.5,
-      p50DurationSeconds: 100.0,
-      p95DurationSeconds: 300.0,
-    },
-    isLoading: false,
-  });
-  mockRunTrend.mockReturnValue({
-    data: overrides?.trend ?? { points: [] },
-    isLoading: false,
-  });
-  mockTemplateAnalytics.mockReturnValue({
-    data: overrides?.templates ?? { templates: [] },
-    isLoading: false,
-  });
-  mockNodeAnalytics.mockReturnValue({
-    data: overrides?.nodes ?? { nodes: [] },
-    isLoading: false,
-  });
-  mockBottlenecks.mockReturnValue({
-    data: overrides?.bottlenecks ?? { bottlenecks: [] },
-    isLoading: false,
-  });
-  mockRoadmapStatusCounts.mockReturnValue({
-    data: overrides?.statusCounts ?? { total: 0, statuses: [] },
-    isLoading: false,
-  });
-  mockRoadmapThroughput.mockReturnValue({
-    data: overrides?.throughput ?? { points: [] },
-    isLoading: false,
-  });
+  mockOverview.mockReturnValue(ok(overrides?.overview ?? OVERVIEW));
+  mockRunTrend.mockReturnValue(ok(overrides?.trend ?? { points: [] }));
+  mockTemplateAnalytics.mockReturnValue(ok(overrides?.templates ?? { templates: [] }));
+  mockNodeAnalytics.mockReturnValue(ok(overrides?.nodes ?? { nodes: [] }));
+  mockBottlenecks.mockReturnValue(ok(overrides?.bottlenecks ?? { bottlenecks: [] }));
+  mockRoadmapStatusCounts.mockReturnValue(ok(overrides?.statusCounts ?? { total: 0, statuses: [] }));
+  mockRoadmapThroughput.mockReturnValue(ok(overrides?.throughput ?? { points: [] }));
 }
+
+function renderPage() {
+  return renderWithProviders(<AnalyticsPage />, { initialEntries: ["/analytics"] });
+}
+
+const enterIndex = (el: HTMLElement | null) => el?.style.getPropertyValue("--enter-i");
 
 describe("AnalyticsPage", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    for (const m of [
+      mockOverview,
+      mockRunTrend,
+      mockTemplateAnalytics,
+      mockNodeAnalytics,
+      mockBottlenecks,
+      mockRoadmapStatusCounts,
+      mockRoadmapThroughput,
+    ]) {
+      m.mockReset();
+    }
+    fireEvent.pointerDown(document);
   });
 
-  it("renders the page title", () => {
+  it("renders the page title as the one h1", () => {
     setupMocks();
-    renderWithProviders(<AnalyticsPage />, { initialEntries: ["/analytics"] });
-    expect(screen.getByText("Analytics")).toBeInTheDocument();
+    renderPage();
+    expect(screen.getByRole("heading", { level: 1, name: "Analytics" })).toBeInTheDocument();
   });
 
-  it("renders overview stat cards", () => {
+  it("the run overview is one row of numbers, with the completed share beside its count", () => {
     setupMocks();
-    renderWithProviders(<AnalyticsPage />, { initialEntries: ["/analytics"] });
-    expect(screen.getByText("Total Runs")).toBeInTheDocument();
-    expect(screen.getByText("42")).toBeInTheDocument();
-    expect(screen.getByText("Completed")).toBeInTheDocument();
-    expect(screen.getByText("35")).toBeInTheDocument();
-    expect(screen.getByText("Failed")).toBeInTheDocument();
-    expect(screen.getByText("5")).toBeInTheDocument();
-    expect(screen.getByText("83.3%")).toBeInTheDocument();
+    const { container } = renderPage();
+    const overview = screen.getByTestId("analytics-overview");
+    expect(overview.tagName).toBe("DL");
+    expect(screen.getByTestId("analytics-stat-runs")).toHaveTextContent("42");
+    expect(screen.getByTestId("analytics-stat-completed").querySelector("dd")!.textContent).toContain("35 83.3%");
+    expect(screen.getByTestId("analytics-stat-failed")).toHaveTextContent("5");
+    expect(screen.queryByText("Success Rate")).not.toBeInTheDocument();
+    expect(screen.queryByText("Total Runs")).not.toBeInTheDocument();
+    expect(overview.querySelector('[data-slot="card"]')).toBeNull();
+    expect(container.querySelector('[data-testid="analytics-overview-section"] [data-slot="card"]')).toBeNull();
   });
 
-  it("renders period selector buttons", () => {
+  it("the period options sit on the toolbar row, in short words", () => {
     setupMocks();
-    renderWithProviders(<AnalyticsPage />, { initialEntries: ["/analytics"] });
-    expect(screen.getByText("Last 24 hours")).toBeInTheDocument();
-    expect(screen.getByText("Last 7 days")).toBeInTheDocument();
-    expect(screen.getByText("Last 30 days")).toBeInTheDocument();
-    expect(screen.getByRole("group", { name: "Time period" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Last 30 days" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByText("Last 90 days")).toBeInTheDocument();
+    renderPage();
+    const group = screen.getByRole("group", { name: "Time period" });
+    expect(group.closest('[data-slot="page-header-toolbar"]')).not.toBeNull();
+    for (const label of ["24 hours", "7 days", "30 days", "90 days"]) {
+      expect(within(group).getByRole("button", { name: label })).toBeInTheDocument();
+    }
+    expect(within(group).getByRole("button", { name: "30 days" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(group).getByRole("button", { name: "7 days" })).toHaveAttribute("title", "Last 7 days");
   });
 
-  it("switches period when button is clicked", async () => {
+  it("switches period when a button is clicked", async () => {
     setupMocks();
     const user = userEvent.setup();
-    renderWithProviders(<AnalyticsPage />, { initialEntries: ["/analytics"] });
+    renderPage();
 
-    await user.click(screen.getByText("Last 7 days"));
+    await user.click(screen.getByRole("button", { name: "7 days" }));
 
-    // The hooks should be called with the new period
     expect(mockOverview).toHaveBeenCalledWith("7d");
   });
 
-  it("renders section headings", () => {
+  it("sections read in order, with resource usage last", () => {
     setupMocks();
-    renderWithProviders(<AnalyticsPage />, { initialEntries: ["/analytics"] });
-    expect(screen.getByText("Run Trend")).toBeInTheDocument();
-    expect(screen.getByText("Templates")).toBeInTheDocument();
-    expect(screen.getByText("Bottlenecks")).toBeInTheDocument();
-    expect(screen.getByText("Node Executions")).toBeInTheDocument();
-    expect(screen.getByText("Roadmap")).toBeInTheDocument();
+    renderPage();
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(headings).toEqual([
+      "Run Trend",
+      "Templates",
+      "Bottlenecks",
+      "Node Executions",
+      "Tasks right now",
+      "Task Throughput",
+      "Resource Usage",
+      "Cluster Resources",
+    ]);
   });
 
-  it("shows loading skeletons when data is loading", () => {
-    mockOverview.mockReturnValue({ data: undefined, isLoading: true });
-    mockRunTrend.mockReturnValue({ data: undefined, isLoading: true });
-    mockTemplateAnalytics.mockReturnValue({ data: undefined, isLoading: true });
-    mockNodeAnalytics.mockReturnValue({ data: undefined, isLoading: true });
-    mockBottlenecks.mockReturnValue({ data: undefined, isLoading: true });
-    mockRoadmapStatusCounts.mockReturnValue({ data: undefined, isLoading: true });
-    mockRoadmapThroughput.mockReturnValue({ data: undefined, isLoading: true });
+  it("shows loading skeletons, and no numbers, while data is loading", () => {
+    for (const m of [
+      mockOverview,
+      mockRunTrend,
+      mockTemplateAnalytics,
+      mockNodeAnalytics,
+      mockBottlenecks,
+      mockRoadmapStatusCounts,
+      mockRoadmapThroughput,
+    ]) {
+      m.mockReturnValue({ data: undefined, isLoading: true, isError: false, isPlaceholderData: false, refetch: vi.fn() });
+    }
 
-    renderWithProviders(<AnalyticsPage />, { initialEntries: ["/analytics"] });
+    const { container } = renderPage();
 
-    // Should still render the heading
-    expect(screen.getByText("Analytics")).toBeInTheDocument();
-    // StatCards should not be rendered
-    expect(screen.queryByText("Total Runs")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Analytics" })).toBeInTheDocument();
+    expect(screen.queryByTestId("analytics-stat-runs")).not.toBeInTheDocument();
+    expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
   });
 
   it("renders template table with data", () => {
@@ -177,14 +190,14 @@ describe("AnalyticsPage", () => {
         ],
       },
     });
-    renderWithProviders(<AnalyticsPage />, { initialEntries: ["/analytics"] });
+    renderPage();
     expect(screen.getByText("My Template")).toBeInTheDocument();
     expect(screen.getByText("80.0%")).toBeInTheDocument();
   });
 
   it("renders empty state messages when no data", () => {
     setupMocks();
-    renderWithProviders(<AnalyticsPage />, { initialEntries: ["/analytics"] });
+    renderPage();
     expect(screen.getByText("No run data for this period")).toBeInTheDocument();
     expect(screen.getByText("No template data for this period")).toBeInTheDocument();
     expect(screen.getByText("No bottleneck data for this period")).toBeInTheDocument();
@@ -203,39 +216,198 @@ describe("AnalyticsPage", () => {
         p95DurationSeconds: 7200,
       },
     });
-    renderWithProviders(<AnalyticsPage />, { initialEntries: ["/analytics"] });
+    renderPage();
     expect(screen.getByText("45s")).toBeInTheDocument();
     expect(screen.getByText("1.5m")).toBeInTheDocument();
     expect(screen.getByText("2.0h")).toBeInTheDocument();
   });
 
-  it("applies min-w-0 to the Templates and Bottlenecks grid items", () => {
+  it("each section can shrink inside its grid track", () => {
     setupMocks();
-    renderWithProviders(<AnalyticsPage />, { initialEntries: ["/analytics"] });
-
-    // Templates card: walk up to the closest .rounded-lg ancestor.
-    const templatesCard = screen.getByText("Templates").closest('[class*="rounded-lg"]');
-    expect(templatesCard).not.toBeNull();
-    expect(templatesCard?.className).toContain("min-w-0");
-
-    // Bottlenecks card: same shape.
-    const bottlenecksCard = screen.getByText("Bottlenecks").closest('[class*="rounded-lg"]');
-    expect(bottlenecksCard).not.toBeNull();
-    expect(bottlenecksCard?.className).toContain("min-w-0");
+    renderPage();
+    for (const id of ["analytics-templates", "analytics-bottlenecks", "analytics-tasks-now", "analytics-throughput"]) {
+      expect(screen.getByTestId(id)).toHaveClass("min-w-0");
+    }
   });
 
-  it("applies min-w-0 to the Roadmap two-column children", () => {
-    setupMocks({ statusCounts: { total: 0, statuses: [] } });
-    renderWithProviders(<AnalyticsPage />, { initialEntries: ["/analytics"] });
+  it("a failed section says so with Retry, and the rest of the page still shows", () => {
+    setupMocks();
+    const refetch = vi.fn();
+    mockRunTrend.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      isPlaceholderData: false,
+      refetch,
+    });
+    renderPage();
 
-    // Each sub-heading lives directly inside its column wrapper, which we
-    // expect to carry min-w-0 for grid-item-shrink behavior.
-    const statusColumn = screen
-      .getByText("Tasks by Status").parentElement;
-    expect(statusColumn?.className).toContain("min-w-0");
+    const error = screen.getByTestId("analytics-run-trend-error");
+    expect(error).toHaveTextContent("Failed to load the run trend.");
+    fireEvent.click(within(error).getByRole("button", { name: "Retry" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("No template data for this period")).toBeInTheDocument();
+  });
 
-    const throughputColumn = screen
-      .getByText("Task Throughput").parentElement;
-    expect(throughputColumn?.className).toContain("min-w-0");
+  it("a failed refetch keeps a section's numbers (guard)", () => {
+    setupMocks();
+    mockOverview.mockReturnValue(ok(OVERVIEW, { isError: true }));
+    renderPage();
+
+    expect(screen.getByTestId("analytics-stat-runs")).toHaveTextContent("42");
+    expect(screen.queryByTestId("analytics-overview-error")).not.toBeInTheDocument();
+  });
+
+  it("a failed overview says so with Retry", () => {
+    setupMocks();
+    mockOverview.mockReturnValue(ok(undefined, { isError: true }));
+    renderPage();
+
+    expect(screen.getByTestId("analytics-overview-error")).toHaveTextContent("Failed to load the run overview.");
+  });
+
+  it("a section showing the previous period's numbers is marked busy", () => {
+    setupMocks();
+    mockRunTrend.mockReturnValue(ok({ points: [] }, { isPlaceholderData: true }));
+    renderPage();
+
+    const body = screen.getByTestId("analytics-run-trend").querySelector('[data-slot="analytics-section-body"]');
+    expect(body).toHaveAttribute("aria-busy", "true");
+    const other = screen.getByTestId("analytics-nodes").querySelector('[data-slot="analytics-section-body"]');
+    expect(other).not.toHaveAttribute("aria-busy");
+  });
+
+  it("the toolbar status region is mounted and empty while no section is stale", () => {
+    setupMocks();
+    renderPage();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  it("the status region that announces Updating… is the one already mounted", () => {
+    setupMocks();
+    const { rerender } = renderPage();
+    const region = screen.getByRole("status");
+
+    mockBottlenecks.mockReturnValue(ok({ bottlenecks: [] }, { isPlaceholderData: true }));
+    rerender(<AnalyticsPage />);
+
+    expect(screen.getByRole("status")).toBe(region);
+    expect(region).toHaveTextContent("Updating…");
+    expect(region.closest('[data-slot="page-header-toolbar"]')).not.toBeNull();
+  });
+
+  it.each([
+    ["overview", mockOverview, OVERVIEW],
+    ["run trend", mockRunTrend, { points: [] }],
+    ["templates", mockTemplateAnalytics, { templates: [] }],
+    ["nodes", mockNodeAnalytics, { nodes: [] }],
+    ["bottlenecks", mockBottlenecks, { bottlenecks: [] }],
+    ["throughput", mockRoadmapThroughput, { points: [] }],
+  ])("while %s shows the previous period, the toolbar says Updating…", (_name, mock, data) => {
+    setupMocks();
+    mock.mockReturnValue(ok(data, { isPlaceholderData: true }));
+    renderPage();
+    expect(screen.getByRole("status")).toHaveTextContent("Updating…");
+  });
+
+  it("tasks right now takes no period, so it never raises Updating…", () => {
+    setupMocks();
+    mockRoadmapStatusCounts.mockReturnValue(ok({ total: 0, statuses: [] }, { isPlaceholderData: true }));
+    renderPage();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  it("the page draws no box", () => {
+    setupMocks({
+      templates: {
+        templates: [{ templateName: "T", runCount: 1, completedCount: 1, failedCount: 0, successRate: 100 }],
+      },
+    });
+    const { container } = renderPage();
+    expect(container.querySelectorAll('[data-slot="card"]')).toHaveLength(0);
+  });
+
+  it("tasks right now is the status snapshot, not tied to the period (guard)", () => {
+    setupMocks({
+      statusCounts: {
+        total: 55,
+        statuses: [
+          { status: "backlog", count: 12 },
+          { status: "in_progress", count: 3 },
+          { status: "done", count: 40 },
+        ],
+      },
+    });
+    renderPage();
+
+    expect(mockRoadmapStatusCounts).toHaveBeenCalledWith();
+    expect(screen.getByTestId("analytics-stat-in-progress")).toHaveTextContent("In Progress");
+    expect(screen.getByTestId("analytics-stat-in-progress")).toHaveTextContent("3");
+    expect(screen.getByTestId("analytics-stat-backlog")).toHaveTextContent("12");
+    expect(screen.getByTestId("analytics-stat-done")).toHaveTextContent("40");
+  });
+
+  it("node labels read in words", () => {
+    setupMocks({
+      nodes: {
+        nodes: [{ label: "approve_plan", executionCount: 3, completedCount: 2, failedCount: 1, successRate: 66.7 }],
+      },
+    });
+    renderPage();
+
+    expect(within(screen.getByTestId("analytics-nodes")).getByText("Approve Plan")).toBeInTheDocument();
+  });
+
+  it("the analytics tables keep one header rule and no row rules", () => {
+    setupMocks({
+      templates: {
+        templates: [
+          { templateName: "A", runCount: 1, completedCount: 1, failedCount: 0, successRate: 100 },
+          { templateName: "B", runCount: 2, completedCount: 1, failedCount: 1, successRate: 50 },
+        ],
+      },
+    });
+    renderPage();
+
+    const section = screen.getByTestId("analytics-templates");
+    expect(section.querySelector('[data-slot="table"]')).not.toBeNull();
+    const rows = [...section.querySelectorAll("tbody tr")];
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row.className).not.toMatch(/\bborder-b\b/);
+  });
+
+  it("the page rises: the header at 0, the overview at 2, sections from 3", () => {
+    setupMocks();
+    renderPage();
+
+    expect(enterIndex(document.querySelector('[data-slot="page-header"]'))).toBe("0");
+    expect(enterIndex(screen.getByTestId("analytics-overview-section"))).toBe("2");
+    expect(enterIndex(screen.getByTestId("analytics-run-trend"))).toBe("3");
+    expect(enterIndex(screen.getByTestId("analytics-templates").parentElement)).toBe("4");
+    expect(enterIndex(screen.getByTestId("analytics-nodes"))).toBe("5");
+    expect(enterIndex(screen.getByTestId("analytics-tasks-now").parentElement)).toBe("6");
+  });
+
+  it("loading then loaded keeps one mounted page (guard)", () => {
+    mockOverview.mockReturnValue({ data: undefined, isLoading: true, isError: false, refetch: vi.fn() });
+    for (const m of [
+      mockRunTrend,
+      mockTemplateAnalytics,
+      mockNodeAnalytics,
+      mockBottlenecks,
+      mockRoadmapStatusCounts,
+      mockRoadmapThroughput,
+    ]) {
+      m.mockReturnValue({ data: undefined, isLoading: true, isError: false, refetch: vi.fn() });
+    }
+    const { rerender } = renderPage();
+    const shell = document.querySelector('[data-slot="page-shell"]');
+    expect(shell).toHaveAttribute("data-page-enter", "rise");
+
+    setupMocks();
+    rerender(<AnalyticsPage />);
+
+    expect(document.querySelector('[data-slot="page-shell"]')).toBe(shell);
+    expect(screen.getByTestId("analytics-stat-runs")).toBeInTheDocument();
   });
 });

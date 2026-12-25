@@ -38,6 +38,17 @@ test.describe("Navigation", () => {
     await expect(page.getByText(/not found/i)).toBeVisible();
   });
 
+  test("an unknown route names the path it could not find and links back to Runs", async ({ page }) => {
+    await page.goto("/nonexistent-page");
+    await expect(page.getByTestId("not-found-path")).toContainText("/nonexistent-page");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Page not found");
+
+    const runsLink = page.getByTestId("not-found-runs-link");
+    await expect(runsLink).toHaveText("Go to Runs");
+    await runsLink.click();
+    await expect(page).toHaveURL(/\/runs$/);
+  });
+
   test("the navigation menu lists Runs and Approvals", async ({ navigationPage }) => {
     await navigationPage.goto("/runs");
 

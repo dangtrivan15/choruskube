@@ -24,7 +24,7 @@ vi.mock("@/lib/api", () => ({
   },
 }));
 
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { useDocsList, useDocsPage } from "@/hooks/useDocs";
 
 const mockApi = api as unknown as {
@@ -50,6 +50,16 @@ describe("useDocs hooks", () => {
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
       expect(result.current.data).toEqual(docs);
       expect(mockApi.get).toHaveBeenCalledWith("/docs");
+    });
+
+    it("keeps a server error as an error, not an empty list", async () => {
+      mockApi.get.mockRejectedValueOnce(new ApiError(500, ""));
+      const { wrapper } = createTestHookWrapper();
+
+      const { result } = renderHook(() => useDocsList(), { wrapper });
+
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      expect(result.current.data).toBeUndefined();
     });
 
     it("handles fetch error", async () => {
@@ -83,6 +93,28 @@ describe("useDocs hooks", () => {
       // Query should not run when slug is empty
       expect(result.current.fetchStatus).toBe("idle");
       expect(mockApi.get).not.toHaveBeenCalled();
+    });
+
+    it("reads a 404 as no such doc, asked once", async () => {
+      mockApi.get.mockRejectedValueOnce(new ApiError(404, ""));
+      const { wrapper } = createTestHookWrapper();
+
+      const { result } = renderHook(() => useDocsPage("missing"), { wrapper });
+
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(result.current.data).toBeNull();
+      expect(mockApi.get).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps a server error as an error, not a missing doc", async () => {
+      mockApi.get.mockRejectedValueOnce(new ApiError(500, ""));
+      const { wrapper } = createTestHookWrapper();
+
+      const { result } = renderHook(() => useDocsPage("getting-started"), { wrapper });
+
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      expect(result.current.data).toBeUndefined();
+      expect(result.current.error).toBeInstanceOf(ApiError);
     });
 
     it("handles fetch error", async () => {

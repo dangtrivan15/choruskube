@@ -1,161 +1,122 @@
 import { useCurrentOrg } from "@/hooks/useCurrentOrg";
 import { useUsageSummary } from "@/hooks/useUsage";
-import { ListState, listStatus } from "@/components/ui/ListState";
-import { Card } from "@/components/ui/card";
+import { AnalyticsSection } from "@/components/analytics/AnalyticsSection";
+import { clusterQuotas, orgQuotas, type QuotaTone, type UsageQuota } from "@/components/analytics/usageQuotas";
+import { Pill } from "@/components/ui/Pill";
 import { Skeleton } from "@/components/ui/skeleton";
-import { STATUS_TONE_CLASSES } from "@/lib/statusColors";
 import StatusCallout from "@/components/ui/StatusCallout";
-import { SectionHeading } from "@/components/ui/SectionHeading";
+import { cn } from "@/lib/utils";
 
-function percentage(current: number, limit: number): number {
-  if (limit <= 0) return 0;
-  return Math.min((current / limit) * 100, 100);
-}
+const FILL: Record<QuotaTone, string> = {
+  info: "bg-status-info",
+  warning: "bg-status-warning",
+  error: "bg-status-error",
+};
 
-function barColor(pct: number): string {
-  if (pct >= 90) return "bg-status-error";
-  if (pct >= 80) return "bg-status-warning";
-  return "bg-status-info";
-}
-
-function badgeClass(pct: number): string {
-  if (pct >= 90) {
-    return STATUS_TONE_CLASSES.error.badge;
-  }
-  return STATUS_TONE_CLASSES.warning.badge;
-}
-
-function parseQuantity(val: string): number {
-  if (val.endsWith("Gi")) return Math.round(parseFloat(val) * 1024);
-  if (val.endsWith("Mi")) return Math.round(parseFloat(val));
-  return parseFloat(val);
-}
-
-interface QuotaBarProps {
-  title: string;
-  current: number;
-  limit: number;
-  subtitle?: string;
-}
-
-function QuotaBar({ title, current, limit, subtitle }: QuotaBarProps) {
-  // limit <= 0 is the sentinel for "unlimited" (API returns -1 for system-tier orgs)
-  const isUnlimited = limit <= 0;
-  const pct = isUnlimited ? 0 : percentage(current, limit);
+function QuotaMeter({ quota }: { quota: UsageQuota }) {
+  const { title, current, limit, unlimited, pct, tone, near, subtitle } = quota;
   return (
-    <Card className="p-4" data-testid={`quota-${title.toLowerCase().replace(/\s+/g, "-")}`}>
-      <div className="flex items-center justify-between">
-        <p className="text-sm font-medium text-muted-foreground">{title}</p>
-        {!isUnlimited && pct >= 80 && (
-          <span
-            data-testid="usage-quota-chip"
-            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium ${badgeClass(pct)}`}
-          >
-            {pct >= 90 ? "Critical" : "Warning"}
-          </span>
+    <div data-testid={quota["data-testid"]} className="min-w-0 space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs text-muted-foreground">{title}</p>
+        {near && (
+          <Pill tone={tone} size="compact" dot data-testid="usage-quota-chip">
+            {tone === "error" ? "Critical" : "Warning"}
+          </Pill>
         )}
       </div>
-      <p className="mt-1 text-lg font-semibold tracking-tight">
+      <p className="text-lg font-semibold tracking-tight tabular-nums">
         {current}{" "}
-        <span className="text-sm font-normal text-muted-foreground">
-          / {isUnlimited ? "Unlimited" : limit}
-        </span>
+        <span className="text-sm font-normal text-muted-foreground">/ {unlimited ? "Unlimited" : limit}</span>
       </p>
-      <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-muted">
-        <div
-          className={`h-full rounded-full ${barColor(pct)}`}
-          style={{ width: `${pct}%` }}
-        />
+      {/* The amount above and the pill carry the meaning; the fill only repeats it, so it need not reach 3:1 on its track. */}
+      <div aria-hidden className="h-1.5 w-full overflow-hidden rounded-full bg-wash">
+        <div className={cn("h-full rounded-full", FILL[tone])} style={{ width: `${pct}%` }} />
       </div>
-      {subtitle && <p className="mt-1 text-xs text-muted-foreground">{subtitle}</p>}
-    </Card>
+      {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
+    </div>
   );
 }
 
-export default function UsageDashboard() {
+function QuotaGrid({ quotas, wide = false }: { quotas: UsageQuota[]; wide?: boolean }) {
+  return (
+    <div className={cn("grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2", wide && "lg:grid-cols-4")}>
+      {quotas.map((q) => (
+        <QuotaMeter key={q.title} quota={q} />
+      ))}
+    </div>
+  );
+}
+
+function QuotaGridSkeleton({ count }: { count: number }) {
+  return (
+    <div
+      className={cn(
+        "grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2",
+        count > 2 && "lg:grid-cols-4",
+      )}
+    >
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} className="space-y-1.5">
+          <Skeleton className="h-3 w-24" />
+          <Skeleton className="h-6 w-16" />
+          <Skeleton className="h-1.5 w-full" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function UsageDashboard({ enterIndex }: { enterIndex?: number }) {
   const orgId = useCurrentOrg();
-  const { data, isLoading, isError, refetch } = useUsageSummary(orgId);
-  const status = listStatus({ isLoading, isError, data }, false);
+  const query = useUsageSummary(orgId);
+  const { data } = query;
 
-  if (status === "error") {
-    return <ListState status="error" error="Failed to load usage data." onRetry={() => refetch()} />;
-  }
+  // A build without quotas has no usage endpoint: its 404 reads as null, which means nothing to show.
+  if (data === null) return null;
 
-  if (status === "loading" || !data) {
-    return (
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <Card key={i} className="p-4">
-            <Skeleton className="mb-2 h-3 w-24" />
-            <Skeleton className="mb-2 h-6 w-16" />
-            <Skeleton className="h-2 w-full" />
-          </Card>
-        ))}
-      </div>
-    );
-  }
-
+  const cluster = data ? clusterQuotas(data) : null;
   return (
     <>
-      <Card className="p-4">
-        <SectionHeading as="h2" className="mb-4">Resource Usage</SectionHeading>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <QuotaBar
-            title="Concurrent Runs"
-            current={data.concurrentRuns.current}
-            limit={data.concurrentRuns.limit}
-          />
-          <QuotaBar
-            title="Repositories"
-            current={data.repos.current}
-            limit={data.repos.limit}
-          />
-          <QuotaBar
-            title="Monthly Runs"
-            current={data.monthlyRuns.current}
-            limit={data.monthlyRuns.limit}
-            subtitle={`Since ${new Date(data.monthlyRuns.periodStart).toLocaleDateString()}`}
-          />
-          <QuotaBar
-            title="Monthly Executions"
-            current={data.monthlyNodeExecutions.current}
-            limit={data.monthlyNodeExecutions.limit}
-            subtitle={`Since ${new Date(data.monthlyNodeExecutions.periodStart).toLocaleDateString()}`}
-          />
-        </div>
-      </Card>
-      <Card className="mt-6 p-4">
-        <SectionHeading as="h2" className="mb-4">
-          Cluster Resources
-          {data.k8sAggregate && !data.k8sAggregate.enforced && (
-            <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs font-normal normal-case tracking-normal">
-              Monitoring Only
-            </span>
+      <AnalyticsSection
+        title="Resource Usage"
+        data-testid="analytics-usage"
+        query={query}
+        error="Failed to load usage data."
+        loading={<QuotaGridSkeleton count={4} />}
+        enterIndex={enterIndex}
+      >
+        {data && <QuotaGrid quotas={orgQuotas(data)} wide />}
+      </AnalyticsSection>
+      {data && (
+        <AnalyticsSection
+          title="Cluster Resources"
+          data-testid="analytics-cluster"
+          query={query}
+          error="Failed to load usage data."
+          loading={<QuotaGridSkeleton count={2} />}
+          enterIndex={enterIndex}
+          badge={
+            data.k8sAggregate &&
+            !data.k8sAggregate.enforced && (
+              <Pill tone="neutral" size="compact">
+                Monitoring Only
+              </Pill>
+            )
+          }
+        >
+          {cluster ? (
+            <QuotaGrid quotas={cluster} />
+          ) : (
+            <StatusCallout tone="error" title="Unable to reach cluster metrics">
+              <p className="text-xs text-foreground">
+                The API server cannot read node metrics. Check that the metrics-server is running and
+                RBAC grants the API server list access to nodes and metrics.k8s.io resources.
+              </p>
+            </StatusCallout>
           )}
-        </SectionHeading>
-        {data.k8sAggregate ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <QuotaBar
-              title="CPU (cores)"
-              current={parseFloat(data.k8sAggregate.totalCpuAllocated)}
-              limit={parseFloat(data.k8sAggregate.maxCpuPerOrg)}
-            />
-            <QuotaBar
-              title="Memory"
-              current={parseQuantity(data.k8sAggregate.totalMemoryAllocated)}
-              limit={parseQuantity(data.k8sAggregate.maxMemoryPerOrg)}
-              subtitle={`${data.k8sAggregate.totalMemoryAllocated} / ${data.k8sAggregate.maxMemoryPerOrg}`}
-            />
-          </div>
-        ) : (
-          <StatusCallout tone="error" title="Unable to reach cluster metrics">
-            <p className="text-xs text-foreground">
-              The API server cannot read node metrics. Check that the metrics-server is running and
-              RBAC grants the API server list access to nodes and metrics.k8s.io resources.
-            </p>
-          </StatusCallout>
-        )}
-      </Card>
+        </AnalyticsSection>
+      )}
     </>
   );
 }

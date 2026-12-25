@@ -1,5 +1,5 @@
 /** Scans for hand-built relative times, outlined boxes, outlined pills and project chips, and list regions,
- * copies of shared-block class recipes, raw label/checkbox/tab/button elements, hand-built back links,
+ * copies of shared-block class recipes, raw label/checkbox/tab/button/table elements, hand-built back links,
  * a drag context outside `Board`, motion-class clashes and private focus styles. Not a test file; `block-hygiene.test.ts` and downstream
  * builds call `findBlockCopies`, so its name and signature are a contract. */
 import fs from "fs";
@@ -40,6 +40,12 @@ export const ACCEPTED_BUTTON_EXCEPTIONS: AcceptedBlockException[] = [
   { file: "src/components/roadmap/RoadmapViewControls.tsx", reason: "The disabled twin of a chip link, sharing its variants." },
   { file: "src/components/runs/ArtifactViewerDialog.tsx", reason: "File-switcher chips." },
   { file: "src/components/OrgPicker.tsx", reason: "An auth-only chooser outside the app frame." },
+];
+
+/** Files allowed a raw `<table>`; the `raw-table` rule skips them and every other rule still runs. */
+export const ACCEPTED_TABLE_EXCEPTIONS: AcceptedBlockException[] = [
+  { file: "src/components/ui/table.tsx", reason: "Table wraps the one raw table element." },
+  { file: "src/components/ui/MarkdownViewer.tsx", reason: "Renders a document's own tables." },
 ];
 
 /** Files allowed a `DndContext`; the `board-dnd` rule skips them and every other rule still runs. */
@@ -91,6 +97,7 @@ const ELEMENT_PATTERNS: { name: string; pattern: RegExp }[] = [
   { name: "raw-tab", pattern: /role="tab(list)?"/ },
   { name: "back-link", pattern: /<ArrowLeft\b/ },
   { name: "relative-time", pattern: /\bformatDistanceToNow\(/ },
+  { name: "raw-table", pattern: /<table\b/ },
 ];
 
 // A board composes `Board`, which owns the drag context and its sensors.
@@ -167,10 +174,12 @@ export function scanBlockSource(relPath: string, text: string): BlockFinding[] {
   }
   if (relPath.endsWith(".tsx")) {
     const dndAllowed = ACCEPTED_DND_EXCEPTIONS.some((exception) => exception.file === relPath);
+    const rawTableAllowed = ACCEPTED_TABLE_EXCEPTIONS.some((exception) => exception.file === relPath);
     const rawButtonAllowed = ACCEPTED_BUTTON_EXCEPTIONS.some((exception) => exception.file === relPath);
     text.split("\n").forEach((lineText, index) => {
       if (COMMENT_LINE.test(lineText.trim())) return;
       for (const { name, pattern } of ELEMENT_PATTERNS) {
+        if (name === "raw-table" && rawTableAllowed) continue;
         if (pattern.test(lineText)) {
           findings.push({ file: relPath, line: index + 1, recipe: name, match: lineText.trim() });
         }

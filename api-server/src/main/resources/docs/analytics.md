@@ -2,83 +2,83 @@
 
 ## Overview of the Analytics Dashboard
 
-The **Analytics** page provides observability into your ChorusKube workflows — how many runs are
-happening, how fast they complete, and where time is being spent. Use it to identify bottlenecks,
-track improvement over time, and make informed decisions about workflow design.
+The **Analytics** page shows how your workflows are doing: how many runs were created and how they
+ended, how long they took, how each template and node fared, which nodes take longest, and how
+Tasks move through the Roadmap. In builds that report it, it also shows resource usage against its
+quotas.
 
-Navigate to **Analytics** in the left sidebar to open the dashboard.
+Open **Analytics** from the navigation menu (☰ at the top left), or press `g n`.
 
-## Period Selector
+## Choosing a Period
 
-The **Period Selector** at the top of the dashboard controls the time range for all charts and
-tables. Available options:
+The period control on the page's toolbar sets the window the run numbers, charts and tables cover:
+**24 hours**, **7 days**, **30 days** (the default) or **90 days**. Each is a rolling window that
+ends now.
 
-| Period | Description |
+**Tasks right now** and resource usage don't follow it: usage shows current counts, and its monthly
+quotas count from the date shown under each.
+
+While the numbers for a new period load, the previous period's stay on the page and the toolbar
+says **Updating…**.
+
+## Run Numbers
+
+The row under the toolbar counts the runs created in the period:
+
+| Number | What it counts |
 |---|---|
-| Last 7 days | Rolling 7-day window ending now |
-| Last 30 days | Rolling 30-day window |
-| Last 90 days | Quarterly view |
-| Custom range | Pick specific start and end dates |
+| **Runs** | Every run created in the period |
+| **Completed** | The runs that completed, with their share of all runs; runs still going, failed and cancelled all count against the share |
+| **Failed** | The runs that failed |
+| **Avg duration**, **P50 duration**, **P95 duration** | The mean, median and 95th percentile of run duration |
 
-Changing the period updates all charts and tables instantly without reloading the page.
+A run's duration is the sum of its nodes' execution times, not the time from its start to its end:
+nodes that run in parallel each add their own time, and the time a human gate waits for a person
+does not count. Runs with no timed node are left out of the durations.
 
-## Run Volume Trends
+## Run Trend
 
-The **Run Volume** chart shows the number of workflow runs started and completed per day (or per
-week for longer periods). Use this chart to:
+**Run Trend** plots, for each day, the runs created that day (**Total**) and how many of them are
+now **Completed** or **Failed**. Completed is a solid line, Failed dotted and Total dashed. A day
+with no runs has no point and no place on the axis, so the lines join the days on either side of it.
 
-- Spot days with unusually high or low activity
-- Correlate run spikes with sprints, releases, or on-call incidents
-- Track adoption growth over time
+## Templates and Node Executions
 
-The chart distinguishes between **started** and **completed** runs — a large gap may indicate
-runs are stalling or being cancelled.
+**Templates** lists each template that ran with its runs, how many of them completed and failed,
+and its success rate. **Node Executions** does the same for each node label across all templates:
+its executions, how many completed and failed, and its success rate. Both count the runs created in
+the period.
 
-## Throughput Metrics
+## Bottlenecks
 
-The **Throughput** section shows:
+**Bottlenecks** shows the ten nodes with the longest average execution time, each with a bar for
+its average (**Avg**) and one for its 95th percentile (**P95**). Nodes are grouped by label across
+templates, and only executions that started and finished count.
 
-- **Average run duration**: mean wall-clock time from run start to completion
-- **Median run duration**: p50 latency, less affected by outlier long runs
-- **P95 run duration**: the 95th-percentile latency — useful for SLA tracking
-- **Completion rate**: percentage of started runs that reach a terminal success state
+The time a human gate waits for a person is not part of its execution time, so a gate does not rank
+here for how long it waited.
 
-A rising P95 while median stays flat often indicates a specific workflow path is degrading.
+## Roadmap
 
-## Bottleneck Detection
+**Tasks right now** counts the Tasks in **Backlog**, **In Progress** and **Done** at this moment,
+whatever the period. **Task Throughput** plots, for each day in the period, the Tasks now Done that
+last changed on that day.
 
-### How Bottlenecks Are Identified
+## Resource Usage
 
-The **Bottleneck Detection** table ranks node types by their median execution time across all
-runs in the selected period. Node types that consume the most wall-clock time appear at the top.
+**Resource Usage** appears only in builds that report usage. Each quota shows its current amount
+against its limit, and a quota with no limit reads **Unlimited**. A quota is marked **Warning** from
+80% of its limit and **Critical** from 90%, and any quota at 80% or more is also named in a line at
+the top of the page, above the run numbers.
 
-### Interpreting the Bottleneck Table
-
-| Column | Meaning |
-|---|---|
-| Node type | The category of node (AI Agent, Human Gate, Script, etc.) |
-| Median duration | p50 execution time across all matching node executions |
-| P95 duration | 95th-percentile execution time |
-| Run count | Number of node executions included in the calculation |
-
-**Human Gate** nodes will naturally appear high in the table because they wait for human input.
-This is expected; focus optimization effort on **AI Agent** and **Script** nodes with high P95 values.
-
-## Per-Node Performance
-
-Click any row in the Bottleneck table to drill down into the **Per-Node Performance** view, which
-shows:
-
-- A histogram of execution times for that node type
-- The 10 slowest individual executions (with links to their run monitors)
-- Trend over time — is the node getting faster or slower?
+Where the build reports cluster capacity, **Cluster Resources** shows the CPU and memory allocated
+against their limits the same way, marked **Monitoring Only** when those limits are not enforced.
 
 ## Using Analytics to Improve Workflows
 
 | Observation | Suggested action |
 |---|---|
 | AI Agent node P95 > 30 minutes | Review agent prompts — overly broad scope causes long runs |
-| High human gate wait time | Notify reviewers more aggressively; simplify gate prompts |
-| Completion rate < 80% | Investigate failure patterns — check error logs on failed nodes |
+| Completed share < 80% | Investigate failure patterns — check error logs on failed nodes |
 | Run volume dropping | Check for provisioning failures or authentication issues |
 | Median duration increasing week-over-week | Review recent template changes; consider adding a checkpoint gate |

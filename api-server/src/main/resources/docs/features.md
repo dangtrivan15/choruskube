@@ -11,9 +11,9 @@ all major capabilities. Click any feature name to read the dedicated guide.
 |---|---|---|
 | Workflow Templates | Directed-acyclic-graph (DAG) templates define reusable automation pipelines | [Workflow Templates](workflow-templates) |
 | AI Agent Nodes | Claude Code agent pods that write code, commit changes, and open PRs autonomously | [AI Agent Nodes](ai-agent-nodes) |
-| Human Gates | Pause points requiring a human approval before the workflow continues | [Human Gates](human-gates) |
+| Human Gates | Pause points requiring a human approval before the workflow continues | [Running Workflows](running-workflows) |
 | Multi-Repo Support | Run workflows across multiple repositories using Repository Groups | [Multi-Repo Support](multi-repo-support) |
-| Analytics | Run trend charts, throughput metrics, and bottleneck detection | [Analytics](analytics) |
+| Analytics | Run counts and durations, a run trend, template and node results, bottlenecks, and roadmap throughput | [Analytics](analytics) |
 | Pull Request Tracking | Capture and display PR URLs opened by agent nodes in the run detail view | [Running Workflows](running-workflows) |
 | Roadmap | Epic → Story → Task backlog hierarchy, with each Story delivered by a story run | [Roadmap](roadmap-and-proposals) |
 | Story runs | One run per Story plans its Tasks, builds them in parallel, reviews, tests and merges them | [Roadmap](roadmap-and-proposals) |
@@ -39,7 +39,7 @@ Reviewers can:
 - Read the AI agent's output and attached artifacts
 - Approve or reject the gate — the workflow routes accordingly
 
-See [Human Gates](human-gates) for details.
+See [Running Workflows](running-workflows) for details.
 
 ## Multi-Repo Support
 
@@ -51,12 +51,14 @@ See [Multi-Repo Support](multi-repo-support) for setup and best practices.
 
 ## Analytics & Observability
 
-The **Analytics** dashboard provides:
+The **Analytics** page has a period selector on its toolbar (24 hours, 7 days, 30 days or 90 days) and shows:
 
-- Run volume trends over configurable time periods
-- Throughput metrics (runs started vs. completed)
-- Bottleneck detection — which node types take the longest
-- Per-node timing breakdowns
+- One row of six numbers: Runs, Completed (with its share of all runs), Failed, and Avg, P50 and P95 duration
+- A run trend chart over the period
+- Per-template results, and a Bottlenecks chart of the ten slowest node labels
+- Per-node execution results and timings
+- Tasks right now, and Task Throughput from the roadmap
+- Resource Usage last, only in builds that serve quotas; a note at the top of the page names any quota at 80% or more of its limit
 
 See [Analytics](analytics) for interpretation guidance.
 

@@ -8,7 +8,7 @@ them and merges them. Epics' and Stories' status and progress are derived automa
 Tasks underneath them. This closes the loop between business intent (an Epic) and execution (a
 Story's run) without a separate "mark done" step at every level.
 
-Navigate to **Roadmap** in the left sidebar to view your Epics, then drill down into a Story to
+Open **Roadmap** from the navigation menu (☰) to view your Epics, then drill down into a Story to
 start work.
 
 ## Creating an Epic

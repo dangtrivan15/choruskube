@@ -78,6 +78,8 @@ test.describe("Analytics chart series colors", () => {
     await expect(
       analyticsPage.bottleneckChart.locator(".recharts-bar.series-avg .recharts-bar-rectangle path").first(),
     ).toBeVisible();
+    await analyticsPage.waitForChartSize(analyticsPage.runTrendChart);
+    await analyticsPage.waitForChartSize(analyticsPage.bottleneckChart);
 
     async function measure(): Promise<Measurement> {
       const [completed, failed, total] = await Promise.all([

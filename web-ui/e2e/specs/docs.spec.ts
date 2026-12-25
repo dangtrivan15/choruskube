@@ -170,4 +170,52 @@ test.describe("Documentation", () => {
     await expect(externalLink).toHaveAttribute("target", "_blank");
     await expect(externalLink).toHaveAttribute("rel", "noopener noreferrer");
   });
+
+  test("a doc names the Documentation index above its title and links back to it", async ({ docsPage, page }) => {
+    await docsPage.goto();
+    await docsPage.selectDoc("Getting Started");
+
+    await expect(docsPage.breadcrumb).toHaveText("Documentation");
+    const crumb = (await docsPage.breadcrumb.boundingBox())!;
+    const title = (await docsPage.pageTitle.boundingBox())!;
+    expect(crumb.y + crumb.height).toBeLessThanOrEqual(title.y);
+
+    await docsPage.breadcrumb.click();
+    await expect(page).toHaveURL(/\/docs$/);
+    await expect(docsPage.heading).toBeVisible();
+  });
+
+  test("a doc links to the docs before and after it in the index's order", async ({ docsPage, page, api }) => {
+    const docs = (await api.listDocs()).sort((a, b) => a.order - b.order);
+    expect(docs.length).toBeGreaterThanOrEqual(3);
+
+    await page.goto(`/docs/${docs[1].slug}`);
+    await expect(docsPage.pagerPrev).toContainText(docs[0].title);
+    await expect(docsPage.pagerNext).toContainText(docs[2].title);
+
+    await docsPage.pagerNext.click();
+    await page.waitForURL(`**/docs/${docs[2].slug}`);
+    await expect.poll(() => page.locator("main").evaluate((m) => m.scrollTop)).toBe(0);
+    await expect(docsPage.pageTitle).toContainText(docs[2].title);
+  });
+
+  test("an unknown doc says it was not found, under one h1", async ({ docsPage, page }) => {
+    await page.goto("/docs/no-such-doc");
+    await expect(docsPage.notFound).toHaveText("Documentation page not found");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  });
+});
+
+test.describe("Documentation — wide viewport", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("a doc reads at a measure, not the whole sheet", async ({ docsPage }) => {
+    await docsPage.goto();
+    await docsPage.selectDoc("Getting Started");
+    await expect(docsPage.pageContent).toBeVisible();
+
+    const box = (await docsPage.pageContent.boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(640);
+    expect(box.width).toBeLessThanOrEqual(721);
+  });
 });

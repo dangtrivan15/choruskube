@@ -7,6 +7,7 @@ import { AlertTriangle, Info, Lightbulb, MessageSquareWarning, OctagonAlert, typ
 import StatusCallout from "@/components/ui/StatusCallout";
 import { artifactUrl } from "@/lib/api";
 import { isAlertKind, remarkAlerts, type AlertKind } from "@/lib/markdownAlerts";
+import { remarkShallowestFirst } from "@/lib/markdownHeadings";
 import { escapeMermaidSemicolons, quoteSequenceParticipantAliases } from "@/lib/mermaid";
 import { mermaidThemeConfig, readMermaidThemeTokens, withDiffStrokes } from "@/lib/mermaidTheme";
 import { useTheme } from "@/hooks/useTheme";
@@ -40,6 +41,7 @@ function renderAlone<T>(job: () => Promise<T>): Promise<T> {
 }
 
 const REMARK_PLUGINS = [remarkGfm, remarkAlerts];
+const PROSE_TOP_PLUGINS = [...REMARK_PLUGINS, remarkShallowestFirst];
 
 const ALERT_STYLES: Record<AlertKind, { title: string; tone: CalloutTone; icon: LucideIcon }> = {
   note: { title: "Note", tone: "info", icon: Info },
@@ -80,6 +82,11 @@ interface MarkdownViewerProps {
    * nothing passes `h6`. A viewer inside a titled section passes the level below that title.
    */
   headingLevel?: 2 | 3 | 4;
+  /**
+   * `variant="prose"` only: the level the content's shallowest heading renders at, however deep
+   * the markdown starts; deeper headings follow. Takes the place of `headingLevel`.
+   */
+  topHeadingLevel?: 2 | 3;
 }
 
 /** Strips HTML comments (`<!-- ... -->`) from a markdown string.
@@ -265,6 +272,7 @@ function MarkdownViewerInner({
   variant,
   linkBase,
   headingLevel = 2,
+  topHeadingLevel,
 }: MarkdownViewerProps) {
   const [showRaw, setShowRaw] = useState(false);
 
@@ -273,10 +281,11 @@ function MarkdownViewerInner({
 
   // Depend on individual fields so a new object reference with the same
   // values does not invalidate the memoisation.
+  const proseTop = variant === "prose" ? topHeadingLevel : undefined;
   const markdownComponents = useMemo(
-    () => buildMarkdownComponents(artifactContext, variant, linkBase, headingLevel),
+    () => buildMarkdownComponents(artifactContext, variant, linkBase, proseTop ?? headingLevel),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [artifactContext?.runId, artifactContext?.execId, variant, linkBase, headingLevel]
+    [artifactContext?.runId, artifactContext?.execId, variant, linkBase, headingLevel, proseTop]
   );
 
   if (!content) {
@@ -293,7 +302,10 @@ function MarkdownViewerInner({
           <pre className="whitespace-pre-wrap text-sm">{content}</pre>
         ) : (
           <div className="prose-content">
-            <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={markdownComponents}>
+            <ReactMarkdown
+              remarkPlugins={proseTop ? PROSE_TOP_PLUGINS : REMARK_PLUGINS}
+              components={markdownComponents}
+            >
               {strippedContent}
             </ReactMarkdown>
           </div>
@@ -365,28 +377,35 @@ function buildMarkdownComponents(
   // Markdown `#` renders at `headingLevel`, each deeper one a level lower; nothing passes h6.
   const tag = (md: number) => `h${Math.min(6, headingLevel + md - 1)}` as "h2" | "h3" | "h4" | "h5" | "h6";
 
+  // Prose sizes follow the rendered level and all sit under the 19px page title.
+  const proseSize = (md: number) => {
+    const level = Math.min(6, headingLevel + md - 1);
+    if (level <= 2) return "text-base font-bold";
+    return level === 3 ? "text-sm font-semibold" : "text-[13px] font-semibold";
+  };
+
   return {
     h1: ({ children }) => {
       const Tag = tag(1);
-      return <Tag className="mb-2 mt-3 text-base font-bold first:mt-0">{children}</Tag>;
+      return <Tag className={`mb-2 mt-3 ${isProse ? proseSize(1) : "text-base font-bold"} first:mt-0`}>{children}</Tag>;
     },
     h2: ({ children }) => {
       const Tag = tag(2);
-      return <Tag className={`mb-2 mt-3 ${isBody ? "text-base" : isProse ? "text-2xl" : "text-sm"} font-bold first:mt-0`}>{children}</Tag>;
+      return <Tag className={`mb-2 mt-3 ${isBody ? "text-base font-bold" : isProse ? proseSize(2) : "text-sm font-bold"} first:mt-0`}>{children}</Tag>;
     },
     h3: ({ children }) => {
       const Tag = tag(3);
-      return <Tag className={`mb-1 mt-2 ${isProse ? "text-xl" : "text-sm"} font-semibold first:mt-0`}>{children}</Tag>;
+      return <Tag className={`mb-1 mt-2 ${isProse ? proseSize(3) : "text-sm font-semibold"} first:mt-0`}>{children}</Tag>;
     },
     h4: ({ children }) => {
       const Tag = tag(4);
-      return <Tag className={`mb-1 mt-2 ${isBody ? "text-sm" : isProse ? "text-lg" : "text-xs"} font-semibold first:mt-0`}>{children}</Tag>;
+      return <Tag className={`mb-1 mt-2 ${isBody ? "text-sm font-semibold" : isProse ? proseSize(4) : "text-xs font-semibold"} first:mt-0`}>{children}</Tag>;
     },
     h5: ({ children }) => {
       const Tag = tag(5);
-      return <Tag>{children}</Tag>;
+      return <Tag className={isProse ? proseSize(5) : undefined}>{children}</Tag>;
     },
-    h6: ({ children }) => <h6>{children}</h6>,
+    h6: ({ children }) => <h6 className={isProse ? proseSize(6) : undefined}>{children}</h6>,
 
     // Block elements
     p: ({ children }) => <p className="mb-2 last:mb-0">{children}</p>,

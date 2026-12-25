@@ -60,15 +60,33 @@ describe("analytics charts reference tokens directly, not through hsl()", () => 
     expect(sizes).toEqual(AXIS_FONT_SIZES[relPath].map(String));
   });
 
+  it.each(CHART_PATHS)("%s draws its axes with no line or tick mark", (relPath) => {
+    const source = read(relPath);
+    const axes = [...jsxTags(source, "XAxis"), ...jsxTags(source, "YAxis")];
+    expect(axes.length).toBeGreaterThan(0);
+    for (const axis of axes) {
+      expect(axis).toContain("axisLine={false}");
+      expect(axis).toContain("tickLine={false}");
+    }
+  });
+
+  it.each(CHART_PATHS)("%s draws every series without the library's animation", (relPath) => {
+    const source = read(relPath);
+    const series = [...jsxTags(source, "Area"), ...jsxTags(source, "Bar")];
+    expect(series.length).toBeGreaterThan(0);
+    for (const tag of series) expect(tag).toContain("isAnimationActive={false}");
+  });
+
   it.each(LEGEND_CHART_PATHS)("%s pins its legend label text to the foreground ink", (relPath) => {
     expect(read(relPath)).toMatch(/labelStyle=\{\{\s*color:\s*"var\(--foreground\)"\s*\}\}/);
   });
 });
 
-describe("AnalyticsPage.tsx chart containers are shared Cards", () => {
-  it("renders its panels as Cards, with no hand-rolled outlined box", () => {
+describe("AnalyticsPage composes its sections and draws no box of its own", () => {
+  it("every section is an AnalyticsSection, and the page holds no Card or outlined box", () => {
     const source = read("src/pages/AnalyticsPage.tsx");
-    expect((source.match(/<Card\b/g) ?? []).length).toBeGreaterThanOrEqual(5);
+    expect((source.match(/<AnalyticsSection\b/g) ?? []).length).toBeGreaterThanOrEqual(6);
+    expect(source).not.toMatch(/<Card\b/);
     expect(source).not.toMatch(/className="[^"]*rounded-lg border[^"]*"/);
   });
 });

@@ -7,6 +7,7 @@ import {
   CartesianGrid,
   Tooltip,
 } from "recharts";
+import EmptyState from "@/components/ui/EmptyState";
 import type { RoadmapThroughputPoint } from "@/lib/types";
 import { CHART_SERIES_STYLES, seriesColor, chartTickProps, chartTooltipProps } from "@/lib/chartSeriesStyles";
 
@@ -21,9 +22,11 @@ const { done } = CHART_SERIES_STYLES.roadmapThroughput;
 export default function RoadmapThroughputChart({ points }: RoadmapThroughputChartProps) {
   if (points.length === 0) {
     return (
-      <div className="flex h-48 items-center justify-center text-sm text-muted-foreground">
-        No tasks completed in this period
-      </div>
+      <EmptyState
+        variant="inline"
+        title="No tasks completed in this period"
+        className="flex h-48 items-center justify-center"
+      />
     );
   }
 
@@ -35,11 +38,21 @@ export default function RoadmapThroughputChart({ points }: RoadmapThroughputChar
           <XAxis
             dataKey="date"
             tick={chartTickProps(12)}
+            axisLine={false}
+            tickLine={false}
             tickFormatter={(v: string) => v.slice(5)}
           />
-          <YAxis allowDecimals={false} tick={chartTickProps(12)} />
+          <YAxis allowDecimals={false} tick={chartTickProps(12)} axisLine={false} tickLine={false} />
           <Tooltip {...chartTooltipProps()} />
-          <Bar dataKey="count" name={done.label} className="series-done" fill={seriesColor(done)} radius={[4, 4, 0, 0]} />
+          {/* The library animates geometry by script on every data change, a keyboard one included; the section's rise is the entrance. */}
+          <Bar
+            dataKey="count"
+            name={done.label}
+            className="series-done"
+            fill={seriesColor(done)}
+            radius={[4, 4, 0, 0]}
+            isAnimationActive={false}
+          />
         </BarChart>
       </ResponsiveContainer>
     </div>

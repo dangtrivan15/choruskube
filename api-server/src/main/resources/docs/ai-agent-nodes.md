@@ -64,7 +64,7 @@ Agents should read this file to understand the context established by earlier no
 The agent writes output files to `/workspace/out/`. All files in this directory are automatically
 uploaded to S3-compatible object storage when the node finishes. Uploaded artifacts are accessible:
 
-- In the **Artifact Browser** tab of the Run Monitor
+- In the node's detail panel in the Run Monitor
 - As inputs to subsequent nodes (referenced by path in the run log)
 
 Common artifact patterns:
@@ -115,26 +115,19 @@ Typical flow:
 ### PR URL Capture and Display
 
 When the agent calls `register-pr`, the API server stores the PR URL against the node execution.
-The URL is displayed in:
-- The node detail panel in the **Run Monitor**
-- The run summary in the **Runs** list
+The URL appears on the line of facts under the run's title in the **Run Monitor** (on a phone, under **Run info**).
 
-## Artifact Browser
+## Artifacts
 
-Use the **Artifacts** tab in the node detail panel to:
-- Browse all files written to `/workspace/out/` by the agent
-- Download individual files
-- Preview text files and markdown documents inline
+A node's detail panel lists every file the agent wrote to `/workspace/out/`. Open a file to preview it: text, markdown and images.
 
 ## Agent Logs
 
 ### Log Streaming in the Run Monitor
 
-Agent stdout and stderr are streamed in real time to the **Log Panel** in the Run Monitor.
-Click a running node to open its log panel and follow along as the agent works.
+Agent stdout and stderr are streamed in real time to the node's detail panel in the Run Monitor.
+Click a running node to open its panel and follow along as the agent works.
 
-### Log Levels and Filtering
+### Log Levels
 
-Logs are tagged with levels (INFO, WARN, ERROR). Use the level filter in the Log Panel to
-reduce noise during long-running tasks. The full unfiltered log is always available for download
-via the Artifact Browser.
+Each log line is tagged with its level (INFO, WARN, ERROR), shown beside it.

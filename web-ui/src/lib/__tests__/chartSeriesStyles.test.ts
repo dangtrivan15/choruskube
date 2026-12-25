@@ -3,6 +3,7 @@ import {
   CHART_SERIES_STYLES,
   CHART_TEXT_TOKEN,
   CHART_SURFACE_TOKEN,
+  CHART_TOOLTIP_TOKEN,
   seriesColor,
   seriesDashProps,
   chartTickProps,
@@ -90,9 +91,10 @@ describe("CHART_SERIES_STYLES", () => {
 });
 
 describe("chart text/surface tokens and helper props", () => {
-  it("pins CHART_TEXT_TOKEN and CHART_SURFACE_TOKEN", () => {
+  it("pins the chart text, canvas and tooltip tokens", () => {
     expect(CHART_TEXT_TOKEN).toBe("--foreground");
     expect(CHART_SURFACE_TOKEN).toBe("--card");
+    expect(CHART_TOOLTIP_TOKEN).toBe("--popover");
   });
 
   it("chartTickProps(12) returns the given font size with ink fill", () => {
@@ -103,11 +105,18 @@ describe("chart text/surface tokens and helper props", () => {
     expect(chartTickProps(11).fontSize).toBe(11);
   });
 
-  it("chartTooltipProps returns an opaque card surface with ink item/label text", () => {
+  it("chartTooltipProps floats the tooltip on the overlay recipe, with ink text, a washed cursor and no motion", () => {
     const props = chartTooltipProps();
-    expect(props.contentStyle.backgroundColor).toBe("var(--card)");
-    expect(props.contentStyle.border).toBe("1px solid var(--border)");
+    expect(props.contentStyle).toEqual({
+      backgroundColor: "var(--popover)",
+      border: "none",
+      borderRadius: "10px",
+      boxShadow: "var(--elevation-overlay)",
+      fontSize: "0.875rem",
+    });
     expect(props.itemStyle.color).toBe("var(--foreground)");
     expect(props.labelStyle.color).toBe("var(--foreground)");
+    expect(props.cursor).toEqual({ fill: "var(--wash)", stroke: "none" });
+    expect(props.isAnimationActive).toBe(false);
   });
 });

@@ -17,6 +17,13 @@ export class AnalyticsPage {
   readonly axisTickLabels: Locator;
   /** Usage-quota "Warning"/"Critical" chips (UsageDashboard.tsx). */
   readonly quotaChips: Locator;
+  /** The run numbers' `dl`, present once the overview has loaded. */
+  readonly overview: Locator;
+  readonly periodTrack: Locator;
+  /** Resource Usage; absent in a build that serves no usage. */
+  readonly usageSection: Locator;
+  /** The line under the header naming every quota at or past its warning line. */
+  readonly usageAttention: Locator;
 
   constructor(page: Page) {
     this.page = page;
@@ -26,11 +33,38 @@ export class AnalyticsPage {
     this.roadmapThroughputChart = page.getByTestId("roadmap-throughput-chart");
     this.axisTickLabels = page.locator(".recharts-cartesian-axis-tick-value");
     this.quotaChips = page.getByTestId("usage-quota-chip");
+    this.overview = page.getByTestId("analytics-overview");
+    this.periodTrack = page.getByRole("group", { name: "Time period" });
+    this.usageSection = page.getByTestId("analytics-usage");
+    this.usageAttention = page.getByTestId("analytics-usage-attention");
   }
 
   async goto() {
     await this.page.goto("/analytics");
     await expect(this.heading).toBeVisible();
+  }
+
+  /** A section of the page by its test id, e.g. `"analytics-nodes"`. */
+  section(testId: string): Locator {
+    return this.page.getByTestId(testId);
+  }
+
+  /**
+   * Waits until a chart's plotting surface has a non-zero box. Legend icons are
+   * `.recharts-surface` too and mount first, so the wait targets the wrapper's direct child.
+   */
+  async waitForChartSize(chart: Locator): Promise<void> {
+    await expect
+      .poll(() =>
+        chart
+          .locator(".recharts-wrapper > .recharts-surface")
+          .first()
+          .evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+          }),
+      )
+      .toBe(true);
   }
 
   private areaCurve(key: string): Locator {
@@ -110,9 +144,9 @@ export class AnalyticsPage {
    *
    * `scrollIntoViewIfNeeded` runs before the bounding box is read: `page.mouse.move` dispatches
    * at raw viewport coordinates and does not auto-scroll like `locator.hover()` does, so a chart
-   * that starts below the fold (Run Trend sits below the Resource Usage/overview cards, which
-   * pushes it past the default 720px viewport height) would otherwise get a center point beyond
-   * the visible viewport — the move lands nowhere and the tooltip never opens.
+   * that starts below the fold (every chart under Run Trend starts past the default 720px
+   * viewport height) would otherwise get a center point beyond the visible viewport — the move
+   * lands nowhere and the tooltip never opens.
    */
   async hoverDataPoint(chart: Locator): Promise<Locator> {
     const surface = chart.locator(".recharts-wrapper > .recharts-surface").first();
