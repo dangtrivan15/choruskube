@@ -145,6 +145,27 @@ describe("ExecutionLogs", () => {
     expect(row).toHaveClass("wrap-anywhere", "whitespace-pre-wrap");
   });
 
+  it("a tinted warn or error row reads its timestamp in foreground ink; an untinted info row keeps muted", () => {
+    const ts = "2026-03-01T10:30:45.123Z";
+    mockUseNodeLogs.mockReturnValue({
+      data: [
+        { id: "i", level: "info", message: "m-info", timestamp: ts },
+        { id: "w", level: "warn", message: "m-warn", timestamp: ts },
+        { id: "e", level: "error", message: "m-error", timestamp: ts },
+      ],
+      isLoading: false,
+    });
+    renderWithProviders(<ExecutionLogs runId="r1" nodeExecId="e1" isActive={true} />);
+
+    const stamp = (level: string) =>
+      screen.getAllByTestId("log-row").find((r) => r.dataset.level === level)!.firstElementChild!;
+    for (const level of ["warn", "error"]) {
+      expect(stamp(level)).toHaveClass("text-foreground");
+      expect(stamp(level).className).not.toContain("text-muted-foreground");
+    }
+    expect(stamp("info")).toHaveClass("text-muted-foreground");
+  });
+
   it("a failed load shows Retry, and Retry refetches", async () => {
     const user = userEvent.setup();
     const refetch = vi.fn().mockResolvedValue(undefined);

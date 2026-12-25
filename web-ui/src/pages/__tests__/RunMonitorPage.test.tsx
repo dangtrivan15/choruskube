@@ -292,6 +292,34 @@ describe("RunMonitorPage graph fit", () => {
   });
 });
 
+describe("RunMonitorPage breakpoint re-fit", () => {
+  it("crossing the docked breakpoint re-fits without motion", async () => {
+    const user = userEvent.setup();
+    localStorage.clear();
+    mockRun = makeRun({
+      graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
+      nodeExecutions: [makeExecution({ templateNodeId: "a", status: "completed" })],
+    });
+    renderPage();
+    expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-fit-inset", "358");
+
+    // Any state change re-renders the page; the tier mock is read on that render.
+    fitRenders.length = 0;
+    mockTier = "tablet";
+    await user.click(screen.getByText("deselect-pane"));
+    const toTablet = fitRenders.filter((r) => r.inset === 0);
+    expect(toTablet.length).toBeGreaterThan(0);
+    expect(toTablet[0].animate).toBe(false);
+
+    fitRenders.length = 0;
+    mockTier = "desktop";
+    await user.click(screen.getByText("deselect-pane"));
+    const toDesktop = fitRenders.filter((r) => r.inset === 358);
+    expect(toDesktop.length).toBeGreaterThan(0);
+    expect(toDesktop[0].animate).toBe(false);
+  });
+});
+
 describe("RunMonitorPage", () => {
   it("shows the loading skeleton while the run is loading", () => {
     mockIsLoading = true;

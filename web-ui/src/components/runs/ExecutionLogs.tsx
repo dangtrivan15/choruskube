@@ -50,7 +50,7 @@ export default function ExecutionLogs({
               data-level={log.level}
               className={cn("border-l-2 py-0.5 pl-2 whitespace-pre-wrap wrap-anywhere", border, row)}
             >
-              <span className="text-muted-foreground">
+              <span className={row ? "text-foreground" : "text-muted-foreground"}>
                 {format(new Date(log.timestamp), "HH:mm:ss.SSS")}
               </span>{" "}
               <Icon aria-hidden className={cn("inline size-3.5 align-[-2px]", icon)} />{" "}

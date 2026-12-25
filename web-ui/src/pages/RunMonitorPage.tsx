@@ -82,16 +82,23 @@ export default function RunMonitorPage() {
   });
 
   // The fit leaves the panel's width plus its 14px inset and 14px of clear space. A drag holds the
-  // inset it started with and the graph re-fits once, instantly, when it ends.
+  // inset it started with and the graph re-fits once, instantly, when it ends. Crossing the docked
+  // breakpoint re-fits instantly too: only the panel opening or closing animates.
   const liveFitInset = isDocked && panel.open ? resize.width + 28 : 0;
   const [dragStartInset, setDragStartInset] = useState<number | null>(null);
   const dragging = resize.isDragging;
   useEffect(() => {
-    setDragStartInset(dragging ? liveFitInset : null);
-    // Sampled when the drag starts or ends, not on each width the drag passes through.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (!dragging) setDragStartInset(null);
   }, [dragging]);
   const fitInsetRight = dragging && dragStartInset !== null ? dragStartInset : liveFitInset;
+  function startResize(e: React.PointerEvent) {
+    setDragStartInset(liveFitInset);
+    resize.handlePointerDown(e);
+  }
+  // Lags a render behind `isDocked`, so the render that crosses the breakpoint sees the change.
+  const [seenDocked, setSeenDocked] = useState(isDocked);
+  useEffect(() => setSeenDocked(isDocked), [isDocked]);
+  const crossedBreakpoint = seenDocked !== isDocked;
 
   // `quiet` is the auto-focus on load: it never takes focus, but motion still follows the last input.
   function select(nodeId: string | null, quiet = false) {
@@ -234,7 +241,7 @@ export default function RunMonitorPage() {
           compact={isMobile}
           viewportKey={run.id}
           fitInsetRight={fitInsetRight}
-          animateRefit={!panel.instant && dragStartInset === null}
+          animateRefit={!panel.instant && dragStartInset === null && !crossedBreakpoint}
           enterMotion
         />
         <SidePanel
@@ -248,7 +255,7 @@ export default function RunMonitorPage() {
           closeTestId="detail-panel-close-button"
           closeRef={closeRef}
           width={resize.width}
-          resize={{ isDragging: resize.isDragging, onPointerDown: resize.handlePointerDown }}
+          resize={{ isDragging: resize.isDragging, onPointerDown: startResize }}
           data-testid="run-node-panel"
           sheetTestId="mobile-detail-overlay"
         >

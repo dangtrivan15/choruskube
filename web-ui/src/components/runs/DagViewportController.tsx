@@ -128,8 +128,8 @@ export default function DagViewportController({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insetRight]);
 
-  // Re-apply on container resize, debounced so a drag-resize of the docked panel doesn't
-  // recompute on every intermediate frame.
+  // Re-apply on container resize. Debounced because a window drag fires every frame and each
+  // apply re-fits the whole graph; the floating panel never resizes this pane.
   useEffect(() => {
     if (!nodesMeasured) return;
     if (resizeTimeoutRef.current) clearTimeout(resizeTimeoutRef.current);
