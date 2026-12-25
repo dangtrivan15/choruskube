@@ -15,6 +15,7 @@ import {
   blendOver,
   compositeOver,
   DAWN,
+  resolveTint,
   TEXT_CONTRAST_MIN,
   NON_TEXT_CONTRAST_MIN,
 } from "./helpers/colorMetrics";
@@ -89,7 +90,11 @@ const CONTROL_BG_IDS = ["base", "surface", "overlay", "wellOnSurface"] as const;
 
 type Backgrounds = ReturnType<typeof buildBackgrounds>;
 
-function buildRegistry(tokens: Record<string, string>, bg: Backgrounds): PairCase[] {
+function buildRegistry(
+  tokens: Record<string, string>,
+  bg: Backgrounds,
+  selector: ":root" | ".dark" = ":root",
+): PairCase[] {
   const cases: PairCase[] = [];
   const push = (ink: string, bgName: string, inkHex: string, bgHex: string, min: number) =>
     cases.push({ ink, bg: bgName, inkHex, bgHex, min });
@@ -134,6 +139,10 @@ function buildRegistry(tokens: Record<string, string>, bg: Backgrounds): PairCas
       push(inkName, `tint10(${inkName},${bgId})`, tokens[inkName], blendOver(tokens[inkName], 0.1, bg[bgId]), TEXT_CONTRAST_MIN);
     }
   }
+  // The run page's attention banner: primary ink on the error and warning callout tints.
+  for (const status of ["error", "warning"] as const) {
+    push("primary", `tint-status-${status}`, tokens["primary"], resolveTint(selector, `status-${status}`, "tint"), TEXT_CONTRAST_MIN);
+  }
   for (const bgId of CONTROL_BG_IDS) {
     for (const inkName of ["ring", "input", "destructive"]) {
       push(inkName, bgId, tokens[inkName], bg[bgId], NON_TEXT_CONTRAST_MIN);
@@ -149,7 +158,7 @@ const THEMES = [
 
 describe.each(THEMES)("text/control contrast registry — $theme", ({ theme, selector }) => {
   const tokens = readThemeTokens(selector);
-  const registry = buildRegistry(tokens, buildBackgrounds(tokens));
+  const registry = buildRegistry(tokens, buildBackgrounds(tokens), selector);
 
   it("the registry is non-empty", () => {
     expect(registry.length).toBeGreaterThan(0);

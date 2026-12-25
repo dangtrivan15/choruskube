@@ -393,7 +393,7 @@ export default function DetailPanel({ run, nodeId, onClose }: DetailPanelProps) 
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <StatusIcon status={status} />
-            <h2 data-testid="detail-node-label" className="break-words text-sm font-semibold">
+            <h2 data-testid="detail-node-label" tabIndex={-1} className="break-words text-sm font-semibold">
               {snapshotNode.label}
             </h2>
           </div>
