@@ -1,6 +1,6 @@
 # Work lists are rows, and a story run is named by its Story
 
-**Status:** current; extends [2026-12-24---02-pages-compose-shared-blocks.md](2026-12-24---02-pages-compose-shared-blocks.md), [2026-12-24---04-structure-blocks-and-the-hover-lift.md](2026-12-24---04-structure-blocks-and-the-hover-lift.md) and [2026-12-25---02-roadmap-views-share-a-title-and-a-board-keeps-a-moved-cards-state.md](2026-12-25---02-roadmap-views-share-a-title-and-a-board-keeps-a-moved-cards-state.md), and supersedes the allow-listed exception of [2026-09-27---01-status-ink-labels-and-contrast-gate.md](2026-09-27---01-status-ink-labels-and-contrast-gate.md)
+**Status:** current; extends [2026-12-24---02-pages-compose-shared-blocks.md](2026-12-24---02-pages-compose-shared-blocks.md), [2026-12-24---04-structure-blocks-and-the-hover-lift.md](2026-12-24---04-structure-blocks-and-the-hover-lift.md) and [2026-12-25---02-roadmap-views-share-a-title-and-a-board-keeps-a-moved-cards-state.md](2026-12-25---02-roadmap-views-share-a-title-and-a-board-keeps-a-moved-cards-state.md), and supersedes the allow-listed exception of [2026-09-27---01-status-ink-labels-and-contrast-gate.md](2026-09-27---01-status-ink-labels-and-contrast-gate.md); its note that the detail pages still show a back link is superseded by [2026-12-25---05-detail-pages-name-their-place-act-by-state-and-show-each-field-once.md](2026-12-25---05-detail-pages-name-their-place-act-by-state-and-show-each-field-once.md)
 
 ## Context
 
