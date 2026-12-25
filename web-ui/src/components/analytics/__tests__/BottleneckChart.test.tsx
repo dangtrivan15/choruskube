@@ -23,6 +23,13 @@ describe("BottleneckChart", () => {
     ).toBeInTheDocument();
   });
 
+  it("the empty copy is the shared inline empty state at the chart's height", () => {
+    renderWithProviders(<BottleneckChart bottlenecks={[]} />);
+    const copy = screen.getByText("No bottleneck data for this period");
+    expect(copy.tagName).toBe("P");
+    expect(copy).toHaveClass("text-muted-foreground", "h-72");
+  });
+
   it("wraps the chart in an h-72 w-full container so it survives narrow grid items", () => {
     const { container } = renderWithProviders(
       <BottleneckChart bottlenecks={[makeBottleneck()]} />,

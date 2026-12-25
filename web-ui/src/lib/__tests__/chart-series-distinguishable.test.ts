@@ -3,6 +3,7 @@ import {
   CHART_SERIES_STYLES,
   CHART_TEXT_TOKEN,
   CHART_SURFACE_TOKEN,
+  CHART_TOOLTIP_TOKEN,
   type ChartSeriesStyle,
 } from "../chartSeriesStyles";
 import {
@@ -35,8 +36,8 @@ describe("color metrics sanity", () => {
   });
 });
 
-// Charts render inside a Card on the sheet, so their canvas is --well over --card; their
-// tooltip sits on --card (CHART_SURFACE_TOKEN). Series and text are measured on both.
+// Charts are drawn on the sheet (--card), or on a Card's well over it; their tooltip floats
+// on --popover. Series and text are measured on both canvases.
 const THEMES = [
   { theme: "light", selector: ":root" as const },
   { theme: "dark", selector: ".dark" as const },
@@ -46,8 +47,8 @@ describe.each(THEMES)("chart series distinguishability — $theme", ({ theme, se
   const tokens = readThemeTokens(selector);
   const card = tokens[CHART_SURFACE_TOKEN.slice(2)];
   const canvases = [
-    ["card", card],
-    ["well on card", compositeOver(tokens.well, card)],
+    ["the sheet", card],
+    ["a well on the sheet", compositeOver(tokens.well, card)],
   ] as const;
   const hexOf = (style: ChartSeriesStyle) => tokens[style.token.slice(2)];
 
@@ -55,6 +56,15 @@ describe.each(THEMES)("chart series distinguishability — $theme", ({ theme, se
     const text = tokens[CHART_TEXT_TOKEN.slice(2)];
     const ratio = contrastRatio(text, surface);
     expect(ratio, `${theme}: ${CHART_TEXT_TOKEN} vs ${canvas} = ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(
+      TEXT_CONTRAST_MIN,
+    );
+  });
+
+  it("chart text clears the AA text floor on the tooltip", () => {
+    const text = tokens[CHART_TEXT_TOKEN.slice(2)];
+    const popover = tokens[CHART_TOOLTIP_TOKEN.slice(2)];
+    const ratio = contrastRatio(text, popover);
+    expect(ratio, `${theme}: ${CHART_TEXT_TOKEN} vs ${CHART_TOOLTIP_TOKEN} = ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(
       TEXT_CONTRAST_MIN,
     );
   });

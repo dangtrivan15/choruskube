@@ -8,7 +8,9 @@ import {
   Tooltip,
   Legend,
 } from "recharts";
+import EmptyState from "@/components/ui/EmptyState";
 import type { BottleneckNode } from "@/lib/types";
+import { bottleneckRows, formatDuration } from "./analyticsFormat";
 import { CHART_SERIES_STYLES, seriesColor, chartTickProps, chartTooltipProps } from "@/lib/chartSeriesStyles";
 
 interface BottleneckChartProps {
@@ -17,44 +19,54 @@ interface BottleneckChartProps {
 
 const { avg, p95 } = CHART_SERIES_STYLES.bottleneck;
 
-function formatDuration(seconds: number): string {
-  if (seconds < 60) return `${seconds.toFixed(0)}s`;
-  if (seconds < 3600) return `${(seconds / 60).toFixed(1)}m`;
-  return `${(seconds / 3600).toFixed(1)}h`;
-}
-
 // Series colors come from @/lib/chartSeriesStyles, so their per-theme separation is
 // gated by chart-series-distinguishable.test.ts.
 export default function BottleneckChart({ bottlenecks }: BottleneckChartProps) {
   if (bottlenecks.length === 0) {
     return (
-      <div className="flex h-64 items-center justify-center text-sm text-muted-foreground">
-        No bottleneck data for this period
-      </div>
+      <EmptyState
+        variant="inline"
+        title="No bottleneck data for this period"
+        className="flex h-72 items-center justify-center"
+      />
     );
   }
 
-  // Show top 10 by avg duration
-  const data = bottlenecks.slice(0, 10);
+  const data = bottleneckRows(bottlenecks);
 
   return (
     <div className="h-72 w-full" data-testid="bottleneck-chart">
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} layout="vertical" margin={{ top: 4, right: 8, left: 4, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" className="stroke-border" horizontal={false} />
-          <XAxis type="number" tick={chartTickProps(12)} tickFormatter={formatDuration} />
-          <YAxis type="category" dataKey="label" tick={chartTickProps(11)} width={96} />
+          <XAxis
+            type="number"
+            tick={chartTickProps(12)}
+            axisLine={false}
+            tickLine={false}
+            tickFormatter={(v: number) => formatDuration(v)}
+          />
+          <YAxis
+            type="category"
+            dataKey="label"
+            tick={chartTickProps(11)}
+            axisLine={false}
+            tickLine={false}
+            width={96}
+          />
           <Tooltip
             {...chartTooltipProps()}
             formatter={(value: unknown) => formatDuration(Number(value))}
           />
           <Legend wrapperStyle={{ fontSize: "0.75rem" }} labelStyle={{ color: "var(--foreground)" }} />
+          {/* The library animates geometry by script on every data change, a keyboard one included; the section's rise is the entrance. */}
           <Bar
             dataKey="avgDurationSeconds"
             name={avg.label}
             className="series-avg"
             fill={seriesColor(avg)}
             radius={[0, 4, 4, 0]}
+            isAnimationActive={false}
           />
           <Bar
             dataKey="p95DurationSeconds"
@@ -62,6 +74,7 @@ export default function BottleneckChart({ bottlenecks }: BottleneckChartProps) {
             className="series-p95"
             fill={seriesColor(p95)}
             radius={[0, 4, 4, 0]}
+            isAnimationActive={false}
           />
         </BarChart>
       </ResponsiveContainer>

@@ -60,6 +60,23 @@ describe("analytics charts reference tokens directly, not through hsl()", () => 
     expect(sizes).toEqual(AXIS_FONT_SIZES[relPath].map(String));
   });
 
+  it.each(CHART_PATHS)("%s draws its axes with no line or tick mark", (relPath) => {
+    const source = read(relPath);
+    const axes = [...jsxTags(source, "XAxis"), ...jsxTags(source, "YAxis")];
+    expect(axes.length).toBeGreaterThan(0);
+    for (const axis of axes) {
+      expect(axis).toContain("axisLine={false}");
+      expect(axis).toContain("tickLine={false}");
+    }
+  });
+
+  it.each(CHART_PATHS)("%s draws every series without the library's animation", (relPath) => {
+    const source = read(relPath);
+    const series = [...jsxTags(source, "Area"), ...jsxTags(source, "Bar")];
+    expect(series.length).toBeGreaterThan(0);
+    for (const tag of series) expect(tag).toContain("isAnimationActive={false}");
+  });
+
   it.each(LEGEND_CHART_PATHS)("%s pins its legend label text to the foreground ink", (relPath) => {
     expect(read(relPath)).toMatch(/labelStyle=\{\{\s*color:\s*"var\(--foreground\)"\s*\}\}/);
   });

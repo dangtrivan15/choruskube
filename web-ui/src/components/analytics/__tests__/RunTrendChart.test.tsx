@@ -20,6 +20,13 @@ describe("RunTrendChart", () => {
     expect(screen.getByText("No run data for this period")).toBeInTheDocument();
   });
 
+  it("the empty copy is the shared inline empty state at the chart's height", () => {
+    renderWithProviders(<RunTrendChart points={[]} />);
+    const copy = screen.getByText("No run data for this period");
+    expect(copy.tagName).toBe("P");
+    expect(copy).toHaveClass("text-muted-foreground", "h-64");
+  });
+
   it("renders without throwing for a 3-point dataset (smoke test)", () => {
     const points: RunTrendPoint[] = [
       makePoint({ date: "2026-01-05", total: 4, completed: 4, failed: 0 }),

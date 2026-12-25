@@ -8,6 +8,7 @@ import {
   Tooltip,
   Legend,
 } from "recharts";
+import EmptyState from "@/components/ui/EmptyState";
 import type { RunTrendPoint } from "@/lib/types";
 import {
   CHART_SERIES_STYLES,
@@ -26,9 +27,11 @@ const { completed, failed, total } = CHART_SERIES_STYLES.runTrend;
 export default function RunTrendChart({ points }: RunTrendChartProps) {
   if (points.length === 0) {
     return (
-      <div className="flex h-64 items-center justify-center text-sm text-muted-foreground">
-        No run data for this period
-      </div>
+      <EmptyState
+        variant="inline"
+        title="No run data for this period"
+        className="flex h-64 items-center justify-center"
+      />
     );
   }
 
@@ -40,10 +43,12 @@ export default function RunTrendChart({ points }: RunTrendChartProps) {
           <XAxis
             dataKey="date"
             tick={chartTickProps(12)}
+            axisLine={false}
+            tickLine={false}
             tickFormatter={(v: string) => v.slice(5)}
           />
-          <YAxis allowDecimals={false} tick={chartTickProps(12)} />
-          <Tooltip {...chartTooltipProps()} />
+          <YAxis allowDecimals={false} tick={chartTickProps(12)} axisLine={false} tickLine={false} />
+          <Tooltip {...chartTooltipProps()} cursor={{ stroke: "var(--wash-strong)" }} />
           {/* iconSize 24: Recharts scales its 32-unit legend icon viewBox to iconSize,
               so the default 14px shrinks Failed's dotted pattern below legibility. */}
           <Legend
@@ -51,6 +56,7 @@ export default function RunTrendChart({ points }: RunTrendChartProps) {
             labelStyle={{ color: "var(--foreground)" }}
             iconSize={24}
           />
+          {/* The library animates geometry by script on every data change, a keyboard one included; the section's rise is the entrance. */}
           <Area
             type="monotone"
             dataKey="completed"
@@ -61,6 +67,7 @@ export default function RunTrendChart({ points }: RunTrendChartProps) {
             fillOpacity={0.1}
             strokeWidth={2}
             legendType="plainline"
+            isAnimationActive={false}
             {...seriesDashProps(completed)}
           />
           <Area
@@ -73,6 +80,7 @@ export default function RunTrendChart({ points }: RunTrendChartProps) {
             fillOpacity={0.1}
             strokeWidth={2}
             legendType="plainline"
+            isAnimationActive={false}
             {...seriesDashProps(failed)}
           />
           {/* Total is unfilled and painted last (on top) so it stays visible when
@@ -86,6 +94,7 @@ export default function RunTrendChart({ points }: RunTrendChartProps) {
             fill="none"
             strokeWidth={2}
             legendType="plainline"
+            isAnimationActive={false}
             {...seriesDashProps(total)}
           />
         </AreaChart>
