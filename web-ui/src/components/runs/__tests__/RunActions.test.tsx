@@ -3,7 +3,6 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import RunActions from "../RunActions";
-import { ApiError } from "@/lib/api";
 import type { NodeExecutionResponse, RunResponse } from "@/lib/types";
 
 const mockPauseMutate = vi.fn();
@@ -13,22 +12,44 @@ const mockRetryMutate = vi.fn();
 const mockCancelReset = vi.fn();
 
 let retryIsPending = false;
-let cancelIsPending = false;
-let cancelError: unknown = null;
+let cancelFails = false;
 let mockCanOperate = true;
 
-vi.mock("@/hooks/useRuns", () => ({
-  usePauseRun: vi.fn(() => ({ mutate: mockPauseMutate, isPending: false })),
-  useResumeRun: vi.fn(() => ({ mutate: mockResumeMutate, isPending: false })),
-  useCancelRun: vi.fn(() => ({
-    mutate: mockCancelMutate,
-    isPending: cancelIsPending,
-    isError: cancelError !== null,
-    error: cancelError,
-    reset: mockCancelReset,
-  })),
-  useRetryNode: vi.fn(() => ({ mutate: mockRetryMutate, isPending: retryIsPending })),
-}));
+vi.mock("@/hooks/useRuns", async () => {
+  const { useState } = await import("react");
+  const { ApiError: MockApiError } = await import("@/lib/api");
+  return {
+    usePauseRun: vi.fn(() => ({ mutate: mockPauseMutate, isPending: false })),
+    useResumeRun: vi.fn(() => ({ mutate: mockResumeMutate, isPending: false })),
+    // Stateful like the real mutation: a failure sets `error` until `reset`.
+    useCancelRun: () => {
+      const [error, setError] = useState<unknown>(null);
+      return {
+        mutate: (
+          variables: unknown,
+          opts?: { onSuccess?: () => void; onError?: () => void; onSettled?: () => void },
+        ) => {
+          mockCancelMutate(variables, opts);
+          if (cancelFails) {
+            setError(new MockApiError(409, "Run already finished"));
+            opts?.onError?.();
+          } else {
+            opts?.onSuccess?.();
+          }
+          opts?.onSettled?.();
+        },
+        isPending: false,
+        isError: error !== null,
+        error,
+        reset: () => {
+          mockCancelReset();
+          setError(null);
+        },
+      };
+    },
+    useRetryNode: vi.fn(() => ({ mutate: mockRetryMutate, isPending: retryIsPending })),
+  };
+});
 
 vi.mock("@/hooks/usePermission", () => ({
   usePermission: () => ({
@@ -120,8 +141,7 @@ describe("RunActions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     retryIsPending = false;
-    cancelIsPending = false;
-    cancelError = null;
+    cancelFails = false;
     mockCanOperate = true;
   });
 
@@ -236,7 +256,6 @@ describe("RunActions", () => {
 
   it("Cancel run in the confirm calls the mutation, and closes on success", async () => {
     const user = userEvent.setup();
-    mockCancelMutate.mockImplementation((_: unknown, opts?: { onSuccess?: () => void }) => opts?.onSuccess?.());
     renderActions("running");
 
     await openMenu(user);
@@ -247,15 +266,28 @@ describe("RunActions", () => {
     await waitFor(() => expect(screen.queryByText("Cancel this run?")).toBeNull());
   });
 
-  it("a failed cancel shows its error in the dialog", async () => {
+  it("a cancel that fails after confirming keeps the dialog open with its error, and reopening clears it", async () => {
     const user = userEvent.setup();
-    cancelError = new ApiError(409, "Run already finished");
+    cancelFails = true;
     renderActions("running");
 
     await openMenu(user);
     await user.click(screen.getByTestId("run-cancel-button"));
+    expect(screen.queryByText("Run already finished")).toBeNull();
+    await user.click(await screen.findByTestId("run-cancel-confirm-button"));
 
+    expect(mockCancelMutate).toHaveBeenCalledOnce();
     expect(await screen.findByText("Run already finished")).toBeInTheDocument();
+    expect(screen.getByText("Cancel this run?")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Keep running" }));
+    await waitFor(() => expect(screen.queryByText("Cancel this run?")).toBeNull());
+
+    await openMenu(user);
+    await user.click(screen.getByTestId("run-cancel-button"));
+    expect(await screen.findByText("Cancel this run?")).toBeInTheDocument();
+    expect(screen.queryByText("Run already finished")).toBeNull();
+    expect(mockCancelReset).toHaveBeenCalledTimes(2);
   });
 
   it("Rename calls onRename", async () => {
