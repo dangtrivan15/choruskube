@@ -121,7 +121,7 @@ describe("scanBlockSource self-tests", () => {
     ["a relative time that names its base", "<span>{formatDistance(d, now)}</span>"],
     ["a comment naming the live clock call", "// not formatDistanceToNow( here"],
     ["a rounded border with row padding", '<div className="rounded-md border px-2 py-1" />'],
-    ["the Badge recipe, whose border is transparent", '<span className="rounded-full border border-transparent py-0.5" />'],
+    ["the Badge base recipe, whose padding is in its size variant", '<span className="rounded-full border border-transparent py-0.5" />'],
     ["a graph handle", '<Handle className="rounded-full border bg-background" />'],
   ])("does not flag %s", (_name, source) => {
     expect(scanBlockSource(other, source)).toEqual([]);

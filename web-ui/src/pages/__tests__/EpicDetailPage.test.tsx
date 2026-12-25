@@ -174,6 +174,7 @@ describe("EpicDetailPage", () => {
     mockUseStories.mockReturnValue({ data: [], isLoading: false });
     renderWithProviders(<EpicDetailPage />);
     expect(screen.getByTestId("epic-detail-title")).toHaveTextContent("Add dark mode");
+    expect(screen.getByTestId("epic-detail-title")).toHaveClass("min-w-0");
     expect(screen.getByTestId("epic-detail-stage")).toHaveTextContent("backlog");
     expect(screen.getByTestId("epic-detail-progress")).toHaveTextContent("1/2 tasks done");
   });

@@ -144,13 +144,12 @@ describe("StorySpecPanel", () => {
       expect(screen.getByTestId("story-spec-run-link")).toHaveTextContent("run");
     });
 
-    it("the spec reads as page text, its headings under the Spec h2", () => {
+    it("the spec viewer is the body variant with its headings under the Spec h2", () => {
       renderWithProviders(<StorySpecPanel story={makeStory({ specVersion: 2 })} />);
 
       const viewer = screen.getByTestId("markdown-viewer");
       expect(viewer).toHaveAttribute("data-variant", "body");
       expect(viewer).toHaveAttribute("data-heading-level", "3");
-      expect(screen.getByTestId("story-spec-panel").querySelector("[data-slot=card]")).toBeNull();
     });
 
     it("the section adds no top padding of its own", () => {

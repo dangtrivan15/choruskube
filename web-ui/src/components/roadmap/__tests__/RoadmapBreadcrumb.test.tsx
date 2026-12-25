@@ -205,6 +205,18 @@ describe("RoadmapBreadcrumb", () => {
     expect(screen.getByText("web").closest("li")).toHaveClass("shrink-2");
   });
 
+  it("a project lead beside a lone crumb shrinks twice as fast as it (guard: the run header's no-Epic trail)", () => {
+    renderWithProviders(
+      <RoadmapBreadcrumb
+        task={{ ...FULL_TASK, epicId: null, epicTitle: null, storyId: null, storyTitle: null }}
+        lead={<span>web</span>}
+        variant="inline"
+      />,
+    );
+    expect(screen.getByTestId("roadmap-breadcrumb-task").closest("li")).toHaveClass("shrink");
+    expect(screen.getByText("web").closest("li")).toHaveClass("shrink-2");
+  });
+
   it("the Roadmap crumb never shrinks beside a long trail", () => {
     renderWithProviders(
       <RoadmapBreadcrumb root epic={{ id: "e1", title: "Dark mode" }} variant="inline" />,

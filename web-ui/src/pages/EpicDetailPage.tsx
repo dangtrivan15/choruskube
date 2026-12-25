@@ -187,6 +187,7 @@ function EpicDetail({ epicId }: { epicId: string }) {
         title={epic.title}
         data-testid="epic-detail-title"
         enterIndex={0}
+        titleYields
         breadcrumb={trail}
         meta={
           <MetaLine data-testid="epic-detail-meta">

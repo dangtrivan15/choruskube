@@ -187,6 +187,7 @@ function TaskDetail({ id }: { id: string }) {
         title={task.title}
         data-testid="task-detail-title"
         enterIndex={0}
+        titleYields
         breadcrumb={trail}
         meta={
           <MetaLine data-testid="task-detail-meta">

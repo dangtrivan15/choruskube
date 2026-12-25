@@ -960,6 +960,12 @@ describe("MarkdownViewer", () => {
       expect(heading).not.toHaveClass("text-xs");
     });
 
+    it("the body variant's headings keep their weight (guard: a size refactor must not drop it)", () => {
+      renderWithProviders(<MarkdownViewer content={"## Approach\n\n#### Notes"} variant="body" headingLevel={3} />);
+      expect(screen.getByRole("heading", { level: 4, name: "Approach" })).toHaveClass("font-bold");
+      expect(screen.getByRole("heading", { level: 6, name: "Notes" })).toHaveClass("font-semibold");
+    });
+
     it("its lists and alerts read as page text", () => {
       const { container } = renderWithProviders(
         <MarkdownViewer content={"- one\n- two\n\n1. first\n\n> [!NOTE]\n> Alert body"} variant="body" />

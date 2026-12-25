@@ -146,6 +146,7 @@ function StoryDetail({ epicId, storyId }: { epicId: string; storyId: string }) {
         title={story.title}
         data-testid="story-detail-title"
         enterIndex={0}
+        titleYields
         breadcrumb={trail}
         meta={
           <MetaLine data-testid="story-detail-meta">

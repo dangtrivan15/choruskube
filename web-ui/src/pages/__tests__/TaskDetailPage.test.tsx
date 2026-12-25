@@ -184,6 +184,7 @@ describe("TaskDetailPage", () => {
     mockUseTask.mockReturnValue({ data: makeTask(), isLoading: false });
     renderWithProviders(<TaskDetailPage />);
     expect(screen.getByTestId("task-detail-title")).toHaveTextContent("Implement toggle switch");
+    expect(screen.getByTestId("task-detail-title")).toHaveClass("min-w-0");
     expect(screen.getByTestId("task-detail-status")).toHaveTextContent("backlog");
   });
 

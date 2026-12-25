@@ -169,6 +169,7 @@ describe("StoryDetailPage", () => {
     mockUseTasks.mockReturnValue({ data: [], isLoading: false });
     renderWithProviders(<StoryDetailPage />);
     expect(screen.getByTestId("story-detail-title")).toHaveTextContent("Dark theme toggle");
+    expect(screen.getByTestId("story-detail-title")).toHaveClass("min-w-0");
     expect(screen.getByTestId("story-detail-stage")).toHaveTextContent("backlog");
     expect(screen.getByTestId("story-detail-progress")).toHaveTextContent("1/2 tasks done");
   });

@@ -78,7 +78,7 @@ describe("TaskRunHistoryList", () => {
     expect(created).toHaveTextContent(/created .* ago/);
   });
 
-  it("a run with no spec version leaves no stray dot", () => {
+  it("a run with no spec version leaves no stray dot (guard: MetaLine drops an absent item)", () => {
     renderWithProviders(<TaskRunHistoryList runs={[makeRun()]} isLoading={false} />);
 
     const meta = screen.getByTestId("task-run-history-meta");
