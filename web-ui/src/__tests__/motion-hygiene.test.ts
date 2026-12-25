@@ -22,10 +22,20 @@ describe("scanMotionSource self-tests", () => {
     ['<a className="slide-in-from-top-2" />', "slide-in-from-top-2", "tw-animate"],
     ['<a className="animate-pulse" />', "animate-pulse", "pulse"],
     ['<a className="will-change-transform" />', "will-change-transform", "will-change"],
+    ["<path style={{ animation: x }} />", "animation:", "inline-motion"],
+    ["<path style={{ transition: 'opacity 1s' }} />", "transition:", "inline-motion"],
+    ["`@keyframes spin {`", "@keyframes ", "inline-motion"],
   ])("flags %s", (source, match, category) => {
     expect(scanMotionSource("src/components/Other.tsx", source)).toEqual([
       expect.objectContaining({ match, category }),
     ]);
+  });
+
+  it("leaves a comment, a utility class and a non-tsx file alone for inline motion", () => {
+    const file = "src/components/Other.tsx";
+    expect(scanMotionSource(file, "// a transition: comment")).toEqual([]);
+    expect(scanMotionSource(file, '<a className="transition-colors" />')).toEqual([]);
+    expect(scanMotionSource("src/lib/x.ts", "const s = { animation: x };")).toEqual([]);
   });
 
   it("allows animate-pulse only in the skeleton", () => {

@@ -63,6 +63,7 @@ const RECIPES: { name: string; tokens: string[] }[] = [
   { name: "hand-card", tokens: ["rounded-lg", "border", "bg-popover"] },
   { name: "hand-card", tokens: ["rounded-md", "border", "bg-muted/30", "p-3"] },
   { name: "page-padding", tokens: ["p-4", "md:p-6"] },
+  { name: "artifact-row", tokens: ["w-full", "items-center", "gap-2", "px-3", "py-2", "text-left"] },
 ];
 
 // Each of these owns its element's transition, so two together, or one beside a transition utility, fight.

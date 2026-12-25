@@ -32,6 +32,7 @@ describe("scanBlockSource self-tests", () => {
     ["dialog-footer-error", 'cn("mr-auto text-sm text-destructive", className)'],
     ["dialog-footer-error", 'cn(active && "x", "mr-auto text-sm text-destructive")'],
     ["page-padding", '<div className="flex p-4 md:p-6" />'],
+    ["artifact-row", '<li className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm" />'],
   ])("flags %s in %s", (recipe, source) => {
     expect(scanBlockSource(other, source)).toEqual([expect.objectContaining({ recipe, line: 1 })]);
   });
@@ -54,6 +55,7 @@ describe("scanBlockSource self-tests", () => {
     expect(scanBlockSource(other, '<p className="text-sm text-destructive" />')).toEqual([]);
     expect(scanBlockSource(other, '<div className="p-4" />')).toEqual([]);
     expect(scanBlockSource(other, '<div className="md:p-6" />')).toEqual([]);
+    expect(scanBlockSource(other, '<li className="w-full px-3 py-2" />')).toEqual([]);
   });
 
   it("does not fire in the ui file that defines a recipe, but fires elsewhere", () => {
