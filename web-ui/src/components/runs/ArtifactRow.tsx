@@ -15,11 +15,12 @@ export default function ArtifactRow({ label, size, onOpen }: ArtifactRowProps) {
     <ListRow
       render={<button type="button" />}
       onClick={onOpen}
-      className="w-full justify-start gap-2 px-3 py-2 text-left text-sm"
+      className="group w-full justify-start gap-2 px-3 py-2 text-left text-sm"
     >
       <FileText aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       <TruncatedText>{label}</TruncatedText>
-      <span className="ml-auto shrink-0 text-xs text-muted-foreground">{formatSize(size)}</span>
+      {/* Dark muted ink on the hover wash measures 4.32:1, so a hovered row switches to foreground. */}
+      <span className="ml-auto shrink-0 text-xs text-muted-foreground group-hover:text-foreground">{formatSize(size)}</span>
     </ListRow>
   );
 }

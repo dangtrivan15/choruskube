@@ -57,6 +57,11 @@ describe("ConfirmDialog", () => {
     expect(closeRequested(p)).toBe(true);
   });
 
+  it("shows the close button at rest", () => {
+    setup();
+    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+  });
+
   describe("while pending", () => {
     it("disables Cancel", () => {
       setup({ pending: true });
@@ -69,10 +74,9 @@ describe("ConfirmDialog", () => {
       expect(closeRequested(p)).toBe(false);
     });
 
-    it("ignores the close button", async () => {
-      const p = setup({ pending: true });
-      await userEvent.click(screen.getByRole("button", { name: "Close" }));
-      expect(closeRequested(p)).toBe(false);
+    it("hides the close button", () => {
+      setup({ pending: true });
+      expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
     });
   });
 

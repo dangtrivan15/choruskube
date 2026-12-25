@@ -20,6 +20,11 @@ describe("StoryTaskBlockerCallout", () => {
     expect(screen.getByText("Dependencies you add by editing the breakdown are not counted.")).toBeInTheDocument();
   });
 
+  it("nothing in the warning callout is muted", () => {
+    render(<StoryTaskBlockerCallout blockers={[blk]} />);
+    expect(screen.getByTestId("gate-story-task-blockers").querySelector(".text-muted-foreground")).toBeNull();
+  });
+
   it("renders nothing for an empty or absent list", () => {
     const { container } = render(
       <>

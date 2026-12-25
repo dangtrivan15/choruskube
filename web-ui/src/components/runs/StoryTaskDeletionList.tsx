@@ -15,10 +15,10 @@ export default function StoryTaskDeletionList({
         {deletions.map((d) => (
           <li key={d.taskId} data-testid="gate-story-task-deletion" data-task-id={d.taskId}>
             <span className="font-medium">{d.title}</span>{" "}
-            <span className="text-muted-foreground">{d.reason}</span>
+            <span>{d.reason}</span>
             {d.waiting && d.waiting.length > 0 && (
               <div className="mt-0.5 pl-3" data-testid="gate-story-task-waiters">
-                <span className="text-muted-foreground">Waiting on it, and no longer once it is deleted:</span>
+                <span>Waiting on it, and no longer once it is deleted:</span>
                 <ul className="list-disc pl-5">
                   {d.waiting.map((w) => (
                     <li key={w.dependencyId} data-testid="gate-story-task-waiter" data-item-id={w.id}>

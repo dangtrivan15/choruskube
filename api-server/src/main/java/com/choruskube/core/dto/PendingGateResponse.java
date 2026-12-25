@@ -43,4 +43,9 @@ public record PendingGateResponse(
          * in the run's set, and of the Story and its Epic. Dependencies a person adds by editing
          * the proposal are not counted. {@code null} exactly when {@code storyTaskDeletions} is.
          */
-        List<StoryTaskBlocker> storyTaskBlockers) {}
+        List<StoryTaskBlocker> storyTaskBlockers,
+        /**
+         * The Story the gate's run works on, with its Epic; {@code null} unless that run has a Story
+         * and no Task, and {@code null} when that Story or its Epic no longer resolves.
+         */
+        RunStorySummary story) {}

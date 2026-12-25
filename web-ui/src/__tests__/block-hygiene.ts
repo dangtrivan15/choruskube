@@ -1,6 +1,7 @@
-/** Scans for copies of shared-block class recipes, raw label/checkbox/tab/button elements, hand-built
- * back links, a drag context outside `Board`, motion-class clashes and private focus styles. Not a test file; `block-hygiene.test.ts` and downstream builds call `findBlockCopies`,
- * so its name and signature are a contract. */
+/** Scans for hand-built relative times, outlined boxes and list regions, copies of shared-block class
+ * recipes, raw label/checkbox/tab/button elements, hand-built back links, a drag context outside `Board`,
+ * motion-class clashes and private focus styles. Not a test file; `block-hygiene.test.ts` and downstream
+ * builds call `findBlockCopies`, so its name and signature are a contract. */
 import fs from "fs";
 import { listScannableFiles } from "./palette-hygiene";
 
@@ -28,6 +29,7 @@ export const ACCEPTED_BLOCK_EXCEPTIONS: AcceptedBlockException[] = [
   { file: "src/components/ui/SectionHeading.tsx", reason: "Its toggle wraps the one raw disclosure button and its recipe." },
   { file: "src/components/ui/BackLink.tsx", reason: "BackLink wraps the one ArrowLeft." },
   { file: "src/components/ui/ListRow.tsx", reason: "ListRow defines the row recipe." },
+  { file: "src/components/ui/PagedList.tsx", reason: "Defines the paged-list region." },
   { file: "src/components/layout/PageShell.tsx", reason: "PageShell defines the page padding." },
 ];
 
@@ -66,7 +68,9 @@ const RECIPES: { name: string; tokens: string[] }[] = [
   { name: "list-row", tokens: ["rounded-lg", "p-3", "hover:bg-wash"] },
   { name: "hand-card", tokens: ["rounded-lg", "border", "bg-card"] },
   { name: "hand-card", tokens: ["rounded-lg", "border", "bg-popover"] },
-  { name: "hand-card", tokens: ["rounded-md", "border", "bg-muted/30", "p-3"] },
+  { name: "outlined-box", tokens: ["rounded-md", "border", "p-3"] },
+  { name: "outlined-box", tokens: ["rounded-md", "border", "p-2"] },
+  { name: "paged-list", tokens: ["mt-4", "flex-1", "overflow-y-auto"] },
   { name: "page-padding", tokens: ["p-4", "md:p-6"] },
   { name: "artifact-row", tokens: ["w-full", "items-center", "gap-2", "px-3", "py-2", "text-left"] },
 ];
@@ -84,6 +88,7 @@ const ELEMENT_PATTERNS: { name: string; pattern: RegExp }[] = [
   { name: "raw-checkbox", pattern: /type="checkbox"/ },
   { name: "raw-tab", pattern: /role="tab(list)?"/ },
   { name: "back-link", pattern: /<ArrowLeft\b/ },
+  { name: "relative-time", pattern: /\bformatDistanceToNow\(/ },
 ];
 
 // A board composes `Board`, which owns the drag context and its sensors.

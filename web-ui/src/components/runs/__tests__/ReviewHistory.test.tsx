@@ -55,7 +55,7 @@ describe("ReviewHistory", () => {
     const user = userEvent.setup();
     const refetch = vi.fn().mockResolvedValue(undefined);
     mockUseReviewHistory.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch });
-    renderWithProviders(<ReviewHistory runId="run-1" loopGroup="lg-1" headingAs="h3" />);
+    renderWithProviders(<ReviewHistory runId="run-1" loopGroup="lg-1" />);
 
     expect(screen.getByRole("heading", { level: 3, name: /Review History/ })).toBeInTheDocument();
     expect(screen.getByText("Failed to load review history.")).toBeInTheDocument();
@@ -72,12 +72,9 @@ describe("ReviewHistory", () => {
     expect(dot?.className).not.toContain("border-background");
   });
 
-  it("headingAs h3 sets the heading, and the default stays h4", () => {
+  it("the section heading is an h3", () => {
     mockUseReviewHistory.mockReturnValue({ data: [makeReview()], isLoading: false });
-    const { unmount } = renderWithProviders(<ReviewHistory runId="run-1" loopGroup="lg-1" />);
-    expect(screen.getByRole("heading", { level: 4, name: /Review History/ })).toBeInTheDocument();
-    unmount();
-    renderWithProviders(<ReviewHistory runId="run-1" loopGroup="lg-1" headingAs="h3" />);
+    renderWithProviders(<ReviewHistory runId="run-1" loopGroup="lg-1" />);
     expect(screen.getByRole("heading", { level: 3, name: /Review History/ })).toBeInTheDocument();
   });
 
@@ -127,7 +124,7 @@ describe("ReviewHistory", () => {
     expect(screen.getByText("Iteration 1")).toBeInTheDocument();
 
     const toggle = screen.getByRole("button", { name: /Review History/ });
-    expect(screen.getByRole("heading", { level: 4 })).toContainElement(toggle);
+    expect(screen.getByRole("heading", { level: 3 })).toContainElement(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
 
     // Click to collapse

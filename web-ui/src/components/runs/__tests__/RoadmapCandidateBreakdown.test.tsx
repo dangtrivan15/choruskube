@@ -57,9 +57,49 @@ describe("RoadmapCandidateBreakdown", () => {
     expect(screen.getByDisplayValue("New component")).toBeInTheDocument();
   });
 
-  it("keeps exactly one h4 in the breakdown, for the strict e2e locator", () => {
+  it("keeps exactly one h3 in the breakdown, for the strict e2e locator", () => {
     renderWithProviders(<RoadmapCandidateBreakdown value={makeDocument()} onChange={vi.fn()} />);
-    expect(screen.getByTestId("roadmap-candidate-breakdown").querySelectorAll("h4")).toHaveLength(1);
+    expect(screen.getByTestId("roadmap-candidate-breakdown").querySelectorAll("h3")).toHaveLength(1);
+  });
+
+  it("milestones, stories and dependencies head at h4, tasks at h5", () => {
+    const value = makeDocument({
+      milestones: [{ key: "m1", name: "Q3 Launch", description: null, targetDate: null }],
+      dependencies: [{ blocking: "epic-1", blocked: "story-a" }],
+    });
+    renderWithProviders(<RoadmapCandidateBreakdown value={value} onChange={vi.fn()} />);
+    expect(screen.getByRole("heading", { level: 4, name: /Milestones/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 4, name: /Stories/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 4, name: /Dependencies/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 5, name: /Tasks/ })).toBeInTheDocument();
+  });
+
+  it("a Story and a Task are plain groups, not outlined boxes", () => {
+    renderWithProviders(<RoadmapCandidateBreakdown value={makeDocument()} onChange={vi.fn()} />);
+    for (const id of ["candidate-story-0-0", "candidate-task-0-0-0"]) {
+      const tokens = Array.from(screen.getByTestId(id).classList);
+      expect(tokens).not.toContain("border");
+      expect(tokens).not.toContain("rounded-md");
+    }
+  });
+
+  it("milestones and dependencies are plain rows with no fill", () => {
+    const value = makeDocument({
+      milestones: [{ key: "m1", name: "Q3 Launch", description: "First release", targetDate: "2026-09-01" }],
+      dependencies: [{ blocking: "epic-1", blocked: "story-a" }],
+    });
+    renderWithProviders(<RoadmapCandidateBreakdown value={value} onChange={vi.fn()} />);
+    for (const id of ["candidate-milestone-0", "candidate-dependency-0", "candidate-epic-context-0"]) {
+      expect(Array.from(screen.getByTestId(id).classList).some((t) => /\bbg-/.test(t))).toBe(false);
+    }
+    expect(screen.getByTestId("candidate-milestone-0").tagName).toBe("LI");
+    expect(screen.getByTestId("candidate-milestone-0")).toHaveTextContent("Q3 Launch");
+    expect(screen.getByTestId("candidate-milestone-0")).toHaveTextContent("target 2026-09-01");
+  });
+
+  it("no rule divides an Epic's fields from its Stories", () => {
+    renderWithProviders(<RoadmapCandidateBreakdown value={makeDocument()} onChange={vi.fn()} />);
+    expect(screen.getByTestId("roadmap-candidate-breakdown").querySelector("[data-slot=separator]")).toBeNull();
   });
 
   it("renders repos as read-only context text when present", () => {

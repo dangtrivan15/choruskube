@@ -5,7 +5,7 @@ import { X, Trash2, CheckCheck, Info, CheckCircle, AlertTriangle, XCircle } from
 import { useActivityFeed } from "@/hooks/useActivityFeed";
 import { useMobileBreakpoint } from "@/hooks/useMobileBreakpoint";
 import type { ActivityFeedEntry } from "@/lib/types";
-import { formatDistanceToNow } from "date-fns";
+import { RelativeTime } from "@/components/ui/RelativeTime";
 import { STATUS_TONE_CLASSES } from "@/lib/statusColors";
 import EmptyState from "@/components/ui/EmptyState";
 
@@ -135,7 +135,7 @@ export default function ActivityFeedPanel({ open, onClose }: ActivityFeedPanelPr
                       )}
                     </p>
                     <p className="mt-0.5 text-xs text-muted-foreground">
-                      {formatDistanceToNow(entry.timestamp, { addSuffix: true })}
+                      <RelativeTime date={entry.timestamp} />
                     </p>
                   </div>
                 </li>

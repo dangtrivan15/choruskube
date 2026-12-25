@@ -17,8 +17,6 @@ interface DecisionMeta {
   variant: "default" | "destructive" | "secondary";
   /** when true, disable the button until the operator has typed feedback */
   requiresFeedback: boolean;
-  /** extra className overrides — used for the green approve button */
-  className?: string;
   /** tooltip text */
   title?: string;
 }
@@ -29,7 +27,6 @@ const DECISION_META: Record<string, DecisionMeta> = {
     icon: CheckCircle,
     variant: "default",
     requiresFeedback: false,
-    className: "bg-status-success text-background hover:bg-status-success/90",
   },
   rejected: {
     label: "Reject",
@@ -140,9 +137,9 @@ export default function DecisionButtons({
             : undefined;
 
           const iconNode: ReactNode = isPending ? (
-            <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+            <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
           ) : isKnown(option) ? (
-            <Icon className="mr-1.5 h-4 w-4" />
+            <Icon aria-hidden data-icon="inline-start" />
           ) : null;
 
           return (
@@ -150,7 +147,7 @@ export default function DecisionButtons({
               key={option}
               data-testid={testId}
               variant={meta.variant}
-              className={meta.className ? `flex-1 ${meta.className}` : "flex-1"}
+              className="flex-1"
               disabled={disabled}
               onClick={() => onSubmit(option)}
               title={meta.title}

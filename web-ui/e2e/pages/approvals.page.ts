@@ -18,7 +18,7 @@ export class ApprovalsPage {
     this.page = page;
 
     this.heading = page.getByTestId("approvals-heading");
-    this.pendingBadge = page.getByTestId("approvals-pending-badge");
+    this.pendingBadge = page.getByTestId("approvals-chip");
     this.gateCards = page.getByTestId("gate-card");
     this.emptyState = page.getByText("No pending approvals");
     this.artifactList = page.getByTestId("artifact-list");
@@ -30,6 +30,13 @@ export class ApprovalsPage {
     await expect(this.heading).toBeVisible();
   }
 
+  /** The gate card whose node label (`data-node-label`) or visible run name matches. */
+  cardFor(labelOrRunName: string): Locator {
+    return this.gateCards
+      .filter({ hasText: labelOrRunName })
+      .or(this.gateCards.and(this.page.locator(`[data-node-label="${labelOrRunName}"]`)));
+  }
+
   async waitForGateCards() {
     await expect(
       this.gateCards.first().or(this.emptyState),
@@ -37,7 +44,7 @@ export class ApprovalsPage {
   }
 
   async approveGate(nodeLabel: string, feedback?: string) {
-    const card = this.gateCards.filter({ hasText: nodeLabel });
+    const card = this.cardFor(nodeLabel);
     if (feedback) {
       await card.getByTestId("gate-card-feedback").fill(feedback);
     }
@@ -45,7 +52,7 @@ export class ApprovalsPage {
   }
 
   async rejectGate(nodeLabel: string, feedback: string) {
-    const card = this.gateCards.filter({ hasText: nodeLabel });
+    const card = this.cardFor(nodeLabel);
     await card.getByTestId("gate-card-feedback").fill(feedback);
     await card.getByTestId("gate-card-reject-button").click();
   }
@@ -55,7 +62,7 @@ export class ApprovalsPage {
    * Requires feedback per the same policy as legacy reject.
    */
   async rereviewGate(nodeLabel: string, feedback: string) {
-    const card = this.gateCards.filter({ hasText: nodeLabel });
+    const card = this.cardFor(nodeLabel);
     await card.getByTestId("gate-card-feedback").fill(feedback);
     await card.getByTestId("gate-card-rereview-button").click();
   }
@@ -64,12 +71,12 @@ export class ApprovalsPage {
    * v23 spec gate: send back for full re-author. Requires feedback.
    */
   async redraftGate(nodeLabel: string, feedback: string) {
-    const card = this.gateCards.filter({ hasText: nodeLabel });
+    const card = this.cardFor(nodeLabel);
     await card.getByTestId("gate-card-feedback").fill(feedback);
     await card.getByTestId("gate-card-redraft-button").click();
   }
 
   async expectGateVisible(nodeLabel: string) {
-    await expect(this.gateCards.filter({ hasText: nodeLabel })).toBeVisible();
+    await expect(this.cardFor(nodeLabel)).toBeVisible();
   }
 }

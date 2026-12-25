@@ -1,6 +1,6 @@
 # Status words render in ink; tone color moves to marks, with an opaque tint utility and a three-part contrast gate
 
-**Status:** current
+**Status:** current; its one allow-listed exception is superseded by [2026-12-25---03-work-lists-are-rows-and-a-story-run-is-named-by-its-story.md](2026-12-25---03-work-lists-are-rows-and-a-story-run-is-named-by-its-story.md)
 
 ## Context
 

@@ -202,7 +202,7 @@ describe("EscalationGatePanel", () => {
     expect(screen.getByTestId("artifact-browser")).toBeInTheDocument();
   });
 
-  it("headingAs sets the level of the browser's and history's headings, h4 by default", () => {
+  it("the browser's and history's headings are h3", () => {
     mockUseArtifacts.mockReturnValue({
       data: [{ name: "escalation.md", size: 128, lastModified: "2026-01-01T00:00:00Z" }],
       isLoading: false,
@@ -220,12 +220,7 @@ describe("EscalationGatePanel", () => {
       onConfirm: noop,
       isPending: false,
     };
-    const { unmount } = renderWithProviders(<EscalationGatePanel {...props} />);
-    expect(screen.getByRole("heading", { level: 4, name: /Artifacts/ })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 4, name: /Review History/ })).toBeInTheDocument();
-    unmount();
-
-    renderWithProviders(<EscalationGatePanel {...props} headingAs="h3" />);
+    renderWithProviders(<EscalationGatePanel {...props} />);
     expect(screen.getByRole("heading", { level: 3, name: /Artifacts/ })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 3, name: /Review History/ })).toBeInTheDocument();
   });
@@ -327,6 +322,26 @@ describe("EscalationGatePanel", () => {
 
     await user.click(screen.getByTestId("escalation-confirm-button"));
     expect(onConfirm).toHaveBeenCalledWith("route:qa_review");
+  });
+
+  it("the route picker names its chosen target by label, not by option value", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <EscalationGatePanel
+        runId="run-1"
+        escalation={fullEscalation}
+        decisionOptions={routeOptions}
+        guidance=""
+        onGuidanceChange={noop}
+        onConfirm={vi.fn()}
+        isPending={false}
+      />
+    );
+    await user.click(screen.getByTestId("escalation-target-picker"));
+    await user.click(screen.getByTestId("escalation-target-option-qa_review"));
+    const picker = screen.getByTestId("escalation-target-picker");
+    expect(picker).toHaveTextContent("Qa Review");
+    expect(picker).not.toHaveTextContent("route:");
   });
 
   it("disables the confirm button until a target is chosen", () => {

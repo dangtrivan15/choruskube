@@ -6,11 +6,14 @@ import com.choruskube.core.dto.PendingGateResponse;
 import com.choruskube.core.dto.PredecessorOutput;
 import com.choruskube.core.dto.ResolvedArtifactGroup;
 import com.choruskube.core.dto.RoadmapCandidatesDocument;
+import com.choruskube.core.dto.RunStorySummary;
 import com.choruskube.core.model.NodeExecution;
 import com.choruskube.core.model.StoryRunConfig;
 import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.NodeExecutionStatus;
+import com.choruskube.core.repository.EpicRepository;
 import com.choruskube.core.repository.NodeExecutionRepository;
+import com.choruskube.core.repository.StoryRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import com.choruskube.core.scope.ScopeProvider;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -42,6 +45,8 @@ public class PendingGateService {
     private final RoadmapCandidatesArtifactResolver candidatesArtifactResolver;
     private final EscalationContextResolver escalationContextResolver;
     private final StoryRunTaskService storyRunTasks;
+    private final StoryRepository storyRepo;
+    private final EpicRepository epicRepo;
 
     public PendingGateService(
             NodeExecutionRepository execRepo,
@@ -54,7 +59,9 @@ public class PendingGateService {
             DecisionOptionsResolver decisionOptionsResolver,
             RoadmapCandidatesArtifactResolver candidatesArtifactResolver,
             EscalationContextResolver escalationContextResolver,
-            StoryRunTaskService storyRunTasks) {
+            StoryRunTaskService storyRunTasks,
+            StoryRepository storyRepo,
+            EpicRepository epicRepo) {
         this.execRepo = execRepo;
         this.runRepo = runRepo;
         this.snapshotBuilder = snapshotBuilder;
@@ -66,6 +73,8 @@ public class PendingGateService {
         this.candidatesArtifactResolver = candidatesArtifactResolver;
         this.escalationContextResolver = escalationContextResolver;
         this.storyRunTasks = storyRunTasks;
+        this.storyRepo = storyRepo;
+        this.epicRepo = epicRepo;
     }
 
     private static final List<NodeExecutionStatus> GATE_STATUSES = List.of(NodeExecutionStatus.awaiting_human);
@@ -84,9 +93,10 @@ public class PendingGateService {
 
         Map<UUID, List<NodeExecution>> execsByRun = execRepo.findByWorkflowRunIdIn(runIds).stream()
                 .collect(Collectors.groupingBy(NodeExecution::getWorkflowRunId));
+        Map<UUID, RunStorySummary> storyByRunId = RunStorySummaries.byRunId(runsById.values(), storyRepo, epicRepo);
 
         return gateExecs.stream()
-                .map(exec -> buildPendingGateResponse(exec, runsById, execsByRun))
+                .map(exec -> buildPendingGateResponse(exec, runsById, execsByRun, storyByRunId))
                 .filter(Objects::nonNull)
                 .toList();
     }
@@ -105,9 +115,10 @@ public class PendingGateService {
 
         Map<UUID, List<NodeExecution>> execsByRun = execRepo.findByWorkflowRunIdIn(runIds).stream()
                 .collect(Collectors.groupingBy(NodeExecution::getWorkflowRunId));
+        Map<UUID, RunStorySummary> storyByRunId = RunStorySummaries.byRunId(runsById.values(), storyRepo, epicRepo);
 
         List<PendingGateResponse> responses = gatePage.stream()
-                .map(exec -> buildPendingGateResponse(exec, runsById, execsByRun))
+                .map(exec -> buildPendingGateResponse(exec, runsById, execsByRun, storyByRunId))
                 .filter(Objects::nonNull)
                 .toList();
 
@@ -125,7 +136,10 @@ public class PendingGateService {
     }
 
     private PendingGateResponse buildPendingGateResponse(
-            NodeExecution exec, Map<UUID, WorkflowRun> runsById, Map<UUID, List<NodeExecution>> execsByRun) {
+            NodeExecution exec,
+            Map<UUID, WorkflowRun> runsById,
+            Map<UUID, List<NodeExecution>> execsByRun,
+            Map<UUID, RunStorySummary> storyByRunId) {
         WorkflowRun run = runsById.get(exec.getWorkflowRunId());
         if (run == null) {
             logger.warn("Run not found for node execution {}", exec.getId());
@@ -216,7 +230,8 @@ public class PendingGateService {
                 candidateBreakdown,
                 escalation,
                 planReview == null ? null : planReview.deletions(),
-                planReview == null ? null : planReview.blockers());
+                planReview == null ? null : planReview.blockers(),
+                storyByRunId.get(run.getId()));
     }
 
     private List<PredecessorOutput> findPredecessorOutputs(

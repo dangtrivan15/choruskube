@@ -117,6 +117,58 @@ test.describe("Story run UI", () => {
     }
   });
 
+  test("a story run is titled by its Story on the run list and on its gate card", async ({
+    page,
+    api,
+    cloneableProject,
+    runListPage,
+    approvalsPage,
+  }) => {
+    test.setTimeout(480_000);
+    const epic = await api.createEpic({
+      title: uniqueName("E2E Story Run Title Epic"),
+      description: "Epic for story-run-ui.spec.ts",
+      softwareProjectId: cloneableProject.id,
+      priority: "low",
+    });
+    let runId = "";
+    try {
+      const story = await api.createStory(epic.id, {
+        title: uniqueName("E2E Story Run Title Story"),
+        description: "Story for story-run-ui.spec.ts",
+      });
+      runId = (await api.startStoryRun(story.id)).id;
+      await api.waitForNodeStatus(runId, "approve_plan", ["awaiting_human"], 240_000);
+      // The run's status is written by a separate call from the node's, and the list refetches slowly.
+      await api.waitForRunStatus(runId, ["awaiting_human"], 60_000);
+
+      await runListPage.goto();
+      await runListPage.filterByStatus("Awaiting Human");
+      await expect(
+        page.locator(`[data-run-id="${runId}"] [data-testid="run-row-title"]`),
+      ).toHaveText(story.title);
+
+      const card = approvalsPage.cardFor("approve_plan").filter({ hasText: story.title });
+      // The pending-gates projection can lag the node status, so reload until the card shows. The
+      // oldest gate sorts first, so a reload resets the sort and the newest-first pick is made again.
+      await expect(async () => {
+        await approvalsPage.goto();
+        await page.getByTestId("sort-dropdown").click();
+        await page.getByRole("option", { name: "Waiting (newest first)" }).click();
+        await expect(card).toBeVisible({ timeout: 5_000 });
+      }).toPass({ timeout: 30_000 });
+      await expect(card.getByTestId("gate-card-title")).toHaveText("Approve Plan");
+    } finally {
+      if (runId) await api.cancelRun(runId).catch(() => {});
+      await api.deleteEpic(epic.id).catch((error: unknown) => {
+        console.warn(
+          `story-run-ui cleanup: could not delete Epic ${epic.id}`,
+          error,
+        );
+      });
+    }
+  });
+
   test("approving a plan onto an outside blocker ends the run blocked", async ({
     page,
     api,

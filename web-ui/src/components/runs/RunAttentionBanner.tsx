@@ -1,6 +1,6 @@
-import { format, formatDistanceToNow } from "date-fns";
 import { Button } from "@/components/ui/button";
 import StatusCallout from "@/components/ui/StatusCallout";
+import { RelativeTime } from "@/components/ui/RelativeTime";
 import { formatNodeLabel } from "@/lib/nodeLabel";
 import { attentionKind, classifyActiveNodes, latestExecution } from "@/lib/runFocus";
 import { primaryRunAction } from "@/lib/runActions";
@@ -11,15 +11,6 @@ interface RunAttentionBannerProps {
   onSelectNode: (nodeId: string) => void;
   className?: string;
   style?: React.CSSProperties;
-}
-
-function Since({ iso, ago }: { iso: string; ago: boolean }) {
-  const date = new Date(iso);
-  return (
-    <time dateTime={iso} title={format(date, "MMM d, HH:mm:ss")}>
-      {formatDistanceToNow(date, { addSuffix: ago })}
-    </time>
-  );
 }
 
 /** Why the run needs a person, above the graph. All its text is foreground or primary ink. */
@@ -45,13 +36,13 @@ export default function RunAttentionBanner({ run, onSelectNode, className, style
   const sentence = failed ? (
     <>
       <span className="font-medium">{label} failed</span>
-      {when && <>{" "}<Since iso={when} ago /></>}
+      {when && <>{" "}<RelativeTime date={when} /></>}
       {errorLine && ` — ${errorLine}`}
     </>
   ) : when ? (
     <>
       <span className="font-medium">{label} has been waiting for review for</span>
-      {" "}<Since iso={when} ago={false} />
+      {" "}<RelativeTime date={when} addSuffix={false} />
     </>
   ) : (
     <span className="font-medium">{label} is waiting for review</span>

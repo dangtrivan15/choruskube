@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import { screen } from "@testing-library/react";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import TaskRunHistoryList from "@/components/roadmap/TaskRunHistoryList";
+import { trimRunName } from "@/lib/inferRunName";
+import { STORY_RUN_NAME_PREFIX } from "@/lib/runTitle";
 import type { RunSummary } from "@/lib/types";
 
 function makeRun(overrides: Partial<RunSummary> = {}): RunSummary {
@@ -22,6 +24,19 @@ function makeRun(overrides: Partial<RunSummary> = {}): RunSummary {
 }
 
 describe("TaskRunHistoryList", () => {
+  it("a story run with a generated name shows the Story's title", () => {
+    const title = "Checkout redesign for returning customers";
+    const name = trimRunName(STORY_RUN_NAME_PREFIX + title);
+    renderWithProviders(
+      <TaskRunHistoryList
+        runs={[makeRun({ name, templateName: "Story Run", story: { id: "s1", title, epicId: "e1", epicTitle: "E" } })]}
+        isLoading={false}
+      />
+    );
+
+    expect(screen.getByRole("link", { name: title })).toHaveAttribute("href", "/runs/run-1");
+  });
+
   it("names the Story spec version each run planned against", () => {
     renderWithProviders(
       <TaskRunHistoryList

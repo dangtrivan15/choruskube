@@ -27,6 +27,8 @@ export interface RunSummary {
   softwareProject: SoftwareProjectRef | null;
   /** The Story spec version an older per-Task run planned against; no run started now sets it. */
   storySpecVersion: number | null;
+  /** Set when the run has a Story and no Task; absent from an older API pod. */
+  story?: RunStorySummary | null;
 }
 
 export interface RunPullRequestResponse {
@@ -520,6 +522,8 @@ export interface PendingGateResponse {
   storyTaskDeletions?: StoryTaskDeletion[] | null;
   /** What approving would leave waiting outside the Story; `null` exactly when `storyTaskDeletions` is. */
   storyTaskBlockers?: StoryTaskBlocker[] | null;
+  /** Set when the gate's run has a Story and no Task; absent from an older API pod. */
+  story?: RunStorySummary | null;
 }
 
 export interface PendingGateCountResponse {

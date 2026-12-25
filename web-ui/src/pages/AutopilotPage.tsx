@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { formatDistanceToNow } from "date-fns";
 import { Bot, AlertTriangle } from "lucide-react";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
-import { Card, CardHeader, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import RunStatusBadge from "@/components/runs/RunStatusBadge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import EmptyState from "@/components/ui/EmptyState";
+import { ListRow } from "@/components/ui/ListRow";
 import { ListState, listStatus } from "@/components/ui/ListState";
+import { MetaLine } from "@/components/ui/MetaLine";
+import { Pill } from "@/components/ui/Pill";
+import { RelativeTime } from "@/components/ui/RelativeTime";
 import StatusCallout from "@/components/ui/StatusCallout";
 import TruncatedText from "@/components/ui/TruncatedText";
 import {
@@ -22,6 +24,8 @@ import {
   useTickAutopilot,
   useAutopilotSubscription,
 } from "@/hooks/useAutopilot";
+import { usePageEnter } from "@/hooks/usePageEnter";
+import { enterStyle } from "@/lib/motion";
 import type { AutopilotTaskRef } from "@/lib/types";
 import { ToggleChip } from "@/components/ui/SegmentedControl";
 import { SectionHeading } from "@/components/ui/SectionHeading";
@@ -61,22 +65,21 @@ function TaskRefList({ testId, refs, emptyLabel, linkTo = "run" }: TaskRefListPr
       {refs.map((ref) => {
         const href = refHref(ref, linkTo);
         return (
-          <Card
+          <ListRow
             render={<li />}
             // A Story ref has no taskId; its Story id stands in.
             key={`${ref.kind}-${ref.taskId ?? ref.storyId}-${ref.runId}`}
-            className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-sm"
+            className="px-2.5 py-1.5 text-sm"
           >
+            {/* On the trigger, not the Link, so a ref with no link keeps its truncating width. */}
             <TruncatedText
               className="min-w-0 flex-1 font-medium"
               render={href ? <Link to={href} className="hover:underline" /> : undefined}
             >
               {ref.title}
-            </TruncatedText>
-            <Badge variant="outline" className="shrink-0">
-              {ref.status}
-            </Badge>
-          </Card>
+            </TruncatedText>{" "}
+            <RunStatusBadge status={ref.status} />
+          </ListRow>
         );
       })}
     </ul>
@@ -85,7 +88,7 @@ function TaskRefList({ testId, refs, emptyLabel, linkTo = "run" }: TaskRefListPr
 
 /**
  * The Autopilot control surface: an engage/disengage toggle, the `maxParallel`
- * knob, a manual tick, and the live status panel. "Why idle" is the trust-critical field —
+ * knob, a manual tick, and the live status. "Why idle" is the trust-critical field —
  * an unattended dispatcher that has stopped for a structural reason (no ready Tasks, at
  * capacity, disengaged) must read differently from one that has silently died.
  */
@@ -146,10 +149,12 @@ export default function AutopilotPage() {
   }
 
   const loadStatus = listStatus({ isLoading, isError, data: status }, false);
+  const pageEnter = usePageEnter(loadStatus !== "loading");
   if (loadStatus !== "ready" || !status) {
     return (
-      <PageShell>
-        <PageHeader title="Autopilot" />
+      // The header rises here too: it is the same element once loaded, so it rises once, not again on load.
+      <PageShell {...pageEnter}>
+        <PageHeader title="Autopilot" enterIndex={0} />
         <ListState
           status={loadStatus === "loading" ? "loading" : "error"}
           error="Failed to load Autopilot status."
@@ -171,8 +176,34 @@ export default function AutopilotPage() {
   const maxAwaitingHuman = status.maxAwaitingHuman ?? 0;
 
   return (
-    <PageShell>
-      <PageHeader title="Autopilot">
+    <PageShell {...pageEnter}>
+      <PageHeader
+        title="Autopilot"
+        enterIndex={0}
+        meta={
+          <MetaLine data-testid="autopilot-meta">
+            <span data-testid="autopilot-in-flight">
+              {`${status.inFlight} of ${status.maxParallel} slot(s) in use — ${status.slots} free`}
+            </span>
+            <span data-testid="autopilot-awaiting-human">
+              {`${awaitingHuman} awaiting human ${maxAwaitingHuman > 0 ? `of ${maxAwaitingHuman}` : "(no limit)"}`}
+            </span>
+            {status.consecutiveFailures > 0 && (
+              <Pill tone="error" size="compact">{`${status.consecutiveFailures} consecutive failure(s)`}</Pill>
+            )}
+            {status.lastTickAt && <RelativeTime date={status.lastTickAt} prefix="last tick" />}
+          </MetaLine>
+        }
+      >
+        <Button
+          data-testid="autopilot-tick"
+          variant="outline"
+          size="sm"
+          onClick={() => tickMut.mutate()}
+          disabled={tickMut.isPending}
+        >
+          {tickMut.isPending ? "Ticking..." : "Run tick now"}
+        </Button>
         <ToggleChip
           data-testid="autopilot-toggle"
           aria-label={status.engaged ? "Disengage Autopilot" : "Engage Autopilot"}
@@ -186,19 +217,74 @@ export default function AutopilotPage() {
       </PageHeader>
 
       {status.disengagedReason && (
-        <StatusCallout
-          tone="warning"
-          role="alert"
-          data-testid="autopilot-disengaged-banner"
-          icon={AlertTriangle}
-        >
-          <span>Autopilot disengaged itself: {status.disengagedReason}</span>
-        </StatusCallout>
+        <div className="motion-enter" style={enterStyle(1)}>
+          <StatusCallout
+            tone="warning"
+            role="alert"
+            data-testid="autopilot-disengaged-banner"
+            icon={AlertTriangle}
+          >
+            <span>Autopilot disengaged itself: {status.disengagedReason}</span>
+          </StatusCallout>
+        </div>
       )}
 
-      <Card>
-        <CardHeader className="text-sm font-medium">Configuration</CardHeader>
-        <CardContent className="flex flex-wrap items-end gap-4">
+      {/* What waits on a person leads; what Autopilot does on its own follows. */}
+      <section className="motion-enter flex flex-col gap-1.5" style={enterStyle(2)}>
+        <SectionHeading as="h2">Needs attention</SectionHeading>
+        <TaskRefList
+          testId="autopilot-needs-attention"
+          refs={status.needsAttention}
+          emptyLabel="No failed runs awaiting retry."
+        />
+      </section>
+
+      <section className="motion-enter flex flex-col gap-1.5" style={enterStyle(3)}>
+        <SectionHeading as="h2">Awaiting you</SectionHeading>
+        <TaskRefList
+          testId="autopilot-awaiting-you"
+          refs={status.awaitingYou}
+          emptyLabel="Nothing parked on a human right now."
+        />
+      </section>
+
+      <section className="motion-enter flex flex-col gap-1.5" style={enterStyle(4)}>
+        <SectionHeading as="h2">Held — waiting on you</SectionHeading>
+        <TaskRefList
+          testId="autopilot-held-tasks"
+          refs={status.heldTasks}
+          emptyLabel="Nothing held by a finished run."
+          linkTo="item"
+        />
+      </section>
+
+      <section className="motion-enter flex flex-col gap-1.5" style={enterStyle(5)}>
+        <SectionHeading as="h2">Why idle</SectionHeading>
+        {status.whyIdle.length === 0 ? (
+          <p data-testid="autopilot-why-idle" className="text-sm text-muted-foreground">
+            Not idle — actively working.
+          </p>
+        ) : (
+          <ul data-testid="autopilot-why-idle" className="flex flex-col gap-1 text-sm text-muted-foreground">
+            {status.whyIdle.map((reason, i) => (
+              <li key={i}>{reason}</li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="motion-enter flex flex-col gap-1.5" style={enterStyle(6)}>
+        <SectionHeading as="h2">Next up</SectionHeading>
+        <TaskRefList
+          testId="autopilot-next-up"
+          refs={status.nextUp}
+          emptyLabel="Nothing queued to start next."
+        />
+      </section>
+
+      <section className="motion-enter flex flex-col gap-1.5" style={enterStyle(7)}>
+        <SectionHeading as="h2">Configuration</SectionHeading>
+        <div className="flex flex-wrap items-end gap-4">
           <div className="flex flex-col gap-1">
             <Label htmlFor="autopilot-max-parallel" variant="muted">Max parallel</Label>
             <Input
@@ -252,95 +338,8 @@ export default function AutopilotPage() {
               }}
             />
           </div>
-          <Button
-            data-testid="autopilot-tick"
-            variant="outline"
-            onClick={() => tickMut.mutate()}
-            disabled={tickMut.isPending}
-          >
-            {tickMut.isPending ? "Ticking..." : "Run tick now"}
-          </Button>
-          {status.lastTickAt && (
-            <p className="text-xs text-muted-foreground">
-              Last tick {formatDistanceToNow(new Date(status.lastTickAt), { addSuffix: true })}
-            </p>
-          )}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="text-sm font-medium">Status</CardHeader>
-        <CardContent className="flex flex-col gap-5">
-          <div data-testid="autopilot-in-flight" className="flex items-center gap-2 text-sm">
-            <span className="font-medium">{status.inFlight}</span>
-            <span className="text-muted-foreground">
-              of {status.maxParallel} slot(s) in use — {status.slots} free
-            </span>
-            {status.consecutiveFailures > 0 && (
-              <Badge variant="destructive">{status.consecutiveFailures} consecutive failure(s)</Badge>
-            )}
-          </div>
-
-          <div data-testid="autopilot-awaiting-human" className="flex items-center gap-2 text-sm">
-            <span className="font-medium">{awaitingHuman}</span>
-            <span className="text-muted-foreground">
-              awaiting human {maxAwaitingHuman > 0 ? `of ${maxAwaitingHuman}` : "(no limit)"}
-            </span>
-          </div>
-
-          <section className="flex flex-col gap-1.5">
-            <SectionHeading as="h2">Next up</SectionHeading>
-            <TaskRefList
-              testId="autopilot-next-up"
-              refs={status.nextUp}
-              emptyLabel="Nothing queued to start next."
-            />
-          </section>
-
-          <section className="flex flex-col gap-1.5">
-            <SectionHeading as="h2">Why idle</SectionHeading>
-            {status.whyIdle.length === 0 ? (
-              <p data-testid="autopilot-why-idle" className="text-sm text-muted-foreground">
-                Not idle — actively working.
-              </p>
-            ) : (
-              <ul data-testid="autopilot-why-idle" className="flex flex-col gap-1 text-sm text-muted-foreground">
-                {status.whyIdle.map((reason, i) => (
-                  <li key={i}>{reason}</li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          <section className="flex flex-col gap-1.5">
-            <SectionHeading as="h2">Awaiting you</SectionHeading>
-            <TaskRefList
-              testId="autopilot-awaiting-you"
-              refs={status.awaitingYou}
-              emptyLabel="Nothing parked on a human right now."
-            />
-          </section>
-
-          <section className="flex flex-col gap-1.5">
-            <SectionHeading as="h2">Held — waiting on you</SectionHeading>
-            <TaskRefList
-              testId="autopilot-held-tasks"
-              refs={status.heldTasks}
-              emptyLabel="Nothing held by a finished run."
-              linkTo="item"
-            />
-          </section>
-
-          <section className="flex flex-col gap-1.5">
-            <SectionHeading as="h2">Needs attention</SectionHeading>
-            <TaskRefList
-              testId="autopilot-needs-attention"
-              refs={status.needsAttention}
-              emptyLabel="No failed runs awaiting retry."
-            />
-          </section>
-        </CardContent>
-      </Card>
+        </div>
+      </section>
     </PageShell>
   );
 }

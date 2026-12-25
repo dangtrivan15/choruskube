@@ -51,7 +51,6 @@ nodes:
     displayName: Repos and projects
     description: Git repos, repo groups and software projects.
     codeRefs:
-      - web-ui/src/pages/GitRepoListPage.tsx
       - web-ui/src/pages/SoftwareProjectsPage.tsx
       - web-ui/src/components/git-repos
       - web-ui/src/components/repo-groups

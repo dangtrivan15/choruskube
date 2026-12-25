@@ -61,6 +61,18 @@ test.describe("Roadmap drill-down", () => {
     }
   });
 
+  test("the Story and Task lists share the Roadmap title and settle after their rise", async ({ page }) => {
+    for (const [path, heading] of [
+      ["/roadmap/stories", "story-list-heading"],
+      ["/roadmap/tasks", "task-list-heading"],
+    ] as const) {
+      await page.goto(path);
+      await expect(page.getByTestId(heading)).toHaveText("Roadmap");
+      const shell = page.locator("[data-slot=page-shell]");
+      await expect.poll(() => shell.getAttribute("data-page-enter")).toBe("done");
+    }
+  });
+
   test("opens create epic dialog", async ({ roadmapPage }) => {
     await roadmapPage.goto();
     await roadmapPage.openCreateDialog();

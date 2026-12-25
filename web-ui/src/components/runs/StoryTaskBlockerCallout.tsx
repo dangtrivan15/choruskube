@@ -25,7 +25,7 @@ export default function StoryTaskBlockerCallout({
           </li>
         ))}
       </ul>
-      <p className="mt-1 text-muted-foreground">
+      <p className="mt-1">
         Dependencies you add by editing the breakdown are not counted.
       </p>
     </StatusCallout>

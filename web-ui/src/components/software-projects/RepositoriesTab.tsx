@@ -1,7 +1,7 @@
 import { useState } from "react";
+import { usePageClamp } from "@/hooks/usePageClamp";
 import { useGitRepos, useDeleteGitRepo } from "@/hooks/useGitRepos";
-import { formatDistanceToNow } from "date-fns";
-import { Pencil, Trash2, Plus } from "lucide-react";
+import { Pencil, Trash2 } from "lucide-react";
 import {
   Table,
   TableBody,
@@ -21,28 +21,32 @@ import Pagination from "@/components/ui/Pagination";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import type { GitRepoResponse, PaginationParams } from "@/lib/types";
 import Authorized from "@/components/Authorized";
+import { RelativeTime } from "@/components/ui/RelativeTime";
 import CreateGitRepoDialog from "@/components/git-repos/CreateGitRepoDialog";
 import EditGitRepoDialog from "@/components/git-repos/EditGitRepoDialog";
 import { repoDisplayName } from "@/lib/utils";
 import { apiErrorMessage } from "@/lib/api";
 
 /**
- * Repositories tab body for the Software Projects page. Extracted from the
- * former GitRepoListPage so that page-level chrome (PageShell + PageHeader)
- * can live one level up in SoftwareProjectsPage. The "New Repo" CTA stays
- * inside this tab body — the page header above it is "Software Projects",
- * so a per-tab create button keeps the action close to its target list.
+ * Repositories tab body for the Software Projects page. The page's title row holds "New Repo"
+ * and drives the create dialog through `createOpen`.
  */
-export default function RepositoriesTab() {
+export default function RepositoriesTab({
+  createOpen,
+  onCreateOpenChange,
+}: {
+  createOpen: boolean;
+  onCreateOpenChange: (open: boolean) => void;
+}) {
   const [page, setPage] = useState(0);
   const pagination: PaginationParams = { page, size: 20 };
   const { data: pageData, isLoading, isError, refetch } = useGitRepos(pagination);
+  usePageClamp(pageData, setPage);
   const repos = pageData?.content;
   const status = listStatus({ isLoading, isError, data: pageData }, repos?.length === 0);
 
   const deleteGitRepo = useDeleteGitRepo();
   const [editingRepo, setEditingRepo] = useState<GitRepoResponse | null>(null);
-  const [createOpen, setCreateOpen] = useState(false);
   const [deletingRepo, setDeletingRepo] = useState<GitRepoResponse | null>(null);
 
   function handleDelete() {
@@ -54,15 +58,6 @@ export default function RepositoriesTab() {
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
-        <Authorized require="canOperate">
-          <Button onClick={() => setCreateOpen(true)}>
-            <Plus className="size-4" />
-            New Repo
-          </Button>
-        </Authorized>
-      </div>
-
       <Table className="table-fixed">
         <TableHeader>
           <TableRow>
@@ -105,16 +100,28 @@ export default function RepositoriesTab() {
                 )}
               </TableCell>
               <TableCell className="hidden text-muted-foreground md:table-cell">
-                {formatDistanceToNow(new Date(r.createdAt), { addSuffix: true })}
+                <RelativeTime date={r.createdAt} />
               </TableCell>
               <TableCell>
                 <Authorized require="canAdmin">
                   <div className="flex gap-1">
-                    <Button data-testid="repo-edit-button" variant="ghost" size="icon" onClick={() => setEditingRepo(r)}>
-                      <Pencil className="size-4" />
+                    <Button
+                      data-testid="repo-edit-button"
+                      aria-label={`Edit ${repoDisplayName(r.url)}`}
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => setEditingRepo(r)}
+                    >
+                      <Pencil aria-hidden className="size-4" />
                     </Button>
-                    <Button data-testid="repo-delete-button" variant="ghost" size="icon" onClick={() => setDeletingRepo(r)}>
-                      <Trash2 className="size-4" />
+                    <Button
+                      data-testid="repo-delete-button"
+                      aria-label={`Delete ${repoDisplayName(r.url)}`}
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => setDeletingRepo(r)}
+                    >
+                      <Trash2 aria-hidden className="size-4" />
                     </Button>
                   </div>
                 </Authorized>
@@ -144,7 +151,7 @@ export default function RepositoriesTab() {
         onOpenChange={(open) => { if (!open) setEditingRepo(null); }}
       />
 
-      <CreateGitRepoDialog open={createOpen} onOpenChange={setCreateOpen} />
+      <CreateGitRepoDialog open={createOpen} onOpenChange={onCreateOpenChange} />
 
       <ConfirmDialog
         open={deletingRepo !== null}

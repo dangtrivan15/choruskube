@@ -23,6 +23,7 @@ import com.choruskube.core.dto.EpicRequest;
 import com.choruskube.core.dto.RoadmapGraphSnapshot;
 import com.choruskube.core.dto.RunResponse;
 import com.choruskube.core.dto.RunStorySummary;
+import com.choruskube.core.dto.RunSummary;
 import com.choruskube.core.dto.StoryLatestRun;
 import com.choruskube.core.dto.StoryRequest;
 import com.choruskube.core.dto.StoryResponse;
@@ -56,6 +57,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -328,6 +330,17 @@ class StoryRunServiceTest extends SharedContextTest {
         UUID runId = service.start(storyId).id();
 
         assertThat(runService.getRun(runId).story())
+                .isEqualTo(new RunStorySummary(storyId, STORY_TITLE, epicId, EPIC_TITLE));
+    }
+
+    @Test
+    void aRunListingNamesItsStoryAndEpic() {
+        UUID runId = service.start(storyId).id();
+
+        assertThat(runService.listRuns(null, STORY_TITLE, PageRequest.of(0, 50)).getContent())
+                .filteredOn(r -> r.id().equals(runId))
+                .singleElement()
+                .extracting(RunSummary::story)
                 .isEqualTo(new RunStorySummary(storyId, STORY_TITLE, epicId, EPIC_TITLE));
     }
 

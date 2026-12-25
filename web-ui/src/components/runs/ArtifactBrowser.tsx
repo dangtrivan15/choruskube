@@ -14,8 +14,6 @@ interface ArtifactBrowserProps {
   filterArtifactNames?: string[];
   /** The run's `artifactsExpiredAt`: once set, its files are gone, so they are neither listed nor opened. */
   expiredAt?: string | null;
-  /** The section heading's level; the approvals page keeps h4. */
-  headingAs?: "h3" | "h4";
 }
 
 export default function ArtifactBrowser({
@@ -23,7 +21,6 @@ export default function ArtifactBrowser({
   execId,
   filterArtifactNames,
   expiredAt,
-  headingAs = "h4",
 }: ArtifactBrowserProps) {
   const [expanded, setExpanded] = useState(true);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
@@ -78,7 +75,7 @@ export default function ArtifactBrowser({
     <>
       <div className="space-y-2" data-testid="artifact-browser">
         <SectionHeading
-          as={headingAs}
+          as="h3"
           expanded={ready ? expanded : undefined}
           onExpandedChange={ready ? setExpanded : undefined}
         >

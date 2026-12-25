@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import RepoGroupsTab from "@/components/repo-groups/RepoGroupsTab";
@@ -68,6 +68,8 @@ const baseAuth = {
   logout: vi.fn(),
 };
 
+const closed = { createOpen: false, onCreateOpenChange: vi.fn() };
+
 function makeGroup(overrides: Partial<RepoGroup> = {}): RepoGroup {
   return {
     id: "g1",
@@ -90,13 +92,14 @@ function makeGroup(overrides: Partial<RepoGroup> = {}): RepoGroup {
 describe("RepoGroupsTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    closed.onCreateOpenChange = vi.fn();
     mockUseAuth.mockReturnValue({ ...baseAuth });
     mockUseRepoGroups.mockReturnValue({ data: [], isLoading: false });
   });
 
   describe("column headers", () => {
     it("renders all four column headers when empty", () => {
-      renderWithProviders(<RepoGroupsTab />);
+      renderWithProviders(<RepoGroupsTab {...closed} />);
 
       // Regression guard: "Agent Image" header must exist as its own node,
       // not merged/overflowing into "Created".
@@ -107,7 +110,7 @@ describe("RepoGroupsTab", () => {
     });
 
     it("Agent Image header has the w-48 width class (table-fixed regression)", () => {
-      renderWithProviders(<RepoGroupsTab />);
+      renderWithProviders(<RepoGroupsTab {...closed} />);
 
       const agentImageHeader = screen.getByRole("columnheader", { name: "Agent Image" });
       expect(agentImageHeader.className).toContain("w-48");
@@ -116,25 +119,11 @@ describe("RepoGroupsTab", () => {
 
   describe("empty state", () => {
     it("renders the empty-state message when there are no groups", () => {
-      renderWithProviders(<RepoGroupsTab />);
+      renderWithProviders(<RepoGroupsTab {...closed} />);
 
       expect(
         screen.getByText(/no repo groups yet/i),
       ).toBeInTheDocument();
-    });
-
-    it("renders the New Group button for org-admins", () => {
-      renderWithProviders(<RepoGroupsTab />);
-
-      expect(screen.getByRole("button", { name: /new group/i })).toBeInTheDocument();
-    });
-
-    it("does not render the New Group button for viewers", () => {
-      mockUseAuth.mockReturnValue({ ...baseAuth, role: "viewer" });
-
-      renderWithProviders(<RepoGroupsTab />);
-
-      expect(screen.queryByRole("button", { name: /new group/i })).not.toBeInTheDocument();
     });
   });
 
@@ -142,7 +131,7 @@ describe("RepoGroupsTab", () => {
     it("renders skeleton rows while loading", () => {
       mockUseRepoGroups.mockReturnValue({ data: undefined, isLoading: true });
 
-      renderWithProviders(<RepoGroupsTab />);
+      renderWithProviders(<RepoGroupsTab {...closed} />);
 
       // The skeleton renders 3 rows; each row contains skeleton elements.
       const skeletons = document.querySelectorAll("[class*='skeleton'], [data-slot='skeleton']");
@@ -153,7 +142,7 @@ describe("RepoGroupsTab", () => {
     it("does not show the empty-state message while loading", () => {
       mockUseRepoGroups.mockReturnValue({ data: undefined, isLoading: true });
 
-      renderWithProviders(<RepoGroupsTab />);
+      renderWithProviders(<RepoGroupsTab {...closed} />);
 
       expect(screen.queryByText(/no repo groups yet/i)).not.toBeInTheDocument();
     });
@@ -167,7 +156,7 @@ describe("RepoGroupsTab", () => {
       ];
       mockUseRepoGroups.mockReturnValue({ data: groups, isLoading: false });
 
-      renderWithProviders(<RepoGroupsTab />);
+      renderWithProviders(<RepoGroupsTab {...closed} />);
 
       expect(screen.getByText("group-alpha")).toBeInTheDocument();
       expect(screen.getByText("group-beta")).toBeInTheDocument();
@@ -179,7 +168,7 @@ describe("RepoGroupsTab", () => {
         isLoading: false,
       });
 
-      renderWithProviders(<RepoGroupsTab />);
+      renderWithProviders(<RepoGroupsTab {...closed} />);
 
       expect(screen.getByText("ghcr.io/example/agent:latest")).toBeInTheDocument();
     });
@@ -190,7 +179,7 @@ describe("RepoGroupsTab", () => {
         isLoading: false,
       });
 
-      renderWithProviders(<RepoGroupsTab />);
+      renderWithProviders(<RepoGroupsTab {...closed} />);
 
       // The member toggle shows the count.
       expect(screen.getByText(/2 repos/i)).toBeInTheDocument();
@@ -203,7 +192,7 @@ describe("RepoGroupsTab", () => {
         isLoading: false,
       });
 
-      renderWithProviders(<RepoGroupsTab />);
+      renderWithProviders(<RepoGroupsTab {...closed} />);
 
       const toggle = screen.getByRole("button", { name: /expand my-group members/i });
       await user.click(toggle);
@@ -219,7 +208,7 @@ describe("RepoGroupsTab", () => {
         isLoading: false,
       });
 
-      renderWithProviders(<RepoGroupsTab />);
+      renderWithProviders(<RepoGroupsTab {...closed} />);
 
       expect(
         screen.getByTestId("repo-group-edit-button"),
@@ -235,7 +224,7 @@ describe("RepoGroupsTab", () => {
       const user = userEvent.setup();
       mockUseRepoGroups.mockReturnValue({ data: [makeGroup()], isLoading: false });
 
-      renderWithProviders(<RepoGroupsTab />);
+      renderWithProviders(<RepoGroupsTab {...closed} />);
       await user.click(screen.getByTestId("repo-group-delete-button"));
 
       expect(screen.getByTestId("delete-repo-group-confirm")).toHaveTextContent("Delete");
@@ -244,21 +233,56 @@ describe("RepoGroupsTab", () => {
   });
 
   describe("New Group dialog", () => {
-    it("opens the create dialog when New Group is clicked", async () => {
+    it("opens its create dialog when told to, and reports a close", async () => {
       const user = userEvent.setup();
-      renderWithProviders(<RepoGroupsTab />);
-
-      await user.click(screen.getByRole("button", { name: /new group/i }));
+      const onCreateOpenChange = vi.fn();
+      renderWithProviders(<RepoGroupsTab createOpen onCreateOpenChange={onCreateOpenChange} />);
 
       expect(screen.getByRole("dialog")).toBeInTheDocument();
       expect(screen.getByText("New Repo Group")).toBeInTheDocument();
+
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(onCreateOpenChange).toHaveBeenCalledWith(false));
+    });
+
+    it("keeps its dialog shut while createOpen is false", () => {
+      renderWithProviders(<RepoGroupsTab {...closed} />);
+
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("row actions", () => {
+    it("each row's actions say which group they act on", () => {
+      mockUseRepoGroups.mockReturnValue({
+        data: [makeGroup({ id: "g1", name: "group-alpha" }), makeGroup({ id: "g2", name: "group-beta" })],
+        isLoading: false,
+      });
+      renderWithProviders(<RepoGroupsTab {...closed} />);
+
+      expect(screen.getByRole("button", { name: "Edit group-alpha" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Delete group-alpha" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Edit group-beta" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Delete group-beta" })).toBeInTheDocument();
+    });
+
+    it("an expanded drill-down sits on the well tint", async () => {
+      const user = userEvent.setup();
+      mockUseRepoGroups.mockReturnValue({ data: [makeGroup()], isLoading: false });
+      renderWithProviders(<RepoGroupsTab {...closed} />);
+
+      await user.click(screen.getByRole("button", { name: /expand my-group members/i }));
+
+      const cell = screen.getByText("repo-one").closest("td")!;
+      expect(cell).toHaveClass("bg-well");
+      expect(cell).not.toHaveClass("bg-muted/30");
     });
   });
 
   describe("error state", () => {
     it("says the load failed, with Retry, and never the empty copy", () => {
       mockUseRepoGroups.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch: vi.fn() });
-      renderWithProviders(<RepoGroupsTab />);
+      renderWithProviders(<RepoGroupsTab {...closed} />);
 
       expect(screen.getByText("Failed to load repo groups.")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();

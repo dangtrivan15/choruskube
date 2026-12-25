@@ -30,6 +30,11 @@ export default function SortDropdown({
   onSort,
 }: SortDropdownProps) {
   const value = currentSort ? sortKey(currentSort) : "default";
+  // The Root's `items` give the trigger its label; without them it shows the raw value ("name,asc").
+  const items = [
+    { value: "default", label: "Default sort" },
+    ...options.map((opt) => ({ value: sortKey(opt), label: opt.label })),
+  ];
 
   function handleChange(val: string | null) {
     if (!val || val === "default") {
@@ -41,19 +46,17 @@ export default function SortDropdown({
   }
 
   return (
-    <Select value={value} onValueChange={handleChange}>
-      {/* Labelled and test-id'd because the trigger's only content is `SelectValue`, which Base UI
-          leaves empty until the popup has mounted — so it has no accessible name of its own, and a
-          toolbar with a second Select next to it has nothing to tell them apart by. */}
+    <Select value={value} onValueChange={handleChange} items={items}>
+      {/* The trigger's text is the chosen order, not what it does, and a toolbar may hold a second
+          Select beside it, so it carries its own name and test id. */}
       <SelectTrigger data-testid="sort-dropdown" aria-label="Sort" className="w-auto gap-1.5">
         <ArrowUpDown className="size-3.5" />
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value="default">Default sort</SelectItem>
-        {options.map((opt) => (
-          <SelectItem key={sortKey(opt)} value={sortKey(opt)}>
-            {opt.label}
+        {items.map((item) => (
+          <SelectItem key={item.value} value={item.value}>
+            {item.label}
           </SelectItem>
         ))}
       </SelectContent>

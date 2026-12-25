@@ -1,24 +1,19 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { formatDistanceToNow } from "date-fns";
-import {
-  CheckCircle,
-  Clock,
-  ExternalLink,
-  Maximize2,
-} from "lucide-react";
+import { CheckCircle, Maximize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import DecisionButtons, { LEGACY_DECISION_OPTIONS } from "@/components/runs/DecisionButtons";
-import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
+import { MetaLine } from "@/components/ui/MetaLine";
+import { PagedList } from "@/components/ui/PagedList";
+import { RelativeTime } from "@/components/ui/RelativeTime";
 import TruncatedText from "@/components/ui/TruncatedText";
-import Pagination from "@/components/ui/Pagination";
 import SortDropdown from "@/components/ui/SortDropdown";
-import { ListState, listStatus } from "@/components/ui/ListState";
+import { listStatus } from "@/components/ui/ListState";
+import { usePageEnter } from "@/hooks/usePageEnter";
 import { usePendingGates, useSignalFromDashboard } from "@/hooks/usePendingGates";
 import { usePermission } from "@/hooks/usePermission";
 import PredecessorOutputDialog from "@/components/runs/PredecessorOutputDialog";
@@ -35,6 +30,9 @@ import { useRefetchOnRoadmapEvents } from "@/hooks/useStoryRuns";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
 import { isEscalationGate, MAX_GATE_FEEDBACK_LENGTH } from "@/lib/decisions";
+import { enterStyle } from "@/lib/motion";
+import { formatNodeLabel } from "@/lib/nodeLabel";
+import { gateRunTitle } from "@/lib/runTitle";
 import type { PendingGateResponse, SortParam, PaginationParams, RoadmapCandidatesDocument } from "@/lib/types";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 
@@ -51,56 +49,57 @@ export default function ApprovalsPage() {
   const { data: pageData, isLoading, isError, refetch } = usePendingGates(pagination);
   const gates = pageData?.content;
   useRefetchOnRoadmapEvents(["pending-gates"], gates?.some((g) => g.storyTaskDeletions != null) ?? false);
+  const status = listStatus({ isLoading, isError, data: pageData }, gates?.length === 0);
+  const pageEnter = usePageEnter(status !== "loading");
 
   return (
-    <PageShell>
-      <PageHeader title="Approvals" data-testid="approvals-heading">
-        {gates && gates.length > 0 && (
-          <Badge data-testid="approvals-pending-badge" variant="outline" className="text-muted-foreground">
-            {pageData?.totalElements ?? gates.length} pending
-          </Badge>
-        )}
-        <SortDropdown options={SORT_OPTIONS} currentSort={sort} onSort={setSort} />
-      </PageHeader>
-
-      <ListState
-        status={listStatus({ isLoading, isError, data: pageData }, gates?.length === 0)}
-        loading={
-          <div className="space-y-4">
-            {[1, 2, 3].map((i) => (
-              <Skeleton key={i} className="h-48 w-full rounded-lg" />
-            ))}
+    <PageShell fill {...pageEnter}>
+      <PageHeader
+        title="Approvals"
+        data-testid="approvals-heading"
+        enterIndex={0}
+        toolbar={
+          <div className="ml-auto">
+            <SortDropdown
+              options={SORT_OPTIONS}
+              currentSort={sort}
+              onSort={(s) => {
+                setSort(s);
+                setPage(0);
+              }}
+            />
           </div>
         }
+      />
+
+      <PagedList
+        data-testid="approvals-list"
+        className="space-y-4"
+        status={status}
+        loading={[1, 2, 3].map((i) => (
+          <Skeleton key={i} className="h-48 w-full rounded-lg" />
+        ))}
         error="Failed to load pending approvals. Please try again."
         onRetry={() => refetch()}
         empty={{
-          icon: <CheckCircle className="h-10 w-10" />,
+          icon: <CheckCircle className="size-10" />,
           title: "No pending approvals",
           description: "All human gates have been resolved.",
         }}
+        page={pageData}
+        onPageChange={setPage}
       >
-        {gates && gates.length > 0 && (
-          <div className="space-y-4">
-            {gates.map((gate) => (
-              <GateCard key={gate.nodeExecutionId} gate={gate} />
-            ))}
-          </div>
-        )}
-      </ListState>
-
-      {pageData && (
-        <Pagination
-          page={pageData.number}
-          totalPages={pageData.totalPages}
-          onPageChange={setPage}
-        />
-      )}
+        {/* Keyed by gate, never by position, and GateCard stays a module-level component: either slip
+            loses or misplaces a card's typed feedback, open outputs and edited breakdown on a refetch. */}
+        {gates?.map((g, i) => (
+          <GateCard key={g.nodeExecutionId} gate={g} enterIndex={1 + i} />
+        ))}
+      </PagedList>
     </PageShell>
   );
 }
 
-function GateCard({ gate }: { gate: PendingGateResponse }) {
+function GateCard({ gate, enterIndex }: { gate: PendingGateResponse; enterIndex: number }) {
   const [feedback, setFeedback] = useState("");
   const [outputExpanded, setOutputExpanded] = useState(false);
   const [expandedPredIdx, setExpandedPredIdx] = useState<number | null>(null);
@@ -145,42 +144,29 @@ function GateCard({ gate }: { gate: PendingGateResponse }) {
     );
   }
 
-  const waitingDuration = gate.waitingSince
-    ? formatDistanceToNow(new Date(gate.waitingSince), { addSuffix: false })
-    : null;
-
   return (
-    <Card data-testid="gate-card" className="p-4">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <TruncatedText as="h3" className="text-sm font-semibold">{gate.nodeLabel}</TruncatedText>
-            <Badge variant="outline" className="shrink-0">
-              Iteration {gate.iteration}
-            </Badge>
-          </div>
-          <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-            <TruncatedText>{gate.runName}</TruncatedText>
-            <span>&middot;</span>
-            <Link
-              to={`/runs/${gate.runId}`}
-              className="inline-flex items-center gap-1 text-primary hover:underline"
-            >
-              View Run
-              <ExternalLink className="h-3 w-3" />
-            </Link>
-          </div>
-        </div>
-        {waitingDuration && (
-          <div className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-            <Clock className="h-3.5 w-3.5" />
-            <span>Waiting {waitingDuration}</span>
-          </div>
-        )}
+    <Card
+      data-testid="gate-card"
+      data-node-label={gate.nodeLabel}
+      className="motion-enter space-y-4 p-4"
+      style={enterStyle(enterIndex)}
+    >
+      <div className="space-y-1">
+        <SectionHeading as="h2" variant="title" data-testid="gate-card-title">
+          {formatNodeLabel(gate.nodeLabel)}
+        </SectionHeading>
+        <MetaLine data-testid="gate-card-meta">
+          <Link
+            to={`/runs/${gate.runId}`}
+            data-testid="gate-card-run-link"
+            className="min-w-0 text-primary underline underline-offset-2"
+          >
+            <TruncatedText>{gateRunTitle(gate)}</TruncatedText>
+          </Link>
+          {gate.iteration > 1 && <span>iteration {gate.iteration}</span>}
+          {gate.waitingSince && <RelativeTime date={gate.waitingSince} prefix="waiting" addSuffix={false} />}
+        </MetaLine>
       </div>
-
-      <Separator className="my-3" />
 
       {isEscalation ? (
         <EscalationGatePanel
@@ -199,71 +185,59 @@ function GateCard({ gate }: { gate: PendingGateResponse }) {
           <StoryTaskDeletionList deletions={gate.storyTaskDeletions} />
           <StoryTaskBlockerCallout blockers={gate.storyTaskBlockers} />
 
-          {/* Predecessor outputs */}
           {gate.predecessorOutputs.length > 0 && (
-            <>
-              <div className="space-y-2">
-                <SectionHeading as="h4" expanded={outputExpanded} onExpandedChange={setOutputExpanded}>
-                  Previous Step Output ({gate.predecessorOutputs.length})
-                </SectionHeading>
-                {outputExpanded &&
-                  gate.predecessorOutputs.map((pred, i) => (
-                    <div key={pred.templateNodeId} className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium text-muted-foreground">{pred.label}</span>
-                        {pred.result && (
-                          <Button
-                            variant="ghost"
-                            size="icon-xs"
-                            onClick={() => setExpandedPredIdx(i)}
-                            aria-label="Expand predecessor output"
-                          >
-                            <Maximize2 className="h-3.5 w-3.5" />
-                          </Button>
-                        )}
-                      </div>
-                      {pred.result ? (
-                        <>
-                          <MarkdownViewer content={pred.result} maxHeight="max-h-48" />
-                          <PredecessorOutputDialog
-                            nodeLabel={pred.label}
-                            resultContent={pred.result}
-                            open={expandedPredIdx === i}
-                            onOpenChange={(open) => {
-                              if (!open) setExpandedPredIdx(null);
-                            }}
-                          />
-                        </>
-                      ) : (
-                        <p className="text-xs italic text-muted-foreground">No output available</p>
-                      )}
-                      {pred.nodeExecutionId && gate.requiredArtifacts == null && (
-                        <ArtifactBrowser runId={gate.runId} execId={pred.nodeExecutionId} />
+            <div className="space-y-2">
+              <SectionHeading as="h3" expanded={outputExpanded} onExpandedChange={setOutputExpanded}>
+                Previous Step Output ({gate.predecessorOutputs.length})
+              </SectionHeading>
+              {outputExpanded &&
+                gate.predecessorOutputs.map((pred, i) => (
+                  <div key={pred.templateNodeId} className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-muted-foreground">{pred.label}</span>
+                      {pred.result && (
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={() => setExpandedPredIdx(i)}
+                          aria-label="Expand predecessor output"
+                        >
+                          <Maximize2 className="size-3.5" />
+                        </Button>
                       )}
                     </div>
-                  ))}
-              </div>
-              <Separator className="my-3" />
-            </>
+                    {pred.result ? (
+                      <>
+                        <MarkdownViewer content={pred.result} maxHeight="max-h-48" headingLevel={4} />
+                        <PredecessorOutputDialog
+                          nodeLabel={pred.label}
+                          resultContent={pred.result}
+                          open={expandedPredIdx === i}
+                          onOpenChange={(open) => {
+                            if (!open) setExpandedPredIdx(null);
+                          }}
+                        />
+                      </>
+                    ) : (
+                      <p className="text-xs italic text-muted-foreground">No output available</p>
+                    )}
+                    {pred.nodeExecutionId && gate.requiredArtifacts == null && (
+                      <ArtifactBrowser runId={gate.runId} execId={pred.nodeExecutionId} />
+                    )}
+                  </div>
+                ))}
+            </div>
           )}
 
           {gate.requiredArtifacts != null && gate.requiredArtifacts.length > 0 && (
-            <>
-              <ArtifactList runId={gate.runId} groups={gate.requiredArtifacts} />
-              <Separator className="my-3" />
-            </>
+            <ArtifactList runId={gate.runId} groups={gate.requiredArtifacts} />
           )}
 
           {gate.candidateBreakdown != null && (
-            <>
-              <RoadmapCandidateReview value={editedCandidates} onChange={setEditedCandidates} />
-              <Separator className="my-3" />
-            </>
+            <RoadmapCandidateReview value={editedCandidates} onChange={setEditedCandidates} />
           )}
         </>
       )}
-
-      <Separator className="my-3" />
 
       {/* Feedback + Actions */}
       {!isEscalation && canOperate && (

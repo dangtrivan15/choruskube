@@ -29,7 +29,9 @@ export class RoadmapCandidateGatePage {
 
   /** Scopes to the single gate card matching the given run name or node label. */
   card(nodeLabelOrRunName: string): Locator {
-    return this.gateCards.filter({ hasText: nodeLabelOrRunName });
+    return this.gateCards
+      .filter({ hasText: nodeLabelOrRunName })
+      .or(this.gateCards.and(this.page.locator(`[data-node-label="${nodeLabelOrRunName}"]`)));
   }
 
   /**
@@ -80,7 +82,7 @@ export class RoadmapCandidateGatePage {
    * colliding with the `heading` field above, which is the Approvals page's own h1.
    */
   breakdownHeading(card: Locator): Locator {
-    return this.breakdown(card).locator("h4");
+    return this.breakdown(card).locator("h3");
   }
 
   /** Every "Existing epic/story/task" badge in the card (same testid at all three levels). */

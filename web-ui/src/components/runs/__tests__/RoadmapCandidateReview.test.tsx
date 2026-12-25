@@ -21,6 +21,18 @@ describe("RoadmapCandidateReview", () => {
     expect(screen.queryByTestId("mock-breakdown")).not.toBeInTheDocument();
   });
 
+  it("the view switch is one pressed-state track, on the graph by default", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<RoadmapCandidateReview value={doc} onChange={vi.fn()} />);
+    expect(screen.getByRole("group", { name: "Proposal view" })).toBeInTheDocument();
+    expect(screen.getByTestId("candidate-view-graph")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("candidate-view-cards")).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(screen.getByTestId("candidate-view-cards"));
+    expect(screen.getByTestId("candidate-view-cards")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("candidate-view-graph")).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("switches to the card breakdown and back", async () => {
     const user = userEvent.setup();
     renderWithProviders(<RoadmapCandidateReview value={doc} onChange={vi.fn()} />);

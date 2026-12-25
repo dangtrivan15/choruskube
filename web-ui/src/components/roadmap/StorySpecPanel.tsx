@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { formatDistanceToNow } from "date-fns";
+import { RelativeTime } from "@/components/ui/RelativeTime";
 import { Skeleton } from "@/components/ui/skeleton";
 import EmptyState from "@/components/ui/EmptyState";
 import ErrorAlert from "@/components/ui/ErrorAlert";
@@ -93,7 +93,7 @@ export default function StorySpecPanel({ story }: StorySpecPanelProps) {
       {shown && !shownLoading && (
         <div className="space-y-2">
           <p className="text-xs text-muted-foreground">
-            v{shown.version} approved {formatDistanceToNow(new Date(shown.approvedAt), { addSuffix: true })}
+            v{shown.version} approved <RelativeTime date={shown.approvedAt} />
             {shown.runId && (
               <>
                 {" · "}

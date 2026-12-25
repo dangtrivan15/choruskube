@@ -5,22 +5,27 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.choruskube.core.dto.RunResponse;
+import com.choruskube.core.dto.RunStorySummary;
 import com.choruskube.core.dto.RunSummary;
 import com.choruskube.core.dto.SoftwareProjectRef;
+import com.choruskube.core.model.Epic;
 import com.choruskube.core.model.GitRepo;
 import com.choruskube.core.model.RepoGroup;
+import com.choruskube.core.model.Story;
 import com.choruskube.core.model.Task;
 import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.WorkItemStatus;
 import com.choruskube.core.model.enums.WorkflowRunStatus;
 import com.choruskube.core.repository.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
@@ -174,6 +179,21 @@ class RunServiceSoftwareProjectDisplayTest {
         return t;
     }
 
+    private Story makeStory(UUID id, String title, UUID epicId) {
+        Story story = new Story();
+        story.setId(id);
+        story.setTitle(title);
+        story.setEpicId(epicId);
+        return story;
+    }
+
+    private Epic makeEpic(UUID id, String title) {
+        Epic epic = new Epic();
+        epic.setId(id);
+        epic.setTitle(title);
+        return epic;
+    }
+
     @SuppressWarnings("unchecked")
     private Page<WorkflowRun> stubListRuns(List<WorkflowRun> runs) {
         Page<WorkflowRun> pageResult = new PageImpl<>(runs, PageRequest.of(0, 20), runs.size());
@@ -278,6 +298,8 @@ class RunServiceSoftwareProjectDisplayTest {
         Page<RunSummary> result = service.listRuns(null, null, PageRequest.of(0, 20));
 
         assertThat(result.getContent().get(0).softwareProject()).isNull();
+        assertThat(result.getContent().get(0).story()).isNull();
+        verifyNoInteractions(storyRepo, epicRepo);
     }
 
     // -------------------------------------------------------------------------
@@ -353,6 +375,46 @@ class RunServiceSoftwareProjectDisplayTest {
                 .findFirst()
                 .orElseThrow();
         assertThat(summary3.softwareProject()).isNull();
+    }
+
+    // -------------------------------------------------------------------------
+    // listRuns() — the Story of a run with a Story and no Task
+    // -------------------------------------------------------------------------
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void listRuns_namesStoriesWithOneFetchEach() {
+        UUID s1 = UUID.randomUUID();
+        UUID s2 = UUID.randomUUID();
+        UUID s3 = UUID.randomUUID();
+        UUID e1 = UUID.randomUUID();
+        UUID goneEpic = UUID.randomUUID();
+
+        WorkflowRun run1 = makeRun(UUID.randomUUID(), "{}");
+        run1.setStoryId(s1);
+        WorkflowRun run2 = makeRun(UUID.randomUUID(), "{}");
+        run2.setStoryId(s2);
+        WorkflowRun run3 = makeRun(UUID.randomUUID(), "{}");
+        run3.setStoryId(s3);
+        run3.setTaskId(UUID.randomUUID());
+
+        stubListRuns(List.of(run1, run2, run3));
+        when(storyRepo.findAllById(anyCollection()))
+                .thenReturn(List.of(makeStory(s1, "Story one", e1), makeStory(s2, "Story two", goneEpic)));
+        when(epicRepo.findAllById(anyCollection())).thenReturn(List.of(makeEpic(e1, "Epic one")));
+
+        List<RunSummary> result =
+                service.listRuns(null, null, PageRequest.of(0, 20)).getContent();
+
+        ArgumentCaptor<Collection<UUID>> storyIds = ArgumentCaptor.forClass(Collection.class);
+        verify(storyRepo, times(1)).findAllById(storyIds.capture());
+        assertThat(storyIds.getValue()).containsExactlyInAnyOrder(s1, s2);
+        ArgumentCaptor<Collection<UUID>> epicIds = ArgumentCaptor.forClass(Collection.class);
+        verify(epicRepo, times(1)).findAllById(epicIds.capture());
+        assertThat(epicIds.getValue()).containsExactlyInAnyOrder(e1, goneEpic);
+        assertThat(result)
+                .extracting(RunSummary::story)
+                .containsExactly(new RunStorySummary(s1, "Story one", e1, "Epic one"), null, null);
     }
 
     // -------------------------------------------------------------------------

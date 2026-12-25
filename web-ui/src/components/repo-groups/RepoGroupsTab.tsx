@@ -1,6 +1,5 @@
 import { Fragment, useState } from "react";
-import { formatDistanceToNow } from "date-fns";
-import { Trash2, Plus, ChevronDown, ChevronRight, Pencil } from "lucide-react";
+import { Trash2, ChevronDown, ChevronRight, Pencil } from "lucide-react";
 import { useGitRepos } from "@/hooks/useGitRepos";
 import {
   useRepoGroups,
@@ -29,6 +28,7 @@ import {
 } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import Authorized from "@/components/Authorized";
+import { RelativeTime } from "@/components/ui/RelativeTime";
 import { repoDisplayName } from "@/lib/utils";
 import RepoGroupForm from "@/components/repo-groups/RepoGroupForm";
 import EditRepoGroupDialog from "@/components/repo-groups/EditRepoGroupDialog";
@@ -36,17 +36,17 @@ import { apiErrorMessage } from "@/lib/api";
 import type { RepoGroup, RepoGroupRequest } from "@/lib/types";
 
 /**
- * Repo Groups tab body for the Software Projects page. Lists existing groups,
- * exposes a "+ New Group" CTA that opens a dialog wrapping {@link RepoGroupForm},
- * and supports per-row edit (via {@link EditRepoGroupDialog}) and delete with
- * confirmation dialogs.
- *
- * Data sources:
- *  - {@code useRepoGroups()} — paginated-or-not list of groups in the active org
- *  - {@code useGitRepos({ size: 100 })} — multi-select source for the create form,
- *    pulling a single large page rather than paginating.
+ * Repo Groups tab body for the Software Projects page. Lists groups with per-row edit and
+ * delete; the page's title row holds "New Group" and drives the create dialog through
+ * `createOpen`. The create form's repo choices come from one large `useGitRepos` page.
  */
-export default function RepoGroupsTab() {
+export default function RepoGroupsTab({
+  createOpen,
+  onCreateOpenChange,
+}: {
+  createOpen: boolean;
+  onCreateOpenChange: (open: boolean) => void;
+}) {
   const { data: groups, isLoading, isError, refetch } = useRepoGroups();
   const { data: reposPage } = useGitRepos({ size: 100 });
   const repos = reposPage?.content ?? [];
@@ -58,7 +58,6 @@ export default function RepoGroupsTab() {
   const createMut = useCreateRepoGroup();
   const deleteMut = useDeleteRepoGroup();
 
-  const [createOpen, setCreateOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<RepoGroup | null>(null);
   const [deletingGroup, setDeletingGroup] = useState<RepoGroup | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
@@ -79,12 +78,12 @@ export default function RepoGroupsTab() {
 
   function handleCreate(body: RepoGroupRequest) {
     createMut.mutate(body, {
-      onSuccess: () => setCreateOpen(false),
+      onSuccess: () => onCreateOpenChange(false),
     });
   }
 
   function handleCreateOpenChange(open: boolean) {
-    setCreateOpen(open);
+    onCreateOpenChange(open);
     if (!open) createMut.reset();
   }
 
@@ -97,15 +96,6 @@ export default function RepoGroupsTab() {
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
-        <Authorized require="canOperate">
-          <Button onClick={() => setCreateOpen(true)}>
-            <Plus className="size-4" />
-            New Group
-          </Button>
-        </Authorized>
-      </div>
-
       <Table className="table-fixed">
         <TableHeader>
           <TableRow>
@@ -156,26 +146,28 @@ export default function RepoGroupsTab() {
                     <TruncatedText>{g.agentImage ?? "—"}</TruncatedText>
                   </TableCell>
                   <TableCell className="hidden text-muted-foreground md:table-cell">
-                    {formatDistanceToNow(new Date(g.createdAt), { addSuffix: true })}
+                    <RelativeTime date={g.createdAt} />
                   </TableCell>
                   <TableCell>
                     <Authorized require="canAdmin">
                       <div className="flex gap-1">
                         <Button
                           data-testid="repo-group-edit-button"
+                          aria-label={`Edit ${g.name}`}
                           variant="ghost"
                           size="icon"
                           onClick={() => setEditingGroup(g)}
                         >
-                          <Pencil className="size-4" />
+                          <Pencil aria-hidden className="size-4" />
                         </Button>
                         <Button
                           data-testid="repo-group-delete-button"
+                          aria-label={`Delete ${g.name}`}
                           variant="ghost"
                           size="icon"
                           onClick={() => setDeletingGroup(g)}
                         >
-                          <Trash2 className="size-4" />
+                          <Trash2 aria-hidden className="size-4" />
                         </Button>
                       </div>
                     </Authorized>
@@ -183,10 +175,7 @@ export default function RepoGroupsTab() {
                 </TableRow>
                 {isExpanded && (
                   <TableRow className="hover:bg-transparent">
-                    <TableCell
-                      colSpan={5}
-                      className="bg-muted/30 py-3"
-                    >
+                    <TableCell colSpan={5} className="bg-well py-3">
                       <ul className="ml-12 space-y-1 font-mono text-sm text-muted-foreground">
                         {g.members.map((m) => (
                           <li key={m.gitRepoId}>

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, within, waitFor } from "@testing-library/react";
+import { fireEvent, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import AutopilotPage from "@/pages/AutopilotPage";
@@ -82,6 +82,8 @@ describe("AutopilotPage", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    fireEvent.pointerDown(document);
+    mockUseAutopilot.mockReset();
     engageMutate = vi.fn();
     disengageMutate = vi.fn();
     updateMutate = vi.fn();
@@ -203,10 +205,10 @@ describe("AutopilotPage", () => {
     expect(screen.getByTestId("autopilot-next-up")).toHaveTextContent("Next task");
     const awaitingYou = screen.getByTestId("autopilot-awaiting-you");
     expect(awaitingYou).toHaveTextContent("Parked task");
-    expect(awaitingYou).toHaveTextContent("awaiting_human");
+    expect(awaitingYou).toHaveTextContent("awaiting human");
     const needsAttention = screen.getByTestId("autopilot-needs-attention");
     expect(needsAttention).toHaveTextContent("Failed task");
-    expect(needsAttention).toHaveTextContent("awaiting_retry");
+    expect(needsAttention).toHaveTextContent("awaiting retry");
   });
 
   it("hovering a long task reference shows its full title", async () => {
@@ -571,5 +573,140 @@ describe("AutopilotPage", () => {
     await user.click(screen.getByTestId("autopilot-tick"));
 
     expect(tickMutate).toHaveBeenCalled();
+  });
+
+  describe("the page's shape", () => {
+    const enterIndex = (el: Element) => (el as HTMLElement).style.getPropertyValue("--enter-i");
+    const loaded = (overrides: Partial<AutopilotStatus> = {}) => ({
+      data: makeStatus(overrides),
+      isLoading: false,
+      isError: false,
+    });
+
+    it("what waits on a person comes first", () => {
+      mockUseAutopilot.mockReturnValue(loaded());
+      renderWithProviders(<AutopilotPage />);
+
+      expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+        "Needs attention",
+        "Awaiting you",
+        "Held — waiting on you",
+        "Why idle",
+        "Next up",
+        "Configuration",
+      ]);
+    });
+
+    it("the facts sit on one meta line under the title, each read as one sentence", () => {
+      mockUseAutopilot.mockReturnValue(
+        loaded({ inFlight: 2, maxParallel: 3, slots: 1, awaitingHuman: 2, maxAwaitingHuman: 5 }),
+      );
+      renderWithProviders(<AutopilotPage />);
+
+      const inFlight = screen.getByTestId("autopilot-in-flight");
+      expect(inFlight.textContent).toBe("2 of 3 slot(s) in use — 1 free");
+      expect(screen.getByTestId("autopilot-awaiting-human").textContent).toBe("2 awaiting human of 5");
+      const meta = screen.getByTestId("autopilot-meta");
+      expect(meta).toHaveAttribute("data-slot", "meta-line");
+      expect(meta).toContainElement(inFlight);
+      expect(document.querySelector('[data-slot="page-header-meta"]')).toContainElement(meta);
+    });
+
+    it("failures and the last tick join the meta line, the tick as a live time", () => {
+      const lastTickAt = new Date(Date.now() - 2 * 60_000).toISOString();
+      mockUseAutopilot.mockReturnValue(loaded({ consecutiveFailures: 2, lastTickAt }));
+      renderWithProviders(<AutopilotPage />);
+
+      const meta = screen.getByTestId("autopilot-meta");
+      expect(within(meta).getByText("2 consecutive failure(s)")).toBeInTheDocument();
+      const time = meta.querySelector("time")!;
+      expect(time.textContent).toBe("last tick 2 minutes ago");
+      expect(time).toHaveAttribute("dateTime", lastTickAt);
+    });
+
+    it("with no failures and no tick yet, the meta line holds only the two counts", () => {
+      mockUseAutopilot.mockReturnValue(loaded({ consecutiveFailures: 0, lastTickAt: null }));
+      renderWithProviders(<AutopilotPage />);
+
+      expect(within(screen.getByTestId("autopilot-meta")).getAllByRole("listitem")).toHaveLength(2);
+      expect(screen.queryByText(/last tick/i)).not.toBeInTheDocument();
+    });
+
+    it("Run tick sits beside the toggle on the title row", () => {
+      mockUseAutopilot.mockReturnValue(loaded());
+      renderWithProviders(<AutopilotPage />);
+
+      const row = document.querySelector<HTMLElement>('[data-slot="page-header-row"]')!;
+      const tick = within(row).getByTestId("autopilot-tick");
+      const toggle = within(row).getByTestId("autopilot-toggle");
+      expect(tick.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("a ref's status reads in words, one space after its title", () => {
+      mockUseAutopilot.mockReturnValue(
+        loaded({ awaitingYou: [taskRef({ taskId: "t-2", title: "Parked task", runId: "run-1", status: "awaiting_human" })] }),
+      );
+      renderWithProviders(<AutopilotPage />);
+
+      const row = within(screen.getByTestId("autopilot-awaiting-you")).getByRole("listitem");
+      expect(row).toHaveAttribute("data-slot", "list-row");
+      expect(row.textContent).toContain("Parked task awaiting human");
+      expect(within(row).getByRole("link", { name: "Parked task" })).toHaveClass("min-w-0", "flex-1");
+    });
+
+    it("a ref with nowhere to go reads as plain text in the link's place (guard against an unlinked title losing its truncating width)", () => {
+      mockUseAutopilot.mockReturnValue(loaded({ nextUp: [taskRef({ taskId: null, title: "Orphan task" })] }));
+      renderWithProviders(<AutopilotPage />);
+
+      const list = screen.getByTestId("autopilot-next-up");
+      expect(within(list).queryByRole("link")).not.toBeInTheDocument();
+      expect(within(list).getByText("Orphan task")).toHaveClass("min-w-0", "flex-1");
+    });
+
+    it("no section is a box", () => {
+      mockUseAutopilot.mockReturnValue(
+        loaded({
+          nextUp: [taskRef({ taskId: "t-1" })],
+          awaitingYou: [taskRef({ taskId: "t-2", runId: "run-2", status: "awaiting_human" })],
+          needsAttention: [taskRef({ taskId: "t-3", runId: "run-3", status: "awaiting_retry" })],
+          heldTasks: [taskRef({ taskId: "t-4", runId: "run-4", status: "cancelled" })],
+        }),
+      );
+      renderWithProviders(<AutopilotPage />);
+
+      expect(document.querySelector('[data-slot="card"]')).toBeNull();
+    });
+
+    it("loading then loaded keeps its hooks in order on one mounted page", () => {
+      mockUseAutopilot.mockReturnValue({ data: undefined, isLoading: true, isError: false });
+      const { rerender } = renderWithProviders(<AutopilotPage />);
+      const shell = document.querySelector('[data-slot="page-shell"]')!;
+      expect(shell).toHaveAttribute("data-page-enter", "rise");
+      const header = shell.firstElementChild;
+      expect(header).toHaveClass("motion-enter");
+
+      mockUseAutopilot.mockReturnValue(loaded());
+      expect(() => rerender(<AutopilotPage />)).not.toThrow();
+      expect(screen.getByTestId("autopilot-toggle")).toBeInTheDocument();
+      expect(document.querySelector('[data-slot="page-shell"]')).toBe(shell);
+      // The header that rose while loading is the one shown loaded, so it neither rises again nor blinks.
+      expect(shell.firstElementChild).toBe(header);
+      expect(header).toHaveClass("motion-enter");
+    });
+
+    it("the page rises: the header at 0, the banner at 1, then sections", () => {
+      mockUseAutopilot.mockReturnValue(loaded({ engaged: false, disengagedReason: "3 consecutive failures" }));
+      renderWithProviders(<AutopilotPage />);
+
+      const header = screen.getByRole("heading", { level: 1, name: "Autopilot" }).closest('[data-slot="page-header"]')!;
+      expect(header).toHaveClass("motion-enter");
+      expect(enterIndex(header)).toBe("0");
+      const banner = screen.getByTestId("autopilot-disengaged-banner").parentElement!;
+      expect(banner).toHaveClass("motion-enter");
+      expect(enterIndex(banner)).toBe("1");
+      const sections = [...document.querySelectorAll('[data-slot="page-shell"] > section')];
+      expect(sections.map(enterIndex)).toEqual(["2", "3", "4", "5", "6", "7"]);
+      sections.forEach((s) => expect(s).toHaveClass("motion-enter"));
+    });
   });
 });

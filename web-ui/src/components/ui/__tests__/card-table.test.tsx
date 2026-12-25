@@ -48,6 +48,19 @@ describe("TableRow", () => {
     expect(tokens).not.toContain("data-[state=selected]:bg-wash-strong");
     expect(tokens).not.toContain("border-b");
   });
+
+  it("the wash switches instantly, so a keyboard scroll under a resting pointer never animates", () => {
+    render(
+      <Table>
+        <TableBody>
+          <TableRow data-testid="row">
+            <TableCell>x</TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>
+    );
+    expect(screen.getByTestId("row").className).not.toMatch(/\btransition/);
+  });
 });
 
 describe("TableEmptyRow", () => {

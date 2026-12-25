@@ -31,4 +31,9 @@ describe("ListRow", () => {
     expect(cls).toContain("rounded-lg");
     expect(cls).not.toMatch(/border-b|pressable|hover-lift/);
   });
+
+  it("the wash switches instantly, so a keyboard scroll under a resting pointer never animates", () => {
+    render(<ListRow data-testid="row">x</ListRow>);
+    expect(screen.getByTestId("row").className).not.toMatch(/\btransition/);
+  });
 });

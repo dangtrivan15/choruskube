@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import SoftwareProjectsPage from "@/pages/SoftwareProjectsPage";
@@ -89,8 +89,13 @@ const baseAuth = {
 describe("SoftwareProjectsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    fireEvent.pointerDown(document);
     mockUseAuth.mockReturnValue({ ...baseAuth });
   });
+
+  function titleRow(): HTMLElement {
+    return document.querySelector<HTMLElement>('[data-slot="page-header-row"]')!;
+  }
 
   it("renders the page header titled 'Software Projects'", () => {
     renderWithProviders(<SoftwareProjectsPage />);
@@ -122,9 +127,8 @@ describe("SoftwareProjectsPage", () => {
   it("defaults to the Repo Groups tab on initial render", () => {
     renderWithProviders(<SoftwareProjectsPage />);
 
-    // The Repo Groups tab body is mounted — its "New Group" CTA proves it.
+    // The title row's "New Group" proves the Repo Groups tab is the active one.
     expect(screen.getByText("New Group")).toBeInTheDocument();
-    // Repositories tab content (its "New Repo" CTA) is NOT visible yet.
     expect(screen.queryByText("New Repo")).not.toBeInTheDocument();
   });
 
@@ -134,9 +138,59 @@ describe("SoftwareProjectsPage", () => {
 
     await user.click(screen.getByRole("tab", { name: "Repositories" }));
 
-    // Repositories tab body is now mounted — the "New Repo" CTA proves it.
     expect(screen.getByText("New Repo")).toBeInTheDocument();
-    // And the Repo Groups CTA is gone (the tab body unmounted).
+    // The Repo Groups action leaves the title row with its tab.
     expect(screen.queryByText("New Group")).not.toBeInTheDocument();
+  });
+
+  it("the active tab's create action sits on the title row", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SoftwareProjectsPage />);
+
+    expect(within(titleRow()).getByRole("button", { name: "New Group" })).toBeInTheDocument();
+    expect(within(titleRow()).queryByRole("button", { name: "New Repo" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Repositories" }));
+
+    expect(within(titleRow()).getByRole("button", { name: "New Repo" })).toBeInTheDocument();
+    expect(within(titleRow()).queryByRole("button", { name: "New Group" })).not.toBeInTheDocument();
+  });
+
+  it("viewers see no create action", async () => {
+    mockUseAuth.mockReturnValue({ ...baseAuth, role: "viewer" });
+    const user = userEvent.setup();
+    renderWithProviders(<SoftwareProjectsPage />);
+
+    expect(screen.queryByRole("button", { name: "New Group" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Repositories" }));
+    expect(screen.queryByRole("button", { name: "New Repo" })).not.toBeInTheDocument();
+  });
+
+  it("New Group opens its dialog from the title row", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SoftwareProjectsPage />);
+
+    await user.click(within(titleRow()).getByRole("button", { name: "New Group" }));
+
+    expect(await screen.findByRole("dialog")).toHaveTextContent("New Repo Group");
+  });
+
+  it("New Repo opens its dialog from the title row", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SoftwareProjectsPage />);
+
+    await user.click(screen.getByRole("tab", { name: "Repositories" }));
+    await user.click(within(titleRow()).getByRole("button", { name: "New Repo" }));
+
+    expect(await screen.findByRole("heading", { name: "New Git Repo" })).toBeInTheDocument();
+  });
+
+  it("the tab set rises as one unit after the header", () => {
+    renderWithProviders(<SoftwareProjectsPage />);
+
+    const tabs = screen.getByRole("tablist").closest(".motion-enter") as HTMLElement;
+    expect(tabs).not.toBeNull();
+    expect(tabs.style.getPropertyValue("--enter-i")).toBe("1");
+    expect(document.querySelector('[data-slot="page-shell"]')).toHaveAttribute("data-page-enter", "rise");
   });
 });

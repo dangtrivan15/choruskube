@@ -329,3 +329,57 @@ test.describe("Roadmap Board long titles at 375 px", () => {
     }
   });
 });
+
+const LONG_TASK_PROJECT = "t".repeat(80);
+
+test.describe("Task list long names at 375 px", () => {
+  test("a long project name stays inside its row", async ({ page }) => {
+    const now = new Date().toISOString();
+    const task = {
+      id: "00000000-0000-0000-0000-0000000000d1",
+      storyId: "00000000-0000-0000-0000-0000000000d2",
+      title: "A task whose project name is one unbreakable token",
+      description: "d",
+      status: "backlog",
+      softwareProject: { id: "sp-long-task", type: "repo_group", name: LONG_TASK_PROJECT },
+      repos: [],
+      latestRunId: null,
+      latestRunStatus: null,
+      readiness: null,
+      recentRuns: [],
+      totalRunCount: 0,
+      createdAt: now,
+      updatedAt: now,
+      priority: "medium",
+      storyRun: null,
+    };
+    await page.route("**/api/v1/tasks?**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          content: [task],
+          totalElements: 1,
+          totalPages: 1,
+          size: 20,
+          number: 0,
+          first: true,
+          last: true,
+          empty: false,
+        }),
+      });
+    });
+    await page.setViewportSize({ width: 375, height: 800 });
+
+    await page.goto("/roadmap/tasks");
+    const row = page.getByTestId("task-item");
+    await expect(row).toHaveCount(1);
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+
+    const factRight = await row.getByTestId("task-item-project").evaluate((el) => el.getBoundingClientRect().right);
+    const rowRight = await row.evaluate((el) => el.getBoundingClientRect().right);
+    expect(factRight).toBeLessThanOrEqual(rowRight);
+  });
+});
