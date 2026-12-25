@@ -149,7 +149,10 @@ test.describe("Human Gates", () => {
     });
 
     await api.waitForGate(run.id, "review_gate");
-    await gateCard(approvalsPage, runName);
+    const card = await gateCard(approvalsPage, runName);
+
+    // The server stamped the wait when the gate opened; a null stamp renders no wait at all.
+    await expect(card.getByTestId("gate-card-meta")).toContainText(/waiting/);
 
     // Approve it from the approvals page — this signals the workflow.
     await approvalsPage.approveGate(runName, "Approved via approvals page");

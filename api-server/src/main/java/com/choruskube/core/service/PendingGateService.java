@@ -222,7 +222,7 @@ public class PendingGateService {
                 nodeLabel,
                 exec.getIteration(),
                 timeoutSeconds,
-                exec.getStartedAt(),
+                exec.getWaitingSince(),
                 exec.getStatus().name(),
                 predecessorOutputs,
                 requiredArtifacts,

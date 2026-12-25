@@ -151,7 +151,8 @@ class PendingGateServiceTest {
         awaitingExec.setTemplateNodeId(templateNodeId);
         awaitingExec.setStatus(NodeExecutionStatus.awaiting_human);
         awaitingExec.setIteration(1);
-        awaitingExec.setStartedAt(Instant.parse("2026-03-29T10:00:00Z"));
+        awaitingExec.setStartedAt(Instant.parse("2026-03-29T09:00:00Z"));
+        awaitingExec.setWaitingSince(Instant.parse("2026-03-29T10:00:00Z"));
 
         NodeExecution predExec = new NodeExecution();
         predExec.setId(predExecId);
@@ -178,7 +179,7 @@ class PendingGateServiceTest {
         assertThat(gate.nodeLabel()).isEqualTo("Review Gate");
         assertThat(gate.iteration()).isEqualTo(1);
         assertThat(gate.timeoutSeconds()).isEqualTo(3600);
-        assertThat(gate.waitingSince()).isEqualTo(Instant.parse("2026-03-29T10:00:00Z"));
+        assertThat(gate.waitingSince()).isNotNull().isEqualTo(awaitingExec.getWaitingSince());
         assertThat(gate.status()).isEqualTo("awaiting_human");
         assertThat(gate.predecessorOutputs()).hasSize(1);
         assertThat(gate.predecessorOutputs().get(0).label()).isEqualTo("AI Step");

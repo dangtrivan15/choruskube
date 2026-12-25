@@ -61,6 +61,9 @@ public class NodeExecution {
     @Column(name = "started_at")
     private Instant startedAt;
 
+    @Column(name = "waiting_since")
+    private Instant waitingSince;
+
     @Column(name = "completed_at")
     private Instant completedAt;
 
@@ -175,6 +178,14 @@ public class NodeExecution {
 
     public void setStartedAt(Instant startedAt) {
         this.startedAt = startedAt;
+    }
+
+    public Instant getWaitingSince() {
+        return waitingSince;
+    }
+
+    public void setWaitingSince(Instant waitingSince) {
+        this.waitingSince = waitingSince;
     }
 
     public Instant getCompletedAt() {

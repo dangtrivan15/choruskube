@@ -28,6 +28,10 @@ import com.choruskube.core.repository.NodeExecutionRepository;
 import com.choruskube.core.repository.TemplateEdgeRepository;
 import com.choruskube.core.repository.TemplateNodeRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -68,6 +72,12 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
 
     @Autowired
     private TemplateEdgeRepository templateEdgeRepo;
+
+    @Autowired
+    private NodeExecutionClaimService claimService;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     private WorkflowRun run;
     private TemplateNode templateNode;
@@ -134,6 +144,55 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
 
         assertThat(execRepo.findById(gateExec.getId()).orElseThrow().getFinalizeMode())
                 .isEqualTo("async");
+    }
+
+    @Test
+    void openingAGate_stampsWaitingSince_andLeavesStartedAtNull() {
+        gateExec.setStatus(NodeExecutionStatus.pending);
+        execRepo.save(gateExec);
+
+        internalRunService.updateNodeExecutionStatus(run.getId(), gateExec.getId(), awaitingHuman());
+
+        NodeExecution reloaded = execRepo.findById(gateExec.getId()).orElseThrow();
+        assertThat(reloaded.getWaitingSince()).isBetween(Instant.now().minusSeconds(5), Instant.now());
+        assertThat(reloaded.getStartedAt()).isNull();
+    }
+
+    @Test
+    void aRetriedOpenWrite_keepsTheStamp() {
+        Instant earlier = Instant.now().minus(Duration.ofHours(2));
+        gateExec.setStatus(NodeExecutionStatus.awaiting_human);
+        gateExec.setWaitingSince(earlier);
+        execRepo.save(gateExec);
+
+        internalRunService.updateNodeExecutionStatus(run.getId(), gateExec.getId(), awaitingHuman());
+
+        assertThat(execRepo.findById(gateExec.getId()).orElseThrow().getWaitingSince())
+                .isEqualTo(earlier);
+    }
+
+    @Test
+    void theClaimAndItsRelease_keepTheStamp() {
+        Instant earlier = Instant.now().minus(Duration.ofHours(2));
+        gateExec.setStatus(NodeExecutionStatus.awaiting_human);
+        gateExec.setWaitingSince(earlier);
+        execRepo.saveAndFlush(gateExec);
+
+        assertThat(claimService.compareAndSetStatus(
+                        gateExec.getId(), NodeExecutionStatus.awaiting_human, NodeExecutionStatus.running))
+                .isEqualTo(1);
+        assertThat(claimService.compareAndSetStatus(
+                        gateExec.getId(), NodeExecutionStatus.running, NodeExecutionStatus.awaiting_human))
+                .isEqualTo(1);
+        entityManager.clear();
+
+        NodeExecution reloaded = execRepo.findById(gateExec.getId()).orElseThrow();
+        assertThat(reloaded.getStatus()).isEqualTo(NodeExecutionStatus.awaiting_human);
+        assertThat(reloaded.getWaitingSince()).isEqualTo(earlier);
+    }
+
+    private static InternalUpdateNodeExecutionRequest awaitingHuman() {
+        return new InternalUpdateNodeExecutionRequest("awaiting_human", null, null, null, null, null, null);
     }
 
     @Test
