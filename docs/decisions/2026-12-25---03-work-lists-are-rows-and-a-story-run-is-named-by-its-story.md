@@ -1,6 +1,6 @@
 # Work lists are rows, and a story run is named by its Story
 
-**Status:** current; extends [2026-12-24---02-pages-compose-shared-blocks.md](2026-12-24---02-pages-compose-shared-blocks.md), [2026-12-24---04-structure-blocks-and-the-hover-lift.md](2026-12-24---04-structure-blocks-and-the-hover-lift.md) and [2026-12-25---02-roadmap-views-share-a-title-and-a-board-keeps-a-moved-cards-state.md](2026-12-25---02-roadmap-views-share-a-title-and-a-board-keeps-a-moved-cards-state.md), and retires the DecisionButtons exception of [2026-09-27---01-status-ink-labels-and-contrast-gate.md](2026-09-27---01-status-ink-labels-and-contrast-gate.md)
+**Status:** current; extends [2026-12-24---02-pages-compose-shared-blocks.md](2026-12-24---02-pages-compose-shared-blocks.md), [2026-12-24---04-structure-blocks-and-the-hover-lift.md](2026-12-24---04-structure-blocks-and-the-hover-lift.md) and [2026-12-25---02-roadmap-views-share-a-title-and-a-board-keeps-a-moved-cards-state.md](2026-12-25---02-roadmap-views-share-a-title-and-a-board-keeps-a-moved-cards-state.md), and supersedes the allow-listed exception of [2026-09-27---01-status-ink-labels-and-contrast-gate.md](2026-09-27---01-status-ink-labels-and-contrast-gate.md)
 
 ## Context
 
@@ -37,8 +37,8 @@ run by its name. A gate card is titled by its node's label in words, at `h2`, an
 `h4`. The run is the card's link, its iteration shows only from the second pass, and the wait is live.
 
 **4. Relative times tick.** `RelativeTime` reads one shared 30-second clock (`useNow`), whose interval lives only
-while a caller is mounted, and titles itself with the absolute time. A date a little ahead of the clock reads as
-just now.
+while a caller is mounted, and titles itself with the absolute time. A date a little ahead of the clock reads
+"less than a minute ago", never "in …".
 
 **5. Row and table washes switch instantly,** because a scroll under a resting pointer must not animate. A
 hover-washed row never sits on a well: dark muted ink measures 4.32:1 there. Where one must, as with `ArtifactRow`
@@ -58,9 +58,9 @@ reader who needs the trust-critical Why idle finds it above the fold behind at m
 **9. The Approvals page shows no count.** The top bar's chip already says how many gates wait, on every page. A
 second count here repeats it on the same screen.
 
-**10. Milestones points back with a breadcrumb.** A "Roadmap" link above the title, in a `nav` named "Roadmap",
-follows the run page's breadcrumb look and says where the page sits rather than where to go. The detail pages that
-follow it use the same breadcrumb.
+**10. Milestones points back with a breadcrumb.** Milestones carries a "Roadmap" link above its title, in a `nav`
+named "Roadmap", instead of a back-link row. It says where the page sits rather than where to go. It is the pattern
+the Epic, Story and Task detail pages are to follow; they still show a back link.
 
 **11. The scanner rules.** `relative-time` flags a call to `formatDistanceToNow`, since a live relative time is
 `RelativeTime`. `outlined-box` flags `rounded-md border` with `p-3` or `p-2`, since an outlined box is a `Card`, or a
