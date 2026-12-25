@@ -5,9 +5,10 @@
 ## Context
 
 The run list was a table whose rows were `<tr role="link">` and whose sort was a header click no key reached, and it
-needed a second layout on a phone. A story run is named "Story run: " and its Story's title, and the list trimmed
-that to 18 characters, so every story run read alike. The Approvals page titled each gate by its raw node label, put
-a run name, a "View Run" link and a wait on three separate lines, and repeated the count the top bar already shows.
+needed a second layout on a phone. A story run is named "Story run: " and its Story's title, and the server trims a
+run name to 30 characters, which leaves 18 of the title, so story runs whose titles start alike read alike. The
+Approvals page titled each gate by its raw node label, split the run's name from its "View Run" link and set the wait
+apart in the header, and repeated the count the top bar already shows.
 A list kept its page number across a filter change, and a list that shrank under its page, such as the last gate
 decided on page 2, showed "No pending approvals" with no pagination to leave by. Relative times ("5 minutes ago")
 were bare text and went stale. The Approve button's foam fill gave its label 3.14:1 in light, below the 4.5:1 floor,
@@ -29,7 +30,7 @@ itself so no request goes out for a stale page. A list that shrinks under its pa
 `totalPages: 0`, so an out-of-range page there lands on page 0.
 
 **3. A story run is named by its Story wherever it is listed.** `RunSummary` and `PendingGateResponse` carry
-`story`, additive and nullable, set for a run with a Story and no Task and absent when the Story or its Epic no
+`story`, additive and nullable, set for a run with a Story and no Task and null when the Story or its Epic no
 longer resolves. The run list and a Task's run history title a run with `runTitle`, and a gate card names its run
 with `gateRunTitle`, which reads "Run" and the short id when the run has no name. The command palette still titles a
 run by its name. A gate card is titled by its node's label in words, at `h2`, and carries the raw label in
@@ -53,7 +54,7 @@ Story and Task rows, because candidates carry no id.
 
 **8. Autopilot leads with what waits on a person.** Needs attention, Awaiting you and Held come first, then Why
 idle, Next up and Configuration, as `h2` sections. Its facts sit on the header's meta line, one sentence each. A
-reader who needs the trust-critical Why idle finds it above the fold behind at most three short lists.
+reader who needs the trust-critical Why idle finds it above the fold behind at most three lists.
 
 **9. The Approvals page shows no count.** The top bar's chip already says how many gates wait, on every page. A
 second count here repeats it on the same screen.
@@ -66,7 +67,7 @@ the Epic, Story and Task detail pages are to follow; they still show a back link
 `RelativeTime`. `outlined-box` flags `rounded-md border` with `p-3` or `p-2`, since an outlined box is a `Card`, or a
 plain group inside one. `paged-list` flags the `mt-4 flex-1 overflow-y-auto` region, since a work list composes
 `PagedList`, which alone may hold it. A downstream build that scans its own tree with `findBlockCopies` now also
-fails on a hand-built relative time.
+fails on a hand-built relative time, outlined box or list region.
 
 ## Consequences
 
