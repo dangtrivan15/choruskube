@@ -147,6 +147,9 @@ function makePage(content: EpicResponse[]): PageResponse<EpicResponse> {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockApi.getPage.mockReset();
+  mockApi.get.mockReset();
+  mockApi.patch.mockReset();
   dndState.onDragEnd = undefined;
   stompState.callback = undefined;
   searchParamsSpy.calls = [];
@@ -173,6 +176,18 @@ describe("RoadmapBoardPage", () => {
     expect(screen.queryByTestId("roadmap-board")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Back again")).toBeInTheDocument();
+  });
+
+  it("the board's loading, error and ready states share its spacing", async () => {
+    mockApi.getPage.mockRejectedValueOnce(new Error("boom"));
+    mockApi.getPage.mockResolvedValueOnce(makePage([makeEpic()]));
+
+    renderWithProviders(<RoadmapBoardPage />);
+
+    const frame = (await screen.findByText("Failed to load the board.")).closest(".mt-4");
+    expect(frame).not.toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect((await screen.findByTestId("roadmap-board")).closest(".mt-4")).toBe(frame);
   });
 
   it("an empty lane shows the compact empty state", async () => {

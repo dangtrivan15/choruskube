@@ -40,7 +40,7 @@ interface Props {
 
 /**
  * A single Roadmap Board card. Draggable via dnd-kit (`useDraggable`); the
- * drop is resolved by RoadmapBoardPage's `DndContext`. Expanding lazily
+ * page resolves the drop in its `onDragEnd`, through `Board`. Expanding lazily
  * fetches the Epic's Stories — `hasLoadedStories` stays true once tripped so
  * collapsing/re-expanding reuses the cached `useStories` query instead of
  * re-fetching (only the *visibility* of the story list toggles on `expanded`).

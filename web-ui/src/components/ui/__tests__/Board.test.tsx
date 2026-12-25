@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { Layers } from "lucide-react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { BoardCard, BoardCardExpandButton, BoardCardTitle, BoardColumn } from "../Board";
+import { Board, BoardCard, BoardCardExpandButton, BoardCardTitle, BoardColumn } from "../Board";
 
 const dnd = vi.hoisted(() => ({
   isOver: false,
@@ -10,6 +10,7 @@ const dnd = vi.hoisted(() => ({
   transform: null as { x: number; y: number; scaleX: number; scaleY: number } | null,
   setDroppableRef: vi.fn(),
   setDraggableRef: vi.fn(),
+  setActivatorRef: vi.fn(),
 }));
 const useDroppable = vi.hoisted(() => vi.fn());
 const useDraggable = vi.hoisted(() => vi.fn());
@@ -25,8 +26,10 @@ beforeEach(() => {
   dnd.transform = null;
   dnd.setDroppableRef = vi.fn();
   dnd.setDraggableRef = vi.fn();
+  dnd.setActivatorRef = vi.fn();
   useDraggable.mockImplementation(() => ({
     setNodeRef: dnd.setDraggableRef,
+    setActivatorNodeRef: dnd.setActivatorRef,
     isDragging: dnd.isDragging,
     transform: dnd.transform,
     listeners: {},
@@ -36,7 +39,7 @@ beforeEach(() => {
 });
 
 describe("BoardColumn", () => {
-  it("names the column root, its count and a level-3 heading", () => {
+  it("names the column root, its count and a level-2 heading", () => {
     render(
       <BoardColumn id="in_progress" title="In Progress" count={2} emptyTitle="No tasks">
         <div>card</div>
@@ -44,7 +47,7 @@ describe("BoardColumn", () => {
     );
     expect(screen.getByTestId("board-column-in_progress")).toBeInTheDocument();
     expect(screen.getByTestId("board-column-count-in_progress")).toHaveTextContent("2");
-    expect(screen.getByRole("heading", { level: 3, name: "In Progress" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "In Progress" })).toBeInTheDocument();
     expect(screen.queryByTestId("board-column-empty-in_progress")).not.toBeInTheDocument();
   });
 
@@ -56,6 +59,34 @@ describe("BoardColumn", () => {
   it("renders a caption under the title", () => {
     render(<BoardColumn id="done" title="Done" count={1} caption="Every Task done" emptyTitle="x" />);
     expect(screen.getByTestId("board-column-done-caption")).toHaveTextContent("Every Task done");
+  });
+
+  it("the count sits on the title's line and the caption below it", () => {
+    render(<BoardColumn id="done" title="Done" count={1} caption="Every Task done" emptyTitle="x" />);
+    const countLine = screen.getByTestId("board-column-count-done").parentElement!;
+    expect(countLine).toContainElement(screen.getByRole("heading", { name: "Done" }));
+    expect(countLine).not.toContainElement(screen.getByTestId("board-column-done-caption"));
+    expect(countLine.closest('[data-slot="board-column-header"]')).toContainElement(
+      screen.getByTestId("board-column-done-caption"),
+    );
+  });
+
+  it("a column spans the board's two rows as a subgrid", () => {
+    render(<BoardColumn id="backlog" title="Backlog" count={0} emptyTitle="x" />);
+    const root = screen.getByTestId("board-column-backlog");
+    expect(root).toHaveClass("row-span-2", "grid", "grid-rows-subgrid");
+    expect(root).not.toHaveClass("flex-1");
+  });
+
+  it("cards sit in board-column-cards", () => {
+    render(
+      <BoardColumn id="backlog" title="Backlog" count={1} emptyTitle="x">
+        <div data-testid="a-card">card</div>
+      </BoardColumn>,
+    );
+    const cards = screen.getByTestId("a-card").parentElement!;
+    expect(cards).toHaveAttribute("data-slot", "board-column-cards");
+    expect(cards).not.toContainElement(screen.getByRole("heading", { name: "Backlog" }));
   });
 
   it("passes disabled to the droppable", () => {
@@ -70,6 +101,39 @@ describe("BoardColumn", () => {
     expect(cls).toContain("ring-2");
     expect(cls).toContain("ring-inset");
     expect(cls).not.toMatch(/\bborder/);
+  });
+});
+
+describe("Board", () => {
+  function renderBoard(extra: Partial<React.ComponentProps<typeof Board>> = {}) {
+    return render(
+      <Board data-testid="board" onDragEnd={vi.fn()} {...extra}>
+        <BoardColumn id="backlog" title="Backlog" count={0} emptyTitle="x" />
+      </Board>,
+    );
+  }
+
+  it("Board is a grid of 15rem-minimum columns that scrolls sideways", () => {
+    renderBoard();
+    const board = screen.getByTestId("board");
+    expect(board).toHaveAttribute("data-slot", "board");
+    expect(board).toHaveClass("grid", "auto-cols-[minmax(15rem,1fr)]", "grid-flow-col", "overflow-x-auto");
+    expect(board).toContainElement(screen.getByTestId("board-column-backlog"));
+  });
+
+  it("enterIndex rises the board as one", () => {
+    renderBoard({ enterIndex: 1 });
+    const board = screen.getByTestId("board");
+    expect(board).toHaveClass("motion-enter");
+    expect(board.style.getPropertyValue("--enter-i")).toBe("1");
+    expect(screen.getByTestId("board-column-backlog")).not.toHaveClass("motion-enter");
+  });
+
+  it("and nothing rises without it", () => {
+    renderBoard();
+    const board = screen.getByTestId("board");
+    expect(board).not.toHaveClass("motion-enter");
+    expect(board.style.getPropertyValue("--enter-i")).toBe("");
   });
 });
 
@@ -118,6 +182,11 @@ describe("BoardCard", () => {
     expect(onKeyDown).toHaveBeenCalledTimes(1);
   });
 
+  it("the card is its own keyboard activator", () => {
+    renderCard();
+    expect(dnd.setActivatorRef).toHaveBeenCalledWith(screen.getByTestId("card"));
+  });
+
   it("hands the element to nodeRef and to dnd-kit", () => {
     const nodeRef = vi.fn();
     renderCard({ nodeRef });
@@ -151,21 +220,6 @@ describe("BoardCardTitle", () => {
     fireEvent.pointerDown(screen.getByTestId("sibling"));
     expect(onPointerDown).toHaveBeenCalledTimes(1);
   });
-
-  it("keeps keydown off the card so Enter follows the link", () => {
-    const onKeyDown = vi.fn();
-    render(
-      <MemoryRouter>
-        <div onKeyDown={onKeyDown}>
-          <BoardCardTitle to="/x" icon={Layers} data-testid="title">
-            Title
-          </BoardCardTitle>
-        </div>
-      </MemoryRouter>,
-    );
-    fireEvent.keyDown(screen.getByTestId("title"), { key: "Enter" });
-    expect(onKeyDown).not.toHaveBeenCalled();
-  });
 });
 
 describe("BoardCardExpandButton", () => {
@@ -183,16 +237,5 @@ describe("BoardCardExpandButton", () => {
     fireEvent.click(btn);
     expect(onToggle).toHaveBeenCalledTimes(1);
     expect(onClick).not.toHaveBeenCalled();
-  });
-
-  it("keeps keydown off the card so Enter expands instead of picking it up", () => {
-    const onKeyDown = vi.fn();
-    render(
-      <div onKeyDown={onKeyDown}>
-        <BoardCardExpandButton expanded={false} onToggle={vi.fn()} noun="stories" data-testid="expand" />
-      </div>,
-    );
-    fireEvent.keyDown(screen.getByRole("button", { name: "Expand stories" }), { key: "Enter" });
-    expect(onKeyDown).not.toHaveBeenCalled();
   });
 });

@@ -106,6 +106,9 @@ function makePage(content: TaskResponse[]): PageResponse<TaskResponse> {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockApi.getPage.mockReset();
+  mockApi.get.mockReset();
+  mockApi.patch.mockReset();
   dndState.onDragEnd = undefined;
   stompState.callback = undefined;
 });

@@ -19,7 +19,7 @@ interface Props {
 
 /**
  * A single Story Board card. Draggable via dnd-kit (`useDraggable`); the
- * drop is resolved by StoryBoardPage's `DndContext`. Expanding lazily
+ * page resolves the drop in its `onDragEnd`, through `Board`. Expanding lazily
  * fetches the Story's Tasks — mirrors EpicBoardCard's expand pattern one
  * level down the hierarchy: `hasLoadedTasks` stays true once tripped so
  * collapsing/re-expanding reuses the cached `useTasks` query instead of

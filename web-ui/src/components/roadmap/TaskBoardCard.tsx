@@ -13,8 +13,8 @@ interface Props {
 }
 
 /**
- * A single Task Board card. Draggable via dnd-kit (`useDraggable`); the drop
- * is resolved by TaskBoardPage's `DndContext`. Unlike EpicBoardCard, a Task
+ * A single Task Board card. Draggable via dnd-kit (`useDraggable`); the page
+ * resolves the drop in its `onDragEnd`, through `Board`. Unlike EpicBoardCard, a Task
  * has no nested children to expand — it's the leaf of the roadmap hierarchy —
  * so this is a flat, non-expandable summary showing the title, its `status`
  * badge, and (if present) its most recent run's status.
