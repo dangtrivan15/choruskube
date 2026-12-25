@@ -1,4 +1,4 @@
-import { Children } from "react";
+import { Children, isValidElement } from "react";
 import { cn } from "@/lib/utils";
 
 export interface MetaLineProps {
@@ -20,8 +20,10 @@ export function MetaLine({ children, className, "data-testid": dataTestId, "aria
       aria-label={ariaLabel}
       className={cn("flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground", className)}
     >
+      {/* An element keeps the key of its slot in the caller's JSX, so a fact that appears earlier
+          never remounts a later one and drops its state (an open dialog, say). */}
       {facts.map((fact, i) => (
-        <li key={i} className="flex min-w-0 items-center gap-2">
+        <li key={isValidElement(fact) ? (fact.key ?? i) : i} className="flex min-w-0 items-center gap-2">
           {i > 0 && <span aria-hidden="true">·</span>}
           {fact}
         </li>

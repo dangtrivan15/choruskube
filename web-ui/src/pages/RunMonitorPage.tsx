@@ -275,11 +275,11 @@ function RunMonitor({ id }: { id: string }) {
         </SidePanel>
         {isDocked && !panel.open && (
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
             ref={pillRef}
             data-testid="detail-panel-open-button"
-            className="absolute right-3.5 top-0 z-10 rounded-full bg-popover shadow-overlay"
+            className="absolute right-3.5 top-0 z-10 rounded-full bg-popover shadow-overlay hover:bg-[color-mix(in_srgb,var(--foreground)_7%,var(--popover))]"
             onClick={openPanel}
           >
             <PanelRightOpen data-icon="inline-start" />

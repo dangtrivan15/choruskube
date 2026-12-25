@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ClipboardCheck, MoreHorizontal, Pause, Play, RotateCcw, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -34,6 +34,25 @@ export default function RunActions({ run, compact, onRename, onSelectNode }: Run
 
   const primary = primaryRunAction(run);
 
+  // The primary unmounts when the run's status moves on, as after Retry or Resume, and focus it held
+  // would drop to the page start. A blur to nowhere (unmount, disable) keeps the mark; a move clears it.
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const primaryHeldFocusRef = useRef(false);
+  const primaryFocus = {
+    onFocus: () => {
+      primaryHeldFocusRef.current = true;
+    },
+    onBlur: (e: React.FocusEvent) => {
+      if (e.relatedTarget) primaryHeldFocusRef.current = false;
+    },
+  };
+  const primaryKind = primary?.kind ?? null;
+  useEffect(() => {
+    if (!primaryHeldFocusRef.current) return;
+    primaryHeldFocusRef.current = false;
+    if (document.activeElement === null || document.activeElement === document.body) triggerRef.current?.focus();
+  }, [primaryKind]);
+
   function openCancelConfirm() {
     cancelMutation.reset();
     setConfirmOpen(true);
@@ -45,6 +64,7 @@ export default function RunActions({ run, compact, onRename, onSelectNode }: Run
         <Button
           data-testid="run-review-button"
           size="sm"
+          {...primaryFocus}
           onClick={() => onSelectNode(primary.target.nodeId)}
         >
           <ClipboardCheck className="size-3.5" data-icon="inline-start" />
@@ -57,6 +77,7 @@ export default function RunActions({ run, compact, onRename, onSelectNode }: Run
             data-testid="run-retry-button"
             size="sm"
             aria-label={compact ? `Retry ${primary.target.label}` : undefined}
+            {...primaryFocus}
             disabled={retryMutation.isPending}
             onClick={() => retryMutation.mutate(primary.target.nodeExecId)}
           >
@@ -68,6 +89,7 @@ export default function RunActions({ run, compact, onRename, onSelectNode }: Run
           <Button
             data-testid="run-resume-button"
             size="sm"
+            {...primaryFocus}
             disabled={resumeMutation.isPending}
             onClick={() => resumeMutation.mutate()}
           >
@@ -77,6 +99,7 @@ export default function RunActions({ run, compact, onRename, onSelectNode }: Run
         )}
         <DropdownMenu>
           <DropdownMenuTrigger
+            ref={triggerRef}
             data-testid="run-actions-menu-trigger"
             aria-label="Run actions"
             render={<Button variant="ghost" size="icon-sm" />}

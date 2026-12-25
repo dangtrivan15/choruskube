@@ -146,6 +146,13 @@ describe("NodeDetailEmptyState", () => {
     expect(screen.getByTestId("node-detail-empty").className).not.toMatch(/\bp-4\b/);
   });
 
+  it("the hint leaves room for the panel's close button", () => {
+    renderWithProviders(
+      <NodeDetailEmptyState run={makeRun({ graphSnapshot: makeSnapshot(["a"]) })} onSelectNode={vi.fn()} />,
+    );
+    expect(screen.getByText("Select a node in the graph to see its details.")).toHaveClass("pr-9");
+  });
+
   it("shows the Task checklist in the panel of a story run only", () => {
     const seed: GraphSnapshot = {
       edges: [],

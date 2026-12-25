@@ -700,6 +700,17 @@ describe("RunMonitorPage", () => {
       expect(screen.getByTestId("node-detail-empty")).toBeInTheDocument();
       expect(screen.queryByTestId("detail-panel-open-button")).not.toBeInTheDocument();
     });
+
+    it("the Details pill keeps the overlay tone on hover, not a translucent wash", async () => {
+      const user = userEvent.setup();
+      mockRun = makeRun({ graphSnapshot: makeSnapshot([{ id: "a" }]) });
+      renderPage();
+      await user.click(screen.getByTestId("detail-panel-close-button"));
+
+      const pill = screen.getByTestId("detail-panel-open-button");
+      expect(pill).toHaveClass("bg-popover", "hover:bg-[color-mix(in_srgb,var(--foreground)_7%,var(--popover))]");
+      expect(pill.className).not.toMatch(/hover:bg-wash|\btransition-/);
+    });
   });
 
   describe("tablet tier", () => {

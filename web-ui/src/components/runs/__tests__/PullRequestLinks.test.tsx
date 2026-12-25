@@ -103,12 +103,13 @@ describe("PullRequestLinks", () => {
     expect(link).toHaveClass("sm:max-w-md");
   });
 
-  it.each(["list", "inline"] as const)("%s: chips draw no border", (variant) => {
+  it.each(["list", "inline"] as const)("%s: chips draw no border and their hover tint does not animate", (variant) => {
     renderWithProviders(<PullRequestLinks pullRequests={[makePr()]} variant={variant} />);
 
     const link = screen.getByTestId("pull-request-link");
     expect(link.className).not.toMatch(/\bborder\b/);
-    expect(link).toHaveClass("bg-wash");
+    expect(link).toHaveClass("bg-wash", "hover:bg-wash-strong");
+    expect(link.className).not.toMatch(/\btransition-/);
   });
 
   it("the repo name is muted mono text, not a badge", () => {

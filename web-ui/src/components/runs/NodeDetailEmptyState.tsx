@@ -31,7 +31,7 @@ export default function NodeDetailEmptyState({ run, onSelectNode }: NodeDetailEm
   return (
     <div data-testid="node-detail-empty" className="space-y-5 text-sm">
       <h2 className="sr-only">Node details</h2>
-      <p className="text-muted-foreground">Select a node in the graph to see its details.</p>
+      <p className="pr-9 text-muted-foreground">Select a node in the graph to see its details.</p>
       {isStoryRun(run) && (
         <section className="space-y-1.5">
           <SectionHeading as="h3">Story Tasks</SectionHeading>

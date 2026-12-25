@@ -211,6 +211,47 @@ describe("RunActions", () => {
     expect(mockResumeMutate).toHaveBeenCalled();
   });
 
+  describe.each([
+    { from: "awaiting_retry", primary: "run-retry-button" },
+    { from: "paused", primary: "run-resume-button" },
+  ])("a keyboard press on $primary", ({ from, primary }) => {
+    function actionsFor(status: string) {
+      return <RunActions run={makeRun(status)} compact={false} onRename={vi.fn()} onSelectNode={vi.fn()} />;
+    }
+
+    it("hands focus to ⋯ when the run moves on and the button goes", async () => {
+      const user = userEvent.setup();
+      const { rerender } = renderWithProviders(actionsFor(from));
+      screen.getByTestId(primary).focus();
+      await user.keyboard("{Enter}");
+
+      rerender(actionsFor("running"));
+      expect(screen.queryByTestId(primary)).toBeNull();
+      expect(screen.getByTestId("run-actions-menu-trigger")).toHaveFocus();
+    });
+
+    it("leaves focus alone once it has moved on to another control", async () => {
+      const user = userEvent.setup();
+      const { rerender } = renderWithProviders(
+        <>
+          {actionsFor(from)}
+          <button>elsewhere</button>
+        </>,
+      );
+      screen.getByTestId(primary).focus();
+      await user.keyboard("{Enter}");
+      screen.getByRole("button", { name: "elsewhere" }).focus();
+
+      rerender(
+        <>
+          {actionsFor("running")}
+          <button>elsewhere</button>
+        </>,
+      );
+      expect(screen.getByRole("button", { name: "elsewhere" })).toHaveFocus();
+    });
+  });
+
   it("Pause in the menu calls the pause mutation", async () => {
     const user = userEvent.setup();
     renderActions("running");

@@ -218,6 +218,11 @@ describe("RunSummaryDetails", () => {
     expect(screen.queryByRole("heading", { level: 4 })).toBeNull();
   });
 
+  it("the request's markdown starts at h4, under its h3 section", () => {
+    renderWithProviders(<RunSummaryDetails run={makeRun({ promptText: "# Goal\n\nShip it" })} />);
+    expect(screen.getByRole("heading", { level: 4, name: "Goal" })).toBeInTheDocument();
+  });
+
   it("lists the Story's Tasks on a story run", () => {
     renderWithProviders(<RunSummaryDetails run={makeRun({ story: STORY, graphSnapshot: STORY_SNAPSHOT })} />);
     expect(screen.getByTestId("run-summary-story-tasks-section")).toBeInTheDocument();

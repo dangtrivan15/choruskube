@@ -65,7 +65,7 @@ export default function PullRequestLinks({ pullRequests, variant = "list" }: Pul
               }
               data-testid="pull-request-link"
               className={cn(
-                "flex min-w-0 items-center gap-1.5 rounded-md bg-wash transition-colors hover:bg-wash-strong",
+                "flex min-w-0 items-center gap-1.5 rounded-md bg-wash hover:bg-wash-strong",
                 isInline
                   ? "max-w-xs px-2 py-1 text-xs"
                   : "w-full max-w-full px-2.5 py-1.5 text-sm sm:w-auto sm:max-w-md",

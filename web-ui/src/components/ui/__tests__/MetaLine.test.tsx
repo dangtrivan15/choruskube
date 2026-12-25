@@ -1,8 +1,35 @@
+import { useState } from "react";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { MetaLine } from "../MetaLine";
 
+function Counter() {
+  const [n, setN] = useState(0);
+  return <button onClick={() => setN(n + 1)}>count {n}</button>;
+}
+
 describe("MetaLine", () => {
+  it("a fact keeps its state when an earlier fact appears", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <MetaLine>
+        {false}
+        <Counter />
+      </MetaLine>,
+    );
+    await user.click(screen.getByRole("button"));
+
+    rerender(
+      <MetaLine>
+        <span>Held</span>
+        <Counter />
+      </MetaLine>,
+    );
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByRole("button")).toHaveTextContent("count 1");
+  });
+
   it("each fact is a list item, and the dots between them are hidden from assistive tech", () => {
     const { container } = render(
       <MetaLine>

@@ -147,7 +147,7 @@ export function RunSummaryDetails({ run }: RunSummaryDetailsProps) {
               <Maximize2 className="size-3.5" />
             </Button>
           </div>
-          <MarkdownViewer content={run.promptText} maxHeight="max-h-64" />
+          <MarkdownViewer content={run.promptText} maxHeight="max-h-64" headingLevel={4} />
           <PromptViewerDialog
             promptText={run.promptText}
             open={promptDialogOpen}
