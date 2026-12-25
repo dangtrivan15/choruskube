@@ -134,6 +134,24 @@ describe("StoryBoardCard", () => {
     );
   });
 
+  it("a Task row in a story run reads as one sentence and wraps its facts under a title that keeps its width", async () => {
+    mockApi.get.mockResolvedValue([
+      makeTask({ status: "in_progress", storyRun: { runId: "1a2b3c4d-9", state: "started" } }),
+    ]);
+    renderWithProviders(<StoryBoardCard story={makeStory()} />);
+    await userEvent.setup().click(screen.getByTestId("story-board-card-expand"));
+
+    const row = await screen.findByTestId("story-board-card-task");
+    expect(row.textContent).toBe("Implement toggle component in progress · started in run 1a2b3c4d");
+    expect(row).toHaveClass("flex", "flex-wrap");
+    const title = within(row).getByText("Implement toggle component");
+    expect(title).toHaveClass("min-w-0", "flex-1", "basis-24", "truncate");
+    const facts = screen.getByTestId("story-board-card-task-status").closest("li > *");
+    expect(facts).not.toBe(title);
+    expect(facts).toHaveClass("ml-auto", "min-w-0");
+    expect(facts).not.toHaveClass("shrink-0");
+  });
+
   it("shows a blocked badge on a Task whose readiness is BLOCKED", async () => {
     mockApi.get.mockResolvedValue([makeTask({ readiness: "BLOCKED" })]);
     renderWithProviders(<StoryBoardCard story={makeStory()} />);

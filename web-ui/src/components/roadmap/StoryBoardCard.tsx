@@ -94,23 +94,25 @@ export default function StoryBoardCard({ story }: Props) {
                 <li
                   key={task.id}
                   data-testid="story-board-card-task"
-                  className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-xs"
+                  className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md px-2 py-1 text-xs"
                 >
-                  <TruncatedText className="min-w-0 flex-1">{task.title}</TruncatedText>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  {/* The facts wrap under the title, never squeeze it: a run note is wider than a phone column's row. */}
+                  <TruncatedText className="min-w-0 flex-1 basis-24">{task.title}</TruncatedText>{" "}
+                  <div className="ml-auto flex min-w-0 items-center gap-1.5">
                     <ReadinessBadge
                       readiness={task.readiness}
                       size="compact"
                       data-testid="story-board-card-task-blocked"
                     />
-                    <span data-testid="story-board-card-task-status" className="text-muted-foreground">
-                      {task.status.replace(/_/g, " ")}
+                    <span className="text-muted-foreground">
+                      <span data-testid="story-board-card-task-status">{task.status.replace(/_/g, " ")}</span>
+                      {task.storyRun && (
+                        <>
+                          {" "}
+                          <span data-testid="story-board-card-task-run-state">{storyRunNote(task.storyRun)}</span>
+                        </>
+                      )}
                     </span>
-                    {task.storyRun && (
-                      <span data-testid="story-board-card-task-run-state" className="text-muted-foreground">
-                        {storyRunNote(task.storyRun)}
-                      </span>
-                    )}
                   </div>
                 </li>
               ))}
