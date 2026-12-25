@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Separator } from "@/components/ui/separator";
 import {
   Select,
   SelectContent,
@@ -77,7 +76,7 @@ export default function EscalationGatePanel({
   const trigger = parseEscalationCategory(escalation?.category ?? null);
 
   return (
-    <div className="space-y-4" data-testid="escalation-gate-panel">
+    <div className="space-y-5" data-testid="escalation-gate-panel">
       <TriggerBanner trigger={trigger} />
 
       <div className="space-y-1 text-sm">
@@ -104,8 +103,6 @@ export default function EscalationGatePanel({
 
       {!readOnly && (
         <>
-          <Separator />
-
           <div className="space-y-2">
             <Label htmlFor="escalation-guidance" variant="eyebrow">Guidance</Label>
             <Textarea

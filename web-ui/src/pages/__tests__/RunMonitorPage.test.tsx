@@ -465,7 +465,8 @@ describe("RunMonitorPage", () => {
       renderPage("/runs/run-1?node=a");
 
       expect(screen.getByTestId("detail-panel")).toBeInTheDocument();
-      expect(screen.getByTestId("detail-node-label")).toHaveTextContent("step_one");
+      expect(screen.getByTestId("detail-node-label")).toHaveTextContent("Step One");
+      expect(screen.getByTestId("detail-node-label")).toHaveAttribute("data-label", "step_one");
     });
 
     it("an unknown ?node= falls back to the empty state", () => {

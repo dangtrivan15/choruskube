@@ -49,7 +49,6 @@ describe("HumanGatePanel", () => {
     nodeExecId: "exec-1",
     loopGroup: "group-1",
     nodeLabel: "Review Node",
-    iteration: 2,
   };
 
   beforeEach(() => {
@@ -57,17 +56,18 @@ describe("HumanGatePanel", () => {
     mockGateStamps = [];
   });
 
-  it("renders node label and iteration badge", () => {
+  it("renders no header of its own", () => {
     renderWithProviders(<HumanGatePanel {...defaultProps} />);
 
-    expect(screen.getByText("Review Node")).toBeInTheDocument();
-    expect(screen.getByText("Iteration 2")).toBeInTheDocument();
+    expect(screen.queryByText("Review Node")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Iteration/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Awaiting Review")).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("heading", { level: 3, name: "Review Node" })).toHaveLength(0);
   });
 
-  it("renders Awaiting Review badge", () => {
-    renderWithProviders(<HumanGatePanel {...defaultProps} />);
-
-    expect(screen.getByText("Awaiting Review")).toBeInTheDocument();
+  it("draws no separator between its sections", () => {
+    const { container } = renderWithProviders(<HumanGatePanel {...defaultProps} />);
+    expect(container.querySelector("[data-slot=separator]")).toBeNull();
   });
 
   it("renders Approve and Reject buttons", () => {
@@ -171,7 +171,8 @@ describe("HumanGatePanel", () => {
     };
     renderWithProviders(<HumanGatePanel {...props} />);
 
-    expect(screen.getByText("Summary").tagName).toBe("H3");
+    // Markdown in the panel starts at h4, so its `##` is an h5.
+    expect(screen.getByText("Summary").tagName).toBe("H5");
     expect(screen.getByText("bold").tagName).toBe("STRONG");
   });
 

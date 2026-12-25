@@ -61,6 +61,20 @@ describe("MarkdownViewer", () => {
     expect(heading.tagName).toBe("H2");
   });
 
+  it("headingLevel={4} renders # as h4 and ### as h6", () => {
+    renderWithProviders(<MarkdownViewer content={"# One\n\n## Two\n\n### Three\n\n#### Four"} headingLevel={4} />);
+    expect(screen.getByText("One").tagName).toBe("H4");
+    expect(screen.getByText("Two").tagName).toBe("H5");
+    expect(screen.getByText("Three").tagName).toBe("H6");
+    expect(screen.getByText("Four").tagName).toBe("H6");
+  });
+
+  it("headingLevel={3} shifts every level by one", () => {
+    renderWithProviders(<MarkdownViewer content={"# One\n\n## Two"} headingLevel={3} />);
+    expect(screen.getByText("One").tagName).toBe("H3");
+    expect(screen.getByText("Two").tagName).toBe("H4");
+  });
+
   it("renders unordered lists", () => {
     renderWithProviders(
       <MarkdownViewer content={"- item one\n- item two\n- item three"} />

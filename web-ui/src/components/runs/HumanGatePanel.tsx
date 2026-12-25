@@ -6,8 +6,6 @@ import { useGateStamps } from "@/hooks/useGateStamps";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Separator } from "@/components/ui/separator";
-import { Badge } from "@/components/ui/badge";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import { usePermission } from "@/hooks/usePermission";
 import ReviewHistory from "./ReviewHistory";
@@ -35,7 +33,6 @@ import type {
   StoryTaskBlocker,
 } from "@/lib/types";
 import type { MergeMethod } from "@/lib/mergeOnApproval";
-import { STATUS_TONE_CLASSES } from "@/lib/statusColors";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 
 interface PredecessorOutput {
@@ -49,7 +46,6 @@ interface HumanGatePanelProps {
   nodeExecId: string;
   loopGroup: string | null;
   nodeLabel: string;
-  iteration: number;
   predecessorOutputs?: PredecessorOutput[];
   nodeResult?: string | null;
   requiredArtifacts?: ResolvedArtifactGroup[] | null;
@@ -89,7 +85,6 @@ export default function HumanGatePanel({
   nodeExecId,
   loopGroup,
   nodeLabel,
-  iteration,
   predecessorOutputs = [],
   nodeResult,
   requiredArtifacts,
@@ -152,18 +147,7 @@ export default function HumanGatePanel({
   }
 
   return (
-    <div className="space-y-4">
-      {/* Node header */}
-      <div>
-        <h3 className="text-sm font-semibold">{nodeLabel}</h3>
-        <div className="mt-1 flex items-center gap-2">
-          <Badge variant="outline">Iteration {iteration}</Badge>
-          <Badge className={STATUS_TONE_CLASSES.warning.badge}>
-            Awaiting Review
-          </Badge>
-        </div>
-      </div>
-
+    <div className="space-y-5">
       {isEscalation ? (
         <EscalationGatePanel
           runId={runId}
@@ -185,22 +169,15 @@ export default function HumanGatePanel({
           <StoryTaskDeletionList deletions={storyTaskDeletions} />
           <StoryTaskBlockerCallout blockers={storyTaskBlockers} />
 
-          <Separator />
-
           {/* Required artifacts (new mode) or previous step output (legacy mode) */}
           {requiredArtifacts != null ? (
-            requiredArtifacts.length > 0 && (
-              <>
-                <ArtifactList runId={runId} groups={requiredArtifacts} />
-                <Separator />
-              </>
-            )
+            requiredArtifacts.length > 0 && <ArtifactList runId={runId} groups={requiredArtifacts} />
           ) : (
             predecessorOutputs.length > 0 && (
               <>
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <SectionHeading as="h4" expanded={outputExpanded} onExpandedChange={setOutputExpanded}>
+                    <SectionHeading as="h3" expanded={outputExpanded} onExpandedChange={setOutputExpanded}>
                       Previous Step Output
                     </SectionHeading>
                     {outputExpanded && predecessorOutputs.length === 1 && predecessorOutputs[0].result && (
@@ -236,7 +213,7 @@ export default function HumanGatePanel({
                         )}
                         {pred.result ? (
                           <>
-                            <MarkdownViewer content={pred.result} maxHeight="max-h-72" />
+                            <MarkdownViewer content={pred.result} maxHeight="max-h-72" headingLevel={4} />
                             <PredecessorOutputDialog
                               nodeLabel={pred.nodeLabel}
                               resultContent={pred.result}
@@ -257,35 +234,24 @@ export default function HumanGatePanel({
                       </div>
                     ))}
                 </div>
-                <Separator />
               </>
             )
           )}
 
           {/* Roadmap candidate breakdown (editable), when the analyzer produced one */}
           {candidateBreakdown != null && (
-            <>
-              <RoadmapCandidateReview value={editedCandidates} onChange={setEditedCandidates} />
-              <Separator />
-            </>
+            <RoadmapCandidateReview value={editedCandidates} onChange={setEditedCandidates} />
           )}
 
           {/* Review history */}
           <ReviewHistory runId={runId} loopGroup={loopGroup} />
 
-          <Separator />
-
           {/* Node result */}
           {nodeResult && (
-            <>
-              <div className="space-y-1.5">
-                <SectionHeading as="h4">
-                  Chat Transcript
-                </SectionHeading>
-                <MarkdownViewer content={nodeResult} maxHeight="max-h-48" />
-              </div>
-              <Separator />
-            </>
+            <div className="space-y-1.5">
+              <SectionHeading as="h3">Chat Transcript</SectionHeading>
+              <MarkdownViewer content={nodeResult} maxHeight="max-h-48" headingLevel={4} />
+            </div>
           )}
 
           {canOperate && (

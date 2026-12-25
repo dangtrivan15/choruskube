@@ -106,20 +106,44 @@ describe("NodeDetailEmptyState", () => {
       />,
     );
 
-    const needsAttention = screen.getByRole("heading", { level: 4, name: "Needs attention" });
+    const needsAttention = screen.getByRole("heading", { level: 3, name: "Needs attention" });
     expect(needsAttention).toHaveAttribute("data-slot", "section-heading");
-    expect(screen.getByText("Running")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 3, name: "Running" })).toBeInTheDocument();
     const items = screen.getAllByTestId("node-detail-empty-item");
     expect(items).toHaveLength(2);
     for (const item of items) {
       expect(item.tagName).toBe("BUTTON");
-      expect(item).toHaveAttribute("data-slot", "card");
-      expect(item).toHaveClass("hover-lift");
-      expect(item.className).not.toMatch(/\bborder\b/);
     }
 
     await user.click(screen.getByText("Gate"));
     expect(onSelectNode).toHaveBeenCalledWith("gate");
+  });
+
+  it("shortcuts are list rows, not lifted cards", () => {
+    renderWithProviders(
+      <NodeDetailEmptyState
+        run={makeRun({
+          graphSnapshot: makeSnapshot(["gate"]),
+          nodeExecutions: [makeExecution({ templateNodeId: "gate", status: "awaiting_human" })],
+        })}
+        onSelectNode={vi.fn()}
+      />,
+    );
+
+    const item = screen.getByTestId("node-detail-empty-item");
+    expect(item).toHaveAttribute("data-slot", "list-row");
+    expect(item).toHaveAttribute("data-node-id", "gate");
+    expect(item).not.toHaveClass("hover-lift");
+  });
+
+  it("names itself for a screen reader with an h2 and leaves the panel's padding to the panel", () => {
+    renderWithProviders(
+      <NodeDetailEmptyState run={makeRun({ graphSnapshot: makeSnapshot(["a"]) })} onSelectNode={vi.fn()} />,
+    );
+
+    const heading = screen.getByRole("heading", { level: 2, name: "Node details" });
+    expect(heading).toHaveClass("sr-only");
+    expect(screen.getByTestId("node-detail-empty").className).not.toMatch(/\bp-4\b/);
   });
 
   it("shows the Task checklist in the panel of a story run only", () => {

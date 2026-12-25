@@ -70,6 +70,23 @@ describe("EscalationGatePanel", () => {
     mockUseArtifacts.mockReturnValue({ data: [], isLoading: false });
   });
 
+  it("draws no separator before the guidance", () => {
+    const { container } = renderWithProviders(
+      <EscalationGatePanel
+        runId="run-1"
+        escalation={fullEscalation}
+        requiredArtifacts={null}
+        decisionOptions={["route:a"]}
+        guidance=""
+        onGuidanceChange={vi.fn()}
+        onConfirm={vi.fn()}
+        isPending={false}
+      />,
+    );
+    expect(screen.getByTestId("escalation-guidance-input")).toBeInTheDocument();
+    expect(container.querySelector("[data-slot=separator]")).toBeNull();
+  });
+
   it("renders the category banner for the escalation's category", () => {
     renderWithProviders(
       <EscalationGatePanel

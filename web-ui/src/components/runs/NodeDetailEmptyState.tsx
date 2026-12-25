@@ -1,4 +1,4 @@
-import { Card } from "@/components/ui/card";
+import { ListRow } from "@/components/ui/ListRow";
 import { classifyActiveNodes } from "@/lib/runFocus";
 import { formatNodeLabel } from "./DagNode";
 import StoryTaskChecklist from "./StoryTaskChecklist";
@@ -19,7 +19,8 @@ interface NodeDetailEmptyStateProps {
 export default function NodeDetailEmptyState({ run, onSelectNode }: NodeDetailEmptyStateProps) {
   if (!run.graphSnapshot) {
     return (
-      <div data-testid="node-detail-empty" className="p-4 text-sm text-muted-foreground">
+      <div data-testid="node-detail-empty" className="text-sm text-muted-foreground">
+        <h2 className="sr-only">Node details</h2>
         No graph snapshot.
       </div>
     );
@@ -28,13 +29,14 @@ export default function NodeDetailEmptyState({ run, onSelectNode }: NodeDetailEm
   const { attention, running } = classifyActiveNodes(run);
 
   return (
-    <div data-testid="node-detail-empty" className="space-y-4 p-4 text-sm">
+    <div data-testid="node-detail-empty" className="space-y-5 text-sm">
+      <h2 className="sr-only">Node details</h2>
       <p className="text-muted-foreground">Select a node in the graph to see its details.</p>
       {isStoryRun(run) && (
-        <div className="space-y-1.5">
-          <SectionHeading as="h4">Story Tasks</SectionHeading>
+        <section className="space-y-1.5">
+          <SectionHeading as="h3">Story Tasks</SectionHeading>
           <StoryTaskChecklist runId={run.id} />
-        </div>
+        </section>
       )}
       <NodeShortcutSection title="Needs attention" nodes={attention} onSelectNode={onSelectNode} />
       <NodeShortcutSection title="Running" nodes={running} onSelectNode={onSelectNode} />
@@ -51,24 +53,23 @@ interface NodeShortcutSectionProps {
 function NodeShortcutSection({ title, nodes, onSelectNode }: NodeShortcutSectionProps) {
   if (nodes.length === 0) return null;
   return (
-    <div className="space-y-1.5">
-      <SectionHeading as="h4">{title}</SectionHeading>
+    <section className="space-y-1.5">
+      <SectionHeading as="h3">{title}</SectionHeading>
       <ul className="space-y-1">
         {nodes.map((node) => (
           <li key={node.template_node_id}>
-            <Card
-              interactive
+            <ListRow
               render={<button type="button" />}
               data-testid="node-detail-empty-item"
               data-node-id={node.template_node_id}
-              className="w-full px-2.5 py-1.5 text-left"
+              className="w-full justify-start px-2.5 py-1.5 text-left text-sm"
               onClick={() => onSelectNode(node.template_node_id)}
             >
               {formatNodeLabel(node.label)}
-            </Card>
+            </ListRow>
           </li>
         ))}
       </ul>
-    </div>
+    </section>
   );
 }
