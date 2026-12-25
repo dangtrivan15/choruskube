@@ -1,4 +1,6 @@
+import type { CSSProperties } from "react";
 import { ROADMAP_EDGE_STYLES, type RoadmapEdgeStyle } from "@/lib/roadmapEdgeStyles";
+import { cn } from "@/lib/utils";
 
 /**
  * Inline SVG line swatch drawn with the exact stroke color and dash array a
@@ -31,11 +33,12 @@ function EdgeSwatch({ style, opacity }: { style: RoadmapEdgeStyle; opacity?: num
  * Epic itself — see `RoadmapEpicDependencyEdge`) — so each new edge language
  * stays discoverable without trial and error.
  */
-export default function RoadmapGraphLegend() {
+export default function RoadmapGraphLegend({ className, style }: { className?: string; style?: CSSProperties }) {
   return (
     <div
       data-testid="roadmap-graph-legend"
-      className="pointer-events-none absolute top-3 right-3 z-10 flex flex-col gap-1.5 rounded-md border bg-background/90 px-3 py-2 text-xs shadow-sm backdrop-blur"
+      className={cn("flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground", className)}
+      style={style}
     >
       <div className="flex items-center gap-2" data-testid="roadmap-graph-legend-hierarchy">
         <EdgeSwatch style={ROADMAP_EDGE_STYLES.hierarchy} opacity={0.5} />

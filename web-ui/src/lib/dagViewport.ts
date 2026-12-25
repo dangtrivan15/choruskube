@@ -87,3 +87,13 @@ export function computeInitialViewport(input: ComputeInitialViewportInput): View
     zoom,
   };
 }
+
+/** A fit's padding that keeps the panel's side clear too; callers pair it with `maxZoom: 1`, so no fit passes 100%. */
+export function flowFitPadding(insetRight = 0): {
+  top: `${number}px`;
+  right: `${number}px`;
+  bottom: `${number}px`;
+  left: `${number}px`;
+} {
+  return { top: `${PAD}px`, right: `${PAD + insetRight}px`, bottom: `${PAD}px`, left: `${PAD}px` };
+}
