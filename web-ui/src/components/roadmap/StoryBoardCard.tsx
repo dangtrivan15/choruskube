@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useBoardCardExpanded } from "@/hooks/useBoardState";
 import { useTasks } from "@/hooks/useTasks";
 import type { StoryResponse } from "@/lib/types";
 import { BoardCard, BoardCardExpandButton, BoardCardTitle } from "@/components/ui/Board";
@@ -24,17 +25,20 @@ interface Props {
  * level down the hierarchy: `hasLoadedTasks` stays true once tripped so
  * collapsing/re-expanding reuses the cached `useTasks` query instead of
  * re-fetching (only the *visibility* of the task list toggles on `expanded`).
+ * Inside a `Board`, `expanded` lives on the board, so it survives a lane change.
  */
 export default function StoryBoardCard({ story }: Props) {
-  const [expanded, setExpanded] = useState(false);
-  const [hasLoadedTasks, setHasLoadedTasks] = useState(false);
+  const [expanded, setExpanded] = useBoardCardExpanded(story.id);
+  const [hasLoadedTasks, setHasLoadedTasks] = useState(expanded);
 
+  // The board holds `expanded`, so it can turn true without this card's toggle; an open list must
+  // never sit on a disabled query, which renders as an empty list that never fetches.
   const { data: tasks, isLoading: tasksLoading } = useTasks(
-    hasLoadedTasks ? story.id : undefined
+    hasLoadedTasks || expanded ? story.id : undefined
   );
 
   function toggleExpand() {
-    setExpanded((prev) => !prev);
+    setExpanded(!expanded);
     if (!hasLoadedTasks) setHasLoadedTasks(true);
   }
 

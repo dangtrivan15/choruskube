@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { CircleCheck } from "lucide-react";
+import { useBoardCardExpanded } from "@/hooks/useBoardState";
 import { useStories } from "@/hooks/useStories";
 import type { EpicResponse } from "@/lib/types";
 import { BoardCard, BoardCardExpandButton, BoardCardTitle } from "@/components/ui/Board";
@@ -22,11 +23,10 @@ interface Props {
   onFocus?: (epicId: string) => void;
   /**
    * Whether this card should render pre-expanded on mount, with no click needed — used when the
-   * card arrives already focused on one of its Stories (a `story` focus param). Only read as the
-   * `expanded`/`hasLoadedStories` state hooks' *lazy initial value*; changing it after mount does
-   * not re-expand/re-collapse an already-mounted card (React `useState` ignores a changed initial
-   * argument on re-render) — the same "click-only, never auto-cleared" semantics focus has
-   * generally.
+   * card arrives already focused on one of its Stories (a `story` focus param). Only read at mount
+   * (`useBoardCardExpanded`), which records it as the card's choice; changing it after mount does
+   * not re-expand/re-collapse an already-mounted card — the same "click-only, never auto-cleared"
+   * semantics focus has generally.
    */
   initiallyExpanded?: boolean;
   /** The Story (if any) to highlight once the Story list is visible. */
@@ -44,6 +44,7 @@ interface Props {
  * fetches the Epic's Stories — `hasLoadedStories` stays true once tripped so
  * collapsing/re-expanding reuses the cached `useStories` query instead of
  * re-fetching (only the *visibility* of the story list toggles on `expanded`).
+ * Inside a `Board`, `expanded` lives on the board, so it survives a lane change.
  */
 export default function EpicBoardCard({
   epic,
@@ -53,15 +54,17 @@ export default function EpicBoardCard({
   focusedStoryId,
   cardRef,
 }: Props) {
-  const [expanded, setExpanded] = useState(initiallyExpanded);
-  const [hasLoadedStories, setHasLoadedStories] = useState(initiallyExpanded);
+  const [expanded, setExpanded] = useBoardCardExpanded(epic.id, initiallyExpanded);
+  const [hasLoadedStories, setHasLoadedStories] = useState(expanded);
 
+  // The board holds `expanded`, so it can turn true without this card's toggle; an open list must
+  // never sit on a disabled query, which renders as an empty list that never fetches.
   const { data: stories, isLoading: storiesLoading } = useStories(
-    hasLoadedStories ? epic.id : undefined
+    hasLoadedStories || expanded ? epic.id : undefined
   );
 
   function toggleExpand() {
-    setExpanded((prev) => !prev);
+    setExpanded(!expanded);
     if (!hasLoadedStories) setHasLoadedStories(true);
   }
 

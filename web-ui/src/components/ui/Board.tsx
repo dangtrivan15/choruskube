@@ -1,3 +1,4 @@
+import { useContext, useLayoutEffect } from "react";
 import type * as React from "react";
 import { Link } from "react-router";
 import {
@@ -16,6 +17,7 @@ import { Card } from "@/components/ui/card";
 import EmptyState from "@/components/ui/EmptyState";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 import TruncatedText from "@/components/ui/TruncatedText";
+import { BoardStateContext, KEYBOARD_DROP_FOCUS_MS, useBoardStateValue } from "@/hooks/useBoardState";
 import { enterStyle } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
@@ -29,6 +31,7 @@ export interface BoardProps {
 }
 
 export function Board({ "data-testid": testId, onDragEnd, enterIndex, children }: BoardProps) {
+  const boardState = useBoardStateValue();
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     // The library default is smooth; this sensor only runs from the keyboard, and a keyboard action
@@ -36,20 +39,32 @@ export function Board({ "data-testid": testId, onDragEnd, enterIndex, children }
     useSensor(KeyboardSensor, { scrollBehavior: "auto" }),
   );
 
+  function handleDragEnd(event: DragEndEvent) {
+    if (event.over && event.activatorEvent instanceof KeyboardEvent) {
+      boardState.pendingFocus.current = {
+        id: String(event.active.id),
+        until: Date.now() + KEYBOARD_DROP_FOCUS_MS,
+      };
+    }
+    onDragEnd(event);
+  }
+
   return (
-    <DndContext sensors={sensors} onDragEnd={onDragEnd}>
-      <div
-        data-testid={testId}
-        data-slot="board"
-        className={cn(
-          "grid min-h-0 flex-1 auto-cols-[minmax(15rem,1fr)] grid-flow-col grid-rows-[auto_1fr] gap-x-4 overflow-x-auto",
-          enterIndex !== undefined && "motion-enter",
-        )}
-        style={enterIndex === undefined ? undefined : enterStyle(enterIndex)}
-      >
-        {children}
-      </div>
-    </DndContext>
+    <BoardStateContext.Provider value={boardState}>
+      <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
+        <div
+          data-testid={testId}
+          data-slot="board"
+          className={cn(
+            "grid min-h-0 flex-1 auto-cols-[minmax(15rem,1fr)] grid-flow-col grid-rows-[auto_1fr] gap-x-4 overflow-x-auto",
+            enterIndex !== undefined && "motion-enter",
+          )}
+          style={enterIndex === undefined ? undefined : enterStyle(enterIndex)}
+        >
+          {children}
+        </div>
+      </DndContext>
+    </BoardStateContext.Provider>
   );
 }
 
@@ -123,11 +138,22 @@ export function BoardCard({
   style,
   ...rest
 }: BoardCardProps) {
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, isDragging } = useDraggable({
+  const { attributes, listeners, node, setNodeRef, setActivatorNodeRef, transform, isDragging } = useDraggable({
     id: dragId,
     data: dragData,
     disabled: dragDisabled,
   });
+  const pendingFocus = useContext(BoardStateContext)?.pendingFocus;
+
+  // Only a keyboard drop refocuses: a removed element fires no blur that would tell a move from a
+  // click elsewhere. The pending focus is not cleared here, so a rollback's remount refocuses too.
+  useLayoutEffect(() => {
+    const pending = pendingFocus?.current;
+    if (!pending || pending.id !== dragId || Date.now() > pending.until) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    node.current?.focus();
+  }, [pendingFocus, dragId, node]);
 
   return (
     <Card

@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import StoryBoardPage from "@/pages/StoryBoardPage";
-import type { PageResponse, StoryResponse } from "@/lib/types";
+import type { PageResponse, StoryResponse, TaskResponse } from "@/lib/types";
 
 // --- @/lib/api ---------------------------------------------------------
 vi.mock("@/lib/api", () => ({
@@ -87,6 +88,27 @@ function makeStory(overrides: Partial<StoryResponse> = {}): StoryResponse {
     specVersion: null,
     specUnderRevision: false,
     openDesignRunId: null,
+    ...overrides,
+  };
+}
+
+function makeTask(overrides: Partial<TaskResponse> = {}): TaskResponse {
+  return {
+    id: "task-1",
+    storyId: "story-1",
+    title: "Implement toggle component",
+    description: "desc",
+    status: "backlog",
+    softwareProject: { id: "r1", type: "git_repo", name: "backend-api" },
+    repos: [],
+    latestRunId: null,
+    latestRunStatus: null,
+    readiness: null,
+    recentRuns: [],
+    totalRunCount: 0,
+    createdAt: "2026-04-01T00:00:00Z",
+    updatedAt: "2026-04-01T00:00:00Z",
+    priority: "medium",
     ...overrides,
   };
 }
@@ -278,6 +300,37 @@ describe("StoryBoardPage", () => {
     expect(
       within(screen.getByTestId("board-column-backlog")).queryByText("Movable Story")
     ).not.toBeInTheDocument();
+  });
+
+  it("an expanded Story a successful drag moves stays expanded", async () => {
+    const story = makeStory({ id: "story-1", title: "Movable Story", stage: "backlog" });
+    mockApi.getPage
+      .mockResolvedValueOnce(makePage([story]))
+      .mockResolvedValue(makePage([{ ...story, stage: "in_progress" }]));
+    mockApi.get.mockResolvedValue([makeTask({ id: "task-1", title: "Toggle Task" })]);
+    mockApi.patch.mockResolvedValueOnce({ ...story, stage: "in_progress" });
+    const user = userEvent.setup();
+
+    renderWithProviders(<StoryBoardPage />);
+    await user.click(await screen.findByTestId("story-board-card-expand"));
+    expect(
+      await within(screen.getByTestId("board-column-backlog")).findByTestId("story-board-card-task")
+    ).toHaveTextContent("Toggle Task");
+
+    act(() =>
+      dndState.onDragEnd!({
+        active: { id: "story-1", data: { current: { stage: "backlog" } } },
+        over: { id: "in_progress" },
+      })
+    );
+
+    await waitFor(() =>
+      expect(mockApi.patch).toHaveBeenCalledWith("/stories/story-1/stage", { stage: "in_progress" })
+    );
+    const row = await within(screen.getByTestId("board-column-in_progress")).findByTestId(
+      "story-board-card-task"
+    );
+    expect(row).toHaveTextContent("Toggle Task");
   });
 
   it("dropping a card back into its own column is a no-op and does not call the mutation", async () => {

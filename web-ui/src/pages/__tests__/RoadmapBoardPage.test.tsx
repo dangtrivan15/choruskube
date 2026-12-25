@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import RoadmapBoardPage from "@/pages/RoadmapBoardPage";
@@ -71,7 +71,11 @@ vi.mock("@/lib/stomp", () => ({
 // --- @dnd-kit/core — capture onDragEnd so tests can simulate a drop ----
 const dndState = vi.hoisted(() => ({
   onDragEnd: undefined as
-    | ((event: { active: { id: string; data: { current?: { stage?: string } } }; over: { id: string } | null }) => void)
+    | ((event: {
+        active: { id: string; data: { current?: { stage?: string } } };
+        over: { id: string } | null;
+        activatorEvent?: Event;
+      }) => void)
     | undefined,
 }));
 vi.mock("@dnd-kit/core", async (importOriginal) => {
@@ -357,6 +361,107 @@ describe("RoadmapBoardPage", () => {
     expect(
       within(screen.getByTestId("board-column-in_progress")).queryByText("Rollback Epic")
     ).not.toBeInTheDocument();
+  });
+
+  describe("a moved card", () => {
+    const keyboardDrop = (over: string) =>
+      act(() =>
+        dndState.onDragEnd!({
+          active: { id: "epic-1", data: { current: { stage: "backlog" } } },
+          over: { id: over },
+          activatorEvent: new KeyboardEvent("keydown", { code: "Space" }),
+        })
+      );
+    const cardIn = (lane: string) =>
+      within(screen.getByTestId(`board-column-${lane}`)).findByTestId("epic-board-card");
+
+    async function renderFocused(epic: EpicResponse) {
+      mockApi.getPage.mockResolvedValue(makePage([epic]));
+      renderWithProviders(<RoadmapBoardPage />);
+      const card = await screen.findByTestId("epic-board-card");
+      act(() => card.focus());
+      expect(document.activeElement).toBe(card);
+      return card;
+    }
+
+    it("a card moved with the keyboard keeps focus in its new lane (Review Focus 1)", async () => {
+      mockApi.patch.mockReturnValue(new Promise(() => {}));
+      await renderFocused(makeEpic({ id: "epic-1", stage: "backlog" }));
+
+      keyboardDrop("in_progress");
+
+      const moved = await cardIn("in_progress");
+      expect(document.activeElement).toBe(moved);
+    });
+
+    it("a pointer drop moves the card and leaves focus alone", async () => {
+      mockApi.patch.mockReturnValue(new Promise(() => {}));
+      await renderFocused(makeEpic({ id: "epic-1", stage: "backlog" }));
+
+      act(() =>
+        dndState.onDragEnd!({
+          active: { id: "epic-1", data: { current: { stage: "backlog" } } },
+          over: { id: "in_progress" },
+          activatorEvent: new MouseEvent("pointerdown"),
+        })
+      );
+
+      const moved = await cardIn("in_progress");
+      expect(document.activeElement).not.toBe(moved);
+    });
+
+    it("a refused keyboard drop keeps focus where it was (regression guard)", async () => {
+      const card = await renderFocused(
+        makeEpic({ id: "epic-1", stage: "backlog", progress: { totalTasks: 3, doneTasks: 3, startedTasks: 3 } })
+      );
+
+      keyboardDrop("in_progress");
+
+      expect(showMutationToast).toHaveBeenCalledWith(expect.stringContaining("Tasks are all done"), "info");
+      expect(screen.getByTestId("epic-board-card")).toBe(card);
+      expect(document.activeElement).toBe(card);
+    });
+
+    it("a keyboard-moved card whose PATCH fails keeps focus after the rollback", async () => {
+      // Rejected only once the card has moved: a PATCH that fails at once rolls back before the
+      // optimistic move ever renders, and the card never leaves its lane.
+      let rejectPatch!: (error: Error) => void;
+      mockApi.patch.mockReturnValueOnce(
+        new Promise((_resolve, reject) => {
+          rejectPatch = reject;
+        })
+      );
+      await renderFocused(makeEpic({ id: "epic-1", stage: "backlog" }));
+
+      keyboardDrop("in_progress");
+      await cardIn("in_progress");
+      await act(async () => rejectPatch(new Error("boom")));
+
+      await waitFor(() => expect(showMutationToast).toHaveBeenCalledWith("Failed to move epic", "error"));
+      const back = await cardIn("backlog");
+      await waitFor(() => expect(document.activeElement).toBe(back));
+    });
+
+    it("an expanded card a live update moves stays expanded (Review Focus 2)", async () => {
+      const epic = makeEpic({ id: "epic-1", stage: "backlog" });
+      mockApi.getPage.mockResolvedValue(makePage([epic]));
+      mockApi.get.mockResolvedValue([makeStory({ id: "story-1", title: "Live Story" })]);
+      const user = userEvent.setup();
+      renderWithProviders(<RoadmapBoardPage />);
+
+      await user.click(await screen.findByTestId("epic-board-card-expand"));
+      expect(
+        await within(screen.getByTestId("board-column-backlog")).findByTestId("epic-board-card-story")
+      ).toHaveTextContent("Live Story");
+
+      mockApi.getPage.mockResolvedValue(makePage([{ ...epic, stage: "in_progress" }]));
+      act(() => stompState.callback!({ body: "{}" }));
+
+      const row = await within(screen.getByTestId("board-column-in_progress")).findByTestId(
+        "epic-board-card-story"
+      );
+      expect(row).toHaveTextContent("Live Story");
+    });
   });
 
   it("an epic with an unrecognized stage is skipped from the board instead of crashing the page", async () => {
