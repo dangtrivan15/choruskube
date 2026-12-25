@@ -70,6 +70,12 @@ describe("StoryRunAttention", () => {
     expect(screen.getByTestId("story-blocked")).toContainElement(reason);
   });
 
+  it("a blocker's long unbreakable title wraps inside the callout", () => {
+    chain = blockedChain;
+    renderWithProviders(<StoryRunAttention story={story()} reasonId="why" />);
+    expect(screen.getByTestId("story-start-run-reason")).toHaveClass("wrap-anywhere");
+  });
+
   it("a blocked last run is explained", () => {
     renderWithProviders(
       <StoryRunAttention

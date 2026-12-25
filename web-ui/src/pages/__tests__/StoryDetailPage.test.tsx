@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import StoryDetailPage from "@/pages/StoryDetailPage";
+import { ApiError } from "@/lib/api";
 import type { StoryResponse, TaskResponse } from "@/lib/types";
 
 const mockUseStory = vi.fn();
@@ -10,6 +11,14 @@ const mockUseTasks = vi.fn();
 const mockDeleteMutate = vi.fn();
 const mockStageMutate = vi.fn();
 const mockUpdateStoryMutate = vi.fn();
+const mockUseEpic = vi.fn();
+
+const allowed = { canRead: true, canOperate: true, canAdmin: true, platformAdmin: true };
+let perms = { ...allowed };
+let params = { epicId: "epic-1", storyId: "story-1" };
+
+vi.mock("@/hooks/usePermission", () => ({ usePermission: () => perms }));
+vi.mock("@/hooks/useEpics", () => ({ useEpic: (id: string | undefined) => mockUseEpic(id) }));
 
 vi.mock("@/hooks/useStories", () => ({
   useStory: (id: string) => mockUseStory(id),
@@ -57,7 +66,17 @@ vi.mock("@/hooks/useTasks", () => ({
 }));
 
 vi.mock("@/components/roadmap/StoryRunControls", () => ({
-  default: ({ story }: { story: StoryResponse }) => <div data-testid="story-run-controls">{story.id}</div>,
+  default: ({ story, reasonId, secondary }: { story: StoryResponse; reasonId?: string; secondary?: boolean }) => (
+    <button data-testid="story-start-run-button" data-reason-id={reasonId} data-secondary={String(!!secondary)}>
+      {story.id}
+    </button>
+  ),
+}));
+
+vi.mock("@/components/roadmap/StoryRunAttention", () => ({
+  default: ({ reasonId, style }: { reasonId: string; style?: React.CSSProperties }) => (
+    <div data-testid="story-run-attention" data-reason-id={reasonId} style={style} />
+  ),
 }));
 
 vi.mock("@/components/roadmap/StorySpecPanel", () => ({
@@ -74,12 +93,19 @@ vi.mock("react-router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-router")>();
   return {
     ...actual,
-    useParams: () => ({ epicId: "epic-1", storyId: "story-1" }),
+    useParams: () => params,
     useNavigate: () => vi.fn(),
   };
 });
 
 beforeEach(() => {
+  // Input modality is module state: a key pressed in an earlier test would make this page enter "instant".
+  fireEvent.pointerDown(document);
+  perms = { ...allowed };
+  params = { epicId: "epic-1", storyId: "story-1" };
+  mockUseEpic.mockReset();
+  mockUseEpic.mockReturnValue({ data: { id: "epic-1", title: "Dark mode" } });
+  mockStageMutate.mockReset();
   mockUseStory.mockReset();
   mockUseTasks.mockReset();
   mockDeleteMutate.mockReset();
@@ -157,18 +183,17 @@ describe("StoryDetailPage", () => {
     expect(h1s[0]).toBe(screen.getByTestId("story-detail-title"));
   });
 
-  it("places the spec panel between the description and the Tasks", () => {
+  it("the spec follows the Tasks", () => {
     mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
     mockUseTasks.mockReturnValue({ data: [], isLoading: false });
     renderWithProviders(<StoryDetailPage />);
 
     const panel = screen.getByTestId("story-spec-panel");
     expect(panel).toHaveTextContent("spec panel for story-1");
-    expect(screen.getByTestId("story-run-controls")).toHaveTextContent("story-1");
     const description = screen.getByTestId("story-detail-description");
     const tasks = screen.getByTestId("task-list");
-    expect(description.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(panel.compareDocumentPosition(tasks) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(description.compareDocumentPosition(tasks) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(tasks.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("renders the Story LevelBadge", () => {
@@ -179,6 +204,7 @@ describe("StoryDetailPage", () => {
   });
 
   it("renders the formatted target date when set", () => {
+    perms.canOperate = false;
     mockUseStory.mockReturnValue({
       data: makeStory({ targetDate: "2026-08-13" }),
       isLoading: false,
@@ -189,18 +215,116 @@ describe("StoryDetailPage", () => {
   });
 
   it("renders the empty state when no target date is set", () => {
+    perms.canOperate = false;
     mockUseStory.mockReturnValue({ data: makeStory({ targetDate: null }), isLoading: false });
     mockUseTasks.mockReturnValue({ data: [], isLoading: false });
     renderWithProviders(<StoryDetailPage />);
     expect(screen.getByTestId("story-detail-target-date")).toHaveTextContent("No target date");
   });
 
-  it('keeps the "Back to Epic" link unchanged', () => {
+  it("the trail names the Roadmap and the Story's own Epic", () => {
+    // The route says epic-1; the Story says epic-9, and the trail follows the Story.
+    mockUseStory.mockReturnValue({ data: makeStory({ epicId: "epic-9" }), isLoading: false });
+    mockUseEpic.mockReturnValue({ data: { id: "epic-9", title: "Dark mode" } });
+    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<StoryDetailPage />);
+    expect(mockUseEpic).toHaveBeenCalledWith("epic-9");
+    const crumb = screen.getByTestId("roadmap-breadcrumb-epic");
+    expect(crumb).toHaveTextContent("Dark mode");
+    expect(crumb).toHaveAttribute("href", "/roadmap/epics/epic-9");
+    expect(screen.getByTestId("roadmap-breadcrumb-roadmap")).toHaveAttribute("href", "/roadmap");
+    expect(document.querySelector('[data-slot="page-header-breadcrumb"]')).toContainElement(crumb);
+    expect(screen.queryByRole("link", { name: /Back to Epic/ })).not.toBeInTheDocument();
+  });
+
+  it("while the Epic loads the trail is the Roadmap alone", () => {
+    mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
+    mockUseEpic.mockReturnValue({ data: undefined });
+    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<StoryDetailPage />);
+    expect(screen.getByTestId("roadmap-breadcrumb-roadmap")).toBeInTheDocument();
+    expect(screen.queryByTestId("roadmap-breadcrumb-epic")).not.toBeInTheDocument();
+  });
+
+  it("the meta line holds the Story's state: level, stage, progress and created", () => {
     mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
     mockUseTasks.mockReturnValue({ data: [], isLoading: false });
     renderWithProviders(<StoryDetailPage />);
-    const link = screen.getByRole("link", { name: /Back to Epic/ });
-    expect(link).toHaveAttribute("href", "/roadmap/epics/epic-1");
+    const meta = screen.getByTestId("story-detail-meta");
+    expect(document.querySelector('[data-slot="page-header-meta"]')).toContainElement(meta);
+    const items = within(meta)
+      .getAllByRole("listitem")
+      .map((li) => li.textContent!.replace("·", "").trim());
+    expect(items).toHaveLength(4);
+    expect(items.slice(0, 3)).toEqual(["Story", "backlog", "1/2 tasks done"]);
+    expect(items[3]).toMatch(/^created /);
+    expect(within(meta).queryByText("Medium")).not.toBeInTheDocument();
+  });
+
+  it("each field shows once: an operator's value is its control", () => {
+    mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
+    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<StoryDetailPage />);
+    expect(screen.getByTestId("story-detail-priority-select")).toContainElement(
+      screen.getByTestId("story-detail-priority-badge"),
+    );
+    expect(within(screen.getByTestId("story-detail-properties")).getAllByText("Medium")).toHaveLength(1);
+    expect(screen.queryByTestId("story-detail-target-date")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Target date")).toBe(screen.getByTestId("story-detail-target-date-input"));
+  });
+
+  it("a viewer sees each field as its value, with no control", () => {
+    perms.canOperate = false;
+    perms.canAdmin = false;
+    mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
+    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<StoryDetailPage />);
+    expect(screen.getByTestId("story-detail-priority-badge")).toHaveTextContent("Medium");
+    expect(screen.queryByTestId("story-detail-priority-select")).not.toBeInTheDocument();
+    expect(screen.getByTestId("story-detail-target-date")).toHaveTextContent("No target date");
+    expect(screen.queryByTestId("story-detail-target-date-input")).not.toBeInTheDocument();
+  });
+
+  it("Start sits on the title row, described by the page's reason", () => {
+    mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
+    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<StoryDetailPage />);
+    const start = screen.getByTestId("story-start-run-button");
+    expect(document.querySelector('[data-slot="page-header-row"]')).toContainElement(start);
+    const reasonId = screen.getByTestId("story-run-attention").getAttribute("data-reason-id");
+    expect(reasonId).toBeTruthy();
+    expect(start).toHaveAttribute("data-reason-id", reasonId!);
+  });
+
+  it("once every Task is done, Roll out leads and Start follows as the outline action", () => {
+    mockUseStory.mockReturnValue({
+      data: makeStory({ stage: "in_progress", progress: { totalTasks: 2, doneTasks: 2, startedTasks: 2 } }),
+      isLoading: false,
+    });
+    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<StoryDetailPage />);
+    const rollOut = screen.getByTestId("story-detail-roll-out-button");
+    const start = screen.getByTestId("story-start-run-button");
+    expect(rollOut.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(start).toHaveAttribute("data-secondary", "true");
+  });
+
+  it("with Tasks outstanding, Start is the primary action", () => {
+    mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
+    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<StoryDetailPage />);
+    expect(screen.getByTestId("story-start-run-button")).toHaveAttribute("data-secondary", "false");
+  });
+
+  it("what stops the Story sits between the header and its fields", () => {
+    mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
+    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<StoryDetailPage />);
+    const attention = screen.getByTestId("story-run-attention");
+    const title = screen.getByTestId("story-detail-title");
+    const fields = screen.getByTestId("story-detail-properties");
+    expect(title.compareDocumentPosition(attention) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(attention.compareDocumentPosition(fields) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("offers the roll-out move once every Task is done but the board still says otherwise", async () => {
@@ -223,47 +347,41 @@ describe("StoryDetailPage", () => {
     });
     mockUseTasks.mockReturnValue({ data: [], isLoading: false });
     renderWithProviders(<StoryDetailPage />);
-    expect(screen.queryByTestId("story-detail-roll-out")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("story-detail-roll-out-button")).not.toBeInTheDocument();
   });
 
-  it("shows Delete button while no Task has started", () => {
+  it("Edit and Delete sit in the Story's actions menu while no Task has started", async () => {
     mockUseStory.mockReturnValue({
       data: makeStory({ progress: { totalTasks: 2, doneTasks: 0, startedTasks: 0 } }),
-      isLoading: false,
-    });
-    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
-    renderWithProviders(<StoryDetailPage />);
-    expect(screen.getByTestId("story-delete-button")).toBeInTheDocument();
-  });
-
-  it("hides Delete button once a Task has started", () => {
-    mockUseStory.mockReturnValue({
-      data: makeStory({ progress: { totalTasks: 2, doneTasks: 0, startedTasks: 1 } }),
-      isLoading: false,
-    });
-    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
-    renderWithProviders(<StoryDetailPage />);
-    expect(screen.queryByTestId("story-delete-button")).not.toBeInTheDocument();
-  });
-
-  it("shows Edit button while no Task has started", () => {
-    mockUseStory.mockReturnValue({
-      data: makeStory({ progress: { totalTasks: 2, doneTasks: 0, startedTasks: 0 } }),
-      isLoading: false,
-    });
-    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
-    renderWithProviders(<StoryDetailPage />);
-    expect(screen.getByTestId("story-edit-button")).toBeInTheDocument();
-  });
-
-  it("hides Edit button once a Task has started", () => {
-    mockUseStory.mockReturnValue({
-      data: makeStory({ progress: { totalTasks: 2, doneTasks: 0, startedTasks: 1 } }),
       isLoading: false,
     });
     mockUseTasks.mockReturnValue({ data: [], isLoading: false });
     renderWithProviders(<StoryDetailPage />);
     expect(screen.queryByTestId("story-edit-button")).not.toBeInTheDocument();
+    await userEvent.setup({ pointerEventsCheck: 0 }).click(screen.getByTestId("story-actions-menu-trigger"));
+    expect(await screen.findByTestId("story-edit-button")).toBeInTheDocument();
+    expect(screen.getByTestId("story-delete-button")).toBeInTheDocument();
+  });
+
+  it("once a Task has started the Story offers no actions menu", () => {
+    mockUseStory.mockReturnValue({
+      data: makeStory({ progress: { totalTasks: 2, doneTasks: 0, startedTasks: 1 } }),
+      isLoading: false,
+    });
+    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<StoryDetailPage />);
+    expect(screen.queryByTestId("story-actions-menu-trigger")).not.toBeInTheDocument();
+  });
+
+  it("a viewer is offered no actions menu", () => {
+    perms.canAdmin = false;
+    mockUseStory.mockReturnValue({
+      data: makeStory({ progress: { totalTasks: 2, doneTasks: 0, startedTasks: 0 } }),
+      isLoading: false,
+    });
+    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<StoryDetailPage />);
+    expect(screen.queryByTestId("story-actions-menu-trigger")).not.toBeInTheDocument();
   });
 
   it("clicking Edit opens the Edit Story dialog pre-populated from the story", async () => {
@@ -274,8 +392,9 @@ describe("StoryDetailPage", () => {
     mockUseTasks.mockReturnValue({ data: [], isLoading: false });
     renderWithProviders(<StoryDetailPage />);
 
-    const user = userEvent.setup();
-    await user.click(screen.getByTestId("story-edit-button"));
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    await user.click(screen.getByTestId("story-actions-menu-trigger"));
+    await user.click(await screen.findByTestId("story-edit-button"));
 
     expect(screen.getByTestId("edit-story-title")).toHaveValue("Dark theme toggle");
   });
@@ -408,5 +527,104 @@ describe("StoryDetailPage", () => {
     await user.click(screen.getByTestId("ready-to-start-toggle"));
 
     expect(screen.getByText(/No tasks are ready to start/)).toBeInTheDocument();
+  });
+
+  it("a Task row's facts sit on one meta line, its run fact with no leading dot", () => {
+    mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
+    mockUseTasks.mockReturnValue({
+      data: [makeTask({ readiness: null, storyRun: { runId: "r1234567-x", state: "started" } })],
+      isLoading: false,
+    });
+    renderWithProviders(<StoryDetailPage />);
+    const meta = screen.getByTestId("task-item-meta");
+    expect(within(meta).getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.getByTestId("task-run-state").textContent).toBe("started in run r1234567");
+  });
+
+  // --- States, enter and route key ---
+
+  it("a failed load says so with Retry under a heading, never an endless skeleton", async () => {
+    const refetch = vi.fn();
+    mockUseStory.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new Error("x"),
+      refetch,
+    });
+    mockUseTasks.mockReturnValue({ data: undefined, isLoading: false });
+    renderWithProviders(<StoryDetailPage />);
+    expect(screen.getByRole("heading", { level: 1, name: "Story" })).toBeInTheDocument();
+    expect(screen.getByTestId("story-load-error")).toHaveTextContent("Failed to load this Story.");
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  it("a missing Story says it was not found, under the trail", () => {
+    mockUseStory.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new ApiError(404, null),
+      refetch: vi.fn(),
+    });
+    mockUseTasks.mockReturnValue({ data: undefined, isLoading: false });
+    renderWithProviders(<StoryDetailPage />);
+    expect(screen.getByTestId("story-not-found")).toHaveTextContent("Story not found");
+    expect(screen.getByTestId("roadmap-breadcrumb-roadmap")).toBeInTheDocument();
+  });
+
+  it("loading then loaded keeps one mounted page", () => {
+    mockUseStory.mockReturnValue({ data: undefined, isLoading: true });
+    mockUseTasks.mockReturnValue({ data: undefined, isLoading: true });
+    const { rerender } = renderWithProviders(<StoryDetailPage />);
+    const shell = document.querySelector('[data-slot="page-shell"]')!;
+    expect(shell).toHaveAttribute("data-page-enter", "rise");
+    mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
+    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
+    rerender(<StoryDetailPage />);
+    expect(document.querySelector('[data-slot="page-shell"]')).toBe(shell);
+    expect(shell).toHaveAttribute("data-page-enter", "rise");
+    expect(screen.getByTestId("story-detail-title")).toBeInTheDocument();
+  });
+
+  it("the page rises: the header at 0, then attention, fields, description, tasks and spec", () => {
+    mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
+    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<StoryDetailPage />);
+    const enter = (el: HTMLElement) => el.style.getPropertyValue("--enter-i");
+    expect(enter(screen.getByTestId("story-run-attention"))).toBe("1");
+    expect(enter(screen.getByTestId("story-detail-properties"))).toBe("2");
+    expect(enter(screen.getByTestId("story-detail-description"))).toBe("3");
+    expect(enter(screen.getByTestId("task-list").parentElement!)).toBe("4");
+    expect(enter(screen.getByTestId("story-spec-panel").parentElement!)).toBe("5");
+  });
+
+  it("opening another Story starts it fresh", async () => {
+    mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
+    mockUseTasks.mockReturnValue({ data: [makeTask()], isLoading: false });
+    const { rerender } = renderWithProviders(<StoryDetailPage />);
+    await userEvent.click(screen.getByTestId("ready-to-start-toggle"));
+    expect(screen.getByTestId("ready-to-start-toggle")).toHaveAttribute("aria-pressed", "true");
+    params = { epicId: "epic-1", storyId: "story-2" };
+    mockUseStory.mockReturnValue({ data: makeStory({ id: "story-2" }), isLoading: false });
+    rerender(<StoryDetailPage />);
+    expect(screen.getByTestId("ready-to-start-toggle")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("a heading in the description sits under the Description h2", () => {
+    mockUseStory.mockReturnValue({ data: makeStory({ description: "# Scope" }), isLoading: false });
+    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<StoryDetailPage />);
+    expect(screen.getByRole("heading", { level: 3, name: "Scope" })).toBeInTheDocument();
+  });
+
+  it("the description reads as page text, not a capped box", () => {
+    mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
+    mockUseTasks.mockReturnValue({ data: [], isLoading: false });
+    renderWithProviders(<StoryDetailPage />);
+    const description = screen.getByTestId("story-detail-description");
+    expect(description.querySelector('[data-slot="card"]')).toBeNull();
+    expect(description.querySelector('[data-slot="markdown-body"]')).not.toBeNull();
   });
 });

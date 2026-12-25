@@ -34,7 +34,7 @@ export default function StoryRunAttention({
     <div data-testid="story-run-attention" className={cn("space-y-2", className)} style={style}>
       {blocked && (
         <StatusCallout tone="warning" data-testid="story-blocked">
-          <p id={reasonId} data-testid="story-start-run-reason">
+          <p id={reasonId} data-testid="story-start-run-reason" className="wrap-anywhere">
             Blocked by: {blockers.map((b) => b.title).join(", ")}
           </p>
         </StatusCallout>

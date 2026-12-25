@@ -186,6 +186,18 @@ describe("RoadmapBreadcrumb", () => {
     expect(container.querySelectorAll("svg.lucide-chevron-right")).toHaveLength(2);
   });
 
+  it("a lone crumb shrinks fully, and a leaf beside others shrinks last", () => {
+    const { unmount } = renderWithProviders(
+      <RoadmapBreadcrumb root epic={{ id: "e1", title: "Dark mode" }} variant="inline" />,
+    );
+    const lone = screen.getByTestId("roadmap-breadcrumb-epic").closest("li")!;
+    expect(lone).toHaveClass("shrink");
+    expect(lone).not.toHaveClass("shrink-[0.25]");
+    unmount();
+    renderWithProviders(<RoadmapBreadcrumb task={FULL_TASK} variant="inline" />);
+    expect(screen.getByTestId("roadmap-breadcrumb-task").closest("li")).toHaveClass("shrink-[0.25]");
+  });
+
   it("the Roadmap crumb never shrinks beside a long trail", () => {
     renderWithProviders(
       <RoadmapBreadcrumb root epic={{ id: "e1", title: "Dark mode" }} variant="inline" />,

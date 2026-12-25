@@ -178,7 +178,9 @@ export default function RoadmapBreadcrumb({
               className={cn(
                 "flex items-center gap-1",
                 // A non-leaf keeps a floor: beside a long leaf it would otherwise shrink to its icon.
-                isLeaf ? "min-w-0 shrink-[0.25]" : "min-w-16 max-w-48 shrink",
+                // A sole crumb takes the full shrink: shrink factors summing under 1 absorb only
+                // that share of the overflow, so a long lone title would spill past its slot.
+                isLeaf ? (idx === 0 ? "min-w-0 shrink" : "min-w-0 shrink-[0.25]") : "min-w-16 max-w-48 shrink",
               )}
             >
               {(idx > 0 || lead || root) && (
