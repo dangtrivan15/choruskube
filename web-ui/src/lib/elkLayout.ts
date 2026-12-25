@@ -26,6 +26,10 @@ export interface ElkLayoutResult {
 export const ELK_NODE_WIDTH = 160;
 export const ELK_NODE_HEIGHT = 64;
 
+/** The roadmap nodes' own `w-[176px] h-[80px]` must equal these, or edges meet a node where ELK thought its ports were. */
+export const ROADMAP_NODE_WIDTH = 176;
+export const ROADMAP_NODE_HEIGHT = 80;
+
 /** Width the edge-state glyph adds to a label in a snapshot that declares kinds. */
 const STATE_GLYPH_RESERVE = 15;
 /** Width of the label slot a glyph-only (condition-less) edge reserves. */
@@ -78,21 +82,21 @@ const ELK_OPTIONS: Record<string, string> = {
 };
 
 /**
- * Define ELK ports that mirror DagNode's <Handle> positions.
- * Coordinates are relative to the node's top-left, in node-local space.
+ * Define ELK ports that mirror the <Handle> positions DagNode and RoadmapGraphNode share,
+ * for a node of the given size. Coordinates are relative to the node's top-left, in node-local space.
  *
  * ELK requires **globally unique** port IDs across the entire graph (unlike
  * React Flow's Handle ids, which are scoped to their node). Port ids are
  * therefore prefixed with the node id: `${nodeId}__${handleId}`.
  *
- * DagNode handle layout (top-to-bottom flow):
+ * Handle layout (top-to-bottom flow):
  *   - target-top at (w/2, 0), source-bottom at (w/2, h) — primary (visible dots)
  *   - target-left / source-left at (0, h/2), target-right / source-right at (w, h/2)
  *   - source-top / target-bottom exist but are unused for routing in practice
  */
-function buildPortsFor(nodeId: string): ElkPort[] {
-  const halfW = ELK_NODE_WIDTH / 2;
-  const halfH = ELK_NODE_HEIGHT / 2;
+function buildPortsFor(nodeId: string, width = ELK_NODE_WIDTH, height = ELK_NODE_HEIGHT): ElkPort[] {
+  const halfW = width / 2;
+  const halfH = height / 2;
   const p = (handle: string, x: number, y: number, side: string): ElkPort => ({
     id: `${nodeId}__${handle}`,
     x,
@@ -106,14 +110,14 @@ function buildPortsFor(nodeId: string): ElkPort[] {
     p("target-left",   0,              halfH,           "WEST"),
     p("source-left",   0,              halfH,           "WEST"),
     // East side
-    p("source-right",  ELK_NODE_WIDTH, halfH,           "EAST"),
-    p("target-right",  ELK_NODE_WIDTH, halfH,           "EAST"),
+    p("source-right",  width,          halfH,           "EAST"),
+    p("target-right",  width,          halfH,           "EAST"),
     // North side
     p("target-top",    halfW,          0,               "NORTH"),
     p("source-top",    halfW,          0,               "NORTH"),
     // South side
-    p("source-bottom", halfW,          ELK_NODE_HEIGHT, "SOUTH"),
-    p("target-bottom", halfW,          ELK_NODE_HEIGHT, "SOUTH"),
+    p("source-bottom", halfW,          height,          "SOUTH"),
+    p("target-bottom", halfW,          height,          "SOUTH"),
   ];
 }
 
@@ -302,10 +306,10 @@ export function elkEdgeId(source: string, target: string, condition: string | nu
 // Roadmap Graph View — tree layout (Epic root, Story/Task descendants, plus
 // distinct blocking-dependency edges).
 //
-// Reuses the same ELK options/ports/node size as the workflow-run DAG above
-// (computeElkLayout) so RoadmapGraphNode/RoadmapGraphEdge can share the same
-// visual grid, but the input shape is generic hierarchy + dependency edges
-// rather than a run's template-node snapshot.
+// Reuses the same ELK options and port scheme as the workflow-run DAG above
+// (computeElkLayout), at the roadmap's own node size (ROADMAP_NODE_WIDTH ×
+// ROADMAP_NODE_HEIGHT), but the input shape is generic hierarchy + dependency
+// edges rather than a run's template-node snapshot.
 // ---------------------------------------------------------------------------
 
 /** One node in the Epic/Story/Task tree. `parentId` is `null` only for the Epic root. */
@@ -461,21 +465,21 @@ export async function computeRoadmapTreeLayout(input: RoadmapTreeInput): Promise
     children: [
       ...input.nodes.map((n): ElkNode => ({
         id: n.id,
-        width: ELK_NODE_WIDTH,
-        height: ELK_NODE_HEIGHT,
+        width: ROADMAP_NODE_WIDTH,
+        height: ROADMAP_NODE_HEIGHT,
         layoutOptions: {
           "elk.portConstraints": "FIXED_POS",
         },
-        ports: buildPortsFor(n.id),
+        ports: buildPortsFor(n.id, ROADMAP_NODE_WIDTH, ROADMAP_NODE_HEIGHT),
       })),
       ...externalNodes.map((n): ElkNode => ({
         id: n.id,
-        width: ELK_NODE_WIDTH,
-        height: ELK_NODE_HEIGHT,
+        width: ROADMAP_NODE_WIDTH,
+        height: ROADMAP_NODE_HEIGHT,
         layoutOptions: {
           "elk.portConstraints": "FIXED_POS",
         },
-        ports: buildPortsFor(n.id),
+        ports: buildPortsFor(n.id, ROADMAP_NODE_WIDTH, ROADMAP_NODE_HEIGHT),
       })),
     ],
     edges: [

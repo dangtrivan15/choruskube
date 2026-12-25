@@ -1,10 +1,11 @@
 import { memo } from "react";
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
-import { ChevronDown, ChevronRight, Lock } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { statusColorTokens, STATUS_TONE_CLASSES } from "@/lib/statusColors";
+import { statusColorTokens, statusTone } from "@/lib/statusColors";
 import { roadmapLevelMeta } from "@/lib/roadmapLevel";
 import PriorityBadge from "@/components/roadmap/PriorityBadge";
+import ReadinessBadge from "@/components/roadmap/ReadinessBadge";
 import TruncatedText from "@/components/ui/TruncatedText";
 import type { Readiness } from "@/lib/types";
 
@@ -57,10 +58,11 @@ const STATUS_TOKEN_MAP: Record<string, string> = {
 };
 
 function getStatusColors(status: string) {
-  const tokens = statusColorTokens(STATUS_TOKEN_MAP[status] ?? status);
+  const mapped = STATUS_TOKEN_MAP[status] ?? status;
+  const tokens = statusColorTokens(mapped);
+  const tone = statusTone(mapped);
   return {
-    bg: tokens.tint,
-    border: tokens.borderSoft,
+    bg: tone === "neutral" || tone === "accent" ? "bg-well" : tokens.tint,
     text: tokens.text,
   };
 }
@@ -83,30 +85,30 @@ function RoadmapGraphNode({ id, data, selected }: NodeProps<RoadmapGraphNodeType
       <Handle id="target-right" type="target" position={Position.Right} className={secondaryHandleClass} />
       <Handle id="target-bottom" type="target" position={Position.Bottom} className={secondaryHandleClass} />
 
+      {/* Three fixed rows, so a node's height never depends on its facts; priority and Blocked share the last row. */}
       <div
         data-testid="roadmap-graph-node"
         data-item-type={data.itemType}
         data-label={data.label}
         data-collapsed={hasChildren ? (data.collapsed ? "true" : "false") : undefined}
+        data-selected={selected ? "true" : "false"}
         className={cn(
-          "relative rounded-lg border-2 px-3 py-2 shadow-sm transition-shadow",
-          "w-[160px]",
+          "flex h-[80px] w-[176px] flex-col justify-between rounded-lg px-3 py-2 hover-lift",
           colors.bg,
-          colors.border,
-          selected && "ring-2 ring-ring ring-offset-2 ring-offset-background",
+          selected && "ring-2 ring-ring ring-offset-2 ring-offset-card",
         )}
       >
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <span className={cn("shrink-0", colors.text)} data-testid="roadmap-graph-node-status-icon">
-            <ItemTypeIcon className="size-5" />
+            <ItemTypeIcon aria-hidden className="size-5" />
           </span>
-          <TruncatedText className="text-sm font-medium">{data.label}</TruncatedText>
+          <TruncatedText className="min-w-0 text-sm font-medium">{data.label}</TruncatedText>
           {hasChildren && (
             <button
               type="button"
               data-testid="roadmap-graph-node-toggle-collapse"
               aria-label={data.collapsed ? "Expand" : "Collapse"}
-              className="nodrag ml-auto shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="nodrag ml-auto shrink-0 rounded p-0.5 text-foreground hover:bg-wash"
               onClick={(event) => {
                 event.stopPropagation();
                 data.onToggleCollapse?.(id);
@@ -121,34 +123,25 @@ function RoadmapGraphNode({ id, data, selected }: NodeProps<RoadmapGraphNodeType
           )}
         </div>
 
-        <div className="mt-1 flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium capitalize text-foreground">
             {data.status.replace(/_/g, " ")}
           </span>
-          <div className="flex shrink-0 items-center gap-1">
-            <PriorityBadge priority={data.priority} size="compact" data-testid="roadmap-graph-node-priority" />
-            {isBlocked && (
-              <span
-                data-testid="roadmap-graph-node-blocked-badge"
-                title="Blocked by an unfinished dependency"
-                className={cn(
-                  "inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
-                  STATUS_TONE_CLASSES.warning.badge,
-                )}
-              >
-                <Lock className="size-2.5" />
-                Blocked
-              </span>
-            )}
-            {hasChildren && (
-              <span
-                data-testid="roadmap-graph-node-child-count"
-                className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
-              >
-                {data.childCount}
-              </span>
-            )}
-          </div>
+          {hasChildren && (
+            <span
+              data-testid="roadmap-graph-node-child-count"
+              className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground"
+            >
+              {data.childCount}
+            </span>
+          )}
+        </div>
+
+        <div className="flex h-4 items-center gap-1">
+          <PriorityBadge priority={data.priority} size="compact" data-testid="roadmap-graph-node-priority" />
+          {isBlocked && (
+            <ReadinessBadge readiness="BLOCKED" size="compact" data-testid="roadmap-graph-node-blocked-badge" />
+          )}
         </div>
       </div>
 

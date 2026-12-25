@@ -6,6 +6,7 @@ import RoadmapExternalNode, {
   type RoadmapExternalNodeData,
   type RoadmapExternalNodeType,
 } from "@/components/roadmap/RoadmapExternalNode";
+import { ROADMAP_NODE_WIDTH } from "@/lib/elkLayout";
 
 // Mirrors DagNode.test.tsx's @xyflow/react mock — only Handle/Position are
 // needed to render this node in isolation (no ReactFlow pane/zoom shell).
@@ -82,5 +83,22 @@ describe("RoadmapExternalNode", () => {
     const link = screen.getByTestId("roadmap-external-node");
     expect(link).toHaveAttribute("title", 'Connected to "Migrate auth service" in Auth Overhaul — open that Epic\'s graph');
     expect(link.getAttribute("title")).not.toMatch(/blocked by|blocks/i);
+  });
+
+  it("the stub's dashed outline is opaque and its Epic line is 11px ink", () => {
+    renderNode({ title: "Migrate auth service", epicId: "other-epic-1", epicTitle: "Auth Overhaul" });
+    const link = screen.getByTestId("roadmap-external-node");
+    expect(link).toHaveClass("border-dashed", "border-emphasis", `w-[${ROADMAP_NODE_WIDTH}px]`);
+    expect(link).not.toHaveClass("border-emphasis/60", "shadow-sm");
+    const epicLine = screen.getByText("Auth Overhaul");
+    expect(epicLine).toHaveClass("text-[11px]");
+    expect(epicLine).not.toHaveClass("opacity-80");
+  });
+
+  it("the stub's corners match the other roadmap nodes", () => {
+    renderNode({ title: "Migrate auth service", epicId: "other-epic-1", epicTitle: "Auth Overhaul" });
+    const link = screen.getByTestId("roadmap-external-node");
+    expect(link).toHaveClass("rounded-lg");
+    expect(link).not.toHaveClass("rounded-md");
   });
 });

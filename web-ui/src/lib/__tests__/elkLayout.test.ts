@@ -10,6 +10,10 @@ import {
   buildRoadmapTopologyKey,
   roadmapHierarchyEdgeId,
   roadmapDependencyEdgeId,
+  roadmapExternalNodeId,
+  roadmapCrossEpicEdgeId,
+  ROADMAP_NODE_WIDTH,
+  ROADMAP_NODE_HEIGHT,
   type RoadmapTreeInput,
 } from "../elkLayout";
 import { isHubEdge } from "../edgeKinds";
@@ -163,6 +167,29 @@ describe("computeRoadmapTreeLayout", () => {
     };
     const result = await computeRoadmapTreeLayout(withoutTask3);
     expect(result.edges.get(roadmapDependencyEdgeId("dep-1"))).toBeUndefined();
+  });
+
+  it("a roadmap hierarchy edge leaves its parent's bottom centre at the roadmap node size", async () => {
+    const result = await computeRoadmapTreeLayout(roadmapFixture);
+    const epic = result.nodes.get("epic-1")!;
+    const start = result.edges.get(roadmapHierarchyEdgeId("epic-1", "story-1"))!.points[0];
+    expect(start.x).toBeCloseTo(epic.x + ROADMAP_NODE_WIDTH / 2, 1);
+    expect(start.y).toBeCloseTo(epic.y + ROADMAP_NODE_HEIGHT, 1);
+  });
+
+  it("external nodes are laid out at the roadmap node size", async () => {
+    const externalId = roadmapExternalNodeId("other-task");
+    const edgeId = roadmapCrossEpicEdgeId("other-task::task-1");
+    const result = await computeRoadmapTreeLayout({
+      ...roadmapFixture,
+      externalNodes: [{ id: externalId }],
+      externalEdges: [{ id: edgeId, externalNodeId: externalId, internalItemId: "task-1" }],
+    });
+    const ext = result.nodes.get(externalId)!;
+    const points = result.edges.get(edgeId)!.points;
+    const end = points[points.length - 1];
+    expect(end.x).toBeCloseTo(ext.x + ROADMAP_NODE_WIDTH / 2, 1);
+    expect(end.y).toBeCloseTo(ext.y, 1);
   });
 });
 

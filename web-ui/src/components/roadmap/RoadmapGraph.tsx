@@ -19,7 +19,7 @@ import {
   roadmapDependencyEdgeId,
   roadmapExternalNodeId,
   roadmapCrossEpicEdgeId,
-  ELK_NODE_HEIGHT,
+  ROADMAP_NODE_HEIGHT,
   type ElkLayoutResult,
   type RoadmapTreeInput,
   type RoadmapTreeNode,
@@ -198,7 +198,7 @@ export function findDetailItem(nodeId: string, snapshot: RoadmapGraphSnapshot): 
 
 /** Fallback layout when ELK fails: nodes stacked vertically by index, straight edges. */
 function buildFallbackLayout(nodeIds: string[]): ElkLayoutResult {
-  const nodes = new Map(nodeIds.map((id, idx) => [id, { x: 0, y: idx * (ELK_NODE_HEIGHT + 30) }] as const));
+  const nodes = new Map(nodeIds.map((id, idx) => [id, { x: 0, y: idx * (ROADMAP_NODE_HEIGHT + 30) }] as const));
   return { nodes, edges: new Map() };
 }
 
