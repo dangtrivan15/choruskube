@@ -417,6 +417,22 @@ describe("RunMonitorPage", () => {
       await waitFor(() => expect(screen.getByTestId("detail-node-label")).toHaveFocus());
     });
 
+    it("a keyboard arrival swaps the auto-focused node in without motion; a pointer arrival fades it", () => {
+      const gateRun = makeRun({
+        graphSnapshot: makeSnapshot([{ id: "gate", label: "review_gate", executorType: "human" }]),
+        nodeExecutions: [makeExecution({ templateNodeId: "gate", status: "awaiting_human" })],
+      });
+      mockRun = gateRun;
+      const pointer = renderPage();
+      expect(pointer.container.querySelector(".motion-swap")).not.toHaveAttribute("data-instant");
+      pointer.unmount();
+
+      mockKeyboard = true;
+      const key = renderPage();
+      expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-selected", "gate");
+      expect(key.container.querySelector(".motion-swap")).toHaveAttribute("data-instant");
+    });
+
     it("clicking a node while the panel is hidden reopens it on that node", async () => {
       const user = userEvent.setup();
       mockRun = makeRun({

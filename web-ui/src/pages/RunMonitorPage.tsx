@@ -64,7 +64,7 @@ export default function RunMonitorPage() {
 
   // Held in memory, not storage: a reload shows the panel again.
   const [panel, setPanel] = useState({ open: true, instant: false });
-  const [swapInstant, setSwapInstant] = useState(false);
+  const [swapInstant, setSwapInstant] = useState(pageEnter["data-page-enter"] === "instant");
   const [infoOpen, setInfoOpen] = useState(false);
 
   const workRef = useRef<HTMLDivElement>(null);
@@ -81,15 +81,15 @@ export default function RunMonitorPage() {
     storageKey: "detail-panel-width",
   });
 
-  // `quiet` is the auto-focus on load: it neither skips motion nor takes focus.
+  // `quiet` is the auto-focus on load: it never takes focus, but motion still follows the last input.
   function select(nodeId: string | null, quiet = false) {
-    const keyboard = !quiet && lastInputWasKeyboard();
+    const keyboard = lastInputWasKeyboard();
     const next = new URLSearchParams(searchParams);
     if (nodeId) next.set("node", nodeId);
     else next.delete("node");
     setSearchParams(next, { replace: true });
     setSwapInstant(keyboard);
-    focusLabelForRef.current = keyboard && nodeId ? nodeId : null;
+    focusLabelForRef.current = keyboard && !quiet && nodeId ? nodeId : null;
     if (nodeId !== null) setPanel({ open: true, instant: keyboard });
   }
 

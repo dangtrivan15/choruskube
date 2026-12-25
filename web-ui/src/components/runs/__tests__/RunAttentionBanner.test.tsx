@@ -89,14 +89,14 @@ describe("RunAttentionBanner", () => {
     expect(onSelectNode).toHaveBeenCalledWith("build");
   });
 
-  it("a waiting gate on an awaiting-human run: warning tone, waiting for review, since when, and no link", () => {
+  it("a waiting gate on an awaiting-human run: warning tone, waiting for review for how long, and no link", () => {
     const gate = exec("gate", "awaiting_human", { startedAt: new Date(Date.now() - 3 * 60_000).toISOString() });
     render(<RunAttentionBanner run={makeRun("awaiting_human", [gate])} onSelectNode={vi.fn()} />);
 
     const banner = screen.getByTestId("run-attention-banner");
     expect(banner.querySelector("[data-tone]")).toHaveAttribute("data-tone", "warning");
-    expect(banner).toHaveTextContent("Review Gate is waiting for review");
-    expect(banner).toHaveTextContent("since 3 minutes ago");
+    expect(banner).toHaveTextContent("Review Gate has been waiting for review for 3 minutes");
+    expect(banner).toHaveTextContent("3 minutes");
     expect(screen.queryByTestId("run-attention-button")).not.toBeInTheDocument();
   });
 
@@ -117,7 +117,7 @@ describe("RunAttentionBanner", () => {
     render(<RunAttentionBanner run={makeRun("running", [gate, failedExec])} onSelectNode={onSelectNode} />);
 
     const banner = screen.getByTestId("run-attention-banner");
-    expect(banner).toHaveTextContent("Review Gate is waiting for review");
+    expect(banner).toHaveTextContent("Review Gate has been waiting for review for less than a minute");
     expect(banner).toHaveTextContent("+1 more");
     await user.click(screen.getByRole("button", { name: "Review" }));
     expect(onSelectNode).toHaveBeenCalledWith("gate");

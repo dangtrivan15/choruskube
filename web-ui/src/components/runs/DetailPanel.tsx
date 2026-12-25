@@ -238,7 +238,7 @@ function CompletedPanel({
                     onClick={() => setExpandedPredIdx(i)}
                     aria-label="Expand predecessor output"
                   >
-                    <Maximize2 className="h-3.5 w-3.5" />
+                    <Maximize2 className="size-3.5" />
                   </Button>
                 )}
               </div>
@@ -295,7 +295,7 @@ function CompletedPanel({
               onClick={() => setResultDialogOpen(true)}
               aria-label="Expand result"
             >
-              <Maximize2 className="h-3.5 w-3.5" />
+              <Maximize2 className="size-3.5" />
             </Button>
           </div>
           <MarkdownViewer content={exec.result} maxHeight="max-h-48" headingLevel={4} />

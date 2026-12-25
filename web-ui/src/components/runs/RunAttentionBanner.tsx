@@ -13,12 +13,11 @@ interface RunAttentionBannerProps {
   style?: React.CSSProperties;
 }
 
-function Since({ iso, prefix }: { iso: string; prefix?: string }) {
+function Since({ iso, ago }: { iso: string; ago: boolean }) {
   const date = new Date(iso);
   return (
     <time dateTime={iso} title={format(date, "MMM d, HH:mm:ss")}>
-      {prefix}
-      {formatDistanceToNow(date, { addSuffix: true })}
+      {formatDistanceToNow(date, { addSuffix: ago })}
     </time>
   );
 }
@@ -47,8 +46,8 @@ export default function RunAttentionBanner({ run, onSelectNode, className, style
     <div data-testid="run-attention-banner" className={className} style={style}>
       <StatusCallout tone={failed ? "error" : "warning"} className="items-center px-3.5 py-2">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="font-medium">{failed ? `${label} failed` : `${label} is waiting for review`}</span>
-          {when && (failed ? <Since iso={when} /> : <Since iso={when} prefix="since " />)}
+          <span className="font-medium">{failed ? `${label} failed` : `${label} has been waiting for review for `}</span>
+          {when && <Since iso={when} ago={failed} />}
           {errorLine && <span className="min-w-0 break-words">{`— ${errorLine}`}</span>}
           {more > 0 && <span>+{more} more</span>}
           {!headerReviews && (

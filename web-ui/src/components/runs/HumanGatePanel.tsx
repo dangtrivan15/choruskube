@@ -187,7 +187,7 @@ export default function HumanGatePanel({
                         onClick={() => setExpandedPredIdx(0)}
                         aria-label="Expand predecessor output"
                       >
-                        <Maximize2 className="h-3.5 w-3.5" />
+                        <Maximize2 className="size-3.5" />
                       </Button>
                     )}
                   </div>
@@ -206,7 +206,7 @@ export default function HumanGatePanel({
                                 onClick={() => setExpandedPredIdx(i)}
                                 aria-label="Expand predecessor output"
                               >
-                                <Maximize2 className="h-3.5 w-3.5" />
+                                <Maximize2 className="size-3.5" />
                               </Button>
                             )}
                           </div>
