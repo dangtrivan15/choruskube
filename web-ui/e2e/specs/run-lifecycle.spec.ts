@@ -183,8 +183,10 @@ test.describe("Run Lifecycle", () => {
 
       const breadcrumb = runMonitorPage.roadmapBreadcrumb;
       await expect(breadcrumb).toBeVisible();
-      await expect(breadcrumb).toContainText(longStoryTitle);
+      // The Story's title is the run's title, so the breadcrumb's Story crumb names the level.
+      await expect(runMonitorPage.runTitle).toContainText(longStoryTitle);
       await expect(breadcrumb).toContainText(longEpicTitle);
+      await expect(runMonitorPage.page.getByTestId("roadmap-breadcrumb-story")).toHaveText("Story");
       const box = await breadcrumb.boundingBox();
       expect(box).not.toBeNull();
       expect(box!.height).toBeLessThanOrEqual(32);
@@ -262,10 +264,8 @@ test.describe("Run Lifecycle", () => {
 
       await runMonitorPage.goto(run.id);
 
-      // `expect().toBeVisible()` rather than `isVisible()`: the latter reads once, so a
-      // slow first paint skipped the cancel entirely and the test passed having asserted
-      // nothing.
-      await expect(runMonitorPage.cancelButton).toBeVisible();
+      // `cancelRun` opens the ⋯ menu and confirms; its clicks wait for the menu item and the
+      // confirm to appear, so a slow first paint cannot skip the cancel.
       await runMonitorPage.cancelRun();
       await runMonitorPage.waitForStatus(/cancel/i);
     });

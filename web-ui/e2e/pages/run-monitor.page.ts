@@ -11,7 +11,11 @@ export class RunMonitorPage {
   readonly runStatus: Locator;
   readonly pauseButton: Locator;
   readonly resumeButton: Locator;
+  /** The "Cancel run…" item in the ⋯ menu, present only while the menu is open. */
   readonly cancelButton: Locator;
+  readonly cancelConfirmButton: Locator;
+  readonly retryButton: Locator;
+  readonly reviewButton: Locator;
   /** Present only when the Autopilot started this run, absent when a person did. */
   readonly autopilotBadge: Locator;
 
@@ -19,19 +23,24 @@ export class RunMonitorPage {
   readonly dagContainer: Locator;
   readonly dagNodes: Locator;
 
-  // Run summary (strip on tablet/desktop, mobile bar + sheets on phone)
+  // Run summary (the header on tablet/desktop, mobile bar + sheets on phone)
   readonly runSummary: Locator;
   readonly roadmapBreadcrumb: Locator;
   readonly mobileBar: Locator;
   readonly runInfoOpenButton: Locator;
   readonly runInfoSheet: Locator;
   readonly attentionButton: Locator;
+  readonly attentionBanner: Locator;
+  /** The meta line's "Request" button, which opens the feature request dialog. */
+  readonly requestButton: Locator;
   readonly actionsMenuTrigger: Locator;
 
   // Sidebar / node panel
   readonly nodeDetailEmpty: Locator;
-  readonly sidebarCollapseButton: Locator;
-  readonly sidebarExpandButton: Locator;
+  /** The floating panel on the docked tier, whether it shows a node or the empty state. */
+  readonly nodePanel: Locator;
+  /** The "Details" pill that reopens a hidden panel. */
+  readonly detailPanelOpen: Locator;
 
   // Detail panel
   readonly detailPanel: Locator;
@@ -91,6 +100,9 @@ export class RunMonitorPage {
     this.pauseButton = page.getByTestId("run-pause-button");
     this.resumeButton = page.getByTestId("run-resume-button");
     this.cancelButton = page.getByTestId("run-cancel-button");
+    this.cancelConfirmButton = page.getByTestId("run-cancel-confirm-button");
+    this.retryButton = page.getByTestId("run-retry-button");
+    this.reviewButton = page.getByTestId("run-review-button");
 
     this.dagContainer = page.getByTestId("run-dag-container");
     this.dagNodes = page.getByTestId("dag-node");
@@ -101,11 +113,13 @@ export class RunMonitorPage {
     this.runInfoOpenButton = page.getByTestId("run-info-open-button");
     this.runInfoSheet = page.getByTestId("run-info-sheet");
     this.attentionButton = page.getByTestId("run-attention-button");
+    this.attentionBanner = page.getByTestId("run-attention-banner");
+    this.requestButton = page.getByTestId("run-summary-prompt");
     this.actionsMenuTrigger = page.getByTestId("run-actions-menu-trigger");
 
     this.nodeDetailEmpty = page.getByTestId("node-detail-empty");
-    this.sidebarCollapseButton = page.getByTestId("sidebar-collapse-button");
-    this.sidebarExpandButton = page.getByTestId("sidebar-expand-button");
+    this.nodePanel = page.getByTestId("run-node-panel");
+    this.detailPanelOpen = page.getByTestId("detail-panel-open-button");
 
     this.detailPanel = page.getByTestId("detail-panel");
     this.detailPanelClose = page.getByTestId("detail-panel-close-button");
@@ -175,8 +189,8 @@ export class RunMonitorPage {
     // On desktop, auto-focus may already have a (different) node's panel open before
     // this click, so visibility alone doesn't prove the click selected this node —
     // the label must match too. Works for the docked panel and the sheet alike:
-    // `detail-node-label` shows the raw `data-label`, same as the DAG node above.
-    await expect(this.detailNodeLabel).toHaveText(nodeLabel);
+    // `detail-node-label` shows the formatted label and carries the raw one in `data-label`.
+    await expect(this.detailNodeLabel).toHaveAttribute("data-label", nodeLabel);
   }
 
   /** Waits for the DAG's initial viewport computation (fit/zoom) to have applied. */
@@ -253,13 +267,18 @@ export class RunMonitorPage {
     await this.gateRejectButton.click();
   }
 
-  async cancelRun() {
-    await this.cancelButton.click();
+  /** Opens the ⋯ menu and returns it. Lifecycle actions live behind it on every tier. */
+  async openActionsMenu(): Promise<Locator> {
+    await this.actionsMenuTrigger.click();
+    const menu = this.page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    return menu;
   }
 
-  /** Cancels via the phone actions menu, where lifecycle actions live behind `run-actions-menu-trigger`. */
-  async cancelRunFromMenu() {
-    await this.actionsMenuTrigger.click();
+  /** Cancels through the ⋯ menu and its confirm. */
+  async cancelRun() {
+    await this.openActionsMenu();
     await this.cancelButton.click();
+    await this.cancelConfirmButton.click();
   }
 }

@@ -76,7 +76,7 @@ test.describe("status-contrast: run surfaces", () => {
       await expectOpaque(runMonitorPage.runStatus);
       await expectToneDot(runMonitorPage.runStatus, "warning");
       await expectReadable(dagStatusWord);
-      await expectReadable(runMonitorPage.detailNodeError.locator("h4"));
+      await expectReadable(runMonitorPage.detailNodeError.locator("h3"));
       await expectReadable(runMonitorPage.detailNodeError.locator("pre"));
     });
 

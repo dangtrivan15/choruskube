@@ -35,7 +35,7 @@ test.describe("overlay motion", () => {
 });
 
 // A select aligned over its trigger opens without motion, so the interrupted exit is driven through a
-// menu: the run actions menu, which renders on the phone tier only.
+// menu: the run actions menu, which renders on every tier.
 test.describe("menu motion", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 

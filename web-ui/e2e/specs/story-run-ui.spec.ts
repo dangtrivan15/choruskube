@@ -183,7 +183,11 @@ test.describe("Story run UI", () => {
         /bg-tint-status-neutral/,
       );
       await expect(runMonitorPage.endNode).toContainText(/blocked/i);
+      // A terminal run's menu offers Rename but no Cancel; the check is only meaningful with it open.
+      const menu = await runMonitorPage.openActionsMenu();
       await expect(runMonitorPage.cancelButton).toHaveCount(0);
+      await expect(menu.getByTestId("run-rename-menu-item")).toBeVisible();
+      await runMonitorPage.page.keyboard.press("Escape");
       await page.goto(`/roadmap/epics/${epic.id}/stories/${storyA.id}`);
       await expect(roadmapPage.storyRunLastBlocked).toBeVisible();
       // The API says the Task holds no run before the page's own zero-count can mean anything.

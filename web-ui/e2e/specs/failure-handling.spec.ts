@@ -25,6 +25,23 @@ test.describe("Failure Handling", () => {
     await expect(runMonitorPage.logRow("error").first()).toBeVisible();
   });
 
+  test("an awaiting-retry run puts the failure at the top and Retry first", async ({
+    runMonitorPage,
+    failedRun,
+  }) => {
+    // Nothing is clicked that changes the shared run: a retry would change what every reader sees.
+    await runMonitorPage.goto(failedRun.id);
+
+    await expect(runMonitorPage.attentionBanner).toContainText("Failing Step failed");
+    await expect(runMonitorPage.attentionBanner).toContainText(/failed.*— \S/);
+    await expect(runMonitorPage.retryButton).toHaveText("Retry Failing Step");
+    await expect(runMonitorPage.attentionBanner.getByTestId("run-attention-button")).toHaveText("View logs");
+
+    // The header's Retry already covers this node, so the panel adds none of its own.
+    await runMonitorPage.selectNode("failing_step");
+    await expect(runMonitorPage.detailPanel.getByText("Retry this node")).toHaveCount(0);
+  });
+
   test("status filter surfaces awaiting-retry runs", async ({ runListPage, failedRun }) => {
     await runListPage.goto();
     await runListPage.waitForTableLoad();

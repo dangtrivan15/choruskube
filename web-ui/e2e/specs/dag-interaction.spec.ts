@@ -1,4 +1,5 @@
 import { test, expect } from "../fixtures";
+import { uniqueName } from "../helpers/api-client";
 
 test.describe("DAG Interaction", () => {
   test("DAG renders with correct number of nodes", async ({
@@ -204,7 +205,8 @@ test.describe("DAG Interaction", () => {
     await expect(runMonitorPage.page.locator(".react-flow__minimap")).not.toBeAttached();
   });
 
-  test("panel collapses and expands", async ({
+
+  test("✕ hides the panel and clears ?node; Details reopens it on the empty state; a node click reopens it on that node", async ({
     runMonitorPage,
     api,
   }) => {
@@ -212,7 +214,7 @@ test.describe("DAG Interaction", () => {
 
     const run = await api.startRun({
       graphTemplateId: template.id,
-      name: "e2e-sidebar-collapse-test",
+      name: uniqueName("e2e-panel-hide-test"),
     });
 
     await runMonitorPage.goto(run.id);
@@ -220,22 +222,90 @@ test.describe("DAG Interaction", () => {
       timeout: 15_000,
     });
 
-    // Select a node explicitly so the panel's content is deterministic — on
-    // this tier, desktop auto-focus may otherwise have already selected a
-    // running node by the time the page loads, racing an "empty state"
-    // assertion made before any click.
+    // Select a node explicitly so the panel's content is deterministic — desktop
+    // auto-focus may otherwise have already selected a running node by now.
     await runMonitorPage.dagNodes.first().click();
     await expect(runMonitorPage.detailPanel).toBeVisible();
-    await expect(runMonitorPage.sidebarCollapseButton).toBeVisible();
+    await expect(runMonitorPage.detailPanelClose).toBeVisible();
 
-    // Collapse the panel
-    await runMonitorPage.sidebarCollapseButton.click();
-    await expect(runMonitorPage.detailPanel).not.toBeVisible();
-    await expect(runMonitorPage.sidebarExpandButton).toBeVisible();
+    await runMonitorPage.detailPanelClose.click();
+    await expect(runMonitorPage.nodePanel).toBeHidden();
+    await expect(runMonitorPage.page).not.toHaveURL(/[?&]node=/);
+    await expect(runMonitorPage.detailPanelOpen).toBeVisible();
 
-    // Expand the panel again
-    await runMonitorPage.sidebarExpandButton.click();
+    await runMonitorPage.detailPanelOpen.click();
+    await expect(runMonitorPage.nodePanel).toBeVisible();
+    await expect(runMonitorPage.nodeDetailEmpty).toBeVisible();
+    await expect(runMonitorPage.detailPanel).toBeHidden();
+    await expect(runMonitorPage.detailPanelOpen).toHaveCount(0);
+
+    // Hide it again, then a node click brings it back on that node.
+    await runMonitorPage.detailPanelClose.click();
+    await expect(runMonitorPage.nodePanel).toBeHidden();
+    await runMonitorPage.dagNodes.first().click();
+    await expect(runMonitorPage.nodePanel).toBeVisible();
     await expect(runMonitorPage.detailPanel).toBeVisible();
-    await expect(runMonitorPage.sidebarCollapseButton).toBeVisible();
+    await expect(runMonitorPage.page).toHaveURL(/[?&]node=/);
+  });
+
+  test("Escape deselects and keeps the panel open", async ({ runMonitorPage, api }) => {
+    const template = await api.getTemplateByName("e2e-linear-pipeline");
+
+    const run = await api.startRun({
+      graphTemplateId: template.id,
+      name: uniqueName("e2e-panel-escape-test"),
+    });
+
+    await runMonitorPage.goto(run.id);
+    await expect(runMonitorPage.dagNodes.first()).toBeVisible({
+      timeout: 15_000,
+    });
+
+    await runMonitorPage.dagNodes.first().click();
+    await expect(runMonitorPage.detailPanel).toBeVisible();
+
+    await runMonitorPage.page.keyboard.press("Escape");
+    await expect(runMonitorPage.detailPanel).toBeHidden();
+    await expect(runMonitorPage.nodeDetailEmpty).toBeVisible();
+    await expect(runMonitorPage.nodePanel).toBeVisible();
+    await expect(runMonitorPage.page).not.toHaveURL(/[?&]node=/);
+  });
+
+  test("the fit leaves the panel's side clear", async ({ runMonitorPage, api }) => {
+    // Reduced motion makes the fit instant, so the measurement never catches an ease.
+    await runMonitorPage.page.emulateMedia({ reducedMotion: "reduce" });
+    const template = await api.getTemplateByName("e2e-linear-pipeline");
+
+    const run = await api.startRun({
+      graphTemplateId: template.id,
+      name: uniqueName("e2e-fit-inset-test"),
+    });
+
+    await runMonitorPage.goto(run.id);
+    await expect(runMonitorPage.dagNodes.first()).toBeVisible({
+      timeout: 15_000,
+    });
+    await runMonitorPage.waitForViewportReady();
+    await expect(runMonitorPage.nodePanel).toBeVisible();
+
+    const panel = await runMonitorPage.nodePanel.boundingBox();
+    const canvas = await runMonitorPage.dagContainer.boundingBox();
+    expect(panel).not.toBeNull();
+    expect(canvas).not.toBeNull();
+    const nodes = await runMonitorPage.dagNodes.evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right };
+      }),
+    );
+    expect(nodes.length).toBeGreaterThan(0);
+
+    for (const node of nodes) expect(node.right).toBeLessThanOrEqual(panel!.x);
+
+    // The fit centres the graph in the width left of the panel and its 28px of inset, so it
+    // fails if the inset is ignored: the graph would centre on the whole canvas.
+    const inset = panel!.width + 28;
+    const centre = (Math.min(...nodes.map((n) => n.left)) + Math.max(...nodes.map((n) => n.right))) / 2;
+    expect(Math.abs(centre - canvas!.x - (canvas!.width - inset) / 2)).toBeLessThanOrEqual(8);
   });
 });
