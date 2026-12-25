@@ -18,6 +18,9 @@ import com.choruskube.core.repository.WorkflowRunRepository;
 import com.choruskube.core.scope.ScopeProvider;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Path;
+import java.time.Instant;
 import java.util.*;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -25,7 +28,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 
@@ -101,9 +106,29 @@ public class PendingGateService {
                 .toList();
     }
 
+    /** Gates with no wait stamp, opened before it existed, go last in either direction. */
+    private static Specification<NodeExecution> orderByWaitingSince(Sort.Direction direction) {
+        return (root, query, cb) -> {
+            Path<Instant> waiting = root.get("waitingSince");
+            Expression<Integer> unstamped =
+                    cb.<Integer>selectCase().when(cb.isNull(waiting), 1).otherwise(0);
+            query.orderBy(cb.asc(unstamped), direction.isAscending() ? cb.asc(waiting) : cb.desc(waiting));
+            return cb.conjunction();
+        };
+    }
+
     public Page<PendingGateResponse> getPendingGates(Pageable pageable) {
         Specification<NodeExecution> spec = gateStatusSpec().and(scopeProvider.scope(NodeExecution.class));
-        Page<NodeExecution> gatePage = execRepo.findAll(spec, pageable);
+        Pageable query = pageable;
+        Sort.Order waitOrder = pageable.getSort().getOrderFor("waitingSince");
+        if (pageable.isPaged()
+                && waitOrder != null
+                && pageable.getSort().stream().count() == 1) {
+            // Criteria queries can't take a null precedence, so the order goes in the specification.
+            spec = spec.and(orderByWaitingSince(waitOrder.getDirection()));
+            query = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize());
+        }
+        Page<NodeExecution> gatePage = execRepo.findAll(spec, query);
         if (gatePage.isEmpty()) {
             return new PageImpl<>(List.of(), pageable, 0);
         }

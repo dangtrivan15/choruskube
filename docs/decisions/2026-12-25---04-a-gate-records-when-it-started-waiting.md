@@ -10,14 +10,15 @@ Approvals card never showed how long a gate had waited.
 
 ## Decision
 
-**The wait start is its own column.** `node_execution.waiting_since` is stamped when a gate opens: an
-`awaiting_human` status write through `InternalRunService#updateNodeExecutionStatus` that finds the execution in
-any other status. The pending-gate response's `waitingSince` reads it.
+**The wait start is its own column.** `node_execution.waiting_since` is set the first time a status
+write through `InternalRunService#updateNodeExecutionStatus` puts the execution in `awaiting_human`, and it never
+moves after that. The pending-gate response's `waitingSince` reads it, and both "Waiting" sorts on the Approvals
+page, with its default order, order by it, with unstamped gates last.
 
-**A restore keeps the stamp.** A retried open write that finds the gate already `awaiting_human`, the decision
-claim's release (`running` to `awaiting_human`) and a finalize rollback (`finalizing` to `awaiting_human`) all
-restore a gate that was already waiting, so none moves it. Each new iteration is a new execution and gets its own
-stamp when it opens.
+**A restore keeps the stamp.** A retried open write, even one that lands after a decision claim, the claim's
+release (`running` to `awaiting_human`) and a finalize rollback (`finalizing` to `awaiting_human`) all restore a
+gate that was already waiting, so none moves it. Each new iteration is a new execution and gets its own stamp when
+it opens.
 
 **The stamp is never cleared or backfilled.** A completed or failed gate keeps it. A gate already open when the
 column was added stays null, and the Approvals card omits the wait for a null value.

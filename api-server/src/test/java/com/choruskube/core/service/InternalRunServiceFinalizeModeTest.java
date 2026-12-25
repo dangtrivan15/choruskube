@@ -7,6 +7,7 @@ import com.choruskube.core.SharedContextTest;
 import com.choruskube.core.TemplateEnds;
 import com.choruskube.core.dto.InternalUpdateNodeExecutionRequest;
 import com.choruskube.core.dto.InternalUpdateRunStatusRequest;
+import com.choruskube.core.dto.PendingGateResponse;
 import com.choruskube.core.dto.SignalRequest;
 import com.choruskube.core.exception.ConflictException;
 import com.choruskube.core.exception.GateClaimConflictException;
@@ -30,14 +31,16 @@ import com.choruskube.core.repository.TemplateNodeRepository;
 import com.choruskube.core.repository.WorkflowRunRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
-import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.transaction.annotation.Transactional;
 
 @Transactional
@@ -75,6 +78,9 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
 
     @Autowired
     private NodeExecutionClaimService claimService;
+
+    @Autowired
+    private PendingGateService pendingGateService;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -146,6 +152,14 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
                 .isEqualTo("async");
     }
 
+    private static final Instant EARLIER = Instant.parse("2026-12-25T08:00:00Z");
+
+    private NodeExecution reload() {
+        execRepo.flush();
+        entityManager.clear();
+        return execRepo.findById(gateExec.getId()).orElseThrow();
+    }
+
     @Test
     void openingAGate_stampsWaitingSince_andLeavesStartedAtNull() {
         gateExec.setStatus(NodeExecutionStatus.pending);
@@ -153,29 +167,39 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
 
         internalRunService.updateNodeExecutionStatus(run.getId(), gateExec.getId(), awaitingHuman());
 
-        NodeExecution reloaded = execRepo.findById(gateExec.getId()).orElseThrow();
+        NodeExecution reloaded = reload();
         assertThat(reloaded.getWaitingSince()).isBetween(Instant.now().minusSeconds(5), Instant.now());
         assertThat(reloaded.getStartedAt()).isNull();
     }
 
     @Test
     void aRetriedOpenWrite_keepsTheStamp() {
-        Instant earlier = Instant.now().minus(Duration.ofHours(2));
         gateExec.setStatus(NodeExecutionStatus.awaiting_human);
-        gateExec.setWaitingSince(earlier);
+        gateExec.setWaitingSince(EARLIER);
         execRepo.save(gateExec);
 
         internalRunService.updateNodeExecutionStatus(run.getId(), gateExec.getId(), awaitingHuman());
 
-        assertThat(execRepo.findById(gateExec.getId()).orElseThrow().getWaitingSince())
-                .isEqualTo(earlier);
+        assertThat(reload().getWaitingSince()).isEqualTo(EARLIER);
+    }
+
+    @Test
+    void aRetriedOpenWriteAfterAClaim_keepsTheStamp() {
+        gateExec.setStatus(NodeExecutionStatus.running);
+        gateExec.setWaitingSince(EARLIER);
+        execRepo.save(gateExec);
+
+        internalRunService.updateNodeExecutionStatus(run.getId(), gateExec.getId(), awaitingHuman());
+
+        NodeExecution reloaded = reload();
+        assertThat(reloaded.getStatus()).isEqualTo(NodeExecutionStatus.awaiting_human);
+        assertThat(reloaded.getWaitingSince()).isEqualTo(EARLIER);
     }
 
     @Test
     void theClaimAndItsRelease_keepTheStamp() {
-        Instant earlier = Instant.now().minus(Duration.ofHours(2));
         gateExec.setStatus(NodeExecutionStatus.awaiting_human);
-        gateExec.setWaitingSince(earlier);
+        gateExec.setWaitingSince(EARLIER);
         execRepo.saveAndFlush(gateExec);
 
         assertThat(claimService.compareAndSetStatus(
@@ -184,11 +208,47 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
         assertThat(claimService.compareAndSetStatus(
                         gateExec.getId(), NodeExecutionStatus.running, NodeExecutionStatus.awaiting_human))
                 .isEqualTo(1);
+
+        NodeExecution reloaded = reload();
+        assertThat(reloaded.getStatus()).isEqualTo(NodeExecutionStatus.awaiting_human);
+        assertThat(reloaded.getWaitingSince()).isEqualTo(EARLIER);
+    }
+
+    @Test
+    void pendingGates_areOrderedByWaitingSince_withUnstampedGatesLast() {
+        NodeExecution older = openGate(2, Instant.parse("2026-12-25T07:00:00Z"));
+        NodeExecution newer = openGate(3, Instant.parse("2026-12-25T09:00:00Z"));
+        NodeExecution unstamped = openGate(4, null);
+        gateExec.setStatus(NodeExecutionStatus.completed);
+        execRepo.saveAndFlush(gateExec);
         entityManager.clear();
 
-        NodeExecution reloaded = execRepo.findById(gateExec.getId()).orElseThrow();
-        assertThat(reloaded.getStatus()).isEqualTo(NodeExecutionStatus.awaiting_human);
-        assertThat(reloaded.getWaitingSince()).isEqualTo(earlier);
+        assertThat(pendingGateIds(Sort.Direction.ASC)).containsExactly(older.getId(), newer.getId(), unstamped.getId());
+        assertThat(pendingGateIds(Sort.Direction.DESC))
+                .containsExactly(newer.getId(), older.getId(), unstamped.getId());
+    }
+
+    private NodeExecution openGate(int iteration, Instant waitingSince) {
+        NodeExecution gate = new NodeExecution();
+        gate.setWorkflowRunId(run.getId());
+        gate.setTemplateNodeId(templateNode.getId());
+        gate.setGraphVersion(1);
+        gate.setIteration(iteration);
+        gate.setStatus(NodeExecutionStatus.awaiting_human);
+        gate.setWaitingSince(waitingSince);
+        return execRepo.saveAndFlush(gate);
+    }
+
+    private List<UUID> pendingGateIds(Sort.Direction direction) {
+        return pendingGateService
+                .getPendingGates(PageRequest.of(0, 200, Sort.by(direction, "waitingSince")))
+                .getContent()
+                .stream()
+                .map(PendingGateResponse::nodeExecutionId)
+                .filter(id -> execRepo.findById(id)
+                        .map(e -> e.getWorkflowRunId().equals(run.getId()))
+                        .orElse(false))
+                .toList();
     }
 
     private static InternalUpdateNodeExecutionRequest awaitingHuman() {

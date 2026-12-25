@@ -184,8 +184,7 @@ public class InternalRunService {
             throw new IllegalArgumentException("Cannot mark rejected node completed with empty result");
         }
 
-        boolean opensGate =
-                "awaiting_human".equals(req.status()) && exec.getStatus() != NodeExecutionStatus.awaiting_human;
+        boolean opensGate = "awaiting_human".equals(req.status()) && exec.getWaitingSince() == null;
         exec.setStatus(NodeExecutionStatus.valueOf(req.status()));
         if (req.result() != null) exec.setResult(req.result());
         if (req.artifactRefs() != null) exec.setArtifactRefs(req.artifactRefs());
@@ -197,7 +196,7 @@ public class InternalRunService {
         String status = req.status();
         Instant now = Instant.now();
         if ("running".equals(status) && exec.getStartedAt() == null) exec.setStartedAt(now);
-        // A retried open write must not move the stamp: the wait began at the first one.
+        // The stamp never moves once set: a retried open write, even after a claim, must not reset the wait.
         if (opensGate) exec.setWaitingSince(now);
         if ("completed".equals(status) || "failed".equals(status)) exec.setCompletedAt(now);
 
