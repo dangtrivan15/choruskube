@@ -6,7 +6,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import StatusCallout from "@/components/ui/StatusCallout";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
 import {
   Select,
   SelectContent,
@@ -14,6 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { MetaLine } from "@/components/ui/MetaLine";
 import PriorityBadge from "@/components/roadmap/PriorityBadge";
 import PrioritySelect from "@/components/roadmap/PrioritySelect";
 import type {
@@ -220,7 +220,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
 
   return (
     <div data-testid="roadmap-candidate-breakdown" className="space-y-3">
-      <SectionHeading as="h4">
+      <SectionHeading as="h3">
         {isExtension ? "Proposed Roadmap Extension" : "Proposed Roadmap Breakdown"} ({epics.length})
       </SectionHeading>
       {epics.length > MAX_EPICS && (
@@ -232,29 +232,22 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
 
       {milestones.length > 0 && (
         <div data-testid="candidate-milestones" className="space-y-2">
-          <SectionHeading as="h5">
+          <SectionHeading as="h4">
             Milestones ({milestones.length})
           </SectionHeading>
-          <div className="space-y-1.5">
+          <ul className="space-y-1.5">
             {milestones.map((milestone, i) => (
-              <div
-                key={milestone.key ?? i}
-                data-testid={`candidate-milestone-${i}`}
-                className="rounded-md bg-muted/50 p-2 text-xs"
-              >
-                <span className="font-medium">{milestone.name}</span>
-                {milestone.targetDate && (
-                  <span className="ml-2 text-muted-foreground">Target: {milestone.targetDate}</span>
-                )}
-                {milestone.description && (
-                  <p className="mt-1 text-muted-foreground">{milestone.description}</p>
-                )}
-              </div>
+              <li key={milestone.key ?? i} data-testid={`candidate-milestone-${i}`} className="space-y-0.5 break-words text-xs">
+                <div className="font-medium">{milestone.name}</div>
+                <MetaLine>{milestone.targetDate ? <span>target {milestone.targetDate}</span> : null}</MetaLine>
+                {milestone.description && <p className="text-muted-foreground">{milestone.description}</p>}
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
       )}
 
+      {/* Candidates carry no id, so Epic, Story and Task rows key by index. */}
       {epics.map((epic, epicIdx) => (
         <Card key={epicIdx} data-testid={`candidate-epic-${epicIdx}`}>
           <CardHeader className="flex-row items-start justify-between gap-2">
@@ -299,7 +292,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
               aria-label={isExisting(epic) ? "Remove epic from proposal" : "Remove epic"}
               onClick={() => removeEpic(epicIdx)}
             >
-              <Trash2 className="h-4 w-4" />
+              <Trash2 className="size-4" />
             </Button>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -370,17 +363,15 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
             {epic.repos && epic.repos.length > 0 && (
               <div
                 data-testid={`candidate-epic-context-${epicIdx}`}
-                className="space-y-1 rounded-md bg-muted/50 p-2 text-xs text-muted-foreground"
+                className="break-words text-xs text-muted-foreground"
               >
                 <p>Likely touches: {epic.repos.join(", ")}</p>
               </div>
             )}
 
-            <Separator />
-
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <SectionHeading as="h5">
+                <SectionHeading as="h4">
                   Stories ({epic.stories.length})
                 </SectionHeading>
                 <Button
@@ -391,7 +382,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
                   onClick={() => addStory(epicIdx)}
                   disabled={epic.stories.length >= MAX_STORIES_PER_EPIC}
                 >
-                  <Plus className="h-3 w-3" />
+                  <Plus className="size-3" />
                   Add Story
                 </Button>
               </div>
@@ -400,7 +391,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
                 <div
                   key={storyIdx}
                   data-testid={`candidate-story-${epicIdx}-${storyIdx}`}
-                  className="space-y-2 rounded-md border p-3"
+                  className="space-y-2 pt-3"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex-1 space-y-1.5">
@@ -447,7 +438,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
                       aria-label={isExisting(story) ? "Remove story from proposal" : "Remove story"}
                       onClick={() => removeStory(epicIdx, storyIdx)}
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <Trash2 className="size-4" />
                     </Button>
                   </div>
 
@@ -489,7 +480,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
 
                   <div className="space-y-2 pl-3">
                     <div className="flex items-center justify-between">
-                      <SectionHeading as="h6">
+                      <SectionHeading as="h5">
                         Tasks ({story.tasks.length})
                       </SectionHeading>
                       <Button
@@ -500,7 +491,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
                         onClick={() => addTask(epicIdx, storyIdx)}
                         disabled={story.tasks.length >= MAX_TASKS_PER_STORY}
                       >
-                        <Plus className="h-3 w-3" />
+                        <Plus className="size-3" />
                         Add Task
                       </Button>
                     </div>
@@ -509,7 +500,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
                       <div
                         key={taskIdx}
                         data-testid={`candidate-task-${epicIdx}-${storyIdx}-${taskIdx}`}
-                        className="space-y-2 rounded-md border p-2"
+                        className="space-y-2"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex-1 space-y-1.5">
@@ -561,7 +552,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
                             aria-label={isExisting(task) ? "Remove task from proposal" : "Remove task"}
                             onClick={() => removeTask(epicIdx, storyIdx, taskIdx)}
                           >
-                            <Trash2 className="h-4 w-4" />
+                            <Trash2 className="size-4" />
                           </Button>
                         </div>
                         {!isExisting(task) && (
@@ -612,7 +603,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
 
       {dependencies.length > 0 && (
         <div data-testid="candidate-dependencies" className="space-y-2">
-          <SectionHeading as="h5">
+          <SectionHeading as="h4">
             Dependencies ({dependencies.length})
           </SectionHeading>
           {/* Read-only — adding/removing edges happens post-materialization in the
@@ -622,7 +613,7 @@ export default function RoadmapCandidateBreakdown({ value, onChange }: RoadmapCa
               <li
                 key={i}
                 data-testid={`candidate-dependency-${i}`}
-                className="rounded-md bg-muted/50 p-2 text-xs text-muted-foreground"
+                className="break-words text-xs text-muted-foreground"
               >
                 <span className="font-medium text-foreground">{dependency.blocking}</span> blocks{" "}
                 <span className="font-medium text-foreground">{dependency.blocked}</span>

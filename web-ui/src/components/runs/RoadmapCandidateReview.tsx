@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { LayoutList, Workflow } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import RoadmapCandidateBreakdown from "./RoadmapCandidateBreakdown";
 import RoadmapCandidateGraph from "./RoadmapCandidateGraph";
 import type { RoadmapCandidatesDocument } from "@/lib/types";
@@ -23,28 +23,33 @@ export default function RoadmapCandidateReview({ value, onChange }: Props) {
 
   return (
     <div data-testid="roadmap-candidate-review" className="space-y-2">
-      <div className="flex items-center gap-1">
-        <Button
-          type="button"
-          size="xs"
-          variant={view === "cards" ? "default" : "outline"}
-          data-testid="candidate-view-cards"
-          onClick={() => setView("cards")}
-        >
-          <LayoutList className="h-3 w-3" />
-          Cards
-        </Button>
-        <Button
-          type="button"
-          size="xs"
-          variant={view === "graph" ? "default" : "outline"}
-          data-testid="candidate-view-graph"
-          onClick={() => setView("graph")}
-        >
-          <Workflow className="h-3 w-3" />
-          Graph
-        </Button>
-      </div>
+      <SegmentedControl
+        aria-label="Proposal view"
+        value={view}
+        onValueChange={setView}
+        options={[
+          {
+            value: "cards",
+            label: (
+              <>
+                <LayoutList aria-hidden />
+                Cards
+              </>
+            ),
+            "data-testid": "candidate-view-cards",
+          },
+          {
+            value: "graph",
+            label: (
+              <>
+                <Workflow aria-hidden />
+                Graph
+              </>
+            ),
+            "data-testid": "candidate-view-graph",
+          },
+        ]}
+      />
 
       {view === "cards" ? (
         <RoadmapCandidateBreakdown value={value} onChange={onChange} />
