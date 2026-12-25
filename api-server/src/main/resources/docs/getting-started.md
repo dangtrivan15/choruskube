@@ -156,6 +156,6 @@ Now that you have completed your first run, explore these topics:
 
 - [Workflow Templates](workflow-templates) — learn how to read and design graph templates
 - [AI Agent Nodes](ai-agent-nodes) — understand what agent pods do and how to guide them
-- [Human Gates](human-gates) — get the most out of approval workflows
+- [Running Workflows](running-workflows) — monitor a run and respond to its human gates
 - [Multi-Repo Support](multi-repo-support) — run workflows across multiple repositories
 - [Best Practices](best-practices) — recommended patterns for production use

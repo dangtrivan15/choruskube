@@ -50,15 +50,9 @@ When a change touches multiple services, use a **Repository Group** rather than 
 workflows per repo. The fan-out / fan-in pattern ensures all repos are updated atomically (or
 individually reported) within a single run.
 
-### 7. Ensure RBAC Provisioning Completes Before Starting Runs
-
-Newly created Git Repos require Kubernetes RBAC provisioning before they can be used in a run.
-Check the repo's status in **Software Projects → Repositories** — it must show `READY` before you
-select it in the Start Run dialog. Starting a run against an unprovisioned repo will fail at the first agent node.
-
 ## Operations
 
-### 8. Review PR Diffs Before Approving a Gate
+### 7. Review PR Diffs Before Approving a Gate
 
 When an AI agent opens a Pull Request and the workflow pauses at a gate, open the PR link in
 GitHub and review the diff before approving. The PR links appear on the line of facts under the
@@ -69,7 +63,7 @@ run's title in the Run Monitor. Do not approve based solely on the agent's summa
 > story run), approving merges every registered PR — there is no separate confirmation step after
 > you click Approve.
 
-### 9. Monitor the Analytics Page for Recurring Bottlenecks
+### 8. Monitor the Analytics Page for Recurring Bottlenecks
 
 Set a weekly routine to check the **Analytics** page. Recurring high P95 values on a specific
 node type are a signal to simplify the node's prompt, break the node into smaller steps, or
@@ -77,13 +71,13 @@ add a dedicated human gate for iterative refinement.
 
 ## Security
 
-### 10. Never Share JOB_SECRET or ORCHESTRATOR_SECRET
+### 9. Never Share JOB_SECRET or ORCHESTRATOR_SECRET
 
 These secrets are injected by the platform into agent pods at runtime. Never log them, include
 them in prompts, commit them to code, or share them. They rotate per-execution (JOB_SECRET) or
 per-deployment (ORCHESTRATOR_SECRET).
 
-### 11. Keep the Claude OAuth Token Where the Work Runs
+### 10. Keep the Claude OAuth Token Where the Work Runs
 
 An AI node's agent calls Claude with a Claude OAuth token (long-lived, ~1-year TTL, generated via
 `claude setup-token`) that never enters its pod. Whatever runs the work holds it and adds it to

@@ -8,7 +8,6 @@ A **Git Repo** is the primary unit of repository configuration in ChorusKube. Ea
 
 - Points to a GitHub repository (owner/name)
 - Gets its own **Kubernetes namespace** with provisioned RBAC and network policies
-- Tracks a **provisioning status** — repos must be fully provisioned before they can be used in a run
 
 ### Namespace and RBAC per Repo
 
@@ -76,8 +75,6 @@ execution.
 
 ## Best Practices
 
-- **Complete provisioning before starting runs**: the Start Run dialog filters out unprovisioned
-  repos, but ensure RBAC provisioning has finished (status: `READY`) to avoid startup delays.
 - **Keep Repository Groups focused**: a group with many repos produces many parallel branches and
   can saturate the Kubernetes cluster. Start with small groups and scale up.
 - **Use separate groups for different concerns**: a "frontend" group and a "backend" group allows

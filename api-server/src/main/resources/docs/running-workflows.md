@@ -27,7 +27,6 @@ Two templates start only from the Roadmap:
 
 - If the template targets a single repository, select any Git Repo configured in your organization.
 - If the template uses parallel fan-out, select a **Repository Group** — the workflow branches once per repo in the group.
-- Only repositories with completed provisioning (namespace, RBAC) are shown in the selector.
 
 ## Monitoring a Run
 
@@ -97,8 +96,8 @@ graph: drag its left edge to resize it, close it with ✕, and reopen it with **
 smaller screen it opens as a bottom sheet. The panel:
 
 - Streams logs in real time while the node is running, and shows the full log history after it completes
-- Supports log-level filtering (INFO, WARN, ERROR)
-- Lists files the agent wrote to `/workspace/out/` — click any artifact to download it or preview its content inline
+- Tags each log line with its level (INFO, WARN, ERROR)
+- Lists files the agent wrote to `/workspace/out/` — click a file to open it in a viewer (text, markdown and images; a binary file shows no preview)
 - Surfaces gate actions (Approve/Reject and the rest) inline for a node awaiting your decision
 
 On a wide screen, with no node selected (press Escape to clear the selection), the panel lists any
@@ -114,8 +113,6 @@ When a run reaches a **Human Gate** node:
 2. Navigate to **Approvals** and click the pending item.
 3. Review the gate's context, the run log summary, and any attached artifacts.
 4. Click **Approve** or **Reject** (or the custom decision label shown) to resume the workflow.
-
-See [Human Gates](human-gates) for a detailed walkthrough.
 
 ## Cancelling a Run
 
@@ -133,7 +130,7 @@ node results are preserved. Cancelled runs cannot be resumed.
 All completed, failed, and cancelled runs remain visible in the **Runs** list indefinitely, with
 their node results, logs, review history and pull requests.
 
-Run artifacts are kept in object storage and are accessible via the **Artifact Browser**. By
+Run artifacts are kept in object storage and are listed in each node's detail panel. By
 default they are kept for as long as the run record exists. A deployment can set a retention period
 (`OBJECT_STORE_ARTIFACT_RETENTION`, for example `30d`): once that long has passed since a run closed,
 its stored artifacts are deleted, and each of its nodes shows **Artifacts expired on** the deletion
