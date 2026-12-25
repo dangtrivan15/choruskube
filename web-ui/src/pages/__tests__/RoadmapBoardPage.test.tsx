@@ -442,6 +442,26 @@ describe("RoadmapBoardPage", () => {
       await waitFor(() => expect(document.activeElement).toBe(back));
     });
 
+    it("a rollback's remount leaves focus on a control the user moved to", async () => {
+      let rejectPatch!: (error: Error) => void;
+      mockApi.patch.mockReturnValueOnce(
+        new Promise((_resolve, reject) => {
+          rejectPatch = reject;
+        })
+      );
+      await renderFocused(makeEpic({ id: "epic-1", stage: "backlog" }));
+
+      keyboardDrop("in_progress");
+      await cardIn("in_progress");
+      const toggle = screen.getByTestId("ready-to-start-toggle");
+      act(() => toggle.focus());
+      await act(async () => rejectPatch(new Error("boom")));
+
+      await waitFor(() => expect(showMutationToast).toHaveBeenCalledWith("Failed to move epic", "error"));
+      await cardIn("backlog");
+      expect(document.activeElement).toBe(toggle);
+    });
+
     it("an expanded card a live update moves stays expanded (Review Focus 2)", async () => {
       const epic = makeEpic({ id: "epic-1", stage: "backlog" });
       mockApi.getPage.mockResolvedValue(makePage([epic]));

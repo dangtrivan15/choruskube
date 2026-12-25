@@ -107,7 +107,9 @@ export function BoardColumn({ id, title, count, caption, disabled, emptyTitle, c
         )}
       </div>
 
-      <div data-slot="board-column-cards" className="flex min-h-0 flex-col gap-2">
+      {/* `min-w-0`: as a grid item its min-content would size the column's track, so a long card
+          title would widen the cards past the column instead of truncating. */}
+      <div data-slot="board-column-cards" className="flex min-h-0 min-w-0 flex-col gap-2">
         {children}
         {count === 0 && (
           <EmptyState variant="compact" data-testid={`board-column-empty-${id}`} title={emptyTitle} />

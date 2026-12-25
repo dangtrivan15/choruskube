@@ -89,6 +89,15 @@ describe("BoardColumn", () => {
     expect(cards).not.toContainElement(screen.getByRole("heading", { name: "Backlog" }));
   });
 
+  it("the cards may shrink below a long title, so it truncates inside its column (guard)", () => {
+    render(
+      <BoardColumn id="backlog" title="Backlog" count={1} emptyTitle="x">
+        <div data-testid="a-card">card</div>
+      </BoardColumn>,
+    );
+    expect(screen.getByTestId("a-card").parentElement).toHaveClass("min-w-0");
+  });
+
   it("passes disabled to the droppable", () => {
     render(<BoardColumn id="done" title="Done" count={0} disabled emptyTitle="x" />);
     expect(useDroppable).toHaveBeenCalledWith({ id: "done", disabled: true });
