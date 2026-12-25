@@ -217,3 +217,25 @@ describe("TestApiClient.expireRunArtifacts", () => {
     await expect(client.expireRunArtifacts("run-1")).rejects.toThrow(/409: run is still open/);
   });
 });
+
+describe("TestApiClient.listDocs", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("reads the docs index from the API's docs endpoint", async () => {
+    const docs = [{ slug: "getting-started", title: "Getting Started", order: 1 }];
+    const fetchMock = vi.fn(async (url: string) =>
+      url.includes("/openid-connect/token")
+        ? new Response("", { status: 401 })
+        : new Response(JSON.stringify(docs), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new TestApiClient("http://api.test", "http://auth.test");
+    const result = await client.listDocs();
+
+    expect(result).toEqual(docs);
+    expect(fetchMock).toHaveBeenCalledWith("http://api.test/api/v1/docs", expect.anything());
+  });
+});
