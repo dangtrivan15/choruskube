@@ -42,7 +42,7 @@ function quota(
     unlimited,
     pct,
     tone: pct >= QUOTA_CRITICAL_PCT ? "error" : pct >= QUOTA_WARNING_PCT ? "warning" : "info",
-    near: !unlimited && pct >= QUOTA_WARNING_PCT,
+    near: pct >= QUOTA_WARNING_PCT,
     amount: extra.amount ?? `${current} of ${unlimited ? "Unlimited" : limit}`,
     subtitle: extra.subtitle,
     "data-testid": `quota-${title.toLowerCase().replace(/\s+/g, "-")}`,
