@@ -1,6 +1,4 @@
 import { Link } from "react-router";
-import { X } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { MetaLine } from "@/components/ui/MetaLine";
 import { Property, PropertyList } from "@/components/ui/PropertyList";
 import { RelativeTime } from "@/components/ui/RelativeTime";
@@ -25,7 +23,6 @@ interface Props {
    * item is the Epic lane itself (the panel is keyed off the same URL focus that
    * drives everything else, and focus can point at either granularity). */
   story?: TimelineStorySummary;
-  onClose(): void;
   /** Focuses a Story listed under an Epic. */
   onFocus?: (epicId: string, storyId?: string) => void;
 }
@@ -42,7 +39,7 @@ function newestFirst(a: TimelineStorySummary, b: TimelineStorySummary): number {
  * and every field but the blockers is already on screen — only the blocking chain, for a BLOCKED
  * Story, needs a fetch.
  */
-export default function RoadmapTimelineDetailPanel({ epic, story, onClose, onFocus }: Props) {
+export default function RoadmapTimelineDetailPanel({ epic, story, onFocus }: Props) {
   const item = story ?? epic;
   const meta = roadmapLevelMeta(story ? "story" : "epic");
 
@@ -62,18 +59,7 @@ export default function RoadmapTimelineDetailPanel({ epic, story, onClose, onFoc
     }));
 
   return (
-    <div data-testid="roadmap-timeline-detail-panel" className="relative space-y-5">
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        onClick={onClose}
-        data-testid="roadmap-timeline-detail-close"
-        aria-label="Close detail panel"
-        className="absolute right-0 top-0"
-      >
-        <X className="size-4" />
-      </Button>
-
+    <div data-testid="roadmap-timeline-detail-panel" className="space-y-5">
       <header className="space-y-2 pr-9">
         {story && (
           // The trail links to the Epic's own page; the header's Graph action already opens the Epic's graph.

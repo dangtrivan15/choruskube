@@ -1,16 +1,29 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ComponentType } from "react";
+import { useState, type ComponentType } from "react";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import type { RoadmapTimelineResponse, TimelineEpicSummary, TimelineStorySummary } from "@/lib/types";
 import { TIMELINE_AXIS_ORIGIN_X, TIMELINE_LANE_HEIGHT } from "@/lib/timelineLayout";
+import { flowFitPadding } from "@/lib/dagViewport";
+import { installInputModality } from "@/lib/inputModality";
+import { VIEWPORT_DURATION_MS, VIEWPORT_EASE } from "@/lib/motion";
+
+// Input modality is module state, recorded only once installed; the pan reads it.
+installInputModality();
 
 // setCenter is asserted against directly, so it lives outside the mock factory (vi.mock's factory
 // runs before module-scope `const`s in this file are initialized, but a `vi.fn()` captured by
 // reference inside the factory and reset in beforeEach works the same way RoadmapGraph.test.tsx's
 // mock captures onNodeClick/onPaneClick from the real component's props).
 const setCenterMock = vi.fn();
+const fitViewMock = vi.fn();
+// The latest props the flow and its pieces received.
+const flowProbe = vi.hoisted(() => ({
+  flow: null as Record<string, unknown> | null,
+  controls: null as Record<string, unknown> | null,
+  background: vi.fn(),
+}));
 
 // Mock @xyflow/react for the same reason RoadmapGraph.test.tsx does (real ReactFlow's d3-zoom/
 // d3-drag pointer handlers crash happy-dom) — this mock renders our own node components directly
@@ -20,19 +33,17 @@ const setCenterMock = vi.fn();
 vi.mock("@xyflow/react", async () => {
   const react = await import("react");
   return {
-    ReactFlow: ({
-      nodes,
-      nodeTypes,
-      onNodeClick,
-      onInit,
-    }: {
+    ReactFlow: (props: {
       nodes: { id: string; type: string; data: unknown }[];
       nodeTypes: Record<string, ComponentType<{ id: string; data: unknown }>>;
       onNodeClick?: (event: unknown, node: { id: string; type: string; data: unknown }) => void;
-      onInit?: (instance: { setCenter: typeof setCenterMock }) => void;
+      onInit?: (instance: { setCenter: typeof setCenterMock; fitView: typeof fitViewMock }) => void;
+      children?: React.ReactNode;
     }) => {
+      flowProbe.flow = props;
+      const { nodes, nodeTypes, onNodeClick, onInit, children } = props;
       react.useEffect(() => {
-        onInit?.({ setCenter: setCenterMock });
+        onInit?.({ setCenter: setCenterMock, fitView: fitViewMock });
       }, [onInit]);
       return (
         <div data-testid="mock-react-flow-pane">
@@ -44,15 +55,22 @@ vi.mock("@xyflow/react", async () => {
               </div>
             );
           })}
+          {children}
         </div>
       );
     },
-    Controls: () => null,
-    Background: () => null,
+    Controls: (props: Record<string, unknown>) => {
+      flowProbe.controls = props;
+      return null;
+    },
+    Background: (props: Record<string, unknown>) => {
+      flowProbe.background(props);
+      return null;
+    },
   };
 });
 
-import RoadmapTimeline from "@/components/roadmap/RoadmapTimeline";
+import RoadmapTimeline, { TIMELINE_COMPACT_VIEWPORT } from "@/components/roadmap/RoadmapTimeline";
 
 function makeStory(overrides: Partial<TimelineStorySummary> = {}): TimelineStorySummary {
   return {
@@ -85,8 +103,15 @@ function makeEpic(overrides: Partial<TimelineEpicSummary> = {}): TimelineEpicSum
 }
 
 beforeEach(() => {
-  setCenterMock.mockClear();
+  setCenterMock.mockReset();
+  fitViewMock.mockReset();
+  flowProbe.background.mockReset();
+  flowProbe.flow = null;
+  flowProbe.controls = null;
+  fireEvent.pointerDown(document);
 });
+
+const EASED = { duration: VIEWPORT_DURATION_MS, ease: VIEWPORT_EASE };
 
 describe("RoadmapTimeline", () => {
   it("clicking an Epic lane node calls onFocusChange with just the epicId", async () => {
@@ -182,7 +207,7 @@ describe("RoadmapTimeline", () => {
 
     // Single Story in the whole response ⇒ buildTimeScale anchors it at the axis origin (no time
     // range to scale against); lane index 0 ⇒ y=0.
-    expect(setCenterMock).toHaveBeenCalledWith(TIMELINE_AXIS_ORIGIN_X, 0, { zoom: 1, duration: 400 });
+    expect(setCenterMock).toHaveBeenCalledWith(TIMELINE_AXIS_ORIGIN_X, 0, { zoom: 1, ...EASED });
   });
 
   it("centers on the focused Epic's lane when only an epicId is focused (no Story)", async () => {
@@ -191,7 +216,7 @@ describe("RoadmapTimeline", () => {
     };
     renderWithProviders(<RoadmapTimeline data={data} focusedEpicId="epic-2" />);
 
-    expect(setCenterMock).toHaveBeenCalledWith(0, TIMELINE_LANE_HEIGHT, { zoom: 1, duration: 400 });
+    expect(setCenterMock).toHaveBeenCalledWith(0, TIMELINE_LANE_HEIGHT, { zoom: 1, ...EASED });
   });
 
   it("does not call setCenter when the focused id isn't present in the current layout", async () => {
@@ -206,6 +231,112 @@ describe("RoadmapTimeline", () => {
     renderWithProviders(<RoadmapTimeline data={data} />);
 
     expect(setCenterMock).not.toHaveBeenCalled();
+  });
+
+  describe("viewport", () => {
+    const oneStory = (): RoadmapTimelineResponse => ({
+      epics: [makeEpic({ id: "epic-1", stories: [makeStory({ id: "story-1", epicId: "epic-1" })] })],
+    });
+
+    it("the pan brings the item's start into the space left of the panel", () => {
+      renderWithProviders(
+        <RoadmapTimeline data={oneStory()} focusedEpicId="epic-1" focusedStoryId="story-1" insetRight={358} />,
+      );
+
+      expect(setCenterMock).toHaveBeenCalledWith(TIMELINE_AXIS_ORIGIN_X + 179, 0, { zoom: 1, ...EASED });
+    });
+
+    it("a keyboard activation moves the view at once", async () => {
+      function Harness() {
+        const [focus, setFocus] = useState<{ epicId: string; storyId?: string } | null>(null);
+        return (
+          <RoadmapTimeline
+            data={oneStory()}
+            focusedEpicId={focus?.epicId}
+            focusedStoryId={focus?.storyId}
+            onFocusChange={(epicId, storyId) => setFocus({ epicId, storyId })}
+          />
+        );
+      }
+      renderWithProviders(<Harness />);
+      const user = userEvent.setup();
+
+      screen.getByTestId("roadmap-timeline-epic-lane").focus();
+      await user.keyboard("{Enter}");
+
+      await waitFor(() => expect(setCenterMock).toHaveBeenCalledTimes(1));
+      expect(setCenterMock).toHaveBeenLastCalledWith(0, 0, { zoom: 1, duration: 0, ease: VIEWPORT_EASE });
+    });
+
+    it("a live update does not move the view", () => {
+      const { rerender } = renderWithProviders(
+        <RoadmapTimeline data={oneStory()} focusedEpicId="epic-1" focusedStoryId="story-1" />,
+      );
+      expect(setCenterMock).toHaveBeenCalledTimes(1);
+
+      rerender(<RoadmapTimeline data={oneStory()} focusedEpicId="epic-1" focusedStoryId="story-1" />);
+      expect(setCenterMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("(guard: a cleared focus forgets the item it centred) clearing the focus and choosing the same item again centres it again", () => {
+      const { rerender } = renderWithProviders(
+        <RoadmapTimeline data={oneStory()} focusedEpicId="epic-1" focusedStoryId="story-1" />,
+      );
+      rerender(<RoadmapTimeline data={oneStory()} />);
+      rerender(<RoadmapTimeline data={oneStory()} focusedEpicId="epic-1" focusedStoryId="story-1" />);
+
+      expect(setCenterMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("the fit never zooms past 100% and leaves the panel's side clear", () => {
+      renderWithProviders(<RoadmapTimeline data={oneStory()} insetRight={358} />);
+
+      const options = { padding: flowFitPadding(358), maxZoom: 1 };
+      expect(flowProbe.flow).toMatchObject({ fitView: true, fitViewOptions: options, minZoom: 0.1, maxZoom: 2 });
+      expect(flowProbe.flow).not.toHaveProperty("defaultViewport", TIMELINE_COMPACT_VIEWPORT);
+      expect(flowProbe.controls?.fitViewOptions).toEqual(options);
+    });
+
+    it("hiding the panel refits the roadmap when nothing is focused", () => {
+      const { rerender } = renderWithProviders(<RoadmapTimeline data={oneStory()} insetRight={358} />);
+      expect(fitViewMock).not.toHaveBeenCalled();
+
+      rerender(<RoadmapTimeline data={oneStory()} insetRight={0} />);
+
+      expect(fitViewMock).toHaveBeenCalledTimes(1);
+      expect(fitViewMock).toHaveBeenCalledWith({ padding: flowFitPadding(0), maxZoom: 1, ...EASED });
+    });
+
+    it("a refit the caller asks not to animate is instant", () => {
+      const { rerender } = renderWithProviders(<RoadmapTimeline data={oneStory()} insetRight={358} />);
+
+      rerender(<RoadmapTimeline data={oneStory()} insetRight={0} animateRefit={false} />);
+
+      expect(fitViewMock).toHaveBeenCalledWith({ padding: flowFitPadding(0), maxZoom: 1, duration: 0, ease: VIEWPORT_EASE });
+    });
+
+    it("(guard: a focused item keeps its place) a panel change with something focused does not refit", () => {
+      const { rerender } = renderWithProviders(
+        <RoadmapTimeline data={oneStory()} focusedEpicId="epic-1" insetRight={0} />,
+      );
+
+      rerender(<RoadmapTimeline data={oneStory()} focusedEpicId="epic-1" insetRight={358} />);
+
+      expect(fitViewMock).not.toHaveBeenCalled();
+    });
+
+    it("on a phone the timeline starts readable at its top-left", () => {
+      renderWithProviders(<RoadmapTimeline data={oneStory()} compact />);
+
+      expect(flowProbe.flow).toMatchObject({ fitView: false, defaultViewport: TIMELINE_COMPACT_VIEWPORT });
+      expect(TIMELINE_COMPACT_VIEWPORT).toEqual({ x: 16, y: 56, zoom: 0.9 });
+    });
+
+    it("the canvas draws no dot grid", () => {
+      renderWithProviders(<RoadmapTimeline data={oneStory()} />);
+
+      expect(flowProbe.background).not.toHaveBeenCalled();
+    });
   });
 
   describe("blocked/stalled risk badges", () => {

@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ReactFlow, Controls, Background, type NodeMouseHandler, type ReactFlowInstance } from "@xyflow/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ReactFlow, Controls, type NodeMouseHandler, type ReactFlowInstance } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 
 import type { RoadmapTimelineResponse } from "@/lib/types";
+import { flowFitPadding } from "@/lib/dagViewport";
+import { viewportMotion } from "@/lib/motion";
 import { computeRoadmapTimelineLayout, type TimelineFlowNode } from "@/lib/timelineLayout";
 import { TimelineFocusProvider } from "@/lib/timelineFocus";
 import { RoadmapTimelineAxisTick, RoadmapTimelineEpicLaneNode, RoadmapTimelineStoryNode } from "./RoadmapTimelineNode";
@@ -13,9 +15,11 @@ const nodeTypes = {
   "timeline-axis-tick": RoadmapTimelineAxisTick,
 };
 
-/** Zoom level / animation duration (ms) used when panning to a newly-focused node. */
+/** Zoom level used when panning to a newly-focused node. */
 const FOCUS_PAN_ZOOM = 1;
-const FOCUS_PAN_DURATION_MS = 400;
+
+/** On a phone the lanes' headers and the axis start readable at the top-left, rather than the whole roadmap at 10%. */
+export const TIMELINE_COMPACT_VIEWPORT = { x: 16, y: 56, zoom: 0.9 } as const;
 
 interface RoadmapTimelineProps {
   data: RoadmapTimelineResponse;
@@ -23,6 +27,12 @@ interface RoadmapTimelineProps {
   focusedStoryId?: string;
   /** Called when an Epic lane or Story marker is clicked — `storyId` is omitted for a lane click. */
   onFocusChange?: (epicId: string, storyId?: string) => void;
+  /** Px a floating panel covers on the right. */
+  insetRight?: number;
+  /** Phone tier. */
+  compact?: boolean;
+  /** `false` makes the refit for a new `insetRight` instant, as when the window crosses a breakpoint. */
+  animateRefit?: boolean;
 }
 
 /**
@@ -37,6 +47,9 @@ export default function RoadmapTimeline({
   focusedEpicId,
   focusedStoryId,
   onFocusChange,
+  insetRight,
+  compact,
+  animateRefit = true,
 }: RoadmapTimelineProps) {
   const { nodes, edges } = useMemo(
     () => computeRoadmapTimelineLayout(data, { epicId: focusedEpicId, storyId: focusedStoryId }),
@@ -79,22 +92,38 @@ export default function RoadmapTimeline({
     [onFocusChange],
   );
 
-  // Pan/center on whatever just became focused — the Story marker if one is focused,
-  // otherwise the Epic lane. A no-op if the focused id isn't present in the current layout (a
-  // deleted or otherwise-missing Epic/Story — the Negative/security case), or if the instance
-  // isn't ready yet (re-runs once `flowInstance` itself changes from null to set).
-  useEffect(() => {
-    const focusedId = focusedStoryId ?? focusedEpicId;
-    if (!flowInstance || !focusedId) return;
+  const inset = insetRight ?? 0;
+  const focusedId = focusedStoryId ?? focusedEpicId ?? null;
 
+  // Pan to whatever just became focused — the Story marker if one is focused, otherwise the Epic
+  // lane — bringing the item's start into the space left of the panel. It runs only when the focus
+  // changes, so a live update never moves the view; a missing id or instance is a no-op until it exists.
+  const lastCentredRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focusedId) {
+      lastCentredRef.current = null;
+      return;
+    }
+    if (!flowInstance || lastCentredRef.current === focusedId) return;
     const node = nodes.find((n) => n.id === focusedId);
     if (!node) return;
+    lastCentredRef.current = focusedId;
+    flowInstance.setCenter(node.position.x + inset / 2, node.position.y, { zoom: FOCUS_PAN_ZOOM, ...viewportMotion() });
+  }, [flowInstance, focusedId, nodes, inset]);
 
-    flowInstance.setCenter(node.position.x, node.position.y, {
-      zoom: FOCUS_PAN_ZOOM,
-      duration: FOCUS_PAN_DURATION_MS,
-    });
-  }, [flowInstance, focusedEpicId, focusedStoryId, nodes]);
+  // The panel opening or closing with nothing focused refits the roadmap beside it.
+  const lastInsetRef = useRef(inset);
+  useEffect(() => {
+    if (lastInsetRef.current === inset) return;
+    lastInsetRef.current = inset;
+    if (!flowInstance || compact || focusedId) return;
+    const motion = viewportMotion();
+    flowInstance.fitView({ padding: flowFitPadding(inset), maxZoom: 1, ...motion, ...(!animateRefit && { duration: 0 }) });
+    // Keyed on the inset alone, so no other prop change refits here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inset]);
+
+  const fitOptions = { padding: flowFitPadding(inset), maxZoom: 1 };
 
   return (
     <div data-testid="roadmap-timeline-container" className="relative h-full w-full">
@@ -105,8 +134,9 @@ export default function RoadmapTimeline({
           nodeTypes={nodeTypes}
           onInit={setFlowInstance}
           onNodeClick={onNodeClick}
-          fitView
-          fitViewOptions={{ padding: 0.2 }}
+          fitView={!compact}
+          fitViewOptions={fitOptions}
+          defaultViewport={compact ? TIMELINE_COMPACT_VIEWPORT : undefined}
           nodesDraggable={false}
           nodesConnectable={false}
           elementsSelectable={true}
@@ -114,8 +144,7 @@ export default function RoadmapTimeline({
           maxZoom={2}
           proOptions={{ hideAttribution: true }}
         >
-          <Controls showInteractive={false} />
-          <Background gap={16} size={1} />
+          <Controls showInteractive={false} fitViewOptions={fitOptions} />
         </ReactFlow>
       </TimelineFocusProvider>
     </div>
