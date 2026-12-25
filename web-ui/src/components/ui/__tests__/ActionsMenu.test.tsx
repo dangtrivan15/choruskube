@@ -57,6 +57,18 @@ describe("ActionsMenu", () => {
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   });
 
+  it("the popup sizes to its longest item, not to the trigger", async () => {
+    const user = userEvent.setup();
+    render(<ActionsMenu aria-label="Epic actions" data-testid="epic-actions-menu-trigger" items={items()} />);
+
+    await user.click(screen.getByRole("button", { name: "Epic actions" }));
+
+    const menu = await screen.findByRole("menu");
+    expect(menu).toHaveClass("w-max", "min-w-40");
+    expect(menu).not.toHaveClass("w-(--anchor-width)");
+    expect(menu).not.toHaveClass("min-w-32");
+  });
+
   it("the trigger meets the touch size on a phone", () => {
     render(<ActionsMenu aria-label="Epic actions" data-testid="epic-actions-menu-trigger" items={items()} />);
     expect(screen.getByTestId("epic-actions-menu-trigger").className).toContain("max-md:size-11");

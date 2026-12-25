@@ -37,7 +37,8 @@ export function ActionsMenu({ "aria-label": ariaLabel, "data-testid": testId, it
       >
         <MoreHorizontal aria-hidden="true" className="size-4" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      {/* The trigger is an icon, so the anchor's width would wrap a label like "Close as delivered…". */}
+      <DropdownMenuContent align="end" className="w-max min-w-40">
         {items.map((item) => {
           const Icon = item.icon;
           return (
