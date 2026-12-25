@@ -34,7 +34,7 @@ describe("PageHeader", () => {
   it("the title is the page title type and wraps", () => {
     render(<PageHeader title="T" data-testid="t" />);
     const h1 = screen.getByTestId("t");
-    expect(h1).toHaveClass("text-[19px]", "font-[650]", "tracking-[-0.01em]", "break-words");
+    expect(h1).toHaveClass("text-[19px]", "font-[650]", "tracking-[-0.01em]", "wrap-anywhere");
   });
 
   it("with no actions the title can shrink below its longest word", () => {
@@ -42,13 +42,26 @@ describe("PageHeader", () => {
     expect(screen.getByTestId("t")).toHaveClass("min-w-0");
   });
 
-  it("with actions beside it the title does not take min-w-0", () => {
+  it("beside actions the title still shrinks, and breaks only a word that cannot fit", () => {
     render(
       <PageHeader title="T" data-testid="t">
         <button>Action</button>
       </PageHeader>,
     );
-    expect(screen.getByTestId("t")).not.toHaveClass("min-w-0");
+    expect(screen.getByTestId("t")).toHaveClass("min-w-0", "wrap-anywhere");
+  });
+
+  it("an actions slot whose children render nothing takes no room", () => {
+    function Nothing() {
+      return null;
+    }
+    const { container } = render(
+      <PageHeader title="T">
+        <Nothing />
+      </PageHeader>,
+    );
+    const row = container.querySelector('[data-slot="page-header-row"]')!;
+    expect(row.children[1]).toHaveClass("empty:hidden");
   });
 
   it("actions top-align beside the title", () => {

@@ -41,12 +41,9 @@ export default function PageHeader({
     >
       <h1
         data-testid={testId}
-        // Beside actions the h1 keeps its min-content width, so a short title wraps at spaces, not
-        // mid-word; alone it must shrink, or one long word overflows the row from md up.
-        className={cn(
-          "break-words text-[19px] leading-snug font-[650] tracking-[-0.01em]",
-          !children && "min-w-0",
-        )}
+        // The title shrinks beside the actions and breaks only a word that cannot fit; a short title
+        // still wraps at its spaces, because breaking anywhere changes only its minimum width.
+        className={cn("min-w-0 wrap-anywhere text-[19px] leading-snug font-[650] tracking-[-0.01em]")}
       >
         {title}
       </h1>
@@ -55,7 +52,7 @@ export default function PageHeader({
         // primary action side by side here, which cannot fit a phone's width. Without wrapping the
         // row simply overflows the viewport and takes the whole document into horizontal scroll,
         // since nothing in this column establishes a scroll container of its own.
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 empty:hidden">
           {children}
         </div>
       )}

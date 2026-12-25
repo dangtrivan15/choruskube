@@ -144,4 +144,53 @@ describe("RoadmapBreadcrumb", () => {
     expect(screen.getByTestId("roadmap-breadcrumb-story").closest("li")).toHaveClass("min-w-16");
     expect(screen.getByTestId("roadmap-breadcrumb-task").closest("li")).toHaveClass("min-w-0");
   });
+
+  it("a detail page's trail starts at the Roadmap and names its Epic", () => {
+    const { container } = renderWithProviders(
+      <RoadmapBreadcrumb root epic={{ id: "e1", title: "Dark mode" }} variant="inline" />,
+    );
+
+    const nav = screen.getByRole("navigation", { name: "Roadmap" });
+    const roadmap = screen.getByTestId("roadmap-breadcrumb-roadmap");
+    const epic = screen.getByTestId("roadmap-breadcrumb-epic");
+    expect(nav).toContainElement(roadmap);
+    expect(nav).toContainElement(epic);
+    expect(roadmap).toHaveAttribute("href", "/roadmap");
+    expect(roadmap).toHaveTextContent("Roadmap");
+    expect(epic).toHaveAttribute("href", "/roadmap/epics/e1");
+    expect(epic).toHaveTextContent("Dark mode");
+    expect(container.querySelectorAll("svg.lucide-chevron-right")).toHaveLength(1);
+  });
+
+  it("the Roadmap crumb alone is an Epic page's trail", () => {
+    const { container } = renderWithProviders(<RoadmapBreadcrumb root variant="inline" />);
+
+    expect(container.querySelectorAll("ol > li")).toHaveLength(1);
+    expect(screen.getByTestId("roadmap-breadcrumb-roadmap")).toHaveTextContent("Roadmap");
+    expect(container.querySelector("svg.lucide-chevron-right")).toBeNull();
+  });
+
+  it("a Task page's trail ends at its Story", () => {
+    const { container } = renderWithProviders(
+      <RoadmapBreadcrumb
+        root
+        story={{ id: "s1", title: "Theming", epicId: "e1", epicTitle: "Dark mode" }}
+        variant="inline"
+      />,
+    );
+
+    const items = container.querySelectorAll("ol > li");
+    expect(screen.getByTestId("roadmap-breadcrumb-epic")).toHaveAttribute("href", "/roadmap/epics/e1");
+    expect(screen.getByTestId("roadmap-breadcrumb-story")).toHaveAttribute("href", "/roadmap/epics/e1/stories/s1");
+    expect(items[items.length - 1]).toContainElement(screen.getByTestId("roadmap-breadcrumb-story"));
+    expect(container.querySelectorAll("svg.lucide-chevron-right")).toHaveLength(2);
+  });
+
+  it("the Roadmap crumb never shrinks beside a long trail", () => {
+    renderWithProviders(
+      <RoadmapBreadcrumb root epic={{ id: "e1", title: "Dark mode" }} variant="inline" />,
+    );
+
+    expect(screen.getByTestId("roadmap-breadcrumb-roadmap").closest("li")).toHaveClass("shrink-0");
+  });
 });

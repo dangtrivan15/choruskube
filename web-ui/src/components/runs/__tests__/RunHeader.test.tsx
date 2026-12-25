@@ -112,7 +112,7 @@ describe("RunHeader", () => {
     const tokens = screen
       .getByTestId("page-h1")
       .className.split(/\s+/)
-      .filter((c) => c && c !== "break-words" && c !== "min-w-0");
+      .filter((c) => c && c !== "min-w-0" && c !== "wrap-anywhere");
     unmount();
 
     renderWithProviders(<RunHeader run={makeRun()} />);
