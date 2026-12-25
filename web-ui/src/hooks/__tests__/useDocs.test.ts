@@ -52,15 +52,14 @@ describe("useDocs hooks", () => {
       expect(mockApi.get).toHaveBeenCalledWith("/docs");
     });
 
-    it("reads a 404 as no such doc, asked once", async () => {
-      mockApi.get.mockRejectedValueOnce(new ApiError(404, ""));
+    it("keeps a server error as an error, not an empty list", async () => {
+      mockApi.get.mockRejectedValueOnce(new ApiError(500, ""));
       const { wrapper } = createTestHookWrapper();
 
-      const { result } = renderHook(() => useDocsPage("missing"), { wrapper });
+      const { result } = renderHook(() => useDocsList(), { wrapper });
 
-      await waitFor(() => expect(result.current.isSuccess).toBe(true));
-      expect(result.current.data).toBeNull();
-      expect(mockApi.get).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      expect(result.current.data).toBeUndefined();
     });
 
     it("handles fetch error", async () => {
@@ -105,6 +104,17 @@ describe("useDocs hooks", () => {
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
       expect(result.current.data).toBeNull();
       expect(mockApi.get).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps a server error as an error, not a missing doc", async () => {
+      mockApi.get.mockRejectedValueOnce(new ApiError(500, ""));
+      const { wrapper } = createTestHookWrapper();
+
+      const { result } = renderHook(() => useDocsPage("getting-started"), { wrapper });
+
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      expect(result.current.data).toBeUndefined();
+      expect(result.current.error).toBeInstanceOf(ApiError);
     });
 
     it("handles fetch error", async () => {

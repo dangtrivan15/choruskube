@@ -801,23 +801,44 @@ describe("MarkdownViewer", () => {
     expect(screen.queryByText(/comment inside code/)).not.toBeInTheDocument();
   });
 
-  // Prose variant heading sizes
-  it("prose variant ## renders an h3 with text-2xl class", () => {
+  // Prose variant heading sizes follow the rendered level, all under the page title
+  it("prose headings are sized by their rendered level, under the page title", () => {
     const { container } = renderWithProviders(
-      <MarkdownViewer content="## Section Heading" variant="prose" />
+      <MarkdownViewer content={"# One\n\n## Two\n\n### Three\n\n#### Four"} variant="prose" />
     );
-    const h3 = container.querySelector("h3");
-    expect(h3).toBeInTheDocument();
-    expect(h3).toHaveClass("text-2xl");
+    const size = (tag: string) => container.querySelector(tag);
+    expect(size("h2")).toHaveClass("text-base");
+    expect(size("h3")).toHaveClass("text-sm", "font-semibold");
+    expect(size("h4")).toHaveClass("text-[13px]", "font-semibold");
+    expect(size("h5")).toHaveClass("text-[13px]", "font-semibold");
+    for (const tag of ["h2", "h3", "h4", "h5"]) {
+      expect(size(tag)).not.toHaveClass("text-2xl", "text-xl", "text-lg");
+    }
   });
 
-  it("prose variant ### renders an h4 with text-xl class", () => {
+  it("a prose doc's shallowest heading renders at the given level", () => {
     const { container } = renderWithProviders(
-      <MarkdownViewer content="### Sub Heading" variant="prose" />
+      <MarkdownViewer content={"## A\n\n### B"} variant="prose" topHeadingLevel={2} />
     );
-    const h4 = container.querySelector("h4");
-    expect(h4).toBeInTheDocument();
-    expect(h4).toHaveClass("text-xl");
+    expect(screen.getByRole("heading", { level: 2, name: "A" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 3, name: "B" })).toBeInTheDocument();
+    expect(container.querySelector("h4")).toBeNull();
+  });
+
+  it("the shallowest heading follows the given level, however deep the content starts", () => {
+    renderWithProviders(
+      <MarkdownViewer content={"### A\n\n#### B"} variant="prose" topHeadingLevel={3} />
+    );
+    expect(screen.getByRole("heading", { level: 3, name: "A" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 4, name: "B" })).toBeInTheDocument();
+  });
+
+  it("a # line inside a fenced code block doesn't move the levels", () => {
+    renderWithProviders(
+      <MarkdownViewer content={"```\n# not a heading\n```\n\n## A\n\n### B"} variant="prose" topHeadingLevel={2} />
+    );
+    expect(screen.getByRole("heading", { level: 2, name: "A" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 3, name: "B" })).toBeInTheDocument();
   });
 
   it("card variant ## renders an h3 with text-sm class (compact)", () => {
@@ -828,16 +849,6 @@ describe("MarkdownViewer", () => {
     expect(h3).toBeInTheDocument();
     expect(h3).toHaveClass("text-sm");
     expect(h3).not.toHaveClass("text-2xl");
-  });
-
-  it("prose variant #### renders an h5 with text-lg class", () => {
-    const { container } = renderWithProviders(
-      <MarkdownViewer content="#### Detail Heading" variant="prose" />
-    );
-    const h5 = container.querySelector("h5");
-    expect(h5).toBeInTheDocument();
-    expect(h5).toHaveClass("text-lg");
-    expect(h5).not.toHaveClass("text-xs");
   });
 
   it("card variant ### renders an h4 with text-sm class (compact)", () => {
