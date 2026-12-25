@@ -20,8 +20,9 @@ release (`running` to `awaiting_human`) and a finalize rollback (`finalizing` to
 gate that was already waiting, so none moves it. Each new iteration is a new execution and gets its own stamp when
 it opens.
 
-**The stamp is never cleared or backfilled.** A completed or failed gate keeps it. A gate already open when the
-column was added stays null, and the Approvals card omits the wait for a null value.
+**The stamp is never cleared or backfilled.** A completed or failed gate keeps it. The migration
+backfills nothing, so a gate opened before this change has no stamp until a status write stamps it, and the
+Approvals card shows no wait for it until then.
 
 ## Why not `started_at`
 

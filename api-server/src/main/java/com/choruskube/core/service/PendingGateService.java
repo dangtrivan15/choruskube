@@ -106,13 +106,16 @@ public class PendingGateService {
                 .toList();
     }
 
-    /** Gates with no wait stamp, opened before it existed, go last in either direction. */
+    /** Gates with no wait stamp, opened before it existed, go last in either direction, and the id breaks ties so paging is stable. */
     private static Specification<NodeExecution> orderByWaitingSince(Sort.Direction direction) {
         return (root, query, cb) -> {
             Path<Instant> waiting = root.get("waitingSince");
             Expression<Integer> unstamped =
                     cb.<Integer>selectCase().when(cb.isNull(waiting), 1).otherwise(0);
-            query.orderBy(cb.asc(unstamped), direction.isAscending() ? cb.asc(waiting) : cb.desc(waiting));
+            query.orderBy(
+                    cb.asc(unstamped),
+                    direction.isAscending() ? cb.asc(waiting) : cb.desc(waiting),
+                    cb.asc(root.get("id")));
             return cb.conjunction();
         };
     }

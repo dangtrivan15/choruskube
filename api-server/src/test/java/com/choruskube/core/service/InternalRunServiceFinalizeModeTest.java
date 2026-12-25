@@ -39,6 +39,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.transaction.annotation.Transactional;
@@ -218,14 +219,44 @@ class InternalRunServiceFinalizeModeTest extends SharedContextTest {
     void pendingGates_areOrderedByWaitingSince_withUnstampedGatesLast() {
         NodeExecution older = openGate(2, Instant.parse("2026-12-25T07:00:00Z"));
         NodeExecution newer = openGate(3, Instant.parse("2026-12-25T09:00:00Z"));
-        NodeExecution unstamped = openGate(4, null);
+        List<UUID> unstamped = unstampedGatesInIdOrder(openGate(4, null), openGate(5, null));
         gateExec.setStatus(NodeExecutionStatus.completed);
         execRepo.saveAndFlush(gateExec);
         entityManager.clear();
 
-        assertThat(pendingGateIds(Sort.Direction.ASC)).containsExactly(older.getId(), newer.getId(), unstamped.getId());
+        assertThat(pendingGateIds(Sort.Direction.ASC))
+                .containsExactly(older.getId(), newer.getId(), unstamped.get(0), unstamped.get(1));
         assertThat(pendingGateIds(Sort.Direction.DESC))
-                .containsExactly(newer.getId(), older.getId(), unstamped.getId());
+                .containsExactly(newer.getId(), older.getId(), unstamped.get(0), unstamped.get(1));
+    }
+
+    @Test
+    void pendingGates_pageInWaitingOrder_andCountEveryGate() {
+        NodeExecution older = openGate(2, Instant.parse("2026-12-25T07:00:00Z"));
+        NodeExecution newer = openGate(3, Instant.parse("2026-12-25T09:00:00Z"));
+        NodeExecution unstamped = openGate(4, null);
+        gateExec.setStatus(NodeExecutionStatus.completed);
+        execRepo.saveAndFlush(gateExec);
+        entityManager.clear();
+        Sort sort = Sort.by(Sort.Direction.ASC, "waitingSince");
+
+        Page<PendingGateResponse> first = pendingGateService.getPendingGates(PageRequest.of(0, 2, sort));
+        Page<PendingGateResponse> second = pendingGateService.getPendingGates(PageRequest.of(1, 2, sort));
+
+        assertThat(first.getTotalElements()).isEqualTo(3);
+        assertThat(first.getContent())
+                .extracting(PendingGateResponse::nodeExecutionId)
+                .containsExactly(older.getId(), newer.getId());
+        assertThat(second.getContent())
+                .extracting(PendingGateResponse::nodeExecutionId)
+                .containsExactly(unstamped.getId());
+    }
+
+    /** Postgres orders a uuid by its unsigned bytes, which is the order of its lowercase hex text. */
+    private static List<UUID> unstampedGatesInIdOrder(NodeExecution a, NodeExecution b) {
+        return java.util.stream.Stream.of(a.getId(), b.getId())
+                .sorted(java.util.Comparator.comparing(UUID::toString))
+                .toList();
     }
 
     private NodeExecution openGate(int iteration, Instant waitingSince) {
