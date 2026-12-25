@@ -22,6 +22,11 @@ function latestExecutionsByNode(
   return latest;
 }
 
+/** The node's latest execution (highest `iteration`), if it has run. */
+export function latestExecution(run: RunResponse, templateNodeId: string): NodeExecutionResponse | undefined {
+  return latestExecutionsByNode(run.nodeExecutions).get(templateNodeId);
+}
+
 /**
  * Classifies every snapshot node (including the routing hub) by its latest
  * execution's status. `attention` orders awaiting-human nodes before failed

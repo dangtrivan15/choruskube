@@ -33,9 +33,16 @@ vi.mock("@/hooks/useRuns", () => ({
   useCancelRun: vi.fn(() => ({
     mutate: mockCancelMutate,
     isPending: cancelIsPending,
+    isError: false,
+    error: null,
+    reset: vi.fn(),
   })),
   useRenameRun: vi.fn(() => ({
     mutate: mockRenameMutate,
+    isPending: false,
+  })),
+  useRetryNode: vi.fn(() => ({
+    mutate: vi.fn(),
     isPending: false,
   })),
 }));
@@ -211,54 +218,39 @@ describe("RunHeader", () => {
     expect(screen.getByTestId("run-header-status")).toHaveClass("motion-pop");
   });
 
-  // --- Rename (pencil icon) ---
+  // --- Rename (from the actions menu) ---
 
-  it("shows rename button (pencil icon)", () => {
+  async function startRename(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByTestId("run-actions-menu-trigger"));
+    await user.click(screen.getByTestId("run-rename-menu-item"));
+  }
+
+  it("has no pencil button", () => {
     renderWithProviders(<RunHeader run={makeRun()} />);
 
-    expect(screen.getByLabelText("Rename run")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Rename run")).toBeNull();
   });
 
-  it("enters editing mode when pencil is clicked", async () => {
+  it("Rename from the menu enters editing with the input focused, caps at 30, saves on Enter and cancels on Escape", async () => {
     const user = userEvent.setup();
     renderWithProviders(<RunHeader run={makeRun({ name: "Old Name" })} />);
 
-    await user.click(screen.getByLabelText("Rename run"));
-
-    const input = screen.getByDisplayValue("Old Name");
-    expect(input).toBeInTheDocument();
-  });
-
-  it("caps the rename input at 30 characters", async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<RunHeader run={makeRun({ name: "Old Name" })} />);
-
-    await user.click(screen.getByLabelText("Rename run"));
-    const input = screen.getByDisplayValue("Old Name");
+    await startRename(user);
+    const input = await screen.findByDisplayValue("Old Name");
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(document.activeElement).toBe(input);
     expect(input).toHaveAttribute("maxLength", "30");
-  });
 
-  it("calls renameMutation.mutate when pressing Enter", async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<RunHeader run={makeRun({ name: "Old Name" })} />);
-
-    await user.click(screen.getByLabelText("Rename run"));
-    const input = screen.getByDisplayValue("Old Name");
     await user.clear(input);
     await user.type(input, "New Name{Enter}");
-
     expect(mockRenameMutate).toHaveBeenCalledWith("New Name");
-  });
+    expect(screen.queryByDisplayValue("New Name")).toBeNull();
 
-  it("cancels editing when pressing Escape", async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<RunHeader run={makeRun({ name: "Old Name" })} />);
-
-    await user.click(screen.getByLabelText("Rename run"));
+    await startRename(user);
+    await screen.findByDisplayValue("Old Name");
     await user.keyboard("{Escape}");
-
-    // Should return to the display mode
     expect(screen.getByText("Old Name")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Old Name")).toBeNull();
   });
 
   // --- Status badge ---
@@ -289,122 +281,12 @@ describe("RunHeader", () => {
     expect(screen.getByText("running")).toBeInTheDocument();
   });
 
-  // --- Pause button (running status) ---
+  // --- Actions ---
 
-  it("shows Pause and Cancel buttons when running", () => {
-    renderWithProviders(<RunHeader run={makeRun({ status: "running" })} />);
+  it("renders RunActions on the wide tier", () => {
+    renderWithProviders(<RunHeader run={makeRun()} />);
 
-    expect(screen.getByText("Pause")).toBeInTheDocument();
-    expect(screen.getByText("Cancel")).toBeInTheDocument();
-    expect(screen.queryByText("Resume")).not.toBeInTheDocument();
-  });
-
-  it("calls pauseMutation.mutate when Pause is clicked", async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<RunHeader run={makeRun({ status: "running" })} />);
-
-    await user.click(screen.getByText("Pause"));
-
-    expect(mockPauseMutate).toHaveBeenCalled();
-  });
-
-  // --- Resume button (paused status) ---
-
-  it("shows Resume and Cancel buttons when paused", () => {
-    renderWithProviders(<RunHeader run={makeRun({ status: "paused" })} />);
-
-    expect(screen.getByText("Resume")).toBeInTheDocument();
-    expect(screen.getByText("Cancel")).toBeInTheDocument();
-    expect(screen.queryByText("Pause")).not.toBeInTheDocument();
-  });
-
-  it("calls resumeMutation.mutate when Resume is clicked", async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<RunHeader run={makeRun({ status: "paused" })} />);
-
-    await user.click(screen.getByText("Resume"));
-
-    expect(mockResumeMutate).toHaveBeenCalled();
-  });
-
-  // --- Cancel button ---
-
-  it("calls cancelMutation.mutate when Cancel is clicked", async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<RunHeader run={makeRun({ status: "running" })} />);
-
-    await user.click(screen.getByText("Cancel"));
-
-    expect(mockCancelMutate).toHaveBeenCalled();
-  });
-
-  // --- Terminal states ---
-
-  it("hides all action buttons for completed status", () => {
-    renderWithProviders(<RunHeader run={makeRun({ status: "completed" })} />);
-
-    expect(screen.queryByText("Pause")).not.toBeInTheDocument();
-    expect(screen.queryByText("Resume")).not.toBeInTheDocument();
-    expect(screen.queryByText("Cancel")).not.toBeInTheDocument();
-  });
-
-  it("hides all action buttons for failed status", () => {
-    renderWithProviders(<RunHeader run={makeRun({ status: "failed" })} />);
-
-    expect(screen.queryByText("Pause")).not.toBeInTheDocument();
-    expect(screen.queryByText("Resume")).not.toBeInTheDocument();
-    expect(screen.queryByText("Cancel")).not.toBeInTheDocument();
-  });
-
-  // --- awaiting_human status ---
-
-  it("shows only Cancel button for awaiting_human status", () => {
-    renderWithProviders(
-      <RunHeader run={makeRun({ status: "awaiting_human" })} />
-    );
-
-    expect(screen.queryByText("Pause")).not.toBeInTheDocument();
-    expect(screen.queryByText("Resume")).not.toBeInTheDocument();
-    expect(screen.getByText("Cancel")).toBeInTheDocument();
-  });
-
-  // --- awaiting_retry status ---
-
-  it("renders awaiting_retry status badge", () => {
-    renderWithProviders(
-      <RunHeader run={makeRun({ status: "awaiting_retry" })} />
-    );
-
-    expect(screen.getByText("awaiting retry")).toBeInTheDocument();
-  });
-
-  it("shows Cancel button for awaiting_retry status", () => {
-    renderWithProviders(
-      <RunHeader run={makeRun({ status: "awaiting_retry" })} />
-    );
-
-    expect(screen.getByText("Cancel")).toBeInTheDocument();
-    expect(screen.queryByText("Pause")).not.toBeInTheDocument();
-    expect(screen.queryByText("Resume")).not.toBeInTheDocument();
-  });
-
-  // --- cancelled status ---
-
-  it("hides all action buttons for cancelled status", () => {
-    renderWithProviders(
-      <RunHeader run={makeRun({ status: "cancelled" })} />
-    );
-
-    expect(screen.queryByText("Pause")).not.toBeInTheDocument();
-    expect(screen.queryByText("Resume")).not.toBeInTheDocument();
-    expect(screen.queryByText("Cancel")).not.toBeInTheDocument();
-  });
-
-  it("offers no Cancel or Pause on a blocked run", () => {
-    renderWithProviders(<RunHeader run={makeRun({ status: "blocked" })} />);
-
-    expect(screen.queryByText("Pause")).not.toBeInTheDocument();
-    expect(screen.queryByText("Cancel")).not.toBeInTheDocument();
+    expect(screen.getByTestId("run-actions-menu-trigger")).toBeInTheDocument();
   });
 
   // --- compact (phone) layout ---
@@ -430,51 +312,9 @@ describe("RunHeader", () => {
       expect(screen.getByTestId("run-status-announcement")).toBeInTheDocument();
     });
 
-    it("renders the actions menu trigger", () => {
+    it("renders RunActions on the phone tier", () => {
       renderWithProviders(<RunHeader run={makeRun({ status: "running" })} compact />);
       expect(screen.getByTestId("run-actions-menu-trigger")).toBeInTheDocument();
-    });
-
-    it("opening the menu shows Pause and Cancel when running", async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<RunHeader run={makeRun({ status: "running" })} compact />);
-
-      await user.click(screen.getByTestId("run-actions-menu-trigger"));
-
-      expect(screen.getByTestId("run-pause-button")).toBeInTheDocument();
-      expect(screen.getByTestId("run-cancel-button")).toBeInTheDocument();
-      expect(screen.queryByTestId("run-resume-button")).not.toBeInTheDocument();
-    });
-
-    it("opening the menu shows Resume and Cancel when paused", async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<RunHeader run={makeRun({ status: "paused" })} compact />);
-
-      await user.click(screen.getByTestId("run-actions-menu-trigger"));
-
-      expect(screen.getByTestId("run-resume-button")).toBeInTheDocument();
-      expect(screen.getByTestId("run-cancel-button")).toBeInTheDocument();
-      expect(screen.queryByTestId("run-pause-button")).not.toBeInTheDocument();
-    });
-
-    it("clicking Pause in the menu calls the mutation", async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<RunHeader run={makeRun({ status: "running" })} compact />);
-
-      await user.click(screen.getByTestId("run-actions-menu-trigger"));
-      await user.click(screen.getByTestId("run-pause-button"));
-
-      expect(mockPauseMutate).toHaveBeenCalled();
-    });
-
-    it("clicking Cancel in the menu calls the mutation", async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<RunHeader run={makeRun({ status: "running" })} compact />);
-
-      await user.click(screen.getByTestId("run-actions-menu-trigger"));
-      await user.click(screen.getByTestId("run-cancel-button"));
-
-      expect(mockCancelMutate).toHaveBeenCalled();
     });
 
     it("choosing Rename enters edit mode, and the rename input ends up focused", async () => {
@@ -486,24 +326,6 @@ describe("RunHeader", () => {
 
       const input = await screen.findByDisplayValue("Old Name");
       await waitFor(() => expect(input).toHaveFocus());
-    });
-
-    it("a terminal run's menu holds Rename alone (no Pause/Resume/Cancel)", async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<RunHeader run={makeRun({ status: "completed" })} compact />);
-
-      await user.click(screen.getByTestId("run-actions-menu-trigger"));
-
-      expect(screen.getByTestId("run-rename-menu-item")).toBeInTheDocument();
-      expect(screen.queryByTestId("run-pause-button")).not.toBeInTheDocument();
-      expect(screen.queryByTestId("run-resume-button")).not.toBeInTheDocument();
-      expect(screen.queryByTestId("run-cancel-button")).not.toBeInTheDocument();
-    });
-
-    it("renders no menu trigger when the user lacks operate permission", () => {
-      mockCanOperate = false;
-      renderWithProviders(<RunHeader run={makeRun({ status: "running" })} compact />);
-      expect(screen.queryByTestId("run-actions-menu-trigger")).not.toBeInTheDocument();
     });
   });
 });

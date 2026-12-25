@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { attentionKind, classifyActiveNodes, pickFocusNode } from "../runFocus";
+import { attentionKind, classifyActiveNodes, latestExecution, pickFocusNode } from "../runFocus";
 import type { GraphSnapshot, NodeExecutionResponse, RunResponse } from "@/lib/types";
 
 function makeExecution(
@@ -185,5 +185,18 @@ describe("classifyActiveNodes / pickFocusNode", () => {
     expect(running.map((n) => n.template_node_id)).toEqual(["b"]);
     expect(attentionKind(run, "b")).toBeNull();
     expect(pickFocusNode(run)).toBe("b");
+  });
+});
+
+describe("latestExecution", () => {
+  it("is the highest iteration of the node, or undefined when it has not run", () => {
+    const run = makeRun({
+      nodeExecutions: [
+        makeExecution({ templateNodeId: "a", status: "failed", iteration: 1 }),
+        makeExecution({ templateNodeId: "a", status: "running", iteration: 2 }),
+      ],
+    });
+    expect(latestExecution(run, "a")?.iteration).toBe(2);
+    expect(latestExecution(run, "b")).toBeUndefined();
   });
 });

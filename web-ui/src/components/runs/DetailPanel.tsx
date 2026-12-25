@@ -10,6 +10,7 @@ import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import { statusBadgeClass, STATUS_TONE_CLASSES } from "@/lib/statusColors";
 import { cn } from "@/lib/utils";
 import { useRetryNode } from "@/hooks/useRuns";
+import { retryTarget } from "@/lib/runActions";
 import Authorized from "@/components/Authorized";
 import ExecutionLogs from "./ExecutionLogs";
 import HumanGatePanel from "./HumanGatePanel";
@@ -316,7 +317,7 @@ function CompletedPanel({
         </div>
       )}
 
-      {exec.status === "failed" && run.status === "awaiting_retry" && (
+      {exec.status === "failed" && run.status === "awaiting_retry" && retryTarget(run)?.nodeExecId !== exec.id && (
         <Authorized require="canOperate">
           <RetryButton runId={run.id} nodeExecId={exec.id} />
         </Authorized>

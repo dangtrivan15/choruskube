@@ -22,6 +22,8 @@ export interface ConfirmDialogProps {
   onConfirm: () => void;
   tone?: "destructive" | "default";
   confirmTestId?: string;
+  /** The dismiss button's label. */
+  cancelLabel?: string;
 }
 
 export function ConfirmDialog({
@@ -36,6 +38,7 @@ export function ConfirmDialog({
   onConfirm,
   tone = "destructive",
   confirmTestId,
+  cancelLabel = "Cancel",
 }: ConfirmDialogProps) {
   // A sent request can't be recalled, and a caller's reset-on-close would drop its mutate
   // onSuccess (say, the navigate off a deleted item), so nothing closes the dialog while pending.
@@ -54,7 +57,7 @@ export function ConfirmDialog({
         <DialogFooter>
           {error && <DialogError>{error}</DialogError>}
           <Button variant="ghost" disabled={pending} onClick={() => onOpenChange(false)}>
-            Cancel
+            {cancelLabel}
           </Button>
           <Button
             variant={tone}

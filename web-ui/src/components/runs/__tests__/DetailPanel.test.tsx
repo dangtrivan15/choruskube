@@ -161,6 +161,43 @@ describe("DetailPanel", () => {
     expect(pre?.className).not.toMatch(/border-status-error/);
   });
 
+  describe("Retry this node", () => {
+    function failedRun(nodeIds: string[]) {
+      const base = makeRun();
+      return makeRun({
+        status: "awaiting_retry",
+        graphSnapshot: {
+          nodes: nodeIds.map((id) => ({
+            template_node_id: id,
+            label: id,
+            executor_type: "ai",
+            is_entrypoint: false,
+          })),
+          edges: [],
+        },
+        nodeExecutions: nodeIds.map((id) => ({
+          ...base.nodeExecutions[0],
+          id: `exec-${id}`,
+          templateNodeId: id,
+          status: "failed",
+          errorMessage: "boom",
+        })),
+      });
+    }
+
+    it("a failed node the header retries offers no second Retry", () => {
+      renderWithProviders(<DetailPanel run={failedRun(["node-1"])} nodeId="node-1" />);
+
+      expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
+    });
+
+    it("another failed node keeps Retry this node", () => {
+      renderWithProviders(<DetailPanel run={failedRun(["node-1", "node-2"])} nodeId="node-2" />);
+
+      expect(screen.getByRole("button", { name: "Retry this node" })).toBeInTheDocument();
+    });
+  });
+
   it("a pending node's status badge shows no glyph", () => {
     const base = makeRun();
     renderWithProviders(
