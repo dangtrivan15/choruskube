@@ -103,6 +103,23 @@ describe("PullRequestLinks", () => {
     expect(link).toHaveClass("sm:max-w-md");
   });
 
+  it.each(["list", "inline"] as const)("%s: chips draw no border and their hover tint does not animate", (variant) => {
+    renderWithProviders(<PullRequestLinks pullRequests={[makePr()]} variant={variant} />);
+
+    const link = screen.getByTestId("pull-request-link");
+    expect(link.className).not.toMatch(/\bborder\b/);
+    expect(link).toHaveClass("bg-wash", "hover:bg-wash-strong");
+    expect(link.className).not.toMatch(/\btransition-/);
+  });
+
+  it("the repo name is muted mono text, not a badge", () => {
+    renderWithProviders(<PullRequestLinks pullRequests={[makePr({ repoName: "backend" })]} />);
+
+    const repo = screen.getByText("backend");
+    expect(repo).toHaveClass("font-mono", "text-muted-foreground");
+    expect(repo).not.toHaveAttribute("data-slot", "badge");
+  });
+
   it("applies title and aria-label with PR title", () => {
     const pr = makePr({ title: "feat: add user auth" });
 

@@ -1,6 +1,6 @@
 # The Run detail page gets three layout tiers, URL-based node selection, and one shared bottom sheet
 
-**Status:** current
+**Status:** current; its summary strip, docked panel and one-line run title are superseded by [2026-12-25---01-pages-enter-with-a-rise-and-the-run-page-leads-with-its-run.md](2026-12-25---01-pages-enter-with-a-rise-and-the-run-page-leads-with-its-run.md)
 
 ## Context
 

@@ -5,7 +5,9 @@ import DagEdge from "../DagEdge";
 import type { DagEdgeData, DagEdgeType } from "../DagEdge";
 
 vi.mock("@xyflow/react", () => ({
-  BaseEdge: () => <path data-testid="base-edge" />,
+  BaseEdge: ({ className, style }: { className?: string; style?: React.CSSProperties }) => (
+    <path data-testid="base-edge" className={className} style={style} />
+  ),
   EdgeLabelRenderer: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
@@ -51,5 +53,32 @@ describe("DagEdge rendering", () => {
     expect(screen.getByTestId("dag-edge")).toHaveAttribute("data-edge-kind", "undeclared");
     expect(screen.getByTestId("dag-edge-label")).toHaveTextContent(/^approved$/);
     expect(screen.queryByTestId("dag-edge-state")).toBeNull();
+  });
+
+  it("a flowing edge carries motion-flow and no inline animation", () => {
+    renderEdge({ isActive: true, isFlowing: true, effectiveStatus: "running" });
+    const path = screen.getByTestId("base-edge");
+    expect(path).toHaveClass("motion-flow");
+    expect(path.style.animation).toBe("");
+  });
+
+  it("an active, not flowing, edge keeps its colour and stays still", () => {
+    renderEdge({ isActive: true, isFlowing: false, effectiveStatus: "awaiting_human" });
+    const path = screen.getByTestId("base-edge");
+    expect(path.className).not.toContain("motion-flow");
+    expect(path.style.opacity).toBe("1");
+  });
+
+  it("labels are plain 11px text with no border; a send-back label is italic", () => {
+    const { unmount } = renderEdge({ condition: "approved", kind: "forward" });
+    const label = screen.getByTestId("dag-edge-label");
+    expect(label).toHaveClass("text-[11px]", "bg-card", "text-muted-foreground");
+    expect(label.className).not.toMatch(/\bborder\b/);
+    expect(label.className).not.toContain("shadow-");
+    expect(label.className).not.toContain("text-[9px]");
+    expect(label.className).not.toContain("italic");
+    unmount();
+    renderEdge({ condition: "failed", kind: "send_back" });
+    expect(screen.getByTestId("dag-edge-label")).toHaveClass("italic");
   });
 });

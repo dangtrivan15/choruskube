@@ -3,7 +3,7 @@ import { screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import type { NodeProps } from "@xyflow/react";
-import DagNode, { formatNodeLabel } from "../DagNode";
+import DagNode from "../DagNode";
 import type { DagNodeData, DagNodeType } from "../DagNode";
 
 // Mock @xyflow/react Handle component
@@ -229,18 +229,60 @@ describe("DagNode", () => {
     renderDagNode({}, false);
     expect(screen.getByTestId("dag-node")).toHaveAttribute("data-selected", "false");
   });
-});
 
-describe("formatNodeLabel", () => {
-  it("title-cases multi-word snake_case labels", () => {
-    expect(formatNodeLabel("draft_spec_and_plan")).toBe("Draft Spec And Plan");
+  it("a node is a tint with no border and no shadow", () => {
+    renderDagNode({ status: "completed" });
+    const node = screen.getByTestId("dag-node");
+    expect(node).toHaveClass("bg-tint-status-success");
+    expect(node.className).not.toMatch(/\bborder(-\d)?\b/);
+    expect(node.className).not.toContain("shadow-");
+    expect(node.className).not.toContain("transition-shadow");
   });
 
-  it("title-cases a single word", () => {
-    expect(formatNodeLabel("implement")).toBe("Implement");
+  it("pending and paused take the well", () => {
+    for (const status of ["pending", "paused"]) {
+      const { unmount } = renderDagNode({ status });
+      const node = screen.getByTestId("dag-node");
+      expect(node).toHaveClass("bg-well");
+      expect(node.className).not.toContain("bg-tint-");
+      unmount();
+    }
   });
 
-  it("returns an empty string for an empty label", () => {
-    expect(formatNodeLabel("")).toBe("");
+  it("a routing hub keeps a dashed edge", () => {
+    renderDagNode({ isRoutingHub: true, status: "pending" });
+    const node = screen.getByTestId("dag-node");
+    expect(node).toHaveClass("border", "border-dashed", "border-muted-foreground");
+  });
+
+  it("selected wears the iris ring offset in the canvas tone", () => {
+    renderDagNode({}, true);
+    expect(screen.getByTestId("dag-node")).toHaveClass("ring-2", "ring-ring", "ring-offset-2", "ring-offset-card");
+  });
+
+  it("a clickable node lifts, End does not", () => {
+    const { unmount } = renderDagNode({ status: "completed" });
+    expect(screen.getByTestId("dag-node")).toHaveClass("hover-lift");
+    unmount();
+    renderDagNode({ label: "end", status: "completed", isEnd: true, iteration: 0 });
+    expect(screen.getByTestId("dag-node").className).not.toContain("hover-lift");
+  });
+
+  it("enterIndex sets the rise and its stagger", () => {
+    const { unmount } = renderDagNode({ enterIndex: 3 });
+    const node = screen.getByTestId("dag-node");
+    expect(node).toHaveClass("motion-enter");
+    expect(node.style.getPropertyValue("--enter-i")).toBe("3");
+    unmount();
+    renderDagNode({});
+    expect(screen.getByTestId("dag-node").className).not.toContain("motion-enter");
+  });
+
+  it("the iteration chip is at least 11px, in foreground ink", () => {
+    renderDagNode({ iteration: 3 });
+    const chip = screen.getByText("iter 3");
+    expect(chip).toHaveClass("text-[11px]", "text-foreground");
+    expect(chip.className).not.toContain("text-muted-foreground");
+    expect(chip.className).not.toContain("text-[10px]");
   });
 });

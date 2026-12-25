@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { firstLinePreview } from "../textPreview";
+import { firstLinePreview, withoutLeadingTitle } from "../textPreview";
 
 describe("firstLinePreview", () => {
   it("returns an empty string for null", () => {
@@ -46,5 +46,15 @@ describe("firstLinePreview", () => {
 
   it("returns only the first line of a multi-line string", () => {
     expect(firstLinePreview("Add dark mode\n\nMore detail below.")).toBe("Add dark mode");
+  });
+});
+
+describe("withoutLeadingTitle", () => {
+  it("drops a first line that repeats the title, and the blank lines after it", () => {
+    expect(withoutLeadingTitle("## T\n\nLink: x", "T")).toBe("Link: x");
+  });
+
+  it("keeps an unrelated first line", () => {
+    expect(withoutLeadingTitle("## Other\n\nLink: x", "T")).toBe("## Other\n\nLink: x");
   });
 });

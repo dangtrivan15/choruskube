@@ -301,6 +301,17 @@
   color: var(--status-error);
 }
 
+/* React Flow reads these over its own defaults, so every graph's controls take the overlay tier. */
+.react-flow {
+  --xy-controls-button-background-color: var(--popover);
+  --xy-controls-button-background-color-hover: color-mix(in srgb, var(--foreground) 7%, var(--popover));
+  --xy-controls-button-color: var(--muted-foreground);
+  --xy-controls-button-color-hover: var(--foreground);
+  --xy-controls-button-border-color: transparent;
+  --xy-controls-box-shadow: var(--elevation-overlay);
+}
+.react-flow__controls { border-radius: 10px; overflow: hidden; }
+
 /* static: emit the easings even when no utility names them, so var(--ease-*) always resolves */
 @theme static {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -332,6 +343,15 @@
   --shift-nav: -14px;
   --shift-nav-item: -6px;
   --stagger-nav: 22ms;
+  --dur-enter: 320ms;
+  --shift-enter: 10px;
+  --stagger-enter: 45ms;
+  --shift-panel: 28px;
+  --dur-swap: 200ms;
+  --blur-swap: 2px;
+  --dur-pop: 420ms;
+  --scale-pop: 1.9;
+  --dur-flow: 500ms;
 }
 
 @utility pressable {
@@ -411,8 +431,37 @@
   50% { opacity: 0.6; transform: scale(1); }
 }
 
+/* A page marks itself instant when a keyboard action brought it there. */
+@utility motion-enter {
+  animation: page-enter var(--dur-enter) var(--ease-out) backwards;
+  animation-delay: calc(min(var(--enter-i, 0), 6) * var(--stagger-enter));
+  [data-page-enter="instant"] & { animation: none; }
+}
+@keyframes page-enter { from { opacity: 0; translate: 0 var(--shift-enter); } }
+@utility motion-panel {
+  transition: opacity var(--dur-panel-out) var(--ease-drawer), translate var(--dur-panel-out) var(--ease-drawer), visibility 0s linear var(--dur-panel-out);
+  &:not([data-open]) { opacity: 0; translate: var(--shift-panel) 0; visibility: hidden; }
+  &[data-open] { transition: opacity var(--dur-panel-in) var(--ease-drawer), translate var(--dur-panel-in) var(--ease-drawer), visibility 0s; }
+  &[data-instant] { transition-duration: 0ms; transition-delay: 0ms; }
+}
+@utility motion-swap {
+  animation: content-swap var(--dur-swap) var(--ease-out);
+  &[data-instant] { animation: none; }
+}
+@keyframes content-swap { from { opacity: 0; filter: blur(var(--blur-swap)); } }
+@utility motion-pop {
+  &::before { animation: status-pop var(--dur-pop) var(--ease-out); }
+}
+@keyframes status-pop { 40% { scale: var(--scale-pop); } }
+/* It is the one paint animation. Only an edge feeding a running node carries it, and reduced motion stops it. */
+@utility motion-flow {
+  animation: dag-edge-flow var(--dur-flow) linear infinite;
+}
+@keyframes dag-edge-flow { to { stroke-dashoffset: -10; } }
+
 /* Unlayered on purpose: it must beat the layered utilities above */
 @media (prefers-reduced-motion: reduce) {
-  :root { --scale-press: 1; --scale-menu: 1; --scale-dialog: 1; --shift-sheet: 0%; --shift-drawer: 0%; --shift-lift: 0px; --shift-nav: 0px; --shift-nav-item: 0px; --stagger-nav: 0ms; }
+  :root { --scale-press: 1; --scale-menu: 1; --scale-dialog: 1; --shift-sheet: 0%; --shift-drawer: 0%; --shift-lift: 0px; --shift-nav: 0px; --shift-nav-item: 0px; --stagger-nav: 0ms; --shift-enter: 0px; --stagger-enter: 0ms; --shift-panel: 0px; --blur-swap: 0px; --scale-pop: 1; }
   .motion-breathe { animation: none; opacity: 0.5; }
+  .motion-flow { animation: none; }
 }

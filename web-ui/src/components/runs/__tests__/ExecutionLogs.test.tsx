@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import ExecutionLogs from "../ExecutionLogs";
 
@@ -117,7 +118,7 @@ describe("ExecutionLogs", () => {
     }
   });
 
-  it("is a Card well with no outline, and each row keeps its level stripe", () => {
+  it("the block sits on the wash at full width, not a Card, and each row keeps its level stripe", () => {
     mockUseNodeLogs.mockReturnValue({
       data: [{ id: "l1", level: "info", message: "m", timestamp: "2026-03-01T10:30:45.123Z" }],
       isLoading: false,
@@ -125,9 +126,55 @@ describe("ExecutionLogs", () => {
     renderWithProviders(<ExecutionLogs runId="r1" nodeExecId="e1" isActive={true} />);
 
     const logs = screen.getByTestId("execution-logs");
-    expect(logs).toHaveAttribute("data-slot", "card");
+    expect(logs).not.toHaveAttribute("data-slot", "card");
+    expect(logs).toHaveClass("bg-wash");
+    expect(logs).not.toHaveClass("bg-well");
     expect(logs.className).not.toMatch(/\bborder\b/);
     for (const row of screen.getAllByTestId("log-row")) expect(row).toHaveClass("border-l-2");
+  });
+
+  it("a row is one inline flow, so a long message wraps under its timestamp", () => {
+    mockUseNodeLogs.mockReturnValue({
+      data: [{ id: "l1", level: "info", message: "m".repeat(300), timestamp: "2026-03-01T10:30:45.123Z" }],
+      isLoading: false,
+    });
+    renderWithProviders(<ExecutionLogs runId="r1" nodeExecId="e1" isActive={true} />);
+
+    const row = screen.getByTestId("log-row");
+    expect(row.className).not.toMatch(/(^|\s)flex(\s|$)/);
+    expect(row).toHaveClass("wrap-anywhere", "whitespace-pre-wrap");
+  });
+
+  it("a tinted warn or error row reads its timestamp in foreground ink; an untinted info row keeps muted", () => {
+    const ts = "2026-03-01T10:30:45.123Z";
+    mockUseNodeLogs.mockReturnValue({
+      data: [
+        { id: "i", level: "info", message: "m-info", timestamp: ts },
+        { id: "w", level: "warn", message: "m-warn", timestamp: ts },
+        { id: "e", level: "error", message: "m-error", timestamp: ts },
+      ],
+      isLoading: false,
+    });
+    renderWithProviders(<ExecutionLogs runId="r1" nodeExecId="e1" isActive={true} />);
+
+    const stamp = (level: string) =>
+      screen.getAllByTestId("log-row").find((r) => r.dataset.level === level)!.firstElementChild!;
+    for (const level of ["warn", "error"]) {
+      expect(stamp(level)).toHaveClass("text-foreground");
+      expect(stamp(level).className).not.toContain("text-muted-foreground");
+    }
+    expect(stamp("info")).toHaveClass("text-muted-foreground");
+  });
+
+  it("a failed load shows Retry, and Retry refetches", async () => {
+    const user = userEvent.setup();
+    const refetch = vi.fn().mockResolvedValue(undefined);
+    mockUseNodeLogs.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch });
+    renderWithProviders(<ExecutionLogs runId="r1" nodeExecId="e1" isActive={true} />);
+
+    expect(screen.getByText("Failed to load logs.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
   });
 
   it("falls back to the neutral treatment for an unrecognized level, without crashing", () => {

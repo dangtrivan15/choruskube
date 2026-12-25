@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, render, screen, fireEvent, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useQuery } from "@tanstack/react-query";
 import { createTestHookWrapper, renderWithProviders } from "@/__tests__/test-utils";
 import { useArtifacts } from "@/hooks/useArtifacts";
 import DetailPanel from "../DetailPanel";
 import { useStompSubscription } from "@/hooks/useStompSubscription";
-import type { GateStampResponse, RunResponse } from "@/lib/types";
+import type { ArtifactEntry, GateStampResponse, RunResponse } from "@/lib/types";
 
 let mockGateStamps: GateStampResponse[] = [];
 
@@ -124,13 +124,132 @@ describe("DetailPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGateStamps = [];
+    const none: ArtifactEntry[] = [];
+    vi.mocked(useArtifacts).mockReturnValue({ data: none, isLoading: false } as ReturnType<typeof useArtifacts>);
   });
 
-  it("renders the node label in the header", () => {
-    const run = makeRun();
-    renderWithProviders(<DetailPanel run={run} nodeId="node-1" />);
+  it("the header names the node by its label once, keeping the raw label in data-label", () => {
+    const base = makeRun();
+    renderWithProviders(
+      <DetailPanel
+        run={makeRun({
+          graphSnapshot: {
+            nodes: [{ template_node_id: "node-1", label: "approve_plan", executor_type: "human", is_entrypoint: false }],
+            edges: [],
+          },
+          nodeExecutions: base.nodeExecutions,
+        })}
+        nodeId="node-1"
+      />,
+    );
 
-    expect(screen.getByTestId("detail-node-label")).toHaveTextContent("Review Gate");
+    const label = screen.getByTestId("detail-node-label");
+    expect(label).toHaveTextContent("Approve Plan");
+    expect(label).toHaveAttribute("data-label", "approve_plan");
+    expect(label.tagName).toBe("H2");
+    expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(1);
+    expect(screen.getAllByText("Approve Plan")).toHaveLength(1);
+  });
+
+  it("status reads as words", () => {
+    renderWithProviders(<DetailPanel run={makeRun()} nodeId="node-1" />);
+    expect(screen.getByTestId("detail-node-status")).toHaveTextContent("awaiting human");
+  });
+
+  it("the node's facts sit on one meta line, and the Started/Pod rows are gone", () => {
+    const base = makeRun();
+    renderWithProviders(
+      <DetailPanel
+        run={makeRun({
+          status: "completed",
+          nodeExecutions: [
+            {
+              ...base.nodeExecutions[0],
+              status: "completed",
+              iteration: 2,
+              startedAt: "2026-01-01T10:00:00Z",
+              completedAt: "2026-01-01T10:02:30Z",
+              podName: "pod-abc",
+            },
+          ],
+        })}
+        nodeId="node-1"
+      />,
+    );
+
+    const meta = screen.getByTestId("detail-node-meta");
+    expect(meta).toHaveTextContent("Human");
+    expect(meta).toHaveTextContent("Iteration 2");
+    expect(meta).toHaveTextContent(/Started Jan 1/);
+    expect(meta).toHaveTextContent("Ran 2 minutes 30 seconds");
+    expect(within(meta).getByText("pod-abc")).toHaveClass("font-mono");
+    expect(screen.queryByText("Completed")).not.toBeInTheDocument();
+    expect(screen.queryByText("Pod")).not.toBeInTheDocument();
+    expect(screen.queryByText("Started")).not.toBeInTheDocument();
+  });
+
+  it("a first iteration says no iteration", () => {
+    renderWithProviders(<DetailPanel run={makeRun()} nodeId="node-1" />);
+    expect(screen.getByTestId("detail-node-meta")).not.toHaveTextContent("Iteration");
+  });
+
+  it("sections are h3 and nothing draws a separator", () => {
+    vi.mocked(useArtifacts).mockReturnValue({
+      data: [{ name: "report.md", size: 64, lastModified: "2026-01-01T00:00:00Z" }],
+      isLoading: false,
+    } as ReturnType<typeof useArtifacts>);
+    const base = makeRun();
+    const { container } = renderWithProviders(
+      <DetailPanel
+        run={makeRun({
+          status: "completed",
+          nodeExecutions: [{ ...base.nodeExecutions[0], status: "completed", result: "All done" }],
+        })}
+        nodeId="node-1"
+      />,
+    );
+
+    const headings = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    expect(headings).toEqual(expect.arrayContaining(["Result", "Logs"]));
+    expect(screen.getByRole("heading", { level: 3, name: /^Artifacts/ })).toBeInTheDocument();
+    expect(screen.queryAllByRole("heading", { level: 4 })).toHaveLength(0);
+    expect(container.querySelector("[data-slot=separator]")).toBeNull();
+    expect(container.querySelector(".border-t")).toBeNull();
+    expect(screen.getByTestId("detail-panel")).not.toHaveClass("overflow-hidden");
+  });
+
+  it("markdown in the panel starts at h4", () => {
+    const base = makeRun();
+    renderWithProviders(
+      <DetailPanel
+        run={makeRun({
+          status: "completed",
+          nodeExecutions: [{ ...base.nodeExecutions[0], status: "completed", result: "# Outcome" }],
+        })}
+        nodeId="node-1"
+      />,
+    );
+
+    expect(screen.getByRole("heading", { level: 4, name: "Outcome" })).toBeInTheDocument();
+  });
+
+  it("a waiting gate says its label, status and iteration once", () => {
+    const base = makeRun();
+    renderWithProviders(
+      <DetailPanel
+        run={makeRun({ nodeExecutions: [{ ...base.nodeExecutions[0], iteration: 2 }] })}
+        nodeId="node-1"
+      />,
+    );
+
+    expect(screen.getAllByText("Review Gate")).toHaveLength(1);
+    expect(screen.getAllByText("Iteration 2")).toHaveLength(1);
+    expect(screen.queryByText("Awaiting Review")).not.toBeInTheDocument();
+  });
+
+  it("the header leaves room for the panel's close button", () => {
+    renderWithProviders(<DetailPanel run={makeRun()} nodeId="node-1" />);
+    expect(screen.getByTestId("detail-node-label").closest("header")).toHaveClass("pr-9");
   });
 
   it("a paused node's status badge shows the pause glyph beside its word", () => {
@@ -161,6 +280,43 @@ describe("DetailPanel", () => {
     expect(pre?.className).not.toMatch(/border-status-error/);
   });
 
+  describe("Retry this node", () => {
+    function failedRun(nodeIds: string[]) {
+      const base = makeRun();
+      return makeRun({
+        status: "awaiting_retry",
+        graphSnapshot: {
+          nodes: nodeIds.map((id) => ({
+            template_node_id: id,
+            label: id,
+            executor_type: "ai",
+            is_entrypoint: false,
+          })),
+          edges: [],
+        },
+        nodeExecutions: nodeIds.map((id) => ({
+          ...base.nodeExecutions[0],
+          id: `exec-${id}`,
+          templateNodeId: id,
+          status: "failed",
+          errorMessage: "boom",
+        })),
+      });
+    }
+
+    it("a failed node the header retries offers no second Retry", () => {
+      renderWithProviders(<DetailPanel run={failedRun(["node-1"])} nodeId="node-1" />);
+
+      expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
+    });
+
+    it("another failed node keeps Retry this node", () => {
+      renderWithProviders(<DetailPanel run={failedRun(["node-1", "node-2"])} nodeId="node-2" />);
+
+      expect(screen.getByRole("button", { name: "Retry this node" })).toBeInTheDocument();
+    });
+  });
+
   it("a pending node's status badge shows no glyph", () => {
     const base = makeRun();
     renderWithProviders(
@@ -176,8 +332,7 @@ describe("DetailPanel", () => {
     const run = makeRun();
     renderWithProviders(<DetailPanel run={run} nodeId="node-1" />);
 
-    // HumanGatePanel renders Awaiting Review badge
-    expect(screen.getByText("Awaiting Review")).toBeInTheDocument();
+    expect(screen.getByTestId("gate-approve-button")).toBeInTheDocument();
   });
 
   it("renders the merge-on-approval notice when the snapshot node declares merge_pull_requests", () => {
@@ -426,22 +581,6 @@ describe("DetailPanel", () => {
     expect(screen.queryByText("Previous Step Output")).not.toBeInTheDocument();
   });
 
-  it("renders the close button only when onClose is provided", () => {
-    const run = makeRun();
-    renderWithProviders(<DetailPanel run={run} nodeId="node-1" />);
-    expect(screen.queryByTestId("detail-panel-close-button")).not.toBeInTheDocument();
-  });
-
-  it("calls onClose when the close button is clicked", () => {
-    const run = makeRun();
-    const onClose = vi.fn();
-    renderWithProviders(<DetailPanel run={run} nodeId="node-1" onClose={onClose} />);
-
-    expect(screen.getByTestId("detail-panel-close-button")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("detail-panel-close-button"));
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
   it("shows legacy Previous Step Output when requiredArtifacts is null and predecessor exists", () => {
     // Build a run with a predecessor edge so findPredecessorOutputs returns data
     const run = makeRun({
@@ -595,15 +734,6 @@ describe("DetailPanel", () => {
       expect(screen.getByTestId("detail-node-status")).toHaveTextContent("finalizing");
       expect(screen.queryByTestId("gate-approve-button")).not.toBeInTheDocument();
       expect(screen.queryByTestId("gate-reject-button")).not.toBeInTheDocument();
-      expect(screen.queryByText("Awaiting Review")).not.toBeInTheDocument();
-    });
-
-    it("the running clock is still", () => {
-      renderWithProviders(<DetailPanel run={makeFinalizingRun()} nodeId="node-1" />);
-
-      const header = screen.getByTestId("detail-node-label").closest("div.border-b");
-      expect(header?.querySelector("svg.lucide-clock")).not.toBeNull();
-      expect(header?.querySelector("svg.animate-pulse")).toBeNull();
     });
 
     it("shows the round of the gate's latest stamp, not another gate's", () => {

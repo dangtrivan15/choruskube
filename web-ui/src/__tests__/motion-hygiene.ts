@@ -1,10 +1,10 @@
-/** Scans for motion the design forbids: `transition-all`, tw-animate classes, stray `animate-pulse` and
- * `will-change-*`. Not a test file, so Vitest skips it; `motion-hygiene.test.ts` and downstream builds
+/** Scans for motion the design forbids: `transition-all`, tw-animate classes, stray `animate-pulse`,
+ * `will-change-*` and inline `animation:`/`transition:`/`@keyframes` in `.tsx`. Not a test file, so Vitest skips it; `motion-hygiene.test.ts` and downstream builds
  * call `findMotionViolations`, so its name and signature are a contract. */
 import fs from "fs";
 import { listScannableFiles } from "./palette-hygiene";
 
-export type MotionCategory = "transition-all" | "tw-animate" | "pulse" | "will-change";
+export type MotionCategory = "transition-all" | "tw-animate" | "pulse" | "will-change" | "inline-motion";
 
 export interface MotionFinding {
   file: string;
@@ -39,6 +39,13 @@ const PATTERNS: { category: MotionCategory; re: RegExp }[] = [
   { category: "will-change", re: /(?<![\w-])will-change-[a-z-]+/g },
 ];
 
+// In a `.tsx` file an `animation:` or `transition:` declaration, or a `@keyframes` rule, is motion
+// outside the `index.css` recipes, where reduced motion cannot reach it.
+const INLINE_MOTION = /(?<![\w-])(?:animation|transition)\s*:|@keyframes\s/g;
+
+// A comment line can name any property without declaring it.
+const COMMENT_LINE = /^(\/\/|\/\*|\*|\{\/\*)/;
+
 function isAcceptedException(relPath: string, match: string): boolean {
   return ACCEPTED_MOTION_EXCEPTIONS.some(
     (exception) => exception.file === relPath && new RegExp(exception.pattern).test(match),
@@ -49,8 +56,12 @@ function isAcceptedException(relPath: string, match: string): boolean {
 export function scanMotionSource(relPath: string, text: string): MotionFinding[] {
   const findings: MotionFinding[] = [];
 
+  const tsx = relPath.endsWith(".tsx");
+  const patterns = tsx ? [...PATTERNS, { category: "inline-motion" as const, re: INLINE_MOTION }] : PATTERNS;
+
   text.split("\n").forEach((line, idx) => {
-    for (const { category, re } of PATTERNS) {
+    for (const { category, re } of patterns) {
+      if (category === "inline-motion" && COMMENT_LINE.test(line.trim())) continue;
       re.lastIndex = 0;
       let match: RegExpExecArray | null;
       while ((match = re.exec(line)) !== null) {

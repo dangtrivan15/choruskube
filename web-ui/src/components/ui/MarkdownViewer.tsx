@@ -74,6 +74,11 @@ interface MarkdownViewerProps {
    * that already contain a URI scheme (http:, mailto:, etc.) or a leading slash.
    */
   linkBase?: string;
+  /**
+   * The heading level a markdown `#` renders at (default 2); each deeper level shifts with it and
+   * nothing passes `h6`. A viewer inside a titled section passes the level below that title.
+   */
+  headingLevel?: 2 | 3 | 4;
 }
 
 /** Strips HTML comments (`<!-- ... -->`) from a markdown string.
@@ -243,7 +248,14 @@ function RawToggleButton({ showRaw, onToggle }: { showRaw: boolean; onToggle: ()
  * - HTML comments are stripped from the rendered view (raw view still shows the original).
  * - `linkBase` resolves bare-slug links (e.g. "workflow-templates") to SPA routes.
  */
-function MarkdownViewerInner({ content, maxHeight = "max-h-48", artifactContext, variant, linkBase }: MarkdownViewerProps) {
+function MarkdownViewerInner({
+  content,
+  maxHeight = "max-h-48",
+  artifactContext,
+  variant,
+  linkBase,
+  headingLevel = 2,
+}: MarkdownViewerProps) {
   const [showRaw, setShowRaw] = useState(false);
 
   // Strip HTML comments for the rendered view; the raw toggle still shows the original.
@@ -252,9 +264,9 @@ function MarkdownViewerInner({ content, maxHeight = "max-h-48", artifactContext,
   // Depend on individual fields so a new object reference with the same
   // values does not invalidate the memoisation.
   const markdownComponents = useMemo(
-    () => buildMarkdownComponents(artifactContext, variant, linkBase),
+    () => buildMarkdownComponents(artifactContext, variant, linkBase, headingLevel),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [artifactContext?.runId, artifactContext?.execId, variant, linkBase]
+    [artifactContext?.runId, artifactContext?.execId, variant, linkBase, headingLevel]
   );
 
   if (!content) {
@@ -311,26 +323,34 @@ function MarkdownViewerInner({ content, maxHeight = "max-h-48", artifactContext,
 function buildMarkdownComponents(
   artifactContext?: ArtifactContext,
   variant?: "card" | "prose",
-  linkBase?: string
+  linkBase?: string,
+  headingLevel: 2 | 3 | 4 = 2,
 ): ComponentPropsWithoutRef<typeof ReactMarkdown>["components"] {
   const isProse = variant === "prose";
+  // Markdown `#` renders at `headingLevel`, each deeper one a level lower; nothing passes h6.
+  const tag = (md: number) => `h${Math.min(6, headingLevel + md - 1)}` as "h2" | "h3" | "h4" | "h5" | "h6";
 
   return {
-    // Headings render one level down: the page's own title is the one h1, so markdown starts at
-    // h2. h5 and h6 share h6, the last level there is.
-    h1: ({ children }) => (
-      <h2 className="mb-2 mt-3 text-base font-bold first:mt-0">{children}</h2>
-    ),
-    h2: ({ children }) => (
-      <h3 className={`mb-2 mt-3 ${isProse ? "text-2xl" : "text-sm"} font-bold first:mt-0`}>{children}</h3>
-    ),
-    h3: ({ children }) => (
-      <h4 className={`mb-1 mt-2 ${isProse ? "text-xl" : "text-sm"} font-semibold first:mt-0`}>{children}</h4>
-    ),
-    h4: ({ children }) => (
-      <h5 className={`mb-1 mt-2 ${isProse ? "text-lg" : "text-xs"} font-semibold first:mt-0`}>{children}</h5>
-    ),
-    h5: ({ children }) => <h6>{children}</h6>,
+    h1: ({ children }) => {
+      const Tag = tag(1);
+      return <Tag className="mb-2 mt-3 text-base font-bold first:mt-0">{children}</Tag>;
+    },
+    h2: ({ children }) => {
+      const Tag = tag(2);
+      return <Tag className={`mb-2 mt-3 ${isProse ? "text-2xl" : "text-sm"} font-bold first:mt-0`}>{children}</Tag>;
+    },
+    h3: ({ children }) => {
+      const Tag = tag(3);
+      return <Tag className={`mb-1 mt-2 ${isProse ? "text-xl" : "text-sm"} font-semibold first:mt-0`}>{children}</Tag>;
+    },
+    h4: ({ children }) => {
+      const Tag = tag(4);
+      return <Tag className={`mb-1 mt-2 ${isProse ? "text-lg" : "text-xs"} font-semibold first:mt-0`}>{children}</Tag>;
+    },
+    h5: ({ children }) => {
+      const Tag = tag(5);
+      return <Tag>{children}</Tag>;
+    },
     h6: ({ children }) => <h6>{children}</h6>,
 
     // Block elements

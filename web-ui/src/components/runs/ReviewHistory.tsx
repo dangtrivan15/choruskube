@@ -37,9 +37,11 @@ function hasDisplayableDecision(review: ReviewHistoryResponse): boolean {
 interface ReviewHistoryProps {
   runId: string;
   loopGroup: string | null;
+  /** The section heading's level; the approvals page keeps h4. */
+  headingAs?: "h3" | "h4";
 }
 
-export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) {
+export default function ReviewHistory({ runId, loopGroup, headingAs = "h4" }: ReviewHistoryProps) {
   const [isExpanded, setIsExpanded] = useState(true);
   const [selectedReview, setSelectedReview] =
     useState<ReviewHistoryResponse | null>(null);
@@ -51,21 +53,32 @@ export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) 
   }
 
   const status = listStatus(historyQuery, !history || history.length === 0);
-  if (!history || status !== "ready") {
+  if (status === "loading" || status === "empty") {
     return (
       <ListState
-        status={status === "ready" ? "empty" : status}
+        status={status}
         loading={<InlineLoading label="Loading review history..." className="justify-center" />}
-        error="Failed to load review history."
-        onRetry={() => refetch()}
         empty={{ variant: "inline", className: "py-2", title: "No prior reviews for this loop group." }}
       />
     );
   }
 
+  if (status === "error" || !history) {
+    return (
+      <div className="space-y-1">
+        <SectionHeading as={headingAs}>Review History</SectionHeading>
+        <ListState
+          status="error"
+          error="Failed to load review history."
+          onRetry={() => refetch()}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-1">
-      <SectionHeading as="h4" expanded={isExpanded} onExpandedChange={setIsExpanded}>
+      <SectionHeading as={headingAs} expanded={isExpanded} onExpandedChange={setIsExpanded}>
         Review History ({history.length})
       </SectionHeading>
 
@@ -81,7 +94,7 @@ export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) 
                 {/* Timeline dot — colored by status */}
                 <div
                   className={cn(
-                    "absolute -left-[21px] top-1.5 h-2 w-2 rounded-full border-2 border-background",
+                    "absolute -left-[21px] top-1.5 size-2 rounded-full border-2 border-popover",
                     review.status === "completed"
                       ? "bg-status-success"
                       : review.status === "failed"

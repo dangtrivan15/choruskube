@@ -95,6 +95,13 @@ describe("TruncatedText", () => {
     expect(screen.queryAllByText("Short")).toHaveLength(1);
   });
 
+  it("lines={2} clamps to two wrapping lines", () => {
+    renderWithProviders(<TruncatedText lines={2}>Two lines</TruncatedText>);
+    const el = screen.getByText("Two lines");
+    expect(el).toHaveClass("line-clamp-2", "break-words");
+    expect(el).not.toHaveClass("truncate");
+  });
+
   it("passes data-testid through to the trigger", () => {
     renderWithProviders(
       <TruncatedText data-testid="my-truncated">Hello</TruncatedText>

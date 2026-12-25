@@ -14,7 +14,15 @@ type BreadcrumbTask = Pick<
 type RoadmapBreadcrumbProps = {
   variant: "inline" | "stacked";
   className?: string;
-} & ({ task: BreadcrumbTask; story?: never } | { story: RunStorySummary; task?: never });
+  /** A first crumb (the project), inline only, with a chevron after it. */
+  lead?: React.ReactNode;
+  /** Inline only: `"level"` shows the leaf's level word ("Story") and keeps its title in the tooltip. */
+  leaf?: "title" | "level";
+} & (
+  | { task: BreadcrumbTask; story?: never }
+  | { story: RunStorySummary; task?: never }
+  | { lead: React.ReactNode; task?: never; story?: never }
+);
 
 interface Segment {
   level: "epic" | "story" | "task";
@@ -68,14 +76,21 @@ function buildSegments(task: BreadcrumbTask): Segment[] {
 }
 
 /**
- * Epic › Story › Task chain, shared by the run summary strip/sheet and (via its
- * stacked variant) anywhere the full chain needs to wrap instead of truncate.
+ * Epic › Story › Task chain: inline in the run header, and stacked in the Run info
+ * sheet, where the full chain wraps instead of truncating.
  * Given a Story instead (a run that has no Task) it ends at the Story.
  * Missing levels degrade gracefully: no story renders Epic › Task, no epic
  * renders Task alone.
  */
-export default function RoadmapBreadcrumb({ task, story, variant, className }: RoadmapBreadcrumbProps) {
-  const segments = story ? buildStorySegments(story) : buildSegments(task);
+export default function RoadmapBreadcrumb({
+  task,
+  story,
+  variant,
+  className,
+  lead,
+  leaf = "title",
+}: RoadmapBreadcrumbProps) {
+  const segments = story ? buildStorySegments(story) : task ? buildSegments(task) : [];
 
   if (variant === "stacked") {
     return (
@@ -113,6 +128,7 @@ export default function RoadmapBreadcrumb({ task, story, variant, className }: R
   return (
     <nav aria-label="Roadmap" data-testid="roadmap-breadcrumb" data-variant="inline" className={className}>
       <ol className="flex min-w-0 items-center gap-1">
+        {lead && <li className="flex min-w-0 shrink-[0.5] items-center gap-1">{lead}</li>}
         {segments.map((segment, idx) => {
           const meta = roadmapLevelMeta(segment.level);
           const isLeaf = idx === segments.length - 1;
@@ -125,7 +141,7 @@ export default function RoadmapBreadcrumb({ task, story, variant, className }: R
                 isLeaf ? "min-w-0 shrink-[0.25]" : "min-w-16 max-w-48 shrink",
               )}
             >
-              {idx > 0 && (
+              {(idx > 0 || lead) && (
                 <ChevronRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
               )}
               <meta.Icon className={cn("size-3.5 shrink-0", meta.textClass)} aria-hidden="true" />
@@ -134,7 +150,7 @@ export default function RoadmapBreadcrumb({ task, story, variant, className }: R
                 tooltip={`${meta.label} · ${segment.title}`}
                 className="min-w-0 font-medium text-primary hover:underline"
               >
-                {segment.title}
+                {isLeaf && leaf === "level" ? meta.label : segment.title}
               </TruncatedText>
             </li>
           );

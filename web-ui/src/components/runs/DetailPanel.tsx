@@ -1,16 +1,17 @@
 import { useState } from "react";
-import { Clock, AlertCircle, CheckCircle, Info, Maximize2, Pause, RotateCcw, X } from "lucide-react";
-import { format } from "date-fns";
+import { Maximize2, Pause, RotateCcw } from "lucide-react";
+import { format, formatDuration, intervalToDuration } from "date-fns";
 import type { RunResponse, NodeExecutionResponse, SnapshotNode } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
-import { statusBadgeClass, STATUS_TONE_CLASSES } from "@/lib/statusColors";
-import { cn } from "@/lib/utils";
+import { MetaLine } from "@/components/ui/MetaLine";
+import { statusBadgeClass } from "@/lib/statusColors";
 import { useRetryNode } from "@/hooks/useRuns";
+import { retryTarget } from "@/lib/runActions";
 import Authorized from "@/components/Authorized";
+import { formatNodeLabel } from "@/lib/nodeLabel";
 import ExecutionLogs from "./ExecutionLogs";
 import HumanGatePanel from "./HumanGatePanel";
 import FinalizingPanel from "./FinalizingPanel";
@@ -27,7 +28,6 @@ import { SectionHeading } from "@/components/ui/SectionHeading";
 interface DetailPanelProps {
   run: RunResponse;
   nodeId: string; // template_node_id from the snapshot
-  onClose?: () => void; // optional; when provided, renders a close button
 }
 
 function findSnapshotNode(
@@ -116,18 +116,18 @@ function findTriggerDecision(run: RunResponse, nodeId: string): string | null {
   return predExecs[0]?.decision ?? null;
 }
 
-function StatusIcon({ status }: { status: string }) {
-  switch (status) {
-    case "completed":
-      return <CheckCircle className={cn("h-4 w-4", STATUS_TONE_CLASSES.success.text)} />;
-    case "failed":
-      return <AlertCircle className={cn("h-4 w-4", STATUS_TONE_CLASSES.error.text)} />;
-    case "running":
-    case "finalizing":
-      return <Clock className={cn("h-4 w-4", STATUS_TONE_CLASSES.info.text)} />;
-    default:
-      return <Info className="h-4 w-4 text-muted-foreground" />;
-  }
+const EXECUTOR_LABEL: Record<SnapshotNode["executor_type"], string> = {
+  ai: "Agent",
+  human: "Human",
+  both: "Agent and human",
+  script: "Script",
+};
+
+function ranFor(exec: NodeExecutionResponse): string | null {
+  if (!exec.startedAt || !exec.completedAt) return null;
+  const start = new Date(exec.startedAt);
+  const end = new Date(exec.completedAt);
+  return formatDuration(intervalToDuration({ start, end })) || "0 seconds";
 }
 
 /* ---------- Sub-panels ---------- */
@@ -138,66 +138,54 @@ function FinalizingGate({ runId, gateLabel }: { runId: string; gateLabel: string
 }
 
 function PendingNodeInfo({ node }: { node: SnapshotNode }) {
+  const hasDefinition = !!node.effort || node.timeout_seconds != null || node.is_entrypoint;
   return (
-    <div className="space-y-3">
-      <SectionHeading as="h4">
-        Node Definition
-      </SectionHeading>
+    <div className="space-y-5">
+      {hasDefinition && (
+        <section className="space-y-1.5">
+          <SectionHeading as="h3">Node Definition</SectionHeading>
 
-      <div className="space-y-2 text-sm">
-        <div className="flex justify-between">
-          <span className="text-muted-foreground">Executor type</span>
-          <Badge variant="outline">{node.executor_type}</Badge>
-        </div>
+          <div className="space-y-2 text-sm">
+            {node.effort && (
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Effort</span>
+                <Badge variant="secondary">Effort: {node.effort}</Badge>
+              </div>
+            )}
 
-        {node.effort && (
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Effort</span>
-            <Badge variant="secondary">Effort: {node.effort}</Badge>
+            {node.timeout_seconds != null && (
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Timeout</span>
+                <span>{node.timeout_seconds}s</span>
+              </div>
+            )}
+
+            {node.is_entrypoint && (
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Entrypoint</span>
+                <Badge variant="secondary">Yes</Badge>
+              </div>
+            )}
           </div>
-        )}
-
-        {node.timeout_seconds != null && (
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Timeout</span>
-            <span>{node.timeout_seconds}s</span>
-          </div>
-        )}
-
-        {node.is_entrypoint && (
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Entrypoint</span>
-            <Badge variant="secondary">Yes</Badge>
-          </div>
-        )}
-      </div>
+        </section>
+      )}
 
       {node.prompt_template && (
-        <>
-          <Separator />
-          <div className="space-y-1.5">
-            <SectionHeading as="h4">
-              Prompt Template
-            </SectionHeading>
-            <Card render={<pre />} className="max-h-48 overflow-auto p-3 text-xs whitespace-pre-wrap">
-              {node.prompt_template}
-            </Card>
-          </div>
-        </>
+        <section className="space-y-1.5">
+          <SectionHeading as="h3">Prompt Template</SectionHeading>
+          <Card render={<pre />} className="max-h-48 overflow-auto p-3 text-xs whitespace-pre-wrap">
+            {node.prompt_template}
+          </Card>
+        </section>
       )}
 
       {node.config_overrides && Object.keys(node.config_overrides).length > 0 && (
-        <>
-          <Separator />
-          <div className="space-y-1.5">
-            <SectionHeading as="h4">
-              Config Overrides
-            </SectionHeading>
-            <Card render={<pre />} className="max-h-32 overflow-auto p-3 text-xs whitespace-pre-wrap">
-              {JSON.stringify(node.config_overrides, null, 2)}
-            </Card>
-          </div>
-        </>
+        <section className="space-y-1.5">
+          <SectionHeading as="h3">Config Overrides</SectionHeading>
+          <Card render={<pre />} className="max-h-32 overflow-auto p-3 text-xs whitespace-pre-wrap">
+            {JSON.stringify(node.config_overrides, null, 2)}
+          </Card>
+        </section>
       )}
     </div>
   );
@@ -233,38 +221,14 @@ function CompletedPanel({
   const [resultDialogOpen, setResultDialogOpen] = useState(false);
   const [expandedPredIdx, setExpandedPredIdx] = useState<number | null>(null);
   return (
-    <div className="space-y-4">
-      {/* Execution info */}
-      <div className="space-y-2 text-sm">
-        {exec.startedAt && (
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Started</span>
-            <span>{format(new Date(exec.startedAt), "MMM d, HH:mm:ss")}</span>
-          </div>
-        )}
-        {exec.completedAt && (
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Completed</span>
-            <span>{format(new Date(exec.completedAt), "MMM d, HH:mm:ss")}</span>
-          </div>
-        )}
-        {exec.podName && (
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Pod</span>
-            <span className="font-mono text-xs">{exec.podName}</span>
-          </div>
-        )}
-      </div>
-
-      <Separator />
-
+    <div className="space-y-5">
       {/* Predecessor output (for human gates) */}
       {predecessorOutputs.length > 0 && (
         <>
           {predecessorOutputs.map((pred, i) => (
-            <div key={i} className="space-y-1.5">
+            <section key={i} className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <SectionHeading as="h4">
+                <SectionHeading as="h3">
                   {predecessorOutputs.length > 1 ? `Input from ${pred.nodeLabel}` : "Previous Step Output"}
                 </SectionHeading>
                 {pred.result && (
@@ -274,13 +238,13 @@ function CompletedPanel({
                     onClick={() => setExpandedPredIdx(i)}
                     aria-label="Expand predecessor output"
                   >
-                    <Maximize2 className="h-3.5 w-3.5" />
+                    <Maximize2 className="size-3.5" />
                   </Button>
                 )}
               </div>
               {pred.result ? (
                 <>
-                  <MarkdownViewer content={pred.result} maxHeight="max-h-72" />
+                  <MarkdownViewer content={pred.result} maxHeight="max-h-72" headingLevel={4} />
                   <PredecessorOutputDialog
                     nodeLabel={pred.nodeLabel}
                     resultContent={pred.result}
@@ -295,16 +259,15 @@ function CompletedPanel({
                   No output available
                 </p>
               )}
-            </div>
+            </section>
           ))}
-          <Separator />
         </>
       )}
 
       {/* Result or Error */}
       {exec.status === "failed" && exec.errorMessage && (
-        <div className="space-y-1.5" data-testid="detail-node-error">
-          <SectionHeading as="h4" className="text-foreground">
+        <section className="space-y-1.5" data-testid="detail-node-error">
+          <SectionHeading as="h3" className="text-foreground">
             Error
           </SectionHeading>
           <Card
@@ -313,59 +276,53 @@ function CompletedPanel({
           >
             {exec.errorMessage}
           </Card>
-        </div>
+        </section>
       )}
 
-      {exec.status === "failed" && run.status === "awaiting_retry" && (
+      {exec.status === "failed" && run.status === "awaiting_retry" && retryTarget(run)?.nodeExecId !== exec.id && (
         <Authorized require="canOperate">
           <RetryButton runId={run.id} nodeExecId={exec.id} />
         </Authorized>
       )}
 
       {exec.result && (
-        <div className="space-y-1.5">
+        <section className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <SectionHeading as="h4">
-              Result
-            </SectionHeading>
+            <SectionHeading as="h3">Result</SectionHeading>
             <Button
               variant="ghost"
               size="icon-xs"
               onClick={() => setResultDialogOpen(true)}
               aria-label="Expand result"
             >
-              <Maximize2 className="h-3.5 w-3.5" />
+              <Maximize2 className="size-3.5" />
             </Button>
           </div>
-          <MarkdownViewer content={exec.result} maxHeight="max-h-48" />
+          <MarkdownViewer content={exec.result} maxHeight="max-h-48" headingLevel={4} />
           <ResultViewerDialog
             nodeLabel={nodeLabel}
             resultContent={exec.result}
             open={resultDialogOpen}
             onOpenChange={setResultDialogOpen}
           />
-        </div>
+        </section>
       )}
 
       {/* Artifacts */}
-      <ArtifactBrowser runId={run.id} execId={exec.id} expiredAt={run.artifactsExpiredAt} />
-
-      <Separator />
+      <ArtifactBrowser runId={run.id} execId={exec.id} expiredAt={run.artifactsExpiredAt} headingAs="h3" />
 
       {/* Logs */}
-      <div className="space-y-1.5">
-        <SectionHeading as="h4">
-          Logs
-        </SectionHeading>
+      <section className="space-y-1.5">
+        <SectionHeading as="h3">Logs</SectionHeading>
         <ExecutionLogs runId={run.id} nodeExecId={exec.id} isActive={false} />
-      </div>
+      </section>
     </div>
   );
 }
 
 /* ---------- Main component ---------- */
 
-export default function DetailPanel({ run, nodeId, onClose }: DetailPanelProps) {
+export default function DetailPanel({ run, nodeId }: DetailPanelProps) {
   const snapshotNode = findSnapshotNode(run, nodeId);
   const latestExec = findLatestExecution(run, nodeId);
   useRefetchOnRoadmapEvents(
@@ -375,7 +332,7 @@ export default function DetailPanel({ run, nodeId, onClose }: DetailPanelProps) 
 
   if (!snapshotNode) {
     return (
-      <div className="p-4 text-sm text-muted-foreground">
+      <div className="text-sm text-muted-foreground">
         Node not found in graph snapshot.
       </div>
     );
@@ -386,41 +343,34 @@ export default function DetailPanel({ run, nodeId, onClose }: DetailPanelProps) 
   const mergeMethod = mergeMethodOf(snapshotNode);
 
   return (
-    <div data-testid="detail-panel" className="flex h-full flex-col overflow-hidden">
-      {/* Header */}
-      <div className="border-b px-4 py-3">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <StatusIcon status={status} />
-            <h2 data-testid="detail-node-label" className="break-words text-sm font-semibold">
-              {snapshotNode.label}
-            </h2>
-          </div>
-          {onClose && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={onClose}
-              data-testid="detail-panel-close-button"
-              aria-label="Close node details"
-            >
-              <X className="h-4 w-4" />
-            </Button>
-          )}
-        </div>
-        <div className="mt-1.5 flex items-center gap-2">
+    <div data-testid="detail-panel" className="flex flex-col gap-5">
+      {/* The docked panel's ✕ sits over the top-right corner; pr-9 keeps the title clear of it. */}
+      <header className="flex flex-col gap-1.5 pr-9">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2
+            data-testid="detail-node-label"
+            data-label={snapshotNode.label}
+            tabIndex={-1}
+            className="break-words text-base font-[650]"
+          >
+            {formatNodeLabel(snapshotNode.label)}
+          </h2>
           <Badge data-testid="detail-node-status" className={statusBadgeClass(status)}>
             {status === "paused" && <Pause aria-hidden="true" data-icon="inline-start" />}
-            <span>{status}</span>
+            <span>{status.replace(/_/g, " ")}</span>
           </Badge>
-          {latestExec && latestExec.iteration > 1 && (
-            <Badge variant="outline">Iteration {latestExec.iteration}</Badge>
-          )}
         </div>
-      </div>
+        <MetaLine data-testid="detail-node-meta">
+          {EXECUTOR_LABEL[snapshotNode.executor_type]}
+          {latestExec && latestExec.iteration > 1 && `Iteration ${latestExec.iteration}`}
+          {latestExec?.startedAt && `Started ${format(new Date(latestExec.startedAt), "MMM d, HH:mm:ss")}`}
+          {latestExec && ranFor(latestExec) && `Ran ${ranFor(latestExec)}`}
+          {latestExec?.podName && <span className="font-mono">{latestExec.podName}</span>}
+        </MetaLine>
+      </header>
 
       {/* Content */}
-      <div className="@container flex-1 overflow-y-auto p-4">
+      <div className="@container">
         {status === "awaiting_human" && latestExec && (
           <HumanGatePanel
             // Keyed by node execution id so switching the selected node in a run with
@@ -434,7 +384,6 @@ export default function DetailPanel({ run, nodeId, onClose }: DetailPanelProps) 
             nodeExecId={latestExec.id}
             loopGroup={loopGroup}
             nodeLabel={snapshotNode.label}
-            iteration={latestExec.iteration}
             predecessorOutputs={
               latestExec.requiredArtifacts != null
                 ? undefined
@@ -459,35 +408,14 @@ export default function DetailPanel({ run, nodeId, onClose }: DetailPanelProps) 
         {status === "finalizing" && <FinalizingGate runId={run.id} gateLabel={snapshotNode.label} />}
 
         {status === "running" && latestExec && (
-          <div className="space-y-4">
-            <div className="space-y-2 text-sm">
-              {latestExec.startedAt && (
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Started</span>
-                  <span>
-                    {format(new Date(latestExec.startedAt), "MMM d, HH:mm:ss")}
-                  </span>
-                </div>
-              )}
-              {latestExec.podName && (
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Pod</span>
-                  <span className="font-mono text-xs">{latestExec.podName}</span>
-                </div>
-              )}
-            </div>
-            <Separator />
-            <div className="space-y-1.5">
-              <SectionHeading as="h4">
-                Live Logs
-              </SectionHeading>
-              <ExecutionLogs
-                runId={run.id}
-                nodeExecId={latestExec.id}
-                isActive={true}
-              />
-            </div>
-          </div>
+          <section className="space-y-1.5">
+            <SectionHeading as="h3">Live Logs</SectionHeading>
+            <ExecutionLogs
+              runId={run.id}
+              nodeExecId={latestExec.id}
+              isActive={true}
+            />
+          </section>
         )}
 
         {(status === "completed" || status === "failed") && latestExec && (

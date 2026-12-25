@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { render } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Routes, Route } from "react-router";
+import { MemoryRouter, Routes, Route, useNavigate } from "react-router";
+import type { NavigateFunction } from "react-router";
 import { ActivityFeedProvider } from "@/hooks/useActivityFeed";
 import { createTestQueryClient } from "@/__tests__/test-utils";
+import { ApiError } from "@/lib/api";
 import type { GateStampResponse, GraphSnapshot, NodeExecutionResponse, RunResponse } from "@/lib/types";
 
 // ---------------------------------------------------------------------------
@@ -29,6 +31,7 @@ vi.mock("@/hooks/useMediaQuery", () => ({
 // tests can simulate a node click and inspect viewportKey/focusNodeId/etc.
 // without exercising ELK/React-Flow at all.
 // ---------------------------------------------------------------------------
+const fitRenders: Array<{ inset: number | undefined; animate: boolean | undefined }> = [];
 vi.mock("@/components/runs/RunDag", () => ({
   default: (props: {
     run: RunResponse;
@@ -37,13 +40,21 @@ vi.mock("@/components/runs/RunDag", () => ({
     focusNodeId?: string | null;
     compact?: boolean;
     viewportKey?: string;
-  }) => (
+    fitInsetRight?: number;
+    animateRefit?: boolean;
+    enterMotion?: boolean;
+  }) => {
+    fitRenders.push({ inset: props.fitInsetRight, animate: props.animateRefit });
+    return (
     <div
       data-testid="rundag-stub"
       data-selected={props.selectedNodeId ?? ""}
       data-focus={props.focusNodeId ?? ""}
       data-compact={props.compact ? "true" : "false"}
       data-viewport-key={props.viewportKey ?? ""}
+      data-fit-inset={String(props.fitInsetRight ?? "")}
+      data-animate-refit={String(props.animateRefit ?? "")}
+      data-enter-motion={String(props.enterMotion ?? false)}
     >
       {props.run.graphSnapshot?.nodes.map((n) => (
         <button key={n.template_node_id} onClick={() => props.onNodeSelect(n.template_node_id)}>
@@ -52,7 +63,8 @@ vi.mock("@/components/runs/RunDag", () => ({
       ))}
       <button onClick={() => props.onNodeSelect(null)}>deselect-pane</button>
     </div>
-  ),
+    );
+  },
 }));
 
 // ---------------------------------------------------------------------------
@@ -68,10 +80,26 @@ const mockSignalMutate = vi.fn();
 
 let mockRun: RunResponse | undefined;
 let mockIsLoading = false;
+let mockIsError = false;
+let mockError: unknown = null;
+const mockRefetch = vi.fn();
 let mockGateStamps: GateStampResponse[] = [];
 
+// A settable flag stands in for "the last input was a key"; the page reads it per action.
+let mockKeyboard = false;
+vi.mock("@/lib/inputModality", () => ({
+  lastInputWasKeyboard: () => mockKeyboard,
+  installInputModality: () => {},
+}));
+
 vi.mock("@/hooks/useRuns", () => ({
-  useRun: () => ({ data: mockRun, isLoading: mockIsLoading }),
+  useRun: () => ({
+    data: mockRun,
+    isLoading: mockIsLoading,
+    isError: mockIsError,
+    error: mockError,
+    refetch: mockRefetch,
+  }),
   usePauseRun: () => ({ mutate: mockPauseMutate, isPending: false }),
   useResumeRun: () => ({ mutate: mockResumeMutate, isPending: false }),
   useCancelRun: () => ({ mutate: mockCancelMutate, isPending: false }),
@@ -79,6 +107,7 @@ vi.mock("@/hooks/useRuns", () => ({
   useSignalNode: () => ({ mutate: mockSignalMutate, isPending: false }),
   useRetryNode: () => ({ mutate: vi.fn(), isPending: false }),
   useReviewHistory: () => ({ data: [], isLoading: false }),
+  useNodeLogs: () => ({ data: [], isLoading: false }),
 }));
 
 vi.mock("@/hooks/useGateStamps", () => ({
@@ -180,12 +209,20 @@ function makeStamp(status: GateStampResponse["status"]): GateStampResponse {
   };
 }
 
+// Navigates in place, as the command palette's `navigate("/runs/<id>")` does.
+let navigateInPlace: NavigateFunction = () => {};
+function CaptureNavigate() {
+  navigateInPlace = useNavigate();
+  return null;
+}
+
 function renderPage(initialPath = "/runs/run-1") {
   const queryClient = createTestQueryClient();
   return render(
     <QueryClientProvider client={queryClient}>
       <ActivityFeedProvider>
         <MemoryRouter initialEntries={[initialPath]}>
+          <CaptureNavigate />
           <Routes>
             <Route path="/runs/:id" element={<RunMonitorPage />} />
           </Routes>
@@ -200,7 +237,95 @@ beforeEach(() => {
   mockTier = "desktop";
   mockRun = undefined;
   mockIsLoading = false;
+  mockIsError = false;
+  mockError = null;
+  mockKeyboard = false;
   mockGateStamps = [];
+});
+
+describe("RunMonitorPage graph fit", () => {
+  const graphRun = () =>
+    makeRun({
+      graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
+      nodeExecutions: [makeExecution({ templateNodeId: "a", status: "completed" })],
+    });
+  const stub = () => screen.getByTestId("rundag-stub");
+
+  beforeEach(() => {
+    fitRenders.length = 0;
+    localStorage.clear();
+  });
+
+  it("the docked panel's width plus 28 is the graph's right inset, and 0 while hidden", async () => {
+    const user = userEvent.setup();
+    mockRun = graphRun();
+    renderPage();
+    expect(stub()).toHaveAttribute("data-fit-inset", "358");
+    expect(stub()).toHaveAttribute("data-enter-motion", "true");
+
+    await user.click(screen.getByTestId("detail-panel-close-button"));
+    expect(stub()).toHaveAttribute("data-fit-inset", "0");
+    expect(stub()).toHaveAttribute("data-animate-refit", "true");
+
+    await user.click(screen.getByTestId("detail-panel-open-button"));
+    expect(stub()).toHaveAttribute("data-fit-inset", "358");
+  });
+
+  it("a keyboard open or close re-fits without animation", async () => {
+    const user = userEvent.setup();
+    mockRun = graphRun();
+    renderPage();
+    mockKeyboard = true;
+    await user.click(screen.getByTestId("detail-panel-close-button"));
+    expect(stub()).toHaveAttribute("data-animate-refit", "false");
+  });
+
+  it("holds the inset while the panel is dragged, then re-fits once, instantly", () => {
+    mockRun = graphRun();
+    renderPage();
+    const handle = screen.getByRole("separator");
+
+    fireEvent.pointerDown(handle, { clientX: 500, pointerId: 1 });
+    fireEvent.pointerMove(document, { clientX: 460 });
+    fireEvent.pointerMove(document, { clientX: 440 });
+    expect(stub()).toHaveAttribute("data-fit-inset", "358");
+
+    fitRenders.length = 0;
+    fireEvent.pointerUp(document);
+    expect(stub()).toHaveAttribute("data-fit-inset", "418");
+    // The render that carries the new inset is the one that must not animate; later renders keep it.
+    const refit = fitRenders.filter((r, i) => r.inset !== (fitRenders[i - 1]?.inset ?? 358));
+    expect(refit).toEqual([{ inset: 418, animate: false }]);
+    expect(new Set(fitRenders.map((r) => r.inset))).toEqual(new Set([418]));
+  });
+});
+
+describe("RunMonitorPage breakpoint re-fit", () => {
+  it("crossing the docked breakpoint re-fits without motion", async () => {
+    const user = userEvent.setup();
+    localStorage.clear();
+    mockRun = makeRun({
+      graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
+      nodeExecutions: [makeExecution({ templateNodeId: "a", status: "completed" })],
+    });
+    renderPage();
+    expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-fit-inset", "358");
+
+    // Any state change re-renders the page; the tier mock is read on that render.
+    fitRenders.length = 0;
+    mockTier = "tablet";
+    await user.click(screen.getByText("deselect-pane"));
+    const toTablet = fitRenders.filter((r) => r.inset === 0);
+    expect(toTablet.length).toBeGreaterThan(0);
+    expect(toTablet[0].animate).toBe(false);
+
+    fitRenders.length = 0;
+    mockTier = "desktop";
+    await user.click(screen.getByText("deselect-pane"));
+    const toDesktop = fitRenders.filter((r) => r.inset === 358);
+    expect(toDesktop.length).toBeGreaterThan(0);
+    expect(toDesktop[0].animate).toBe(false);
+  });
 });
 
 describe("RunMonitorPage", () => {
@@ -211,30 +336,281 @@ describe("RunMonitorPage", () => {
     expect(document.querySelectorAll('[class*="animate-pulse"]').length).toBeGreaterThan(0);
   });
 
-  it("shows run-not-found when the run doesn't exist", () => {
+  it("a 404 renders the Run not found h1 and a way back", () => {
     mockRun = undefined;
-    mockIsLoading = false;
+    mockIsError = true;
+    mockError = new ApiError(404, "not found");
     renderPage();
-    expect(screen.getByTestId("run-not-found")).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByTestId("run-not-found")).toHaveTextContent("Run not found");
+    expect(screen.getByRole("link", { name: /Back to Runs/ })).toHaveAttribute("href", "/runs");
+  });
+
+  it("no run and no error is also not found", () => {
+    mockRun = undefined;
+    renderPage();
+    expect(screen.getByTestId("run-not-found").tagName).toBe("H1");
+  });
+
+  it("a load error renders an h1 and Retry", async () => {
+    const user = userEvent.setup();
+    mockRun = undefined;
+    mockIsError = true;
+    mockError = new ApiError(500, "boom");
+    renderPage();
+
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByTestId("run-load-error")).toHaveTextContent("Failed to load this run.");
+    expect(screen.queryByTestId("run-not-found")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(mockRefetch).toHaveBeenCalled();
+  });
+
+  it("cached data after a failed refetch keeps showing the run", () => {
+    mockRun = makeRun({ graphSnapshot: makeSnapshot([{ id: "a" }]) });
+    mockIsError = true;
+    mockError = new ApiError(500, "boom");
+    renderPage();
+    expect(screen.queryByTestId("run-load-error")).not.toBeInTheDocument();
+    expect(screen.getByTestId("rundag-stub")).toBeInTheDocument();
+  });
+
+  it("goes from loading to a run without throwing (hooks sit above the early returns)", () => {
+    mockIsLoading = true;
+    const { rerender } = renderPage();
+    mockIsLoading = false;
+    mockRun = makeRun({ graphSnapshot: makeSnapshot([{ id: "a" }]) });
+    expect(() =>
+      rerender(
+        <QueryClientProvider client={createTestQueryClient()}>
+          <ActivityFeedProvider>
+            <MemoryRouter initialEntries={["/runs/run-1"]}>
+              <Routes>
+                <Route path="/runs/:id" element={<RunMonitorPage />} />
+              </Routes>
+            </MemoryRouter>
+          </ActivityFeedProvider>
+        </QueryClientProvider>,
+      ),
+    ).not.toThrow();
+    expect(screen.getByTestId("rundag-stub")).toBeInTheDocument();
+  });
+
+  it("a keyboard jump to another run in place starts its page afresh: no rise, and the panel open", async () => {
+    const user = userEvent.setup();
+    mockRun = makeRun({ id: "run-1", graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]) });
+    const { container } = renderPage("/runs/run-1");
+    const root = () => container.querySelector("[data-page-enter]");
+    expect(root()).toHaveAttribute("data-page-enter", "rise");
+    await user.click(screen.getByTestId("detail-panel-close-button"));
+    expect(screen.getByTestId("run-node-panel")).not.toHaveAttribute("data-open");
+
+    mockKeyboard = true;
+    mockRun = makeRun({ id: "run-2", graphSnapshot: makeSnapshot([{ id: "b", label: "step_two" }]) });
+    act(() => {
+      void navigateInPlace("/runs/run-2");
+    });
+
+    expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-viewport-key", "run-2");
+    expect(root()).toHaveAttribute("data-page-enter", "instant");
+    expect(screen.getByTestId("run-node-panel")).toHaveAttribute("data-open");
+    expect(screen.queryByTestId("detail-panel-open-button")).not.toBeInTheDocument();
+  });
+
+  it("the page rises on a pointer visit and is instant after a key", () => {
+    mockRun = makeRun({ graphSnapshot: makeSnapshot([{ id: "a" }]) });
+    const pointer = renderPage();
+    expect(pointer.container.querySelector("[data-page-enter]")).toHaveAttribute("data-page-enter", "rise");
+    pointer.unmount();
+
+    mockKeyboard = true;
+    const key = renderPage();
+    expect(key.container.querySelector("[data-page-enter]")).toHaveAttribute("data-page-enter", "instant");
   });
 
   describe("docked (desktop) tier", () => {
-    it("renders the strip and the empty state side by side", () => {
+    it("renders the header summary and the empty state side by side", () => {
       mockRun = makeRun({ promptText: "Add a thing", graphSnapshot: makeSnapshot([{ id: "a" }]) });
       renderPage();
 
-      expect(screen.getByTestId("run-summary")).toBeInTheDocument();
+      expect(screen.getByTestId("run-summary")).toHaveAttribute("data-variant", "header");
       expect(screen.getByTestId("node-detail-empty")).toBeInTheDocument();
     });
 
-    it("collapses the panel with the shared Button", () => {
-      mockRun = makeRun({ graphSnapshot: makeSnapshot([{ id: "a" }]) });
-      renderPage();
+    it("the docked panel is a floating overlay with one close control", () => {
+      mockRun = makeRun({
+        graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
+        nodeExecutions: [makeExecution({ templateNodeId: "a", status: "pending" })],
+      });
+      renderPage("/runs/run-1?node=a");
 
-      expect(screen.getByTestId("sidebar-collapse-button")).toHaveAttribute("data-slot", "button");
+      expect(screen.getByTestId("detail-panel")).toBeInTheDocument();
+      expect(screen.getByRole("complementary", { name: "Node details" })).toBe(screen.getByTestId("run-node-panel"));
+      const close = screen.getByTestId("detail-panel-close-button");
+      expect(close).toHaveAttribute("data-slot", "button");
+      expect(close).toHaveAccessibleName("Close node details");
+      expect(screen.getAllByRole("button", { name: /close node details/i })).toHaveLength(1);
     });
 
-    it("shows the run's pending held approval in the strip", () => {
+    it("Escape on the work area deselects and keeps the panel open", async () => {
+      const user = userEvent.setup();
+      mockRun = makeRun({
+        graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
+        nodeExecutions: [makeExecution({ templateNodeId: "a", status: "pending" })],
+      });
+      renderPage("/runs/run-1?node=a");
+      expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-selected", "a");
+
+      screen.getByRole("button", { name: "step_one" }).focus();
+      await user.keyboard("{Escape}");
+
+      expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-selected", "");
+      expect(screen.getByTestId("run-node-panel")).toHaveAttribute("data-open");
+      expect(screen.getByTestId("node-detail-empty")).toBeInTheDocument();
+    });
+
+    it("Escape on body deselects on the docked tier", () => {
+      mockRun = makeRun({
+        graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
+        nodeExecutions: [makeExecution({ templateNodeId: "a", status: "pending" })],
+      });
+      renderPage("/runs/run-1?node=a");
+      expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-selected", "a");
+
+      fireEvent.keyDown(document.body, { key: "Escape" });
+
+      expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-selected", "");
+      expect(screen.getByTestId("run-node-panel")).toHaveAttribute("data-open");
+      expect(screen.getByTestId("node-detail-empty")).toBeInTheDocument();
+    });
+
+    it("an Escape on body that something already handled keeps the node", () => {
+      mockRun = makeRun({
+        graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
+        nodeExecutions: [makeExecution({ templateNodeId: "a", status: "pending" })],
+      });
+      renderPage("/runs/run-1?node=a");
+      const claim = (e: Event) => e.preventDefault();
+      document.addEventListener("keydown", claim, true);
+      try {
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      } finally {
+        document.removeEventListener("keydown", claim, true);
+      }
+
+      expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-selected", "a");
+    });
+
+    it("Escape inside the gate feedback keeps the node and the text", async () => {
+      const user = userEvent.setup();
+      mockRun = makeRun({
+        graphSnapshot: makeSnapshot([{ id: "gate", label: "review_gate", executorType: "human" }]),
+        nodeExecutions: [makeExecution({ templateNodeId: "gate", status: "awaiting_human" })],
+      });
+      renderPage("/runs/run-1?node=gate");
+
+      const feedback = await screen.findByTestId("gate-feedback-input");
+      await user.type(feedback, "needs work");
+      await user.keyboard("{Escape}");
+
+      expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-selected", "gate");
+      expect(screen.getByTestId("gate-feedback-input")).toHaveValue("needs work");
+    });
+
+    it("Escape that closes a dialog opened from the panel keeps the node", async () => {
+      // Base UI stops the keydown at the popup; the page's contains() guard is a second line of defence.
+      const user = userEvent.setup();
+      mockRun = makeRun({
+        graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
+        nodeExecutions: [makeExecution({ templateNodeId: "a", status: "completed", result: "All done" })],
+      });
+      renderPage("/runs/run-1?node=a");
+
+      await user.click(screen.getByRole("button", { name: "Expand result" }));
+      expect(await screen.findByRole("dialog")).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-selected", "a");
+    });
+
+    it("a keyboard close is instant and focuses Details; a pointer close slides", async () => {
+      const user = userEvent.setup();
+      mockRun = makeRun({
+        graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
+        nodeExecutions: [makeExecution({ templateNodeId: "a", status: "pending" })],
+      });
+      renderPage("/runs/run-1?node=a");
+
+      await user.click(screen.getByTestId("detail-panel-close-button"));
+      expect(screen.getByTestId("run-node-panel")).not.toHaveAttribute("data-instant");
+      await user.click(screen.getByTestId("detail-panel-open-button"));
+
+      mockKeyboard = true;
+      screen.getByTestId("detail-panel-close-button").focus();
+      await user.keyboard("{Enter}");
+      expect(screen.getByTestId("run-node-panel")).toHaveAttribute("data-instant");
+      expect(screen.getByTestId("detail-panel-open-button")).toHaveFocus();
+    });
+
+    it("a node swap fades unless the selection came from a key", async () => {
+      const user = userEvent.setup();
+      mockRun = makeRun({
+        graphSnapshot: makeSnapshot([
+          { id: "a", label: "step_one" },
+          { id: "b", label: "step_two" },
+        ]),
+        nodeExecutions: [
+          makeExecution({ templateNodeId: "a", status: "pending" }),
+          makeExecution({ templateNodeId: "b", status: "pending" }),
+        ],
+      });
+      renderPage("/runs/run-1?node=a");
+
+      await user.click(screen.getByRole("button", { name: "step_two" }));
+      expect(screen.getByTestId("detail-panel").closest(".motion-swap")).not.toHaveAttribute("data-instant");
+
+      mockKeyboard = true;
+      await user.click(screen.getByRole("button", { name: "step_one" }));
+      const swap = screen.getByTestId("detail-panel").closest(".motion-swap");
+      expect(swap).toHaveAttribute("data-instant");
+      // Remounting the wrapper must not drop focus to body: it lands on the new node's heading.
+      await waitFor(() => expect(screen.getByTestId("detail-node-label")).toHaveFocus());
+    });
+
+    it("a keyboard arrival swaps the auto-focused node in without motion; a pointer arrival fades it", () => {
+      const gateRun = makeRun({
+        graphSnapshot: makeSnapshot([{ id: "gate", label: "review_gate", executorType: "human" }]),
+        nodeExecutions: [makeExecution({ templateNodeId: "gate", status: "awaiting_human" })],
+      });
+      mockRun = gateRun;
+      const pointer = renderPage();
+      expect(pointer.container.querySelector(".motion-swap")).not.toHaveAttribute("data-instant");
+      pointer.unmount();
+
+      mockKeyboard = true;
+      const key = renderPage();
+      expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-selected", "gate");
+      expect(key.container.querySelector(".motion-swap")).toHaveAttribute("data-instant");
+    });
+
+    it("clicking a node while the panel is hidden reopens it on that node", async () => {
+      const user = userEvent.setup();
+      mockRun = makeRun({
+        graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
+        nodeExecutions: [makeExecution({ templateNodeId: "a", status: "pending" })],
+      });
+      renderPage("/runs/run-1?node=a");
+
+      await user.click(screen.getByTestId("detail-panel-close-button"));
+      expect(screen.getByTestId("run-node-panel")).not.toHaveAttribute("data-open");
+      await user.click(screen.getByRole("button", { name: "step_one" }));
+
+      expect(screen.getByTestId("run-node-panel")).toHaveAttribute("data-open");
+      expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-selected", "a");
+    });
+
+    it("shows the run's pending held approval in the header", () => {
       mockRun = makeRun({ graphSnapshot: makeSnapshot([{ id: "a" }]) });
       mockGateStamps = [makeStamp("consumed"), makeStamp("pending")];
       renderPage();
@@ -266,7 +642,8 @@ describe("RunMonitorPage", () => {
       renderPage("/runs/run-1?node=a");
 
       expect(screen.getByTestId("detail-panel")).toBeInTheDocument();
-      expect(screen.getByTestId("detail-node-label")).toHaveTextContent("step_one");
+      expect(screen.getByTestId("detail-node-label")).toHaveTextContent("Step One");
+      expect(screen.getByTestId("detail-node-label")).toHaveAttribute("data-label", "step_one");
     });
 
     it("an unknown ?node= falls back to the empty state", () => {
@@ -341,7 +718,7 @@ describe("RunMonitorPage", () => {
       expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-selected", "a");
     });
 
-    it("the close button clears the selection", async () => {
+    it("✕ hides the panel and clears the selection; Details reopens it on the empty state", async () => {
       const user = userEvent.setup();
       mockRun = makeRun({
         graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
@@ -350,9 +727,24 @@ describe("RunMonitorPage", () => {
       renderPage("/runs/run-1?node=a");
 
       await user.click(screen.getByTestId("detail-panel-close-button"));
+      expect(screen.getByTestId("run-node-panel")).not.toHaveAttribute("data-open");
+      expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-selected", "");
 
-      expect(screen.queryByTestId("detail-panel")).not.toBeInTheDocument();
+      await user.click(screen.getByTestId("detail-panel-open-button"));
+      expect(screen.getByTestId("run-node-panel")).toHaveAttribute("data-open");
       expect(screen.getByTestId("node-detail-empty")).toBeInTheDocument();
+      expect(screen.queryByTestId("detail-panel-open-button")).not.toBeInTheDocument();
+    });
+
+    it("the Details pill keeps the overlay tone on hover, not a translucent wash", async () => {
+      const user = userEvent.setup();
+      mockRun = makeRun({ graphSnapshot: makeSnapshot([{ id: "a" }]) });
+      renderPage();
+      await user.click(screen.getByTestId("detail-panel-close-button"));
+
+      const pill = screen.getByTestId("detail-panel-open-button");
+      expect(pill).toHaveClass("bg-popover", "hover:bg-[color-mix(in_srgb,var(--foreground)_7%,var(--popover))]");
+      expect(pill.className).not.toMatch(/hover:bg-wash|\btransition-/);
     });
   });
 
@@ -361,10 +753,31 @@ describe("RunMonitorPage", () => {
       mockTier = "tablet";
     });
 
-    it("renders no docked panel", () => {
-      mockRun = makeRun({ graphSnapshot: makeSnapshot([{ id: "a" }]) });
+    it("the banner shows; no docked panel or empty state", () => {
+      mockRun = makeRun({
+        status: "awaiting_retry",
+        graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
+        nodeExecutions: [makeExecution({ templateNodeId: "a", status: "failed", errorMessage: "boom" })],
+      });
       renderPage();
-      expect(screen.queryByTestId("sidebar-collapse-button")).not.toBeInTheDocument();
+      expect(screen.getByTestId("run-attention-banner")).toBeInTheDocument();
+      expect(screen.queryByTestId("run-node-panel")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("node-detail-empty")).not.toBeInTheDocument();
+    });
+
+    it("Escape on body does nothing on the tablet tier", () => {
+      mockRun = makeRun({
+        graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]),
+        nodeExecutions: [makeExecution({ templateNodeId: "a", status: "pending" })],
+      });
+      renderPage("/runs/run-1?node=a");
+      expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-selected", "a");
+
+      fireEvent.keyDown(document.body, { key: "Escape" });
+
+      // The sheet's own dialog closes itself on Escape; the docked listener must add nothing
+      // beside it (no docked panel, no empty state).
+      expect(screen.queryByTestId("run-node-panel")).not.toBeInTheDocument();
       expect(screen.queryByTestId("node-detail-empty")).not.toBeInTheDocument();
     });
 
@@ -395,11 +808,21 @@ describe("RunMonitorPage", () => {
       expect(screen.getByTestId("run-summary-held-approval")).toHaveTextContent("round 1 of 2");
     });
 
-    it("renders the mobile bar, not the strip or docked panel", () => {
+    it("renders the mobile bar, not the header summary", () => {
       mockRun = makeRun({ graphSnapshot: makeSnapshot([{ id: "a" }]) });
       renderPage();
       expect(screen.getByTestId("run-summary-mobile-bar")).toBeInTheDocument();
       expect(screen.queryByTestId("run-summary")).not.toBeInTheDocument();
+    });
+
+    it("no banner; the bar keeps the attention button", () => {
+      mockRun = makeRun({
+        graphSnapshot: makeSnapshot([{ id: "gate", executorType: "human" }]),
+        nodeExecutions: [makeExecution({ templateNodeId: "gate", status: "awaiting_human" })],
+      });
+      renderPage();
+      expect(screen.queryByTestId("run-attention-banner")).not.toBeInTheDocument();
+      expect(screen.getByTestId("run-attention-button")).toBeInTheDocument();
     });
 
     it("the info button opens the run-info-sheet", async () => {

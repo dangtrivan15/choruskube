@@ -94,6 +94,49 @@ describe("RoadmapBreadcrumb", () => {
     expect(screen.queryByTestId("roadmap-breadcrumb-task")).toBeNull();
   });
 
+  it("a lead crumb comes first, with a chevron after it", () => {
+    const { container } = renderWithProviders(
+      <RoadmapBreadcrumb
+        lead={<span data-testid="the-lead">Project</span>}
+        task={FULL_TASK}
+        variant="inline"
+      />,
+    );
+
+    const items = container.querySelectorAll("ol > li");
+    expect(items[0]).toContainElement(screen.getByTestId("the-lead"));
+    expect(items[0].querySelector("svg")).toBeNull();
+    expect(items[1].querySelector("svg")).not.toBeNull();
+    expect(items[1]).toContainElement(screen.getByTestId("roadmap-breadcrumb-epic"));
+  });
+
+  it("leaf=level shows the level word and keeps the title in the tooltip and the test id", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <RoadmapBreadcrumb
+        story={{ id: "s1", title: "Theming", epicId: "e1", epicTitle: "E" }}
+        variant="inline"
+        leaf="level"
+      />,
+    );
+
+    const leaf = screen.getByTestId("roadmap-breadcrumb-story");
+    expect(leaf).toHaveTextContent("Story");
+    expect(leaf).not.toHaveTextContent("Theming");
+    await user.hover(leaf);
+    await waitFor(() => expect(screen.getByText("Story · Theming")).toBeInTheDocument());
+  });
+
+  it("a lead alone renders without a Story or Task", () => {
+    renderWithProviders(
+      <RoadmapBreadcrumb lead={<span data-testid="the-lead">Project</span>} variant="inline" />,
+    );
+
+    expect(screen.getByTestId("the-lead")).toBeInTheDocument();
+    expect(screen.queryByTestId("roadmap-breadcrumb-epic")).toBeNull();
+    expect(screen.queryByTestId("roadmap-breadcrumb-task")).toBeNull();
+  });
+
   it("inline: a non-leaf segment keeps a minimum width so a long leaf cannot squeeze it to its icon", () => {
     renderWithProviders(<RoadmapBreadcrumb task={FULL_TASK} variant="inline" />);
 

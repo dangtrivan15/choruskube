@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Separator } from "@/components/ui/separator";
 import {
   Select,
   SelectContent,
@@ -42,6 +41,8 @@ export interface EscalationGatePanelProps {
   isPending: boolean;
   /** Hides the guidance textarea, target picker, and confirm button for read-only viewers. */
   readOnly?: boolean;
+  /** Level of the artifact and review-history section headings; defaults to each section's own. */
+  headingAs?: "h3" | "h4";
 }
 
 /** `route:qa_review` → `Qa Review`. Mirrors DecisionButtons' fallback label formatting. */
@@ -72,12 +73,13 @@ export default function EscalationGatePanel({
   onConfirm,
   isPending,
   readOnly = false,
+  headingAs,
 }: EscalationGatePanelProps) {
   const [selectedTarget, setSelectedTarget] = useState<string | null>(null);
   const trigger = parseEscalationCategory(escalation?.category ?? null);
 
   return (
-    <div className="space-y-4" data-testid="escalation-gate-panel">
+    <div className="space-y-5" data-testid="escalation-gate-panel">
       <TriggerBanner trigger={trigger} />
 
       <div className="space-y-1 text-sm">
@@ -93,19 +95,17 @@ export default function EscalationGatePanel({
       </div>
 
       {requiredArtifacts != null && requiredArtifacts.length > 0 && (
-        <ArtifactList runId={runId} groups={requiredArtifacts} />
+        <ArtifactList runId={runId} groups={requiredArtifacts} headingAs={headingAs} />
       )}
 
       {escalation?.escalatorExecId && (
-        <ArtifactBrowser runId={runId} execId={escalation.escalatorExecId} />
+        <ArtifactBrowser runId={runId} execId={escalation.escalatorExecId} headingAs={headingAs} />
       )}
 
-      <ReviewHistory runId={runId} loopGroup={escalation?.escalatorLoopGroup ?? null} />
+      <ReviewHistory runId={runId} loopGroup={escalation?.escalatorLoopGroup ?? null} headingAs={headingAs} />
 
       {!readOnly && (
         <>
-          <Separator />
-
           <div className="space-y-2">
             <Label htmlFor="escalation-guidance" variant="eyebrow">Guidance</Label>
             <Textarea

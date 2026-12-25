@@ -45,6 +45,12 @@ describe("ConfirmDialog", () => {
     expect(p.onConfirm).toHaveBeenCalledOnce();
   });
 
+  it("cancelLabel names the dismiss button", () => {
+    setup({ cancelLabel: "Keep running" });
+    expect(screen.getByRole("button", { name: "Keep running" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
   it("escape closes when nothing is pending", async () => {
     const p = setup();
     await userEvent.keyboard("{Escape}");

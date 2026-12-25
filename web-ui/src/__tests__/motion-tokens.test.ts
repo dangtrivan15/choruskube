@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { VIEWPORT_EASE_POINTS } from "@/lib/motion";
 
 const css = readFileSync(path.resolve(__dirname, "../index.css"), "utf-8");
 const motionRoot = (): string => {
@@ -44,6 +45,15 @@ describe("motion tokens", () => {
     ["shift-nav", "-14px"],
     ["shift-nav-item", "-6px"],
     ["stagger-nav", "22ms"],
+    ["dur-enter", "320ms"],
+    ["shift-enter", "10px"],
+    ["stagger-enter", "45ms"],
+    ["shift-panel", "28px"],
+    ["dur-swap", "200ms"],
+    ["blur-swap", "2px"],
+    ["dur-pop", "420ms"],
+    ["scale-pop", "1.9"],
+    ["dur-flow", "500ms"],
   ])("--%s is %s", (name, v) => expect(prop(motionRoot(), name)).toBe(v));
   it("every exit is faster than its enter", () => {
     for (const k of ["menu", "dialog", "panel", "toast", "nav"]) {
@@ -62,6 +72,11 @@ describe("motion tokens", () => {
     ["shift-nav", "0px"],
     ["shift-nav-item", "0px"],
     ["stagger-nav", "0ms"],
+    ["shift-enter", "0px"],
+    ["stagger-enter", "0ms"],
+    ["shift-panel", "0px"],
+    ["blur-swap", "0px"],
+    ["scale-pop", "1"],
   ])("reduced motion sets --%s to %s", (name, v) => expect(prop(reduced(), name)).toBe(v));
   it("reduced motion stops the breathing ring", () =>
     expect(reduced()).toMatch(/\.motion-breathe\s*{[^}]*animation:\s*none/));
@@ -76,6 +91,11 @@ describe("motion tokens", () => {
     "motion-breathe",
     "motion-nav",
     "hover-lift",
+    "motion-enter",
+    "motion-panel",
+    "motion-swap",
+    "motion-pop",
+    "motion-flow",
   ])("@utility %s exists", (u) => expect(css).toMatch(new RegExp(`@utility ${u}\\s*{`)));
   it("recipes transition only transform, translate, opacity, filter or colours", () => {
     const allowed = new Set(["transform", "translate", "opacity", "filter", "background-color", "color", "visibility"]);
@@ -117,6 +137,42 @@ describe("motion tokens", () => {
     ])
       expect(body).toContain(needle);
     expect(css).toMatch(/@keyframes nav-item-in\s*{[^}]*translate: var\(--shift-nav-item\) 0/);
+  });
+  it("motion-enter rises on the enter tokens, staggers by --enter-i capped at 6, and an instant page skips it", () => {
+    const body = css.match(/@utility motion-enter\s*{([\s\S]*?)\n}/)![1];
+    for (const needle of [
+      "page-enter var(--dur-enter)",
+      "min(var(--enter-i, 0), 6) * var(--stagger-enter)",
+      '[data-page-enter="instant"] &',
+    ])
+      expect(body).toContain(needle);
+    expect(css).toMatch(/@keyframes page-enter\s*{[^}]*translate: 0 var\(--shift-enter\)/);
+  });
+  it("motion-panel slides from the right on the panel tokens and hides a closed panel", () => {
+    const body = css.match(/@utility motion-panel\s*{([\s\S]*?)\n}/)![1];
+    for (const needle of ["translate: var(--shift-panel) 0", "visibility: hidden", "var(--dur-panel-in)", "[data-instant]"])
+      expect(body).toContain(needle);
+  });
+  it("motion-swap fades in through a small blur and has an instant path", () => {
+    const body = css.match(/@utility motion-swap\s*{([\s\S]*?)\n}/)![1];
+    expect(body).toContain("content-swap var(--dur-swap)");
+    expect(body).toContain("[data-instant]");
+    expect(css).toMatch(/@keyframes content-swap\s*{[^}]*filter: blur\(var\(--blur-swap\)\)/);
+  });
+  it("motion-pop scales the status dot by --scale-pop", () => {
+    const body = css.match(/@utility motion-pop\s*{([\s\S]*?)\n}/)![1];
+    expect(body).toContain("status-pop var(--dur-pop)");
+    expect(css).toMatch(/@keyframes status-pop\s*{[^}]*scale: var\(--scale-pop\)/);
+  });
+  it("reduced motion stops the edge flow", () =>
+    expect(reduced()).toMatch(/\.motion-flow\s*{[^}]*animation:\s*none/));
+  it("graph controls take the overlay tier", () => {
+    expect(css).toContain("--xy-controls-button-background-color: var(--popover)");
+    expect(css).toContain("--xy-controls-box-shadow: var(--elevation-overlay)");
+  });
+  it("the viewport easing mirrors --ease-drawer", () => {
+    const m = css.match(/--ease-drawer:\s*cubic-bezier\(([^)]+)\)/)!;
+    expect(m[1].split(",").map(Number)).toEqual([...VIEWPORT_EASE_POINTS]);
   });
   it("easings are declared in @theme static", () => {
     expect(css).toMatch(/@theme static\s*{[^}]*--ease-out:\s*cubic-bezier\(0\.23, 1, 0\.32, 1\)/);

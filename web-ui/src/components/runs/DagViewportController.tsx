@@ -7,6 +7,7 @@ import {
   type Rect as FlowRect,
 } from "@xyflow/react";
 import { computeInitialViewport, type Rect } from "@/lib/dagViewport";
+import { prefersReducedMotion, VIEWPORT_DURATION_MS, VIEWPORT_EASE } from "@/lib/motion";
 
 interface DagViewportControllerProps {
   /** Changes whenever the viewport should be recomputed from scratch — the run id combined
@@ -15,6 +16,10 @@ interface DagViewportControllerProps {
   resetKey: string;
   focusNodeId: string | null;
   compact: boolean;
+  /** Px kept clear on the right for a floating panel. A change re-applies unless the user moved the view. */
+  insetRight?: number;
+  /** Eases a change of `insetRight` with the drawer's curve; the first apply and a pane resize stay instant. */
+  animateRefit?: boolean;
   /** Set by the caller's `onMove`/`Controls` handlers; this controller clears it whenever
    * `resetKey` changes, in the same effect that re-applies, so a stale `true` from the
    * previous run can never suppress the new run's first apply. */
@@ -52,6 +57,8 @@ export default function DagViewportController({
   resetKey,
   focusNodeId,
   compact,
+  insetRight = 0,
+  animateRefit = false,
   userMovedRef,
   onApplied,
 }: DagViewportControllerProps) {
@@ -67,7 +74,7 @@ export default function DagViewportController({
 
   // Reads the store at call time, not the render-time values: the effect below can run in the
   // commit that hands React Flow new node objects, before they are re-measured.
-  function apply() {
+  function apply(animate = false) {
     if (userMovedRef.current) return;
     const state = store.getState();
     if (state.width <= 0 || state.height <= 0 || !allNodesMeasured(state)) return;
@@ -84,10 +91,14 @@ export default function DagViewportController({
       graph,
       focus,
       compact,
+      insetRight,
     });
     if (!viewport) return;
 
-    reactFlow.setViewport(viewport);
+    reactFlow.setViewport(
+      viewport,
+      animate && !prefersReducedMotion() ? { duration: VIEWPORT_DURATION_MS, ease: VIEWPORT_EASE } : undefined,
+    );
     if (appliedForKeyRef.current !== resetKey) {
       appliedForKeyRef.current = resetKey;
       onApplied(resetKey);
@@ -103,16 +114,27 @@ export default function DagViewportController({
     }
     if (!nodesMeasured) return;
     apply();
-    // `apply` reads everything else from the store or from refs at call time.
+    // The inset is left out: the effect below refits on its change, and may animate it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nodesMeasured, resetKey, focusNodeId, compact]);
 
-  // Re-apply on container resize, debounced so a drag-resize of the docked panel doesn't
-  // recompute on every intermediate frame.
+  // A new inset is the panel opening, closing or settling after a drag: refit around it.
+  const lastInsetRef = useRef(insetRight);
+  useEffect(() => {
+    if (lastInsetRef.current === insetRight) return;
+    lastInsetRef.current = insetRight;
+    if (nodesMeasured) apply(animateRefit);
+    // Keyed on the inset alone, so no other prop change refits here; this render's `apply` already
+    // holds the new inset.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [insetRight]);
+
+  // Re-apply on container resize. Debounced because a window drag fires every frame and each
+  // apply re-fits the whole graph; the floating panel never resizes this pane.
   useEffect(() => {
     if (!nodesMeasured) return;
     if (resizeTimeoutRef.current) clearTimeout(resizeTimeoutRef.current);
-    resizeTimeoutRef.current = setTimeout(apply, RESIZE_DEBOUNCE_MS);
+    resizeTimeoutRef.current = setTimeout(() => apply(), RESIZE_DEBOUNCE_MS);
     return () => {
       if (resizeTimeoutRef.current) clearTimeout(resizeTimeoutRef.current);
     };

@@ -1,14 +1,11 @@
 import { useState, useEffect } from "react";
 import { format } from "date-fns";
-import { FileText, FileX } from "lucide-react";
-import { Card } from "@/components/ui/card";
+import { FileX } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { InlineLoading } from "@/components/ui/ListState";
-import TruncatedText from "@/components/ui/TruncatedText";
-import { Separator } from "@/components/ui/separator";
+import { InlineLoading, ListState, listStatus } from "@/components/ui/ListState";
 import { useArtifacts } from "@/hooks/useArtifacts";
 import ArtifactViewerDialog from "./ArtifactViewerDialog";
-import { formatSize } from "@/lib/utils";
+import ArtifactRow from "./ArtifactRow";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 
 interface ArtifactBrowserProps {
@@ -17,6 +14,8 @@ interface ArtifactBrowserProps {
   filterArtifactNames?: string[];
   /** The run's `artifactsExpiredAt`: once set, its files are gone, so they are neither listed nor opened. */
   expiredAt?: string | null;
+  /** The section heading's level; the approvals page keeps h4. */
+  headingAs?: "h3" | "h4";
 }
 
 export default function ArtifactBrowser({
@@ -24,13 +23,15 @@ export default function ArtifactBrowser({
   execId,
   filterArtifactNames,
   expiredAt,
+  headingAs = "h4",
 }: ArtifactBrowserProps) {
   const [expanded, setExpanded] = useState(true);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
 
   const expired = expiredAt != null;
-  const { data: artifacts, isLoading } = useArtifacts(runId, execId, !expired);
+  const artifactsQuery = useArtifacts(runId, execId, !expired);
+  const { data: artifacts, refetch } = artifactsQuery;
 
   // Reset selection when switching nodes
   useEffect(() => {
@@ -57,67 +58,69 @@ export default function ArtifactBrowser({
 
   if (expired) {
     return (
-      <>
-        <Separator />
-        <div
-          data-testid="artifacts-expired"
-          className="flex items-center gap-1.5 text-xs text-muted-foreground"
-        >
-          <FileX className="h-3.5 w-3.5 shrink-0" />
-          Artifacts expired on {format(new Date(expiredAt), "MMM d, yyyy")}
-        </div>
-      </>
+      <div
+        data-testid="artifacts-expired"
+        className="flex items-center gap-1.5 text-xs text-muted-foreground"
+      >
+        <FileX aria-hidden className="size-3.5 shrink-0" />
+        Artifacts expired on {format(new Date(expiredAt), "MMM d, yyyy")}
+      </div>
     );
   }
 
-  if (isLoading) {
-    return <InlineLoading label="Loading artifacts..." />;
-  }
+  const status = listStatus(artifactsQuery, !displayArtifacts || displayArtifacts.length === 0);
+  if (status === "loading") return <InlineLoading label="Loading artifacts..." />;
+  if (status === "empty") return null;
 
-  if (!displayArtifacts || displayArtifacts.length === 0) return null;
+  const ready = status === "ready";
 
   return (
     <>
-    <Separator />
-    <div className="space-y-2" data-testid="artifact-browser">
-      <SectionHeading as="h4" expanded={expanded} onExpandedChange={setExpanded}>
-        Artifacts
-        <Badge variant="secondary" className="ml-1 text-xs">
-          {displayArtifacts.length}
-        </Badge>
-      </SectionHeading>
+      <div className="space-y-2" data-testid="artifact-browser">
+        <SectionHeading
+          as={headingAs}
+          expanded={ready ? expanded : undefined}
+          onExpandedChange={ready ? setExpanded : undefined}
+        >
+          Artifacts
+          {ready && (
+            <Badge variant="secondary" className="ml-1 text-xs">
+              {displayArtifacts?.length}
+            </Badge>
+          )}
+        </SectionHeading>
 
-      {expanded && (
-        <ul data-testid="artifact-browser-items" className="space-y-1">
-          {displayArtifacts.map((artifact) => (
-            <li key={artifact.name}>
-              <Card
-                interactive
-                render={<button type="button" />}
-                onClick={() => handleFileClick(artifact.name)}
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm"
-              >
-                <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
-                <TruncatedText>{artifact.name}</TruncatedText>
-                <span className="ml-auto text-xs text-muted-foreground">
-                  {formatSize(artifact.size)}
-                </span>
-              </Card>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+        <ListState
+          status={status}
+          error="Failed to load artifacts."
+          errorTestId="artifact-browser-error"
+          onRetry={() => refetch()}
+        >
+          {expanded && (
+            <ul data-testid="artifact-browser-items" className="space-y-1">
+              {displayArtifacts?.map((artifact) => (
+                <li key={artifact.name}>
+                  <ArtifactRow
+                    label={artifact.name}
+                    size={artifact.size}
+                    onOpen={() => handleFileClick(artifact.name)}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </ListState>
+      </div>
 
-    <ArtifactViewerDialog
-      runId={runId}
-      execId={execId}
-      artifacts={displayArtifacts ?? []}
-      selectedFile={selectedFile}
-      open={dialogOpen}
-      onOpenChange={handleDialogOpenChange}
-      onFileChange={setSelectedFile}
-    />
+      <ArtifactViewerDialog
+        runId={runId}
+        execId={execId}
+        artifacts={displayArtifacts ?? []}
+        selectedFile={selectedFile}
+        open={dialogOpen}
+        onOpenChange={handleDialogOpenChange}
+        onFileChange={setSelectedFile}
+      />
     </>
   );
 }

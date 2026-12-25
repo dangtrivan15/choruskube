@@ -27,15 +27,66 @@ test.describe("Run detail — desktop (docked)", () => {
 
     // Desktop auto-focuses the attention node once, with no click — the awaiting gate.
     await expect(runMonitorPage.detailPanel).toBeVisible();
-    await expect(runMonitorPage.detailNodeLabel).toHaveText("review_gate");
+    await expect(runMonitorPage.detailNodeLabel).toHaveAttribute("data-label", "review_gate");
     await expect(runMonitorPage.page).toHaveURL(/[?&]node=[^&]+/);
     await expect(runMonitorPage.runSummary).toBeVisible();
 
     await runMonitorPage.page.reload();
     await expect(runMonitorPage.detailPanel).toBeVisible();
-    await expect(runMonitorPage.detailNodeLabel).toHaveText("review_gate");
+    await expect(runMonitorPage.detailNodeLabel).toHaveAttribute("data-label", "review_gate");
     await expect(runMonitorPage.page).toHaveURL(/[?&]node=[^&]+/);
     await expect(runMonitorPage.runSummary).toBeVisible();
+  });
+});
+
+test.describe("Run detail — desktop header", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test("the header is the run's one title, its meta and no strip", async ({ runMonitorPage, completedRun }) => {
+    await runMonitorPage.goto(completedRun.id);
+
+    const headings = runMonitorPage.page.locator("h1");
+    await expect(headings).toHaveCount(1);
+    await expect(headings).toHaveAttribute("data-testid", "run-header-title");
+    await expect(runMonitorPage.runTitle).toBeVisible();
+    await expect(runMonitorPage.runSummary).toHaveAttribute("data-variant", "header");
+    await expect(runMonitorPage.page.locator('[data-variant="strip"]')).toHaveCount(0);
+  });
+
+  test("the page rises in, and reduced motion keeps it still", async ({ runMonitorPage, completedRun }) => {
+    const shiftEnter = () =>
+      runMonitorPage.page.evaluate(() =>
+        getComputedStyle(document.documentElement).getPropertyValue("--shift-enter").trim(),
+      );
+
+    await runMonitorPage.page.emulateMedia({ reducedMotion: "no-preference" });
+    await runMonitorPage.goto(completedRun.id);
+    const animationName = await runMonitorPage.runSummary.evaluate((el) => getComputedStyle(el).animationName);
+    expect(animationName).toBe("page-enter");
+    expect(await shiftEnter()).toBe("10px");
+
+    await runMonitorPage.page.emulateMedia({ reducedMotion: "reduce" });
+    expect(await shiftEnter()).toBe("0px");
+  });
+
+  test("a waiting gate offers Review in the header and no link in the banner", async ({
+    runMonitorPage,
+    parkedGateRun,
+  }) => {
+    // A valid ?node suppresses the auto-focus, so the panel opens on a node other than the gate.
+    const draft = parkedGateRun.nodeExecutions.find((ne) => ne.label === "draft");
+    expect(draft).toBeTruthy();
+    await runMonitorPage.page.goto(`/runs/${parkedGateRun.id}?node=${draft!.templateNodeId}`);
+    await expect(runMonitorPage.runTitle).toBeVisible({ timeout: 15_000 });
+    await expect(runMonitorPage.detailNodeLabel).toHaveAttribute("data-label", "draft");
+
+    await expect(runMonitorPage.attentionBanner).toBeVisible();
+    await expect(runMonitorPage.attentionBanner.getByTestId("run-attention-button")).toHaveCount(0);
+    await expect(runMonitorPage.reviewButton).toHaveText("Review Review Gate");
+
+    await runMonitorPage.reviewButton.click();
+    await expect(runMonitorPage.detailPanel).toBeVisible();
+    await expect(runMonitorPage.detailNodeLabel).toHaveAttribute("data-label", "review_gate");
   });
 });
 
@@ -59,7 +110,7 @@ test.describe("Run detail — tablet", () => {
     await expect(runMonitorPage.dagNodes.first()).toBeVisible({ timeout: 15_000 });
 
     await expect(runMonitorPage.runSummary).toBeVisible();
-    await expect(runMonitorPage.sidebarCollapseButton).not.toBeAttached();
+    await expect(runMonitorPage.nodePanel).not.toBeAttached();
 
     await runMonitorPage.dagNodes.first().click();
     await expect(runMonitorPage.nodeSheet).toBeVisible();
@@ -189,7 +240,7 @@ test.describe("Run detail — phone", () => {
     await runMonitorPage.attentionButton.click();
 
     await expect(runMonitorPage.nodeSheet).toBeVisible();
-    await expect(runMonitorPage.detailNodeLabel).toHaveText("review_gate");
+    await expect(runMonitorPage.detailNodeLabel).toHaveAttribute("data-label", "review_gate");
 
     const urlBefore = runMonitorPage.page.url();
     const nodeParamBefore = new URL(urlBefore).searchParams.get("node");
@@ -217,7 +268,25 @@ test.describe("Run detail — phone", () => {
     await api.waitForNodeStatus(run.id, "review_gate", ["awaiting_human"], 60_000);
 
     await runMonitorPage.goto(run.id);
-    await runMonitorPage.cancelRunFromMenu();
+    await runMonitorPage.cancelRun();
     await runMonitorPage.waitForStatus(/cancel/i);
+  });
+
+  test("a failed run keeps Retry in reach with no sideways scroll and no banner", async ({
+    runMonitorPage,
+    failedRun,
+  }) => {
+    await runMonitorPage.goto(failedRun.id);
+
+    await expect(runMonitorPage.retryButton).toBeVisible();
+    await expect(runMonitorPage.retryButton).toHaveText("Retry");
+    await expect(runMonitorPage.attentionBanner).toHaveCount(0);
+    await expect(runMonitorPage.attentionButton).toBeVisible();
+
+    const overflow = await runMonitorPage.page.evaluate(() => {
+      const el = document.documentElement;
+      return el.scrollWidth - el.clientWidth;
+    });
+    expect(overflow).toBeLessThanOrEqual(1);
   });
 });

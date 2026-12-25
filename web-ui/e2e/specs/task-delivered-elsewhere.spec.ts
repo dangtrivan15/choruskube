@@ -113,7 +113,9 @@ test.describe("Close a Task as delivered elsewhere", () => {
       await runMonitorPage.goto(runId!);
       await runMonitorPage.selectNode("confirm_delivery");
       await expect(page.getByTestId("gate-held-voided-notice")).toContainText("is not merged");
-      await expect(runMonitorPage.runSummary.getByTestId("run-summary-prompt").first()).toContainText(note);
+      await runMonitorPage.requestButton.click();
+      await expect(page.getByRole("dialog", { name: "Feature Request" })).toContainText(note);
+      await page.keyboard.press("Escape");
       await expect(page.getByTestId("pull-request-link")).toHaveCount(1);
 
       const run = await api.getRun(runId!);

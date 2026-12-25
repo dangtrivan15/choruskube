@@ -57,7 +57,7 @@ describe("statusColorTokens", () => {
     expect(tokens.border).toBe("border-status-success");
     expect(tokens.text).toBe("text-status-success");
     expect(tokens.tint).toBe("bg-tint-status-success");
-    expect(tokens.tintStrong).toBe("bg-tint-strong-status-success");
+    expect(tokens).not.toHaveProperty("tintStrong");
     expect(tokens.borderSoft).toBe("border-status-success/60");
   });
 

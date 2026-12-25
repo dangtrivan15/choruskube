@@ -70,6 +70,23 @@ describe("EscalationGatePanel", () => {
     mockUseArtifacts.mockReturnValue({ data: [], isLoading: false });
   });
 
+  it("draws no separator before the guidance", () => {
+    const { container } = renderWithProviders(
+      <EscalationGatePanel
+        runId="run-1"
+        escalation={fullEscalation}
+        requiredArtifacts={null}
+        decisionOptions={["route:a"]}
+        guidance=""
+        onGuidanceChange={vi.fn()}
+        onConfirm={vi.fn()}
+        isPending={false}
+      />,
+    );
+    expect(screen.getByTestId("escalation-guidance-input")).toBeInTheDocument();
+    expect(container.querySelector("[data-slot=separator]")).toBeNull();
+  });
+
   it("renders the category banner for the escalation's category", () => {
     renderWithProviders(
       <EscalationGatePanel
@@ -183,6 +200,34 @@ describe("EscalationGatePanel", () => {
 
     expect(screen.getByTestId("artifact-list-mock")).toBeInTheDocument();
     expect(screen.getByTestId("artifact-browser")).toBeInTheDocument();
+  });
+
+  it("headingAs sets the level of the browser's and history's headings, h4 by default", () => {
+    mockUseArtifacts.mockReturnValue({
+      data: [{ name: "escalation.md", size: 128, lastModified: "2026-01-01T00:00:00Z" }],
+      isLoading: false,
+    });
+    mockUseReviewHistory.mockReturnValue({
+      data: [{ id: "r1", iteration: 1, status: "completed", reviewerType: "human", decision: "approved", result: null, nodeLabel: null, timestamp: "2026-03-01T10:30:00Z" }],
+      isLoading: false,
+    });
+    const props = {
+      runId: "run-1",
+      escalation: fullEscalation,
+      decisionOptions: routeOptions,
+      guidance: "",
+      onGuidanceChange: noop,
+      onConfirm: noop,
+      isPending: false,
+    };
+    const { unmount } = renderWithProviders(<EscalationGatePanel {...props} />);
+    expect(screen.getByRole("heading", { level: 4, name: /Artifacts/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 4, name: /Review History/ })).toBeInTheDocument();
+    unmount();
+
+    renderWithProviders(<EscalationGatePanel {...props} headingAs="h3" />);
+    expect(screen.getByRole("heading", { level: 3, name: /Artifacts/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 3, name: /Review History/ })).toBeInTheDocument();
   });
 
   it("scopes ReviewHistory to the escalator's loop group, not the Supervisor's", () => {
