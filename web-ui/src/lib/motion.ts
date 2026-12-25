@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { KEYBOARD_ACTION_WINDOW_MS, lastInputWasKeyboard } from "@/lib/inputModality";
 
 /** Stagger position for a `motion-enter` element; the CSS caps it at 6. */
 export function enterStyle(index: number): CSSProperties {
@@ -50,3 +51,8 @@ export function cubicBezier(x1: number, y1: number, x2: number, y2: number): (t:
 export const VIEWPORT_EASE_POINTS = [0.32, 0.72, 0, 1] as const;
 export const VIEWPORT_EASE = cubicBezier(...VIEWPORT_EASE_POINTS);
 export const VIEWPORT_DURATION_MS = 320;
+
+/** A scroll never animates for reduced motion or a keyboard action. */
+export function scrollBehavior(): ScrollBehavior {
+  return prefersReducedMotion() || lastInputWasKeyboard(KEYBOARD_ACTION_WINDOW_MS) ? "auto" : "smooth";
+}

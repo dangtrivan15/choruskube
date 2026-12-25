@@ -1,10 +1,10 @@
-import { fireEvent, renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 async function load() {
   vi.resetModules();
-  const { usePageEnter } = await import("../usePageEnter");
-  return usePageEnter;
+  const mod = await import("../usePageEnter");
+  return mod.usePageEnter;
 }
 
 beforeEach(() => {
@@ -40,5 +40,42 @@ describe("usePageEnter", () => {
     fireEvent.keyDown(document, { key: "r" });
     rerender();
     expect(result.current["data-page-enter"]).toBe("rise");
+  });
+
+  describe("settling", () => {
+    afterEach(() => vi.useRealTimers());
+
+    it("a settled page turns done once its enter has played", async () => {
+      vi.useFakeTimers();
+      vi.resetModules();
+      const { usePageEnter, PAGE_ENTER_SETTLE_MS } = await import("../usePageEnter");
+      fireEvent.pointerDown(document);
+      const { result, rerender } = renderHook(({ s }) => usePageEnter(s), { initialProps: { s: false } });
+      act(() => void vi.advanceTimersByTime(5000));
+      expect(result.current["data-page-enter"]).toBe("rise");
+      rerender({ s: true });
+      act(() => void vi.advanceTimersByTime(PAGE_ENTER_SETTLE_MS - 1));
+      expect(result.current["data-page-enter"]).toBe("rise");
+      act(() => void vi.advanceTimersByTime(1));
+      expect(result.current["data-page-enter"]).toBe("done");
+    });
+
+    it("an instant page stays instant once settled", async () => {
+      vi.useFakeTimers();
+      const usePageEnter = await load();
+      fireEvent.keyDown(document, { key: "r" });
+      const { result } = renderHook(() => usePageEnter(true));
+      act(() => void vi.advanceTimersByTime(1000));
+      expect(result.current["data-page-enter"]).toBe("instant");
+    });
+
+    it("without the settled flag a page never turns done", async () => {
+      vi.useFakeTimers();
+      const usePageEnter = await load();
+      fireEvent.pointerDown(document);
+      const { result } = renderHook(() => usePageEnter());
+      act(() => void vi.advanceTimersByTime(5000));
+      expect(result.current["data-page-enter"]).toBe("rise");
+    });
   });
 });

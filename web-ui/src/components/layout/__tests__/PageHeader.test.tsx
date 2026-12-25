@@ -81,4 +81,33 @@ describe("PageHeader", () => {
     expect(container.firstElementChild).toHaveAttribute("data-slot", "page-header-row");
     expect(container.querySelector('[data-slot="page-header"]')).toBeNull();
   });
+
+  it("a toolbar renders on its own row under the title", () => {
+    const { container } = render(<PageHeader title="T" toolbar={<button>Filter</button>} />);
+    const root = container.firstElementChild!;
+    const row = container.querySelector('[data-slot="page-header-row"]')!;
+    const toolbar = container.querySelector('[data-slot="page-header-toolbar"]')!;
+    expect(root).toHaveAttribute("data-slot", "page-header");
+    expect(toolbar).toHaveTextContent("Filter");
+    expect(row.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("enterIndex rises the header from its root", () => {
+    const { container, rerender } = render(<PageHeader title="T" enterIndex={0} />);
+    const row = container.firstElementChild as HTMLElement;
+    expect(row).toHaveClass("motion-enter");
+    expect(row.style.getPropertyValue("--enter-i")).toBe("0");
+    rerender(<PageHeader title="T" enterIndex={2} toolbar={<span>x</span>} />);
+    const wrapper = container.firstElementChild as HTMLElement;
+    expect(wrapper).toHaveAttribute("data-slot", "page-header");
+    expect(wrapper).toHaveClass("motion-enter");
+    expect(wrapper.style.getPropertyValue("--enter-i")).toBe("2");
+    expect(container.querySelector('[data-slot="page-header-row"]')).not.toHaveClass("motion-enter");
+  });
+
+  it("without enterIndex the header does not rise", () => {
+    const { container } = render(<PageHeader title="T" toolbar={<span>x</span>} />);
+    expect(container.firstElementChild).not.toHaveClass("motion-enter");
+    expect(container.querySelector(".motion-enter")).toBeNull();
+  });
 });

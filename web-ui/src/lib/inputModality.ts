@@ -1,6 +1,9 @@
 const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta"]);
 const installed = new WeakSet<Document>();
 
+/** How long after a key a navigation, enter or scroll counts as that key's action. */
+export const KEYBOARD_ACTION_WINDOW_MS = 1000;
+
 let lastKind: "keyboard" | "pointer" | null = null;
 let lastAt = 0;
 

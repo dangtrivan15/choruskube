@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { installInputModality } from "../inputModality";
 import {
   cubicBezier,
   enterStyle,
   prefersReducedMotion,
+  scrollBehavior,
   VIEWPORT_DURATION_MS,
   VIEWPORT_EASE,
   VIEWPORT_EASE_POINTS,
@@ -58,5 +60,23 @@ describe("prefersReducedMotion", () => {
   it("is false without matchMedia", () => {
     vi.stubGlobal("matchMedia", undefined);
     expect(prefersReducedMotion()).toBe(false);
+  });
+});
+
+describe("scrollBehavior", () => {
+  it("is smooth by default, auto under reduced motion, and auto right after a key", () => {
+    const stub = (reduce: boolean) =>
+      vi.stubGlobal("matchMedia", () => ({ matches: reduce }) as MediaQueryList);
+    installInputModality();
+    stub(false);
+    document.dispatchEvent(new Event("pointerdown"));
+    expect(scrollBehavior()).toBe("smooth");
+    stub(true);
+    expect(scrollBehavior()).toBe("auto");
+    stub(false);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "j" }));
+    expect(scrollBehavior()).toBe("auto");
+    document.dispatchEvent(new Event("pointerdown"));
+    expect(scrollBehavior()).toBe("smooth");
   });
 });

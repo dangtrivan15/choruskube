@@ -6,7 +6,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Separator } from "@/components/ui/separator";
 import { roadmapLevelMeta, ROADMAP_LEVEL_ORDER, type RoadmapLevel } from "@/lib/roadmapLevel";
 import {
   carryViewToLevel,
@@ -52,8 +51,7 @@ const GRAPH_DISABLED_HINT = "Focus an Epic or Story to open its graph";
  * exactly the case a disabled control with an explanation is for.
  *
  * The "Ready to start" filter is not part of this control. It filters *what* is listed rather than
- * naming *where* you are, so each page supplies it as a sibling, separated from the navigation by
- * a rule — see the pages that render this.
+ * naming *where* you are, so each page puts it on its header's toolbar row, not behind a rule.
  */
 export default function RoadmapViewControls({
   level,
@@ -85,8 +83,8 @@ export default function RoadmapViewControls({
     // so the wrapping it gained only lets this whole unit move to a line of its own. At 375px the
     // unit is itself wider than the viewport, and every part of it is `shrink-0`, so without its
     // own wrapping it just overhangs — invisibly, because the page column is `min-w-0` and clips
-    // rather than scrolling. `gap-2` already supplies the row gap the wrapped lines need.
-    <div className="flex flex-wrap items-center gap-2" data-testid="roadmap-view-controls">
+    // rather than scrolling. `gap-y-2` already supplies the row gap the wrapped lines need.
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="roadmap-view-controls">
       <Select value={level} onValueChange={handleLevelChange}>
         <SelectTrigger data-testid="roadmap-level-select" aria-label="Ticket type" className="w-auto">
           <SelectValue>
@@ -107,8 +105,6 @@ export default function RoadmapViewControls({
           })}
         </SelectContent>
       </Select>
-
-      <Separator orientation="vertical" className="h-6 w-px" />
 
       <div className={segmentedTrackClass} role="group" aria-label="View">
         {views.map((entry) => {
@@ -145,8 +141,6 @@ export default function RoadmapViewControls({
           );
         })}
       </div>
-
-      <Separator orientation="vertical" className="h-6 w-px" />
 
       {view === "graph" ? (
         <span
