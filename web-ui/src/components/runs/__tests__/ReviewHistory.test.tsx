@@ -51,6 +51,36 @@ describe("ReviewHistory", () => {
     expect(screen.getByRole("status")).toHaveClass("justify-center");
   });
 
+  it("a failed load shows Retry under the heading, and Retry refetches", async () => {
+    const user = userEvent.setup();
+    const refetch = vi.fn().mockResolvedValue(undefined);
+    mockUseReviewHistory.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch });
+    renderWithProviders(<ReviewHistory runId="run-1" loopGroup="lg-1" headingAs="h3" />);
+
+    expect(screen.getByRole("heading", { level: 3, name: /Review History/ })).toBeInTheDocument();
+    expect(screen.getByText("Failed to load review history.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("the timeline dot rings in the panel's tone", () => {
+    mockUseReviewHistory.mockReturnValue({ data: [makeReview()], isLoading: false });
+    renderWithProviders(<ReviewHistory runId="run-1" loopGroup="lg-1" />);
+
+    const dot = screen.getByText("Iteration 1").closest(".border-l")?.querySelector(".rounded-full");
+    expect(dot).toHaveClass("size-2", "border-popover");
+    expect(dot?.className).not.toContain("border-background");
+  });
+
+  it("headingAs h3 sets the heading, and the default stays h4", () => {
+    mockUseReviewHistory.mockReturnValue({ data: [makeReview()], isLoading: false });
+    const { unmount } = renderWithProviders(<ReviewHistory runId="run-1" loopGroup="lg-1" />);
+    expect(screen.getByRole("heading", { level: 4, name: /Review History/ })).toBeInTheDocument();
+    unmount();
+    renderWithProviders(<ReviewHistory runId="run-1" loopGroup="lg-1" headingAs="h3" />);
+    expect(screen.getByRole("heading", { level: 3, name: /Review History/ })).toBeInTheDocument();
+  });
+
   it("shows empty state when no reviews exist", () => {
     mockUseReviewHistory.mockReturnValue({ data: [], isLoading: false });
     renderWithProviders(<ReviewHistory runId="run-1" loopGroup="lg-1" />);

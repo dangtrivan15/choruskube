@@ -116,6 +116,52 @@ describe("ArtifactList", () => {
     expect(screen.queryByTestId("artifact-list-items")).not.toBeInTheDocument();
   });
 
+  it("rows are ArtifactRows, with no separator", () => {
+    mockUseArtifactsForGroups.mockReturnValue([
+      { data: [{ name: "spec.md", size: 500, lastModified: "" }], isLoading: false, isSuccess: true },
+    ]);
+    const { container } = renderWithProviders(<ArtifactList runId="run-1" groups={defaultGroups} />);
+
+    expect(
+      screen.getByTestId("artifact-list-items").querySelector("li > [data-slot='list-row']"),
+    ).not.toBeNull();
+    expect(container.querySelector("[data-slot='separator']")).toBeNull();
+  });
+
+  it("a failed load shows the error and Retry under the heading, and Retry refetches every query", async () => {
+    const user = userEvent.setup();
+    const refetchA = vi.fn().mockResolvedValue(undefined);
+    const refetchB = vi.fn().mockResolvedValue(undefined);
+    mockUseArtifactsForGroups.mockReturnValue([
+      { data: undefined, isLoading: false, isError: true, refetch: refetchA },
+      { data: [{ name: "b.md", size: 1, lastModified: "" }], isLoading: false, isError: false, refetch: refetchB },
+    ]);
+    const groups = [
+      { nodeExecutionId: "exec-a", nodeLabel: "groupA", artifacts: [] },
+      { nodeExecutionId: "exec-b", nodeLabel: "groupB", artifacts: [] },
+    ];
+    renderWithProviders(<ArtifactList runId="run-1" groups={groups} />);
+
+    const error = screen.getByTestId("artifact-list-error");
+    expect(error).toHaveTextContent("Failed to load artifacts.");
+    const heading = screen.getByRole("heading", { name: /Artifacts/ });
+    expect(heading.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(refetchA).toHaveBeenCalledTimes(1);
+    expect(refetchB).toHaveBeenCalledTimes(1);
+  });
+
+  it("headingAs h3 sets the heading, and the default stays h4", () => {
+    mockUseArtifactsForGroups.mockReturnValue([
+      { data: [{ name: "spec.md", size: 500, lastModified: "" }], isLoading: false, isSuccess: true },
+    ]);
+    const { unmount } = renderWithProviders(<ArtifactList runId="run-1" groups={defaultGroups} />);
+    expect(screen.getByRole("heading", { level: 4, name: /Artifacts/ })).toBeInTheDocument();
+    unmount();
+    renderWithProviders(<ArtifactList runId="run-1" groups={defaultGroups} headingAs="h3" />);
+    expect(screen.getByRole("heading", { level: 3, name: /Artifacts/ })).toBeInTheDocument();
+  });
+
   it("returns null when all declared artifact names match nothing in API response", () => {
     mockUseArtifactsForGroups.mockReturnValue([
       {

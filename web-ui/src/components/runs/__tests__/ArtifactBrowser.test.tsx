@@ -31,6 +31,45 @@ describe("ArtifactBrowser", () => {
     expect(screen.getByText("Loading artifacts...")).toBeInTheDocument();
   });
 
+  it("rows are ArtifactRows, with no separator", () => {
+    mockUseArtifacts.mockReturnValue({
+      data: [{ name: "output.json", size: 1024, lastModified: "2026-01-01T00:00:00Z" }],
+      isLoading: false,
+    });
+    const { container } = renderWithProviders(<ArtifactBrowser runId="r1" execId="e1" />);
+
+    expect(
+      screen.getByTestId("artifact-browser-items").querySelector("li > [data-slot='list-row']"),
+    ).not.toBeNull();
+    expect(container.querySelector("[data-slot='separator']")).toBeNull();
+  });
+
+  it("a failed load shows the error and Retry under the heading", async () => {
+    const user = userEvent.setup();
+    const refetch = vi.fn().mockResolvedValue(undefined);
+    mockUseArtifacts.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch });
+    renderWithProviders(<ArtifactBrowser runId="r1" execId="e1" />);
+
+    const error = screen.getByTestId("artifact-browser-error");
+    expect(error).toHaveTextContent("Failed to load artifacts.");
+    const heading = screen.getByRole("heading", { name: /Artifacts/ });
+    expect(heading.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("headingAs h3 sets the heading, and the default stays h4", () => {
+    mockUseArtifacts.mockReturnValue({
+      data: [{ name: "a.txt", size: 1, lastModified: "2026-01-01T00:00:00Z" }],
+      isLoading: false,
+    });
+    const { unmount } = renderWithProviders(<ArtifactBrowser runId="r1" execId="e1" />);
+    expect(screen.getByRole("heading", { level: 4, name: /Artifacts/ })).toBeInTheDocument();
+    unmount();
+    renderWithProviders(<ArtifactBrowser runId="r1" execId="e1" headingAs="h3" />);
+    expect(screen.getByRole("heading", { level: 3, name: /Artifacts/ })).toBeInTheDocument();
+  });
+
   it("renders nothing when artifacts list is empty", () => {
     mockUseArtifacts.mockReturnValue({ data: [], isLoading: false });
     const { container } = renderWithProviders(

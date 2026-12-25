@@ -1,18 +1,17 @@
 import { useState } from "react";
-import { FileText } from "lucide-react";
-import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { InlineLoading } from "@/components/ui/ListState";
-import TruncatedText from "@/components/ui/TruncatedText";
+import { InlineLoading, ListState, listStatus } from "@/components/ui/ListState";
 import { useArtifactsForGroups } from "@/hooks/useArtifacts";
 import ArtifactViewerDialog from "./ArtifactViewerDialog";
+import ArtifactRow from "./ArtifactRow";
 import type { ResolvedArtifactGroup, ArtifactEntry } from "@/lib/types";
-import { formatSize } from "@/lib/utils";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 
 interface ArtifactListProps {
   runId: string;
   groups: ResolvedArtifactGroup[];
+  /** The section heading's level; the approvals page keeps h4. */
+  headingAs?: "h3" | "h4";
 }
 
 interface FlatArtifact {
@@ -22,19 +21,13 @@ interface FlatArtifact {
   size: number;
 }
 
-export default function ArtifactList({ runId, groups }: ArtifactListProps) {
+export default function ArtifactList({ runId, groups, headingAs = "h4" }: ArtifactListProps) {
   const [expanded, setExpanded] = useState(true);
   const [selected, setSelected] = useState<{ execId: string; filename: string } | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
 
   const resolvedGroups = groups.filter((g) => g.nodeExecutionId != null);
   const queries = useArtifactsForGroups(runId, resolvedGroups);
-
-  const isAnyLoading = queries.some((q) => q.isLoading);
-
-  if (isAnyLoading) {
-    return <InlineLoading label="Loading artifacts..." />;
-  }
 
   const flatArtifacts: FlatArtifact[] = [];
   resolvedGroups.forEach((g, i) => {
@@ -53,7 +46,19 @@ export default function ArtifactList({ runId, groups }: ArtifactListProps) {
     });
   });
 
-  if (flatArtifacts.length === 0) return null;
+  const failed = queries.some((q) => q.isError && q.data === undefined);
+  const status = listStatus(
+    {
+      isLoading: queries.some((q) => q.isLoading),
+      isError: failed,
+      data: failed ? undefined : flatArtifacts,
+    },
+    flatArtifacts.length === 0,
+  );
+  if (status === "loading") return <InlineLoading label="Loading artifacts..." />;
+  if (status === "empty") return null;
+
+  const ready = status === "ready";
 
   const dialogArtifacts: ArtifactEntry[] = selected
     ? flatArtifacts
@@ -63,36 +68,42 @@ export default function ArtifactList({ runId, groups }: ArtifactListProps) {
 
   return (
     <div data-testid="artifact-list" className="space-y-2">
-      <SectionHeading as="h4" expanded={expanded} onExpandedChange={setExpanded}>
+      <SectionHeading
+        as={headingAs}
+        expanded={ready ? expanded : undefined}
+        onExpandedChange={ready ? setExpanded : undefined}
+      >
         Artifacts
-        <Badge variant="secondary" className="ml-1 text-xs">
-          {flatArtifacts.length}
-        </Badge>
+        {ready && (
+          <Badge variant="secondary" className="ml-1 text-xs">
+            {flatArtifacts.length}
+          </Badge>
+        )}
       </SectionHeading>
 
-      {expanded && (
-        <ul data-testid="artifact-list-items" className="space-y-1">
-          {flatArtifacts.map((artifact, idx) => (
-            <li key={`${artifact.execId}-${artifact.name}-${idx}`}>
-              <Card
-                interactive
-                render={<button type="button" />}
-                onClick={() => {
-                  setSelected({ execId: artifact.execId, filename: artifact.name });
-                  setDialogOpen(true);
-                }}
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm"
-              >
-                <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
-                <TruncatedText>{artifact.nodeLabel}/{artifact.name}</TruncatedText>
-                <span className="ml-auto text-xs text-muted-foreground">
-                  {formatSize(artifact.size)}
-                </span>
-              </Card>
-            </li>
-          ))}
-        </ul>
-      )}
+      <ListState
+        status={status}
+        error="Failed to load artifacts."
+        errorTestId="artifact-list-error"
+        onRetry={() => Promise.all(queries.map((q) => q.refetch()))}
+      >
+        {expanded && (
+          <ul data-testid="artifact-list-items" className="space-y-1">
+            {flatArtifacts.map((artifact, idx) => (
+              <li key={`${artifact.execId}-${artifact.name}-${idx}`}>
+                <ArtifactRow
+                  label={`${artifact.nodeLabel}/${artifact.name}`}
+                  size={artifact.size}
+                  onOpen={() => {
+                    setSelected({ execId: artifact.execId, filename: artifact.name });
+                    setDialogOpen(true);
+                  }}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+      </ListState>
 
       <ArtifactViewerDialog
         runId={runId}

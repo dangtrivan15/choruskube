@@ -159,6 +159,7 @@ export default function HumanGatePanel({
           onConfirm={handleSubmit}
           isPending={signalMutation.isPending}
           readOnly={!canOperate}
+          headingAs="h3"
         />
       ) : (
         <>
@@ -171,7 +172,7 @@ export default function HumanGatePanel({
 
           {/* Required artifacts (new mode) or previous step output (legacy mode) */}
           {requiredArtifacts != null ? (
-            requiredArtifacts.length > 0 && <ArtifactList runId={runId} groups={requiredArtifacts} />
+            requiredArtifacts.length > 0 && <ArtifactList runId={runId} groups={requiredArtifacts} headingAs="h3" />
           ) : (
             predecessorOutputs.length > 0 && (
               <>
@@ -229,7 +230,7 @@ export default function HumanGatePanel({
                           </p>
                         )}
                         {pred.execId && (
-                          <ArtifactBrowser runId={runId} execId={pred.execId} />
+                          <ArtifactBrowser runId={runId} execId={pred.execId} headingAs="h3" />
                         )}
                       </div>
                     ))}
@@ -244,7 +245,7 @@ export default function HumanGatePanel({
           )}
 
           {/* Review history */}
-          <ReviewHistory runId={runId} loopGroup={loopGroup} />
+          <ReviewHistory runId={runId} loopGroup={loopGroup} headingAs="h3" />
 
           {/* Node result */}
           {nodeResult && (
