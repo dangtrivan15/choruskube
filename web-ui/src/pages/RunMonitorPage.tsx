@@ -50,10 +50,16 @@ function buildAttentionNode(run: RunResponse): AttentionNodeRef | null {
 
 export default function RunMonitorPage() {
   const { id } = useParams<{ id: string }>();
-  const { data: run, isLoading, isError, error, refetch } = useRun(id!);
+  useFullBleedMain();
+  // The route keeps this element mounted across ids, so the key is what lets a jump to another run
+  // re-read the page enter and start its panel, swap and drag state afresh.
+  return <RunMonitor key={id} id={id!} />;
+}
+
+function RunMonitor({ id }: { id: string }) {
+  const { data: run, isLoading, isError, error, refetch } = useRun(id);
   const { data: gateStamps } = useGateStamps(run?.id ?? "");
   useRunSubscription(id);
-  useFullBleedMain();
   const pageEnter = usePageEnter();
 
   const isMobile = useMobileBreakpoint();

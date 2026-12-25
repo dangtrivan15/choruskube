@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { render } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Routes, Route } from "react-router";
+import { MemoryRouter, Routes, Route, useNavigate } from "react-router";
+import type { NavigateFunction } from "react-router";
 import { ActivityFeedProvider } from "@/hooks/useActivityFeed";
 import { createTestQueryClient } from "@/__tests__/test-utils";
 import { ApiError } from "@/lib/api";
@@ -208,12 +209,20 @@ function makeStamp(status: GateStampResponse["status"]): GateStampResponse {
   };
 }
 
+// Navigates in place, as the command palette's `navigate("/runs/<id>")` does.
+let navigateInPlace: NavigateFunction = () => {};
+function CaptureNavigate() {
+  navigateInPlace = useNavigate();
+  return null;
+}
+
 function renderPage(initialPath = "/runs/run-1") {
   const queryClient = createTestQueryClient();
   return render(
     <QueryClientProvider client={queryClient}>
       <ActivityFeedProvider>
         <MemoryRouter initialEntries={[initialPath]}>
+          <CaptureNavigate />
           <Routes>
             <Route path="/runs/:id" element={<RunMonitorPage />} />
           </Routes>
@@ -386,6 +395,27 @@ describe("RunMonitorPage", () => {
       ),
     ).not.toThrow();
     expect(screen.getByTestId("rundag-stub")).toBeInTheDocument();
+  });
+
+  it("a keyboard jump to another run in place starts its page afresh: no rise, and the panel open", async () => {
+    const user = userEvent.setup();
+    mockRun = makeRun({ id: "run-1", graphSnapshot: makeSnapshot([{ id: "a", label: "step_one" }]) });
+    const { container } = renderPage("/runs/run-1");
+    const root = () => container.querySelector("[data-page-enter]");
+    expect(root()).toHaveAttribute("data-page-enter", "rise");
+    await user.click(screen.getByTestId("detail-panel-close-button"));
+    expect(screen.getByTestId("run-node-panel")).not.toHaveAttribute("data-open");
+
+    mockKeyboard = true;
+    mockRun = makeRun({ id: "run-2", graphSnapshot: makeSnapshot([{ id: "b", label: "step_two" }]) });
+    act(() => {
+      void navigateInPlace("/runs/run-2");
+    });
+
+    expect(screen.getByTestId("rundag-stub")).toHaveAttribute("data-viewport-key", "run-2");
+    expect(root()).toHaveAttribute("data-page-enter", "instant");
+    expect(screen.getByTestId("run-node-panel")).toHaveAttribute("data-open");
+    expect(screen.queryByTestId("detail-panel-open-button")).not.toBeInTheDocument();
   });
 
   it("the page rises on a pointer visit and is instant after a key", () => {
