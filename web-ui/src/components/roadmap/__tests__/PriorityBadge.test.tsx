@@ -21,6 +21,18 @@ describe("PriorityBadge", () => {
     },
   );
 
+  it("(guard: every other caller keeps its tooltip) names its priority in a native title by default", () => {
+    render(<PriorityBadge priority="high" />);
+    expect(screen.getByTestId("priority-badge-high")).toHaveAttribute("title", "High priority");
+  });
+
+  it("title={null} drops the native tooltip and keeps the badge", () => {
+    render(<PriorityBadge priority="high" title={null} />);
+    const badge = screen.getByTestId("priority-badge-high");
+    expect(badge).not.toHaveAttribute("title");
+    expect(badge).toHaveTextContent("High");
+  });
+
   it("uses an explicit data-testid when provided", () => {
     render(<PriorityBadge priority="high" data-testid="custom-priority" />);
     expect(screen.getByTestId("custom-priority")).toHaveTextContent("High");

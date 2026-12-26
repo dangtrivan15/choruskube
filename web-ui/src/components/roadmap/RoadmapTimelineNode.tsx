@@ -98,7 +98,7 @@ function EpicLaneNode({ data }: NodeProps<TimelineEpicLaneNodeType>) {
       <Tooltip>
         <TooltipTrigger
           render={
-            // The Tooltip is the one preview; a native `title` would show a second.
+            // The Tooltip is the one preview; a native `title` here or on a badge would show a second.
             <div
               data-testid="roadmap-timeline-epic-lane"
               data-label={data.title}
@@ -123,14 +123,20 @@ function EpicLaneNode({ data }: NodeProps<TimelineEpicLaneNodeType>) {
             <span className="truncate text-sm font-medium">{data.title}</span>
           </span>
           <span className="flex flex-wrap items-center gap-1">
-            <PriorityBadge priority={data.priority} size="compact" data-testid="roadmap-timeline-epic-priority-badge" />
+            <PriorityBadge
+              priority={data.priority}
+              size="compact"
+              title={null}
+              data-testid="roadmap-timeline-epic-priority-badge"
+            />
             <ReadinessBadge
               readiness={data.blocked ? "BLOCKED" : null}
               size="compact"
+              title={null}
               data-testid="roadmap-timeline-epic-blocked-badge"
             />
             {data.stalled && (
-              <StalledBadge stalled size="compact" data-testid="roadmap-timeline-epic-stalled-badge" />
+              <StalledBadge stalled size="compact" title={null} data-testid="roadmap-timeline-epic-stalled-badge" />
             )}
           </span>
         </TooltipTrigger>
@@ -187,14 +193,20 @@ function StoryNode({ data }: NodeProps<TimelineStoryNodeType>) {
           <span className="truncate">{data.title}</span>
         </span>
         <span className="flex flex-wrap items-center gap-1">
-          <PriorityBadge priority={data.priority} size="compact" data-testid="roadmap-timeline-story-priority-badge" />
+          <PriorityBadge
+            priority={data.priority}
+            size="compact"
+            title={null}
+            data-testid="roadmap-timeline-story-priority-badge"
+          />
           <ReadinessBadge
             readiness={data.blocked ? "BLOCKED" : null}
             size="compact"
+            title={null}
             data-testid="roadmap-timeline-story-blocked-badge"
           />
           {data.stalled && (
-            <StalledBadge stalled size="compact" data-testid="roadmap-timeline-story-stalled-badge" />
+            <StalledBadge stalled size="compact" title={null} data-testid="roadmap-timeline-story-stalled-badge" />
           )}
         </span>
       </TooltipTrigger>

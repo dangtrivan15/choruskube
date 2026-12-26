@@ -1269,7 +1269,10 @@ describe("RoadmapTimeline", () => {
         [lane, "bg-tint-status-info", "border-status-info"],
         [marker, "bg-well", "border-status-neutral"],
       ] as const) {
+        // Priority, Blocked and Stalled all show here, and none adds a native tooltip over the preview.
+        expect(tile.querySelectorAll("[data-testid$='-badge']")).toHaveLength(3);
         expect(tile).not.toHaveAttribute("title");
+        expect(tile.querySelectorAll("[title]")).toHaveLength(0);
         expect(tile).toHaveClass(fill, "border", edge);
         expect(tile).not.toHaveClass("border-2", "shadow-sm");
         expect([...tile.classList].filter((c) => c.startsWith("border"))).toEqual(["border", edge]);

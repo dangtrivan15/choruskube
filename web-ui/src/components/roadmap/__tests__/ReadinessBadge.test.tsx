@@ -19,6 +19,17 @@ describe("ReadinessBadge", () => {
     expect(screen.getByTestId("badge")).toHaveTextContent("Blocked");
   });
 
+  it("(guard: every other caller keeps its tooltip) says why in a native title by default", () => {
+    renderWithProviders(<ReadinessBadge readiness="BLOCKED" data-testid="badge" />);
+    expect(screen.getByTestId("badge")).toHaveAttribute("title", "Blocked by an unfinished dependency");
+  });
+
+  it("title={null} drops the native tooltip and keeps the badge", () => {
+    renderWithProviders(<ReadinessBadge readiness="BLOCKED" title={null} data-testid="badge" />);
+    expect(screen.getByTestId("badge")).not.toHaveAttribute("title");
+    expect(screen.getByTestId("badge")).toHaveTextContent("Blocked");
+  });
+
   it("forwards data-testid", () => {
     renderWithProviders(<ReadinessBadge readiness="BLOCKED" data-testid="my-readiness-badge" />);
     expect(screen.getByTestId("my-readiness-badge")).toBeInTheDocument();
