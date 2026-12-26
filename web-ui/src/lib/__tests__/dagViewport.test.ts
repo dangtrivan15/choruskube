@@ -5,6 +5,7 @@ import {
   MIN_ZOOM,
   FIT_MAX_ZOOM,
   COMPACT_ZOOM,
+  flowFitPadding,
   type Rect,
 } from "../dagViewport";
 
@@ -158,6 +159,13 @@ describe("computeInitialViewport insetRight", () => {
     const focus: Rect = { x: 900, y: 400, w: 160, h: 64 };
     const input = { width: 390, height: 844, graph: wide, focus, compact: true };
     expect(computeInitialViewport({ ...input, insetRight: 200 })).toEqual(computeInitialViewport(input));
+  });
+});
+
+describe("flowFitPadding", () => {
+  it("the fit padding leaves the panel's side clear", () => {
+    expect(flowFitPadding(358)).toEqual({ top: "24px", right: "382px", bottom: "24px", left: "24px" });
+    expect(flowFitPadding().right).toBe("24px");
   });
 });
 

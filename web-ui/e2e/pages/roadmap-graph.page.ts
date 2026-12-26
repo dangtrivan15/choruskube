@@ -11,9 +11,16 @@ export class RoadmapGraphPage {
   readonly page: Page;
 
   readonly heading: Locator;
+  readonly trail: Locator;
+  /** The trail's Epic crumb: the way back to the Epic's page. */
   readonly backToEpicLink: Locator;
   readonly graphContainer: Locator;
   readonly nodes: Locator;
+
+  readonly panel: Locator;
+  readonly panelEmpty: Locator;
+  readonly panelEmptyItems: Locator;
+  readonly panelOpenButton: Locator;
 
   /** Shared Roadmap header control — ticket type, view types, and the Graph action. */
   readonly viewControls: RoadmapViewControls;
@@ -25,6 +32,8 @@ export class RoadmapGraphPage {
   readonly detailStatus: Locator;
   readonly detailDescription: Locator;
   readonly detailClose: Locator;
+  readonly detailProperties: Locator;
+  readonly detailOpenLink: Locator;
   readonly taskRunHistoryList: Locator;
 
   readonly blockingDependencies: Locator;
@@ -53,9 +62,15 @@ export class RoadmapGraphPage {
     this.page = page;
 
     this.heading = page.getByTestId("roadmap-graph-heading");
-    this.backToEpicLink = page.getByRole("link", { name: "Back to Epic" });
+    this.trail = page.getByTestId("roadmap-breadcrumb");
+    this.backToEpicLink = page.getByTestId("roadmap-breadcrumb-epic");
     this.graphContainer = page.getByTestId("roadmap-graph-container");
     this.nodes = page.getByTestId("roadmap-graph-node");
+
+    this.panel = page.getByTestId("roadmap-graph-panel");
+    this.panelEmpty = page.getByTestId("roadmap-graph-panel-empty");
+    this.panelEmptyItems = page.getByTestId("roadmap-graph-panel-empty-item");
+    this.panelOpenButton = page.getByTestId("roadmap-graph-panel-open-button");
 
     this.viewControls = new RoadmapViewControls(page);
     this.boardViewLink = this.viewControls.view("board");
@@ -66,6 +81,8 @@ export class RoadmapGraphPage {
     this.detailStatus = page.getByTestId("roadmap-detail-status");
     this.detailDescription = page.getByTestId("roadmap-detail-description");
     this.detailClose = page.getByTestId("roadmap-graph-detail-close");
+    this.detailProperties = page.getByTestId("roadmap-detail-properties");
+    this.detailOpenLink = page.getByTestId("roadmap-detail-open-link");
     this.taskRunHistoryList = page.getByTestId("task-run-history-list");
 
     this.blockingDependencies = page.getByTestId("roadmap-blocking-dependencies");
@@ -100,6 +117,7 @@ export class RoadmapGraphPage {
     await this.page.goto(`/roadmap/epics/${epicId}/graph`);
     await expect(this.heading).toBeVisible({ timeout: 15_000 });
     await expect(this.graphContainer).toHaveAttribute("data-elk-ready", "true", { timeout: 15_000 });
+    await expect(this.graphContainer).toHaveAttribute("data-viewport-ready", "true", { timeout: 15_000 });
   }
 
   /** Locates a graph node by its raw title (matches RoadmapGraphNode's `data-label`). */

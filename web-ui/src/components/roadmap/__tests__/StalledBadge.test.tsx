@@ -16,6 +16,12 @@ describe("StalledBadge", () => {
     expect(screen.getByTestId("badge").querySelector("svg")).toBeInTheDocument();
   });
 
+  it("title={null} drops the native tooltip and keeps the badge", () => {
+    renderWithProviders(<StalledBadge stalled title={null} data-testid="badge" />);
+    expect(screen.getByTestId("badge")).not.toHaveAttribute("title");
+    expect(screen.getByTestId("badge")).toHaveTextContent("Stalled");
+  });
+
   it("forwards data-testid", () => {
     renderWithProviders(<StalledBadge stalled data-testid="my-stalled-badge" />);
     expect(screen.getByTestId("my-stalled-badge")).toBeInTheDocument();

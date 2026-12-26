@@ -1,9 +1,29 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from "vitest";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ComponentType, CSSProperties } from "react";
+import type { ComponentType, CSSProperties, ReactNode } from "react";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import type { ExternalBlockerRef, RoadmapGraphSnapshot, TaskResponse } from "@/lib/types";
+import { flowFitPadding, PAD } from "@/lib/dagViewport";
+import { installInputModality } from "@/lib/inputModality";
+import { VIEWPORT_DURATION_MS, VIEWPORT_EASE } from "@/lib/motion";
+
+// Input modality is module state, recorded only once installed; the reveal reads it.
+installInputModality();
+
+// The latest props each canvas piece received, so a test can check what RoadmapGraph hands them,
+// and the store the canvas reads: a 1216×570 pane at 100%.
+const flowProbe = vi.hoisted(() => ({
+  flow: null as Record<string, unknown> | null,
+  controls: null as Record<string, unknown> | null,
+  controller: null as Record<string, unknown> | null,
+  background: vi.fn(),
+  store: { width: 1216, height: 570, transform: [0, 0, 1] as [number, number, number] },
+}));
+// The canvas's flow helpers, asserted against directly. Referenced only at render time, so they are
+// initialised by then although vi.mock's factory is hoisted above them.
+const setViewportMock = vi.fn();
+const getNodesBoundsMock = vi.fn();
 
 // Mock @xyflow/react — real ReactFlow attaches d3-zoom/d3-drag pointer
 // handlers to the pane that crash happy-dom on pointerdown (no window on
@@ -17,15 +37,11 @@ import type { ExternalBlockerRef, RoadmapGraphSnapshot, TaskResponse } from "@/l
 // is replaced.
 vi.mock("@xyflow/react", () => {
   return {
-    ReactFlow: ({
-      nodes,
-      edges,
-      nodeTypes,
-      edgeTypes,
-      onNodeClick,
-      onPaneClick,
-    }: {
-      nodes: { id: string; type: string; data: unknown }[];
+    ReactFlowProvider: ({ children }: { children?: ReactNode }) => children,
+    useReactFlow: () => ({ setViewport: setViewportMock, getNodesBounds: getNodesBoundsMock }),
+    useStoreApi: () => ({ getState: () => flowProbe.store }),
+    ReactFlow: (props: {
+      nodes: { id: string; type: string; data: unknown; selected?: boolean }[];
       edges: {
         id: string;
         type: string;
@@ -51,50 +67,65 @@ vi.mock("@xyflow/react", () => {
       >;
       onNodeClick?: (event: unknown, node: { id: string }) => void;
       onPaneClick?: () => void;
-    }) => (
-      <div data-testid="mock-react-flow-pane" onClick={() => onPaneClick?.()}>
-        {nodes.map((n) => {
-          const Comp = nodeTypes[n.type];
-          return (
-            <div
-              key={n.id}
-              data-testid={`mock-node-${n.id}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onNodeClick?.(e, n);
-              }}
-            >
-              <Comp id={n.id} data={n.data} selected={false} />
-            </div>
-          );
-        })}
-        {edges.map((e) => {
-          const Comp = edgeTypes[e.type];
-          return (
-            <div
-              key={e.id}
-              data-testid={`mock-edge-${e.id}`}
-              data-source={e.source}
-              data-target={e.target}
-              data-source-handle={e.sourceHandle}
-              data-target-handle={e.targetHandle}
-            >
-              <Comp
-                id={e.id}
-                data={e.data}
-                markerEnd={e.markerEnd}
-                sourceX={0}
-                sourceY={0}
-                targetX={100}
-                targetY={100}
-              />
-            </div>
-          );
-        })}
-      </div>
-    ),
-    Controls: () => null,
-    Background: () => null,
+      children?: ReactNode;
+    }) => {
+      flowProbe.flow = props;
+      const { nodes, edges, nodeTypes, edgeTypes, onNodeClick, onPaneClick, children } = props;
+      return (
+        <div data-testid="mock-react-flow-pane" onClick={() => onPaneClick?.()}>
+          {nodes.map((n) => {
+            const Comp = nodeTypes[n.type];
+            return (
+              <div
+                key={n.id}
+                className="react-flow__node"
+                data-id={n.id}
+                tabIndex={0}
+                data-testid={`mock-node-${n.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onNodeClick?.(e, n);
+                }}
+              >
+                <Comp id={n.id} data={n.data} selected={n.selected ?? false} />
+              </div>
+            );
+          })}
+          {edges.map((e) => {
+            const Comp = edgeTypes[e.type];
+            return (
+              <div
+                key={e.id}
+                data-testid={`mock-edge-${e.id}`}
+                data-source={e.source}
+                data-target={e.target}
+                data-source-handle={e.sourceHandle}
+                data-target-handle={e.targetHandle}
+              >
+                <Comp
+                  id={e.id}
+                  data={e.data}
+                  markerEnd={e.markerEnd}
+                  sourceX={0}
+                  sourceY={0}
+                  targetX={100}
+                  targetY={100}
+                />
+              </div>
+            );
+          })}
+          {children}
+        </div>
+      );
+    },
+    Controls: (props: Record<string, unknown>) => {
+      flowProbe.controls = props;
+      return null;
+    },
+    Background: (props: Record<string, unknown>) => {
+      flowProbe.background(props);
+      return null;
+    },
     MarkerType: { ArrowClosed: "arrowclosed" },
     BaseEdge: ({
       id,
@@ -121,6 +152,20 @@ vi.mock("@xyflow/react", () => {
     ),
     Position: { Top: "top", Bottom: "bottom", Left: "left", Right: "right" },
   };
+});
+
+// The controller reads React Flow's store, which the mock above doesn't provide, and has its own
+// unit test. This stub records its props and reports an apply once per key, like the real one.
+vi.mock("@/components/runs/DagViewportController", async () => {
+  const { useEffect } = await import("react");
+  function StubViewportController(props: { resetKey: string; onApplied: (key: string) => void }) {
+    flowProbe.controller = props;
+    const { resetKey, onApplied } = props;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    useEffect(() => onApplied(resetKey), [resetKey]);
+    return null;
+  }
+  return { default: StubViewportController };
 });
 
 import RoadmapGraph from "@/components/roadmap/RoadmapGraph";
@@ -223,6 +268,15 @@ function makeSnapshot(overrides: Partial<RoadmapGraphSnapshot> = {}): RoadmapGra
 
 beforeEach(() => {
   vi.clearAllMocks();
+  flowProbe.flow = null;
+  flowProbe.controls = null;
+  flowProbe.controller = null;
+  flowProbe.store.transform = [0, 0, 1];
+  setViewportMock.mockReset();
+  setViewportMock.mockResolvedValue(true);
+  getNodesBoundsMock.mockReset();
+  getNodesBoundsMock.mockReturnValue({ x: 300, y: 200, width: 176, height: 80 });
+  fireEvent.pointerDown(document);
 });
 
 async function waitForGraphReady() {
@@ -587,5 +641,223 @@ describe("RoadmapGraph", () => {
     // start hidden — only the Story node itself (marked collapsed) is visible.
     expect(screen.queryByText("Big task 0")).not.toBeInTheDocument();
     expect(screen.getByTestId("mock-node-story-1").querySelector('[data-collapsed="true"]')).toBeTruthy();
+  });
+
+  describe("a Story past the collapse threshold", () => {
+    // Ten Tasks under Story 1; `blocked` marks which are blocked.
+    function bigStory(blocked: (i: number) => boolean, storyReadiness: "READY" | "BLOCKED" = "READY") {
+      const base = makeSnapshot();
+      return makeSnapshot({
+        stories: base.stories.map((s) => (s.id === "story-1" ? { ...s, readiness: storyReadiness } : s)),
+        tasks: Array.from({ length: 10 }, (_, i) => ({
+          ...base.tasks[0],
+          id: `task-big-${i}`,
+          title: `Big task ${i}`,
+          readiness: blocked(i) ? ("BLOCKED" as const) : ("READY" as const),
+        })),
+      });
+    }
+
+    it("stays open when it holds a Task the panel lists as blocked", async () => {
+      renderWithProviders(<RoadmapGraph snapshot={bigStory((i) => i === 6)} onNodeSelect={vi.fn()} />);
+      await waitForGraphReady();
+
+      expect(screen.getByTestId("mock-node-story-1").querySelector('[data-collapsed="false"]')).toBeTruthy();
+      expect(screen.getByTestId("mock-node-task-big-6")).toBeInTheDocument();
+    });
+
+    it("(guard: a blocked Story's own Tasks are not listed) still collapses when the Story itself is blocked", async () => {
+      renderWithProviders(<RoadmapGraph snapshot={bigStory((i) => i === 6, "BLOCKED")} onNodeSelect={vi.fn()} />);
+      await waitForGraphReady();
+
+      expect(screen.getByTestId("mock-node-story-1").querySelector('[data-collapsed="true"]')).toBeTruthy();
+      expect(screen.queryByTestId("mock-node-task-big-6")).not.toBeInTheDocument();
+    });
+  });
+
+  it("a selected node inside a collapsed branch rings its nearest shown ancestor", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<RoadmapGraph snapshot={makeSnapshot()} onNodeSelect={vi.fn()} selectedId="task-1" />);
+    await waitForGraphReady();
+    const ringed = () =>
+      screen.getAllByTestId("roadmap-graph-node").filter((n) => n.getAttribute("data-selected") === "true");
+
+    await user.click(screen.getByTestId("mock-node-story-1").querySelector('[data-testid="roadmap-graph-node-toggle-collapse"]')!);
+    await waitFor(() => expect(screen.queryByTestId("mock-node-task-1")).not.toBeInTheDocument());
+    expect(ringed().map((n) => n.getAttribute("data-label"))).toEqual(["Dark theme toggle"]);
+
+    await user.click(screen.getByTestId("mock-node-epic-1").querySelector('[data-testid="roadmap-graph-node-toggle-collapse"]')!);
+    await waitFor(() => expect(screen.queryByTestId("mock-node-story-1")).not.toBeInTheDocument());
+    expect(ringed().map((n) => n.getAttribute("data-label"))).toEqual(["Add dark mode"]);
+  });
+
+  it("the selected node is ringed", async () => {
+    renderWithProviders(<RoadmapGraph snapshot={makeSnapshot()} onNodeSelect={vi.fn()} selectedId="task-1" />);
+    await waitForGraphReady();
+
+    const nodes = screen.getAllByTestId("roadmap-graph-node");
+    const ringed = nodes.filter((n) => n.getAttribute("data-selected") === "true");
+    expect(ringed).toHaveLength(1);
+    expect(screen.getByTestId("mock-node-task-1").querySelector('[data-testid="roadmap-graph-node"]')).toBe(ringed[0]);
+    expect(nodes.filter((n) => n.getAttribute("data-selected") === "false")).toHaveLength(nodes.length - 1);
+  });
+
+  it("the viewport comes from the shared controller, clear of the panel", async () => {
+    renderWithProviders(
+      <RoadmapGraph snapshot={makeSnapshot()} onNodeSelect={vi.fn()} insetRight={358} compact focusNodeId="story-2" animateRefit />,
+    );
+    await waitForGraphReady();
+
+    expect(flowProbe.controller).toMatchObject({
+      resetKey: "epic-1",
+      insetRight: 358,
+      compact: true,
+      focusNodeId: "story-2",
+      animateRefit: true,
+    });
+    expect(flowProbe.flow).not.toHaveProperty("fitView");
+    expect(flowProbe.flow).not.toHaveProperty("fitViewOptions");
+    expect(flowProbe.flow).toMatchObject({ minZoom: 0.25, maxZoom: 2 });
+  });
+
+  it("the container reports when its viewport is applied", async () => {
+    renderWithProviders(<RoadmapGraph snapshot={makeSnapshot()} onNodeSelect={vi.fn()} />);
+    await waitForGraphReady();
+
+    expect(screen.getByTestId("roadmap-graph-container")).toHaveAttribute("data-viewport-ready", "true");
+  });
+
+  it("the zoom controls' fit is capped and clear of the panel", async () => {
+    renderWithProviders(<RoadmapGraph snapshot={makeSnapshot()} onNodeSelect={vi.fn()} insetRight={358} />);
+    await waitForGraphReady();
+
+    expect(flowProbe.controls?.fitViewOptions).toEqual({ padding: flowFitPadding(358), maxZoom: 1 });
+  });
+
+  it("a pan or a zoom control stops the viewport following the panel", async () => {
+    renderWithProviders(<RoadmapGraph snapshot={makeSnapshot()} onNodeSelect={vi.fn()} />);
+    await waitForGraphReady();
+    const moved = flowProbe.controller?.userMovedRef as { current: boolean };
+
+    (flowProbe.flow?.onMove as (e: unknown) => void)(null);
+    expect(moved.current).toBe(false);
+    (flowProbe.flow?.onMove as (e: unknown) => void)(new Event("wheel"));
+    expect(moved.current).toBe(true);
+
+    for (const handler of ["onZoomIn", "onZoomOut", "onFitView"]) {
+      moved.current = false;
+      (flowProbe.controls?.[handler] as () => void)();
+      expect(moved.current).toBe(true);
+    }
+  });
+
+  describe("focus reveal beside the floating panel", () => {
+    const INSTANT = { duration: 0, ease: VIEWPORT_EASE };
+    const userMoved = () => (flowProbe.controller?.userMovedRef as { current: boolean }).current;
+    function keyboardFocus(el: HTMLElement) {
+      fireEvent.keyDown(document.body, { key: "Tab" });
+      act(() => el.focus());
+    }
+    // Task 2's box ends at screen 1176, under the panel that covers the pane's right 358px.
+    async function renderBesidePanel(props: { compact?: boolean } = {}) {
+      getNodesBoundsMock.mockImplementation((ids: string[]) =>
+        ids[0] === "task-2" ? { x: 1000, y: 200, width: 176, height: 80 } : { x: 300, y: 200, width: 176, height: 80 },
+      );
+      renderWithProviders(<RoadmapGraph snapshot={makeSnapshot()} onNodeSelect={vi.fn()} insetRight={358} {...props} />);
+      await waitForGraphReady();
+      await waitFor(() => expect(screen.getByTestId("roadmap-graph-container")).toHaveAttribute("data-viewport-ready", "true"));
+    }
+
+    it("a node the keyboard reaches under the panel moves clear of it at once, and the panel refit stops", async () => {
+      await renderBesidePanel();
+      // React Flow's own pan counts any overlap with the pane as shown and ignores the panel, so it stays off.
+      expect(flowProbe.flow).toMatchObject({ autoPanOnNodeFocus: false });
+
+      keyboardFocus(screen.getByTestId("mock-node-task-2"));
+
+      expect(setViewportMock).toHaveBeenCalledTimes(1);
+      expect(setViewportMock).toHaveBeenCalledWith({ x: 1216 - 358 - PAD - 1176, y: 0, zoom: 1 }, INSTANT);
+      // The controller's refit beside the panel would otherwise put the node back under it.
+      expect(userMoved()).toBe(true);
+    });
+
+    it("a control inside a node brings its node clear", async () => {
+      getNodesBoundsMock.mockReturnValue({ x: 1000, y: 200, width: 176, height: 80 });
+      renderWithProviders(<RoadmapGraph snapshot={makeSnapshot()} onNodeSelect={vi.fn()} insetRight={358} />);
+      await waitForGraphReady();
+
+      keyboardFocus(screen.getByTestId("mock-node-story-1").querySelector<HTMLElement>('[data-testid="roadmap-graph-node-toggle-collapse"]')!);
+
+      expect(getNodesBoundsMock).toHaveBeenLastCalledWith(["story-1"]);
+      expect(setViewportMock).toHaveBeenCalledWith({ x: 1216 - 358 - PAD - 1176, y: 0, zoom: 1 }, INSTANT);
+    });
+
+    describe("without a key", () => {
+      let nowSpy: MockInstance<() => number> | undefined;
+      afterEach(() => nowSpy?.mockRestore());
+
+      it("a focus with no recent press, as from a script or assistive technology, reveals too, eased", async () => {
+        await renderBesidePanel();
+        // The last input, the pointerdown before each test, is now 2s old.
+        const later = Date.now() + 2000;
+        nowSpy = vi.spyOn(Date, "now").mockReturnValue(later);
+
+        act(() => screen.getByTestId("mock-node-task-2").focus());
+
+        expect(setViewportMock).toHaveBeenCalledWith(
+          { x: 1216 - 358 - PAD - 1176, y: 0, zoom: 1 },
+          { duration: VIEWPORT_DURATION_MS, ease: VIEWPORT_EASE },
+        );
+      });
+    });
+
+    it("(guard: a click places its own node) a focus right after a pointerdown does not move the view", async () => {
+      await renderBesidePanel();
+
+      fireEvent.pointerDown(screen.getByTestId("mock-node-task-2"));
+      act(() => screen.getByTestId("mock-node-task-2").focus());
+
+      expect(setViewportMock).not.toHaveBeenCalled();
+      expect(userMoved()).toBe(false);
+    });
+
+    it("(guard: a node already clear stays put) focusing a node in the clear area moves nothing and keeps the refit", async () => {
+      await renderBesidePanel();
+
+      keyboardFocus(screen.getByTestId("mock-node-task-1"));
+
+      expect(setViewportMock).not.toHaveBeenCalled();
+      expect(userMoved()).toBe(false);
+    });
+
+    it("(guard: phones keep React Flow's own pan) on a phone focus never moves the view here", async () => {
+      await renderBesidePanel({ compact: true });
+
+      keyboardFocus(screen.getByTestId("mock-node-task-2"));
+
+      expect(flowProbe.flow?.autoPanOnNodeFocus).not.toBe(false);
+      expect(setViewportMock).not.toHaveBeenCalled();
+    });
+  });
+
+  it("edges stay out of the tab order off phones, and phones keep React Flow's default", async () => {
+    const { unmount } = renderWithProviders(<RoadmapGraph snapshot={makeSnapshot()} onNodeSelect={vi.fn()} />);
+    await waitForGraphReady();
+    expect(flowProbe.flow).toMatchObject({ edgesFocusable: false });
+    unmount();
+
+    renderWithProviders(<RoadmapGraph snapshot={makeSnapshot()} onNodeSelect={vi.fn()} compact />);
+    await waitForGraphReady();
+    expect(flowProbe.flow).toMatchObject({ edgesFocusable: true });
+  });
+
+  it("the canvas draws no dot grid and no legend of its own", async () => {
+    renderWithProviders(<RoadmapGraph snapshot={makeSnapshot()} onNodeSelect={vi.fn()} />);
+    await waitForGraphReady();
+
+    expect(flowProbe.background).not.toHaveBeenCalled();
+    expect(
+      screen.getByTestId("roadmap-graph-container").querySelector('[data-testid="roadmap-graph-legend"]'),
+    ).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { ExternalLink, X } from "lucide-react";
+import { X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,6 +12,8 @@ import {
 } from "@/components/ui/select";
 import EmptyState from "@/components/ui/EmptyState";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
+import { MetaLine } from "@/components/ui/MetaLine";
+import { Property, PropertyList } from "@/components/ui/PropertyList";
 import TaskRunHistoryList from "@/components/roadmap/TaskRunHistoryList";
 import BlockingChainSection from "@/components/roadmap/BlockingChainSection";
 import CrossEpicBlockerPicker from "@/components/roadmap/CrossEpicBlockerPicker";
@@ -19,9 +21,14 @@ import ReadinessBadge from "@/components/roadmap/ReadinessBadge";
 import StageBadge from "@/components/roadmap/StageBadge";
 import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import PriorityBadge from "@/components/roadmap/PriorityBadge";
+import MilestoneBadge from "@/components/roadmap/MilestoneBadge";
+import TargetDateField from "@/components/roadmap/TargetDateField";
 import { useCreateDependency, useDeleteDependency } from "@/hooks/useDependencies";
 import { useBlockingChain } from "@/hooks/useBlockingChain";
+import { priorityMeta } from "@/lib/priorityMeta";
 import { roadmapLevelMeta } from "@/lib/roadmapLevel";
+import { storyRunFact } from "@/lib/storyRuns";
+import { cn } from "@/lib/utils";
 import type {
   EpicResponse,
   StoryResponse,
@@ -90,16 +97,16 @@ function ExternalBlockerGroup({
       <ul className="flex flex-wrap gap-2">
         {blockers.map((blocker) => (
           <li
+            className="min-w-0"
             key={`${blocker.itemType}-${blocker.itemId}-${blocker.internalItemId}-${blocker.direction}`}
           >
             <Link
               to={`/roadmap/epics/${blocker.epicId}`}
               data-testid="roadmap-external-blocker-badge"
-              className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+              className="text-xs text-primary wrap-anywhere hover:underline"
               title={`${blocker.title} (${blocker.epicTitle})`}
             >
-              <ExternalLink className="size-3" />
-              {blocker.title}
+              {blocker.title}{" "}
               <span className="text-muted-foreground">in {blocker.epicTitle}</span>
             </Link>
           </li>
@@ -122,7 +129,7 @@ function ExternalBlockersSection({ blockers }: { blockers: ExternalBlockerRef[] 
   const blockingUs = blockers.filter((b) => b.direction === "BLOCKING");
   const weBlock = blockers.filter((b) => b.direction === "BLOCKED");
   return (
-    <div data-testid="roadmap-external-blockers" className="pt-3 space-y-2">
+    <div data-testid="roadmap-external-blockers" className="space-y-2">
       {blockingUs.length > 0 && (
         <ExternalBlockerGroup heading="Blocked by (other Epics)" blockers={blockingUs} />
       )}
@@ -167,6 +174,9 @@ function BlockingDependenciesSection({
     (i) => i.id !== itemId && !alreadyBlockedByIds.has(i.id),
   );
 
+  // The trigger shows the item's label only when the Root knows it; without `items` it shows the id.
+  const pickerItems = pickerOptions.map((o) => ({ value: o.id, label: `${o.title} (${o.itemType})` }));
+
   function titleFor(id: string): string {
     return blockableItems.find((i) => i.id === id)?.title ?? id;
   }
@@ -186,16 +196,21 @@ function BlockingDependenciesSection({
   }
 
   return (
-    <div data-testid="roadmap-blocking-dependencies" className="pt-3 space-y-2">
+    <div data-testid="roadmap-blocking-dependencies" className="space-y-2">
       <SectionHeading as="h3">Blocked by</SectionHeading>
       {blockedByEdges.length === 0 ? (
         <EmptyState variant="inline" title="No blocking dependencies." />
       ) : (
         <ul className="flex flex-wrap gap-2">
           {blockedByEdges.map((edge) => (
-            <li key={edge.id}>
-              <Badge variant="outline" data-testid="roadmap-blocking-dependency-badge" className="gap-1">
-                {titleFor(edge.blockingItemId)}
+            <li key={edge.id} className="min-w-0 max-w-full">
+              <Badge
+                variant="outline"
+                data-testid="roadmap-blocking-dependency-badge"
+                className="max-w-full shrink gap-1"
+                title={titleFor(edge.blockingItemId)}
+              >
+                <span className="min-w-0 truncate">{titleFor(edge.blockingItemId)}</span>
                 <Button
                   type="button"
                   variant="ghost"
@@ -215,16 +230,17 @@ function BlockingDependenciesSection({
       )}
 
       {pickerOptions.length > 0 && (
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <Select
             value={selectedBlockerId}
+            items={pickerItems}
             onValueChange={(v) => setSelectedBlockerId(v ?? "")}
           >
             <SelectTrigger
               data-testid="roadmap-add-blocker-select"
               aria-label="Add blocking dependency"
               size="sm"
-              className="w-auto"
+              className="min-w-0 flex-1"
             >
               <SelectValue placeholder="Select an item…" />
             </SelectTrigger>
@@ -239,6 +255,7 @@ function BlockingDependenciesSection({
           <Button
             type="button"
             size="sm"
+            className="shrink-0"
             data-testid="roadmap-add-blocker-submit"
             disabled={!selectedBlockerId || createDependency.isPending}
             onClick={handleAdd}
@@ -279,60 +296,74 @@ export default function RoadmapGraphDetailPanel({
     itemType !== "epic" && item.readiness === "BLOCKED",
   );
 
+  const meta = roadmapLevelMeta(itemType);
+  const task = detail.itemType === "task" ? detail.item : null;
+  const blocked = detail.itemType !== "epic" && detail.item.readiness === "BLOCKED";
+  const href =
+    detail.itemType === "epic"
+      ? `/roadmap/epics/${detail.item.id}`
+      : detail.itemType === "story"
+        ? `/roadmap/epics/${detail.item.epicId}/stories/${detail.item.id}`
+        : `/tasks/${detail.item.id}`;
+
+  const fields = [];
+  if (priorityMeta(item.priority)) {
+    fields.push(
+      <Property key="priority" label="Priority">
+        <PriorityBadge priority={item.priority} data-testid="roadmap-detail-priority-badge" />
+      </Property>,
+    );
+  }
+  if (detail.itemType !== "task" && detail.item.targetDate) {
+    fields.push(
+      <Property key="target-date" label="Target date">
+        <TargetDateField value={detail.item.targetDate} readOnly testId="roadmap-detail-target-date" />
+      </Property>,
+    );
+  }
+  if (detail.itemType === "epic" && detail.item.milestone) {
+    fields.push(
+      <Property key="milestone" label="Milestone">
+        <MilestoneBadge milestone={detail.item.milestone} className="max-w-full" data-testid="roadmap-detail-milestone-badge" />
+      </Property>,
+    );
+  }
+
   return (
-    <div data-testid="roadmap-detail-panel" className="p-4 space-y-4">
-      <div className="space-y-2">
+    <div data-testid="roadmap-detail-panel" className="space-y-5">
+      {/* The floating panel's ✕ sits over the header's top-right. */}
+      <header className="space-y-2 pr-9">
         <span
           data-testid="roadmap-detail-item-type"
-          className={sectionHeadingVariants()}
+          className={cn(sectionHeadingVariants(), "flex items-center gap-1.5")}
         >
-          {roadmapLevelMeta(itemType).label}
+          <meta.Icon aria-hidden className={cn("size-3.5 shrink-0", meta.textClass)} />
+          {meta.label}
         </span>
-        <h2 data-testid="roadmap-detail-title" className="text-lg font-semibold break-words">
+        <h2
+          data-testid="roadmap-detail-title"
+          tabIndex={-1}
+          className="text-base font-[650] leading-snug wrap-anywhere"
+        >
           {item.title}
         </h2>
-        <div data-testid="roadmap-detail-status" className="flex items-center gap-2">
+        <MetaLine data-testid="roadmap-detail-status">
           {detail.itemType === "task" ? (
-            <TaskStatusBadge status={detail.item.status} storyRun={detail.item.storyRun} />
+            <TaskStatusBadge status={detail.item.status} />
           ) : (
             <StageBadge stage={detail.item.stage} />
           )}
-          {itemType !== "task" && (
-            <PriorityBadge priority={item.priority} data-testid="roadmap-detail-priority-badge" />
+          {blocked && <ReadinessBadge readiness="BLOCKED" data-testid="roadmap-detail-readiness-badge" />}
+          {task?.storyRun && <span data-testid="task-run-state">{storyRunFact(task.storyRun)}</span>}
+          {detail.itemType !== "task" && (
+            <span data-testid="roadmap-detail-progress">
+              {detail.item.progress.doneTasks}/{detail.item.progress.totalTasks} tasks done
+            </span>
           )}
-          {itemType !== "epic" && (
-            <ReadinessBadge readiness={item.readiness} data-testid="roadmap-detail-readiness-badge" />
-          )}
-        </div>
-      </div>
+        </MetaLine>
+      </header>
 
-      <div data-testid="roadmap-detail-description">
-        <SectionHeading as="h3" className="mb-2">Description</SectionHeading>
-        <MarkdownViewer content={item.description} maxHeight="max-h-48" />
-      </div>
-
-      {itemType === "task" && (
-        <div className="pt-3">
-          <SectionHeading as="h3" className="mb-2">
-            Run history
-            {item.totalRunCount > item.recentRuns.length && (
-              <span data-testid="roadmap-detail-run-history-total" className="ml-1 font-normal normal-case tracking-normal">
-                (showing {item.recentRuns.length} of {item.totalRunCount})
-              </span>
-            )}
-          </SectionHeading>
-          {/* Embedded on the graph response itself — no follow-up
-              request needed just to show recent runs. */}
-          <TaskRunHistoryList runs={item.recentRuns} isLoading={false} />
-          <Link
-            to={`/tasks/${item.id}`}
-            className="mt-2 inline-flex items-center gap-1 text-xs text-primary hover:underline"
-          >
-            <ExternalLink className="size-3" />
-            Open Task detail{item.totalRunCount > item.recentRuns.length ? " for full run history" : ""}
-          </Link>
-        </div>
-      )}
+      {fields.length > 0 && <PropertyList data-testid="roadmap-detail-properties">{fields}</PropertyList>}
 
       {itemType !== "epic" && (
         <BlockingDependenciesSection
@@ -348,14 +379,14 @@ export default function RoadmapGraphDetailPanel({
         />
       )}
 
-      <CrossEpicBlockerPicker
-        // Remount on item change so a half-made cross-Epic selection can't leak
-        // across nodes, the same reason BlockingDependenciesSection is keyed.
-        key={`cross-${item.id}`}
-        blockedItemType={itemType}
-        blockedItemId={item.id}
-        currentEpicId={epicId}
-      />
+      {blocked && (
+        <BlockingChainSection
+          chain={chainQuery.data}
+          isLoading={chainQuery.isLoading}
+          isError={chainQuery.isError}
+          onRetry={() => chainQuery.refetch()}
+        />
+      )}
 
       <ExternalBlockersSection
         blockers={
@@ -365,14 +396,43 @@ export default function RoadmapGraphDetailPanel({
         }
       />
 
-      {itemType !== "epic" && item.readiness === "BLOCKED" && (
-        <BlockingChainSection
-          chain={chainQuery.data}
-          isLoading={chainQuery.isLoading}
-          isError={chainQuery.isError}
-          onRetry={() => chainQuery.refetch()}
-        />
+      <CrossEpicBlockerPicker
+        // Remount on item change so a half-made cross-Epic selection can't leak
+        // across nodes, the same reason BlockingDependenciesSection is keyed.
+        key={`cross-${item.id}`}
+        blockedItemType={itemType}
+        blockedItemId={item.id}
+        currentEpicId={epicId}
+      />
+
+      <section data-testid="roadmap-detail-description" className="wrap-anywhere">
+        <SectionHeading as="h3" className="mb-2">Description</SectionHeading>
+        <MarkdownViewer content={item.description} variant="body" headingLevel={4} />
+      </section>
+
+      {task && (
+        <section>
+          <SectionHeading as="h3" className="mb-2">
+            Run history
+            {task.totalRunCount > task.recentRuns.length && (
+              <span data-testid="roadmap-detail-run-history-total" className="ml-1 font-normal normal-case tracking-normal">
+                (showing {task.recentRuns.length} of {task.totalRunCount})
+              </span>
+            )}
+          </SectionHeading>
+          {/* Embedded on the graph response itself — no follow-up
+              request needed just to show recent runs. */}
+          <TaskRunHistoryList runs={task.recentRuns} isLoading={false} />
+        </section>
       )}
+
+      <Link
+        data-testid="roadmap-detail-open-link"
+        to={href}
+        className="inline-block text-sm text-primary hover:underline"
+      >
+        Open the {meta.label}
+      </Link>
     </div>
   );
 }

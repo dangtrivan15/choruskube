@@ -52,6 +52,14 @@ export const VIEWPORT_EASE_POINTS = [0.32, 0.72, 0, 1] as const;
 export const VIEWPORT_EASE = cubicBezier(...VIEWPORT_EASE_POINTS);
 export const VIEWPORT_DURATION_MS = 320;
 
+/** A viewport move eases on the drawer's curve, and is instant for reduced motion or a keyboard action. */
+export function viewportMotion(): { duration: number; ease: (t: number) => number } {
+  return {
+    duration: prefersReducedMotion() || lastInputWasKeyboard(KEYBOARD_ACTION_WINDOW_MS) ? 0 : VIEWPORT_DURATION_MS,
+    ease: VIEWPORT_EASE,
+  };
+}
+
 /** A scroll never animates for reduced motion or a keyboard action. */
 export function scrollBehavior(): ScrollBehavior {
   return prefersReducedMotion() || lastInputWasKeyboard(KEYBOARD_ACTION_WINDOW_MS) ? "auto" : "smooth";

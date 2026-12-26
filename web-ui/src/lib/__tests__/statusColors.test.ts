@@ -58,7 +58,6 @@ describe("statusColorTokens", () => {
     expect(tokens.text).toBe("text-status-success");
     expect(tokens.tint).toBe("bg-tint-status-success");
     expect(tokens).not.toHaveProperty("tintStrong");
-    expect(tokens.borderSoft).toBe("border-status-success/60");
   });
 
   it("returns error tokens for failed", () => {
@@ -176,19 +175,11 @@ describe("STATUS_TONE_CLASSES", () => {
     neutral: ["success", "error", "info", "warning", "accent"],
   };
 
-  it.each(TONES)("%s has all nine recipes, each referencing only its own tone", (tone) => {
+  it.each(TONES)("%s has exactly its eight recipes, each referencing only its own tone", (tone) => {
     const recipes = STATUS_TONE_CLASSES[tone];
-    for (const key of [
-      "badge",
-      "bg",
-      "border",
-      "text",
-      "dot",
-      "callout",
-      "tint",
-      "tintStrong",
-      "borderSoft",
-    ] as const) {
+    const keys = ["badge", "bg", "border", "text", "dot", "callout", "tint", "tintStrong"] as const;
+    expect(Object.keys(recipes)).toEqual(keys);
+    for (const key of keys) {
       expect(recipes[key]).toContain(`status-${tone}`);
       for (const other of OTHER_TONES[tone]) {
         expect(recipes[key]).not.toContain(`status-${other}`);

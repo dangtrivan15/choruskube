@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act } from "react";
 import { screen, waitFor } from "@testing-library/react";
-import type { ComponentType, CSSProperties } from "react";
+import type { ComponentType, CSSProperties, ReactNode } from "react";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import { candidateDocToGraph } from "@/lib/roadmapCandidateGraph";
 import { ROADMAP_EDGE_STYLES } from "@/lib/roadmapEdgeStyles";
@@ -18,17 +18,13 @@ const flow = vi.hoisted(() => ({
   // string) so a test can assert on the real markerEnd.color value the
   // component computed.
   edges: [] as { id: string; markerEnd?: unknown }[],
+  lastFlowProps: undefined as { fitViewOptions?: unknown } | undefined,
+  lastControlsProps: undefined as { fitViewOptions?: unknown } | undefined,
+  background: vi.fn(() => null),
 }));
 
 vi.mock("@xyflow/react", () => ({
-  ReactFlow: ({
-    nodes,
-    edges,
-    nodeTypes,
-    edgeTypes,
-    onConnect,
-    onEdgesDelete,
-  }: {
+  ReactFlow: (props: {
     nodes: { id: string; type: string; data: unknown }[];
     edges: { id: string; type: string; data: unknown; markerEnd?: unknown; source: string; target: string }[];
     nodeTypes: Record<string, ComponentType<{ id: string; data: unknown; selected: boolean }>>;
@@ -38,7 +34,11 @@ vi.mock("@xyflow/react", () => ({
     >;
     onConnect?: (c: { source: string; target: string }) => void;
     onEdgesDelete?: (e: { id: string }[]) => void;
+    fitViewOptions?: unknown;
+    children?: ReactNode;
   }) => {
+    const { nodes, edges, nodeTypes, edgeTypes, onConnect, onEdgesDelete } = props;
+    flow.lastFlowProps = props;
     flow.onConnect = onConnect;
     flow.onEdgesDelete = onEdgesDelete;
     flow.edges = edges;
@@ -60,11 +60,15 @@ vi.mock("@xyflow/react", () => ({
             </div>
           );
         })}
+        {props.children}
       </div>
     );
   },
-  Controls: () => null,
-  Background: () => null,
+  Controls: (props: { fitViewOptions?: unknown }) => {
+    flow.lastControlsProps = props;
+    return null;
+  },
+  Background: flow.background,
   MarkerType: { ArrowClosed: "arrowclosed" },
   BaseEdge: ({ id, path, style, markerEnd }: { id?: string; path: string; style?: CSSProperties; markerEnd?: unknown }) => (
     <path
@@ -112,6 +116,10 @@ beforeEach(() => {
   flow.onConnect = undefined;
   flow.onEdgesDelete = undefined;
   flow.edges = [];
+  flow.lastFlowProps = undefined;
+  flow.lastControlsProps = undefined;
+  flow.background.mockReset();
+  flow.background.mockImplementation(() => null);
   // Real hexes so resolveStatusColors() (dagLayout.ts) resolves something
   // meaningful instead of "" — see dagLayout.test.ts for the same pattern.
   const root = document.documentElement;
@@ -211,5 +219,24 @@ describe("RoadmapCandidateGraph", () => {
       .getPropertyValue(ROADMAP_EDGE_STYLES.epicDependency.token)
       .trim();
     expect(markerColor).not.toBe(otherToken);
+  });
+
+  it("fit never zooms a few proposed items past 100%", async () => {
+    renderWithProviders(<RoadmapCandidateGraph value={makeDoc()} onChange={vi.fn()} />);
+    await waitForElkReady();
+    expect(flow.lastFlowProps?.fitViewOptions).toEqual({ padding: 0.2, maxZoom: 1 });
+  });
+
+  it("the zoom controls' fit stops at 100% too", async () => {
+    renderWithProviders(<RoadmapCandidateGraph value={makeDoc()} onChange={vi.fn()} />);
+    await waitForElkReady();
+    expect(flow.lastControlsProps?.fitViewOptions).toEqual({ padding: 0.2, maxZoom: 1 });
+  });
+
+  it("the canvas draws no dot grid", async () => {
+    renderWithProviders(<RoadmapCandidateGraph value={makeDoc()} onChange={vi.fn()} />);
+    await waitForElkReady();
+    expect(screen.getByTestId("mock-flow")).toBeInTheDocument();
+    expect(flow.background).not.toHaveBeenCalled();
   });
 });

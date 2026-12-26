@@ -1,17 +1,25 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent } from "react";
 import {
   ReactFlow,
+  ReactFlowProvider,
   Controls,
-  Background,
   MarkerType,
+  useReactFlow,
+  useStoreApi,
   type Node,
   type Edge,
   type NodeMouseHandler,
+  type OnMove,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 
 import type { ExternalBlockerRef, Readiness, RoadmapGraphSnapshot } from "@/lib/types";
+import { CLICK_FOCUS_WINDOW_MS, revealViewport } from "@/lib/canvasReveal";
 import { resolveStatusColors } from "@/lib/dagLayout";
+import { flowFitPadding } from "@/lib/dagViewport";
+import { lastInputWasPointer } from "@/lib/inputModality";
+import { viewportMotion } from "@/lib/motion";
+import { blockedRoots } from "@/lib/roadmapAttention";
 import {
   computeRoadmapTreeLayout,
   buildRoadmapTopologyKey,
@@ -19,7 +27,7 @@ import {
   roadmapDependencyEdgeId,
   roadmapExternalNodeId,
   roadmapCrossEpicEdgeId,
-  ELK_NODE_HEIGHT,
+  ROADMAP_NODE_HEIGHT,
   type ElkLayoutResult,
   type RoadmapTreeInput,
   type RoadmapTreeNode,
@@ -34,7 +42,7 @@ import RoadmapEpicDependencyEdge, {
 } from "./RoadmapEpicDependencyEdge";
 import RoadmapExternalNode, { type RoadmapExternalNodeData } from "./RoadmapExternalNode";
 import RoadmapCrossEpicEdge, { type RoadmapCrossEpicEdgeData } from "./RoadmapCrossEpicEdge";
-import RoadmapGraphLegend from "./RoadmapGraphLegend";
+import DagViewportController from "@/components/runs/DagViewportController";
 import type { RoadmapDetailItem } from "./RoadmapGraphDetailPanel";
 import { ROADMAP_EDGE_STYLES } from "@/lib/roadmapEdgeStyles";
 
@@ -155,15 +163,20 @@ function computeChildCounts(nodes: InternalNode[]): Map<string, number> {
   return counts;
 }
 
-/** Default collapsed set: every Story whose Task count exceeds the threshold. */
+/**
+ * Default collapsed set: every Story whose Task count exceeds the threshold, except one holding a
+ * Task the panel lists as blocked, which needs its node to be picked and, on a phone, opened on.
+ */
 function computeInitialCollapsed(snapshot: RoadmapGraphSnapshot): Set<string> {
   const taskCountByStory = new Map<string, number>();
   for (const task of snapshot.tasks) {
     taskCountByStory.set(task.storyId, (taskCountByStory.get(task.storyId) ?? 0) + 1);
   }
+  const listedTaskIds = new Set(blockedRoots(snapshot).map((item) => item.id));
+  const holdsListedTask = new Set(snapshot.tasks.filter((t) => listedTaskIds.has(t.id)).map((t) => t.storyId));
   const collapsed = new Set<string>();
   for (const story of snapshot.stories) {
-    if ((taskCountByStory.get(story.id) ?? 0) > AUTO_COLLAPSE_TASK_THRESHOLD) {
+    if ((taskCountByStory.get(story.id) ?? 0) > AUTO_COLLAPSE_TASK_THRESHOLD && !holdsListedTask.has(story.id)) {
       collapsed.add(story.id);
     }
   }
@@ -198,16 +211,42 @@ export function findDetailItem(nodeId: string, snapshot: RoadmapGraphSnapshot): 
 
 /** Fallback layout when ELK fails: nodes stacked vertically by index, straight edges. */
 function buildFallbackLayout(nodeIds: string[]): ElkLayoutResult {
-  const nodes = new Map(nodeIds.map((id, idx) => [id, { x: 0, y: idx * (ELK_NODE_HEIGHT + 30) }] as const));
+  const nodes = new Map(nodeIds.map((id, idx) => [id, { x: 0, y: idx * (ROADMAP_NODE_HEIGHT + 30) }] as const));
   return { nodes, edges: new Map() };
 }
 
 interface RoadmapGraphProps {
   snapshot: RoadmapGraphSnapshot;
   onNodeSelect: (detail: RoadmapDetailItem | null) => void;
+  /** Rings this node, or the nearest node still shown while a collapsed branch hides it. */
+  selectedId?: string | null;
+  /** On a phone, the node the readable zoom centres on. */
+  focusNodeId?: string | null;
+  compact?: boolean;
+  /** Px a floating panel covers on the right. */
+  insetRight?: number;
+  animateRefit?: boolean;
 }
 
-export default function RoadmapGraph({ snapshot, onNodeSelect }: RoadmapGraphProps) {
+export default function RoadmapGraph(props: RoadmapGraphProps) {
+  return (
+    <ReactFlowProvider>
+      <GraphCanvas {...props} />
+    </ReactFlowProvider>
+  );
+}
+
+function GraphCanvas({
+  snapshot,
+  onNodeSelect,
+  selectedId,
+  focusNodeId,
+  compact,
+  insetRight,
+  animateRefit,
+}: RoadmapGraphProps) {
+  const flow = useReactFlow();
+  const store = useStoreApi();
   const [collapsed, setCollapsed] = useState<Set<string>>(() => computeInitialCollapsed(snapshot));
 
   const allNodes = useMemo(() => buildInternalNodes(snapshot), [snapshot]);
@@ -219,6 +258,12 @@ export default function RoadmapGraph({ snapshot, onNodeSelect }: RoadmapGraphPro
     [allNodes, nodesById, collapsed],
   );
   const visibleIds = useMemo(() => new Set(visibleNodes.map((n) => n.id)), [visibleNodes]);
+  // A pick hidden in a branch the person collapsed rings the nearest node still shown.
+  const ringedId = useMemo(() => {
+    let id = selectedId ?? null;
+    while (id !== null && !visibleIds.has(id)) id = nodesById.get(id)?.parentId ?? null;
+    return id;
+  }, [selectedId, visibleIds, nodesById]);
   const visibleDependencies = useMemo(
     () =>
       snapshot.dependencies.filter(
@@ -324,6 +369,7 @@ export default function RoadmapGraph({ snapshot, onNodeSelect }: RoadmapGraphPro
         id: n.id,
         type: "roadmap",
         position: { x: pos.x, y: pos.y },
+        selected: n.id === ringedId,
         data: {
           label: n.label,
           itemType: n.itemType,
@@ -462,6 +508,7 @@ export default function RoadmapGraph({ snapshot, onNodeSelect }: RoadmapGraphPro
     childCounts,
     collapsed,
     handleToggleCollapse,
+    ringedId,
   ]);
 
   const onNodeClick: NodeMouseHandler<RoadmapFlowNode> = useCallback(
@@ -473,12 +520,49 @@ export default function RoadmapGraph({ snapshot, onNodeSelect }: RoadmapGraphPro
   );
   const onPaneClick = useCallback(() => onNodeSelect(null), [onNodeSelect]);
 
+  // Set by a pan, a zoom or a zoom control; the controller then stops re-fitting until the Epic changes.
+  const userMovedRef = useRef(false);
+  const onMove: OnMove = useCallback((event) => {
+    // A programmatic move, the controller's own included, has no event.
+    if (event) userMovedRef.current = true;
+  }, []);
+  const markUserMoved = useCallback(() => {
+    userMovedRef.current = true;
+  }, []);
+  const [appliedKey, setAppliedKey] = useState<string | null>(null);
+  const inset = insetRight ?? 0;
+  const viewportApplied = appliedKey === snapshot.epic.id;
+
+  // React Flow's own pan for a focused node counts any overlap with the pane as shown, so a node under
+  // the floating panel stays there; any focus but a click's own (a key, a script, assistive technology)
+  // brings it clear instead. A move is the person's own, so the controller's refit never undoes it.
+  function onCanvasFocus(event: FocusEvent<HTMLDivElement>) {
+    if (compact || !viewportApplied || lastInputWasPointer(CLICK_FOCUS_WINDOW_MS)) return;
+    const id = (event.target as HTMLElement).closest<HTMLElement>(".react-flow__node")?.dataset.id;
+    if (!id) return;
+    const state = store.getState();
+    const [x, y, zoom] = state.transform;
+    const box = flow.getNodesBounds([id]);
+    const viewport = revealViewport({
+      viewport: { x, y, zoom },
+      width: state.width,
+      height: state.height,
+      insetRight: inset,
+      item: { x: box.x, y: box.y, w: box.width, h: box.height },
+    });
+    if (!viewport) return;
+    userMovedRef.current = true;
+    void flow.setViewport(viewport, viewportMotion());
+  }
+
   return (
     <div
       data-testid="roadmap-graph-container"
       className="relative h-full w-full"
       data-elk-ready={layout && !fallback ? "true" : "false"}
       data-elk-fallback={fallback ? "true" : "false"}
+      data-viewport-ready={viewportApplied ? "true" : "false"}
+      onFocus={onCanvasFocus}
     >
       <ReactFlow
         nodes={nodes}
@@ -487,8 +571,11 @@ export default function RoadmapGraph({ snapshot, onNodeSelect }: RoadmapGraphPro
         edgeTypes={edgeTypes}
         onNodeClick={onNodeClick}
         onPaneClick={onPaneClick}
-        fitView
-        fitViewOptions={{ padding: 0.2 }}
+        onMove={onMove}
+        // On a phone there is no floating panel, and React Flow's own pan stays.
+        autoPanOnNodeFocus={!!compact}
+        // Edges are nameless and inert; off phones they would be tab stops that can sit under the panel.
+        edgesFocusable={!!compact}
         nodesDraggable={false}
         nodesConnectable={false}
         elementsSelectable={true}
@@ -496,10 +583,24 @@ export default function RoadmapGraph({ snapshot, onNodeSelect }: RoadmapGraphPro
         maxZoom={2}
         proOptions={{ hideAttribution: true }}
       >
-        <Controls showInteractive={false} />
-        <Background gap={16} size={1} />
+        <DagViewportController
+          resetKey={snapshot.epic.id}
+          focusNodeId={focusNodeId ?? null}
+          compact={!!compact}
+          insetRight={inset}
+          animateRefit={!!animateRefit}
+          userMovedRef={userMovedRef}
+          onApplied={setAppliedKey}
+        />
+        <Controls
+          showInteractive={false}
+          className={compact ? "[&_button]:h-9 [&_button]:w-9" : undefined}
+          fitViewOptions={{ padding: flowFitPadding(inset), maxZoom: 1 }}
+          onZoomIn={markUserMoved}
+          onZoomOut={markUserMoved}
+          onFitView={markUserMoved}
+        />
       </ReactFlow>
-      <RoadmapGraphLegend />
     </div>
   );
 }

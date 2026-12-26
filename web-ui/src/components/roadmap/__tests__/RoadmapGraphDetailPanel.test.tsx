@@ -186,11 +186,13 @@ describe("RoadmapGraphDetailPanel", () => {
     expect(screen.getByTestId("roadmap-detail-readiness-badge")).toBeInTheDocument();
   });
 
-  it("says a Task is in a live story run, unlinked", () => {
+  it("says a Task is in a live story run, unlinked, as its own fact", () => {
     const inRun: TaskResponse = { ...task, status: "in_progress", storyRun: { runId: "1a2b3c4d-9", state: "built" } };
     renderPanel({ detail: { itemType: "task", item: inRun } });
-    expect(screen.getByTestId("task-run-state")).toHaveTextContent("· built in run 1a2b3c4d");
-    expect(within(screen.getByTestId("roadmap-detail-status")).queryByRole("link", { name: "run 1a2b3c4d" })).toBeNull();
+    const fact = screen.getByTestId("task-run-state");
+    expect(fact.textContent).toBe("built in run 1a2b3c4d");
+    expect(fact.closest("li")?.parentElement).toBe(screen.getByTestId("roadmap-detail-status"));
+    expect(within(screen.getByTestId("roadmap-detail-status")).queryByRole("link")).toBeNull();
   });
 
   it("shows no readiness badge for a READY Story/Task", () => {
@@ -563,6 +565,81 @@ describe("RoadmapGraphDetailPanel", () => {
 
     resolveDelete();
     await waitFor(() => expect(removeButton).not.toBeDisabled());
+  });
+
+  it("a Task shows its priority", () => {
+    renderPanel({ detail: { itemType: "task", item: task } });
+    const badge = screen.getByTestId("roadmap-detail-priority-badge");
+    expect(badge).toHaveTextContent("Medium");
+    expect(screen.getByTestId("roadmap-detail-properties")).toContainElement(badge);
+  });
+
+  it("puts state on the meta line and fields in the field list", () => {
+    renderPanel({ detail: { itemType: "story", item: story } });
+    const status = screen.getByTestId("roadmap-detail-status");
+    expect(status.tagName).toBe("UL");
+    expect(status).toHaveAttribute("data-slot", "meta-line");
+    expect(status).toHaveTextContent("backlog");
+    expect(status).toContainElement(screen.getByTestId("roadmap-detail-progress"));
+    expect(screen.getByTestId("roadmap-detail-progress")).toHaveTextContent("0/1 tasks done");
+    expect(status).not.toContainElement(screen.getByTestId("roadmap-detail-priority-badge"));
+  });
+
+  it("an Epic shows its target date and Milestone when set, and neither when unset", () => {
+    const { unmount } = renderPanel({
+      detail: {
+        itemType: "epic",
+        item: { ...epic, targetDate: "2026-08-13", milestone: { id: "m1", name: "Q3 Launch" } },
+      },
+    });
+    expect(screen.getByTestId("roadmap-detail-target-date")).toHaveTextContent("Aug 13, 2026");
+    expect(screen.getByTestId("roadmap-detail-milestone-badge")).toHaveTextContent("Q3 Launch");
+    unmount();
+
+    renderPanel({ detail: { itemType: "epic", item: epic } });
+    expect(screen.queryByTestId("roadmap-detail-target-date")).toBeNull();
+    expect(screen.queryByTestId("roadmap-detail-milestone-badge")).toBeNull();
+  });
+
+  it("what blocks an item comes before its description", () => {
+    renderPanel({ detail: { itemType: "story", item: story } });
+    const blocking = screen.getByTestId("roadmap-blocking-dependencies");
+    const description = screen.getByTestId("roadmap-detail-description");
+    expect(blocking.compareDocumentPosition(description) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("the description reads as body text with its headings under the section", () => {
+    renderPanel({ detail: { itemType: "story", item: { ...story, description: "# Plan\n\nText" } } });
+    expect(screen.getByRole("heading", { level: 4, name: "Plan" })).toBeInTheDocument();
+    const description = screen.getByTestId("roadmap-detail-description");
+    expect(description.querySelector("[data-slot=card]")).toBeNull();
+  });
+
+  it.each<[string, RoadmapDetailItem, string, string]>([
+    ["epic", { itemType: "epic", item: epic }, "Open the Epic", "/roadmap/epics/epic-1"],
+    ["story", { itemType: "story", item: story }, "Open the Story", "/roadmap/epics/epic-1/stories/story-1"],
+    ["task", { itemType: "task", item: task }, "Open the Task", "/tasks/task-1"],
+  ])("ends the panel with a link to the %s's own page", (_l, detail, name, href) => {
+    renderPanel({ detail });
+    const link = screen.getByRole("link", { name });
+    expect(link).toHaveAttribute("href", href);
+    expect(link).toHaveAttribute("data-testid", "roadmap-detail-open-link");
+    expect(screen.getByTestId("roadmap-detail-panel").lastElementChild).toBe(link);
+  });
+
+  it("the header leaves room for the panel's close control", () => {
+    renderPanel({ detail: { itemType: "task", item: task } });
+    expect(screen.getByTestId("roadmap-detail-title").closest("header")).toHaveClass("pr-9");
+  });
+
+  it("the add-blocker picker names the item it picked, not its id", async () => {
+    renderPanel({ detail: { itemType: "task", item: task } });
+    const user = userEvent.setup();
+    const trigger = screen.getByTestId("roadmap-add-blocker-select");
+    await user.click(trigger);
+    await user.click(await screen.findByText("Dark theme toggle (story)"));
+    await waitFor(() => expect(trigger).toHaveTextContent("Dark theme toggle (story)"));
+    expect(trigger).not.toHaveTextContent("story-1");
   });
 
   describe("blocking chain section", () => {

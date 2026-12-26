@@ -33,6 +33,18 @@ describe("inputModality", () => {
     expect(lastInputWasKeyboard()).toBe(true);
   });
 
+  it("a pointerdown within the window is a pointer input; a key, none at all, or an older press is not", async () => {
+    const { lastInputWasPointer } = await fresh();
+    expect(lastInputWasPointer(1000)).toBe(false);
+    document.dispatchEvent(new Event("pointerdown"));
+    expect(lastInputWasPointer(1000)).toBe(true);
+    vi.advanceTimersByTime(1001);
+    expect(lastInputWasPointer(1000)).toBe(false);
+    document.dispatchEvent(new Event("pointerdown"));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+    expect(lastInputWasPointer(1000)).toBe(false);
+  });
+
   it.each(["Shift", "Control", "Alt", "Meta"])("a modifier-only %s key does not count", async (key) => {
     const { lastInputWasKeyboard } = await fresh();
     document.dispatchEvent(new KeyboardEvent("keydown", { key }));

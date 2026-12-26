@@ -99,6 +99,11 @@ describe("scanBlockSource self-tests", () => {
     ["paged-list", '<div className="mt-4 flex-1 overflow-y-auto" />'],
     ["outlined-pill", '<span className="rounded-full border px-2 py-0.5 text-xs" />'],
     ["outlined-chip", '<span className="inline-flex rounded-md border bg-muted/40 px-2 py-1" />'],
+    ["dot-grid", '<Background gap={16} size={1} />'],
+    ["uncapped-fit", "fitViewOptions={{ padding: 0.2 }}"],
+    ["uncapped-fit", "void fitView({ padding: 0.2 });"],
+    ["uncapped-fit", "fitViewOptions={{\n  padding: 0.2,\n}}"],
+    ["uncapped-fit", "fitViewOptions={{ padding: { top: 24 }, maxZoom: 1 }}"],
   ])("flags the %s rule in %s", (recipe, source) => {
     expect(scanBlockSource(other, source)).toEqual([expect.objectContaining({ recipe, line: 1 })]);
   });
@@ -124,8 +129,25 @@ describe("scanBlockSource self-tests", () => {
     ["a rounded border with row padding", '<div className="rounded-md border px-2 py-1" />'],
     ["the Badge base recipe, whose padding is in its size variant", '<span className="rounded-full border border-transparent py-0.5" />'],
     ["a graph handle", '<Handle className="rounded-full border bg-background" />'],
+    ["a capped fit", "fitViewOptions={{ padding: 0.2, maxZoom: 1 }}"],
+    ["a capped fit whose padding a helper builds", "fitViewOptions={{ padding: flowFitPadding(insetRight), maxZoom: 1 }}"],
+    ["a capped fit call", "void fitView({ padding: 0.2, maxZoom: 1 });"],
+    ["a comment naming a dot grid", "// <Background /> once drew a dot grid"],
   ])("does not flag %s", (_name, source) => {
     expect(scanBlockSource(other, source)).toEqual([]);
+  });
+
+  it("reads an uncapped fit in a .ts file too, and a dot grid only in .tsx", () => {
+    expect(scanBlockSource("src/lib/x.ts", "void flow.fitView({ padding: 0.2 });")).toEqual([
+      expect.objectContaining({ recipe: "uncapped-fit", line: 1 }),
+    ]);
+    expect(scanBlockSource("src/lib/x.ts", "const a = `<Background />`;")).toEqual([]);
+  });
+
+  it("reports an uncapped fit on the line it opens", () => {
+    expect(scanBlockSource(other, "const a = 1;\n<ReactFlow\n  fitViewOptions={{\n    padding: 0.2,\n  }}\n/>")).toEqual([
+      expect.objectContaining({ recipe: "uncapped-fit", line: 3 }),
+    ]);
   });
 
   it("flags a muted outlined box as an outlined box", () => {

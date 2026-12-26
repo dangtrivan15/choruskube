@@ -19,7 +19,16 @@ export function stageTone(stage: string): StatusTone {
   return statusTone(STAGE_TOKEN_MAP[stage] ?? stage);
 }
 
-export function stageColors(stage: string) {
+/**
+ * Neutral reads as the well, as the run graph's nodes do. A fill alone reads 1.0–1.4:1 against
+ * the canvas, so each stage also has a full-strength edge in its tone.
+ */
+export function stageColors(stage: string): { bg: string; border: string; text: string } {
   const tokens = statusColorTokens(STAGE_TOKEN_MAP[stage] ?? stage);
-  return { bg: tokens.tint, border: tokens.borderSoft, text: tokens.text };
+  const tone = stageTone(stage);
+  return {
+    bg: tone === "neutral" || tone === "accent" ? "bg-well" : tokens.tint,
+    border: tokens.border,
+    text: tokens.text,
+  };
 }

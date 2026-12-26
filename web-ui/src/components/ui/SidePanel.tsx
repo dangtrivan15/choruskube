@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
-import { X } from "lucide-react";
+import { PanelRightOpen, X } from "lucide-react";
 import BottomSheet from "@/components/ui/BottomSheet";
 import { Button } from "@/components/ui/button";
 import ResizeHandle from "@/components/ui/ResizeHandle";
@@ -23,6 +23,8 @@ export interface SidePanelProps {
   width?: number;
   resize?: { isDragging: boolean; onPointerDown: (e: React.PointerEvent) => void };
   closeRef?: React.Ref<HTMLButtonElement>;
+  /** Docked: the pill takes the panel's place when it is hidden, so a hidden panel is one click from back. */
+  reopen?: { label: string; "data-testid": string; onClick: () => void; ref?: React.Ref<HTMLButtonElement> };
   "data-testid"?: string;
   sheetTestId?: string;
   children: React.ReactNode;
@@ -41,6 +43,7 @@ export function SidePanel({
   width = 330,
   resize,
   closeRef,
+  reopen,
   "data-testid": dataTestId,
   sheetTestId,
   children,
@@ -78,7 +81,7 @@ export function SidePanel({
     );
   }
 
-  return (
+  const aside = (
     <aside
       aria-label={title}
       data-testid={dataTestId}
@@ -106,5 +109,24 @@ export function SidePanel({
       </Button>
       <div className="@container min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-4 pt-3.5">{children}</div>
     </aside>
+  );
+  if (!reopen) return aside;
+  return (
+    <>
+      {aside}
+      {!open && (
+        <Button
+          variant="ghost"
+          size="sm"
+          ref={reopen.ref}
+          data-testid={reopen["data-testid"]}
+          onClick={reopen.onClick}
+          className="absolute right-3.5 top-0 z-10 rounded-full bg-popover shadow-overlay hover:bg-[color-mix(in_srgb,var(--foreground)_7%,var(--popover))]"
+        >
+          <PanelRightOpen data-icon="inline-start" />
+          {reopen.label}
+        </Button>
+      )}
+    </>
   );
 }

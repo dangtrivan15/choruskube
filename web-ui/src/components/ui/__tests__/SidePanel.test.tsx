@@ -107,6 +107,32 @@ describe("SidePanel docked", () => {
     renderWithProviders(panel({ closeRef }));
     expect(closeRef.current).toBe(screen.getByTestId("panel-close"));
   });
+
+  it("a hidden docked panel offers its reopen pill, which reopens it", async () => {
+    const onClick = vi.fn();
+    const reopen = { label: "Details", "data-testid": "p", onClick };
+    const { rerender } = renderWithProviders(panel({ open: false, reopen }));
+    const pill = screen.getByTestId("p");
+    expect(pill).toHaveTextContent("Details");
+    expect(pill).toHaveAttribute("data-slot", "button");
+    await userEvent.setup().click(pill);
+    expect(onClick).toHaveBeenCalledTimes(1);
+
+    rerender(panel({ open: true, reopen }));
+    expect(screen.queryByTestId("p")).not.toBeInTheDocument();
+  });
+
+  it("hands the pill to the reopen ref", () => {
+    const ref = { current: null as HTMLButtonElement | null };
+    renderWithProviders(panel({ open: false, reopen: { label: "Details", "data-testid": "p", onClick: vi.fn(), ref } }));
+    expect(ref.current).toBe(screen.getByTestId("p"));
+  });
+
+  it("(guard: a caller without reopen gains no second pill) a hidden panel renders only its aside", () => {
+    const { container } = renderWithProviders(panel({ open: false }));
+    expect(container.children).toHaveLength(1);
+    expect(container.firstElementChild?.tagName).toBe("ASIDE");
+  });
 });
 
 describe("SidePanel as a sheet", () => {
@@ -128,6 +154,11 @@ describe("SidePanel as a sheet", () => {
     renderWithProviders(sheet({ onClose }));
     await userEvent.setup().keyboard("{Escape}");
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("(guard: the sheet closes by its own control) the sheet never shows the reopen pill", () => {
+    renderWithProviders(sheet({ open: false, reopen: { label: "Details", "data-testid": "p", onClick: vi.fn() } }));
+    expect(screen.queryByTestId("p")).not.toBeInTheDocument();
   });
 
   it("hideTitle keeps the name but hides it", () => {

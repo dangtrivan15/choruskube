@@ -1,7 +1,6 @@
-/** Scans for hand-built relative times, outlined boxes, outlined pills and project chips, and list regions,
- * copies of shared-block class recipes, raw label/checkbox/tab/button/table elements, hand-built back links,
- * a drag context outside `Board`, motion-class clashes and private focus styles. Not a test file; `block-hygiene.test.ts` and downstream
- * builds call `findBlockCopies`, so its name and signature are a contract. */
+/** Scans for canvas dot grids and fits without `maxZoom`, hand-built relative times, outlined boxes, pills, chips, back
+ * links and list regions, recipe copies, raw label/checkbox/tab/button/table elements, a stray drag context, motion
+ * clashes, private focus styles. The suite and downstream builds call `findBlockCopies`; its name and signature are a contract. */
 import fs from "fs";
 import { listScannableFiles } from "./palette-hygiene";
 
@@ -103,6 +102,12 @@ const ELEMENT_PATTERNS: { name: string; pattern: RegExp }[] = [
 // A board composes `Board`, which owns the drag context and its sensors.
 const DND_CONTEXT = /<DndContext\b/;
 
+// A canvas draws no dot grid.
+const DOT_GRID = /<Background\b/;
+
+// A fit never zooms past what the page chose, so every fit's options name `maxZoom`.
+const FIT_OPTIONS = /\bfitView(?:Options=\{\{|\(\{)([^}]*)\}/g;
+
 // A button element opening, however its attributes wrap; `render={<button` hands the element to a block.
 const RAW_BUTTON = /(?<!render=\{)<button(?![\w-])/;
 
@@ -172,6 +177,13 @@ export function scanBlockSource(relPath: string, text: string): BlockFinding[] {
       }
     });
   }
+  if (/\.tsx?$/.test(relPath)) {
+    for (const m of text.matchAll(FIT_OPTIONS)) {
+      if (/\bmaxZoom\b/.test(m[1])) continue;
+      const line = text.slice(0, m.index).split("\n").length;
+      findings.push({ file: relPath, line, recipe: "uncapped-fit", match: m[0].replace(/\s+/g, " ") });
+    }
+  }
   if (relPath.endsWith(".tsx")) {
     const dndAllowed = ACCEPTED_DND_EXCEPTIONS.some((exception) => exception.file === relPath);
     const rawTableAllowed = ACCEPTED_TABLE_EXCEPTIONS.some((exception) => exception.file === relPath);
@@ -186,6 +198,9 @@ export function scanBlockSource(relPath: string, text: string): BlockFinding[] {
       }
       if (!dndAllowed && DND_CONTEXT.test(lineText)) {
         findings.push({ file: relPath, line: index + 1, recipe: "board-dnd", match: lineText.trim() });
+      }
+      if (DOT_GRID.test(lineText)) {
+        findings.push({ file: relPath, line: index + 1, recipe: "dot-grid", match: lineText.trim() });
       }
       if (!rawButtonAllowed && RAW_BUTTON.test(lineText)) {
         findings.push({ file: relPath, line: index + 1, recipe: "raw-button", match: lineText.trim() });

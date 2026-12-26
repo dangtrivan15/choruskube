@@ -1,6 +1,6 @@
 # Status words render in ink; tone color moves to marks, with an opaque tint utility and a three-part contrast gate
 
-**Status:** current; its one allow-listed exception is superseded by [2026-12-25---03-work-lists-are-rows-and-a-story-run-is-named-by-its-story.md](2026-12-25---03-work-lists-are-rows-and-a-story-run-is-named-by-its-story.md)
+**Status:** current; its one allow-listed exception is superseded by [2026-12-25---03-work-lists-are-rows-and-a-story-run-is-named-by-its-story.md](2026-12-25---03-work-lists-are-rows-and-a-story-run-is-named-by-its-story.md), and its `borderSoft` recipe key by [2026-12-26---01-roadmap-canvases-float-their-panel-and-the-timeline-opens-readable-on-its-newest-stories.md](2026-12-26---01-roadmap-canvases-float-their-panel-and-the-timeline-opens-readable-on-its-newest-stories.md)
 
 ## Context
 

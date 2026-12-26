@@ -43,6 +43,13 @@ describe("RoadmapTimelineItemPreview", () => {
     expect(screen.getByText("Blocked")).toBeInTheDocument();
   });
 
+  it("(guard: the preview is where a tile's badges explain themselves) its badges keep their native titles", () => {
+    renderWithProviders(<RoadmapTimelineItemPreview item={makeStoryData({ blocked: true, stalled: true })} />);
+
+    expect(screen.getByTitle("Blocked by an unfinished dependency")).toHaveTextContent("Blocked");
+    expect(screen.getByTitle("Stalled — no recent activity")).toHaveTextContent("Stalled");
+  });
+
   it("renders no readiness badge for a ready (not blocked) Story", () => {
     renderWithProviders(<RoadmapTimelineItemPreview item={makeStoryData({ blocked: false })} />);
 
@@ -63,5 +70,12 @@ describe("RoadmapTimelineItemPreview", () => {
 
     rerender(<RoadmapTimelineItemPreview item={makeStoryData({ stalled: false })} />);
     expect(screen.queryByText("Stalled")).not.toBeInTheDocument();
+  });
+
+  it("the parent Epic reads in muted ink on the overlay tooltip", () => {
+    renderWithProviders(<RoadmapTimelineItemPreview item={makeStoryData()} />);
+    const parent = screen.getByTestId("roadmap-timeline-item-preview-parent");
+    expect(parent).toHaveClass("text-muted-foreground");
+    expect(parent).not.toHaveClass("text-background");
   });
 });

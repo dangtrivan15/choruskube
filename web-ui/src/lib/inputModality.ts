@@ -31,3 +31,8 @@ export function installInputModality(doc: Document = document): void {
 export function lastInputWasKeyboard(withinMs: number = Infinity): boolean {
   return lastKind === "keyboard" && Date.now() - lastAt <= withinMs;
 }
+
+/** Was the latest input a pointer press, and no longer ago than `withinMs`? */
+export function lastInputWasPointer(withinMs: number = Infinity): boolean {
+  return lastKind === "pointer" && Date.now() - lastAt <= withinMs;
+}

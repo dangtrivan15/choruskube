@@ -70,14 +70,14 @@ hover() ──── 600 ms hover-rest ──── Tooltip mounts → pointer r
                   └→ a toast stacks over the marker (failure mode 4)
 ```
 
-`fitView` puts the org's newest Story — a spec's own, just created — in the Timeline
-canvas's bottom-right corner at roughly 31×6 px. A refetch that moves the marker during the
-rest delay leaves the resting pointer off it. The preview still opens, and closes at once
-when mounting it re-hit-tests the pointer. A toast landing over the marker has the same
-effect. Re-hovering doesn't help under sustained traffic, because every attempt has the same
-window. Against the built app with a mocked broker, bursts of such events let the preview
-open on 0 of 32 attempts. With toasts alone it was 0 of 33, with re-layouts alone 47 of 76,
-and with neither 221 of 221.
+When this was measured, the Timeline fit the whole roadmap, which put the org's newest Story
+— a spec's own, just created — in the canvas's bottom-right corner at roughly 31×6 px. A
+refetch that moves the marker during the rest delay leaves the resting pointer off it. The
+preview still opens, and closes at once when mounting it re-hit-tests the pointer. A toast
+landing over the marker has the same effect. Re-hovering doesn't help under sustained
+traffic, because every attempt has the same window. Against the built app with a mocked
+broker, bursts of such events let the preview open on 0 of 32 attempts. With toasts alone it
+was 0 of 33, with re-layouts alone 47 of 76, and with neither 221 of 221.
 
 **4. The toast stack under the pointer.**
 
@@ -150,6 +150,13 @@ lifetime. No other worker can then move the marker. Under the same mocked traffi
 click-through toasts, the preview opened on 36 of 59 attempts without pinning and on all 165
 with it.
 
+**Revealed Timeline items.** The Timeline opens at 100% on the org's newest Stories, so another
+worker's newer Epic or Story can leave a spec's own lane or marker off the pane, and
+Playwright's scroll-into-view can't bring it back: React Flow resets its wrapper's scroll.
+`RoadmapTimelinePage#reveal` focuses the item, which pans it into the space beside the panel,
+and waits until the view settles with the item uncovered. `hoverToRevealPreview` reveals first,
+then closes the preview that focus opened, so the hover is still what opens it.
+
 **Seeded-repo filter.** `GET /api/v1/git-repos` sorts by `url` ascending, and worker repos
 live under `https://example.invalid/e2e-worker/` — which sorts **ahead** of the seeded
 `https://github.com/e2e-test/…` rows. So `listGitRepos().content[0]` is whichever worker
@@ -173,6 +180,8 @@ happened to materialize its fixture first. Specs needing the seeded set specific
   interaction each attempt, not a single `hover()`/`click()` followed by one assertion.
 - Open the Timeline with `gotoPinned()` before hovering a marker for its preview, unless the
   spec asserts live updates. Retrying alone can't outlast other workers' traffic.
+- Reach a Timeline lane or marker through `reveal()` before clicking or hovering it;
+  `hoverToRevealPreview` already does.
 - Import `test` from `fixtures/index.ts`, never from `@playwright/test`, so every page the spec
   opens gets click-through toasts; call `installToastClickThrough` on any `browser.newContext()`
   the spec creates. Assert a toast by its text. No spec clicks inside one; one

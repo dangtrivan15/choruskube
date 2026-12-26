@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import RoadmapTimelinePage from "@/pages/RoadmapTimelinePage";
@@ -15,6 +15,8 @@ import type { RoadmapTimelineResponse } from "@/lib/types";
 const searchParamsSpy = vi.hoisted(() => ({
   calls: [] as Array<{ init: unknown; options: unknown }>,
   latestSearch: "",
+  // The app's data router commits a search-param change in a transition, after the page's own state.
+  defer: false,
 }));
 vi.mock("react-router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-router")>();
@@ -25,7 +27,8 @@ vi.mock("react-router", async (importOriginal) => {
       searchParamsSpy.latestSearch = params.toString();
       const spiedSetParams: typeof setParams = (init, options) => {
         searchParamsSpy.calls.push({ init, options });
-        setParams(init, options);
+        if (searchParamsSpy.defer) setTimeout(() => setParams(init, options), 0);
+        else setParams(init, options);
       };
       return [params, spiedSetParams];
     },
@@ -80,43 +83,55 @@ const mockApi = api as unknown as {
 // marker as a clickable element so assertions can query by content and simulate a lane/marker
 // click via `onFocusChange`, the same way RoadmapGraphPage.test.tsx's mock RoadmapGraph exposes a
 // `mock-select-<id>` button per node.
+const timelineRenders: Array<{ inset: number | undefined; animate: boolean | undefined; focused: string }> = [];
 vi.mock("@/components/roadmap/RoadmapTimeline", () => ({
   default: ({
     data,
     focusedEpicId,
     focusedStoryId,
     onFocusChange,
+    insetRight,
+    compact,
+    animateRefit,
   }: {
     data: RoadmapTimelineResponse;
     focusedEpicId?: string;
     focusedStoryId?: string;
     onFocusChange?: (epicId: string, storyId?: string) => void;
-  }) => (
-    <div
-      data-testid="mock-roadmap-timeline"
-      data-focused-epic={focusedEpicId ?? ""}
-      data-focused-story={focusedStoryId ?? ""}
-    >
-      {data.epics.map((epic) => (
-        <div key={epic.id} data-testid="mock-timeline-lane" data-stalled={String(epic.stalled)}>
-          <button data-testid={`mock-focus-lane-${epic.id}`} onClick={() => onFocusChange?.(epic.id)}>
-            {epic.title}
-          </button>
-          {epic.stories.map((story) => (
-            <button
-              key={story.id}
-              data-testid={`mock-focus-story-${story.id}`}
-              data-readiness={story.readiness}
-              data-stalled={String(story.stalled)}
-              onClick={() => onFocusChange?.(epic.id, story.id)}
-            >
-              {story.title}
+    insetRight?: number;
+    compact?: boolean;
+    animateRefit?: boolean;
+  }) => {
+    timelineRenders.push({ inset: insetRight, animate: animateRefit, focused: focusedStoryId ?? focusedEpicId ?? "" });
+    return (
+      <div
+        data-testid="mock-roadmap-timeline"
+        data-focused-epic={focusedEpicId ?? ""}
+        data-focused-story={focusedStoryId ?? ""}
+        data-inset={String(insetRight ?? "")}
+        data-compact={compact ? "true" : "false"}
+      >
+        {data.epics.map((epic) => (
+          <div key={epic.id} data-testid="mock-timeline-lane" data-stalled={String(epic.stalled)}>
+            <button data-testid={`mock-focus-lane-${epic.id}`} onClick={() => onFocusChange?.(epic.id)}>
+              {epic.title}
             </button>
-          ))}
-        </div>
-      ))}
-    </div>
-  ),
+            {epic.stories.map((story) => (
+              <button
+                key={story.id}
+                data-testid={`mock-focus-story-${story.id}`}
+                data-readiness={story.readiness}
+                data-stalled={String(story.stalled)}
+                onClick={() => onFocusChange?.(epic.id, story.id)}
+              >
+                {story.title}
+              </button>
+            ))}
+          </div>
+        ))}
+      </div>
+    );
+  },
 }));
 
 // RoadmapPage's own data hook, mocked the same way RoadmapPage.test.tsx mocks it — this file
@@ -130,11 +145,16 @@ vi.mock("@/hooks/useSoftwareProjects", () => ({
   useSoftwareProjects: () => ({ data: [] }),
 }));
 
-// Defaults to desktop (mirrors RoadmapGraphPage.test.tsx) — individual tests override via
-// mockUseMobileBreakpoint.mockReturnValue(true) to exercise the mobile bottom-sheet path.
-const mockUseMobileBreakpoint = vi.fn(() => false);
-vi.mock("@/hooks/useMobileBreakpoint", () => ({
-  useMobileBreakpoint: () => mockUseMobileBreakpoint(),
+// One knob for all three tiers: `useMobileBreakpoint` reads the same module.
+let mockTier: "phone" | "tablet" | "desktop" = "desktop";
+vi.mock("@/hooks/useMediaQuery", () => ({
+  MOBILE_QUERY: "(max-width: 767px)",
+  DOCKED_PANEL_QUERY: "(min-width: 1024px)",
+  useMediaQuery: (query: string) => {
+    if (query === "(max-width: 767px)") return mockTier === "phone";
+    if (query === "(min-width: 1024px)") return mockTier === "desktop";
+    return false;
+  },
 }));
 
 function makeResponse(overrides: { readiness?: "READY" | "BLOCKED"; storyStalled?: boolean; epicStalled?: boolean } = {}): RoadmapTimelineResponse {
@@ -167,16 +187,32 @@ function makeResponse(overrides: { readiness?: "READY" | "BLOCKED"; storyStalled
   };
 }
 
+/** Serves the timeline, and a one-step blocking chain for any BLOCKED Story the panel opens. */
+function serve(response: RoadmapTimelineResponse) {
+  mockApi.get.mockImplementation((path: string) =>
+    Promise.resolve(
+      path === "/roadmap/timeline"
+        ? response
+        : { itemType: "story", itemId: "story-1", title: "Dark theme toggle", status: "backlog", readiness: "BLOCKED", blockedBy: [], truncated: false },
+    ),
+  );
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  mockApi.get.mockReset();
   searchParamsSpy.calls = [];
   searchParamsSpy.latestSearch = "";
+  searchParamsSpy.defer = false;
   mockApi.getPage.mockResolvedValue({ content: [], totalElements: 0, totalPages: 0, number: 0 });
   mockUseEpics.mockReturnValue({
     data: { content: [], totalElements: 0, totalPages: 1, number: 0, size: 20, first: true, last: true, empty: true },
     isLoading: false,
   });
-  mockUseMobileBreakpoint.mockReturnValue(false);
+  mockTier = "desktop";
+  timelineRenders.length = 0;
+  // Input modality is module state: start every test from a pointer.
+  fireEvent.pointerDown(document);
 });
 
 describe("RoadmapTimelinePage", () => {
@@ -294,6 +330,20 @@ describe("RoadmapTimelinePage", () => {
     expect(screen.getByTestId("roadmap-graph-action")).toBeDisabled();
   });
 
+  // --- Header ---
+
+  it("the timeline is titled Roadmap like the other roadmap views", async () => {
+    mockApi.get.mockResolvedValue(makeResponse());
+    renderWithProviders(<RoadmapTimelinePage />);
+
+    await waitFor(() => expect(screen.getByTestId("mock-roadmap-timeline")).toBeInTheDocument());
+    const heading = screen.getByTestId("roadmap-timeline-heading");
+    expect(heading.tagName).toBe("H1");
+    expect(heading.textContent).toBe("Roadmap");
+    expect(screen.queryByRole("link", { name: "Back to Roadmap" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("roadmap-view-list")).toHaveAttribute("href", "/roadmap");
+  });
+
   // --- Detail panel (item-detail hover/click) ---
 
   it("renders no detail panel when nothing is focused", async () => {
@@ -303,6 +353,45 @@ describe("RoadmapTimelinePage", () => {
 
     await waitFor(() => expect(screen.getByTestId("mock-roadmap-timeline")).toBeInTheDocument());
     expect(screen.queryByTestId("roadmap-timeline-detail-panel")).not.toBeInTheDocument();
+    expect(screen.getByTestId("roadmap-timeline-panel-empty")).toBeInTheDocument();
+  });
+
+  it("the panel is open on load, listing what is blocked or stalled", async () => {
+    serve(makeResponse({ readiness: "BLOCKED", storyStalled: true }));
+    renderWithProviders(<RoadmapTimelinePage />);
+
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-panel-empty")).toBeInTheDocument());
+    expect(screen.getByTestId("roadmap-timeline-panel")).toHaveAttribute("data-open");
+    const items = (id: string) =>
+      within(screen.getByTestId(id)).getAllByTestId("roadmap-timeline-panel-empty-item").map((i) => i.getAttribute("data-item-id"));
+    expect(items("roadmap-timeline-panel-blocked")).toEqual(["story-1"]);
+    expect(items("roadmap-timeline-panel-stalled")).toEqual(["story-1"]);
+    expect(screen.queryByTestId("roadmap-timeline-detail-panel")).not.toBeInTheDocument();
+    expect(screen.getByTestId("mock-roadmap-timeline")).toHaveAttribute("data-inset", "358");
+    expect(screen.getByRole("complementary", { name: "Item details" })).toBe(screen.getByTestId("roadmap-timeline-panel"));
+  });
+
+  it("choosing a listed Story focuses it in the URL and the panel", async () => {
+    serve(makeResponse({ readiness: "BLOCKED" }));
+    renderWithProviders(<RoadmapTimelinePage />);
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-panel-empty-item")).toBeInTheDocument());
+
+    await userEvent.setup().click(screen.getByTestId("roadmap-timeline-panel-empty-item"));
+
+    await waitFor(() => expect(searchParamsSpy.latestSearch).toBe("epic=epic-1&story=story-1"));
+    expect(searchParamsSpy.calls[searchParamsSpy.calls.length - 1]?.options).toEqual({ replace: true });
+    expect(screen.getByTestId("roadmap-timeline-detail-title")).toHaveTextContent("Dark theme toggle");
+  });
+
+  it("an Epic's panel lists its blocked Stories, and choosing one focuses it", async () => {
+    serve(makeResponse({ readiness: "BLOCKED" }));
+    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1"] });
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-story-item")).toBeInTheDocument());
+
+    await userEvent.setup().click(screen.getByTestId("roadmap-timeline-detail-story-item"));
+
+    await waitFor(() => expect(searchParamsSpy.latestSearch).toBe("epic=epic-1&story=story-1"));
+    expect(screen.getByTestId("roadmap-timeline-detail-title")).toHaveTextContent("Dark theme toggle");
   });
 
   it("focusing a Story renders the detail panel with its title and parent Epic", async () => {
@@ -337,6 +426,152 @@ describe("RoadmapTimelinePage", () => {
     await waitFor(() => expect(screen.queryByTestId("roadmap-timeline-detail-panel")).not.toBeInTheDocument());
     const lastCall = searchParamsSpy.calls[searchParamsSpy.calls.length - 1];
     expect(lastCall?.options).toEqual({ replace: true });
+    expect(searchParamsSpy.latestSearch).toBe("");
+    expect(screen.getByTestId("roadmap-timeline-panel")).not.toHaveAttribute("data-open");
+    expect(screen.getByTestId("mock-roadmap-timeline")).toHaveAttribute("data-inset", "0");
+
+    await user.click(screen.getByTestId("roadmap-timeline-panel-open-button"));
+    expect(screen.getByTestId("roadmap-timeline-panel")).toHaveAttribute("data-open");
+    expect(screen.getByTestId("roadmap-timeline-panel-empty")).toBeInTheDocument();
+    expect(screen.queryByTestId("roadmap-timeline-panel-open-button")).not.toBeInTheDocument();
+  });
+
+  it("closing the panel with something focused hands the canvas the hidden panel and the cleared focus together", async () => {
+    mockApi.get.mockResolvedValue(makeResponse());
+    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1&story=story-1"] });
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-panel")).toBeInTheDocument());
+
+    searchParamsSpy.defer = true;
+    timelineRenders.length = 0;
+    fireEvent.click(screen.getByTestId("roadmap-timeline-detail-close"));
+    await waitFor(() => expect(searchParamsSpy.latestSearch).toBe(""));
+
+    // The canvas refits only when it sees the new inset with nothing focused, in one render.
+    const firstHidden = timelineRenders.find((r) => r.inset === 0);
+    expect(firstHidden?.focused).toBe("");
+  });
+
+  it("a pick while the panel is hidden hands the canvas the panel and the focus together", async () => {
+    mockApi.get.mockResolvedValue(makeResponse());
+    renderWithProviders(<RoadmapTimelinePage />);
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-panel")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("roadmap-timeline-detail-close"));
+    expect(screen.getByTestId("mock-roadmap-timeline")).toHaveAttribute("data-inset", "0");
+
+    searchParamsSpy.defer = true;
+    timelineRenders.length = 0;
+    fireEvent.click(screen.getByTestId("mock-focus-story-story-1"));
+    await waitFor(() => expect(searchParamsSpy.latestSearch).toBe("epic=epic-1&story=story-1"));
+
+    // Seen apart, the canvas would refit for the panel and then pan, two moves for one pick.
+    const firstShown = timelineRenders.find((r) => r.inset === 358);
+    expect(firstShown?.focused).toBe("story-1");
+  });
+
+  it("the panel's close control is named for the item details", async () => {
+    mockApi.get.mockResolvedValue(makeResponse());
+    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1"] });
+
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-panel")).toBeInTheDocument());
+    expect(screen.getByTestId("roadmap-timeline-detail-close")).toHaveAccessibleName("Close item details");
+    expect(screen.getAllByTestId("roadmap-timeline-detail-close")).toHaveLength(1);
+  });
+
+  it("Escape clears the focus but keeps the panel open", async () => {
+    mockApi.get.mockResolvedValue(makeResponse());
+    const user = userEvent.setup();
+    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1&story=story-1"] });
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-panel")).toBeInTheDocument());
+
+    screen.getByTestId("mock-focus-story-story-1").focus();
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => expect(searchParamsSpy.latestSearch).toBe(""));
+    expect(searchParamsSpy.calls[searchParamsSpy.calls.length - 1]?.options).toEqual({ replace: true });
+    expect(screen.getByTestId("roadmap-timeline-panel-empty")).toBeInTheDocument();
+    expect(screen.getByTestId("roadmap-timeline-panel")).toHaveAttribute("data-open");
+  });
+
+  it("Escape on the page after choosing from the list deselects", async () => {
+    serve(makeResponse({ readiness: "BLOCKED" }));
+    renderWithProviders(<RoadmapTimelinePage />);
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-panel-empty-item")).toBeInTheDocument());
+    await userEvent.setup().click(screen.getByTestId("roadmap-timeline-panel-empty-item"));
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-panel")).toBeInTheDocument());
+    // The chosen row unmounted with the swap, so focus is on body, outside the work area.
+    expect(document.activeElement).toBe(document.body);
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-panel-empty")).toBeInTheDocument());
+    expect(searchParamsSpy.latestSearch).toBe("");
+    expect(screen.getByTestId("roadmap-timeline-panel")).toHaveAttribute("data-open");
+  });
+
+  it("(guard: an Escape another handler claimed) an Escape on body that something already handled keeps the focus", async () => {
+    mockApi.get.mockResolvedValue(makeResponse());
+    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1"] });
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-panel")).toBeInTheDocument());
+    const claim = (e: Event) => e.preventDefault();
+    document.addEventListener("keydown", claim, true);
+    try {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    } finally {
+      document.removeEventListener("keydown", claim, true);
+    }
+
+    expect(screen.getByTestId("roadmap-timeline-detail-panel")).toBeInTheDocument();
+  });
+
+  it("a keyboard pick lands focus on the item's title", async () => {
+    serve(makeResponse({ readiness: "BLOCKED" }));
+    renderWithProviders(<RoadmapTimelinePage />);
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-panel-empty-item")).toBeInTheDocument());
+
+    fireEvent.keyDown(document, { key: "Enter" });
+    fireEvent.click(screen.getByTestId("roadmap-timeline-panel-empty-item"));
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-title")).toHaveFocus());
+    expect(screen.getByTestId("roadmap-timeline-detail-title")).toHaveTextContent("Dark theme toggle");
+
+    fireEvent.keyDown(document, { key: "Enter" });
+    fireEvent.click(screen.getByTestId("mock-focus-lane-epic-1"));
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-title")).toHaveTextContent("Add dark mode"));
+    expect(screen.getByTestId("roadmap-timeline-detail-title")).toHaveFocus();
+  });
+
+  it("(guard: a pointer pick never moves focus) a pointer pick leaves focus where it was", async () => {
+    mockApi.get.mockResolvedValue(makeResponse());
+    renderWithProviders(<RoadmapTimelinePage />);
+    await waitFor(() => expect(screen.getByTestId("mock-focus-story-story-1")).toBeInTheDocument());
+
+    await userEvent.setup().click(screen.getByTestId("mock-focus-story-story-1"));
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-title")).toBeInTheDocument());
+    expect(screen.getByTestId("roadmap-timeline-detail-title")).not.toHaveFocus();
+  });
+
+  it("an Escape from inside the panel hands focus to its close control", async () => {
+    mockApi.get.mockResolvedValue(makeResponse());
+    const user = userEvent.setup();
+    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1&story=story-1"] });
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-panel")).toBeInTheDocument());
+
+    screen.getByTestId("roadmap-timeline-detail-title").focus();
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-panel-empty")).toBeInTheDocument());
+    expect(screen.getByTestId("roadmap-timeline-detail-close")).toHaveFocus();
+  });
+
+  it("a keyboard close hands focus to the pill", async () => {
+    mockApi.get.mockResolvedValue(makeResponse());
+    renderWithProviders(<RoadmapTimelinePage />);
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-panel")).toBeInTheDocument());
+
+    fireEvent.keyDown(document, { key: "Tab" });
+    fireEvent.click(screen.getByTestId("roadmap-timeline-detail-close"));
+
+    expect(screen.getByTestId("roadmap-timeline-panel")).toHaveAttribute("data-instant");
+    expect(screen.getByTestId("roadmap-timeline-panel-open-button")).toHaveFocus();
   });
 
   it("an unresolved focused id renders no panel, consistent with the no-focus case", async () => {
@@ -348,11 +583,12 @@ describe("RoadmapTimelinePage", () => {
 
     await waitFor(() => expect(screen.getByTestId("mock-roadmap-timeline")).toBeInTheDocument());
     expect(screen.queryByTestId("roadmap-timeline-detail-panel")).not.toBeInTheDocument();
+    expect(screen.getByTestId("roadmap-timeline-panel-empty")).toBeInTheDocument();
   });
 
-  it("uses the mobile bottom-sheet overlay testid when the mobile breakpoint is active", async () => {
-    mockUseMobileBreakpoint.mockReturnValue(true);
-    mockApi.get.mockResolvedValue(makeResponse());
+  it("on a phone the sheet holds the detail panel and the canvas is compact", async () => {
+    mockTier = "phone";
+    serve(makeResponse({ readiness: "BLOCKED" }));
 
     renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1&story=story-1"] });
 
@@ -360,6 +596,98 @@ describe("RoadmapTimelinePage", () => {
     expect(
       screen.getByTestId("roadmap-timeline-mobile-detail-overlay").querySelector('[data-testid="roadmap-timeline-detail-panel"]'),
     ).not.toBeNull();
+    expect(screen.getByTestId("mock-roadmap-timeline")).toHaveAttribute("data-compact", "true");
+    expect(screen.getByTestId("mock-roadmap-timeline")).toHaveAttribute("data-inset", "0");
+    expect(screen.queryByTestId("roadmap-timeline-panel-empty")).not.toBeInTheDocument();
+  });
+
+  it("on a tablet the panel is the sheet", async () => {
+    mockTier = "tablet";
+    mockApi.get.mockResolvedValue(makeResponse());
+    renderWithProviders(<RoadmapTimelinePage />);
+    await waitFor(() => expect(screen.getByTestId("mock-roadmap-timeline")).toBeInTheDocument());
+
+    expect(screen.queryByTestId("roadmap-timeline-panel")).not.toBeInTheDocument();
+    expect(screen.getByTestId("mock-roadmap-timeline")).toHaveAttribute("data-compact", "false");
+    await userEvent.setup().click(screen.getByTestId("mock-focus-story-story-1"));
+
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-mobile-detail-overlay")).toBeInTheDocument());
+    expect(
+      screen.getByTestId("roadmap-timeline-mobile-detail-overlay").querySelector('[data-testid="roadmap-timeline-detail-panel"]'),
+    ).not.toBeNull();
+  });
+
+  it("closing the sheet leaves the docked panel open for a wider window", async () => {
+    mockTier = "tablet";
+    mockApi.get.mockResolvedValue(makeResponse());
+    const user = userEvent.setup();
+    const { rerender } = renderWithProviders(<RoadmapTimelinePage />, {
+      initialEntries: ["/roadmap/timeline?epic=epic-1&story=story-1"],
+    });
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-mobile-detail-overlay")).toBeInTheDocument());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByTestId("roadmap-timeline-detail-panel")).not.toBeInTheDocument());
+
+    mockTier = "desktop";
+    rerender(<RoadmapTimelinePage />);
+    expect(screen.getByTestId("roadmap-timeline-panel")).toHaveAttribute("data-open");
+  });
+
+  it("crossing the docked breakpoint re-fits without motion", async () => {
+    mockApi.get.mockResolvedValue(makeResponse());
+    const user = userEvent.setup();
+    renderWithProviders(<RoadmapTimelinePage />);
+    await waitFor(() => expect(screen.getByTestId("mock-roadmap-timeline")).toHaveAttribute("data-inset", "358"));
+
+    // A focus change re-renders the page; the tier mock is read on that render.
+    timelineRenders.length = 0;
+    mockTier = "tablet";
+    await user.click(screen.getByTestId("mock-focus-lane-epic-1"));
+    const toTablet = timelineRenders.filter((r) => r.inset === 0);
+    expect(toTablet.length).toBeGreaterThan(0);
+    expect(toTablet[0].animate).toBe(false);
+
+    timelineRenders.length = 0;
+    mockTier = "desktop";
+    await user.click(screen.getByTestId("mock-focus-story-story-1"));
+    const toDesktop = timelineRenders.filter((r) => r.inset === 358);
+    expect(toDesktop.length).toBeGreaterThan(0);
+    expect(toDesktop[0].animate).toBe(false);
+  });
+
+  it("(guard: a panel over an empty roadmap) zero Epics shows the empty copy and no panel", async () => {
+    mockApi.get.mockResolvedValue({ epics: [] });
+    renderWithProviders(<RoadmapTimelinePage />);
+
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-empty")).toBeInTheDocument());
+    expect(screen.queryByTestId("roadmap-timeline-panel")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("roadmap-timeline-panel-open-button")).not.toBeInTheDocument();
+  });
+
+  it("loading then loaded keeps one mounted page", async () => {
+    let resolve: (v: RoadmapTimelineResponse) => void = () => {};
+    mockApi.get.mockReturnValue(new Promise<RoadmapTimelineResponse>((r) => (resolve = r)));
+    renderWithProviders(<RoadmapTimelinePage />);
+    const shell = document.querySelector('[data-slot="page-shell"]');
+    expect(shell).toHaveAttribute("data-page-enter", "rise");
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+
+    resolve(makeResponse());
+    await waitFor(() => expect(screen.getByTestId("roadmap-timeline-heading")).toBeInTheDocument());
+    expect(document.querySelector('[data-slot="page-shell"]')).toBe(shell);
+  });
+
+  it("the page rises: header, then the canvas", async () => {
+    mockApi.get.mockResolvedValue(makeResponse());
+    renderWithProviders(<RoadmapTimelinePage />);
+    await waitFor(() => expect(screen.getByTestId("mock-roadmap-timeline")).toBeInTheDocument());
+
+    const row = screen.getByTestId("roadmap-timeline-heading").closest<HTMLElement>('[data-slot="page-header-row"]')!;
+    expect(row.style.getPropertyValue("--enter-i")).toBe("0");
+    const work = screen.getByTestId("roadmap-timeline-panel").parentElement!;
+    expect(work).toHaveClass("motion-enter");
+    expect(work.style.getPropertyValue("--enter-i")).toBe("1");
+    expect(work).toContainElement(screen.getByTestId("mock-roadmap-timeline"));
   });
 
   it("says the load failed, with Retry, and never the empty copy, when the query errors", async () => {

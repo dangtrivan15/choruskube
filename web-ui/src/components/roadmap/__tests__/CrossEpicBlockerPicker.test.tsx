@@ -127,4 +127,32 @@ describe("CrossEpicBlockerPicker", () => {
       }),
     );
   });
+
+  it("the Epic picker names the Epic it picked", async () => {
+    const user = userEvent.setup();
+    renderPicker();
+    const trigger = screen.getByTestId("roadmap-cross-epic-target-select");
+    await user.click(trigger);
+    await user.click(await screen.findByText("Auth Overhaul"));
+    await waitFor(() => expect(trigger).toHaveTextContent("Auth Overhaul"));
+    expect(trigger).not.toHaveTextContent("epic-2");
+  });
+
+  it("the item picker names the item it picked", async () => {
+    mockApi.get.mockResolvedValue(otherEpicSnapshot);
+    const user = userEvent.setup();
+    renderPicker();
+    await user.click(screen.getByTestId("roadmap-cross-epic-target-select"));
+    await user.click(await screen.findByText("Auth Overhaul"));
+    const item = await screen.findByTestId("roadmap-cross-epic-item-select");
+    await user.click(item);
+    await user.click(await screen.findByText("Migrate auth service (story)"));
+    await waitFor(() => expect(item).toHaveTextContent("Migrate auth service (story)"));
+    expect(item).not.toHaveTextContent("story-2");
+  });
+
+  it("the section adds no top padding of its own", () => {
+    renderPicker();
+    expect(screen.getByTestId("roadmap-cross-epic-picker").className).not.toContain("pt-3");
+  });
 });

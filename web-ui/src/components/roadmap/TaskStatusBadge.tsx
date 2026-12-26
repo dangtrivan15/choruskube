@@ -1,10 +1,6 @@
 import { Badge } from "@/components/ui/badge";
-import { storyRunNote } from "@/lib/storyRuns";
-import type { TaskStoryRunRef } from "@/lib/types";
-
 interface Props {
   status: string;
-  storyRun?: TaskStoryRunRef | null;
 }
 
 function statusBadge(status: string) {
@@ -20,18 +16,7 @@ function statusBadge(status: string) {
   }
 }
 
-/**
- * Not StageBadge: a Task has no board stage, and its terminal state is "done", not "rolled out".
- * A Task's own status, plus the state it holds in a live story run when it is in one. */
-export default function TaskStatusBadge({ status, storyRun }: Props) {
-  return (
-    <>
-      {statusBadge(status)}
-      {storyRun && (
-        <span data-testid="task-run-state" className="text-xs text-muted-foreground">
-          {storyRunNote(storyRun)}
-        </span>
-      )}
-    </>
-  );
+/** Not StageBadge: a Task has no board stage, and its terminal state is "done", not "rolled out". */
+export default function TaskStatusBadge({ status }: Props) {
+  return statusBadge(status);
 }

@@ -8,6 +8,7 @@ import {
   VIEWPORT_DURATION_MS,
   VIEWPORT_EASE,
   VIEWPORT_EASE_POINTS,
+  viewportMotion,
 } from "../motion";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -78,5 +79,19 @@ describe("scrollBehavior", () => {
     expect(scrollBehavior()).toBe("auto");
     document.dispatchEvent(new Event("pointerdown"));
     expect(scrollBehavior()).toBe("smooth");
+  });
+});
+
+describe("viewportMotion", () => {
+  it("a viewport move eases unless the last input was a key", () => {
+    installInputModality();
+    vi.stubGlobal("matchMedia", () => ({ matches: false }) as MediaQueryList);
+    document.dispatchEvent(new Event("pointerdown"));
+    expect(viewportMotion()).toEqual({ duration: VIEWPORT_DURATION_MS, ease: VIEWPORT_EASE });
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(viewportMotion()).toEqual({ duration: 0, ease: VIEWPORT_EASE });
+    document.dispatchEvent(new Event("pointerdown"));
+    vi.stubGlobal("matchMedia", () => ({ matches: true }) as MediaQueryList);
+    expect(viewportMotion().duration).toBe(0);
   });
 });

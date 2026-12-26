@@ -33,8 +33,6 @@ interface StatusToneClassSet {
   tint: string;
   /** Opaque 25% tint over `--card`, for hover/emphasis states. */
   tintStrong: string;
-  /** `/60` border to pair with `tint` on a node; `border` is solid. */
-  borderSoft: string;
 }
 
 export const STATUS_TONE_CLASSES: Record<StatusTone, StatusToneClassSet> = {
@@ -48,7 +46,6 @@ export const STATUS_TONE_CLASSES: Record<StatusTone, StatusToneClassSet> = {
     callout: "bg-tint-status-success text-foreground",
     tint: "bg-tint-status-success",
     tintStrong: "bg-tint-strong-status-success",
-    borderSoft: "border-status-success/60",
   },
   error: {
     badge:
@@ -60,7 +57,6 @@ export const STATUS_TONE_CLASSES: Record<StatusTone, StatusToneClassSet> = {
     callout: "bg-tint-status-error text-foreground",
     tint: "bg-tint-status-error",
     tintStrong: "bg-tint-strong-status-error",
-    borderSoft: "border-status-error/60",
   },
   info: {
     badge:
@@ -72,7 +68,6 @@ export const STATUS_TONE_CLASSES: Record<StatusTone, StatusToneClassSet> = {
     callout: "bg-tint-status-info text-foreground",
     tint: "bg-tint-status-info",
     tintStrong: "bg-tint-strong-status-info",
-    borderSoft: "border-status-info/60",
   },
   warning: {
     badge:
@@ -84,7 +79,6 @@ export const STATUS_TONE_CLASSES: Record<StatusTone, StatusToneClassSet> = {
     callout: "bg-tint-status-warning text-foreground",
     tint: "bg-tint-status-warning",
     tintStrong: "bg-tint-strong-status-warning",
-    borderSoft: "border-status-warning/60",
   },
   accent: {
     badge:
@@ -96,7 +90,6 @@ export const STATUS_TONE_CLASSES: Record<StatusTone, StatusToneClassSet> = {
     callout: "bg-tint-status-accent text-foreground",
     tint: "bg-tint-status-accent",
     tintStrong: "bg-tint-strong-status-accent",
-    borderSoft: "border-status-accent/60",
   },
   neutral: {
     badge:
@@ -108,7 +101,6 @@ export const STATUS_TONE_CLASSES: Record<StatusTone, StatusToneClassSet> = {
     callout: "bg-tint-status-neutral text-foreground",
     tint: "bg-tint-status-neutral",
     tintStrong: "bg-tint-strong-status-neutral",
-    borderSoft: "border-status-neutral/60",
   },
 };
 
@@ -183,10 +175,9 @@ export interface StatusColorTokens {
   border: string;
   text: string;
   tint: string;
-  borderSoft: string;
 }
 
 export function statusColorTokens(status: string): StatusColorTokens {
-  const { bg, border, text, tint, borderSoft } = STATUS_TONE_CLASSES[statusTone(status)];
-  return { bg, border, text, tint, borderSoft };
+  const { bg, border, text, tint } = STATUS_TONE_CLASSES[statusTone(status)];
+  return { bg, border, text, tint };
 }

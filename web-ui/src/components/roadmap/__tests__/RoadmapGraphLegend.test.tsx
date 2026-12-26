@@ -3,6 +3,7 @@ import { screen } from "@testing-library/react";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import RoadmapGraphLegend from "@/components/roadmap/RoadmapGraphLegend";
 import { ROADMAP_EDGE_STYLES } from "@/lib/roadmapEdgeStyles";
+import { enterStyle } from "@/lib/motion";
 
 describe("RoadmapGraphLegend", () => {
   it("renders labeled swatches for hierarchy, within-Epic, Epic-tier, and cross-Epic edges", () => {
@@ -14,6 +15,18 @@ describe("RoadmapGraphLegend", () => {
       "Epic-tier dependency",
     );
     expect(screen.getByTestId("roadmap-graph-legend-cross-epic")).toHaveTextContent("Cross-Epic dependency");
+  });
+
+  it("the key is a plain row on the sheet", () => {
+    renderWithProviders(<RoadmapGraphLegend className="mt-3" style={enterStyle(1)} />);
+
+    const root = screen.getByTestId("roadmap-graph-legend");
+    for (const cls of ["absolute", "border", "shadow-sm", "backdrop-blur", "pointer-events-none"]) {
+      expect(root).not.toHaveClass(cls);
+    }
+    expect(root).toHaveClass("flex", "flex-wrap", "mt-3");
+    expect(root.style.getPropertyValue("--enter-i")).toBe("1");
+    expect(root.querySelectorAll("span")).toHaveLength(4);
   });
 
   it.each([

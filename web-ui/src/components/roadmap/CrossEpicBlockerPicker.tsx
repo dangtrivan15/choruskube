@@ -48,6 +48,10 @@ export default function CrossEpicBlockerPicker({
       ].filter((i) => i.id !== blockedItemId)
     : [];
 
+  // The trigger shows an item's label only when the Root knows it; without `items` it shows the id.
+  const targetItems = targetEpics.map((e) => ({ value: e.id, label: e.title }));
+  const blockerItems = blockerOptions.map((o) => ({ value: o.id, label: `${o.title} (${o.itemType})` }));
+
   function handleAdd() {
     const target = blockerOptions.find((i) => i.id === blockerId);
     if (!target) return;
@@ -68,11 +72,12 @@ export default function CrossEpicBlockerPicker({
   }
 
   return (
-    <div data-testid="roadmap-cross-epic-picker" className="space-y-2 pt-3">
+    <div data-testid="roadmap-cross-epic-picker" className="space-y-2">
       <SectionHeading as="h3">Blocked by an item in another Epic</SectionHeading>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         <Select
           value={targetEpicId}
+          items={targetItems}
           onValueChange={(v) => {
             setTargetEpicId(v ?? "");
             setBlockerId("");
@@ -82,7 +87,7 @@ export default function CrossEpicBlockerPicker({
             data-testid="roadmap-cross-epic-target-select"
             aria-label="Select an Epic"
             size="sm"
-            className="w-auto"
+            className="min-w-0 max-w-full"
           >
             <SelectValue placeholder="Select an Epic…" />
           </SelectTrigger>
@@ -96,12 +101,12 @@ export default function CrossEpicBlockerPicker({
         </Select>
 
         {targetEpicId && (
-          <Select value={blockerId} onValueChange={(v) => setBlockerId(v ?? "")}>
+          <Select value={blockerId} items={blockerItems} onValueChange={(v) => setBlockerId(v ?? "")}>
             <SelectTrigger
               data-testid="roadmap-cross-epic-item-select"
               aria-label="Select a blocker"
               size="sm"
-              className="w-auto"
+              className="min-w-0 max-w-full"
             >
               <SelectValue placeholder={targetGraph.isLoading ? "Loading…" : "Select an item…"} />
             </SelectTrigger>

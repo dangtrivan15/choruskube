@@ -43,18 +43,19 @@ function RoadmapExternalNode({ data }: NodeProps<RoadmapExternalNodeType>) {
         className="!size-0 !min-h-0 !min-w-0 !border-0 !bg-transparent"
       />
 
+      {/* Dashed, where every other roadmap tile's edge is solid: the dash is what says the item lives in another Epic. */}
       <Link
         to={`/roadmap/epics/${data.epicId}/graph`}
         data-testid="roadmap-external-node"
         data-label={data.title}
         title={`Connected to "${data.title}" in ${data.epicTitle} — open that Epic's graph`}
-        className="nodrag flex w-[160px] items-center gap-1.5 rounded-md border border-dashed border-emphasis/60 bg-tint-emphasis px-2 py-1.5 text-xs text-foreground shadow-sm hover:bg-tint-strong-emphasis"
+        className="nodrag flex w-[176px] items-center gap-1.5 rounded-lg border border-dashed border-emphasis bg-tint-emphasis px-2 py-1.5 text-xs text-foreground hover:bg-tint-strong-emphasis"
         onClick={(event) => event.stopPropagation()}
       >
-        <ExternalLink className="size-3 shrink-0" />
+        <ExternalLink aria-hidden className="size-3 shrink-0" />
         <span className="min-w-0">
           <span className="block truncate font-medium">{data.title}</span>
-          <span className="block truncate text-[10px] opacity-80">{data.epicTitle}</span>
+          <span className="block truncate text-[11px]">{data.epicTitle}</span>
         </span>
       </Link>
     </>

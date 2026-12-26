@@ -1,6 +1,6 @@
 import "@xyflow/react/dist/style.css";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ReactFlow, Background, Controls, MarkerType, type Connection, type Edge, type Node } from "@xyflow/react";
+import { ReactFlow, Controls, MarkerType, type Connection, type Edge, type Node } from "@xyflow/react";
 import RoadmapGraphNode, { type RoadmapGraphNodeData } from "@/components/roadmap/RoadmapGraphNode";
 import RoadmapGraphEdge, { type RoadmapGraphEdgeData } from "@/components/roadmap/RoadmapGraphEdge";
 import RoadmapDependencyEdge, { type RoadmapDependencyEdgeData } from "@/components/roadmap/RoadmapDependencyEdge";
@@ -9,7 +9,7 @@ import {
   computeRoadmapTreeLayout,
   buildRoadmapTopologyKey,
   roadmapHierarchyEdgeId,
-  ELK_NODE_HEIGHT,
+  ROADMAP_NODE_HEIGHT,
   type ElkLayoutResult,
   type RoadmapTreeInput,
 } from "@/lib/elkLayout";
@@ -33,7 +33,7 @@ const edgeTypes = {
 };
 
 function buildFallbackLayout(nodeIds: string[]): ElkLayoutResult {
-  const nodes = new Map(nodeIds.map((id, idx) => [id, { x: 0, y: idx * (ELK_NODE_HEIGHT + 30) }] as const));
+  const nodes = new Map(nodeIds.map((id, idx) => [id, { x: 0, y: idx * (ROADMAP_NODE_HEIGHT + 30) }] as const));
   return { nodes, edges: new Map() };
 }
 
@@ -201,13 +201,13 @@ export default function RoadmapCandidateGraph({ value, onChange }: Props) {
         nodesConnectable
         elementsSelectable
         fitView
-        fitViewOptions={{ padding: 0.2 }}
+        // Fit never zooms past 100%, so a few proposed items stay node-sized in the run panel.
+        fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
         minZoom={0.25}
         maxZoom={2}
         proOptions={{ hideAttribution: true }}
       >
-        <Controls showInteractive={false} />
-        <Background gap={16} size={1} />
+        <Controls showInteractive={false} fitViewOptions={{ padding: 0.2, maxZoom: 1 }} />
       </ReactFlow>
     </div>
   );

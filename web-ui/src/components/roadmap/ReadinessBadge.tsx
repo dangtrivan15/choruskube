@@ -12,6 +12,8 @@ interface ReadinessBadgeProps {
    * card row.
    */
   size?: "default" | "compact";
+  /** `null` drops the native `title`, for a badge inside an element whose own preview explains it. */
+  title?: null;
   "data-testid"?: string;
 }
 
@@ -30,6 +32,7 @@ interface ReadinessBadgeProps {
 export default function ReadinessBadge({
   readiness,
   size = "default",
+  title,
   "data-testid": dataTestId,
 }: ReadinessBadgeProps) {
   if (readiness !== "BLOCKED") return null;
@@ -41,7 +44,7 @@ export default function ReadinessBadge({
       icon={Lock}
       size={size}
       data-testid={dataTestId}
-      title="Blocked by an unfinished dependency"
+      title={title === null ? undefined : "Blocked by an unfinished dependency"}
     >
       Blocked
     </Pill>

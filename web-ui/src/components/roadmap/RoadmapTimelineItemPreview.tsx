@@ -38,7 +38,7 @@ export default function RoadmapTimelineItemPreview({ item }: Props) {
         {item.stage.replace("_", " ")}
       </span>
       {story && (
-        <span data-testid="roadmap-timeline-item-preview-parent" className="text-background">
+        <span data-testid="roadmap-timeline-item-preview-parent" className="text-muted-foreground">
           in {story.epicTitle}
         </span>
       )}

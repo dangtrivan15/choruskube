@@ -5,8 +5,12 @@ import { deriveEpicRisk, deriveStoryRisk } from "@/lib/timelineRisk";
 /** Vertical space (px) each Epic's lane occupies, including inter-lane gap. */
 export const TIMELINE_LANE_HEIGHT = 96;
 
-/** Horizontal space (px) reserved on the left for the Epic lane header node. */
-export const TIMELINE_AXIS_ORIGIN_X = 220;
+/** The lane header's and the axis caption's `w-[240px]` must match, or the axis origin overlaps a header. */
+export const TIMELINE_LANE_HEADER_WIDTH = 240;
+
+const TIMELINE_AXIS_GAP = 20;
+
+export const TIMELINE_AXIS_ORIGIN_X = TIMELINE_LANE_HEADER_WIDTH + TIMELINE_AXIS_GAP;
 
 /** Total horizontal span (px) the time axis stretches across, from the earliest to the latest Story. */
 export const TIMELINE_AXIS_WIDTH = 2400;
@@ -17,6 +21,23 @@ export const TIMELINE_AXIS_WIDTH = 2400;
  * created in the same instant would render exactly on top of each other on the linear time scale.
  */
 export const TIMELINE_COLLISION_OFFSET = 28;
+
+/** The axis row's Y, above the first lane. */
+export const TIMELINE_AXIS_Y = -40;
+
+/** The Story tile's `w-[176px]` must match, or the axis band stops short of the last tile. */
+export const TIMELINE_STORY_NODE_WIDTH = 176;
+
+/** The axis row's opaque band: from 8px above the ticks to 8px above the first lane. */
+export const TIMELINE_AXIS_BAND_TOP = TIMELINE_AXIS_Y - 8;
+export const TIMELINE_AXIS_BAND_HEIGHT = 40;
+
+// Pinned lane headers sit over the tiles passing under them; the pinned axis band over both, its
+// ticks on it, and the caption over the ticks where the pinned row meets the pinned column.
+const Z_LANE = 1;
+const Z_AXIS_BAND = 2;
+const Z_AXIS_TICK = 3;
+const Z_AXIS_CAPTION = 4;
 
 export interface TimelineEpicLaneNodeData {
   epicId: string;
@@ -55,7 +76,22 @@ export interface TimelineStoryNodeData {
 
 export type TimelineStoryNodeType = Node<TimelineStoryNodeData, "timeline-story">;
 
-export type TimelineFlowNode = TimelineEpicLaneNodeType | TimelineStoryNodeType;
+export interface TimelineAxisTickNodeData {
+  label: string;
+  /** The axis's own caption, left of the ticks, rather than a dated tick. */
+  caption?: boolean;
+  [key: string]: unknown;
+}
+
+export type TimelineAxisTickNodeType = Node<TimelineAxisTickNodeData, "timeline-axis-tick">;
+
+export type TimelineAxisBandNodeType = Node<Record<string, never>, "timeline-axis-band">;
+
+export type TimelineFlowNode =
+  | TimelineEpicLaneNodeType
+  | TimelineStoryNodeType
+  | TimelineAxisTickNodeType
+  | TimelineAxisBandNodeType;
 
 export interface TimelineLayoutResult {
   nodes: TimelineFlowNode[];
@@ -72,11 +108,17 @@ function compareStories(a: TimelineStorySummary, b: TimelineStorySummary): numbe
   return 0;
 }
 
+interface TimeScale {
+  scale: (timeMs: number) => number;
+  /** The earliest and latest Story `createdAt` (ms); `null` when the response has no Story. */
+  range: { min: number; max: number } | null;
+}
+
 /** Builds a linear `createdAt` (ms since epoch) -> X scale spanning every Story in the response. */
-function buildTimeScale(epics: TimelineEpicSummary[]): (timeMs: number) => number {
+function buildTimeScale(epics: TimelineEpicSummary[]): TimeScale {
   const allTimes = epics.flatMap((e) => e.stories.map((s) => new Date(s.createdAt).getTime()));
   if (allTimes.length === 0) {
-    return () => TIMELINE_AXIS_ORIGIN_X;
+    return { scale: () => TIMELINE_AXIS_ORIGIN_X, range: null };
   }
   const min = Math.min(...allTimes);
   const max = Math.max(...allTimes);
@@ -84,9 +126,125 @@ function buildTimeScale(epics: TimelineEpicSummary[]): (timeMs: number) => numbe
     // A single distinct timestamp across the whole roadmap (one Story, or every Story created in
     // the same instant) — nothing to scale against, so anchor at the axis origin. The collision
     // tie-break below still separates same-timestamp Stories within a lane from there.
-    return () => TIMELINE_AXIS_ORIGIN_X;
+    return { scale: () => TIMELINE_AXIS_ORIGIN_X, range: { min, max } };
   }
-  return (timeMs: number) => TIMELINE_AXIS_ORIGIN_X + ((timeMs - min) / (max - min)) * TIMELINE_AXIS_WIDTH;
+  return {
+    scale: (timeMs: number) => TIMELINE_AXIS_ORIGIN_X + ((timeMs - min) / (max - min)) * TIMELINE_AXIS_WIDTH,
+    range: { min, max },
+  };
+}
+
+const DAY_MS = 86_400_000;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MAX_TICKS = 12;
+
+export interface TimelineAxisTick {
+  x: number;
+  label: string;
+}
+
+function dayLabel(ms: number): string {
+  const d = new Date(ms);
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+}
+
+function mondays(minMs: number, maxMs: number): number[] {
+  const min = new Date(minMs);
+  let t = Date.UTC(min.getUTCFullYear(), min.getUTCMonth(), min.getUTCDate());
+  if (t < minMs) t += DAY_MS;
+  t += ((8 - new Date(t).getUTCDay()) % 7) * DAY_MS;
+  const out: number[] = [];
+  for (; t <= maxMs; t += 7 * DAY_MS) out.push(t);
+  return out;
+}
+
+/** `step` 12 yields each 1 January, since it starts from January rather than the range's month. */
+function monthStarts(minMs: number, maxMs: number, step: 1 | 12): number[] {
+  const min = new Date(minMs);
+  const year = min.getUTCFullYear();
+  let month = step === 12 ? 0 : min.getUTCMonth();
+  if (Date.UTC(year, month, 1) < minMs) month += step;
+  const out: number[] = [];
+  for (let t = Date.UTC(year, month, 1); t <= maxMs; month += step, t = Date.UTC(year, month, 1)) out.push(t);
+  return out;
+}
+
+/**
+ * UTC calendar ticks across [minMs, maxMs], placed on the same scale as the Stories. UTC, so a tick
+ * never moves with the reader's time zone; the axis is when each Story was created, the only date the
+ * timeline carries.
+ */
+export function timelineAxisTicks(minMs: number, maxMs: number, scale: (ms: number) => number): TimelineAxisTick[] {
+  const span = maxMs - minMs;
+  const monthly = span > 62 * DAY_MS && span <= 3 * 365 * DAY_MS;
+  let ticks: { ms: number; label: string }[] = [];
+  if (span > 0) {
+    if (span <= 62 * DAY_MS) {
+      ticks = mondays(minMs, maxMs).map((ms) => {
+        const d = new Date(ms);
+        return { ms, label: `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}` };
+      });
+    } else if (monthly) {
+      ticks = monthStarts(minMs, maxMs, 1).map((ms) => ({ ms, label: MONTHS[new Date(ms).getUTCMonth()] }));
+    } else {
+      ticks = monthStarts(minMs, maxMs, 12).map((ms) => ({ ms, label: String(new Date(ms).getUTCFullYear()) }));
+    }
+  }
+  if (ticks.length > MAX_TICKS) {
+    const k = Math.ceil(ticks.length / MAX_TICKS);
+    ticks = ticks.filter((_, i) => i % k === 0);
+  }
+  if (monthly) {
+    let previousYear: number | null = null;
+    ticks = ticks.map((t) => {
+      const year = new Date(t.ms).getUTCFullYear();
+      const label = year === previousYear ? t.label : `${t.label} ${year}`;
+      previousYear = year;
+      return { ms: t.ms, label };
+    });
+  }
+  if (ticks.length === 0) return [{ x: scale(minMs), label: dayLabel(minMs) }];
+  return ticks.map((t) => ({ x: scale(t.ms), label: t.label }));
+}
+
+// Not focusable: the axis is a label, not a stop in the canvas's tab order.
+const inert = { selectable: false, focusable: false, draggable: false } as const;
+
+function axisNodes(range: { min: number; max: number }, scale: (ms: number) => number): TimelineAxisTickNodeType[] {
+  return [
+    {
+      id: "axis:caption",
+      type: "timeline-axis-tick",
+      position: { x: 0, y: TIMELINE_AXIS_Y },
+      zIndex: Z_AXIS_CAPTION,
+      data: { label: "Created", caption: true },
+      ...inert,
+    },
+    ...timelineAxisTicks(range.min, range.max, scale).map(
+      (tick, i): TimelineAxisTickNodeType => ({
+        id: `axis:${i}`,
+        type: "timeline-axis-tick",
+        position: { x: tick.x, y: TIMELINE_AXIS_Y },
+        zIndex: Z_AXIS_TICK,
+        data: { label: tick.label },
+        ...inert,
+      }),
+    ),
+  ];
+}
+
+/** Spans the content, x 0 to the last tile's right edge, so the bounds and the fit stay the content's own. */
+function axisBandNode(right: number): TimelineAxisBandNodeType {
+  return {
+    id: "axis:band",
+    type: "timeline-axis-band",
+    position: { x: 0, y: TIMELINE_AXIS_BAND_TOP },
+    width: right,
+    height: TIMELINE_AXIS_BAND_HEIGHT,
+    zIndex: Z_AXIS_BAND,
+    data: {},
+    ...inert,
+  };
 }
 
 /**
@@ -97,7 +255,7 @@ function buildTimeScale(epics: TimelineEpicSummary[]): (timeMs: number) => numbe
  * comparable against the same axis.
  *
  * `focus` sets `isFocused: true` on the lane/Story node(s) matching `focus.epicId`/
- * `focus.storyId`, and `false` on every other node — defaults to `{}` (nothing focused) so
+ * `focus.storyId`, and `false` on every other lane/Story node — defaults to `{}` (nothing focused) so
  * existing callers that don't care about focus don't need to pass anything.
  *
  * Returns ready-to-render `@xyflow/react` nodes — unlike `computeElkLayout`/
@@ -109,8 +267,8 @@ export function computeRoadmapTimelineLayout(
   data: RoadmapTimelineResponse,
   focus: { epicId?: string; storyId?: string } = {},
 ): TimelineLayoutResult {
-  const scale = buildTimeScale(data.epics);
-  const nodes: TimelineFlowNode[] = [];
+  const { scale, range } = buildTimeScale(data.epics);
+  const nodes: TimelineFlowNode[] = range ? axisNodes(range, scale) : [];
 
   data.epics.forEach((epic, laneIndex) => {
     const laneY = laneIndex * TIMELINE_LANE_HEIGHT;
@@ -120,6 +278,7 @@ export function computeRoadmapTimelineLayout(
       id: epic.id,
       type: "timeline-epic-lane",
       position: { x: 0, y: laneY },
+      zIndex: Z_LANE,
       data: {
         epicId: epic.id,
         title: epic.title,
@@ -164,6 +323,11 @@ export function computeRoadmapTimelineLayout(
       });
     }
   });
+
+  if (range) {
+    const lastTileX = Math.max(...nodes.filter((n) => n.type === "timeline-story").map((n) => n.position.x));
+    nodes.unshift(axisBandNode(Math.max(TIMELINE_LANE_HEADER_WIDTH, lastTileX + TIMELINE_STORY_NODE_WIDTH)));
+  }
 
   // No dependency/hierarchy edges in this view (a time-scale lane layout, not a
   // graph); every Epic/Story's position on its own lane already conveys the relationship.
