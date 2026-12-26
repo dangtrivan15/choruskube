@@ -28,7 +28,7 @@ export class OrgErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex h-screen flex-col items-center justify-center gap-4">
+        <div className="flex h-full flex-col items-center justify-center gap-4">
           <p className="text-destructive font-medium">Organization Error</p>
           <p className="text-muted-foreground text-sm">
             {this.state.error?.message ?? "An unexpected error occurred."}
