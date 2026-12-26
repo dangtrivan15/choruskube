@@ -1,6 +1,7 @@
 import { test, expect } from "../fixtures";
 import { RoadmapTimelinePage } from "../pages/roadmap-timeline.page";
 import { uniqueName } from "../helpers/api-client";
+import { timelineRoadmap } from "../helpers/timeline-fixture";
 
 test.describe("Roadmap Timeline View", () => {
   test("reachable from the Roadmap list's nav link and shows a lane per Epic and a marker per Story", async ({
@@ -242,6 +243,7 @@ test.describe("Roadmap Timeline View", () => {
 
       try {
         await timelinePage.goto();
+        await timelinePage.reveal(timelinePage.markerByLabel(blocked.title));
         await timelinePage.markerByLabel(blocked.title).click();
 
         await expect(timelinePage.detailPanel).toBeVisible();
@@ -272,6 +274,7 @@ test.describe("Roadmap Timeline View", () => {
 
       try {
         await timelinePage.goto();
+        await timelinePage.reveal(timelinePage.markerByLabel(story.title));
         await timelinePage.markerByLabel(story.title).click();
 
         await expect(timelinePage.detailPanel).toBeVisible();
@@ -305,5 +308,198 @@ test.describe("Roadmap Timeline View", () => {
         await api.deleteEpic(epic.id);
       }
     });
+  });
+
+  test("the timeline opens readable on its newest Stories", async ({ page }) => {
+    const { roadmap, newestStoryTitle } = timelineRoadmap(12, 36);
+    await page.route("**/api/v1/roadmap/timeline", (route) => route.fulfill({ json: roadmap }));
+    const timelinePage = new RoadmapTimelinePage(page);
+
+    await timelinePage.goto();
+    await expect(timelinePage.axisCaption).toHaveText("Created");
+
+    const m = await page.evaluate((title) => {
+      const box = (el: Element | null) => el!.getBoundingClientRect();
+      const pane = box(document.querySelector('[data-testid="roadmap-timeline-container"]'));
+      const viewport = document.querySelector(".react-flow__viewport")!;
+      const newest = box(document.querySelector(`[data-testid="roadmap-timeline-story-node"][data-label="${title}"]`));
+      return {
+        pane: { left: pane.left, right: pane.right, top: pane.top, bottom: pane.bottom },
+        scale: new DOMMatrix(getComputedStyle(viewport).transform).a,
+        newest: { left: newest.left, right: newest.right, top: newest.top, bottom: newest.bottom },
+        panelLeft: box(document.querySelector('[data-testid="roadmap-timeline-panel"]')).left,
+        laneLefts: [...document.querySelectorAll('[data-testid="roadmap-timeline-epic-lane"]')]
+          .map((el) => el.getBoundingClientRect())
+          .filter((r) => r.bottom > pane.top && r.top < pane.bottom)
+          .map((r) => r.left),
+        caption: box(document.querySelector('[data-testid="roadmap-timeline-axis-caption"]')),
+        docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      };
+    }, newestStoryTitle);
+    expect(m.scale).toBeCloseTo(1, 3);
+    expect(m.newest.left).toBeGreaterThanOrEqual(m.pane.left);
+    expect(m.newest.top).toBeGreaterThanOrEqual(m.pane.top);
+    expect(m.newest.bottom).toBeLessThanOrEqual(m.pane.bottom);
+    expect(m.newest.right).toBeLessThanOrEqual(m.panelLeft);
+    expect(m.panelLeft).toBeLessThan(m.pane.right);
+    expect(m.laneLefts.length).toBeGreaterThanOrEqual(3);
+    for (const left of m.laneLefts) expect(Math.abs(left - m.pane.left)).toBeLessThanOrEqual(1);
+    expect(m.caption.top).toBeGreaterThanOrEqual(m.pane.top);
+    expect(m.caption.bottom).toBeLessThanOrEqual(m.pane.top + 48);
+    expect(m.docOverflow).toBeLessThanOrEqual(1);
+  });
+
+  test("the timeline dates its Stories and an Epic's panel names its Milestone", async ({
+    api,
+    workerRepo,
+    page,
+  }) => {
+    const epic = await api.createEpic({
+      title: uniqueName("E2E Timeline Milestone Epic"),
+      description: "desc",
+      softwareProjectId: workerRepo.gitRepo.id,
+    });
+    let milestoneId: string | undefined;
+
+    const timelinePage = new RoadmapTimelinePage(page);
+
+    try {
+      const milestone = await api.createMilestone({
+        name: uniqueName("E2E Timeline Milestone"),
+        softwareProjectId: workerRepo.gitRepo.id,
+      });
+      milestoneId = milestone.id;
+      await api.assignEpicToMilestone(epic.id, milestone.id);
+      const story = await api.createStory(epic.id, { title: uniqueName("Timeline Dated Story"), description: "desc" });
+
+      await timelinePage.gotoPinned();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+      await expect(timelinePage.heading).toHaveText("Roadmap");
+      await expect(timelinePage.axisCaption).toHaveText("Created");
+      await expect(timelinePage.axisTicks.first()).toBeVisible();
+      await expect(timelinePage.axisTicks.first()).toHaveText(
+        /^(?:\d{4}|[A-Z][a-z]{2}(?: \d{1,2}(?:, \d{4})?| \d{4})?)$/,
+      );
+
+      const lane = timelinePage.laneByLabel(epic.title);
+      await timelinePage.reveal(lane);
+      await lane.click();
+      await expect(timelinePage.detailTitle).toHaveText(epic.title);
+      await expect(timelinePage.detailMilestone).toHaveText(milestone.name);
+      await expect(timelinePage.detailPriority).toHaveText(/Medium/);
+      await expect(timelinePage.detailOpenLink).toHaveAttribute("href", `/roadmap/epics/${epic.id}`);
+
+      const marker = timelinePage.markerByLabel(story.title);
+      await timelinePage.reveal(marker);
+      await marker.click();
+      await expect(timelinePage.detailTitle).toHaveText(story.title);
+      await expect(timelinePage.detailPanel.locator("time")).toHaveCount(1);
+      await expect(timelinePage.detailParent.getByTestId("roadmap-breadcrumb-epic")).toHaveAttribute(
+        "href",
+        `/roadmap/epics/${epic.id}`,
+      );
+      await expect(timelinePage.detailOpenLink).toHaveAttribute(
+        "href",
+        `/roadmap/epics/${epic.id}/stories/${story.id}`,
+      );
+    } finally {
+      await api.deleteEpic(epic.id);
+      if (milestoneId) await api.deleteMilestone(milestoneId).catch(() => {});
+    }
+  });
+
+  test("the panel opens on what is blocked across the roadmap, and hides behind its pill", async ({
+    api,
+    workerRepo,
+    page,
+  }) => {
+    const epic = await api.createEpic({
+      title: uniqueName("E2E Timeline Attention Epic"),
+      description: "desc",
+      softwareProjectId: workerRepo.gitRepo.id,
+    });
+    const blocker = await api.createStory(epic.id, {
+      title: uniqueName("Timeline Attention Blocker"),
+      description: "desc",
+    });
+    const blocked = await api.createStory(epic.id, {
+      title: uniqueName("Timeline Attention Blocked"),
+      description: "desc",
+    });
+    await api.createDependency({
+      blockingItemType: "story",
+      blockingItemId: blocker.id,
+      blockedItemType: "story",
+      blockedItemId: blocked.id,
+    });
+
+    const timelinePage = new RoadmapTimelinePage(page);
+
+    try {
+      // The roadmap-wide list shows the newest ten blocked Stories. Pinned, only Stories another worker
+      // blocks before the first fetch can push this one out; the Epic's own list below can't be crowded.
+      await timelinePage.gotoPinned();
+      await expect(timelinePage.panel).toBeVisible();
+      await expect(timelinePage.panelEmpty).toBeVisible();
+      const entry = timelinePage.panelEmptyItems.filter({ hasText: blocked.title });
+      await expect(entry).toBeVisible();
+      await entry.click();
+      await expect(page).toHaveURL(new RegExp(`story=${blocked.id}`));
+      await expect(timelinePage.detailTitle).toHaveText(blocked.title);
+
+      await timelinePage.detailClose.click();
+      await expect(timelinePage.detailPanel).toHaveCount(0);
+      await expect(timelinePage.panel).not.toBeVisible();
+      await expect(timelinePage.panelOpenButton).toBeVisible();
+      await timelinePage.panelOpenButton.click();
+      await expect(timelinePage.panelEmpty).toBeVisible();
+
+      const lane = timelinePage.laneByLabel(epic.title);
+      await timelinePage.reveal(lane);
+      await lane.click();
+      await expect(timelinePage.detailTitle).toHaveText(epic.title);
+      await expect(timelinePage.detailStoryItems).toHaveCount(1);
+      await expect(timelinePage.detailStoryItems).toHaveText(blocked.title);
+      await timelinePage.detailStoryItems.click();
+      await expect(page).toHaveURL(new RegExp(`story=${blocked.id}`));
+      await expect(timelinePage.detailTitle).toHaveText(blocked.title);
+    } finally {
+      await api.deleteEpic(epic.id);
+    }
+  });
+
+  test("a reload keeps a focused Story's panel, and a focus that resolves to nothing shows only the list", async ({
+    api,
+    workerRepo,
+    page,
+  }) => {
+    const epic = await api.createEpic({
+      title: uniqueName("E2E Timeline Reload Epic"),
+      description: "desc",
+      softwareProjectId: workerRepo.gitRepo.id,
+    });
+    const story = await api.createStory(epic.id, { title: uniqueName("Timeline Reload Story"), description: "desc" });
+
+    const timelinePage = new RoadmapTimelinePage(page);
+
+    try {
+      await timelinePage.gotoPinned();
+      const marker = timelinePage.markerByLabel(story.title);
+      await timelinePage.reveal(marker);
+      await marker.click();
+      await expect(page).toHaveURL(new RegExp(`story=${story.id}`));
+
+      await page.reload();
+      await expect(timelinePage.detailTitle).toHaveText(story.title, { timeout: 15_000 });
+      await expect(timelinePage.detailPanel).toContainText(story.title);
+      await expect(timelinePage.detailParent.getByTestId("roadmap-breadcrumb-epic")).toHaveText(epic.title);
+
+      const missing = "00000000-0000-4000-8000-000000000000";
+      await page.goto(`/roadmap/timeline?epic=${missing}&story=${missing}`);
+      await expect(timelinePage.panelEmpty).toBeVisible({ timeout: 15_000 });
+      await expect(timelinePage.detailPanel).toHaveCount(0);
+    } finally {
+      await api.deleteEpic(epic.id);
+    }
   });
 });

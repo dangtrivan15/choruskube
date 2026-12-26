@@ -95,6 +95,7 @@ test.describe("Roadmap View Controls", () => {
       await timelinePage.goto();
       await expect(timelinePage.graphAction).toBeDisabled();
 
+      await timelinePage.reveal(timelinePage.laneByLabel(epic.title));
       await timelinePage.laneByLabel(epic.title).click();
       await expect(page).toHaveURL(new RegExp(`/roadmap/timeline\\?epic=${epic.id}`));
       await expect(timelinePage.graphAction).toBeEnabled();

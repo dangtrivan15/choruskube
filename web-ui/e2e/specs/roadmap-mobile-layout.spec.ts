@@ -8,10 +8,13 @@
 // titles beside the page's actions" runs at 1440 px as well: a long unbreakable
 // title must stay inside its header beside the actions, and the Task page's
 // trail, fields and run rows must stay inside a phone. "Roadmap canvases on a
-// phone" opens the roadmap graph at 375 px: it must start at a readable zoom with
-// its header and key inside the screen.
+// phone" opens the roadmap graph and the timeline at 375 px: each must start at a
+// readable zoom, the graph with its header and key inside the screen and the
+// timeline with its first Epic's name.
 import { test, expect } from "../fixtures";
 import { uniqueName } from "../helpers/api-client";
+import { timelineRoadmap } from "../helpers/timeline-fixture";
+import { RoadmapTimelinePage } from "../pages/roadmap-timeline.page";
 
 const FAKE_EPIC_ID = "00000000-0000-0000-0000-000000000001";
 
@@ -626,5 +629,30 @@ test.describe("Roadmap canvases on a phone", () => {
     expect(m.crumbRight).toBeLessThanOrEqual(375);
     expect(m.legendRights).toHaveLength(4);
     for (const r of m.legendRights) expect(r).toBeLessThanOrEqual(375);
+  });
+
+  test("the timeline opens readable at a phone's width", async ({ page }) => {
+    await page.route("**/api/v1/roadmap/timeline", (route) => route.fulfill({ json: timelineRoadmap(4, 10).roadmap }));
+
+    await new RoadmapTimelinePage(page).goto();
+
+    const m = await page.evaluate(() => {
+      const viewport = document.querySelector(".react-flow__viewport")!;
+      const lane = document.querySelector('[data-testid="roadmap-timeline-epic-lane"]')!.getBoundingClientRect();
+      const main = document.querySelector("main")!;
+      return {
+        scale: new DOMMatrix(getComputedStyle(viewport).transform).a,
+        laneLeft: lane.left,
+        laneRight: lane.right,
+        docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        mainOverflow: main.scrollWidth - main.clientWidth,
+      };
+    });
+    expect(m.scale).toBeGreaterThanOrEqual(0.85);
+    expect(m.scale).toBeLessThanOrEqual(0.95);
+    expect(m.laneLeft).toBeGreaterThanOrEqual(0);
+    expect(m.laneRight).toBeLessThanOrEqual(375);
+    expect(m.docOverflow).toBeLessThanOrEqual(1);
+    expect(m.mainOverflow).toBeLessThanOrEqual(1);
   });
 });
