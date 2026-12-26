@@ -27,4 +27,23 @@ describe("StandaloneFrame", () => {
     );
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
+
+  it("passes pageEnter through to the page shell", () => {
+    render(
+      <StandaloneFrame pageEnter={{ "data-page-enter": "instant" }}>
+        <p>Body</p>
+      </StandaloneFrame>,
+    );
+    const shell = screen.getByRole("main").querySelector('[data-slot="page-shell"]');
+    expect(shell).toHaveAttribute("data-page-enter", "instant");
+  });
+
+  it("adds no heading of its own, so a screen's single h1 comes from its content", () => {
+    render(
+      <StandaloneFrame pageEnter={PAGE_ENTER}>
+        <p>Body</p>
+      </StandaloneFrame>,
+    );
+    expect(screen.queryAllByRole("heading")).toEqual([]);
+  });
 });
