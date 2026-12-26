@@ -491,7 +491,7 @@ describe("RoadmapGraphPage", () => {
     renderWithProviders(<RoadmapGraphPage />);
     await waitForRealGraph();
 
-    // Fails today: the Story auto-collapses, so the listed Task has no node to ring.
+    // A listed Task keeps a node to ring, so its Story never auto-collapses.
     const items = screen.getAllByTestId("roadmap-graph-panel-empty-item");
     expect(items.map((i) => i.textContent)).toEqual(["Task 5"]);
     expect(graphNode("task-5")).toHaveAttribute("data-selected", "false");
@@ -514,7 +514,7 @@ describe("RoadmapGraphPage", () => {
     renderWithProviders(<RoadmapGraphPage />);
     await waitForRealGraph();
 
-    // Fails today: the controller is handed the Task, but its Story is collapsed, so it opens on the top of the tree.
+    // A collapsed Story would open the view on the top of the tree, so the Task's Story stays open.
     expect(canvasProbe.controller).toMatchObject({ compact: true, focusNodeId: "task-5" });
     expect(graphNode("task-5")).toBeTruthy();
   });

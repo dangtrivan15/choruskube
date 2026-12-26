@@ -770,7 +770,7 @@ describe("RoadmapGraph", () => {
 
     it("a node the keyboard reaches under the panel moves clear of it at once, and the panel refit stops", async () => {
       await renderBesidePanel();
-      // Fails today: React Flow's own pan counts any overlap with the pane as shown, and ignores the panel.
+      // React Flow's own pan counts any overlap with the pane as shown and ignores the panel, so it stays off.
       expect(flowProbe.flow).toMatchObject({ autoPanOnNodeFocus: false });
 
       keyboardFocus(screen.getByTestId("mock-node-task-2"));
@@ -838,6 +838,17 @@ describe("RoadmapGraph", () => {
       expect(flowProbe.flow?.autoPanOnNodeFocus).not.toBe(false);
       expect(setViewportMock).not.toHaveBeenCalled();
     });
+  });
+
+  it("edges stay out of the tab order off phones, and phones keep React Flow's default", async () => {
+    const { unmount } = renderWithProviders(<RoadmapGraph snapshot={makeSnapshot()} onNodeSelect={vi.fn()} />);
+    await waitForGraphReady();
+    expect(flowProbe.flow).toMatchObject({ edgesFocusable: false });
+    unmount();
+
+    renderWithProviders(<RoadmapGraph snapshot={makeSnapshot()} onNodeSelect={vi.fn()} compact />);
+    await waitForGraphReady();
+    expect(flowProbe.flow).toMatchObject({ edgesFocusable: true });
   });
 
   it("the canvas draws no dot grid and no legend of its own", async () => {

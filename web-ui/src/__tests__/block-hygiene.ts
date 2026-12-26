@@ -1,6 +1,6 @@
 /** Scans for canvas dot grids and fits without `maxZoom`, hand-built relative times, outlined boxes, pills, chips, back
- * links and list regions, recipe copies, raw label/checkbox/tab/button/table elements, a stray drag context, motion clashes
- * and private focus styles. The unit suite and downstream builds call `findBlockCopies`, so its signature is a contract. */
+ * links and list regions, recipe copies, raw label/checkbox/tab/button/table elements, a stray drag context, motion
+ * clashes, private focus styles. The suite and downstream builds call `findBlockCopies`; its name and signature are a contract. */
 import fs from "fs";
 import { listScannableFiles } from "./palette-hygiene";
 

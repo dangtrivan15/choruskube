@@ -704,7 +704,7 @@ describe("RoadmapTimeline", () => {
 
         rerender(<RoadmapTimeline data={monthApart()} insetRight={0} />);
 
-        // Fails today: the refit returns to the newest Stories, dropping the reader's place.
+        // A refit must not return to the newest Stories once the reader has moved the view.
         expect(setViewportMock).not.toHaveBeenCalled();
       });
 
@@ -772,7 +772,7 @@ describe("RoadmapTimeline", () => {
         expect(setViewportMock).not.toHaveBeenCalled();
         act(() => vi.advanceTimersByTime(1));
 
-        // Fails today: nothing follows the pane's size, so the newest Stories slide under the panel.
+        // The view follows the pane's size, so the newest Stories never slide under the panel.
         expect(setViewportMock).toHaveBeenCalledTimes(1);
         expect(setViewportMock).toHaveBeenCalledWith(OPENING_NAV_PINNED, undefined);
       });

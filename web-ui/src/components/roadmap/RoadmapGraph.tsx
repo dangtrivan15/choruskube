@@ -574,6 +574,8 @@ function GraphCanvas({
         onMove={onMove}
         // On a phone there is no floating panel, and React Flow's own pan stays.
         autoPanOnNodeFocus={!!compact}
+        // Edges are nameless and inert; off phones they would be tab stops that can sit under the panel.
+        edgesFocusable={!!compact}
         nodesDraggable={false}
         nodesConnectable={false}
         elementsSelectable={true}

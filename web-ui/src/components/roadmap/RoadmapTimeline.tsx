@@ -95,7 +95,7 @@ function paneHeight(s: ReactFlowState): number {
 }
 
 /** The smallest pan, from the store's current view, that brings a lane header or tile into the clear area. */
-function revealViewport(
+function revealFromStore(
   state: ReactFlowState,
   item: Rect,
   laneHeader: boolean,
@@ -279,7 +279,7 @@ function TimelineCanvas({
     if (node.type === "timeline-epic-lane") {
       if (!nodesMeasured || !openedRef.current) return;
       lastShownRef.current = focusedId;
-      const viewport = revealViewport(state, toRect(flow.getNodesBounds([node.id])), true, inset, axisBand);
+      const viewport = revealFromStore(state, toRect(flow.getNodesBounds([node.id])), true, inset, axisBand);
       whenLanded(viewport && flow.setViewport(viewport, viewportMotion()));
       return;
     }
@@ -349,7 +349,7 @@ function TimelineCanvas({
     const node = nodes.find((n) => n.id === id);
     if (node?.type !== "timeline-epic-lane" && node?.type !== "timeline-story") return;
     const laneHeader = node.type === "timeline-epic-lane";
-    const viewport = revealViewport(store.getState(), toRect(flow.getNodesBounds([node.id])), laneHeader, inset, axisBand);
+    const viewport = revealFromStore(store.getState(), toRect(flow.getNodesBounds([node.id])), laneHeader, inset, axisBand);
     if (!viewport) return;
     atOpeningRef.current = false;
     void flow.setViewport(viewport, viewportMotion());
