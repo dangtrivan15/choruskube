@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type FocusEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent } from "react";
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -14,28 +14,30 @@ import {
 import "@xyflow/react/dist/style.css";
 
 import type { RoadmapTimelineResponse } from "@/lib/types";
-import { flowFitPadding, type Rect } from "@/lib/dagViewport";
+import { flowFitPadding, type Rect, type Viewport } from "@/lib/dagViewport";
 import { KEYBOARD_ACTION_WINDOW_MS, lastInputWasKeyboard } from "@/lib/inputModality";
 import { viewportMotion } from "@/lib/motion";
 import { computeRoadmapTimelineLayout, type TimelineFlowNode } from "@/lib/timelineLayout";
 import {
-  newestStoryLaneIds,
+  newestStory,
   timelineOpeningViewport,
   timelineRevealViewport,
   TIMELINE_READABLE_ZOOM,
 } from "@/lib/timelineViewport";
 import { TimelineFocusProvider } from "@/lib/timelineFocus";
 import {
+  RoadmapTimelineAxisBand,
   RoadmapTimelineAxisTick,
   RoadmapTimelineEpicLaneNode,
   RoadmapTimelineStoryNode,
-  TimelineLanePinProvider,
+  TimelinePinProvider,
 } from "./RoadmapTimelineNode";
 
 const nodeTypes = {
   "timeline-epic-lane": RoadmapTimelineEpicLaneNode,
   "timeline-story": RoadmapTimelineStoryNode,
   "timeline-axis-tick": RoadmapTimelineAxisTick,
+  "timeline-axis-band": RoadmapTimelineAxisBand,
 };
 
 /** On a phone the lanes' headers and the axis start readable at the top-left, rather than the whole roadmap at 10%. */
@@ -78,6 +80,27 @@ function fitViewLabel(s: ReactFlowState): string {
   return s.ariaLabelConfig["controls.fitView.ariaLabel"];
 }
 
+/** The smallest pan, from the store's current view, that brings a lane header or tile into the clear area. */
+function revealViewport(
+  state: ReactFlowState,
+  item: Rect,
+  laneHeader: boolean,
+  insetRight: number,
+  axisBand: boolean,
+): Viewport | null {
+  if (!viewportReady(state)) return null;
+  const [x, y, zoom] = state.transform;
+  return timelineRevealViewport({
+    viewport: { x, y, zoom },
+    width: state.width,
+    height: state.height,
+    insetRight,
+    item,
+    laneHeader,
+    axisBand,
+  });
+}
+
 /** React Flow's own fit icon, which it doesn't export, so the replacement control looks the same. */
 function FitViewIcon() {
   return (
@@ -115,7 +138,8 @@ function TimelineCanvas({
     () => computeRoadmapTimelineLayout(data, { epicId: focusedEpicId, storyId: focusedStoryId }),
     [data, focusedEpicId, focusedStoryId],
   );
-  const newestLaneIds = useMemo(() => newestStoryLaneIds(data), [data]);
+  const newest = useMemo(() => newestStory(data), [data]);
+  const axisBand = useMemo(() => nodes.some((n) => n.type === "timeline-axis-band"), [nodes]);
   const flow = useReactFlow<TimelineFlowNode>();
   const store = useStoreApi();
   // The pan-to-focus effect restores a focus on arrival, so it has to re-run once the viewport and
@@ -123,6 +147,8 @@ function TimelineCanvas({
   const ready = useStore(viewportReady);
   const nodesMeasured = useStore(allNodesMeasured);
   const fitLabel = useStore(fitViewLabel);
+  // Set once the first view is in place: the opening, or the pan an arrival with a focus makes.
+  const [placed, setPlaced] = useState(false);
 
   const onNodeClick: NodeMouseHandler<TimelineFlowNode> = useCallback(
     (_event, node) => {
@@ -160,45 +186,60 @@ function TimelineCanvas({
   function goToOpening(motion?: ViewportMotion) {
     const state = store.getState();
     if (!viewportReady(state) || !allNodesMeasured(state)) return;
-    const laneIds = newestLaneIds?.filter((id) => state.nodeLookup.has(id));
+    const laneIds = newest?.laneIds.filter((id) => state.nodeLookup.has(id));
     const lane = laneIds?.length ? flow.getNodesBounds(laneIds) : null;
+    const tile = newest && state.nodeLookup.has(newest.storyId) ? toRect(flow.getNodesBounds([newest.storyId])) : null;
     const viewport = timelineOpeningViewport({
       width: state.width,
       height: state.height,
       bounds: toRect(flow.getNodesBounds([...state.nodeLookup.keys()])),
       newestLane: lane ? { top: lane.y, bottom: lane.y + lane.height } : null,
+      newestTile: tile,
       insetRight: inset,
     });
     if (viewport) flow.setViewport(viewport, motion);
   }
 
   // Once, before the first paint that shows the nodes. A phone keeps its own start, and an arrival
-  // with a focus is placed by the pan to it; a live update never re-opens.
+  // with a Story is placed by the pan to it; one with an Epic alone opens, then steps the lane's row
+  // into view. A live update never re-opens.
   const openedRef = useRef(false);
   useLayoutEffect(() => {
     if (openedRef.current || !ready || !nodesMeasured) return;
     openedRef.current = true;
-    if (compact || focusedId) return;
+    if (compact || focusedStoryId) return;
     goToOpening();
+    if (!focusedId) setPlaced(true);
     // Keyed on readiness alone; the guard above makes it run once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, nodesMeasured]);
 
-  // Pan to whatever just became focused — the Story marker if one is focused, otherwise the Epic
-  // lane — bringing the item's start into the space left of the panel. It runs only when the focus
-  // changes, so a live update never moves the view; a missing id or viewport is a no-op until it exists.
-  const lastCentredRef = useRef<string | null>(null);
+  // Show whatever just became focused. A Story's start is centred in the space left of the panel; off
+  // a phone, a lane keeps the view's x and only steps its row into view, after the opening. It runs
+  // only when the focus changes, so a live update never moves the view.
+  const lastShownRef = useRef<string | null>(null);
   useEffect(() => {
     if (!focusedId) {
-      lastCentredRef.current = null;
+      lastShownRef.current = null;
       return;
     }
-    if (!ready || lastCentredRef.current === focusedId) return;
+    if (!ready || lastShownRef.current === focusedId) return;
     const node = nodes.find((n) => n.id === focusedId);
     if (!node) return;
-    lastCentredRef.current = focusedId;
-    flow.setCenter(node.position.x + inset / 2, node.position.y, { zoom: TIMELINE_READABLE_ZOOM, ...viewportMotion() });
-  }, [flow, ready, focusedId, nodes, inset]);
+    if (node.type === "timeline-epic-lane" && !compact) {
+      if (!nodesMeasured || !openedRef.current) return;
+      lastShownRef.current = focusedId;
+      const state = store.getState();
+      const viewport = revealViewport(state, toRect(flow.getNodesBounds([node.id])), true, inset, axisBand);
+      if (viewport) void flow.setViewport(viewport, viewportMotion()).then(() => setPlaced(true));
+      else setPlaced(true);
+      return;
+    }
+    lastShownRef.current = focusedId;
+    void flow
+      .setCenter(node.position.x + inset / 2, node.position.y, { zoom: TIMELINE_READABLE_ZOOM, ...viewportMotion() })
+      .then(() => setPlaced(true));
+  }, [flow, store, ready, nodesMeasured, compact, focusedId, nodes, inset, axisBand]);
 
   // The panel opening or closing with nothing focused returns to the opening view beside it.
   const lastInsetRef = useRef(inset);
@@ -217,25 +258,22 @@ function TimelineCanvas({
     if (compact || !lastInputWasKeyboard(KEYBOARD_ACTION_WINDOW_MS)) return;
     const id = (event.target as HTMLElement).closest<HTMLElement>(".react-flow__node")?.dataset.id;
     const node = nodes.find((n) => n.id === id);
-    if (!node || node.type === "timeline-axis-tick") return;
-    const state = store.getState();
-    if (!viewportReady(state)) return;
-    const [x, y, zoom] = state.transform;
-    const viewport = timelineRevealViewport({
-      viewport: { x, y, zoom },
-      width: state.width,
-      height: state.height,
-      insetRight: inset,
-      item: toRect(flow.getNodesBounds([node.id])),
-      laneHeader: node.type === "timeline-epic-lane",
-    });
-    if (viewport) flow.setViewport(viewport, viewportMotion());
+    if (node?.type !== "timeline-epic-lane" && node?.type !== "timeline-story") return;
+    const laneHeader = node.type === "timeline-epic-lane";
+    const viewport = revealViewport(store.getState(), toRect(flow.getNodesBounds([node.id])), laneHeader, inset, axisBand);
+    if (viewport) void flow.setViewport(viewport, viewportMotion());
   }
 
   return (
-    <div data-testid="roadmap-timeline-container" className="relative h-full w-full" onFocus={onCanvasFocus}>
+    <div
+      data-testid="roadmap-timeline-container"
+      className="relative h-full w-full"
+      // A phone's default viewport is its opening, so it is in place as soon as the viewport exists.
+      data-viewport-ready={(compact ? ready : placed) ? "true" : "false"}
+      onFocus={onCanvasFocus}
+    >
       <TimelineFocusProvider value={onActivate}>
-        <TimelineLanePinProvider value={!compact}>
+        <TimelinePinProvider value={!compact}>
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -255,8 +293,9 @@ function TimelineCanvas({
             {compact ? (
               <Controls showInteractive={false} fitViewOptions={{ padding: flowFitPadding(inset), maxZoom: 1 }} />
             ) : (
-              // React Flow's own fit control queues its fit to land after any `onFitView`, so it can't reach the opening view.
-              <Controls showInteractive={false} showFitView={false}>
+              // React Flow's own fit control queues its fit to land after any `onFitView`, so it can't reach
+              // the opening view. Lying flat is what TIMELINE_CONTROLS_HEIGHT assumes.
+              <Controls showInteractive={false} showFitView={false} orientation="horizontal">
                 <ControlButton
                   className="react-flow__controls-fitview"
                   onClick={() => goToOpening(viewportMotion())}
@@ -268,7 +307,7 @@ function TimelineCanvas({
               </Controls>
             )}
           </ReactFlow>
-        </TimelineLanePinProvider>
+        </TimelinePinProvider>
       </TimelineFocusProvider>
     </div>
   );

@@ -1,13 +1,14 @@
-import { createContext, memo, useContext, type KeyboardEvent } from "react";
+import { createContext, memo, useContext, type CSSProperties, type KeyboardEvent } from "react";
 import { useStore, type NodeProps, type ReactFlowState } from "@xyflow/react";
 import { Milestone, BookOpen } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { stageColors } from "@/lib/timelineStage";
 import { useTimelineFocusActivate } from "@/lib/timelineFocus";
-import type {
-  TimelineAxisTickNodeType,
-  TimelineEpicLaneNodeType,
-  TimelineStoryNodeType,
+import {
+  TIMELINE_AXIS_BAND_TOP,
+  type TimelineAxisTickNodeType,
+  type TimelineEpicLaneNodeType,
+  type TimelineStoryNodeType,
 } from "@/lib/timelineLayout";
 import { riskDisplayOrder } from "@/lib/timelineRisk";
 import ReadinessBadge from "@/components/roadmap/ReadinessBadge";
@@ -22,18 +23,35 @@ function isActivationKey(event: KeyboardEvent<HTMLDivElement>): boolean {
   return event.key === "Enter" || event.key === " " || event.key === "Spacebar";
 }
 
-const LanePinContext = createContext(false);
+const PinContext = createContext(false);
 
-/** `true` pins each lane header to the pane's left edge while the pane starts right of flow x = 0. */
-export const TimelineLanePinProvider = LanePinContext.Provider;
+/**
+ * `true` pins each lane header to the pane's left edge while the pane starts right of flow x = 0,
+ * and the axis row to the pane's top while the pane's top is below the row's own band.
+ */
+export const TimelinePinProvider = PinContext.Provider;
 
-/** A primitive, so a lane re-renders only when a pan moves the pane's left edge. */
+// Primitives, so a pinned node re-renders only when a pan moves the pane's edge.
 function paneLeftInFlow(s: ReactFlowState): number {
   return Math.max(0, -s.transform[0] / s.transform[2]);
 }
 
+function paneTopPastAxisBand(s: ReactFlowState): number {
+  return Math.max(0, -s.transform[1] / s.transform[2] - TIMELINE_AXIS_BAND_TOP);
+}
+
 function unpinned(): number {
   return 0;
+}
+
+function usePin(offset: (s: ReactFlowState) => number): number {
+  const pinned = useContext(PinContext);
+  return useStore(pinned ? offset : unpinned);
+}
+
+/** A `transform`, so it never fights a `hover-lift` `translate` on the element inside. */
+function pinStyle(x: number, y: number): CSSProperties | undefined {
+  return x > 0 || y > 0 ? { transform: `translate(${x}px, ${y}px)` } : undefined;
 }
 
 /**
@@ -50,8 +68,7 @@ function EpicLaneNode({ data }: NodeProps<TimelineEpicLaneNodeType>) {
   const colors = stageColors(data.stage);
   const risk = riskDisplayOrder(data);
   const activate = useTimelineFocusActivate();
-  const pinned = useContext(LanePinContext);
-  const pin = useStore(pinned ? paneLeftInFlow : unpinned);
+  const pinX = usePin(paneLeftInFlow);
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (!isActivationKey(event)) return;
@@ -59,10 +76,10 @@ function EpicLaneNode({ data }: NodeProps<TimelineEpicLaneNodeType>) {
     activate?.(data.epicId);
   }
 
-  // The pin moves this wrapper by `transform`, so it never fights the header's `hover-lift`
-  // `translate`; the card under it keeps a well-toned header opaque over the tiles passing beneath.
+  // The pin rides this wrapper, apart from the header's lift; the card under it keeps a well-toned
+  // header opaque over the tiles passing beneath.
   return (
-    <div className="rounded-lg bg-card" style={pin > 0 ? { transform: `translateX(${pin}px)` } : undefined}>
+    <div className="rounded-lg bg-card" style={pinStyle(pinX, 0)}>
       <Tooltip>
         <TooltipTrigger
           render={
@@ -174,17 +191,24 @@ function StoryNode({ data }: NodeProps<TimelineStoryNodeType>) {
 }
 
 function AxisTickNode({ data }: NodeProps<TimelineAxisTickNodeType>) {
+  const pinX = usePin(data.caption ? paneLeftInFlow : unpinned);
+  const pinY = usePin(paneTopPastAxisBand);
   if (data.caption) {
+    // The corner where the pinned row meets the pinned headers: opaque and as wide as a header, down
+    // to the band's bottom, so the ticks passing it go under.
     return (
-      <span data-testid="roadmap-timeline-axis-caption" className={sectionHeadingVariants()}>
-        {data.label}
-      </span>
+      <div className="h-8 w-[240px] bg-card" style={pinStyle(pinX, pinY)}>
+        <span data-testid="roadmap-timeline-axis-caption" className={sectionHeadingVariants()}>
+          {data.label}
+        </span>
+      </div>
     );
   }
   return (
     <div
       data-testid="roadmap-timeline-axis-tick"
       className="flex flex-col items-start gap-1 whitespace-nowrap text-xs text-muted-foreground"
+      style={pinStyle(0, pinY)}
     >
       <span aria-hidden className="h-1.5 w-px bg-muted-foreground" />
       {data.label}
@@ -192,6 +216,13 @@ function AxisTickNode({ data }: NodeProps<TimelineAxisTickNodeType>) {
   );
 }
 
+/** The axis row's opaque band, so no tile or header shows through the row while it is pinned. */
+function AxisBandNode() {
+  const pinY = usePin(paneTopPastAxisBand);
+  return <div data-testid="roadmap-timeline-axis-band" className="h-full w-full bg-card" style={pinStyle(0, pinY)} />;
+}
+
 export const RoadmapTimelineEpicLaneNode = memo(EpicLaneNode);
 export const RoadmapTimelineStoryNode = memo(StoryNode);
 export const RoadmapTimelineAxisTick = memo(AxisTickNode);
+export const RoadmapTimelineAxisBand = memo(AxisBandNode);

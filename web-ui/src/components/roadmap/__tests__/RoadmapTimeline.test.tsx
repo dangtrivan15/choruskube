@@ -4,7 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { useState, type ComponentType, type ReactNode } from "react";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import type { RoadmapTimelineResponse, TimelineEpicSummary, TimelineStorySummary } from "@/lib/types";
-import { TIMELINE_AXIS_ORIGIN_X, TIMELINE_LANE_HEIGHT } from "@/lib/timelineLayout";
+import { TIMELINE_AXIS_BAND_TOP, TIMELINE_AXIS_ORIGIN_X, TIMELINE_LANE_HEIGHT } from "@/lib/timelineLayout";
+import { TIMELINE_CONTROLS_HEIGHT } from "@/lib/timelineViewport";
 import { flowFitPadding } from "@/lib/dagViewport";
 import { installInputModality } from "@/lib/inputModality";
 import { VIEWPORT_DURATION_MS, VIEWPORT_EASE } from "@/lib/motion";
@@ -56,12 +57,37 @@ const MEASURED: Record<string, { width: number; height: number }> = {
   "timeline-axis-tick": { width: 40, height: 20 },
 };
 
+interface MockFlowNode {
+  id: string;
+  type: string;
+  position: { x: number; y: number };
+  width?: number;
+  height?: number;
+  data: unknown;
+}
+
+/** A node with a fixed size renders at it, as React Flow sizes its wrapper; others at their type's size. */
+function sizeOf(n: MockFlowNode) {
+  return n.width && n.height ? { width: n.width, height: n.height } : MEASURED[n.type];
+}
+
+function notifyStore() {
+  flowProbe.listeners.forEach((notify) => notify());
+}
+
 function measureNodes() {
   for (const [id, node] of flowProbe.store.nodeLookup) {
-    const type = (flowProbe.flow?.nodes as { id: string; type: string }[]).find((n) => n.id === id)!.type;
-    node.measured = MEASURED[type];
+    node.measured = sizeOf((flowProbe.flow?.nodes as MockFlowNode[]).find((n) => n.id === id)!);
   }
-  flowProbe.listeners.forEach((notify) => notify());
+  notifyStore();
+}
+
+/** Moves the mocked viewport, as a pan or a zoom does. */
+function panStoreTo(x: number, y: number, zoom: number) {
+  act(() => {
+    flowProbe.store.transform = [x, y, zoom];
+    notifyStore();
+  });
 }
 
 /** The bounds React Flow would report for the measured nodes with these ids. */
@@ -84,7 +110,7 @@ vi.mock("@xyflow/react", async () => {
   return {
     ReactFlowProvider: ({ children }: { children?: ReactNode }) => children,
     ReactFlow: (props: {
-      nodes: { id: string; type: string; position: { x: number; y: number }; data: unknown }[];
+      nodes: MockFlowNode[];
       nodeTypes: Record<string, ComponentType<{ id: string; data: unknown }>>;
       onNodeClick?: (event: unknown, node: { id: string; type: string; data: unknown }) => void;
       children?: ReactNode;
@@ -95,10 +121,10 @@ vi.mock("@xyflow/react", async () => {
         flowProbe.store.nodeLookup = new Map(
           nodes.map((n) => [
             n.id,
-            { position: n.position, measured: flowProbe.measureOnLayout ? MEASURED[n.type] : { width: 0, height: 0 } },
+            { position: n.position, measured: flowProbe.measureOnLayout ? sizeOf(n) : { width: 0, height: 0 } },
           ]),
         );
-        flowProbe.listeners.forEach((notify) => notify());
+        notifyStore();
       }, [nodes]);
       return (
         <div data-testid="mock-react-flow-pane">
@@ -112,7 +138,8 @@ vi.mock("@xyflow/react", async () => {
                 data-testid={`mock-node-${n.id}`}
                 onClick={(e) => onNodeClick?.(e, n)}
               >
-                <Comp id={n.id} data={n.data} />
+                {/* React Flow falls back to its default node for a type it has no component for. */}
+              {Comp && <Comp id={n.id} data={n.data} />}
               </div>
             );
           })}
@@ -176,8 +203,14 @@ function makeEpic(overrides: Partial<TimelineEpicSummary> = {}): TimelineEpicSum
 
 beforeEach(() => {
   setCenterMock.mockReset();
+  setCenterMock.mockResolvedValue(true);
   fitViewMock.mockReset();
   setViewportMock.mockReset();
+  setViewportMock.mockImplementation(async (viewport: { x: number; y: number; zoom: number }) => {
+    flowProbe.store.transform = [viewport.x, viewport.y, viewport.zoom];
+    notifyStore();
+    return true;
+  });
   getNodesBoundsMock.mockReset();
   getNodesBoundsMock.mockImplementation(measuredBounds);
   flowProbe.background.mockReset();
@@ -193,6 +226,25 @@ beforeEach(() => {
 });
 
 const EASED = { duration: VIEWPORT_DURATION_MS, ease: VIEWPORT_EASE };
+const INSTANT = { duration: 0, ease: VIEWPORT_EASE };
+/** The clear area's bottom edge in the 1216×570 pane: PAD above the zoom controls. */
+const CLEAR_BOTTOM = 570 - TIMELINE_CONTROLS_HEIGHT - 24;
+
+// Eight lanes, the newest Story in the first: Story 2 sits at x 2660 and the last header at y 672..730.
+const eightLanes = (): RoadmapTimelineResponse => ({
+  epics: [
+    makeEpic({
+      id: "epic-1",
+      stories: [
+        makeStory({ id: "story-1", epicId: "epic-1", createdAt: "2026-04-01T00:00:00Z" }),
+        makeStory({ id: "story-2", epicId: "epic-1", createdAt: "2026-05-01T00:00:00Z" }),
+      ],
+    }),
+    ...Array.from({ length: 7 }, (_, i) => makeEpic({ id: `epic-${i + 2}`, title: `Epic ${i + 2}` })),
+  ],
+});
+// Right-aligned PAD left of the panel at 100%, the axis band PAD from the top.
+const EIGHT_LANES_OPENING = { x: 1216 - 358 - 24 - 2836, y: 24 + 48, zoom: 1 };
 
 describe("RoadmapTimeline", () => {
   it("clicking an Epic lane node calls onFocusChange with just the epicId", async () => {
@@ -291,11 +343,23 @@ describe("RoadmapTimeline", () => {
     expect(setCenterMock).toHaveBeenCalledWith(TIMELINE_AXIS_ORIGIN_X, 0, { zoom: 1, ...EASED });
   });
 
-  it("centers on the focused Epic's lane when only an epicId is focused (no Story)", async () => {
+  it("an arrival with an Epic alone opens, then steps the lane's row into view, keeping x", async () => {
+    renderWithProviders(<RoadmapTimeline data={eightLanes()} focusedEpicId="epic-8" insetRight={358} />);
+
+    expect(setViewportMock).toHaveBeenNthCalledWith(1, EIGHT_LANES_OPENING, undefined);
+    expect(setViewportMock).toHaveBeenNthCalledWith(
+      2,
+      { x: EIGHT_LANES_OPENING.x, y: CLEAR_BOTTOM - (7 * TIMELINE_LANE_HEIGHT + 58), zoom: 1 },
+      EASED,
+    );
+    expect(setCenterMock).not.toHaveBeenCalled();
+  });
+
+  it("(guard: phones keep the centring) on a phone an Epic focus centres its lane", async () => {
     const data: RoadmapTimelineResponse = {
       epics: [makeEpic({ id: "epic-1" }), makeEpic({ id: "epic-2" })],
     };
-    renderWithProviders(<RoadmapTimeline data={data} focusedEpicId="epic-2" />);
+    renderWithProviders(<RoadmapTimeline data={data} focusedEpicId="epic-2" compact />);
 
     expect(setCenterMock).toHaveBeenCalledWith(0, TIMELINE_LANE_HEIGHT, { zoom: 1, ...EASED });
   });
@@ -327,7 +391,7 @@ describe("RoadmapTimeline", () => {
       expect(setCenterMock).toHaveBeenCalledWith(TIMELINE_AXIS_ORIGIN_X + 179, 0, { zoom: 1, ...EASED });
     });
 
-    it("a keyboard activation moves the view at once", async () => {
+    it("a keyboard activation of a Story moves the view at once", async () => {
       function Harness() {
         const [focus, setFocus] = useState<{ epicId: string; storyId?: string } | null>(null);
         return (
@@ -342,11 +406,11 @@ describe("RoadmapTimeline", () => {
       renderWithProviders(<Harness />);
       const user = userEvent.setup();
 
-      screen.getByTestId("roadmap-timeline-epic-lane").focus();
+      screen.getByTestId("roadmap-timeline-story-node").focus();
       await user.keyboard("{Enter}");
 
       await waitFor(() => expect(setCenterMock).toHaveBeenCalledTimes(1));
-      expect(setCenterMock).toHaveBeenLastCalledWith(0, 0, { zoom: 1, duration: 0, ease: VIEWPORT_EASE });
+      expect(setCenterMock).toHaveBeenLastCalledWith(TIMELINE_AXIS_ORIGIN_X, 0, { zoom: 1, ...INSTANT });
     });
 
     it("a live update does not move the view", () => {
@@ -369,7 +433,7 @@ describe("RoadmapTimeline", () => {
       expect(setCenterMock).toHaveBeenCalledTimes(2);
     });
 
-    // Two Stories a month apart span the whole 2400px axis: bounds x 0..2836, y -40..58, so the fit
+    // Two Stories a month apart span the whole 2400px axis: bounds x 0..2836, y -48..58, so the fit
     // beside the 358px panel in a 1216×570 pane is 810 / 2836 ≈ 0.29, below the readable floor.
     const monthApart = (): RoadmapTimelineResponse => ({
       epics: [
@@ -382,9 +446,9 @@ describe("RoadmapTimeline", () => {
         }),
       ],
     });
-    // Right-aligned PAD left of the panel at 100%, the axis row PAD from the top.
-    const OPENING = { x: 1216 - 358 - 24 - 2836, y: 24 + 40, zoom: 1 };
-    const OPENING_NO_PANEL = { x: 1216 - 24 - 2836, y: 24 + 40, zoom: 1 };
+    // Right-aligned PAD left of the panel at 100%, the axis band PAD from the top.
+    const OPENING = { x: 1216 - 358 - 24 - 2836, y: 24 + 48, zoom: 1 };
+    const OPENING_NO_PANEL = { x: 1216 - 24 - 2836, y: 24 + 48, zoom: 1 };
 
     it("opens at 100% on the newest Stories once the canvas is measured, at once", () => {
       renderWithProviders(<RoadmapTimeline data={monthApart()} insetRight={358} />);
@@ -396,13 +460,13 @@ describe("RoadmapTimeline", () => {
     });
 
     it("a roadmap that fits readably opens on the whole of it", () => {
-      // One Story: bounds 436×98 fit at 100%, centred on the pane (React Flow's fit beside the panel).
+      // One Story: bounds 436×106 fit at 100%, centred on the pane (React Flow's fit beside the panel).
       renderWithProviders(<RoadmapTimeline data={oneStory()} insetRight={358} />);
 
-      expect(setViewportMock).toHaveBeenCalledWith({ x: (1216 - 436) / 2, y: (570 - 98) / 2 + 40, zoom: 1 }, undefined);
+      expect(setViewportMock).toHaveBeenCalledWith({ x: (1216 - 436) / 2, y: (570 - 106) / 2 + 48, zoom: 1 }, undefined);
     });
 
-    it("opens just far enough down to show the newest Story's lane", () => {
+    it("opens just far enough down to show the newest Story's lane PAD above the zoom controls", () => {
       // The newest Story is in the eighth lane, its row at y 672..730, below a 570px pane.
       const data: RoadmapTimelineResponse = {
         epics: [
@@ -413,7 +477,7 @@ describe("RoadmapTimeline", () => {
       };
       renderWithProviders(<RoadmapTimeline data={data} insetRight={358} />);
 
-      expect(setViewportMock).toHaveBeenCalledWith({ x: OPENING.x, y: 570 - 24 - (7 * TIMELINE_LANE_HEIGHT + 58), zoom: 1 }, undefined);
+      expect(setViewportMock).toHaveBeenCalledWith({ x: OPENING.x, y: CLEAR_BOTTOM - (7 * TIMELINE_LANE_HEIGHT + 58), zoom: 1 }, undefined);
     });
 
     it("waits for the pane and its nodes to be measured", () => {
@@ -427,7 +491,7 @@ describe("RoadmapTimeline", () => {
       expect(setViewportMock).toHaveBeenCalledWith(OPENING, undefined);
     });
 
-    it("an arrival with a focus is placed by the pan to it alone", () => {
+    it("an arrival with a Story focus is placed by the pan to it alone", () => {
       renderWithProviders(
         <RoadmapTimeline data={monthApart()} focusedEpicId="epic-1" focusedStoryId="story-1" insetRight={358} />,
       );
@@ -459,6 +523,13 @@ describe("RoadmapTimeline", () => {
       expect(flowProbe.flow).toMatchObject({ minZoom: 0.1, maxZoom: 2 });
       expect(flowProbe.flow).not.toHaveProperty("defaultViewport", TIMELINE_COMPACT_VIEWPORT);
       expect(flowProbe.controls).toMatchObject({ showInteractive: false, showFitView: false });
+    });
+
+    it("the zoom controls lie flat at the bottom-left", () => {
+      renderWithProviders(<RoadmapTimeline data={oneStory()} insetRight={358} />);
+
+      expect(flowProbe.controls).toMatchObject({ orientation: "horizontal" });
+      expect(flowProbe.controls?.position ?? "bottom-left").toBe("bottom-left");
     });
 
     it("the fit control keeps its name, title and class, and returns to the opening view", async () => {
@@ -519,10 +590,11 @@ describe("RoadmapTimeline", () => {
       const { rerender } = renderWithProviders(
         <RoadmapTimeline data={oneStory()} focusedEpicId="epic-1" insetRight={0} />,
       );
+      const arrival = setViewportMock.mock.calls.length;
 
       rerender(<RoadmapTimeline data={oneStory()} focusedEpicId="epic-1" insetRight={358} />);
 
-      expect(setViewportMock).not.toHaveBeenCalled();
+      expect(setViewportMock).toHaveBeenCalledTimes(arrival);
       expect(fitViewMock).not.toHaveBeenCalled();
     });
 
@@ -535,6 +607,7 @@ describe("RoadmapTimeline", () => {
       expect(setViewportMock).not.toHaveBeenCalled();
       expect(flowProbe.controls).toMatchObject({ showInteractive: false, fitViewOptions: { padding: flowFitPadding(0), maxZoom: 1 } });
       expect(flowProbe.controls?.showFitView).not.toBe(false);
+      expect(flowProbe.controls).not.toHaveProperty("orientation");
       expect(screen.queryByRole("button", { name: "Fit View" })).not.toBeInTheDocument();
     });
 
@@ -564,36 +637,36 @@ describe("RoadmapTimeline", () => {
       screen.getAllByTestId("roadmap-timeline-epic-lane").map((header) => header.parentElement!.style.transform);
 
     it("panned past x = 0, each header slides to stay flush at the pane's left edge", () => {
-      flowProbe.store.transform = [-600, 0, 1];
       renderWithProviders(<RoadmapTimeline data={twoLanes()} />);
+      panStoreTo(-600, 300, 1);
 
-      expect(pins()).toEqual(["translateX(600px)", "translateX(600px)"]);
+      expect(pins()).toEqual(["translate(600px, 0px)", "translate(600px, 0px)"]);
     });
 
     it("the slide is in flow px, so it follows the zoom", () => {
-      flowProbe.store.transform = [-300, 0, 0.5];
       renderWithProviders(<RoadmapTimeline data={twoLanes()} />);
+      panStoreTo(-300, 300, 0.5);
 
-      expect(pins()).toEqual(["translateX(600px)", "translateX(600px)"]);
+      expect(pins()).toEqual(["translate(600px, 0px)", "translate(600px, 0px)"]);
     });
 
     it("(guard: a header at or right of the pane's edge keeps its place) no slide when the pane starts left of x = 0", () => {
-      flowProbe.store.transform = [24, 0, 1];
       renderWithProviders(<RoadmapTimeline data={twoLanes()} />);
+      panStoreTo(24, 300, 1);
 
       expect(pins()).toEqual(["", ""]);
     });
 
     it("(guard: phones keep their headers in place) on a phone the headers never pin", () => {
-      flowProbe.store.transform = [-600, 0, 1];
       renderWithProviders(<RoadmapTimeline data={twoLanes()} compact />);
+      panStoreTo(-600, 300, 1);
 
       expect(pins()).toEqual(["", ""]);
     });
 
     it("the slide rides an opaque wrapper, apart from the lifted header, which stays the one control", () => {
-      flowProbe.store.transform = [-600, 0, 1];
       renderWithProviders(<RoadmapTimeline data={twoLanes()} />);
+      panStoreTo(-600, 300, 1);
 
       const header = screen.getAllByTestId("roadmap-timeline-epic-lane")[0];
       const wrapper = header.parentElement!;
@@ -608,8 +681,8 @@ describe("RoadmapTimeline", () => {
     });
 
     it("(guard: only the headers pin) a Story tile keeps its place", () => {
-      flowProbe.store.transform = [-600, 0, 1];
       renderWithProviders(<RoadmapTimeline data={twoLanes()} />);
+      panStoreTo(-600, 300, 1);
 
       const tile = screen.getByTestId("roadmap-timeline-story-node");
       expect(tile.style.transform).toBe("");
@@ -617,9 +690,9 @@ describe("RoadmapTimeline", () => {
     });
 
     it("(guard: the pin keeps the header's click) a pinned header still focuses its Epic on a click", async () => {
-      flowProbe.store.transform = [-600, 0, 1];
       const onFocusChange = vi.fn();
       renderWithProviders(<RoadmapTimeline data={twoLanes()} onFocusChange={onFocusChange} />);
+      panStoreTo(-600, 300, 1);
 
       await userEvent.setup().click(screen.getAllByTestId("roadmap-timeline-epic-lane")[1]);
 
@@ -627,32 +700,201 @@ describe("RoadmapTimeline", () => {
     });
   });
 
-  describe("focus reveal", () => {
-    // Story 2 sits at x 2660; eight lanes put the last header at y 672..730.
-    const eightLanes = (): RoadmapTimelineResponse => ({
-      epics: [
-        makeEpic({
-          id: "epic-1",
-          stories: [
-            makeStory({ id: "story-1", epicId: "epic-1", createdAt: "2026-04-01T00:00:00Z" }),
-            makeStory({ id: "story-2", epicId: "epic-1", createdAt: "2026-05-01T00:00:00Z" }),
-          ],
-        }),
-        ...Array.from({ length: 7 }, (_, i) => makeEpic({ id: `epic-${i + 2}`, title: `Epic ${i + 2}` })),
-      ],
+  describe("axis row", () => {
+    const band = () => screen.getByTestId("roadmap-timeline-axis-band");
+    const ticks = () => screen.getAllByTestId("roadmap-timeline-axis-tick");
+    const caption = () => screen.getByTestId("roadmap-timeline-axis-caption").parentElement!;
+
+    it("scrolled below its place, the band and its ticks slide to stay flush at the pane's top", () => {
+      renderWithProviders(<RoadmapTimeline data={eightLanes()} />);
+      // The pane's top at flow y 300; the band's own top is at TIMELINE_AXIS_BAND_TOP.
+      panStoreTo(24, -300, 1);
+
+      const down = `translate(0px, ${300 - TIMELINE_AXIS_BAND_TOP}px)`;
+      expect(band().style.transform).toBe(down);
+      expect(new Set(ticks().map((t) => t.style.transform))).toEqual(new Set([down]));
+      expect(caption().style.transform).toBe(down);
     });
+
+    it("the caption pins to the corner where the pinned row meets the pinned headers", () => {
+      renderWithProviders(<RoadmapTimeline data={eightLanes()} />);
+      panStoreTo(-600, -300, 1);
+
+      expect(caption().style.transform).toBe(`translate(600px, ${300 - TIMELINE_AXIS_BAND_TOP}px)`);
+      expect(band().style.transform).toBe(`translate(0px, ${300 - TIMELINE_AXIS_BAND_TOP}px)`);
+    });
+
+    it("the slide is in flow px, so it follows the zoom", () => {
+      renderWithProviders(<RoadmapTimeline data={eightLanes()} />);
+      panStoreTo(-300, -150, 0.5);
+
+      expect(caption().style.transform).toBe(`translate(600px, ${300 - TIMELINE_AXIS_BAND_TOP}px)`);
+    });
+
+    it("(guard: the row at its place keeps it) no slide while the pane's top is above the band", () => {
+      renderWithProviders(<RoadmapTimeline data={eightLanes()} />);
+      panStoreTo(24, -TIMELINE_AXIS_BAND_TOP, 1);
+
+      expect(band().style.transform).toBe("");
+      expect(caption().style.transform).toBe("");
+    });
+
+    it("(guard: phones keep their axis in place) on a phone the row never pins", () => {
+      renderWithProviders(<RoadmapTimeline data={eightLanes()} compact />);
+      panStoreTo(-600, -300, 1);
+
+      expect(band().style.transform).toBe("");
+      expect(caption().style.transform).toBe("");
+      expect(ticks()[0].style.transform).toBe("");
+    });
+
+    it("the band and the caption's corner are opaque, the corner as wide as the headers", () => {
+      renderWithProviders(<RoadmapTimeline data={eightLanes()} />);
+
+      expect(band()).toHaveClass("bg-card");
+      expect(caption()).toHaveClass("bg-card", "w-[240px]");
+      expect(band().parentElement).toHaveAttribute("data-id", "axis:band");
+    });
+  });
+
+  describe("lane focus", () => {
+    function Harness(props: { compact?: boolean }) {
+      const [focus, setFocus] = useState<{ epicId: string; storyId?: string } | null>(null);
+      return (
+        <RoadmapTimeline
+          data={eightLanes()}
+          insetRight={358}
+          compact={props.compact}
+          focusedEpicId={focus?.epicId}
+          focusedStoryId={focus?.storyId}
+          onFocusChange={(epicId, storyId) => setFocus({ epicId, storyId })}
+        />
+      );
+    }
+    const lane = (id: string) => screen.getByTestId(`mock-node-${id}`).querySelector<HTMLElement>('[role="button"]')!;
+
+    it("clicking a pinned Epic name whose row is in view moves nothing", async () => {
+      renderWithProviders(<Harness />);
+      panStoreTo(-1500, 48, 1);
+      setViewportMock.mockClear();
+
+      await userEvent.setup().click(lane("epic-2"));
+
+      expect(setViewportMock).not.toHaveBeenCalled();
+      expect(setCenterMock).not.toHaveBeenCalled();
+    });
+
+    it("clicking an Epic name below the fold steps its row into view, eased, keeping x", async () => {
+      renderWithProviders(<Harness />);
+      panStoreTo(-1500, 48, 1);
+      setViewportMock.mockClear();
+
+      await userEvent.setup().click(lane("epic-8"));
+
+      expect(setViewportMock).toHaveBeenCalledTimes(1);
+      expect(setViewportMock).toHaveBeenCalledWith({ x: -1500, y: CLEAR_BOTTOM - (7 * TIMELINE_LANE_HEIGHT + 58), zoom: 1 }, EASED);
+      expect(setCenterMock).not.toHaveBeenCalled();
+    });
+
+    it("Enter on an Epic name steps its row into view at once", async () => {
+      renderWithProviders(<Harness />);
+      panStoreTo(-1500, 48, 1);
+      setViewportMock.mockClear();
+      const user = userEvent.setup();
+
+      act(() => lane("epic-8").focus());
+      await user.keyboard("{Enter}");
+
+      await waitFor(() =>
+        expect(setViewportMock).toHaveBeenLastCalledWith({ x: -1500, y: CLEAR_BOTTOM - (7 * TIMELINE_LANE_HEIGHT + 58), zoom: 1 }, INSTANT),
+      );
+      expect(setCenterMock).not.toHaveBeenCalled();
+    });
+
+    it("(guard: a Story pick keeps the centring) clicking a Story centres it", async () => {
+      renderWithProviders(<Harness />);
+      panStoreTo(-1500, 48, 1);
+
+      await userEvent.setup().click(screen.getByTestId("mock-node-story-2"));
+
+      expect(setCenterMock).toHaveBeenCalledWith(2660 + 179, 0, { zoom: 1, ...EASED });
+    });
+  });
+
+  describe("viewport ready", () => {
+    const ready = () => screen.getByTestId("roadmap-timeline-container").getAttribute("data-viewport-ready");
+
+    it("is false until the opening is applied, then true", () => {
+      flowProbe.store.width = 0;
+      const { rerender } = renderWithProviders(<RoadmapTimeline data={eightLanes()} insetRight={358} />);
+      expect(ready()).toBe("false");
+
+      flowProbe.store.width = 1216;
+      rerender(<RoadmapTimeline data={eightLanes()} insetRight={358} />);
+
+      expect(setViewportMock).toHaveBeenCalledTimes(1);
+      expect(ready()).toBe("true");
+    });
+
+    it("an arrival with a Story is ready once its pan has landed", async () => {
+      let land: (done: boolean) => void = () => {};
+      setCenterMock.mockImplementation(() => new Promise<boolean>((resolve) => (land = resolve)));
+      renderWithProviders(<RoadmapTimeline data={eightLanes()} focusedEpicId="epic-1" focusedStoryId="story-2" insetRight={358} />);
+      expect(setCenterMock).toHaveBeenCalledTimes(1);
+      expect(ready()).toBe("false");
+
+      await act(async () => land(true));
+
+      expect(ready()).toBe("true");
+    });
+
+    it("an arrival with an Epic alone is ready once its row's step has landed", async () => {
+      let land: (done: boolean) => void = () => {};
+      const move = setViewportMock.getMockImplementation()!;
+      setViewportMock.mockImplementationOnce(move).mockImplementationOnce((viewport: { x: number; y: number; zoom: number }) => {
+        void move(viewport);
+        return new Promise<boolean>((resolve) => (land = resolve));
+      });
+      renderWithProviders(<RoadmapTimeline data={eightLanes()} focusedEpicId="epic-8" insetRight={358} />);
+      expect(setViewportMock).toHaveBeenCalledTimes(2);
+      expect(ready()).toBe("false");
+
+      await act(async () => land(true));
+
+      expect(ready()).toBe("true");
+    });
+
+    it("(guard: a live update keeps it) stays true through a live update", () => {
+      const { rerender } = renderWithProviders(<RoadmapTimeline data={eightLanes()} insetRight={358} />);
+      const live = eightLanes();
+      live.epics[1].stories.push(makeStory({ id: "story-9", epicId: "epic-2", createdAt: "2026-06-01T00:00:00Z" }));
+      flowProbe.measureOnLayout = false;
+
+      rerender(<RoadmapTimeline data={live} insetRight={358} />);
+
+      expect(ready()).toBe("true");
+    });
+
+    it("on a phone it is true once the viewport is ready, its default being the opening", () => {
+      renderWithProviders(<RoadmapTimeline data={eightLanes()} compact />);
+
+      expect(setViewportMock).not.toHaveBeenCalled();
+      expect(ready()).toBe("true");
+    });
+  });
+
+  describe("focus reveal", () => {
     const nodeButton = (id: string) =>
       screen.getByTestId(`mock-node-${id}`).querySelector<HTMLElement>('[role="button"]')!;
     function keyboardFocus(el: HTMLElement) {
       fireEvent.keyDown(document.body, { key: "Tab" });
       act(() => el.focus());
     }
-    const INSTANT = { duration: 0, ease: VIEWPORT_EASE };
 
-    function renderPanned(props: { compact?: boolean } = {}) {
+    // The axis band at its own place (y ≥ 48 at 100%): the clear area is 24..834 by 24..505.
+    function renderPanned(props: { compact?: boolean } = {}, at: [number, number] = [-1500, 48]) {
       renderWithProviders(<RoadmapTimeline data={eightLanes()} insetRight={358} {...props} />);
-      // The mocked store doesn't follow the opening; the view is wherever this sets it.
-      flowProbe.store.transform = [-1500, 0, 1];
+      panStoreTo(at[0], at[1], 1);
       setViewportMock.mockClear();
     }
 
@@ -661,32 +903,39 @@ describe("RoadmapTimeline", () => {
 
       keyboardFocus(nodeButton("story-2"));
 
-      // Screen 1160..1336 and 0..50; the clear area is 24..834 by 24..546.
+      // Screen 1160..1336 and 48..98.
       expect(setViewportMock).toHaveBeenCalledTimes(1);
-      expect(setViewportMock).toHaveBeenCalledWith({ x: 1216 - 358 - 24 - 2836, y: 24, zoom: 1 }, INSTANT);
+      expect(setViewportMock).toHaveBeenCalledWith({ x: 1216 - 358 - 24 - 2836, y: 48, zoom: 1 }, INSTANT);
     });
 
     it("a tile focused under the pinned headers moves right of them", () => {
       renderPanned();
-      flowProbe.store.transform = [-1500, 30, 1];
 
       keyboardFocus(nodeButton("story-1"));
 
       // x 260 sits at screen -1240; at x = 0 the headers unpin and it sits at 260.
-      expect(setViewportMock).toHaveBeenCalledWith({ x: 0, y: 30, zoom: 1 }, INSTANT);
+      expect(setViewportMock).toHaveBeenCalledWith({ x: 0, y: 48, zoom: 1 }, INSTANT);
     });
 
-    it("a lane header focused below the fold moves up and keeps its place sideways", () => {
+    it("a lane header focused below the fold moves up PAD above the zoom controls and keeps its place sideways", () => {
       renderPanned();
 
       keyboardFocus(nodeButton("epic-8"));
 
-      expect(setViewportMock).toHaveBeenCalledWith({ x: -1500, y: 570 - 24 - (7 * TIMELINE_LANE_HEIGHT + 58), zoom: 1 }, INSTANT);
+      expect(setViewportMock).toHaveBeenCalledWith({ x: -1500, y: CLEAR_BOTTOM - (7 * TIMELINE_LANE_HEIGHT + 58), zoom: 1 }, INSTANT);
+    });
+
+    it("a lane header focused under the pinned axis band moves down below it", () => {
+      // The fourth header, y 288..346, sits at screen -12..46 under the band pinned over 0..40.
+      renderPanned({}, [-1500, -300]);
+
+      keyboardFocus(nodeButton("epic-4"));
+
+      expect(setViewportMock).toHaveBeenCalledWith({ x: -1500, y: 40 + 24 - 3 * TIMELINE_LANE_HEIGHT, zoom: 1 }, INSTANT);
     });
 
     it("(guard: an item in view stays put) focusing a pinned header already in view does not move the view", () => {
       renderPanned();
-      flowProbe.store.transform = [-1500, 30, 1];
 
       keyboardFocus(nodeButton("epic-1"));
 

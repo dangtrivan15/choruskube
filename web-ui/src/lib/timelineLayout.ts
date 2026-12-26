@@ -5,7 +5,7 @@ import { deriveEpicRisk, deriveStoryRisk } from "@/lib/timelineRisk";
 /** Vertical space (px) each Epic's lane occupies, including inter-lane gap. */
 export const TIMELINE_LANE_HEIGHT = 96;
 
-/** The lane header's `w-[240px]` must match, or the axis origin overlaps a header. */
+/** The lane header's and the axis caption's `w-[240px]` must match, or the axis origin overlaps a header. */
 export const TIMELINE_LANE_HEADER_WIDTH = 240;
 
 const TIMELINE_AXIS_GAP = 20;
@@ -24,6 +24,20 @@ export const TIMELINE_COLLISION_OFFSET = 28;
 
 /** The axis row's Y, above the first lane. */
 export const TIMELINE_AXIS_Y = -40;
+
+/** The Story tile's `w-[176px]` must match, or the axis band stops short of the last tile. */
+export const TIMELINE_STORY_NODE_WIDTH = 176;
+
+/** The axis row's opaque band: from 8px above the ticks to 8px above the first lane. */
+export const TIMELINE_AXIS_BAND_TOP = TIMELINE_AXIS_Y - 8;
+export const TIMELINE_AXIS_BAND_HEIGHT = 40;
+
+// Pinned lane headers sit over the tiles passing under them; the pinned axis band over both, its
+// ticks on it, and the caption over the ticks where the pinned row meets the pinned column.
+const Z_LANE = 1;
+const Z_AXIS_BAND = 2;
+const Z_AXIS_TICK = 3;
+const Z_AXIS_CAPTION = 4;
 
 export interface TimelineEpicLaneNodeData {
   epicId: string;
@@ -71,7 +85,13 @@ export interface TimelineAxisTickNodeData {
 
 export type TimelineAxisTickNodeType = Node<TimelineAxisTickNodeData, "timeline-axis-tick">;
 
-export type TimelineFlowNode = TimelineEpicLaneNodeType | TimelineStoryNodeType | TimelineAxisTickNodeType;
+export type TimelineAxisBandNodeType = Node<Record<string, never>, "timeline-axis-band">;
+
+export type TimelineFlowNode =
+  | TimelineEpicLaneNodeType
+  | TimelineStoryNodeType
+  | TimelineAxisTickNodeType
+  | TimelineAxisBandNodeType;
 
 export interface TimelineLayoutResult {
   nodes: TimelineFlowNode[];
@@ -187,14 +207,16 @@ export function timelineAxisTicks(minMs: number, maxMs: number, scale: (ms: numb
   return ticks.map((t) => ({ x: scale(t.ms), label: t.label }));
 }
 
+// Not focusable: the axis is a label, not a stop in the canvas's tab order.
+const inert = { selectable: false, focusable: false, draggable: false } as const;
+
 function axisNodes(range: { min: number; max: number }, scale: (ms: number) => number): TimelineAxisTickNodeType[] {
-  // Not focusable: a tick is a label, not a stop in the canvas's tab order.
-  const inert = { selectable: false, focusable: false, draggable: false } as const;
   return [
     {
       id: "axis:caption",
       type: "timeline-axis-tick",
       position: { x: 0, y: TIMELINE_AXIS_Y },
+      zIndex: Z_AXIS_CAPTION,
       data: { label: "Created", caption: true },
       ...inert,
     },
@@ -203,11 +225,26 @@ function axisNodes(range: { min: number; max: number }, scale: (ms: number) => n
         id: `axis:${i}`,
         type: "timeline-axis-tick",
         position: { x: tick.x, y: TIMELINE_AXIS_Y },
+        zIndex: Z_AXIS_TICK,
         data: { label: tick.label },
         ...inert,
       }),
     ),
   ];
+}
+
+/** Spans the content, x 0 to the last tile's right edge, so the bounds and the fit stay the content's own. */
+function axisBandNode(right: number): TimelineAxisBandNodeType {
+  return {
+    id: "axis:band",
+    type: "timeline-axis-band",
+    position: { x: 0, y: TIMELINE_AXIS_BAND_TOP },
+    width: right,
+    height: TIMELINE_AXIS_BAND_HEIGHT,
+    zIndex: Z_AXIS_BAND,
+    data: {},
+    ...inert,
+  };
 }
 
 /**
@@ -241,8 +278,7 @@ export function computeRoadmapTimelineLayout(
       id: epic.id,
       type: "timeline-epic-lane",
       position: { x: 0, y: laneY },
-      // A header pinned to the pane's left edge sits over the Story tiles passing under it.
-      zIndex: 1,
+      zIndex: Z_LANE,
       data: {
         epicId: epic.id,
         title: epic.title,
@@ -287,6 +323,11 @@ export function computeRoadmapTimelineLayout(
       });
     }
   });
+
+  if (range) {
+    const lastTileX = Math.max(...nodes.filter((n) => n.type === "timeline-story").map((n) => n.position.x));
+    nodes.unshift(axisBandNode(Math.max(TIMELINE_LANE_HEADER_WIDTH, lastTileX + TIMELINE_STORY_NODE_WIDTH)));
+  }
 
   // No dependency/hierarchy edges in this view (a time-scale lane layout, not a
   // graph); every Epic/Story's position on its own lane already conveys the relationship.

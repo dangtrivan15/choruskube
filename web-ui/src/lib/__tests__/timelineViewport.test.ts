@@ -1,17 +1,21 @@
 import { describe, it, expect } from "vitest";
 import { getViewportForBounds } from "@xyflow/react";
 import { flowFitPadding, PAD, type Rect, type Viewport } from "../dagViewport";
-import { TIMELINE_LANE_HEADER_WIDTH } from "../timelineLayout";
+import { TIMELINE_AXIS_BAND_HEIGHT, TIMELINE_AXIS_BAND_TOP, TIMELINE_LANE_HEADER_WIDTH } from "../timelineLayout";
 import type { RoadmapTimelineResponse, TimelineEpicSummary, TimelineStorySummary } from "../types";
 import {
-  newestStoryLaneIds,
+  newestStory,
   timelineOpeningViewport,
   timelineRevealViewport,
+  TIMELINE_CONTROLS_HEIGHT,
   TIMELINE_MIN_READABLE_ZOOM,
   TIMELINE_READABLE_ZOOM,
   type TimelineOpeningInput,
   type TimelineRevealInput,
 } from "../timelineViewport";
+
+/** PAD above the zoom controls' top: the clear area's bottom inset. */
+const BOTTOM = TIMELINE_CONTROLS_HEIGHT + PAD;
 
 function opening(overrides: Partial<TimelineOpeningInput> = {}): Viewport | null {
   return timelineOpeningViewport({
@@ -19,12 +23,13 @@ function opening(overrides: Partial<TimelineOpeningInput> = {}): Viewport | null
     height: 720,
     bounds: { x: 0, y: -40, w: 2836, h: 400 },
     newestLane: null,
+    newestTile: null,
     insetRight: 358,
     ...overrides,
   });
 }
 
-/** React Flow's own `fitView({ padding: flowFitPadding(inset), maxZoom: 1 })`, with the canvas's `minZoom`. */
+/** React Flow's own fit, `maxZoom: 1`, with the panel's padding on the right and the controls' below. */
 function xyflowFit(width: number, height: number, bounds: Rect, inset: number): Viewport {
   return getViewportForBounds(
     { x: bounds.x, y: bounds.y, width: bounds.w, height: bounds.h },
@@ -32,7 +37,7 @@ function xyflowFit(width: number, height: number, bounds: Rect, inset: number): 
     height,
     0.1,
     1,
-    flowFitPadding(inset),
+    { ...flowFitPadding(inset), bottom: `${BOTTOM}px` },
   );
 }
 
@@ -68,7 +73,7 @@ describe("timelineOpeningViewport", () => {
       ["inset 358, height-bound on a wide pane", 2560, 720, { x: 0, y: -40, w: 1500, h: 800 }, 358],
       ["inset 358, a lone lane", 1216, 570, { x: 0, y: 0, w: 240, h: 58 }, 358],
     ] as const)("lands where React Flow's fit beside the panel does (%s)", (_name, width, height, bounds, inset) => {
-      const fit = Math.min((width - inset - 2 * PAD) / bounds.w, (height - 2 * PAD) / bounds.h, 1);
+      const fit = Math.min((width - inset - 2 * PAD) / bounds.w, (height - PAD - BOTTOM) / bounds.h, 1);
       expect(fit).toBeGreaterThanOrEqual(TIMELINE_MIN_READABLE_ZOOM);
 
       expectWithinPx(opening({ width, height, bounds, insetRight: inset }), xyflowFit(width, height, bounds, inset));
@@ -93,10 +98,39 @@ describe("timelineOpeningViewport", () => {
       expect(opening({ bounds: { x: 0, y: -40, w: 500, h: 1200 } })).toEqual({ x: PAD, y: PAD + 40, zoom: 1 });
     });
 
-    it("scrolls just far enough to show the newest Story's lane when it is below the fold", () => {
+    it("scrolls just far enough to show the newest Story's lane PAD above the zoom controls when it is below the fold", () => {
       const viewport = opening({ height: 570, bounds: { x: 0, y: -40, w: 2836, h: 1154 }, newestLane: { top: 1056, bottom: 1114 } });
 
-      expect(viewport).toEqual({ x: 1280 - 358 - PAD - 2836, y: 570 - PAD - 1114, zoom: 1 });
+      expect(viewport).toEqual({ x: 1280 - 358 - PAD - 2836, y: 570 - BOTTOM - 1114, zoom: 1 });
+    });
+
+    it("the zoom controls lie flat one button above the pane's bottom, inside React Flow's 15px panel margin", () => {
+      expect(TIMELINE_CONTROLS_HEIGHT).toBe(15 + 26);
+    });
+
+    it("a newest lane that ends between the controls and the pane's bottom still scrolls up", () => {
+      // 64 + 470 = 534: clear of the pane's PAD (546) but not of the controls (505).
+      const viewport = opening({ height: 570, bounds: { x: 0, y: -40, w: 2836, h: 1154 }, newestLane: { top: 412, bottom: 470 } });
+
+      expect(viewport?.y).toBe(570 - BOTTOM - 470);
+    });
+
+    it("where the space beside the panel can't hold a header and a tile, the newest tile still starts clear of the pinned headers", () => {
+      // A 1024px window with the nav pinned: a 758px pane leaves 400px beside the panel, under 240 + 176 + 2·PAD.
+      const viewport = opening({
+        width: 758,
+        height: 618,
+        bounds: { x: 0, y: -48, w: 2836, h: 1162 },
+        newestTile: { x: 2660, y: 1056, w: 176, h: 50 },
+      });
+
+      expect(viewport?.x).toBe(TIMELINE_LANE_HEADER_WIDTH + PAD - 2660);
+    });
+
+    it("(guard: a wide pane keeps the right-alignment) the newest tile already clear of the headers doesn't move it", () => {
+      const viewport = opening({ width: 1216, newestTile: { x: 2660, y: 0, w: 176, h: 50 } });
+
+      expect(viewport?.x).toBe(1216 - 358 - PAD - 2836);
     });
 
     it("keeps the axis at the top when the newest Story's lane is already in view", () => {
@@ -118,16 +152,18 @@ describe("timelineOpeningViewport", () => {
 });
 
 describe("timelineRevealViewport", () => {
-  // A 1216×570 pane with the 358px panel open: the clear area is x ∈ [PAD, 834] unpinned, y ∈ [24, 546].
-  const tile: Rect = { x: 2000, y: 480, w: 176, h: 50 };
+  // A 1216×570 pane with the 358px panel open, the axis band at its natural place (y ≥ 48 at 100%):
+  // the clear area is x ∈ [PAD, 834] unpinned, y ∈ [24, 505] above the zoom controls.
+  const tile: Rect = { x: 2000, y: 400, w: 176, h: 50 };
   function reveal(overrides: Partial<TimelineRevealInput> = {}): Viewport | null {
     return timelineRevealViewport({
-      viewport: { x: -1500, y: 0, zoom: 1 },
+      viewport: { x: -1500, y: 48, zoom: 1 },
       width: 1216,
       height: 570,
       insetRight: 358,
       item: tile,
       laneHeader: false,
+      axisBand: true,
       ...overrides,
     });
   }
@@ -137,36 +173,75 @@ describe("timelineRevealViewport", () => {
   });
 
   it("a tile past the pane's right edge moves left until its right edge is PAD left of the panel", () => {
-    expect(reveal({ item: { ...tile, x: 3000 } })).toEqual({ x: 1216 - 358 - PAD - 3176, y: 0, zoom: 1 });
+    expect(reveal({ item: { ...tile, x: 3000 } })).toEqual({ x: 1216 - 358 - PAD - 3176, y: 48, zoom: 1 });
   });
 
   it("a tile under the panel moves left by just the part it hides", () => {
     // Screen [700, 876]; the clear area ends at 834.
-    expect(reveal({ item: { ...tile, x: 2200 } })).toEqual({ x: -1500 - 42, y: 0, zoom: 1 });
+    expect(reveal({ item: { ...tile, x: 2200 } })).toEqual({ x: -1500 - 42, y: 48, zoom: 1 });
   });
 
   it("a tile under a pinned lane header moves right until it clears the header by PAD", () => {
     // Screen [100, 276], under the header pinned over [0, 240].
-    expect(reveal({ item: { ...tile, x: 1600 } })).toEqual({ x: TIMELINE_LANE_HEADER_WIDTH + PAD - 1600, y: 0, zoom: 1 });
+    expect(reveal({ item: { ...tile, x: 1600 } })).toEqual({ x: TIMELINE_LANE_HEADER_WIDTH + PAD - 1600, y: 48, zoom: 1 });
   });
 
   it("the header's cover scales with the zoom", () => {
-    const viewport = reveal({ viewport: { x: -500, y: 0, zoom: 0.5 }, item: { ...tile, x: 1100 } });
+    const viewport = reveal({ viewport: { x: -500, y: 24, zoom: 0.5 }, item: { ...tile, x: 1100 } });
 
-    expect(viewport).toEqual({ x: TIMELINE_LANE_HEADER_WIDTH * 0.5 + PAD - 1100 * 0.5, y: 0, zoom: 0.5 });
+    expect(viewport).toEqual({ x: TIMELINE_LANE_HEADER_WIDTH * 0.5 + PAD - 1100 * 0.5, y: 24, zoom: 0.5 });
   });
 
   it("a tile near the axis origin unpins the headers rather than clear them, the smaller move", () => {
     // Screen 250 under the header pinned at [0, 240]; at x = 0 the header unpins and the tile sits at 260.
-    expect(reveal({ viewport: { x: -10, y: 0, zoom: 1 }, item: { ...tile, x: 260 } })).toEqual({ x: 0, y: 0, zoom: 1 });
+    expect(reveal({ viewport: { x: -10, y: 48, zoom: 1 }, item: { ...tile, x: 260 } })).toEqual({ x: 0, y: 48, zoom: 1 });
   });
 
-  it("a tile above the pane moves down until its top is PAD from the top", () => {
-    expect(reveal({ viewport: { x: -1500, y: -500, zoom: 1 } })).toEqual({ x: -1500, y: PAD - 480, zoom: 1 });
+  it("a tile above the pane moves down until it clears the pinned axis band by PAD", () => {
+    expect(reveal({ viewport: { x: -1500, y: -500, zoom: 1 } })).toEqual({
+      x: -1500,
+      y: TIMELINE_AXIS_BAND_HEIGHT + PAD - 400,
+      zoom: 1,
+    });
   });
 
-  it("a tile below the pane moves up until its bottom is PAD from the bottom", () => {
-    expect(reveal({ item: { ...tile, y: 960 } })).toEqual({ x: -1500, y: 570 - PAD - 1010, zoom: 1 });
+  it("a tile under the pinned axis band moves down until it clears it by PAD", () => {
+    // Screen 20..70 under the band pinned over [0, 40].
+    expect(reveal({ viewport: { x: -1500, y: -380, zoom: 1 } })).toEqual({ x: -1500, y: 64 - 400, zoom: 1 });
+  });
+
+  it("the band's cover scales with the zoom", () => {
+    expect(reveal({ viewport: { x: -500, y: -200, zoom: 0.5 } })).toEqual({
+      x: -500,
+      y: TIMELINE_AXIS_BAND_HEIGHT * 0.5 + PAD - 400 * 0.5,
+      zoom: 0.5,
+    });
+  });
+
+  it("an item near the first lane unpins the band rather than clear it, the smaller move", () => {
+    // y 0 at screen 40 under the band pinned over [0, 40]; at y = 48 the band sits at its place above it.
+    expect(reveal({ viewport: { x: -1500, y: 40, zoom: 1 }, item: { ...tile, y: 0 } })).toEqual({
+      x: -1500,
+      y: -TIMELINE_AXIS_BAND_TOP,
+      zoom: 1,
+    });
+  });
+
+  it("without an axis row nothing covers the top but PAD", () => {
+    expect(reveal({ viewport: { x: -1500, y: 0, zoom: 1 }, item: { ...tile, y: 0 }, axisBand: false })).toEqual({
+      x: -1500,
+      y: PAD,
+      zoom: 1,
+    });
+  });
+
+  it("a tile below the pane moves up until its bottom is PAD above the zoom controls", () => {
+    expect(reveal({ item: { ...tile, y: 960 } })).toEqual({ x: -1500, y: 570 - BOTTOM - 1010, zoom: 1 });
+  });
+
+  it("a tile just above the pane's bottom but on the controls' row moves up too", () => {
+    // Screen 496..546: clear of the pane's PAD (546) but past the controls' clear edge (505).
+    expect(reveal({ item: { ...tile, y: 448 } })).toEqual({ x: -1500, y: 570 - BOTTOM - 498, zoom: 1 });
   });
 
   it("a tile wider than the clear area keeps its start in view", () => {
@@ -181,27 +256,35 @@ describe("timelineRevealViewport", () => {
   });
 
   describe("a lane header", () => {
-    const header: Rect = { x: 0, y: 480, w: TIMELINE_LANE_HEADER_WIDTH, h: 58 };
+    const header: Rect = { x: 0, y: 384, w: TIMELINE_LANE_HEADER_WIDTH, h: 58 };
 
     it("pinned at the pane's left edge, it never moves sideways", () => {
       expect(reveal({ item: header, laneHeader: true })).toBeNull();
     });
 
     it("below the pane, it moves up and keeps its place sideways", () => {
-      expect(reveal({ item: { ...header, y: 960 }, laneHeader: true })).toEqual({ x: -1500, y: 570 - PAD - 1018, zoom: 1 });
+      expect(reveal({ item: { ...header, y: 960 }, laneHeader: true })).toEqual({ x: -1500, y: 570 - BOTTOM - 1018, zoom: 1 });
+    });
+
+    it("under the pinned axis band, it moves down and keeps its place sideways", () => {
+      expect(reveal({ viewport: { x: -1500, y: -470, zoom: 1 }, item: header, laneHeader: true })).toEqual({
+        x: -1500,
+        y: TIMELINE_AXIS_BAND_HEIGHT + PAD - header.y,
+        zoom: 1,
+      });
     });
 
     it("panned right past the clear area, it moves left until its right edge is PAD left of the panel", () => {
-      expect(reveal({ viewport: { x: 700, y: 0, zoom: 1 }, item: header, laneHeader: true })).toEqual({
+      expect(reveal({ viewport: { x: 700, y: 48, zoom: 1 }, item: header, laneHeader: true })).toEqual({
         x: 1216 - 358 - PAD - TIMELINE_LANE_HEADER_WIDTH,
-        y: 0,
+        y: 48,
         zoom: 1,
       });
     });
   });
 });
 
-describe("newestStoryLaneIds", () => {
+describe("newestStory", () => {
   function story(id: string, epicId: string, createdAt: string): TimelineStorySummary {
     return {
       id,
@@ -229,7 +312,7 @@ describe("newestStoryLaneIds", () => {
     };
   }
 
-  it("names the lane holding the most recently created Story: its header, then its Stories", () => {
+  it("names the most recently created Story and its lane's nodes: the header, then its Stories", () => {
     const data: RoadmapTimelineResponse = {
       epics: [
         epic("e1", [story("s1", "e1", "2026-05-01T00:00:00Z")]),
@@ -238,11 +321,11 @@ describe("newestStoryLaneIds", () => {
       ],
     };
 
-    expect(newestStoryLaneIds(data)).toEqual(["e2", "s2", "s3"]);
+    expect(newestStory(data)).toEqual({ storyId: "s2", laneIds: ["e2", "s2", "s3"] });
   });
 
   it("is null when the roadmap has no Story", () => {
-    expect(newestStoryLaneIds({ epics: [epic("e1", [])] })).toBeNull();
+    expect(newestStory({ epics: [epic("e1", [])] })).toBeNull();
   });
 
   it("two Stories created in the same instant resolve to the larger id, as the lane orders them", () => {
@@ -251,6 +334,6 @@ describe("newestStoryLaneIds", () => {
       epics: [epic("e1", [story("b", "e1", at)]), epic("e2", [story("a", "e2", at)])],
     };
 
-    expect(newestStoryLaneIds(data)).toEqual(["e1", "b"]);
+    expect(newestStory(data)).toEqual({ storyId: "b", laneIds: ["e1", "b"] });
   });
 });

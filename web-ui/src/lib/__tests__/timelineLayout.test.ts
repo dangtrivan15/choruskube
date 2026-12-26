@@ -2,8 +2,12 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import {
   computeRoadmapTimelineLayout,
   timelineAxisTicks,
+  TIMELINE_AXIS_BAND_HEIGHT,
+  TIMELINE_AXIS_BAND_TOP,
   TIMELINE_AXIS_Y,
   TIMELINE_LANE_HEIGHT,
+  TIMELINE_STORY_NODE_WIDTH,
+  type TimelineAxisBandNodeType,
   type TimelineAxisTickNodeType,
   type TimelineEpicLaneNodeType,
   type TimelineFlowNode,
@@ -51,6 +55,10 @@ function isEpicLaneNode(node: { type?: string }): node is TimelineEpicLaneNodeTy
 
 function isAxisNode(node: { type?: string }): node is TimelineAxisTickNodeType {
   return node.type === "timeline-axis-tick";
+}
+
+function isAxisBandNode(node: { type?: string }): node is TimelineAxisBandNodeType {
+  return node.type === "timeline-axis-band";
 }
 
 describe("computeRoadmapTimelineLayout", () => {
@@ -153,6 +161,46 @@ describe("computeRoadmapTimelineLayout", () => {
     const highestTile = Math.max(...nodes.filter(isStoryNode).map((n) => n.zIndex ?? 0));
 
     expect(lowestHeader).toBeGreaterThan(highestTile);
+  });
+
+  it("the axis band covers the axis row and the stacking runs tiles, headers, band, ticks, then the caption", () => {
+    const data: RoadmapTimelineResponse = {
+      epics: [
+        makeEpic({
+          id: "epic-1",
+          stories: [
+            makeStory({ id: "story-1", epicId: "epic-1", createdAt: "2026-04-01T00:00:00Z" }),
+            makeStory({ id: "story-2", epicId: "epic-1", createdAt: "2026-05-01T00:00:00Z" }),
+          ],
+        }),
+      ],
+    };
+
+    const { nodes } = computeRoadmapTimelineLayout(data);
+    const z = (pick: (n: TimelineFlowNode) => boolean) => nodes.filter(pick).map((n) => n.zIndex ?? 0);
+    const tiles = z(isStoryNode);
+    const headers = z(isEpicLaneNode);
+    const bands = nodes.filter(isAxisBandNode);
+    const ticks = z((n) => isAxisNode(n) && !n.data.caption);
+    const caption = z((n) => isAxisNode(n) && !!n.data.caption);
+
+    expect(bands).toHaveLength(1);
+    const lastTile = Math.max(...nodes.filter(isStoryNode).map((n) => n.position.x)) + TIMELINE_STORY_NODE_WIDTH;
+    expect(bands[0]).toMatchObject({
+      position: { x: 0, y: TIMELINE_AXIS_BAND_TOP },
+      width: lastTile,
+      height: TIMELINE_AXIS_BAND_HEIGHT,
+      focusable: false,
+      selectable: false,
+      draggable: false,
+    });
+    // It holds the ticks and the caption and ends above the first lane.
+    expect(TIMELINE_AXIS_BAND_TOP).toBeLessThan(TIMELINE_AXIS_Y);
+    expect(TIMELINE_AXIS_BAND_TOP + TIMELINE_AXIS_BAND_HEIGHT).toBeLessThan(0);
+    expect(Math.max(...headers)).toBeLessThan(bands[0].zIndex!);
+    expect(Math.max(...tiles)).toBeLessThan(Math.min(...headers));
+    expect(bands[0].zIndex!).toBeLessThan(Math.min(...ticks));
+    expect(Math.max(...ticks)).toBeLessThan(Math.min(...caption));
   });
 
   it("an empty roadmap produces no nodes and no edges", () => {
