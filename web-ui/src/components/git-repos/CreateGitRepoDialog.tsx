@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useCreateGitRepo } from "@/hooks/useGitRepos";
 import { useAuth } from "@/components/AuthProvider";
+import { isAuthEnabled } from "@/lib/oidc";
 import { useGitHubCredential } from "@/hooks/useGitHubCredential";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,8 +37,11 @@ export default function CreateGitRepoDialog({ open, onOpenChange }: Props) {
   const [dindMemoryRequest, setDindMemoryRequest] = useState("");
 
   const { organizationId } = useAuth();
-  const { data: gitHubCredential } = useGitHubCredential(organizationId ?? "");
-  const showCredentialBanner = organizationId && gitHubCredential === null;
+  // With auth off there is no organization credential and the lookup 404s,
+  // so an ungated warning would always show.
+  const credentialOrgId = isAuthEnabled() ? organizationId : undefined;
+  const { data: gitHubCredential } = useGitHubCredential(credentialOrgId ?? "");
+  const showCredentialBanner = credentialOrgId && gitHubCredential === null;
 
   const createGitRepo = useCreateGitRepo();
 
@@ -97,7 +101,7 @@ export default function CreateGitRepoDialog({ open, onOpenChange }: Props) {
           {showCredentialBanner && (
             <StatusCallout tone="warning" role="alert">
               No GitHub credential is configured. Repositories may not be accessible. Configure
-              one in Org Settings → Integrations.
+              one in your organization&apos;s integrations.
             </StatusCallout>
           )}
 
