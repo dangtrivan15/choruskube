@@ -34,12 +34,19 @@ vi.mock("@/hooks/useGitHubCredential", () => ({
   useGitHubCredential: vi.fn(() => ({ data: undefined, isLoading: true })),
 }));
 
+vi.mock("@/lib/oidc", () => ({
+  isAuthEnabled: vi.fn(() => true),
+}));
+
 import { useGitHubCredential } from "@/hooks/useGitHubCredential";
+import { isAuthEnabled } from "@/lib/oidc";
 const mockUseGitHubCredential = useGitHubCredential as ReturnType<typeof vi.fn>;
+const mockIsAuthEnabled = isAuthEnabled as ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.clearAllMocks();
   mockMutate.mockReset();
+  mockIsAuthEnabled.mockReturnValue(true);
 });
 
 describe("CreateGitRepoDialog", () => {
@@ -64,8 +71,25 @@ describe("CreateGitRepoDialog", () => {
       expect(screen.getByRole("alert")).toBeInTheDocument();
     });
 
-    expect(screen.getByText(/No GitHub credential is configured/i)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "No GitHub credential is configured. Repositories may not be accessible. Configure one in your organization's integrations."
+    );
+    expect(screen.getByRole("alert")).not.toHaveTextContent("Settings");
     expect(screen.getByRole("alert")).toHaveAttribute("data-tone", "warning");
+  });
+
+  it("with auth off, the dialog neither looks up nor warns about an organization credential", async () => {
+    mockIsAuthEnabled.mockReturnValue(false);
+    mockUseGitHubCredential.mockReturnValue({ data: null });
+
+    renderWithProviders(<CreateGitRepoDialog open={true} onOpenChange={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("New Git Repo")).toBeInTheDocument();
+    });
+
+    expect(mockUseGitHubCredential).toHaveBeenCalledWith("");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("form remains usable when no credential is configured", async () => {
