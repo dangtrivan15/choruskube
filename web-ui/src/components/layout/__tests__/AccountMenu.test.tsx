@@ -147,4 +147,37 @@ describe("AccountMenu", () => {
     const logout = within(menu).getByRole("menuitem", { name: "Logout" });
     expect(name.compareDocumentPosition(logout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+
+  it("on a phone the role sits in the account menu, not on the trigger", async () => {
+    const user = userEvent.setup();
+    mockIsAuthEnabled.mockReturnValue(true);
+    mockUseAuth.mockReturnValue({ ...baseAuth, authenticated: true, username: "jdoe", role: "org-admin" });
+
+    renderWithProviders(<AccountMenu />);
+
+    const onTrigger = screen.getByTestId("sidebar-role-badge");
+    expect(onTrigger).toHaveClass("hidden", "md:inline-flex");
+    expect(screen.queryByTestId("account-menu-role")).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("account-menu-trigger"));
+
+    const menu = screen.getByRole("menu");
+    const inMenu = within(menu).getByTestId("account-menu-role");
+    expect(inMenu).toHaveTextContent("Admin");
+    expect(inMenu).toHaveClass("md:hidden");
+    expect(inMenu.className).toContain("bg-tint-primary");
+    expect(onTrigger.className).toContain("bg-tint-primary");
+    const name = within(menu).getByText("jdoe");
+    expect(name.compareDocumentPosition(inMenu) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("the menu shows no role when auth is off", async () => {
+    const user = userEvent.setup();
+    mockUseAuth.mockReturnValue({ ...baseAuth, authenticated: true, username: "jdoe", role: "org-admin" });
+
+    renderWithProviders(<AccountMenu />);
+    await user.click(screen.getByTestId("account-menu-trigger"));
+
+    expect(screen.queryByTestId("account-menu-role")).not.toBeInTheDocument();
+  });
 });
