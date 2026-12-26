@@ -53,20 +53,24 @@ a link to the item's own page ("Open the Epic", "Open the Story", "Open the Task
 - Its pickers name what they picked: each `Select` is given `items`, so its trigger shows the item's label, not its
   id.
 
-The timeline's panel has the same shape for an Epic or a Story. A Story's opens with an inline trail to its Epic's
-page, and a blocked Story's shows its blocking chain. The meta line ends with when the item was created. An Epic's
-panel names its Milestone when it has one, and lists its blocked and stalled Stories, newest first.
+The timeline's panel is shorter, with no description, dependency editor, other Epics or runs: the level with its
+icon, the title as `h2`, a meta line, the priority when set, and a link to the item's page. A Story's opens with an
+inline trail to its Epic's page, and a blocked Story's shows its blocking chain. The meta line ends with when the
+item was created. An Epic's panel names its Milestone when it has one, and lists its blocked and stalled Stories,
+newest first.
 
 **4. Roadmap tiles.** Graph nodes are 176×80 in three fixed rows: the level icon, title and collapse toggle; the
-status and child count; then priority and Blocked. ELK lays the graph out at that size. Every graph node and
-timeline tile but the external node is a tint in its status tone, or the well for a neutral or paused one, with a
-1px edge in that tone, because a tint or the well alone barely separates from the canvas. This departs from the run
-graph, whose nodes are borderless tints but for its routing hub. A selected or focused tile has the iris ring,
-offset in the sheet's tone, and lifts on hover. Blocked is the compact `ReadinessBadge`, and nothing on a roadmap
-tile is set below 11px. The external node is the emphasis tint with a dashed edge in that tone, because the dash says
-the item lives in another Epic; it links to that Epic's graph. On the timeline an Epic's lane header is 240px wide
-and a Story's tile 176px, each the title over a row of badges. Risk is the Blocked and Stalled badges and
-`data-risk`, with no risk ring, and the Tooltip is a tile's one preview, with no native `title`.
+status and child count; then priority and Blocked. ELK lays the graph out at that size. Every graph node but the
+external node, and every lane header and Story tile on the timeline, is a tint in its status tone, or the well for a
+neutral or paused one, with a 1px edge in that tone, because a tint or the well alone barely separates from the
+canvas. This departs from the run graph, whose nodes are borderless tints but for its routing hub. A selected graph
+node, or a focused lane header or Story tile, has the iris ring, offset in the sheet's tone. Graph nodes, lane
+headers and Story tiles lift on hover; the external node has neither the ring nor the lift. Blocked is the compact
+`ReadinessBadge`, and nothing on a roadmap tile is set below 11px. The external node is the emphasis tint with a
+dashed edge in that tone, because the dash says the item lives in another Epic; it links to that Epic's graph. On
+the timeline an Epic's lane header is 240px wide and a Story's tile 176px, each the title over a row of badges. Risk
+is the Blocked and Stalled badges and `data-risk`, with no risk ring, and the Tooltip is a tile's one preview, with
+no native `title`.
 
 **5. No canvas draws a dot grid, and no roadmap fit zooms past 100%.** The graph uses the run page's viewport
 controller. It fits the whole graph beside the panel, at no less than 25% and no more than 100%, and its zoom
@@ -87,8 +91,9 @@ The timeline, on a tablet or desktop:
 - A picked Story's start is centred at 100% in the space left of the panel, and its row at the pane's middle, but
   never under the pinned names. A picked Epic steps its row into view and keeps the view's x, unless its name would
   pass under the panel.
-- Any focus that is not a click's own, from a key, a script or assistive technology, brings the tile or name fully
-  into the clear area at the current zoom. Each tile's own button is its one tab stop.
+- Any focus that is not a click's own, from a key, a script or assistive technology, brings the tile or name into
+  the clear area at the current zoom; a tile wider than that area keeps its start in view. A lane header's or Story
+  tile's own button is its one tab stop.
 
 On a phone the timeline starts at 90% at the top-left, with the lanes' names and the axis in view and nothing
 pinned, and its zoom control keeps React Flow's own fit, capped at 100%.
@@ -124,8 +129,8 @@ canvas to the graph, but the fit then moves on that pick, and what is blocked ta
 canvas sits on the tree's top row or under the panel, and one behind a Key button hides the only key to the edge
 styles, which [2026-09-21---02-roadmap-edge-style-registry.md](2026-09-21---02-roadmap-edge-style-registry.md)
 keeps on purpose. Marking each Milestone's target date on the axis needs a second request, since the timeline
-response names a Milestone without its date, and can stretch the axis past the newest Story. Fitting the whole
-roadmap at any zoom keeps every Story on screen but shrinks a long roadmap's text below a readable size.
+response names a Milestone without its date, and can stretch the axis past the newest Story. A fit of the whole
+roadmap trades reading for overview: on a long roadmap it lands below the readable floor.
 
 ## What stays open
 
@@ -138,8 +143,9 @@ roadmap at any zoom keeps every Story on screen but shrinks a long roadmap's tex
 ## Consequences
 
 - A new roadmap canvas takes `SidePanel` with `reopen`, lists what needs attention with `RoadmapPanelShortcuts`,
-  fits through `flowFitPadding` with `maxZoom: 1`, and makes any view move in script through `viewportMotion()`.
-- Each roadmap canvas sets `data-viewport-ready` once its first view is in place, and the end-to-end page objects
-  wait on it.
+  fits through `flowFitPadding` with `maxZoom: 1`, and makes any view move in script through `viewportMotion()` or
+  the run page's viewport controller.
+- The graph and the timeline each set `data-viewport-ready` once their first view is in place, and their end-to-end
+  page objects wait on it.
 - The timeline opens on its newest Stories, and no scroll reaches a node, so an end-to-end check that needs an older
   tile focuses it first and waits for the reveal.
