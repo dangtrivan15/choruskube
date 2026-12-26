@@ -166,13 +166,12 @@ describe("scanBlockSource self-tests", () => {
   });
 
   it("lets an allowlisted button file keep its raw button but still fails its back link", () => {
-    const file = "src/components/OrgPicker.tsx";
+    const file = "src/components/runs/ArtifactViewerDialog.tsx";
     expect(scanBlockSource(file, '<button type="button">')).toEqual([]);
     expect(scanBlockSource(file, '<ArrowLeft className="size-4" />')).toEqual([
       expect.objectContaining({ recipe: "back-link" }),
     ]);
     expect(ACCEPTED_BUTTON_EXCEPTIONS.map((e) => e.file).sort()).toEqual([
-      "src/components/OrgPicker.tsx",
       "src/components/repo-groups/RepoDependencyGraph.tsx",
       "src/components/roadmap/RoadmapGraphNode.tsx",
       "src/components/roadmap/RoadmapViewControls.tsx",

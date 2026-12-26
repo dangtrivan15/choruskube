@@ -65,4 +65,26 @@ describe("OrgPicker", () => {
       }),
     );
   });
+
+  it("titles the page with one h1", () => {
+    render(<OrgPicker memberships={TWO_ORGS} />);
+    expect(screen.getByRole("heading", { level: 1, name: "Choose your workspace" })).toBeInTheDocument();
+  });
+
+  it("makes each membership a button named by display name and slug, reachable by Tab", async () => {
+    const user = userEvent.setup();
+    render(<OrgPicker memberships={TWO_ORGS} />);
+
+    const alpha = screen.getByRole("button", { name: "Alpha alpha" });
+    const beta = screen.getByRole("button", { name: "Beta Co beta" });
+    await user.tab();
+    expect(alpha).toHaveFocus();
+    await user.tab();
+    expect(beta).toHaveFocus();
+  });
+
+  it("has exactly one main landmark", () => {
+    render(<OrgPicker memberships={TWO_ORGS} />);
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+  });
 });

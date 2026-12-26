@@ -38,7 +38,6 @@ export const ACCEPTED_BUTTON_EXCEPTIONS: AcceptedBlockException[] = [
   { file: "src/components/repo-groups/RepoDependencyGraph.tsx", reason: "A canvas hit area." },
   { file: "src/components/roadmap/RoadmapViewControls.tsx", reason: "The disabled twin of a chip link, sharing its variants." },
   { file: "src/components/runs/ArtifactViewerDialog.tsx", reason: "File-switcher chips." },
-  { file: "src/components/OrgPicker.tsx", reason: "An auth-only chooser outside the app frame." },
 ];
 
 /** Files allowed a raw `<table>`; the `raw-table` rule skips them and every other rule still runs. */
