@@ -43,7 +43,7 @@ function RoadmapExternalNode({ data }: NodeProps<RoadmapExternalNodeType>) {
         className="!size-0 !min-h-0 !min-w-0 !border-0 !bg-transparent"
       />
 
-      {/* The dashed outline is what says the item lives in another Epic, so it is the one roadmap node with a border. */}
+      {/* Dashed, where every other roadmap tile's edge is solid: the dash is what says the item lives in another Epic. */}
       <Link
         to={`/roadmap/epics/${data.epicId}/graph`}
         data-testid="roadmap-external-node"
