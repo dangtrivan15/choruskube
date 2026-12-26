@@ -8,6 +8,7 @@ import {
   useStore,
   useStoreApi,
   type NodeMouseHandler,
+  type OnMove,
   type ReactFlowState,
   type Rect as FlowRect,
 } from "@xyflow/react";
@@ -61,6 +62,9 @@ interface RoadmapTimelineProps {
 
 type ViewportMotion = ReturnType<typeof viewportMotion>;
 
+/** A window drag resizes the pane every frame; the opening is re-applied once it settles. */
+const RESIZE_DEBOUNCE_MS = 100;
+
 function toRect(r: FlowRect): Rect {
   return { x: r.x, y: r.y, w: r.width, h: r.height };
 }
@@ -80,6 +84,14 @@ function viewportReady(s: ReactFlowState): boolean {
 
 function fitViewLabel(s: ReactFlowState): string {
   return s.ariaLabelConfig["controls.fitView.ariaLabel"];
+}
+
+function paneWidth(s: ReactFlowState): number {
+  return s.width;
+}
+
+function paneHeight(s: ReactFlowState): number {
+  return s.height;
 }
 
 /** The smallest pan, from the store's current view, that brings a lane header or tile into the clear area. */
@@ -149,8 +161,10 @@ function TimelineCanvas({
   const ready = useStore(viewportReady);
   const nodesMeasured = useStore(allNodesMeasured);
   const fitLabel = useStore(fitViewLabel);
-  // Set once a view is in place: the opening, an arrival's pan once it lands, or a later refit that
-  // lands where an arrival's pan was cut off.
+  const width = useStore(paneWidth);
+  const height = useStore(paneHeight);
+  // Set once a view is in place: the opening, an arrival's pan once it lands, or a later move to the
+  // opening that lands where an arrival's pan was cut off.
   const [placed, setPlaced] = useState(false);
   const whenLanded = useCallback((move: Promise<boolean> | null) => {
     if (move) void move.then(() => setPlaced(true));
@@ -189,6 +203,17 @@ function TimelineCanvas({
   const inset = insetRight ?? 0;
   const focusedId = focusedStoryId ?? focusedEpicId ?? null;
 
+  // The view is still the opening until the person moves it, or a pick, an arrival or a reveal does;
+  // Fit View makes it the opening again. While it is, a panel change or a pane resize re-applies it.
+  const atOpeningRef = useRef(false);
+  const leaveOpening = useCallback(() => {
+    atOpeningRef.current = false;
+  }, []);
+  const onMove: OnMove = useCallback((event) => {
+    // A move in script, this canvas's own included, has no event.
+    if (event) atOpeningRef.current = false;
+  }, []);
+
   // Reads the store at call time: an effect can run in the commit that hands React Flow new nodes.
   function goToOpening(motion?: ViewportMotion): Promise<boolean> | null {
     const state = store.getState();
@@ -216,12 +241,18 @@ function TimelineCanvas({
     openedRef.current = true;
     if (compact) {
       // A phone's default viewport is its opening; an arrival there is placed once its pan lands.
-      if (!focusedId) setPlaced(true);
+      if (!focusedId) {
+        setPlaced(true);
+        atOpeningRef.current = true;
+      }
       return;
     }
     if (focusedStoryId) return;
     goToOpening();
-    if (!focusedId) setPlaced(true);
+    if (!focusedId) {
+      setPlaced(true);
+      atOpeningRef.current = true;
+    }
     // Keyed on readiness alone; the guard above makes it run once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, nodesMeasured]);
@@ -263,12 +294,46 @@ function TimelineCanvas({
     whenLanded(flow.setViewport(viewport, viewportMotion()));
   }, [flow, store, ready, nodesMeasured, compact, focusedId, nodes, inset, axisBand, whenLanded]);
 
-  // The panel opening or closing with nothing focused returns to the opening view beside it.
+  // A pick or an arrival leaves the opening, whether or not its item needed a move. Declared before the
+  // panel refit, which sees a pick made on a hidden panel in the same render.
+  const lastFocusRef = useRef(focusedId);
+  useEffect(() => {
+    if (focusedId !== null && focusedId !== lastFocusRef.current) atOpeningRef.current = false;
+    lastFocusRef.current = focusedId;
+  }, [focusedId]);
+
+  // Read by the resize refit when it fires, so it sees the tier and the inset of that moment.
+  const latestRef = useRef({ compact, goToOpening });
+  useEffect(() => {
+    latestRef.current = { compact, goToOpening };
+  });
+  const resizeRefitRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function cancelResizeRefit() {
+    if (resizeRefitRef.current) clearTimeout(resizeRefitRef.current);
+    resizeRefitRef.current = null;
+  }
+  useEffect(() => cancelResizeRefit, []);
+
+  // A pane resize, such as the nav rail being pinned, re-applies the opening at once when it settles.
+  const lastSizeRef = useRef({ width, height });
+  useEffect(() => {
+    if (lastSizeRef.current.width === width && lastSizeRef.current.height === height) return;
+    lastSizeRef.current = { width, height };
+    if (!openedRef.current) return;
+    cancelResizeRefit();
+    resizeRefitRef.current = setTimeout(() => {
+      resizeRefitRef.current = null;
+      if (!latestRef.current.compact && atOpeningRef.current) latestRef.current.goToOpening();
+    }, RESIZE_DEBOUNCE_MS);
+  }, [width, height]);
+
+  // The panel opening or closing re-applies the opening beside it, while the view is still the opening.
   const lastInsetRef = useRef(inset);
   useEffect(() => {
     if (lastInsetRef.current === inset) return;
     lastInsetRef.current = inset;
-    if (compact || focusedId) return;
+    cancelResizeRefit();
+    if (compact || !atOpeningRef.current) return;
     const refit = goToOpening({ ...viewportMotion(), ...(!animateRefit && { duration: 0 }) });
     if (refit) whenLanded(refit);
     // Keyed on the inset alone, so no other prop change refits here.
@@ -285,7 +350,16 @@ function TimelineCanvas({
     if (node?.type !== "timeline-epic-lane" && node?.type !== "timeline-story") return;
     const laneHeader = node.type === "timeline-epic-lane";
     const viewport = revealViewport(store.getState(), toRect(flow.getNodesBounds([node.id])), laneHeader, inset, axisBand);
-    if (viewport) void flow.setViewport(viewport, viewportMotion());
+    if (!viewport) return;
+    atOpeningRef.current = false;
+    void flow.setViewport(viewport, viewportMotion());
+  }
+
+  function fitToOpening() {
+    const fit = goToOpening(viewportMotion());
+    if (!fit) return;
+    atOpeningRef.current = true;
+    whenLanded(fit);
   }
 
   return (
@@ -302,6 +376,7 @@ function TimelineCanvas({
             edges={edges}
             nodeTypes={nodeTypes}
             onNodeClick={onNodeClick}
+            onMove={onMove}
             defaultViewport={compact ? TIMELINE_COMPACT_VIEWPORT : undefined}
             nodesDraggable={false}
             nodesConnectable={false}
@@ -314,14 +389,26 @@ function TimelineCanvas({
             proOptions={{ hideAttribution: true }}
           >
             {compact ? (
-              <Controls showInteractive={false} fitViewOptions={{ padding: flowFitPadding(inset), maxZoom: 1 }} />
+              <Controls
+                showInteractive={false}
+                fitViewOptions={{ padding: flowFitPadding(inset), maxZoom: 1 }}
+                onZoomIn={leaveOpening}
+                onZoomOut={leaveOpening}
+                onFitView={leaveOpening}
+              />
             ) : (
               // React Flow's own fit control queues its fit to land after any `onFitView`, so it can't reach
               // the opening view. Lying flat is what TIMELINE_CONTROLS_HEIGHT assumes.
-              <Controls showInteractive={false} showFitView={false} orientation="horizontal">
+              <Controls
+                showInteractive={false}
+                showFitView={false}
+                orientation="horizontal"
+                onZoomIn={leaveOpening}
+                onZoomOut={leaveOpening}
+              >
                 <ControlButton
                   className="react-flow__controls-fitview"
-                  onClick={() => goToOpening(viewportMotion())}
+                  onClick={fitToOpening}
                   title={fitLabel}
                   aria-label={fitLabel}
                 >

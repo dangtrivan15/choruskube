@@ -678,6 +678,137 @@ describe("RoadmapTimeline", () => {
       expect(fitViewMock).not.toHaveBeenCalled();
     });
 
+    describe("while the view is still the opening", () => {
+      // A 1014px pane is the 1280px window with the nav rail pinned.
+      const OPENING_NAV_PINNED = { x: 1014 - 358 - 24 - 2836, y: 24 + 48, zoom: 1 };
+      beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+      afterEach(() => vi.useRealTimers());
+
+      /** A pan the person makes: React Flow reports it with the gesture's event. */
+      function userPans(x: number, y: number) {
+        panStoreTo(x, y, 1);
+        act(() => (flowProbe.flow?.onMove as (event: unknown, viewport: unknown) => void)(new MouseEvent("mousemove"), { x, y, zoom: 1 }));
+      }
+      function resizePane(width: number) {
+        act(() => {
+          flowProbe.store.width = width;
+          notifyStore();
+        });
+        act(() => vi.advanceTimersByTime(100));
+      }
+
+      it("closing the panel after a manual pan keeps the view", () => {
+        const { rerender } = renderWithProviders(<RoadmapTimeline data={monthApart()} insetRight={358} />);
+        userPans(-1000, 72);
+        setViewportMock.mockClear();
+
+        rerender(<RoadmapTimeline data={monthApart()} insetRight={0} />);
+
+        // Fails today: the refit returns to the newest Stories, dropping the reader's place.
+        expect(setViewportMock).not.toHaveBeenCalled();
+      });
+
+      it("closing the panel on a picked Story keeps the pick's view", () => {
+        function Harness({ inset, focused }: { inset: number; focused: boolean }) {
+          return (
+            <RoadmapTimeline
+              data={monthApart()}
+              insetRight={inset}
+              focusedEpicId={focused ? "epic-1" : undefined}
+              focusedStoryId={focused ? "story-1" : undefined}
+            />
+          );
+        }
+        const { rerender } = renderWithProviders(<Harness inset={358} focused={false} />);
+        rerender(<Harness inset={358} focused />);
+        setViewportMock.mockClear();
+
+        // The close hides the panel and clears the pick in one render.
+        rerender(<Harness inset={0} focused={false} />);
+
+        expect(setViewportMock).not.toHaveBeenCalled();
+      });
+
+      it("a keyboard reveal leaves the opening, so the panel closing keeps the view", () => {
+        const { rerender } = renderWithProviders(<RoadmapTimeline data={monthApart()} insetRight={358} />);
+        fireEvent.keyDown(document.body, { key: "Tab" });
+        act(() => screen.getByTestId("mock-node-story-1").querySelector<HTMLElement>('[role="button"]')!.focus());
+        expect(setViewportMock).toHaveBeenCalledTimes(2);
+        setViewportMock.mockClear();
+
+        rerender(<RoadmapTimeline data={monthApart()} insetRight={0} />);
+
+        expect(setViewportMock).not.toHaveBeenCalled();
+      });
+
+      it("a zoom control leaves the opening, so the panel closing keeps the view", () => {
+        const { rerender } = renderWithProviders(<RoadmapTimeline data={monthApart()} insetRight={358} />);
+        act(() => (flowProbe.controls?.onZoomOut as () => void)());
+        setViewportMock.mockClear();
+
+        rerender(<RoadmapTimeline data={monthApart()} insetRight={0} />);
+
+        expect(setViewportMock).not.toHaveBeenCalled();
+      });
+
+      it("(guard: a move in script is not the person's) a move with no event keeps the opening", () => {
+        const { rerender } = renderWithProviders(<RoadmapTimeline data={monthApart()} insetRight={358} />);
+        act(() => (flowProbe.flow?.onMove as (event: unknown, viewport: unknown) => void)(null, OPENING));
+
+        rerender(<RoadmapTimeline data={monthApart()} insetRight={0} />);
+
+        expect(setViewportMock).toHaveBeenLastCalledWith(OPENING_NO_PANEL, EASED);
+      });
+
+      it("a pane resize, as pinning the nav rail, re-applies the opening once it settles, at once", () => {
+        renderWithProviders(<RoadmapTimeline data={monthApart()} insetRight={358} />);
+        setViewportMock.mockClear();
+
+        act(() => {
+          flowProbe.store.width = 1014;
+          notifyStore();
+        });
+        act(() => vi.advanceTimersByTime(99));
+        expect(setViewportMock).not.toHaveBeenCalled();
+        act(() => vi.advanceTimersByTime(1));
+
+        // Fails today: nothing follows the pane's size, so the newest Stories slide under the panel.
+        expect(setViewportMock).toHaveBeenCalledTimes(1);
+        expect(setViewportMock).toHaveBeenCalledWith(OPENING_NAV_PINNED, undefined);
+      });
+
+      it("(guard: a resize keeps the reader's place) a pane resize after a manual pan moves nothing", () => {
+        renderWithProviders(<RoadmapTimeline data={monthApart()} insetRight={358} />);
+        userPans(-1000, 72);
+        setViewportMock.mockClear();
+
+        resizePane(1014);
+
+        expect(setViewportMock).not.toHaveBeenCalled();
+      });
+
+      it("Fit View after a manual pan makes the view the opening again, so a resize re-applies it", async () => {
+        renderWithProviders(<RoadmapTimeline data={monthApart()} insetRight={358} />);
+        userPans(-1000, 72);
+        act(() => screen.getByRole("button", { name: "Fit View" }).click());
+        expect(setViewportMock).toHaveBeenLastCalledWith(OPENING, EASED);
+        setViewportMock.mockClear();
+
+        resizePane(1014);
+
+        expect(setViewportMock).toHaveBeenCalledWith(OPENING_NAV_PINNED, undefined);
+      });
+
+      it("(guard: phones keep their view) a resize on a phone moves nothing", () => {
+        renderWithProviders(<RoadmapTimeline data={monthApart()} compact />);
+
+        resizePane(320);
+
+        expect(setViewportMock).not.toHaveBeenCalled();
+        expect(setCenterMock).not.toHaveBeenCalled();
+      });
+    });
+
     it("on a phone the timeline starts readable at its top-left, with the default fit control", () => {
       renderWithProviders(<RoadmapTimeline data={monthApart()} compact />);
 
@@ -1008,7 +1139,7 @@ describe("RoadmapTimeline", () => {
       expect(ready()).toBe("true");
     });
 
-    it("a panel refit after an arrival pan that never landed makes it ready once the refit lands", async () => {
+    it("Fit View after an arrival pan that never landed makes it ready once the fit lands", async () => {
       // A drag cuts off an eased arrival pan, whose promise then never resolves.
       setViewportMock.mockImplementationOnce(() => new Promise<boolean>(() => {}));
       setCenterMock.mockImplementation(() => new Promise<boolean>(() => {}));
@@ -1018,9 +1149,9 @@ describe("RoadmapTimeline", () => {
       rerender(<RoadmapTimeline data={eightLanes()} insetRight={358} />);
       expect(ready()).toBe("false");
 
-      await act(async () => rerender(<RoadmapTimeline data={eightLanes()} insetRight={0} />));
+      await act(async () => screen.getByRole("button", { name: "Fit View" }).click());
 
-      expect(setViewportMock).toHaveBeenLastCalledWith({ x: 1216 - 24 - 2836, y: 24 + 48, zoom: 1 }, EASED);
+      expect(setViewportMock).toHaveBeenLastCalledWith(EIGHT_LANES_OPENING, EASED);
       expect(ready()).toBe("true");
     });
   });
