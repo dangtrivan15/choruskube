@@ -1,6 +1,6 @@
 # Roadmap canvases float their panel, and the timeline opens readable on its newest Stories
 
-**Status:** current; extends [2026-10-08---05-run-detail-responsive-layout.md](2026-10-08---05-run-detail-responsive-layout.md), [2026-12-25---01-pages-enter-with-a-rise-and-the-run-page-leads-with-its-run.md](2026-12-25---01-pages-enter-with-a-rise-and-the-run-page-leads-with-its-run.md), [2026-12-25---02-roadmap-views-share-a-title-and-a-board-keeps-a-moved-cards-state.md](2026-12-25---02-roadmap-views-share-a-title-and-a-board-keeps-a-moved-cards-state.md) and [2026-12-25---05-detail-pages-name-their-place-act-by-state-and-show-each-field-once.md](2026-12-25---05-detail-pages-name-their-place-act-by-state-and-show-each-field-once.md)
+**Status:** current; extends [2026-10-08---05-run-detail-responsive-layout.md](2026-10-08---05-run-detail-responsive-layout.md), [2026-12-25---01-pages-enter-with-a-rise-and-the-run-page-leads-with-its-run.md](2026-12-25---01-pages-enter-with-a-rise-and-the-run-page-leads-with-its-run.md), [2026-12-25---02-roadmap-views-share-a-title-and-a-board-keeps-a-moved-cards-state.md](2026-12-25---02-roadmap-views-share-a-title-and-a-board-keeps-a-moved-cards-state.md) and [2026-12-25---05-detail-pages-name-their-place-act-by-state-and-show-each-field-once.md](2026-12-25---05-detail-pages-name-their-place-act-by-state-and-show-each-field-once.md), and supersedes the `borderSoft` recipe key of [2026-09-27---01-status-ink-labels-and-contrast-gate.md](2026-09-27---01-status-ink-labels-and-contrast-gate.md)
 
 ## Context
 
@@ -32,7 +32,8 @@ so another Epic's graph starts with its own collapse defaults and no carried sel
 canvas, and below that it is the bottom sheet. It is not resizable here. On the floating tier it is open on load
 with what needs attention, each entry a way in:
 - the graph lists its blocked Stories and Tasks, leaving out a Task whose Story is blocked, since its block comes
-  from the Story;
+  from the Story. A Story with more than eight Tasks starts collapsed unless it holds a listed Task, so every entry
+  has a node on load;
 - the timeline lists the roadmap's blocked Stories and its stalled Epics and Stories, each list newest first.
 
 A list shows ten at most and says how many more. On the floating tier ✕ hides the panel and clears the selection, a
@@ -40,7 +41,7 @@ Details pill brings it back, and Escape deselects but keeps the panel, never fro
 a keyboard pick moves focus to the item's title, and a keyboard close moves it to the pill. Below 1024px a pick
 opens the sheet, and dismissing it clears the selection. Each canvas's fit leaves the open panel's side clear: its
 330px, its 14px inset and 14px more. A pick while the panel is open therefore never moves the graph, and opening or
-closing it refits the graph beside it until the person pans or zooms.
+closing it refits the graph beside it until the person pans or zooms, or a reveal moves the view.
 
 **3. The item panel reads like a small detail page.** The graph's panel holds, in order: the level with its icon,
 the title as `h2`, a meta line of state, a field list, what blocks it (a Story's or Task's blockers with their
@@ -63,31 +64,39 @@ newest first.
 status and child count; then priority and Blocked. ELK lays the graph out at that size. Every graph node but the
 external node, and every lane header and Story tile on the timeline, is a tint in its status tone, or the well for a
 neutral or paused one, with a 1px edge in that tone, because a tint or the well alone barely separates from the
-canvas. This departs from the run graph, whose nodes are borderless tints but for its routing hub. A selected graph
-node, or a focused lane header or Story tile, has the iris ring, offset in the sheet's tone. Graph nodes, lane
-headers and Story tiles lift on hover; the external node has neither the ring nor the lift. Blocked is the compact
-`ReadinessBadge`, and nothing on a roadmap tile is set below 11px. The external node is the emphasis tint with a
-dashed edge in that tone, because the dash says the item lives in another Epic; it links to that Epic's graph. On
-the timeline an Epic's lane header is 240px wide and a Story's tile 176px, each the title over a row of badges. Risk
-is the Blocked and Stalled badges and `data-risk`, with no risk ring, and the Tooltip is a tile's one preview, with
-no native `title`.
+canvas. The tone recipes therefore no longer carry `borderSoft`, the 60% edge for pairing with a tint, which nothing
+reads. This departs from the run graph, whose nodes are borderless tints but for its routing hub. A selected graph
+node, or a focused lane header or Story tile, has the iris ring, offset in the sheet's tone; a selected item inside
+a collapsed branch passes its ring to the nearest node still shown. Graph nodes, lane headers and Story tiles lift
+on hover; the external node has neither the ring nor the lift. Blocked is the compact `ReadinessBadge`, and nothing
+on a roadmap tile is set below 11px. The external node is the emphasis tint with a dashed edge in that tone, because
+the dash says the item lives in another Epic; it links to that Epic's graph. On the timeline an Epic's lane header
+is 240px wide and a Story's tile 176px, each the title over a row of badges. Risk is the Blocked and Stalled badges
+and `data-risk`, with no risk ring, and the Tooltip is a timeline tile's one preview: neither the tile nor its
+badges carries a native `title`. The external node, which has no Tooltip, keeps its link's `title`.
 
 **5. No canvas draws a dot grid, and no roadmap fit zooms past 100%.** The graph uses the run page's viewport
 controller. It fits the whole graph beside the panel, at no less than 25% and no more than 100%, and its zoom
 control's fit is capped at 100% too. On a phone, a graph that would fit below 70% starts at a readable 90% on its
-first blocked item, the first the floating panel lists, or else on the top of the tree. A run's candidate graph caps
-its fit and its zoom control's fit at 100%.
+first blocked item, the first the floating panel lists, or else on the top of the tree. On a tablet or desktop React
+Flow's own pan for a focused node, which counts a node under the panel as shown, is off: any focus that is not a
+click's own brings the node clear of the panel at the current zoom. A run's candidate graph caps its fit and its
+zoom control's fit at 100%.
 
 The timeline, on a tablet or desktop:
 - It fits the whole roadmap only when that reads at 70% or more, the run graph's phone floor, at up to 100%.
   Otherwise it opens at 100% on its newest Stories. When the roadmap is wider than the space beside the panel, its
-  right end sits 24px left of the panel, but never with the newest Story's start under the pinned Epic names. It
-  scrolls down only as far as the newest Story's lane needs.
+  right end sits 24px left of the space kept clear for the panel, but never with the newest Story's start under the
+  pinned Epic names. It scrolls down only as far as the newest Story's lane needs.
 - Each Epic's name stays pinned at the pane's left edge once the view passes the roadmap's start. The date axis, on
   an opaque band, stays pinned at the top once the view scrolls below it.
-- The zoom controls lie flat at the bottom-left, and the opening and a reveal keep 24px clear of them.
-- Fit View returns to the opening, and so does the panel opening or closing while nothing is picked. Zooming out
-  still reaches an overview, down to 10%.
+- The zoom controls lie flat at the bottom-left; the newest Story's lane at the opening, and a revealed item, keep
+  24px clear of them.
+- Fit View returns to the opening. The view stays the opening until the person pans or zooms, an item is picked or
+  arrived at, or a reveal moves it. While it is, showing or hiding the panel re-applies the opening beside it, and
+  so does the pane settling at a new size, as when the navigation is pinned. Once it is not, ✕, the Details pill and
+  a resize leave the view where it is, until Fit View makes it the opening again. Zooming out still reaches an
+  overview, down to 10%.
 - A picked Story's start is centred at 100% in the space left of the panel, and its row at the pane's middle, but
   never under the pinned names. A picked Epic steps its row into view and keeps the view's x, unless its name would
   pass under the panel.
@@ -103,12 +112,13 @@ so a tick never moves with the reader's time zone. The ticks are weekly, on Mond
 up to three years, naming the year on the first tick and wherever it changes; and yearly beyond that. There are
 twelve at most. A Story's panel says when it was created, and an Epic's names its Milestone when it has one.
 
-**7. Viewport motion.** The graph's refit beside the panel, and each move the timeline makes through
-`viewportMotion()` (a pick, a reveal, its own Fit View and a refit beside the panel), ease on `--ease-drawer` over
+**7. Viewport motion.** The graph's refit beside the panel, and each move made through `viewportMotion()` (the
+graph's reveal, and the timeline's pick, reveal, Fit View and refit beside the panel), ease on `--ease-drawer` over
 320ms. Each is instant from the keyboard or with reduced motion, and a refit is instant when the window crosses the
-1024px breakpoint. The timeline's opening is instant, before its first paint. The timeline
-moves its own view only for its opening, a pick or an arrival with one, a reveal, Fit View, and a change of the
-panel's inset while nothing is picked. A live update never moves it.
+1024px breakpoint. The timeline's opening is instant, before its first paint, and so is its re-application after a
+resize. The timeline moves its own view only for its opening, a pick or an arrival with one, a reveal, Fit View,
+and, while the view is still the opening, a change of the panel's inset or of the pane's size. A live update never
+moves it.
 
 **8. The legend sits on the sheet above the canvas.** It is a plain wrapping row between the header and the canvas,
 never over a node or under the panel, with its four edge swatches unchanged. The graph page rises in three steps,
@@ -116,9 +126,9 @@ the header, the legend and then the canvas, and the timeline in two.
 
 **9. The scanner rules.** `dot-grid` flags a `<Background` element on a `.tsx` line that is not a comment.
 `uncapped-fit` flags, in `.ts` and `.tsx`, a `fitViewOptions={{…}}` or `fitView({…})` options object that names no
-`maxZoom`. It reads the object only up to its first `}`, so a nested literal before `maxZoom` reads as uncapped,
-and a padding goes through `flowFitPadding`. Both run in the unit suite's whole-tree scan. A downstream build that
-scans its own tree with `findBlockCopies` now also fails on a dot grid or an uncapped fit.
+`maxZoom`. It reads the object only up to its first `}`, so a nested literal before `maxZoom` reads as uncapped; an
+object padding therefore goes through `flowFitPadding`. Both run in the unit suite's whole-tree scan. A downstream
+build that scans its own tree with `findBlockCopies` now also fails on a dot grid or an uncapped fit.
 
 ## Why not the alternatives
 
@@ -137,15 +147,15 @@ roadmap trades reading for overview: on a long roadmap it lands below the readab
 - Stories are placed by when they were created, not when they are due: the timeline response carries no target
   date.
 - The run graph's zoom control passes no fit options, so its fit can still zoom to that canvas's 200%, and
-  `uncapped-fit` does not see a control with no options.
+  `uncapped-fit` does not see a fit or a control that passes no options object.
 - The graph's selection is held in memory, not the URL, so a reload shows the panel's list again.
 
 ## Consequences
 
 - A new roadmap canvas takes `SidePanel` with `reopen`, lists what needs attention with `RoadmapPanelShortcuts`,
-  fits through `flowFitPadding` with `maxZoom: 1`, and makes any view move in script through `viewportMotion()` or
-  the run page's viewport controller.
+  fits through `flowFitPadding` with `maxZoom: 1`, brings a focused item clear of the panel with `revealViewport`,
+  and makes any view move in script through `viewportMotion()` or the run page's viewport controller.
 - The graph and the timeline each set `data-viewport-ready` once their first view is in place, and their end-to-end
   page objects wait on it.
-- The timeline opens on its newest Stories, and no scroll reaches a node, so an end-to-end check that needs an older
-  tile focuses it first and waits for the reveal.
+- Where the timeline opens on its newest Stories, no scroll reaches an older node, so an end-to-end check that needs
+  one focuses it first and waits for the reveal.
