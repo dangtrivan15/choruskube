@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { ClipboardCheck, Menu, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import Logo from "@/components/Logo";
+import { Brand } from "@/components/layout/Brand";
 import OrgPill from "@/components/layout/OrgPill";
 import AccountMenu from "@/components/layout/AccountMenu";
 import ActivityFeedButton from "@/components/layout/ActivityFeedButton";
@@ -69,10 +69,7 @@ export default function TopBar({
         </Button>
       )}
       {menu}
-      <span className="flex items-center gap-2">
-        <Logo size={20} />
-        <span className="hidden text-[14.5px] font-[650] tracking-tight sm:inline">ChorusKube</span>
-      </span>
+      <Brand wordmark="from-sm" />
       {!narrow && <OrgPill />}
       {narrow ? (
         <Button
