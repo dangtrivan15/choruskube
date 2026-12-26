@@ -1,3 +1,4 @@
+import { lowestClearPan, revealViewport, type PinnedStrip } from "@/lib/canvasReveal";
 import { PAD, type Rect, type Viewport } from "@/lib/dagViewport";
 import { TIMELINE_AXIS_BAND_HEIGHT, TIMELINE_AXIS_BAND_TOP, TIMELINE_LANE_HEADER_WIDTH } from "@/lib/timelineLayout";
 import type { RoadmapTimelineResponse } from "@/lib/types";
@@ -31,33 +32,21 @@ export interface TimelineOpeningInput {
   insetRight: number;
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
-
-/**
- * The lowest pan along one axis that keeps an item starting at flow `start` clear of a strip pinned
- * to the pane's edge, `cover` flow px deep, whenever the pan is below `pinAt`. At `pinAt` or more the
- * strip sits at its own place, before every item, so only PAD applies.
- */
-function lowestClearPan(start: number, zoom: number, cover: number, pinAt: number): number {
-  const pinnedLow = (cover - start) * zoom + PAD;
-  return pinnedLow < pinAt ? pinnedLow : Math.max(pinAt, PAD - start * zoom);
-}
-
 /** The pinned lane headers: from x = 0, 240 deep, pinned while the pane starts right of x = 0. */
+const HEADER_COLUMN: PinnedStrip = { cover: TIMELINE_LANE_HEADER_WIDTH, pinAt: 0 };
+
+/** The pinned axis band: pinned while the pane's top is below the band's own top. */
+function axisBandStrip(zoom: number): PinnedStrip {
+  return { cover: TIMELINE_AXIS_BAND_HEIGHT, pinAt: -TIMELINE_AXIS_BAND_TOP * zoom };
+}
+
 function lowestClearX(start: number, zoom: number): number {
-  return lowestClearPan(start, zoom, TIMELINE_LANE_HEADER_WIDTH, 0);
+  return lowestClearPan(start, zoom, HEADER_COLUMN);
 }
 
 /** `x`, moved right only as far as a tile starting at flow `tileX` needs to clear the pinned lane headers. */
 function clearOfPinnedHeaders(x: number, tileX: number, zoom: number): number {
   return Math.max(x, lowestClearX(tileX, zoom));
-}
-
-/** The pinned axis band: pinned while the pane's top is below the band's own top. */
-function lowestClearY(start: number, zoom: number): number {
-  return lowestClearPan(start, zoom, TIMELINE_AXIS_BAND_HEIGHT, -TIMELINE_AXIS_BAND_TOP * zoom);
 }
 
 /**
@@ -144,21 +133,17 @@ export function timelineRevealViewport({
   laneHeader,
   axisBand,
 }: TimelineRevealInput): Viewport | null {
-  const { zoom } = viewport;
-  const highX = width - insetRight - PAD - (item.x + item.w) * zoom;
-  let x: number;
-  if (laneHeader) {
-    // Pinned, its left edge never leaves the pane; only its right edge can pass the panel.
-    x = Math.min(viewport.x, highX);
-  } else {
-    const lowX = lowestClearX(item.x, zoom);
-    x = lowX > highX ? lowX : clamp(viewport.x, lowX, highX);
-  }
-  const lowY = axisBand ? lowestClearY(item.y, zoom) : PAD - item.y * zoom;
-  const highY = height - BOTTOM_INSET - (item.y + item.h) * zoom;
-  const y = lowY > highY ? lowY : clamp(viewport.y, lowY, highY);
-  if (x === viewport.x && y === viewport.y) return null;
-  return { x, y, zoom };
+  return revealViewport({
+    viewport,
+    width,
+    height,
+    insetRight,
+    item,
+    left: HEADER_COLUMN,
+    onLeftStrip: laneHeader,
+    top: axisBand ? axisBandStrip(viewport.zoom) : null,
+    insetBottom: TIMELINE_CONTROLS_HEIGHT,
+  });
 }
 
 /**

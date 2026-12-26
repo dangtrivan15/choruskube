@@ -14,6 +14,7 @@ import {
 import "@xyflow/react/dist/style.css";
 
 import type { RoadmapTimelineResponse } from "@/lib/types";
+import { CLICK_FOCUS_WINDOW_MS } from "@/lib/canvasReveal";
 import { flowFitPadding, type Rect, type Viewport } from "@/lib/dagViewport";
 import { lastInputWasPointer } from "@/lib/inputModality";
 import { viewportMotion } from "@/lib/motion";
@@ -59,9 +60,6 @@ interface RoadmapTimelineProps {
 }
 
 type ViewportMotion = ReturnType<typeof viewportMotion>;
-
-/** A focus this soon after a press is the click's own, and the click places its item itself. */
-const CLICK_FOCUS_WINDOW_MS = 1000;
 
 function toRect(r: FlowRect): Rect {
   return { x: r.x, y: r.y, w: r.width, h: r.height };

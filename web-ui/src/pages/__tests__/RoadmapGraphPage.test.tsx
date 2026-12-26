@@ -55,6 +55,9 @@ vi.mock("react-router", async (importOriginal) => {
 // React Flow's store, records what it is handed and reports an apply once per key, like the real one.
 const canvasProbe = vi.hoisted(() => ({ realGraph: false, controller: null as Record<string, unknown> | null }));
 vi.mock("@xyflow/react", () => ({
+  ReactFlowProvider: ({ children }: { children?: ReactNode }) => children,
+  useReactFlow: () => ({ setViewport: vi.fn(), getNodesBounds: vi.fn() }),
+  useStoreApi: () => ({ getState: () => ({ width: 1216, height: 570, transform: [0, 0, 1] }) }),
   ReactFlow: (props: {
     nodes: { id: string; type: string; data: unknown; selected?: boolean }[];
     nodeTypes: Record<string, ComponentType<{ id: string; data: unknown; selected: boolean }>>;

@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent } from "react";
 import {
   ReactFlow,
+  ReactFlowProvider,
   Controls,
   MarkerType,
+  useReactFlow,
+  useStoreApi,
   type Node,
   type Edge,
   type NodeMouseHandler,
@@ -11,8 +14,11 @@ import {
 import "@xyflow/react/dist/style.css";
 
 import type { ExternalBlockerRef, Readiness, RoadmapGraphSnapshot } from "@/lib/types";
+import { CLICK_FOCUS_WINDOW_MS, revealViewport } from "@/lib/canvasReveal";
 import { resolveStatusColors } from "@/lib/dagLayout";
 import { flowFitPadding } from "@/lib/dagViewport";
+import { lastInputWasPointer } from "@/lib/inputModality";
+import { viewportMotion } from "@/lib/motion";
 import { blockedRoots } from "@/lib/roadmapAttention";
 import {
   computeRoadmapTreeLayout,
@@ -222,7 +228,15 @@ interface RoadmapGraphProps {
   animateRefit?: boolean;
 }
 
-export default function RoadmapGraph({
+export default function RoadmapGraph(props: RoadmapGraphProps) {
+  return (
+    <ReactFlowProvider>
+      <GraphCanvas {...props} />
+    </ReactFlowProvider>
+  );
+}
+
+function GraphCanvas({
   snapshot,
   onNodeSelect,
   selectedId,
@@ -231,6 +245,8 @@ export default function RoadmapGraph({
   insetRight,
   animateRefit,
 }: RoadmapGraphProps) {
+  const flow = useReactFlow();
+  const store = useStoreApi();
   const [collapsed, setCollapsed] = useState<Set<string>>(() => computeInitialCollapsed(snapshot));
 
   const allNodes = useMemo(() => buildInternalNodes(snapshot), [snapshot]);
@@ -515,6 +531,29 @@ export default function RoadmapGraph({
   }, []);
   const [appliedKey, setAppliedKey] = useState<string | null>(null);
   const inset = insetRight ?? 0;
+  const viewportApplied = appliedKey === snapshot.epic.id;
+
+  // React Flow's own pan for a focused node counts any overlap with the pane as shown, so a node under
+  // the floating panel stays there; any focus but a click's own (a key, a script, assistive technology)
+  // brings it clear instead. A move is the person's own, so the controller's refit never undoes it.
+  function onCanvasFocus(event: FocusEvent<HTMLDivElement>) {
+    if (compact || !viewportApplied || lastInputWasPointer(CLICK_FOCUS_WINDOW_MS)) return;
+    const id = (event.target as HTMLElement).closest<HTMLElement>(".react-flow__node")?.dataset.id;
+    if (!id) return;
+    const state = store.getState();
+    const [x, y, zoom] = state.transform;
+    const box = flow.getNodesBounds([id]);
+    const viewport = revealViewport({
+      viewport: { x, y, zoom },
+      width: state.width,
+      height: state.height,
+      insetRight: inset,
+      item: { x: box.x, y: box.y, w: box.width, h: box.height },
+    });
+    if (!viewport) return;
+    userMovedRef.current = true;
+    void flow.setViewport(viewport, viewportMotion());
+  }
 
   return (
     <div
@@ -522,7 +561,8 @@ export default function RoadmapGraph({
       className="relative h-full w-full"
       data-elk-ready={layout && !fallback ? "true" : "false"}
       data-elk-fallback={fallback ? "true" : "false"}
-      data-viewport-ready={appliedKey === snapshot.epic.id ? "true" : "false"}
+      data-viewport-ready={viewportApplied ? "true" : "false"}
+      onFocus={onCanvasFocus}
     >
       <ReactFlow
         nodes={nodes}
@@ -532,6 +572,8 @@ export default function RoadmapGraph({
         onNodeClick={onNodeClick}
         onPaneClick={onPaneClick}
         onMove={onMove}
+        // On a phone there is no floating panel, and React Flow's own pan stays.
+        autoPanOnNodeFocus={!!compact}
         nodesDraggable={false}
         nodesConnectable={false}
         elementsSelectable={true}
