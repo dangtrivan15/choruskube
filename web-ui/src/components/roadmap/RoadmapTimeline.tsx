@@ -1,22 +1,42 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ReactFlow, Controls, type NodeMouseHandler, type ReactFlowInstance } from "@xyflow/react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type FocusEvent } from "react";
+import {
+  ReactFlow,
+  ReactFlowProvider,
+  Controls,
+  ControlButton,
+  useReactFlow,
+  useStore,
+  useStoreApi,
+  type NodeMouseHandler,
+  type ReactFlowState,
+  type Rect as FlowRect,
+} from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 
 import type { RoadmapTimelineResponse } from "@/lib/types";
-import { flowFitPadding } from "@/lib/dagViewport";
+import { flowFitPadding, type Rect } from "@/lib/dagViewport";
+import { KEYBOARD_ACTION_WINDOW_MS, lastInputWasKeyboard } from "@/lib/inputModality";
 import { viewportMotion } from "@/lib/motion";
 import { computeRoadmapTimelineLayout, type TimelineFlowNode } from "@/lib/timelineLayout";
+import {
+  newestStoryLaneIds,
+  timelineOpeningViewport,
+  timelineRevealViewport,
+  TIMELINE_READABLE_ZOOM,
+} from "@/lib/timelineViewport";
 import { TimelineFocusProvider } from "@/lib/timelineFocus";
-import { RoadmapTimelineAxisTick, RoadmapTimelineEpicLaneNode, RoadmapTimelineStoryNode } from "./RoadmapTimelineNode";
+import {
+  RoadmapTimelineAxisTick,
+  RoadmapTimelineEpicLaneNode,
+  RoadmapTimelineStoryNode,
+  TimelineLanePinProvider,
+} from "./RoadmapTimelineNode";
 
 const nodeTypes = {
   "timeline-epic-lane": RoadmapTimelineEpicLaneNode,
   "timeline-story": RoadmapTimelineStoryNode,
   "timeline-axis-tick": RoadmapTimelineAxisTick,
 };
-
-/** Zoom level used when panning to a newly-focused node. */
-const FOCUS_PAN_ZOOM = 1;
 
 /** On a phone the lanes' headers and the axis start readable at the top-left, rather than the whole roadmap at 10%. */
 export const TIMELINE_COMPACT_VIEWPORT = { x: 16, y: 56, zoom: 0.9 } as const;
@@ -35,6 +55,38 @@ interface RoadmapTimelineProps {
   animateRefit?: boolean;
 }
 
+type ViewportMotion = ReturnType<typeof viewportMotion>;
+
+function toRect(r: FlowRect): Rect {
+  return { x: r.x, y: r.y, w: r.width, h: r.height };
+}
+
+/** The store's internal nodes carry `measured`; the caller's controlled nodes never do. */
+function allNodesMeasured(s: ReactFlowState): boolean {
+  if (s.nodeLookup.size === 0) return false;
+  for (const node of s.nodeLookup.values()) {
+    if (!node.measured.width || !node.measured.height) return false;
+  }
+  return true;
+}
+
+function viewportReady(s: ReactFlowState): boolean {
+  return !!s.panZoom && s.width > 0 && s.height > 0;
+}
+
+function fitViewLabel(s: ReactFlowState): string {
+  return s.ariaLabelConfig["controls.fitView.ariaLabel"];
+}
+
+/** React Flow's own fit icon, which it doesn't export, so the replacement control looks the same. */
+function FitViewIcon() {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 30" aria-hidden>
+      <path d="M3.692 4.63c0-.53.4-.938.939-.938h5.215V0H4.708C2.13 0 0 2.054 0 4.63v5.216h3.692V4.631zM27.354 0h-5.2v3.692h5.17c.53 0 .984.4.984.939v5.215H32V4.631A4.624 4.624 0 0027.354 0zm.954 24.83c0 .532-.4.94-.939.94h-5.215v3.768h5.215c2.577 0 4.631-2.13 4.631-4.707v-5.139h-3.692v5.139zm-23.677.94c-.531 0-.939-.4-.939-.94v-5.138H0v5.139c0 2.577 2.13 4.707 4.708 4.707h5.138V25.77H4.631z" />
+    </svg>
+  );
+}
+
 /**
  * Roadmap Timeline View canvas: one horizontal lane per Epic, its Stories plotted along a shared
  * time axis. Renders on the same `@xyflow/react` substrate as the Roadmap Graph View, but with
@@ -42,7 +94,15 @@ interface RoadmapTimelineProps {
  * async layout step here, so (unlike RoadmapGraph) this needs no `useEffect`/loading-fallback
  * dance around the layout call.
  */
-export default function RoadmapTimeline({
+export default function RoadmapTimeline(props: RoadmapTimelineProps) {
+  return (
+    <ReactFlowProvider>
+      <TimelineCanvas {...props} />
+    </ReactFlowProvider>
+  );
+}
+
+function TimelineCanvas({
   data,
   focusedEpicId,
   focusedStoryId,
@@ -55,13 +115,14 @@ export default function RoadmapTimeline({
     () => computeRoadmapTimelineLayout(data, { epicId: focusedEpicId, storyId: focusedStoryId }),
     [data, focusedEpicId, focusedStoryId],
   );
-  // State, not a ref: `@xyflow/react`'s `onInit` fires asynchronously (internally deferred via
-  // `setTimeout`, after `viewportInitialized` flips), strictly after this component's own mount
-  // effects have already run once. A ref write from that callback wouldn't trigger a re-render, so
-  // the pan-to-focus effect below — whose whole job is restoring focus *on arrival*, i.e.
-  // exactly the first-render case — would see a still-null instance and silently never pan. State
-  // makes the instance becoming ready itself trigger the re-render this effect depends on.
-  const [flowInstance, setFlowInstance] = useState<ReactFlowInstance<TimelineFlowNode> | null>(null);
+  const newestLaneIds = useMemo(() => newestStoryLaneIds(data), [data]);
+  const flow = useReactFlow<TimelineFlowNode>();
+  const store = useStoreApi();
+  // The pan-to-focus effect restores a focus on arrival, so it has to re-run once the viewport and
+  // the pane it centres in exist; the opening also waits for every node's size.
+  const ready = useStore(viewportReady);
+  const nodesMeasured = useStore(allNodesMeasured);
+  const fitLabel = useStore(fitViewLabel);
 
   const onNodeClick: NodeMouseHandler<TimelineFlowNode> = useCallback(
     (_event, node) => {
@@ -95,57 +156,119 @@ export default function RoadmapTimeline({
   const inset = insetRight ?? 0;
   const focusedId = focusedStoryId ?? focusedEpicId ?? null;
 
+  // Reads the store at call time: an effect can run in the commit that hands React Flow new nodes.
+  function goToOpening(motion?: ViewportMotion) {
+    const state = store.getState();
+    if (!viewportReady(state) || !allNodesMeasured(state)) return;
+    const laneIds = newestLaneIds?.filter((id) => state.nodeLookup.has(id));
+    const lane = laneIds?.length ? flow.getNodesBounds(laneIds) : null;
+    const viewport = timelineOpeningViewport({
+      width: state.width,
+      height: state.height,
+      bounds: toRect(flow.getNodesBounds([...state.nodeLookup.keys()])),
+      newestLane: lane ? { top: lane.y, bottom: lane.y + lane.height } : null,
+      insetRight: inset,
+    });
+    if (viewport) flow.setViewport(viewport, motion);
+  }
+
+  // Once, before the first paint that shows the nodes. A phone keeps its own start, and an arrival
+  // with a focus is placed by the pan to it; a live update never re-opens.
+  const openedRef = useRef(false);
+  useLayoutEffect(() => {
+    if (openedRef.current || !ready || !nodesMeasured) return;
+    openedRef.current = true;
+    if (compact || focusedId) return;
+    goToOpening();
+    // Keyed on readiness alone; the guard above makes it run once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, nodesMeasured]);
+
   // Pan to whatever just became focused — the Story marker if one is focused, otherwise the Epic
   // lane — bringing the item's start into the space left of the panel. It runs only when the focus
-  // changes, so a live update never moves the view; a missing id or instance is a no-op until it exists.
+  // changes, so a live update never moves the view; a missing id or viewport is a no-op until it exists.
   const lastCentredRef = useRef<string | null>(null);
   useEffect(() => {
     if (!focusedId) {
       lastCentredRef.current = null;
       return;
     }
-    if (!flowInstance || lastCentredRef.current === focusedId) return;
+    if (!ready || lastCentredRef.current === focusedId) return;
     const node = nodes.find((n) => n.id === focusedId);
     if (!node) return;
     lastCentredRef.current = focusedId;
-    flowInstance.setCenter(node.position.x + inset / 2, node.position.y, { zoom: FOCUS_PAN_ZOOM, ...viewportMotion() });
-  }, [flowInstance, focusedId, nodes, inset]);
+    flow.setCenter(node.position.x + inset / 2, node.position.y, { zoom: TIMELINE_READABLE_ZOOM, ...viewportMotion() });
+  }, [flow, ready, focusedId, nodes, inset]);
 
-  // The panel opening or closing with nothing focused refits the roadmap beside it.
+  // The panel opening or closing with nothing focused returns to the opening view beside it.
   const lastInsetRef = useRef(inset);
   useEffect(() => {
     if (lastInsetRef.current === inset) return;
     lastInsetRef.current = inset;
-    if (!flowInstance || compact || focusedId) return;
-    const motion = viewportMotion();
-    flowInstance.fitView({ padding: flowFitPadding(inset), maxZoom: 1, ...motion, ...(!animateRefit && { duration: 0 }) });
+    if (compact || focusedId) return;
+    goToOpening({ ...viewportMotion(), ...(!animateRefit && { duration: 0 }) });
     // Keyed on the inset alone, so no other prop change refits here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inset]);
 
-  const fitOptions = { padding: flowFitPadding(inset), maxZoom: 1 };
+  // React Flow's own pan on a focused node needs its wrapper focused and ignores the panel; here the
+  // tile's own button takes focus, and a key that lands it outside the clear area brings it in.
+  function onCanvasFocus(event: FocusEvent<HTMLDivElement>) {
+    if (compact || !lastInputWasKeyboard(KEYBOARD_ACTION_WINDOW_MS)) return;
+    const id = (event.target as HTMLElement).closest<HTMLElement>(".react-flow__node")?.dataset.id;
+    const node = nodes.find((n) => n.id === id);
+    if (!node || node.type === "timeline-axis-tick") return;
+    const state = store.getState();
+    if (!viewportReady(state)) return;
+    const [x, y, zoom] = state.transform;
+    const viewport = timelineRevealViewport({
+      viewport: { x, y, zoom },
+      width: state.width,
+      height: state.height,
+      insetRight: inset,
+      item: toRect(flow.getNodesBounds([node.id])),
+      laneHeader: node.type === "timeline-epic-lane",
+    });
+    if (viewport) flow.setViewport(viewport, viewportMotion());
+  }
 
   return (
-    <div data-testid="roadmap-timeline-container" className="relative h-full w-full">
+    <div data-testid="roadmap-timeline-container" className="relative h-full w-full" onFocus={onCanvasFocus}>
       <TimelineFocusProvider value={onActivate}>
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          onInit={setFlowInstance}
-          onNodeClick={onNodeClick}
-          fitView={!compact}
-          fitViewOptions={fitOptions}
-          defaultViewport={compact ? TIMELINE_COMPACT_VIEWPORT : undefined}
-          nodesDraggable={false}
-          nodesConnectable={false}
-          elementsSelectable={true}
-          minZoom={0.1}
-          maxZoom={2}
-          proOptions={{ hideAttribution: true }}
-        >
-          <Controls showInteractive={false} fitViewOptions={fitOptions} />
-        </ReactFlow>
+        <TimelineLanePinProvider value={!compact}>
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            onNodeClick={onNodeClick}
+            defaultViewport={compact ? TIMELINE_COMPACT_VIEWPORT : undefined}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            // Off a phone the tile's own button is its one tab stop: a focusable wrapper would add a
+            // second, and React Flow's own pan for it, which ignores the panel.
+            nodesFocusable={!!compact}
+            elementsSelectable={true}
+            minZoom={0.1}
+            maxZoom={2}
+            proOptions={{ hideAttribution: true }}
+          >
+            {compact ? (
+              <Controls showInteractive={false} fitViewOptions={{ padding: flowFitPadding(inset), maxZoom: 1 }} />
+            ) : (
+              // React Flow's own fit control queues its fit to land after any `onFitView`, so it can't reach the opening view.
+              <Controls showInteractive={false} showFitView={false}>
+                <ControlButton
+                  className="react-flow__controls-fitview"
+                  onClick={() => goToOpening(viewportMotion())}
+                  title={fitLabel}
+                  aria-label={fitLabel}
+                >
+                  <FitViewIcon />
+                </ControlButton>
+              </Controls>
+            )}
+          </ReactFlow>
+        </TimelineLanePinProvider>
       </TimelineFocusProvider>
     </div>
   );

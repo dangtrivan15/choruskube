@@ -241,6 +241,8 @@ export function computeRoadmapTimelineLayout(
       id: epic.id,
       type: "timeline-epic-lane",
       position: { x: 0, y: laneY },
+      // A header pinned to the pane's left edge sits over the Story tiles passing under it.
+      zIndex: 1,
       data: {
         epicId: epic.id,
         title: epic.title,

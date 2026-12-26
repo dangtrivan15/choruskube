@@ -140,6 +140,21 @@ describe("computeRoadmapTimelineLayout", () => {
     expect(epic2.position.y - epic1.position.y).toBe(TIMELINE_LANE_HEIGHT);
   });
 
+  it("every lane header is drawn above every Story tile, so a pinned header covers the tiles passing under it", () => {
+    const data: RoadmapTimelineResponse = {
+      epics: [
+        makeEpic({ id: "epic-1", stories: [makeStory({ id: "story-1", epicId: "epic-1" })] }),
+        makeEpic({ id: "epic-2", stories: [makeStory({ id: "story-2", epicId: "epic-2" })] }),
+      ],
+    };
+
+    const { nodes } = computeRoadmapTimelineLayout(data);
+    const lowestHeader = Math.min(...nodes.filter(isEpicLaneNode).map((n) => n.zIndex ?? 0));
+    const highestTile = Math.max(...nodes.filter(isStoryNode).map((n) => n.zIndex ?? 0));
+
+    expect(lowestHeader).toBeGreaterThan(highestTile);
+  });
+
   it("an empty roadmap produces no nodes and no edges", () => {
     const { nodes, edges } = computeRoadmapTimelineLayout({ epics: [] });
 
