@@ -27,14 +27,19 @@ function AuthenticatedApp() {
   const authedProviderList = authedProviders ?? [];
   const content: ReactNode = (
     <ActivityFeedProvider>
-      <ImpersonationBannerSlot />
-      {!onboardingCompleted ? (
-        <OnboardingWizard />
-      ) : (
-        <OrgErrorBoundary>
-          <RouterProvider router={router} />
-        </OrgErrorBoundary>
-      )}
+      {/* The frame fills this column, not the viewport, or an injected banner overflows it. */}
+      <div className="flex h-dvh flex-col">
+        <ImpersonationBannerSlot />
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {!onboardingCompleted ? (
+            <OnboardingWizard />
+          ) : (
+            <OrgErrorBoundary>
+              <RouterProvider router={router} />
+            </OrgErrorBoundary>
+          )}
+        </div>
+      </div>
     </ActivityFeedProvider>
   );
 

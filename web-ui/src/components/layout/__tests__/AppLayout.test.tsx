@@ -315,9 +315,9 @@ describe("AppLayout", () => {
   // Dynamic viewport height + full-bleed opt-in
   // -------------------------------------------------------------------------
 
-  it("sizes the root to the dynamic viewport height", () => {
+  it("fills the column it is mounted in", () => {
     const { container } = renderAppLayout(queryClient);
-    expect(container.firstElementChild).toHaveClass("h-dvh");
+    expect(container.firstElementChild).toHaveClass("h-full");
   });
 
   it("the page sits on the sheet, which scrolls and pads nothing", () => {

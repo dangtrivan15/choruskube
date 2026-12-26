@@ -124,7 +124,7 @@ export default function AppLayout() {
   );
 
   return (
-    <div className="relative flex h-dvh flex-col bg-background text-foreground">
+    <div className="relative flex h-full flex-col bg-background text-foreground">
       <TopBar
         narrow={narrow}
         nav={nav}
