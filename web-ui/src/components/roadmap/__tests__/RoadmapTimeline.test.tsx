@@ -169,6 +169,28 @@ vi.mock("@xyflow/react", async () => {
   };
 });
 
+// Each real priority badge and axis caption render, recorded so a test can see what a pan re-renders.
+const renders = vi.hoisted(() => ({ badges: [] as string[], captions: 0 }));
+vi.mock("@/components/roadmap/PriorityBadge", async (importOriginal) => {
+  const { default: PriorityBadge } = await importOriginal<typeof import("@/components/roadmap/PriorityBadge")>();
+  return {
+    default: (props: Parameters<typeof PriorityBadge>[0]) => {
+      renders.badges.push(props["data-testid"] ?? "");
+      return <PriorityBadge {...props} />;
+    },
+  };
+});
+vi.mock("@/components/ui/SectionHeading", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/ui/SectionHeading")>();
+  return {
+    ...actual,
+    sectionHeadingVariants: (...args: Parameters<typeof actual.sectionHeadingVariants>) => {
+      renders.captions++;
+      return actual.sectionHeadingVariants(...args);
+    },
+  };
+});
+
 import RoadmapTimeline, { TIMELINE_COMPACT_VIEWPORT } from "@/components/roadmap/RoadmapTimeline";
 
 function makeStory(overrides: Partial<TimelineStorySummary> = {}): TimelineStorySummary {
@@ -222,6 +244,8 @@ beforeEach(() => {
   flowProbe.store.panZoom = {};
   flowProbe.store.nodeLookup = new Map();
   flowProbe.measureOnLayout = true;
+  renders.badges.length = 0;
+  renders.captions = 0;
   fireEvent.pointerDown(document);
 });
 
@@ -745,6 +769,19 @@ describe("RoadmapTimeline", () => {
       expect(tile.parentElement).toHaveAttribute("data-id", "story-1");
     });
 
+    it("a pan restyles only the pin's wrapper: the header inside renders once", () => {
+      renderWithProviders(<RoadmapTimeline data={twoLanes()} />);
+      const headerRenders = () => renders.badges.filter((id) => id === "roadmap-timeline-epic-priority-badge").length;
+      const atOpening = headerRenders();
+
+      panStoreTo(-600, 300, 1);
+      panStoreTo(-700, 300, 1);
+      panStoreTo(-350, 300, 0.5);
+
+      expect(pins()).toEqual(["translate(700px, 0px)", "translate(700px, 0px)"]);
+      expect(headerRenders()).toBe(atOpening);
+    });
+
     it("(guard: the pin keeps the header's click) a pinned header still focuses its Epic on a click", async () => {
       const onFocusChange = vi.fn();
       renderWithProviders(<RoadmapTimeline data={twoLanes()} onFocusChange={onFocusChange} />);
@@ -785,6 +822,17 @@ describe("RoadmapTimeline", () => {
       panStoreTo(-300, -150, 0.5);
 
       expect(caption().style.transform).toBe(`translate(600px, ${300 - TIMELINE_AXIS_BAND_TOP}px)`);
+    });
+
+    it("a pan restyles only the caption's corner: the caption inside renders once", () => {
+      renderWithProviders(<RoadmapTimeline data={eightLanes()} />);
+      const atOpening = renders.captions;
+
+      panStoreTo(-600, -300, 1);
+      panStoreTo(-650, -320, 1);
+
+      expect(caption().style.transform).toBe(`translate(650px, ${320 - TIMELINE_AXIS_BAND_TOP}px)`);
+      expect(renders.captions).toBe(atOpening);
     });
 
     it("(guard: the row at its place keeps it) no slide while the pane's top is above the band", () => {

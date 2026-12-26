@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, type CSSProperties, type KeyboardEvent } from "react";
+import { createContext, memo, useContext, type CSSProperties, type HTMLAttributes, type KeyboardEvent } from "react";
 import { useStore, type NodeProps, type ReactFlowState } from "@xyflow/react";
 import { Milestone, BookOpen } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -31,7 +31,7 @@ const PinContext = createContext(false);
  */
 export const TimelinePinProvider = PinContext.Provider;
 
-// Primitives, so a pinned node re-renders only when a pan moves the pane's edge.
+// Primitives, so a `Pin` re-renders only when a pan moves the pane's edge.
 function paneLeftInFlow(s: ReactFlowState): number {
   return Math.max(0, -s.transform[0] / s.transform[2]);
 }
@@ -54,6 +54,22 @@ function pinStyle(x: number, y: number): CSSProperties | undefined {
   return x > 0 || y > 0 ? { transform: `translate(${x}px, ${y}px)` } : undefined;
 }
 
+interface PinProps extends HTMLAttributes<HTMLDivElement> {
+  x?: (s: ReactFlowState) => number;
+  y?: (s: ReactFlowState) => number;
+}
+
+/** Alone in reading the pan, so a pan restyles it and React reuses the content it was handed. */
+function Pin({ x = unpinned, y = unpinned, children, ...rest }: PinProps) {
+  const pinX = usePin(x);
+  const pinY = usePin(y);
+  return (
+    <div {...rest} style={pinStyle(pinX, pinY)}>
+      {children}
+    </div>
+  );
+}
+
 /**
  * Lane header node — one per Epic, at the left of its row (x=0, see computeRoadmapTimelineLayout),
  * sliding with the pane's left edge when `TimelinePinProvider` says so. Purely a label; the
@@ -68,7 +84,6 @@ function EpicLaneNode({ data }: NodeProps<TimelineEpicLaneNodeType>) {
   const colors = stageColors(data.stage);
   const risk = riskDisplayOrder(data);
   const activate = useTimelineFocusActivate();
-  const pinX = usePin(paneLeftInFlow);
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (!isActivationKey(event)) return;
@@ -79,7 +94,7 @@ function EpicLaneNode({ data }: NodeProps<TimelineEpicLaneNodeType>) {
   // The pin rides this wrapper, apart from the header's lift; the card under it keeps a well-toned
   // header opaque over the tiles passing beneath.
   return (
-    <div className="rounded-lg bg-card" style={pinStyle(pinX, 0)}>
+    <Pin x={paneLeftInFlow} className="rounded-lg bg-card">
       <Tooltip>
         <TooltipTrigger
           render={
@@ -123,7 +138,7 @@ function EpicLaneNode({ data }: NodeProps<TimelineEpicLaneNodeType>) {
           <RoadmapTimelineItemPreview item={data} />
         </TooltipContent>
       </Tooltip>
-    </div>
+    </Pin>
   );
 }
 
@@ -191,35 +206,32 @@ function StoryNode({ data }: NodeProps<TimelineStoryNodeType>) {
 }
 
 function AxisTickNode({ data }: NodeProps<TimelineAxisTickNodeType>) {
-  const pinX = usePin(data.caption ? paneLeftInFlow : unpinned);
-  const pinY = usePin(paneTopPastAxisBand);
   if (data.caption) {
     // The corner where the pinned row meets the pinned headers: opaque and as wide as a header, down
     // to the band's bottom, so the ticks passing it go under.
     return (
-      <div className="h-8 w-[240px] bg-card" style={pinStyle(pinX, pinY)}>
+      <Pin x={paneLeftInFlow} y={paneTopPastAxisBand} className="h-8 w-[240px] bg-card">
         <span data-testid="roadmap-timeline-axis-caption" className={sectionHeadingVariants()}>
           {data.label}
         </span>
-      </div>
+      </Pin>
     );
   }
   return (
-    <div
+    <Pin
+      y={paneTopPastAxisBand}
       data-testid="roadmap-timeline-axis-tick"
       className="flex flex-col items-start gap-1 whitespace-nowrap text-xs text-muted-foreground"
-      style={pinStyle(0, pinY)}
     >
       <span aria-hidden className="h-1.5 w-px bg-muted-foreground" />
       {data.label}
-    </div>
+    </Pin>
   );
 }
 
 /** The axis row's opaque band, so no tile or header shows through the row while it is pinned. */
 function AxisBandNode() {
-  const pinY = usePin(paneTopPastAxisBand);
-  return <div data-testid="roadmap-timeline-axis-band" className="h-full w-full bg-card" style={pinStyle(0, pinY)} />;
+  return <Pin y={paneTopPastAxisBand} data-testid="roadmap-timeline-axis-band" className="h-full w-full bg-card" />;
 }
 
 export const RoadmapTimelineEpicLaneNode = memo(EpicLaneNode);
