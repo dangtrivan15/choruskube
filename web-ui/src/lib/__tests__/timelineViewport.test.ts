@@ -5,6 +5,7 @@ import { TIMELINE_AXIS_BAND_HEIGHT, TIMELINE_AXIS_BAND_TOP, TIMELINE_LANE_HEADER
 import type { RoadmapTimelineResponse, TimelineEpicSummary, TimelineStorySummary } from "../types";
 import {
   newestStory,
+  timelineCentreViewport,
   timelineOpeningViewport,
   timelineRevealViewport,
   TIMELINE_CONTROLS_HEIGHT,
@@ -147,6 +148,38 @@ describe("timelineOpeningViewport", () => {
 
     it("(guard: the panel's width counts) closing the panel moves the right edge to the pane's edge", () => {
       expect(opening({ insetRight: 0 })?.x).toBe(1280 - PAD - 2836);
+    });
+  });
+});
+
+describe("timelineCentreViewport", () => {
+  // A Story at x 2660 in the first lane, at 100%.
+  const centre = (width: number) =>
+    timelineCentreViewport({ width, height: 570, insetRight: 358, item: { x: 2660, y: 0 }, zoom: 1 });
+
+  it("centres a Story's start in the space left of the panel, its row at the pane's middle", () => {
+    expect(centre(1216)).toEqual({ x: (1216 - 358) / 2 - 2660, y: 570 / 2, zoom: 1 });
+  });
+
+  it("where the centre would sit under the pinned headers, the Story's start stays PAD right of them", () => {
+    // A 1024px window with the nav pinned: the centre of the 400px beside the panel is 200, under the headers.
+    expect(centre(758)).toEqual({ x: TIMELINE_LANE_HEADER_WIDTH + PAD - 2660, y: 570 / 2, zoom: 1 });
+  });
+
+  it("a Story at the axis origin unpins the headers rather than clear them, the smaller move", () => {
+    // Centred, it would sit at 200 under headers pinned at x −60; at x = 0 they unpin and it sits at 260.
+    const viewport = timelineCentreViewport({ width: 758, height: 570, insetRight: 358, item: { x: 260, y: 0 }, zoom: 1 });
+
+    expect(viewport.x).toBe(0);
+  });
+
+  it("follows the zoom", () => {
+    const viewport = timelineCentreViewport({ width: 758, height: 570, insetRight: 358, item: { x: 2660, y: 96 }, zoom: 0.5 });
+
+    expect(viewport).toEqual({
+      x: Math.max((758 - 358) / 2 - 2660 * 0.5, TIMELINE_LANE_HEADER_WIDTH * 0.5 + PAD - 2660 * 0.5),
+      y: 570 / 2 - 96 * 0.5,
+      zoom: 0.5,
     });
   });
 });

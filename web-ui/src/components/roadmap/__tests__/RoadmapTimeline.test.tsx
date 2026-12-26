@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from "vitest";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ComponentType, type ReactNode } from "react";
@@ -339,8 +339,9 @@ describe("RoadmapTimeline", () => {
     renderWithProviders(<RoadmapTimeline data={data} focusedEpicId="epic-1" focusedStoryId="story-1" />);
 
     // Single Story in the whole response ⇒ buildTimeScale anchors it at the axis origin (no time
-    // range to scale against); lane index 0 ⇒ y=0.
-    expect(setCenterMock).toHaveBeenCalledWith(TIMELINE_AXIS_ORIGIN_X, 0, { zoom: 1, ...EASED });
+    // range to scale against); lane index 0 ⇒ y=0, at the 570px pane's middle.
+    expect(setViewportMock).toHaveBeenCalledWith({ x: 1216 / 2 - TIMELINE_AXIS_ORIGIN_X, y: 570 / 2, zoom: 1 }, EASED);
+    expect(setCenterMock).not.toHaveBeenCalled();
   });
 
   it("an arrival with an Epic alone opens, then steps the lane's row into view, keeping x", async () => {
@@ -388,7 +389,7 @@ describe("RoadmapTimeline", () => {
         <RoadmapTimeline data={oneStory()} focusedEpicId="epic-1" focusedStoryId="story-1" insetRight={358} />,
       );
 
-      expect(setCenterMock).toHaveBeenCalledWith(TIMELINE_AXIS_ORIGIN_X + 179, 0, { zoom: 1, ...EASED });
+      expect(setViewportMock).toHaveBeenCalledWith({ x: (1216 - 358) / 2 - TIMELINE_AXIS_ORIGIN_X, y: 570 / 2, zoom: 1 }, EASED);
     });
 
     it("a keyboard activation of a Story moves the view at once", async () => {
@@ -409,18 +410,19 @@ describe("RoadmapTimeline", () => {
       screen.getByTestId("roadmap-timeline-story-node").focus();
       await user.keyboard("{Enter}");
 
-      await waitFor(() => expect(setCenterMock).toHaveBeenCalledTimes(1));
-      expect(setCenterMock).toHaveBeenLastCalledWith(TIMELINE_AXIS_ORIGIN_X, 0, { zoom: 1, ...INSTANT });
+      await waitFor(() =>
+        expect(setViewportMock).toHaveBeenLastCalledWith({ x: 1216 / 2 - TIMELINE_AXIS_ORIGIN_X, y: 570 / 2, zoom: 1 }, INSTANT),
+      );
     });
 
     it("a live update does not move the view", () => {
       const { rerender } = renderWithProviders(
         <RoadmapTimeline data={oneStory()} focusedEpicId="epic-1" focusedStoryId="story-1" />,
       );
-      expect(setCenterMock).toHaveBeenCalledTimes(1);
+      expect(setViewportMock).toHaveBeenCalledTimes(1);
 
       rerender(<RoadmapTimeline data={oneStory()} focusedEpicId="epic-1" focusedStoryId="story-1" />);
-      expect(setCenterMock).toHaveBeenCalledTimes(1);
+      expect(setViewportMock).toHaveBeenCalledTimes(1);
     });
 
     it("(guard: a cleared focus forgets the item it centred) clearing the focus and choosing the same item again centres it again", () => {
@@ -430,7 +432,7 @@ describe("RoadmapTimeline", () => {
       rerender(<RoadmapTimeline data={oneStory()} />);
       rerender(<RoadmapTimeline data={oneStory()} focusedEpicId="epic-1" focusedStoryId="story-1" />);
 
-      expect(setCenterMock).toHaveBeenCalledTimes(2);
+      expect(setViewportMock).toHaveBeenCalledTimes(2);
     });
 
     // Two Stories a month apart span the whole 2400px axis: bounds x 0..2836, y -48..58, so the fit
@@ -496,8 +498,62 @@ describe("RoadmapTimeline", () => {
         <RoadmapTimeline data={monthApart()} focusedEpicId="epic-1" focusedStoryId="story-1" insetRight={358} />,
       );
 
-      expect(setCenterMock).toHaveBeenCalledTimes(1);
-      expect(setViewportMock).not.toHaveBeenCalled();
+      // The centring alone: one move, and no opening before it.
+      expect(setViewportMock).toHaveBeenCalledTimes(1);
+      expect(setViewportMock).toHaveBeenCalledWith({ x: (1216 - 358) / 2 - TIMELINE_AXIS_ORIGIN_X, y: 570 / 2, zoom: 1 }, EASED);
+    });
+
+    describe("beside a 400px space (a 1024px window with the nav pinned)", () => {
+      // Centring a Story's start in the 400px left of the panel would put it at 200, under the
+      // headers pinned over 0..240; it stays PAD right of them instead.
+      const CLEAR_OF_HEADERS = 240 + 24 - 2660;
+      beforeEach(() => {
+        flowProbe.store.width = 758;
+      });
+
+      it("the opening starts the newest tile PAD right of the pinned headers", () => {
+        renderWithProviders(<RoadmapTimeline data={monthApart()} insetRight={358} />);
+
+        expect(setViewportMock).toHaveBeenCalledWith({ x: CLEAR_OF_HEADERS, y: 24 + 48, zoom: 1 }, undefined);
+      });
+
+      it("an arrival with a Story starts it PAD right of the pinned headers", () => {
+        renderWithProviders(
+          <RoadmapTimeline data={monthApart()} focusedEpicId="epic-1" focusedStoryId="story-2" insetRight={358} />,
+        );
+
+        expect(setViewportMock).toHaveBeenCalledWith({ x: CLEAR_OF_HEADERS, y: 570 / 2, zoom: 1 }, EASED);
+      });
+
+      it("a Story click, and Enter after a keyboard reveal, keep its start PAD right of the pinned headers", async () => {
+        function Harness() {
+          const [focus, setFocus] = useState<{ epicId: string; storyId?: string } | null>(null);
+          return (
+            <RoadmapTimeline
+              data={monthApart()}
+              insetRight={358}
+              focusedEpicId={focus?.epicId}
+              focusedStoryId={focus?.storyId}
+              onFocusChange={(epicId, storyId) => setFocus({ epicId, storyId })}
+            />
+          );
+        }
+        renderWithProviders(<Harness />);
+        const user = userEvent.setup();
+
+        await user.click(screen.getByTestId("mock-node-story-2"));
+        expect(setViewportMock).toHaveBeenLastCalledWith({ x: CLEAR_OF_HEADERS, y: 570 / 2, zoom: 1 }, EASED);
+
+        const tile = screen.getByTestId("mock-node-story-1").querySelector<HTMLElement>('[role="button"]')!;
+        fireEvent.keyDown(document.body, { key: "Tab" });
+        act(() => tile.focus());
+        await user.keyboard("{Enter}");
+
+        // Story 1 at the axis origin: centred it would sit at 200 under the pinned headers; at x = 0
+        // they unpin and it sits at 260, right of them.
+        await waitFor(() => expect(setViewportMock).toHaveBeenLastCalledWith({ x: 0, y: 570 / 2, zoom: 1 }, INSTANT));
+        expect(setCenterMock).not.toHaveBeenCalled();
+      });
     });
 
     it("a new Story arriving after the opening does not move the view", () => {
@@ -817,7 +873,8 @@ describe("RoadmapTimeline", () => {
 
       await userEvent.setup().click(screen.getByTestId("mock-node-story-2"));
 
-      expect(setCenterMock).toHaveBeenCalledWith(2660 + 179, 0, { zoom: 1, ...EASED });
+      expect(setViewportMock).toHaveBeenLastCalledWith({ x: (1216 - 358) / 2 - 2660, y: 570 / 2, zoom: 1 }, EASED);
+      expect(setCenterMock).not.toHaveBeenCalled();
     });
   });
 
@@ -838,9 +895,9 @@ describe("RoadmapTimeline", () => {
 
     it("an arrival with a Story is ready once its pan has landed", async () => {
       let land: (done: boolean) => void = () => {};
-      setCenterMock.mockImplementation(() => new Promise<boolean>((resolve) => (land = resolve)));
+      setViewportMock.mockImplementation(() => new Promise<boolean>((resolve) => (land = resolve)));
       renderWithProviders(<RoadmapTimeline data={eightLanes()} focusedEpicId="epic-1" focusedStoryId="story-2" insetRight={358} />);
-      expect(setCenterMock).toHaveBeenCalledTimes(1);
+      expect(setViewportMock).toHaveBeenCalledTimes(1);
       expect(ready()).toBe("false");
 
       await act(async () => land(true));
@@ -879,6 +936,43 @@ describe("RoadmapTimeline", () => {
       renderWithProviders(<RoadmapTimeline data={eightLanes()} compact />);
 
       expect(setViewportMock).not.toHaveBeenCalled();
+      expect(ready()).toBe("true");
+    });
+
+    it("on a phone an arrival with a focus is ready once its pan has landed", async () => {
+      let land: (done: boolean) => void = () => {};
+      setCenterMock.mockImplementation(() => new Promise<boolean>((resolve) => (land = resolve)));
+      renderWithProviders(<RoadmapTimeline data={eightLanes()} focusedEpicId="epic-1" focusedStoryId="story-2" compact />);
+      expect(setCenterMock).toHaveBeenCalledTimes(1);
+      expect(ready()).toBe("false");
+
+      await act(async () => land(true));
+
+      expect(ready()).toBe("true");
+    });
+
+    it("stays true when a phone widens into the tablet or desktop tier", () => {
+      const { rerender } = renderWithProviders(<RoadmapTimeline data={eightLanes()} compact />);
+      expect(ready()).toBe("true");
+
+      rerender(<RoadmapTimeline data={eightLanes()} />);
+
+      expect(ready()).toBe("true");
+    });
+
+    it("a panel refit after an arrival pan that never landed makes it ready once the refit lands", async () => {
+      // A drag cuts off an eased arrival pan, whose promise then never resolves.
+      setViewportMock.mockImplementationOnce(() => new Promise<boolean>(() => {}));
+      setCenterMock.mockImplementation(() => new Promise<boolean>(() => {}));
+      const { rerender } = renderWithProviders(
+        <RoadmapTimeline data={eightLanes()} focusedEpicId="epic-1" focusedStoryId="story-2" insetRight={358} />,
+      );
+      rerender(<RoadmapTimeline data={eightLanes()} insetRight={358} />);
+      expect(ready()).toBe("false");
+
+      await act(async () => rerender(<RoadmapTimeline data={eightLanes()} insetRight={0} />));
+
+      expect(setViewportMock).toHaveBeenLastCalledWith({ x: 1216 - 24 - 2836, y: 24 + 48, zoom: 1 }, EASED);
       expect(ready()).toBe("true");
     });
   });
@@ -942,9 +1036,26 @@ describe("RoadmapTimeline", () => {
       expect(setViewportMock).not.toHaveBeenCalled();
     });
 
-    it("(guard: a click's own pan stays the only move) a pointer focus does not move the view", () => {
+    describe("without a key", () => {
+      let nowSpy: MockInstance<() => number> | undefined;
+      afterEach(() => nowSpy?.mockRestore());
+
+      it("a focus with no recent press, as from a script or assistive technology, reveals too", () => {
+        renderPanned();
+        // The last input, the pointerdown before each test, is now 2s old.
+        const later = Date.now() + 2000;
+        nowSpy = vi.spyOn(Date, "now").mockReturnValue(later);
+
+        act(() => nodeButton("story-2").focus());
+
+        expect(setViewportMock).toHaveBeenCalledWith({ x: 1216 - 358 - 24 - 2836, y: 48, zoom: 1 }, EASED);
+      });
+    });
+
+    it("(guard: a click's own pan stays the only move) a focus right after a pointerdown does not move the view", () => {
       renderPanned();
 
+      fireEvent.pointerDown(nodeButton("story-2"));
       act(() => nodeButton("story-2").focus());
 
       expect(setViewportMock).not.toHaveBeenCalled();

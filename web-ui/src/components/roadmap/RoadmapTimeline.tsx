@@ -15,11 +15,12 @@ import "@xyflow/react/dist/style.css";
 
 import type { RoadmapTimelineResponse } from "@/lib/types";
 import { flowFitPadding, type Rect, type Viewport } from "@/lib/dagViewport";
-import { KEYBOARD_ACTION_WINDOW_MS, lastInputWasKeyboard } from "@/lib/inputModality";
+import { lastInputWasPointer } from "@/lib/inputModality";
 import { viewportMotion } from "@/lib/motion";
 import { computeRoadmapTimelineLayout, type TimelineFlowNode } from "@/lib/timelineLayout";
 import {
   newestStory,
+  timelineCentreViewport,
   timelineOpeningViewport,
   timelineRevealViewport,
   TIMELINE_READABLE_ZOOM,
@@ -58,6 +59,9 @@ interface RoadmapTimelineProps {
 }
 
 type ViewportMotion = ReturnType<typeof viewportMotion>;
+
+/** A focus this soon after a press is the click's own, and the click places its item itself. */
+const CLICK_FOCUS_WINDOW_MS = 1000;
 
 function toRect(r: FlowRect): Rect {
   return { x: r.x, y: r.y, w: r.width, h: r.height };
@@ -147,8 +151,13 @@ function TimelineCanvas({
   const ready = useStore(viewportReady);
   const nodesMeasured = useStore(allNodesMeasured);
   const fitLabel = useStore(fitViewLabel);
-  // Set once the first view is in place: the opening, or the pan an arrival with a focus makes.
+  // Set once a view is in place: the opening, an arrival's pan once it lands, or a later refit that
+  // lands where an arrival's pan was cut off.
   const [placed, setPlaced] = useState(false);
+  const whenLanded = useCallback((move: Promise<boolean> | null) => {
+    if (move) void move.then(() => setPlaced(true));
+    else setPlaced(true);
+  }, []);
 
   const onNodeClick: NodeMouseHandler<TimelineFlowNode> = useCallback(
     (_event, node) => {
@@ -183,9 +192,9 @@ function TimelineCanvas({
   const focusedId = focusedStoryId ?? focusedEpicId ?? null;
 
   // Reads the store at call time: an effect can run in the commit that hands React Flow new nodes.
-  function goToOpening(motion?: ViewportMotion) {
+  function goToOpening(motion?: ViewportMotion): Promise<boolean> | null {
     const state = store.getState();
-    if (!viewportReady(state) || !allNodesMeasured(state)) return;
+    if (!viewportReady(state) || !allNodesMeasured(state)) return null;
     const laneIds = newest?.laneIds.filter((id) => state.nodeLookup.has(id));
     const lane = laneIds?.length ? flow.getNodesBounds(laneIds) : null;
     const tile = newest && state.nodeLookup.has(newest.storyId) ? toRect(flow.getNodesBounds([newest.storyId])) : null;
@@ -197,7 +206,7 @@ function TimelineCanvas({
       newestTile: tile,
       insetRight: inset,
     });
-    if (viewport) flow.setViewport(viewport, motion);
+    return viewport ? flow.setViewport(viewport, motion) : null;
   }
 
   // Once, before the first paint that shows the nodes. A phone keeps its own start, and an arrival
@@ -207,16 +216,21 @@ function TimelineCanvas({
   useLayoutEffect(() => {
     if (openedRef.current || !ready || !nodesMeasured) return;
     openedRef.current = true;
-    if (compact || focusedStoryId) return;
+    if (compact) {
+      // A phone's default viewport is its opening; an arrival there is placed once its pan lands.
+      if (!focusedId) setPlaced(true);
+      return;
+    }
+    if (focusedStoryId) return;
     goToOpening();
     if (!focusedId) setPlaced(true);
     // Keyed on readiness alone; the guard above makes it run once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, nodesMeasured]);
 
-  // Show whatever just became focused. A Story's start is centred in the space left of the panel; off
-  // a phone, a lane keeps the view's x and only steps its row into view, after the opening. It runs
-  // only when the focus changes, so a live update never moves the view.
+  // Show whatever just became focused. Off a phone, a Story's start is centred in the space left of
+  // the panel, but never under the pinned headers, and a lane keeps the view's x and only steps its
+  // row into view, after the opening. It runs only when the focus changes, so a live update never moves the view.
   const lastShownRef = useRef<string | null>(null);
   useEffect(() => {
     if (!focusedId) {
@@ -226,20 +240,30 @@ function TimelineCanvas({
     if (!ready || lastShownRef.current === focusedId) return;
     const node = nodes.find((n) => n.id === focusedId);
     if (!node) return;
-    if (node.type === "timeline-epic-lane" && !compact) {
+    if (compact) {
+      lastShownRef.current = focusedId;
+      const centre = { zoom: TIMELINE_READABLE_ZOOM, ...viewportMotion() };
+      whenLanded(flow.setCenter(node.position.x + inset / 2, node.position.y, centre));
+      return;
+    }
+    const state = store.getState();
+    if (node.type === "timeline-epic-lane") {
       if (!nodesMeasured || !openedRef.current) return;
       lastShownRef.current = focusedId;
-      const state = store.getState();
       const viewport = revealViewport(state, toRect(flow.getNodesBounds([node.id])), true, inset, axisBand);
-      if (viewport) void flow.setViewport(viewport, viewportMotion()).then(() => setPlaced(true));
-      else setPlaced(true);
+      whenLanded(viewport && flow.setViewport(viewport, viewportMotion()));
       return;
     }
     lastShownRef.current = focusedId;
-    void flow
-      .setCenter(node.position.x + inset / 2, node.position.y, { zoom: TIMELINE_READABLE_ZOOM, ...viewportMotion() })
-      .then(() => setPlaced(true));
-  }, [flow, store, ready, nodesMeasured, compact, focusedId, nodes, inset, axisBand]);
+    const viewport = timelineCentreViewport({
+      width: state.width,
+      height: state.height,
+      insetRight: inset,
+      item: node.position,
+      zoom: TIMELINE_READABLE_ZOOM,
+    });
+    whenLanded(flow.setViewport(viewport, viewportMotion()));
+  }, [flow, store, ready, nodesMeasured, compact, focusedId, nodes, inset, axisBand, whenLanded]);
 
   // The panel opening or closing with nothing focused returns to the opening view beside it.
   const lastInsetRef = useRef(inset);
@@ -247,15 +271,17 @@ function TimelineCanvas({
     if (lastInsetRef.current === inset) return;
     lastInsetRef.current = inset;
     if (compact || focusedId) return;
-    goToOpening({ ...viewportMotion(), ...(!animateRefit && { duration: 0 }) });
+    const refit = goToOpening({ ...viewportMotion(), ...(!animateRefit && { duration: 0 }) });
+    if (refit) whenLanded(refit);
     // Keyed on the inset alone, so no other prop change refits here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inset]);
 
   // React Flow's own pan on a focused node needs its wrapper focused and ignores the panel; here the
-  // tile's own button takes focus, and a key that lands it outside the clear area brings it in.
+  // tile's own button takes focus, and any focus but a click's own (a key, a script, assistive
+  // technology) that lands it outside the clear area brings it in.
   function onCanvasFocus(event: FocusEvent<HTMLDivElement>) {
-    if (compact || !lastInputWasKeyboard(KEYBOARD_ACTION_WINDOW_MS)) return;
+    if (compact || lastInputWasPointer(CLICK_FOCUS_WINDOW_MS)) return;
     const id = (event.target as HTMLElement).closest<HTMLElement>(".react-flow__node")?.dataset.id;
     const node = nodes.find((n) => n.id === id);
     if (node?.type !== "timeline-epic-lane" && node?.type !== "timeline-story") return;
@@ -268,8 +294,7 @@ function TimelineCanvas({
     <div
       data-testid="roadmap-timeline-container"
       className="relative h-full w-full"
-      // A phone's default viewport is its opening, so it is in place as soon as the viewport exists.
-      data-viewport-ready={(compact ? ready : placed) ? "true" : "false"}
+      data-viewport-ready={placed ? "true" : "false"}
       onFocus={onCanvasFocus}
     >
       <TimelineFocusProvider value={onActivate}>

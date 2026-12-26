@@ -50,6 +50,11 @@ function lowestClearX(start: number, zoom: number): number {
   return lowestClearPan(start, zoom, TIMELINE_LANE_HEADER_WIDTH, 0);
 }
 
+/** `x`, moved right only as far as a tile starting at flow `tileX` needs to clear the pinned lane headers. */
+function clearOfPinnedHeaders(x: number, tileX: number, zoom: number): number {
+  return Math.max(x, lowestClearX(tileX, zoom));
+}
+
 /** The pinned axis band: pinned while the pane's top is below the band's own top. */
 function lowestClearY(start: number, zoom: number): number {
   return lowestClearPan(start, zoom, TIMELINE_AXIS_BAND_HEIGHT, -TIMELINE_AXIS_BAND_TOP * zoom);
@@ -84,10 +89,30 @@ export function timelineOpeningViewport({
 
   const zoom = TIMELINE_READABLE_ZOOM;
   const rightAligned = Math.min(PAD - bounds.x * zoom, usable - PAD - (bounds.x + bounds.w) * zoom);
-  const x = newestTile ? Math.max(rightAligned, lowestClearX(newestTile.x, zoom)) : rightAligned;
+  const x = newestTile ? clearOfPinnedHeaders(rightAligned, newestTile.x, zoom) : rightAligned;
   const top = PAD - bounds.y * zoom;
   const y = newestLane && top + newestLane.bottom * zoom > bottom ? bottom - newestLane.bottom * zoom : top;
   return { x, y, zoom };
+}
+
+export interface TimelineCentreInput {
+  /** Pane size, in CSS px. */
+  width: number;
+  height: number;
+  /** Px the floating panel covers on the right. */
+  insetRight: number;
+  /** The Story's position, in flow coordinates. */
+  item: { x: number; y: number };
+  zoom: number;
+}
+
+/**
+ * A Story pick: its start centred in the space left of the panel and its row at the pane's middle,
+ * but where that centre is under the pinned lane headers, its start PAD right of them instead.
+ */
+export function timelineCentreViewport({ width, height, insetRight, item, zoom }: TimelineCentreInput): Viewport {
+  const centred = (width - insetRight) / 2 - item.x * zoom;
+  return { x: clearOfPinnedHeaders(centred, item.x, zoom), y: height / 2 - item.y * zoom, zoom };
 }
 
 export interface TimelineRevealInput {

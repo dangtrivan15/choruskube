@@ -56,7 +56,7 @@ function pinStyle(x: number, y: number): CSSProperties | undefined {
 
 /**
  * Lane header node — one per Epic, at the left of its row (x=0, see computeRoadmapTimelineLayout),
- * sliding with the pane's left edge when `TimelineLanePinProvider` says so. Purely a label; the
+ * sliding with the pane's left edge when `TimelinePinProvider` says so. Purely a label; the
  * Epic's Stories on the same lane carry the actual time-plotted markers. Clickable — the actual
  * event handling lives on the parent `<ReactFlow>`'s `onNodeClick` (RoadmapTimeline), this
  * component only needs to look interactive and stay clickable (no `pointer-events: none`). Also
