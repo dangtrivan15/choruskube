@@ -623,8 +623,10 @@ test.describe("Roadmap canvases on a phone", () => {
     expect(m.scale).toBeLessThanOrEqual(0.95);
     expect(m.docOverflow).toBeLessThanOrEqual(1);
     expect(m.mainOverflow).toBeLessThanOrEqual(1);
+    // (guard: the title row never widens the page) the h1 is a full-width block, so this fails only
+    // when the page column itself passes the screen's edge.
     expect(m.headingRight).toBeLessThanOrEqual(375);
-    expect(m.controlRights.length).toBeGreaterThan(0);
+    expect(m.controlRights).toHaveLength(5);
     for (const r of m.controlRights) expect(r).toBeLessThanOrEqual(375);
     expect(m.crumbRight).toBeLessThanOrEqual(375);
     expect(m.legendRights).toHaveLength(4);

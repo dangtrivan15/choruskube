@@ -1,5 +1,5 @@
 import { test, expect } from "../fixtures";
-import { uniqueName } from "../helpers/api-client";
+import { uniqueName, type Milestone } from "../helpers/api-client";
 
 test.describe("Roadmap Graph View", () => {
   test("opens the graph view for an Epic and shows the Story/Task tree shape", async ({
@@ -346,12 +346,13 @@ test.describe("Roadmap Graph View", () => {
       description: "desc",
       softwareProjectId: workerRepo.gitRepo.id,
     });
-    const milestone = await api.createMilestone({
-      name: uniqueName("E2E Graph Milestone"),
-      softwareProjectId: workerRepo.gitRepo.id,
-    });
+    let milestone: Milestone | undefined;
 
     try {
+      milestone = await api.createMilestone({
+        name: uniqueName("E2E Graph Milestone"),
+        softwareProjectId: workerRepo.gitRepo.id,
+      });
       await api.setEpicTargetDate(epic.id, "2026-08-13");
       await api.assignEpicToMilestone(epic.id, milestone.id);
       const blocker = await api.createStory(epic.id, { title: uniqueName("Graph Blocker"), description: "desc" });
@@ -406,7 +407,7 @@ test.describe("Roadmap Graph View", () => {
       await expect(roadmapGraphPage.panelOpenButton).toHaveCount(0);
     } finally {
       await api.deleteEpic(epic.id);
-      await api.deleteMilestone(milestone.id).catch(() => {});
+      if (milestone) await api.deleteMilestone(milestone.id).catch(() => {});
     }
   });
 

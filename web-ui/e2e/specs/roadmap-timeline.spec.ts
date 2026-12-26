@@ -242,7 +242,7 @@ test.describe("Roadmap Timeline View", () => {
       const timelinePage = new RoadmapTimelinePage(page);
 
       try {
-        await timelinePage.goto();
+        await timelinePage.gotoPinned();
         await timelinePage.reveal(timelinePage.markerByLabel(blocked.title));
         await timelinePage.markerByLabel(blocked.title).click();
 
@@ -273,7 +273,7 @@ test.describe("Roadmap Timeline View", () => {
       const timelinePage = new RoadmapTimelinePage(page);
 
       try {
-        await timelinePage.goto();
+        await timelinePage.gotoPinned();
         await timelinePage.reveal(timelinePage.markerByLabel(story.title));
         await timelinePage.markerByLabel(story.title).click();
 
