@@ -13,6 +13,7 @@ import "@xyflow/react/dist/style.css";
 import type { ExternalBlockerRef, Readiness, RoadmapGraphSnapshot } from "@/lib/types";
 import { resolveStatusColors } from "@/lib/dagLayout";
 import { flowFitPadding } from "@/lib/dagViewport";
+import { blockedRoots } from "@/lib/roadmapAttention";
 import {
   computeRoadmapTreeLayout,
   buildRoadmapTopologyKey,
@@ -156,15 +157,20 @@ function computeChildCounts(nodes: InternalNode[]): Map<string, number> {
   return counts;
 }
 
-/** Default collapsed set: every Story whose Task count exceeds the threshold. */
+/**
+ * Default collapsed set: every Story whose Task count exceeds the threshold, except one holding a
+ * Task the panel lists as blocked, which needs its node to be picked and, on a phone, opened on.
+ */
 function computeInitialCollapsed(snapshot: RoadmapGraphSnapshot): Set<string> {
   const taskCountByStory = new Map<string, number>();
   for (const task of snapshot.tasks) {
     taskCountByStory.set(task.storyId, (taskCountByStory.get(task.storyId) ?? 0) + 1);
   }
+  const listedTaskIds = new Set(blockedRoots(snapshot).map((item) => item.id));
+  const holdsListedTask = new Set(snapshot.tasks.filter((t) => listedTaskIds.has(t.id)).map((t) => t.storyId));
   const collapsed = new Set<string>();
   for (const story of snapshot.stories) {
-    if ((taskCountByStory.get(story.id) ?? 0) > AUTO_COLLAPSE_TASK_THRESHOLD) {
+    if ((taskCountByStory.get(story.id) ?? 0) > AUTO_COLLAPSE_TASK_THRESHOLD && !holdsListedTask.has(story.id)) {
       collapsed.add(story.id);
     }
   }
@@ -206,7 +212,7 @@ function buildFallbackLayout(nodeIds: string[]): ElkLayoutResult {
 interface RoadmapGraphProps {
   snapshot: RoadmapGraphSnapshot;
   onNodeSelect: (detail: RoadmapDetailItem | null) => void;
-  /** Rings this node. */
+  /** Rings this node, or the nearest node still shown while a collapsed branch hides it. */
   selectedId?: string | null;
   /** On a phone, the node the readable zoom centres on. */
   focusNodeId?: string | null;
@@ -236,6 +242,12 @@ export default function RoadmapGraph({
     [allNodes, nodesById, collapsed],
   );
   const visibleIds = useMemo(() => new Set(visibleNodes.map((n) => n.id)), [visibleNodes]);
+  // A pick hidden in a branch the person collapsed rings the nearest node still shown.
+  const ringedId = useMemo(() => {
+    let id = selectedId ?? null;
+    while (id !== null && !visibleIds.has(id)) id = nodesById.get(id)?.parentId ?? null;
+    return id;
+  }, [selectedId, visibleIds, nodesById]);
   const visibleDependencies = useMemo(
     () =>
       snapshot.dependencies.filter(
@@ -341,7 +353,7 @@ export default function RoadmapGraph({
         id: n.id,
         type: "roadmap",
         position: { x: pos.x, y: pos.y },
-        selected: n.id === selectedId,
+        selected: n.id === ringedId,
         data: {
           label: n.label,
           itemType: n.itemType,
@@ -480,7 +492,7 @@ export default function RoadmapGraph({
     childCounts,
     collapsed,
     handleToggleCollapse,
-    selectedId,
+    ringedId,
   ]);
 
   const onNodeClick: NodeMouseHandler<RoadmapFlowNode> = useCallback(

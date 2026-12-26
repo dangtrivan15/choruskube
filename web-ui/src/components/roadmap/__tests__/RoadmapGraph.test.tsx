@@ -620,6 +620,54 @@ describe("RoadmapGraph", () => {
     expect(screen.getByTestId("mock-node-story-1").querySelector('[data-collapsed="true"]')).toBeTruthy();
   });
 
+  describe("a Story past the collapse threshold", () => {
+    // Ten Tasks under Story 1; `blocked` marks which are blocked.
+    function bigStory(blocked: (i: number) => boolean, storyReadiness: "READY" | "BLOCKED" = "READY") {
+      const base = makeSnapshot();
+      return makeSnapshot({
+        stories: base.stories.map((s) => (s.id === "story-1" ? { ...s, readiness: storyReadiness } : s)),
+        tasks: Array.from({ length: 10 }, (_, i) => ({
+          ...base.tasks[0],
+          id: `task-big-${i}`,
+          title: `Big task ${i}`,
+          readiness: blocked(i) ? ("BLOCKED" as const) : ("READY" as const),
+        })),
+      });
+    }
+
+    it("stays open when it holds a Task the panel lists as blocked", async () => {
+      renderWithProviders(<RoadmapGraph snapshot={bigStory((i) => i === 6)} onNodeSelect={vi.fn()} />);
+      await waitForGraphReady();
+
+      expect(screen.getByTestId("mock-node-story-1").querySelector('[data-collapsed="false"]')).toBeTruthy();
+      expect(screen.getByTestId("mock-node-task-big-6")).toBeInTheDocument();
+    });
+
+    it("(guard: a blocked Story's own Tasks are not listed) still collapses when the Story itself is blocked", async () => {
+      renderWithProviders(<RoadmapGraph snapshot={bigStory((i) => i === 6, "BLOCKED")} onNodeSelect={vi.fn()} />);
+      await waitForGraphReady();
+
+      expect(screen.getByTestId("mock-node-story-1").querySelector('[data-collapsed="true"]')).toBeTruthy();
+      expect(screen.queryByTestId("mock-node-task-big-6")).not.toBeInTheDocument();
+    });
+  });
+
+  it("a selected node inside a collapsed branch rings its nearest shown ancestor", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<RoadmapGraph snapshot={makeSnapshot()} onNodeSelect={vi.fn()} selectedId="task-1" />);
+    await waitForGraphReady();
+    const ringed = () =>
+      screen.getAllByTestId("roadmap-graph-node").filter((n) => n.getAttribute("data-selected") === "true");
+
+    await user.click(screen.getByTestId("mock-node-story-1").querySelector('[data-testid="roadmap-graph-node-toggle-collapse"]')!);
+    await waitFor(() => expect(screen.queryByTestId("mock-node-task-1")).not.toBeInTheDocument());
+    expect(ringed().map((n) => n.getAttribute("data-label"))).toEqual(["Dark theme toggle"]);
+
+    await user.click(screen.getByTestId("mock-node-epic-1").querySelector('[data-testid="roadmap-graph-node-toggle-collapse"]')!);
+    await waitFor(() => expect(screen.queryByTestId("mock-node-story-1")).not.toBeInTheDocument());
+    expect(ringed().map((n) => n.getAttribute("data-label"))).toEqual(["Add dark mode"]);
+  });
+
   it("the selected node is ringed", async () => {
     renderWithProviders(<RoadmapGraph snapshot={makeSnapshot()} onNodeSelect={vi.fn()} selectedId="task-1" />);
     await waitForGraphReady();

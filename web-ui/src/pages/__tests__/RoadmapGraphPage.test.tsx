@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import type { ComponentType, ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import RoadmapGraphPage from "@/pages/RoadmapGraphPage";
@@ -49,13 +50,51 @@ vi.mock("react-router", async (importOriginal) => {
   };
 });
 
-// Real ReactFlow/ELK rendering needs its own dedicated mocking (see
-// RoadmapGraph.test.tsx's @xyflow/react mock) that's irrelevant to what this
-// file tests: RoadmapGraphPage's own selection-state logic. Replace the graph
-// with a button per node that calls `onNodeSelect` the same way a real node
-// click would, but keep `findDetailItem` real so the page's re-resolution of
-// `selectedId` against the latest snapshot (the thing under test) is exercised
-// unmocked.
+// A test that sets `realGraph` gets the real graph, with ELK and its own node rendering: React Flow's
+// pan/zoom shell is replaced as in RoadmapGraph.test.tsx, and the viewport controller, which reads
+// React Flow's store, records what it is handed and reports an apply once per key, like the real one.
+const canvasProbe = vi.hoisted(() => ({ realGraph: false, controller: null as Record<string, unknown> | null }));
+vi.mock("@xyflow/react", () => ({
+  ReactFlow: (props: {
+    nodes: { id: string; type: string; data: unknown; selected?: boolean }[];
+    nodeTypes: Record<string, ComponentType<{ id: string; data: unknown; selected: boolean }>>;
+    onNodeClick?: (event: unknown, node: { id: string }) => void;
+    children?: ReactNode;
+  }) => (
+    <div data-testid="mock-react-flow-pane">
+      {props.nodes.map((n) => {
+        const Comp = props.nodeTypes[n.type];
+        return (
+          <div key={n.id} data-testid={`flow-node-${n.id}`} onClick={(e) => props.onNodeClick?.(e, n)}>
+            <Comp id={n.id} data={n.data} selected={n.selected ?? false} />
+          </div>
+        );
+      })}
+      {props.children}
+    </div>
+  ),
+  Controls: () => null,
+  Handle: () => null,
+  MarkerType: { ArrowClosed: "arrowclosed" },
+  Position: { Top: "top", Bottom: "bottom", Left: "left", Right: "right" },
+}));
+vi.mock("@/components/runs/DagViewportController", async () => {
+  const { useEffect } = await import("react");
+  function StubViewportController(props: { resetKey: string; onApplied: (key: string) => void }) {
+    canvasProbe.controller = props;
+    const { resetKey, onApplied } = props;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    useEffect(() => onApplied(resetKey), [resetKey]);
+    return null;
+  }
+  return { default: StubViewportController };
+});
+
+// Real ReactFlow/ELK rendering is irrelevant to most of this file: RoadmapGraphPage's own
+// selection-state logic. Unless a test sets `realGraph`, replace the graph with a button per node
+// that calls `onNodeSelect` the same way a real node click would, but keep `findDetailItem` real so
+// the page's re-resolution of `selectedId` against the latest snapshot (the thing under test) is
+// exercised unmocked.
 vi.mock("@/components/roadmap/RoadmapGraph", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/components/roadmap/RoadmapGraph")>();
   return {
@@ -69,6 +108,7 @@ vi.mock("@/components/roadmap/RoadmapGraph", async (importOriginal) => {
       insetRight?: number;
       animateRefit?: boolean;
     }) => {
+      if (canvasProbe.realGraph) return <actual.default {...props} />;
       const { snapshot, onNodeSelect } = props;
       graphRenders.push({ inset: props.insetRight, animate: props.animateRefit });
       return (
@@ -104,6 +144,8 @@ beforeEach(() => {
   mockTier = "desktop";
   params = { epicId: "epic-1" };
   graphRenders.length = 0;
+  canvasProbe.realGraph = false;
+  canvasProbe.controller = null;
   // Input modality is module state: start every test from a pointer.
   fireEvent.pointerDown(document);
 });
@@ -193,6 +235,25 @@ function blockedSnapshot(): RoadmapGraphSnapshot {
 }
 
 const loaded = (data: RoadmapGraphSnapshot) => ({ data, isLoading: false, isError: false, error: null, refetch: vi.fn() });
+
+/** A Story with nine Tasks, one past the auto-collapse threshold, whose fifth Task alone is blocked. */
+function bigStoryWithABlockedTask(): RoadmapGraphSnapshot {
+  return makeSnapshot({
+    stories: [makeStory({ readiness: "READY" })],
+    tasks: Array.from({ length: 9 }, (_, i) =>
+      makeTask({ id: `task-${i + 1}`, title: `Task ${i + 1}`, readiness: i === 4 ? "BLOCKED" : "READY" }),
+    ),
+  });
+}
+
+async function waitForRealGraph() {
+  await waitFor(() =>
+    expect(screen.getByTestId("roadmap-graph-container")).toHaveAttribute("data-elk-ready", "true"),
+  );
+}
+
+/** The graph node a flow node renders, and whether it is ringed. */
+const graphNode = (id: string) => screen.queryByTestId(`flow-node-${id}`)?.querySelector('[data-testid="roadmap-graph-node"]');
 
 describe("RoadmapGraphPage", () => {
   it("shows a loading skeleton while the graph is loading", () => {
@@ -419,6 +480,40 @@ describe("RoadmapGraphPage", () => {
 
     const overlay = screen.getByTestId("roadmap-graph-mobile-detail-overlay");
     expect(overlay.querySelector('[data-testid="roadmap-detail-panel"]')).not.toBeNull();
+  });
+
+  it("a blocked Task in a Story past the collapse threshold has a node, and choosing it from the list rings it in place", async () => {
+    canvasProbe.realGraph = true;
+    mockUseRoadmapGraph.mockReturnValue(loaded(bigStoryWithABlockedTask()));
+    renderWithProviders(<RoadmapGraphPage />);
+    await waitForRealGraph();
+
+    // Fails today: the Story auto-collapses, so the listed Task has no node to ring.
+    const items = screen.getAllByTestId("roadmap-graph-panel-empty-item");
+    expect(items.map((i) => i.textContent)).toEqual(["Task 5"]);
+    expect(graphNode("task-5")).toHaveAttribute("data-selected", "false");
+    const controllerBefore = { ...canvasProbe.controller };
+
+    await userEvent.setup().click(items[0]);
+
+    expect(screen.getByTestId("roadmap-detail-title")).toHaveTextContent("Task 5");
+    expect(graphNode("task-5")).toHaveAttribute("data-selected", "true");
+    // The controller alone moves the view, and nothing it refits on changed.
+    for (const key of ["resetKey", "focusNodeId", "insetRight", "compact"]) {
+      expect(canvasProbe.controller?.[key]).toEqual(controllerBefore[key]);
+    }
+  });
+
+  it("on a phone the graph opens on a blocked Task in a Story past the collapse threshold, its node present", async () => {
+    mockTier = "phone";
+    canvasProbe.realGraph = true;
+    mockUseRoadmapGraph.mockReturnValue(loaded(bigStoryWithABlockedTask()));
+    renderWithProviders(<RoadmapGraphPage />);
+    await waitForRealGraph();
+
+    // Fails today: the controller is handed the Task, but its Story is collapsed, so it opens on the top of the tree.
+    expect(canvasProbe.controller).toMatchObject({ compact: true, focusNodeId: "task-5" });
+    expect(graphNode("task-5")).toBeTruthy();
   });
 
   it("on a tablet the panel is the sheet", async () => {
