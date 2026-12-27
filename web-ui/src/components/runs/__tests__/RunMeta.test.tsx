@@ -187,6 +187,33 @@ describe("RunMeta Tasks chip", () => {
     expect(screen.queryByTestId("run-summary-story-tasks")).toBeNull();
   });
 
+  it("opens the Story Tasks list", async () => {
+    storyTasks = [taskRow("t1", "merged"), taskRow("t2", "built")];
+    renderMeta(makeRun({ graphSnapshot: STORY_SNAPSHOT }));
+    await userEvent.click(screen.getByTestId("run-summary-story-tasks"));
+    expect(await screen.findByTestId("story-task-checklist")).toBeInTheDocument();
+    expect(screen.getByText("Story Tasks")).toBeInTheDocument();
+  });
+
+  it("an open Story Tasks list stays open, with focus inside it, when the last Task merges", async () => {
+    const user = userEvent.setup();
+    storyTasks = [taskRow("t1", "merged"), taskRow("t2", "built")];
+    const run = makeRun({ graphSnapshot: STORY_SNAPSHOT });
+    const ui = () => (
+      <RunMeta run={run} title={run.templateName} status={<span>running</span>} />
+    );
+    const { rerender } = renderWithProviders(ui());
+    await user.click(screen.getByTestId("run-summary-story-tasks"));
+    const dialog = await screen.findByRole("dialog", { name: "Story Tasks" });
+
+    storyTasks = [taskRow("t1", "merged"), taskRow("t2", "merged")];
+    rerender(ui());
+
+    expect(screen.queryByTestId("run-summary-story-tasks")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Story Tasks" })).toBe(dialog);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
   it("is not shown before the Tasks are known, or when the run is not a story run", () => {
     storyTasks = undefined;
     const { unmount } = renderMeta(makeRun({ graphSnapshot: STORY_SNAPSHOT }));
@@ -267,6 +294,27 @@ describe("RunMeta Details", () => {
     expect(await screen.findByText("Unique body text")).toBeInTheDocument();
     expect(screen.queryByText("Add a logout button", { selector: "h1, h2, h3" })).toBeNull();
     await waitFor(() => expect(screen.queryByTestId("run-details-popover")).toBeNull());
+  });
+
+  it("is a dialog named Run details, opened by a button of the same name, not the panel's Details", async () => {
+    renderMeta(makeRun());
+    const trigger = screen.getByRole("button", { name: "Run details" });
+    expect(trigger).toHaveTextContent("Details");
+    expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
+
+    await userEvent.click(trigger);
+    expect(await screen.findByRole("dialog", { name: "Run details" })).toBe(screen.getByTestId("run-details-popover"));
+  });
+
+  it("returns focus to Details after the request is opened and closed", async () => {
+    renderMeta(makeRun({ promptText: "body text" }));
+    const { user, popover } = await openDetails();
+
+    await user.click(within(popover).getByTestId("run-summary-prompt"));
+    expect(await screen.findByText("body text")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByText("body text")).toBeNull());
+    await waitFor(() => expect(screen.getByTestId("run-summary-details")).toHaveFocus());
   });
 
   it("opens from the keyboard and closes on Escape, returning focus to Details", async () => {

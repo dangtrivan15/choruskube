@@ -218,18 +218,14 @@ export default function RunDag({
         const route = layout.edges.get(id);
         if (!route) return [];
         const state = stateById.get(se.template_edge_id) ?? null;
+        // An edge matters once the run has taken it or a person is looking at one of its nodes.
+        const mattersNow =
+          everFired.has(se.template_edge_id) ||
+          state === "arrived" ||
+          selectedNodeId === se.source_node_id ||
+          selectedNodeId === se.target_node_id;
         // Hub edges are drawn only once they matter, so a Supervisor's fan-out does not bury the graph.
-        if (
-          isHubEdge(se) &&
-          !(
-            everFired.has(se.template_edge_id) ||
-            state === "arrived" ||
-            selectedNodeId === se.source_node_id ||
-            selectedNodeId === se.target_node_id
-          )
-        ) {
-          return [];
-        }
+        if (isHubEdge(se) && !mattersNow) return [];
         const ports = edgePorts(se, declared);
         const targetStatus = statusByNode.get(se.target_node_id) ?? "pending";
         const targetActive = activeNodeIds.has(se.target_node_id);
@@ -266,14 +262,7 @@ export default function RunDag({
             effectiveStatus,
             isActive: isRunningEdge,
             isFlowing,
-            quiet:
-              se.kind === "send_back" &&
-              !(
-                everFired.has(se.template_edge_id) ||
-                state === "arrived" ||
-                selectedNodeId === se.source_node_id ||
-                selectedNodeId === se.target_node_id
-              ),
+            quiet: se.kind === "send_back" && !mattersNow,
             points: route.points,
             labelPosition: route.label
               ? { x: route.label.x + route.label.width / 2, y: route.label.y + route.label.height / 2 }

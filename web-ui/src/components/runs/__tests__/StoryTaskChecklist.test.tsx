@@ -1,8 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
-import StoryTaskChecklist, { StoryTaskProgressChip } from "../StoryTaskChecklist";
+import StoryTaskChecklist from "../StoryTaskChecklist";
 import type { StoryRunTaskResponse, StoryTaskState } from "@/lib/types";
 
 vi.mock("@/hooks/useStoryRuns", () => ({ useRunStoryTasks: vi.fn() }));
@@ -78,32 +77,5 @@ describe("StoryTaskChecklist", () => {
     renderWithProviders(<StoryTaskChecklist runId="r1" />);
     expect(screen.getByTestId("story-task-checklist-loading")).toBeInTheDocument();
     expect(screen.queryByTestId("story-task-checklist-empty")).toBeNull();
-  });
-});
-
-describe("StoryTaskProgressChip", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it("counts merged Tasks on the chip and opens the checklist", async () => {
-    mockTasks([row("merged"), row("built")]);
-    renderWithProviders(<StoryTaskProgressChip runId="r1" />);
-    expect(screen.getByTestId("run-summary-story-tasks")).toHaveTextContent("Tasks 1 of 2 merged");
-    await userEvent.click(screen.getByTestId("run-summary-story-tasks"));
-    expect(await screen.findByTestId("story-task-checklist")).toBeInTheDocument();
-    expect(screen.getByText("Story Tasks")).toBeInTheDocument();
-  });
-
-  it("stays a plain Tasks label, and the dialog shows the error, when the fetch failed", async () => {
-    mockTasks(undefined, false, true);
-    renderWithProviders(<StoryTaskProgressChip runId="r1" />);
-    expect(screen.getByTestId("run-summary-story-tasks")).toHaveTextContent(/^Tasks$/);
-    await userEvent.click(screen.getByTestId("run-summary-story-tasks"));
-    expect(await screen.findByTestId("story-task-checklist-error")).toBeInTheDocument();
-  });
-
-  it("reads as unset, not finished, while the set is empty", () => {
-    mockTasks([]);
-    renderWithProviders(<StoryTaskProgressChip runId="r1" />);
-    expect(screen.getByTestId("run-summary-story-tasks")).toHaveTextContent("Tasks: set at plan approval");
   });
 });

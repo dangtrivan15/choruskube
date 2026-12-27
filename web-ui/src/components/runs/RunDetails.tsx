@@ -22,7 +22,7 @@ export default function RunDetails({ run, onOpenRequest }: { run: RunResponse; o
   const pullRequests = run.pullRequests ?? [];
 
   return (
-    <PopoverContent data-testid="run-details-popover" className="space-y-3">
+    <PopoverContent aria-label="Run details" data-testid="run-details-popover" className="space-y-3">
       <Fact label="Template">{run.templateName}</Fact>
       <Fact label="Run id">
         <div className="flex items-center gap-1">

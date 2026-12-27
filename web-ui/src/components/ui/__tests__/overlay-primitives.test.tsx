@@ -74,10 +74,11 @@ describe("overlay primitives sit on the overlay tier", () => {
     render(
       <Popover open>
         <PopoverTrigger>p</PopoverTrigger>
-        <PopoverContent>body</PopoverContent>
+        <PopoverContent aria-label="Run details">body</PopoverContent>
       </Popover>
     );
     const popup = document.querySelector('[data-slot="popover-content"]');
+    expect(popup).toHaveAccessibleName("Run details");
     expectRecipe(popup, "motion-popup");
     expect(popup).toHaveAttribute("role", "dialog");
   });

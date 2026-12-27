@@ -1,8 +1,6 @@
-import { useState } from "react";
 import { Link } from "react-router";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -15,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import TruncatedText from "@/components/ui/TruncatedText";
 import { useRunStoryTasks } from "@/hooks/useStoryRuns";
 import { STATUS_TONE_CLASSES } from "@/lib/statusColors";
-import { mergedCount, storyTaskStateTone } from "@/lib/storyRuns";
+import { storyTaskStateTone } from "@/lib/storyRuns";
 
 /** The Story's Tasks as this run sees them: each one's state and the branches it built. */
 export default function StoryTaskChecklist({ runId }: { runId: string }) {
@@ -84,40 +82,27 @@ export default function StoryTaskChecklist({ runId }: { runId: string }) {
   );
 }
 
-/** Progress at a glance; opens the full checklist. */
-export function StoryTaskProgressChip({ runId }: { runId: string }) {
-  const [open, setOpen] = useState(false);
-  const { data } = useRunStoryTasks(runId, true);
-
-  const label = !data
-    ? "Tasks"
-    : data.length === 0
-      ? "Tasks: set at plan approval"
-      : `Tasks ${mergedCount(data).merged} of ${data.length} merged`;
-
+/** The full checklist in a dialog; its opener lives on the run's meta line. */
+export function StoryTasksDialog({
+  runId,
+  open,
+  onOpenChange,
+}: {
+  runId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   return (
-    <>
-      <Button
-        type="button"
-        variant="link"
-        size="xs"
-        className="h-auto px-0"
-        data-testid="run-summary-story-tasks"
-        onClick={() => setOpen(true)}
-      >
-        {label}
-      </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent size="3xl">
-          <DialogHeader>
-            <DialogTitle>Story Tasks</DialogTitle>
-            <DialogDescription>Each Task this run builds, and where its branches stand</DialogDescription>
-          </DialogHeader>
-          <div className="min-h-0 flex-1 overflow-auto">
-            <StoryTaskChecklist runId={runId} />
-          </div>
-        </DialogContent>
-      </Dialog>
-    </>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent size="3xl">
+        <DialogHeader>
+          <DialogTitle>Story Tasks</DialogTitle>
+          <DialogDescription>Each Task this run builds, and where its branches stand</DialogDescription>
+        </DialogHeader>
+        <div className="min-h-0 flex-1 overflow-auto">
+          <StoryTaskChecklist runId={runId} />
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
