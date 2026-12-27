@@ -1,3 +1,4 @@
+import { isUuid } from "@/lib/uuid";
 import type { RoadmapDetailItem } from "@/components/roadmap/RoadmapGraphDetailPanel";
 
 /**
@@ -20,18 +21,17 @@ export interface RoadmapFocus {
 }
 
 /**
- * Reads `epic`/`story` out of a URL's search params. Absent or empty values are simply omitted
- * from the result — this never throws, even for a malformed/garbage query string, since
- * `URLSearchParams.get` just returns `null` for anything it can't find (the Negative/security
- * case: an unknown id is handled by the caller treating a present-but-stale id as "not found",
- * not by this function rejecting it).
+ * Reads `epic`/`story` out of a URL's search params. Absent, empty or non-UUID values are omitted
+ * from the result — this never throws, even for a malformed/garbage query string. A well-formed id
+ * that matches nothing is still the caller's "not found".
  */
 export function parseFocusParams(searchParams: URLSearchParams): RoadmapFocus {
+  // An id that is not a UUID is no focus at all: it would otherwise reach a request path.
   const epicId = searchParams.get("epic");
   const storyId = searchParams.get("story");
   return {
-    ...(epicId ? { epicId } : {}),
-    ...(storyId ? { storyId } : {}),
+    ...(isUuid(epicId) ? { epicId } : {}),
+    ...(isUuid(storyId) ? { storyId } : {}),
   };
 }
 

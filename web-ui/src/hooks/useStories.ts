@@ -52,7 +52,7 @@ export function useStories(epicId: string | undefined) {
 export function useStory(id: string | undefined) {
   return useQuery({
     queryKey: ["stories", id],
-    queryFn: () => api.get<StoryResponse>(`/stories/${id}`),
+    queryFn: () => api.get<StoryResponse>(`/stories/${encodeURIComponent(id ?? "")}`),
     enabled: !!id,
   });
 }

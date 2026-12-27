@@ -108,12 +108,17 @@ describe("buildFocusedUrl", () => {
 
 describe("parseFocusParams", () => {
   it("round-trips values produced by buildFocusedUrl", () => {
-    const url = buildFocusedUrl("board", { epicId: "epic-1", storyId: "story-1" })!;
+    const url = buildFocusedUrl("board", { epicId: "11111111-1111-4111-8111-111111111111", storyId: "22222222-2222-4222-8222-111111111111" })!;
     const [, query] = url.split("?");
     expect(parseFocusParams(new URLSearchParams(query))).toEqual({
-      epicId: "epic-1",
-      storyId: "story-1",
+      epicId: "11111111-1111-4111-8111-111111111111",
+      storyId: "22222222-2222-4222-8222-111111111111",
     });
+  });
+
+  it("drops an id that is not a UUID, so it never reaches a request path", () => {
+    expect(parseFocusParams(new URLSearchParams({ epic: "../runs/x", story: "a/b" }))).toEqual({});
+    expect(parseFocusParams(new URLSearchParams({ epic: "11111111-1111-4111-8111-111111111111?x=1" }))).toEqual({});
   });
 
   it("returns {} for an empty query string rather than throwing", () => {

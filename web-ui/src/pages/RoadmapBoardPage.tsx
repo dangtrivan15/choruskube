@@ -47,7 +47,8 @@ export default function RoadmapBoardPage() {
   // A deep link can name an Epic past the first page of its column. It is fetched on its own and
   // shown at the top of its column until that column's own page loads it. A failed fetch (deleted,
   // garbage, or an id from a different org — the Negative/security case) leaves nothing focused.
-  const linked = useEpic(loadedFocus || boardStatus !== "ready" ? undefined : rawFocus.epicId).data;
+  const fetched = useEpic(loadedFocus || boardStatus !== "ready" ? undefined : rawFocus.epicId).data;
+  const linked = fetched?.id === rawFocus.epicId ? fetched : undefined;
   const linkedLane =
     linked && (!readyOnly || linked.readyItemCount > 0) ? boardLane(linked.stage, linked.progress) : undefined;
   const lane = (l: BoardLane) =>

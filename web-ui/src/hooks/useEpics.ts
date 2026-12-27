@@ -51,7 +51,7 @@ export function useEpics(
 export function useEpic(id: string | undefined) {
   return useQuery({
     queryKey: ["epics", id],
-    queryFn: () => api.get<EpicResponse>(`/epics/${id}`),
+    queryFn: () => api.get<EpicResponse>(`/epics/${encodeURIComponent(id ?? "")}`),
     enabled: !!id,
   });
 }

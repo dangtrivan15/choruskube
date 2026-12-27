@@ -45,7 +45,7 @@ export function useTasks(storyId: string | undefined) {
 export function useTask(id: string | undefined) {
   return useQuery({
     queryKey: ["tasks", id],
-    queryFn: () => api.get<TaskResponse>(`/tasks/${id}`),
+    queryFn: () => api.get<TaskResponse>(`/tasks/${encodeURIComponent(id ?? "")}`),
     enabled: !!id,
     refetchInterval: 5_000,
   });
