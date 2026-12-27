@@ -52,4 +52,11 @@ describe("PriorityBadge", () => {
     rerender(<PriorityBadge priority={undefined} />);
     expect(container).toBeEmptyDOMElement();
   });
+
+  it("iconOnly keeps the icon and the label as screen-reader text, and drops the visible words", () => {
+    render(<PriorityBadge priority="high" iconOnly />);
+    const badge = screen.getByTestId("priority-badge-high");
+    expect(badge.querySelector("svg")).not.toBeNull();
+    expect(badge.querySelector(".sr-only")).toHaveTextContent("High");
+  });
 });

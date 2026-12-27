@@ -91,6 +91,7 @@ describe("motion tokens", () => {
     "motion-drawer",
     "motion-breathe",
     "motion-nav",
+    "motion-rail",
     "hover-lift",
     "motion-enter",
     "motion-panel",
@@ -100,9 +101,9 @@ describe("motion tokens", () => {
   ])("@utility %s exists", (u) => expect(css).toMatch(new RegExp(`@utility ${u}\\s*{`)));
   it("recipes transition only transform, translate, opacity, filter or colours", () => {
     const allowed = new Set(["transform", "translate", "opacity", "filter", "background-color", "color", "visibility"]);
-    const bodies = [...css.matchAll(/@utility (?:pressable|motion-[a-z]+|hover-lift)\s*{([\s\S]*?)\n}/g)].map(
-      (m) => m[1],
-    );
+    const bodies = [...css.matchAll(/@utility (?:pressable|motion-[a-z]+|hover-lift)\s*{([\s\S]*?)\n}/g)]
+      .filter((m) => !m[0].startsWith("@utility motion-rail"))
+      .map((m) => m[1]);
     for (const body of bodies)
       for (const decl of body.matchAll(/transition:\s*([^;]+);/g)) {
         for (const part of decl[1].split(","))
@@ -138,6 +139,21 @@ describe("motion tokens", () => {
     ])
       expect(body).toContain(needle);
     expect(css).toMatch(/@keyframes nav-item-in\s*{[^}]*translate: var\(--shift-nav-item\) 0/);
+  });
+  it("motion-rail is the one recipe that animates width: it widens on the nav tokens, hides when collapsed and snaps under reduced motion", () => {
+    const body = css.match(/@utility motion-rail\s*{([\s\S]*?)\n}/)![1];
+    for (const needle of [
+      "width: 0",
+      "width: 210px",
+      "margin-right: -8px",
+      "visibility: hidden",
+      "translate: var(--shift-nav) 0",
+      "var(--dur-nav-in)",
+      "var(--dur-nav-out)",
+      "var(--ease-out)",
+    ])
+      expect(body).toContain(needle);
+    expect(reduced()).toMatch(/\.motion-rail\s*{[^}]*transition-property:\s*opacity, visibility/);
   });
   it("motion-enter rises on the enter tokens, staggers by --enter-i capped at 6, and an instant page skips it", () => {
     const body = css.match(/@utility motion-enter\s*{([\s\S]*?)\n}/)![1];

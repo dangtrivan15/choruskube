@@ -57,15 +57,24 @@ function pinStyle(x: number, y: number): CSSProperties | undefined {
 interface PinProps extends HTMLAttributes<HTMLDivElement> {
   x?: (s: ReactFlowState) => number;
   y?: (s: ReactFlowState) => number;
+  /** While the pin's x offset is above 0, fades the card's own colour out past its right edge, so tiles read as passing under it. */
+  edgeFade?: boolean;
 }
 
 /** Alone in reading the pan, so a pan restyles it and React reuses the content it was handed. */
-function Pin({ x = unpinned, y = unpinned, children, ...rest }: PinProps) {
+function Pin({ x = unpinned, y = unpinned, edgeFade = false, children, ...rest }: PinProps) {
   const pinX = usePin(x);
   const pinY = usePin(y);
   return (
     <div {...rest} style={pinStyle(pinX, pinY)}>
       {children}
+      {edgeFade && pinX > 0 && (
+        <span
+          aria-hidden
+          data-testid="roadmap-timeline-pin-fade"
+          className="pointer-events-none absolute left-full top-0 h-full w-3 bg-linear-to-r from-card to-transparent"
+        />
+      )}
     </div>
   );
 }
@@ -94,7 +103,7 @@ function EpicLaneNode({ data }: NodeProps<TimelineEpicLaneNodeType>) {
   // The pin rides this wrapper, apart from the header's lift; the card under it keeps a well-toned
   // header opaque over the tiles passing beneath.
   return (
-    <Pin x={paneLeftInFlow} className="rounded-lg bg-card">
+    <Pin x={paneLeftInFlow} edgeFade className="relative rounded-lg bg-card">
       <Tooltip>
         <TooltipTrigger
           render={
@@ -192,10 +201,12 @@ function StoryNode({ data }: NodeProps<TimelineStoryNodeType>) {
           </span>
           <span className="truncate">{data.title}</span>
         </span>
-        <span className="flex flex-wrap items-center gap-1">
+        {/* One row, never wrapped: a tile is TIMELINE_ROW_HEIGHT minus the gap tall, so two risk badges push the priority to its icon. */}
+        <span className="flex items-center gap-1">
           <PriorityBadge
             priority={data.priority}
             size="compact"
+            iconOnly={data.blocked && data.stalled}
             title={null}
             data-testid="roadmap-timeline-story-priority-badge"
           />

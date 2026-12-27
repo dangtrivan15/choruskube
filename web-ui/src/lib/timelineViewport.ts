@@ -24,7 +24,7 @@ export interface TimelineOpeningInput {
   height: number;
   /** Every node's box, in flow coordinates. */
   bounds: Rect;
-  /** Flow-y span of the lane holding the most recently created Story. */
+  /** Flow-y span of the lane holding the most recently created Story, all its rows. */
   newestLane: { top: number; bottom: number } | null;
   /** That Story's own box, in flow coordinates. */
   newestTile: Rect | null;
@@ -80,7 +80,11 @@ export function timelineOpeningViewport({
   const rightAligned = Math.min(PAD - bounds.x * zoom, usable - PAD - (bounds.x + bounds.w) * zoom);
   const x = newestTile ? clearOfPinnedHeaders(rightAligned, newestTile.x, zoom) : rightAligned;
   const top = PAD - bounds.y * zoom;
-  const y = newestLane && top + newestLane.bottom * zoom > bottom ? bottom - newestLane.bottom * zoom : top;
+  const laneBottomAligned = bottom - (newestLane?.bottom ?? 0) * zoom;
+  // A lane taller than the clear area keeps its bottom aligned, but its newest tile never rises above
+  // the pinned axis band.
+  const tileBelowBand = newestTile ? TIMELINE_AXIS_BAND_HEIGHT + PAD - newestTile.y * zoom : laneBottomAligned;
+  const y = newestLane && top + newestLane.bottom * zoom > bottom ? Math.max(laneBottomAligned, tileBelowBand) : top;
   return { x, y, zoom };
 }
 
@@ -147,18 +151,18 @@ export function timelineRevealViewport({
 }
 
 /**
- * The most recently created Story and the node ids of its lane, the header first; `null` when the
- * roadmap has no Story. A tie goes to the larger id, the Story its lane places last.
+ * The most recently created Story and its Epic, whose lane the opening aims at; the Story's tile always stays
+ * in view, though a lane taller than the clear area may show only in part. `null` when the roadmap has no Story. A tie goes to the larger id, the Story its lane places last.
  */
-export function newestStory(data: RoadmapTimelineResponse): { storyId: string; laneIds: string[] } | null {
-  let newest: { time: number; storyId: string; laneIds: string[] } | null = null;
+export function newestStory(data: RoadmapTimelineResponse): { storyId: string; epicId: string } | null {
+  let newest: { time: number; storyId: string; epicId: string } | null = null;
   for (const epic of data.epics) {
     for (const story of epic.stories) {
       const time = new Date(story.createdAt).getTime();
       if (!newest || time > newest.time || (time === newest.time && story.id > newest.storyId)) {
-        newest = { time, storyId: story.id, laneIds: [epic.id, ...epic.stories.map((s) => s.id)] };
+        newest = { time, storyId: story.id, epicId: epic.id };
       }
     }
   }
-  return newest && { storyId: newest.storyId, laneIds: newest.laneIds };
+  return newest && { storyId: newest.storyId, epicId: newest.epicId };
 }

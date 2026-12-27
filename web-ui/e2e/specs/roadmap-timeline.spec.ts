@@ -318,7 +318,11 @@ test.describe("Roadmap Timeline View", () => {
     await timelinePage.goto();
     await expect(timelinePage.axisCaption).toHaveText("Created");
 
-    const m = await page.evaluate((title) => {
+    // The fixture's last Epic holds Stories 34 to 36, which sit about 68px apart, so they stack in three rows.
+    const newestLaneTitles = [34, 35, 36].map((n) => `Timeline Story ${n}`);
+    expect(newestLaneTitles).toContain(newestStoryTitle);
+
+    const m = await page.evaluate(({ title, laneTitles }) => {
       const box = (el: Element | null) => el!.getBoundingClientRect();
       const pane = box(document.querySelector('[data-testid="roadmap-timeline-container"]'));
       const viewport = document.querySelector(".react-flow__viewport")!;
@@ -333,16 +337,27 @@ test.describe("Roadmap Timeline View", () => {
           .filter((r) => r.bottom > pane.top && r.top < pane.bottom)
           .map((r) => r.left),
         caption: box(document.querySelector('[data-testid="roadmap-timeline-axis-caption"]')),
+        axisBandBottom: box(document.querySelector('[data-testid="roadmap-timeline-axis-band"]')).bottom,
+        controlsTop: box(document.querySelector(".react-flow__controls")).top,
+        newestLaneRows: laneTitles.map((label) => {
+          const r = box(document.querySelector(`[data-testid="roadmap-timeline-story-node"][data-label="${label}"]`));
+          return { top: r.top, bottom: r.bottom };
+        }),
         docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       };
-    }, newestStoryTitle);
+    }, { title: newestStoryTitle, laneTitles: newestLaneTitles });
     expect(m.scale).toBeCloseTo(1, 3);
     expect(m.newest.left).toBeGreaterThanOrEqual(m.pane.left);
     expect(m.newest.top).toBeGreaterThanOrEqual(m.pane.top);
     expect(m.newest.bottom).toBeLessThanOrEqual(m.pane.bottom);
     expect(m.newest.right).toBeLessThanOrEqual(m.panelLeft);
     expect(m.panelLeft).toBeLessThan(m.pane.right);
-    expect(m.laneLefts.length).toBeGreaterThanOrEqual(3);
+    // Three Stories a lane stack into rows, so a lane is about 174px tall and fewer lanes fit the pane.
+    expect(m.laneLefts.length).toBeGreaterThanOrEqual(2);
+    for (const row of m.newestLaneRows) {
+      expect(row.top).toBeGreaterThanOrEqual(m.axisBandBottom);
+      expect(row.bottom).toBeLessThanOrEqual(m.controlsTop);
+    }
     for (const left of m.laneLefts) expect(Math.abs(left - m.pane.left)).toBeLessThanOrEqual(1);
     expect(m.caption.top).toBeGreaterThanOrEqual(m.pane.top);
     expect(m.caption.bottom).toBeLessThanOrEqual(m.pane.top + 48);

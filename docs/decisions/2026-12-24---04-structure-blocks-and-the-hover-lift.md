@@ -1,6 +1,6 @@
 # Structure is shared blocks too, and a card lifts with `translate`
 
-**Status:** current; extends [2026-12-24---02-pages-compose-shared-blocks.md](2026-12-24---02-pages-compose-shared-blocks.md) and supersedes the animated-property list of [2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md](2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md)
+**Status:** current; extends [2026-12-24---02-pages-compose-shared-blocks.md](2026-12-24---02-pages-compose-shared-blocks.md) and supersedes the animated-property list of [2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md](2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md); its animated-property list does not govern the pinned rail's width and margin, per [2026-12-27---01-a-tap-opens-the-menu-and-pinning-slides.md](2026-12-27---01-a-tap-opens-the-menu-and-pinning-slides.md)
 
 ## Context
 

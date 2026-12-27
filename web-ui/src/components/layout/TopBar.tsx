@@ -14,7 +14,7 @@ import { NAV_MENU_ID, type NavMenuController } from "@/hooks/useNavMenu";
 
 export interface TopBarProps {
   narrow: boolean;
-  nav: Pick<NavMenuController, "pinned" | "triggerRef" | "triggerHandlers" | "togglePin">;
+  nav: Pick<NavMenuController, "pinned" | "triggerRef" | "triggerHandlers">;
   drawerOpen: boolean;
   onToggleDrawer: () => void;
   onOpenPalette: () => void;
@@ -62,7 +62,6 @@ export default function TopBar({
           aria-pressed={nav.pinned}
           aria-controls={NAV_MENU_ID}
           {...nav.triggerHandlers}
-          onClick={nav.togglePin}
         >
           <Menu className="size-4" />
           {pendingCount > 0 && <MenuDot />}

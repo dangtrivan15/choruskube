@@ -139,6 +139,8 @@ export default function AppLayout() {
               open={nav.open}
               instant={nav.instant}
               handlers={nav.menuHandlers}
+              openedByTap={nav.openedByTap}
+              onPin={nav.pinFromMenu}
               onNavigate={nav.close}
             />
           ) : undefined
@@ -157,12 +159,12 @@ export default function AppLayout() {
       <ActivityFeedPanel open={feedOpen} onClose={() => setFeedOpen(false)} />
       <MainLayoutProvider value={mainLayoutValue}>
         <div className="flex min-h-0 flex-1">
-          {!narrow && nav.pinned && <NavMenu variant="rail" />}
+          {!narrow && <NavMenu variant="rail" pinned={nav.pinned} />}
           <main
             ref={mainRef}
             className={cn(
               "relative mb-2 min-h-0 min-w-0 flex-1 rounded-xl bg-card shadow-sheet",
-              !narrow && nav.pinned ? "ml-0 mr-2" : "mx-2",
+              "mx-2",
               fullBleed ? "overflow-hidden" : "overflow-auto",
             )}
           >

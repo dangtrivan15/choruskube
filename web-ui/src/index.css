@@ -422,6 +422,14 @@
     animation-delay: calc(min(var(--nav-i, 0), 8) * var(--stagger-nav));
   }
 }
+/* The rail stays mounted and widens from nothing; its pinned margin-right of -8px hands the sheet's own 8px
+   inset back, so the sheet sits flush at 210px with no margin of its own changing. Width and margin are the
+   layout properties here by decision; reduced motion snaps them. */
+@utility motion-rail {
+  transition: width var(--dur-nav-out) var(--ease-out), margin-right var(--dur-nav-out) var(--ease-out), opacity var(--dur-nav-out) var(--ease-out), translate var(--dur-nav-out) var(--ease-out), visibility 0s linear var(--dur-nav-out);
+  &:not([data-pinned]) { width: 0; margin-right: 0; opacity: 0; translate: var(--shift-nav) 0; visibility: hidden; }
+  &[data-pinned] { width: 210px; margin-right: -8px; transition: width var(--dur-nav-in) var(--ease-out), margin-right var(--dur-nav-in) var(--ease-out), opacity var(--dur-nav-in) var(--ease-out), translate var(--dur-nav-in) var(--ease-out), visibility 0s; }
+}
 @keyframes nav-item-in { from { opacity: 0; translate: var(--shift-nav-item) 0; } }
 @utility motion-breathe {
   animation: breathe 2.4s ease-in-out infinite;
@@ -464,4 +472,5 @@
   :root { --scale-press: 1; --scale-menu: 1; --scale-dialog: 1; --shift-sheet: 0%; --shift-drawer: 0%; --shift-lift: 0px; --shift-nav: 0px; --shift-nav-item: 0px; --stagger-nav: 0ms; --shift-enter: 0px; --stagger-enter: 0ms; --shift-panel: 0px; --blur-swap: 0px; --scale-pop: 1; }
   .motion-breathe { animation: none; opacity: 0.5; }
   .motion-flow { animation: none; }
+  .motion-rail { transition-property: opacity, visibility; }
 }

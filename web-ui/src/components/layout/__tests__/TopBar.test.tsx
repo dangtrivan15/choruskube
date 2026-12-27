@@ -44,8 +44,12 @@ function makeProps(over: Partial<TopBarProps> = {}): TopBarProps {
     nav: {
       pinned: false,
       triggerRef: { current: null },
-      triggerHandlers: { onPointerEnter: vi.fn(), onPointerLeave: vi.fn() },
-      togglePin: vi.fn(),
+      triggerHandlers: {
+        onPointerEnter: vi.fn(),
+        onPointerLeave: vi.fn(),
+        onPointerDown: vi.fn(),
+        onClick: vi.fn(),
+      },
     },
     drawerOpen: false,
     onToggleDrawer: vi.fn(),
@@ -72,7 +76,7 @@ describe("TopBar", () => {
   });
 
   describe("the menu button", () => {
-    it("wide: pins, with aria-pressed following the pin", async () => {
+    it("wide: its click and pointerdown go to the trigger handlers, with aria-pressed following the pin", async () => {
       const user = userEvent.setup();
       const props = makeProps();
       const { rerender } = renderWithProviders(<TopBar {...props} />);
@@ -82,7 +86,8 @@ describe("TopBar", () => {
       expect(button).toHaveAttribute("aria-pressed", "false");
       expect(button).toHaveAttribute("aria-controls", "app-nav");
       await user.click(button);
-      expect(props.nav.togglePin).toHaveBeenCalledTimes(1);
+      expect(props.nav.triggerHandlers.onPointerDown).toHaveBeenCalledTimes(1);
+      expect(props.nav.triggerHandlers.onClick).toHaveBeenCalledTimes(1);
 
       rerender(<TopBar {...makeProps({ nav: { ...props.nav, pinned: true } })} />);
       expect(screen.getByTestId("frame-menu-button")).toHaveAttribute("aria-pressed", "true");

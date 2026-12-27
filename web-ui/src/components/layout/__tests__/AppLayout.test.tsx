@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useState } from "react";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -128,15 +128,48 @@ describe("AppLayout", () => {
     expect(screen.getByText("ChorusKube")).toBeInTheDocument();
   });
 
-  it("wide: one closed overlay menu in the bar", () => {
+  it("wide: one closed overlay menu in the bar, beside a collapsed rail that nobody can reach", () => {
     renderAppLayout(queryClient);
     expect(screen.getByTestId("frame-menu-button")).toBeInTheDocument();
     expect(screen.queryByTestId("mobile-menu-button")).not.toBeInTheDocument();
     const nav = screen.getByTestId("app-nav");
     expect(nav).toHaveAttribute("data-variant", "overlay");
     expect(nav).not.toHaveAttribute("data-open");
-    expect(screen.getAllByRole("navigation", { hidden: true, name: "Main" })).toHaveLength(1);
+    expect(nav).toHaveAttribute("inert");
+    expect(screen.queryAllByTestId("nav-runs")).toHaveLength(1);
     expect(document.querySelectorAll("#app-nav")).toHaveLength(1);
+    const rails = document.querySelectorAll('[data-variant="rail"]');
+    expect(rails).toHaveLength(1);
+    expect(rails[0]).toHaveAttribute("inert");
+    expect(rails[0]).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("a touch tap opens the overlay with a Pin menu button that docks the rail", async () => {
+    const user = userEvent.setup();
+    renderAppLayout(queryClient);
+    const button = screen.getByTestId("frame-menu-button");
+    fireEvent.pointerDown(button, { pointerType: "touch" });
+    fireEvent.click(button, { detail: 1 });
+    const overlay = screen.getByTestId("app-nav");
+    expect(overlay).toHaveAttribute("data-open");
+    expect(overlay).not.toHaveAttribute("data-instant");
+    expect(localStorage.getItem("nav-pinned")).toBe("false");
+    await user.click(screen.getByRole("button", { name: "Pin menu" }));
+    expect(localStorage.getItem("nav-pinned")).toBe("true");
+    expect(document.querySelectorAll('[data-variant="rail"]')).toHaveLength(1);
+    expect(screen.getByTestId("app-nav")).toHaveAttribute("data-variant", "rail");
+    expect(button).toHaveFocus();
+  });
+
+  it("the Pin menu button stays in the closing overlay after an outside tap", () => {
+    renderAppLayout(queryClient);
+    const button = screen.getByTestId("frame-menu-button");
+    fireEvent.pointerDown(button, { pointerType: "touch" });
+    fireEvent.click(button, { detail: 1 });
+    fireEvent.pointerDown(document.body, { pointerType: "touch" });
+    const overlay = screen.getByTestId("app-nav");
+    expect(overlay).not.toHaveAttribute("data-open");
+    expect(screen.getByRole("button", { name: "Pin menu", hidden: true })).toBeInTheDocument();
   });
 
   it("hovering the menu button opens the menu", async () => {
@@ -146,17 +179,20 @@ describe("AppLayout", () => {
     expect(screen.getByTestId("app-nav")).toHaveAttribute("data-open");
   });
 
-  it("clicking the menu button docks the rail and shifts the sheet, and the pin survives a remount", async () => {
+  it("clicking the menu button docks the rail, which is the only live nav, and the pin survives a remount", async () => {
     const user = userEvent.setup();
     const first = renderAppLayout(queryClient);
     const main = screen.getByText("Runs Page").closest("main");
     expect(main).toHaveClass("mx-2");
-    expect(main).not.toHaveClass("ml-0");
     await user.click(screen.getByTestId("frame-menu-button"));
-    expect(screen.getByTestId("app-nav")).toHaveAttribute("data-variant", "rail");
+    const rail = screen.getByTestId("app-nav");
+    expect(rail).toHaveAttribute("data-variant", "rail");
+    expect(rail).toHaveAttribute("data-pinned");
+    expect(rail).not.toHaveAttribute("inert");
     expect(document.querySelectorAll("#app-nav")).toHaveLength(1);
-    expect(main).toHaveClass("ml-0");
-    expect(main).not.toHaveClass("mx-2");
+    expect(document.querySelectorAll('[data-variant="rail"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-variant="overlay"]')).toHaveLength(0);
+    expect(main).toHaveClass("mx-2");
     expect(localStorage.getItem("nav-pinned")).toBe("true");
     first.unmount();
     renderAppLayout(queryClient);
@@ -196,7 +232,7 @@ describe("AppLayout", () => {
     renderAppLayout(queryClient);
     const main = screen.getByText("Runs Page").closest("main");
     expect(main).toHaveClass("mx-2");
-    expect(main).not.toHaveClass("ml-0");
+    expect(document.querySelectorAll('[data-variant="rail"]')).toHaveLength(0);
   });
 
   it("subscribes to pending gates in both tiers", () => {

@@ -50,7 +50,7 @@ test.describe("The frame", () => {
     await expect(page.getByTestId("frame-menu-button")).toBeFocused();
   });
 
-  test("a keyboard pin docks the rail without motion, survives a reload, and shifts the sheet", async ({
+  test("a keyboard pin docks the rail, survives a reload, and shifts the sheet", async ({
     page,
   }) => {
     await storeUnpinned(page);

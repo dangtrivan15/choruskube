@@ -1,5 +1,6 @@
 import { stageTone } from "@/lib/timelineStage";
 import type { TimelineEpicLaneNodeData, TimelineStoryNodeData } from "@/lib/timelineLayout";
+import PriorityBadge from "@/components/roadmap/PriorityBadge";
 import ReadinessBadge from "@/components/roadmap/ReadinessBadge";
 import StalledBadge from "@/components/roadmap/StalledBadge";
 import StatusDot from "@/components/ui/StatusDot";
@@ -43,6 +44,7 @@ export default function RoadmapTimelineItemPreview({ item }: Props) {
         </span>
       )}
       <div className="flex items-center gap-1">
+        <PriorityBadge priority={item.priority} size="compact" />
         {story && <ReadinessBadge readiness={story.blocked ? "BLOCKED" : null} size="compact" />}
         <StalledBadge stalled={item.stalled} size="compact" />
       </div>

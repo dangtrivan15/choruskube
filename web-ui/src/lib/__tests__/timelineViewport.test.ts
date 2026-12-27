@@ -105,6 +105,19 @@ describe("timelineOpeningViewport", () => {
       expect(viewport).toEqual({ x: 1280 - 358 - PAD - 2836, y: 570 - BOTTOM - 1114, zoom: 1 });
     });
 
+    it("a lane taller than the clear area keeps its bottom aligned, but never lifts a newest tile in an upper row above the pinned axis band", () => {
+      // A 580px lane (ten rows) in a 570px pane: aligned by its bottom, row 0 would sit above the pane.
+      const viewport = opening({
+        height: 570,
+        bounds: { x: 0, y: -48, w: 2836, h: 700 },
+        newestLane: { top: 100, bottom: 680 },
+        newestTile: { x: 2660, y: 100, w: 176, h: 50 },
+      });
+
+      expect(viewport?.y).toBe(40 + PAD - 100);
+      expect((viewport?.y ?? 0) + 100).toBeGreaterThanOrEqual(40 + PAD);
+    });
+
     it("the zoom controls lie flat one button above the pane's bottom, inside React Flow's 15px panel margin", () => {
       expect(TIMELINE_CONTROLS_HEIGHT).toBe(15 + 26);
     });
@@ -345,7 +358,7 @@ describe("newestStory", () => {
     };
   }
 
-  it("names the most recently created Story and its lane's nodes: the header, then its Stories", () => {
+  it("names the most recently created Story and its Epic", () => {
     const data: RoadmapTimelineResponse = {
       epics: [
         epic("e1", [story("s1", "e1", "2026-05-01T00:00:00Z")]),
@@ -354,7 +367,7 @@ describe("newestStory", () => {
       ],
     };
 
-    expect(newestStory(data)).toEqual({ storyId: "s2", laneIds: ["e2", "s2", "s3"] });
+    expect(newestStory(data)).toEqual({ storyId: "s2", epicId: "e2" });
   });
 
   it("is null when the roadmap has no Story", () => {
@@ -367,6 +380,6 @@ describe("newestStory", () => {
       epics: [epic("e1", [story("b", "e1", at)]), epic("e2", [story("a", "e2", at)])],
     };
 
-    expect(newestStory(data)).toEqual({ storyId: "b", laneIds: ["e1", "b"] });
+    expect(newestStory(data)).toEqual({ storyId: "b", epicId: "e1" });
   });
 });
