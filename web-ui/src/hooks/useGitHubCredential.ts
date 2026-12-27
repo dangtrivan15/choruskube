@@ -1,6 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api";
-import { retryServerErrorOnce } from "@/lib/queryRetry";
 import type {
   OrgGitHubCredentialResponse,
   CredentialHealthResponse,
@@ -24,7 +23,6 @@ export function useGitHubCredential(orgId: string) {
       }
     },
     enabled: !!orgId,
-    retry: retryServerErrorOnce,
   });
 }
 

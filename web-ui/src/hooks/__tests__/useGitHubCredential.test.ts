@@ -84,24 +84,25 @@ describe("useGitHubCredential", () => {
     expect(mockApi.get).toHaveBeenCalledTimes(1);
   });
 
-  it("retries a 500 once, then reports the error", async () => {
+  it("reports a server error rather than reading it as not configured", async () => {
     mockApi.get.mockRejectedValue(new ApiError(500, "boom"));
     const { wrapper } = createTestHookWrapper();
 
     const { result } = renderHook(() => useGitHubCredential(ORG_ID), { wrapper });
 
     await waitFor(() => expect(result.current.isError).toBe(true));
-    expect(mockApi.get).toHaveBeenCalledTimes(2);
+    expect(result.current.data).toBeUndefined();
   });
 
-  it("does not retry a 403", async () => {
-    mockApi.get.mockRejectedValue(new ApiError(403, "forbidden"));
-    const { wrapper } = createTestHookWrapper();
+  it("leaves retries to the query client's policy", async () => {
+    mockApi.get.mockRejectedValue(new ApiError(500, "boom"));
+    const { wrapper, queryClient } = createTestHookWrapper();
+    queryClient.setDefaultOptions({ queries: { retry: 2, retryDelay: 0 } });
 
     const { result } = renderHook(() => useGitHubCredential(ORG_ID), { wrapper });
 
     await waitFor(() => expect(result.current.isError).toBe(true));
-    expect(mockApi.get).toHaveBeenCalledTimes(1);
+    expect(mockApi.get).toHaveBeenCalledTimes(3);
   });
 
   it("does not fetch when orgId is empty", () => {
