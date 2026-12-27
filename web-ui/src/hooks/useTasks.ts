@@ -56,7 +56,7 @@ export function useCreateTask(storyId: string) {
   const { addEntry } = useActivityFeed();
   return useMutation({
     mutationFn: (body: TaskRequest) =>
-      api.post<TaskResponse>(apiPath`/stories/${storyId ?? ""}/tasks`, body),
+      api.post<TaskResponse>(apiPath`/stories/${storyId}/tasks`, body),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["stories", storyId, "tasks"] });
       queryClient.invalidateQueries({ queryKey: ["stories"] });

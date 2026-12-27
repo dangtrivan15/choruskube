@@ -3,7 +3,9 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { createTestHookWrapper } from "@/__tests__/test-utils";
 
 vi.mock("@/lib/api", async () => ({
-  ...(await vi.importActual<typeof import("@/lib/api")>("@/lib/api")), api: { get: vi.fn() } }));
+  ...(await vi.importActual<typeof import("@/lib/api")>("@/lib/api")),
+  api: { get: vi.fn() },
+}));
 
 import { api } from "@/lib/api";
 import { useEpic } from "@/hooks/useEpics";
@@ -24,9 +26,21 @@ describe("a single-item hook builds its path from an encoded id", () => {
     ["tasks", useTask],
   ] as const)("%s", async (kind, hook) => {
     const { wrapper } = createTestHookWrapper();
-    renderHook(() => hook("../runs/x?y=1"), { wrapper });
+    renderHook(() => hook("x?y=1#z"), { wrapper });
 
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
-    expect(mockGet).toHaveBeenCalledWith(`/${kind}/..%2Fruns%2Fx%3Fy%3D1`);
+    expect(mockGet).toHaveBeenCalledWith(`/${kind}/x%3Fy%3D1%23z`);
+  });
+
+  it.each([
+    ["epics", useEpic],
+    ["stories", useStory],
+    ["tasks", useTask],
+  ] as const)("%s refuses an id that would leave its path", async (_kind, hook) => {
+    const { wrapper } = createTestHookWrapper();
+    const { result } = renderHook(() => hook("../runs/x"), { wrapper });
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(mockGet).not.toHaveBeenCalled();
   });
 });

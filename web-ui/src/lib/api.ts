@@ -129,21 +129,45 @@ function appendParams(path: string, extra: string): string {
 }
 
 /**
- * Tagged template for API paths: each value becomes one encoded segment. A whole "." or ".." segment
- * is refused, since encoding leaves it and the URL parser would resolve it away.
+ * Tagged template for API paths. A proxy in front of the API decodes %2F and resolves dot segments,
+ * so in the path part a value may not contain "/", and a segment holding a value may not be "", "." or "..".
+ * A value after "?" or "#" is only encoded.
  */
 export function apiPath(strings: TemplateStringsArray, ...values: ReadonlyArray<string | number>): string {
-  let out = strings[0];
-  values.forEach((value, i) => {
-    const text = String(value);
-    const next = strings[i + 1];
-    const startsSegment = out.endsWith("/") && !out.includes("?");
-    const endsSegment = next === "" ? i + 1 === values.length : /^[/?]/.test(next);
-    if (startsSegment && endsSegment && (text === "." || text === "..")) {
-      throw new Error(`Refusing API path segment "${text}"`);
+  let out = "";
+  let inPath = true;
+  let segment = "";
+  let hasValue = false;
+  const endSegment = () => {
+    if (hasValue && (segment === "" || segment === "." || segment === "..")) {
+      throw new Error(`Refusing API path segment "${segment}"`);
     }
-    out += encodeURIComponent(text) + next;
+    segment = "";
+    hasValue = false;
+  };
+  strings.forEach((literal, i) => {
+    for (const ch of literal) {
+      if (inPath && (ch === "?" || ch === "#")) {
+        endSegment();
+        inPath = false;
+      } else if (inPath && ch === "/") {
+        endSegment();
+      } else if (inPath) {
+        segment += ch;
+      }
+      out += ch;
+    }
+    if (i >= values.length) return;
+    const text = String(values[i]);
+    if (inPath && text.includes("/")) throw new Error("Refusing API path value containing \"/\"");
+    const encoded = encodeURIComponent(text);
+    if (inPath) {
+      segment += encoded;
+      hasValue = true;
+    }
+    out += encoded;
   });
+  if (inPath) endSegment();
   return out;
 }
 

@@ -307,25 +307,35 @@ describe("api", () => {
   });
 
   describe("apiPath", () => {
-    it("encodes each value as one segment", () => {
-      expect(apiPath`/runs/${"a/b?c#d"}/cancel`).toBe("/runs/a%2Fb%3Fc%23d/cancel");
-      expect(apiPath`/runs/${"../../x"}`).toBe("/runs/..%2F..%2Fx");
+    it("encodes a value as one segment", () => {
+      expect(apiPath`/runs/${"a?b#c"}/cancel`).toBe("/runs/a%3Fb%23c/cancel");
       expect(apiPath`/runs/${42}`).toBe("/runs/42");
+      expect(apiPath`/x/${"%2e%2e"}`).toBe("/x/%252e%252e");
     });
 
-    it('refuses a whole "." or ".." segment', () => {
+    it("refuses a value with a slash in the path part", () => {
+      expect(() => apiPath`/runs/${"a/b"}`).toThrow();
+      expect(() => apiPath`/runs/${"../../x"}/cancel`).toThrow();
+    });
+
+    it("refuses a whole empty, '.' or '..' segment, however composed", () => {
       expect(() => apiPath`/runs/${".."}/cancel`).toThrow();
       expect(() => apiPath`/runs/${"."}`).toThrow();
-      expect(apiPath`/x?loopGroup=${".."}`).toBe("/x?loopGroup=..");
-      expect(() => apiPath`/x/${".."}-y`).not.toThrow();
+      expect(() => apiPath`/runs/${"."}${"."}/x`).toThrow();
+      expect(() => apiPath`/runs/${""}/x`).toThrow();
+      expect(() => apiPath`/runs/${".."}#x`).toThrow();
     });
 
-    it("keeps a hook-shaped request under /runs/", async () => {
-      mockFetch(200, {});
+    it("only encodes a value in the query part or inside a longer segment", () => {
+      expect(apiPath`/x?loopGroup=${".."}`).toBe("/x?loopGroup=..");
+      expect(apiPath`/x?a=${"b/c"}`).toBe("/x?a=b%2Fc");
+      expect(apiPath`/x/${".."}-y`).toBe("/x/..-y");
+    });
+
+    it("refuses a request whose id would leave its path, before any fetch", async () => {
       const runId = "../../x";
-      await api.post(apiPath`/runs/${runId}/cancel`);
-      const url = String((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0]);
-      expect(new URL(url, "http://localhost").pathname).toMatch(/\/runs\/[^/]+\/cancel$/);
+      expect(() => api.post(apiPath`/runs/${runId}/cancel`)).toThrow();
+      expect(globalThis.fetch).not.toHaveBeenCalled();
     });
   });
 });
