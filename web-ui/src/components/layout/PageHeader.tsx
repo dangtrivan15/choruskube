@@ -9,6 +9,8 @@ interface PageHeaderProps {
   children?: ReactNode;
   /** Above the title. */
   breadcrumb?: ReactNode;
+  /** A sentence under the title. */
+  description?: ReactNode;
   /** Muted facts under the title. */
   meta?: ReactNode;
   /** Controls that filter or order the page, on their own row under the title. */
@@ -27,12 +29,13 @@ export default function PageHeader({
   "data-testid": testId,
   children,
   breadcrumb,
+  description,
   meta,
   toolbar,
   enterIndex,
   titleYields,
 }: PageHeaderProps) {
-  const bare = !breadcrumb && !meta && !toolbar;
+  const bare = !breadcrumb && !description && !meta && !toolbar;
   const rise = enterIndex === undefined ? undefined : enterStyle(enterIndex);
   const row = (
     <div
@@ -81,6 +84,11 @@ export default function PageHeader({
         </div>
       )}
       {row}
+      {description && (
+        <p data-slot="page-header-description" className="text-sm text-muted-foreground">
+          {description}
+        </p>
+      )}
       {meta && (
         <div data-slot="page-header-meta" className={SLOT}>
           {meta}

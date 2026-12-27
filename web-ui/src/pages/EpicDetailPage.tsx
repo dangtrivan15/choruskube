@@ -161,8 +161,7 @@ function EpicDetail({ epicId }: { epicId: string }) {
   if (!epic) {
     return (
       <PageShell spacing="relaxed" width="narrow" {...pageEnter}>
-        <PageHeader title="Epic not found" data-testid="epic-not-found" breadcrumb={trail} />
-        <p className="text-sm text-muted-foreground">It may have been deleted.</p>
+        <PageHeader title="Epic not found" data-testid="epic-not-found" breadcrumb={trail} description="It may have been deleted." />
       </PageShell>
     );
   }
