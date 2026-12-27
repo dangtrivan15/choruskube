@@ -160,7 +160,6 @@ export function useNavMenu(): NavMenuController {
   const togglePin = useCallback(() => {
     const next = !pinned;
     setPinned(next);
-    setTapped(false);
     try {
       localStorage.setItem(NAV_PIN_STORAGE_KEY, String(next));
     } catch {
