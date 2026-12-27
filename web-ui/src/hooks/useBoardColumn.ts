@@ -11,6 +11,10 @@ import type { PageResponse, SortParam } from "@/lib/types";
 
 export const BOARD_COLUMN_PAGE_SIZE = 50;
 
+// A refetch reloads every loaded page, so past page 1 the poll costs one request per page per tick.
+// There, roadmap events and window refocus keep the column fresh instead.
+const BOARD_COLUMN_POLL_MS = 15_000;
+
 const BOARD_COLUMN_SORT: SortParam[] = [
   { field: "updatedAt", direction: "desc" },
   { field: "id", direction: "desc" },
@@ -59,7 +63,7 @@ export function useBoardColumn<T extends { id: string }>(
       const loaded = pages.reduce((n, page) => n + page.content.length, 0);
       return loaded < pages[0].totalElements ? pages.length : undefined;
     },
-    refetchInterval: 15_000,
+    refetchInterval: (query) => ((query.state.data?.pages.length ?? 0) <= 1 ? BOARD_COLUMN_POLL_MS : false),
     placeholderData: (prev) => prev,
   });
 
