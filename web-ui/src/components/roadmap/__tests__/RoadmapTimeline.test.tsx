@@ -906,16 +906,17 @@ describe("RoadmapTimeline", () => {
       expect(wrapper.parentElement).toHaveAttribute("data-id", "epic-1");
     });
 
-    it("pinned past x = 0, the wrapper shows a right-edge shadow from the overlay token; at rest it has none", () => {
+    it("pinned past x = 0, a 12px fade of the card's own colour lies outside the header's right edge; at rest there is none", () => {
       renderWithProviders(<RoadmapTimeline data={twoLanes()} />);
-      const wrapper = () => screen.getAllByTestId("roadmap-timeline-epic-lane")[0].parentElement!;
-      expect(wrapper().style.boxShadow).toBe("");
+      const fade = () => screen.getAllByTestId("roadmap-timeline-epic-lane")[0].parentElement!.querySelector('[data-testid="roadmap-timeline-pin-fade"]');
+      expect(fade()).toBeNull();
 
       panStoreTo(-600, 300, 1);
-      expect(wrapper().style.boxShadow).toBe("var(--elevation-overlay)");
+      expect(fade()).toHaveClass("w-3", "left-full", "from-card", "to-transparent", "pointer-events-none");
+      expect(fade()).toHaveAttribute("aria-hidden", "true");
 
       panStoreTo(24, 300, 1);
-      expect(wrapper().style.boxShadow).toBe("");
+      expect(fade()).toBeNull();
     });
 
     it("(guard: only the headers pin) a Story tile keeps its place", () => {
