@@ -129,6 +129,49 @@ function appendParams(path: string, extra: string): string {
 }
 
 /**
+ * Tagged template for API paths. A proxy or server in front of the API decodes %2F, resolves dot segments
+ * and strips ";…", so in the path part a value may not contain "/" or ";", and a segment holding a value
+ * may not be "", "." or "..". A value after "?" or "#" is only encoded.
+ */
+export function apiPath(strings: TemplateStringsArray, ...values: ReadonlyArray<string | number>): string {
+  let out = "";
+  let inPath = true;
+  let segment = "";
+  let hasValue = false;
+  const endSegment = () => {
+    if (hasValue && (segment === "" || segment === "." || segment === "..")) {
+      throw new Error(`Refusing API path segment "${segment}"`);
+    }
+    segment = "";
+    hasValue = false;
+  };
+  strings.forEach((literal, i) => {
+    for (const ch of literal) {
+      if (inPath && (ch === "?" || ch === "#")) {
+        endSegment();
+        inPath = false;
+      } else if (inPath && ch === "/") {
+        endSegment();
+      } else if (inPath) {
+        segment += ch;
+      }
+      out += ch;
+    }
+    if (i >= values.length) return;
+    const text = String(values[i]);
+    if (inPath && /[/;]/.test(text)) throw new Error("Refusing API path value containing \"/\" or \";\"");
+    const encoded = encodeURIComponent(text);
+    if (inPath) {
+      segment += encoded;
+      hasValue = true;
+    }
+    out += encoded;
+  });
+  if (inPath) endSegment();
+  return out;
+}
+
+/**
  * Encode an artifact path for use in a URL. Each "/" remains a path separator;
  * special chars within each segment are percent-encoded.
  */
@@ -138,7 +181,7 @@ export function encodeArtifactPath(filename: string): string {
 
 /** Build an absolute URL for an artifact file (suitable for <img src> etc.). */
 export function artifactUrl(runId: string, execId: string, filename: string): string {
-  return `${BASE_URL}/runs/${runId}/node-executions/${execId}/artifacts/${encodeArtifactPath(filename)}`;
+  return BASE_URL + apiPath`/runs/${runId}/node-executions/${execId}/artifacts/` + encodeArtifactPath(filename);
 }
 
 export const api = {

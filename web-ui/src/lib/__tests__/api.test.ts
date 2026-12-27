@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { api, apiErrorMessage, ApiError, artifactUrl, encodeArtifactPath } from "@/lib/api";
+import { api, apiPath, apiErrorMessage, ApiError, artifactUrl, encodeArtifactPath } from "@/lib/api";
 import { getImpersonation } from "@/lib/impersonation";
 
 vi.mock("@/lib/impersonation", () => ({ getImpersonation: vi.fn() }));
@@ -303,6 +303,39 @@ describe("api", () => {
     it("encodes nested paths with '/' preserved", () => {
       const url = artifactUrl("run-1", "exec-1", "playwright-report/trace/index.html");
       expect(url).toContain("/artifacts/playwright-report/trace/index.html");
+    });
+  });
+
+  describe("apiPath", () => {
+    it("encodes a value as one segment", () => {
+      expect(apiPath`/runs/${"a?b#c"}/cancel`).toBe("/runs/a%3Fb%23c/cancel");
+      expect(apiPath`/runs/${42}`).toBe("/runs/42");
+      expect(apiPath`/x/${"%2e%2e"}`).toBe("/x/%252e%252e");
+    });
+
+    it("refuses a value with a slash in the path part", () => {
+      expect(() => apiPath`/runs/${"a/b"}`).toThrow();
+      expect(() => apiPath`/runs/${"../../x"}/cancel`).toThrow();
+    });
+
+    it("refuses a value with a semicolon in the path part", () => {
+      expect(() => apiPath`/runs/${"..;"}`).toThrow();
+      expect(() => apiPath`/runs/${"a;b"}`).toThrow();
+    });
+
+    it("refuses a whole empty, '.' or '..' segment, however composed", () => {
+      expect(() => apiPath`/runs/${".."}/cancel`).toThrow();
+      expect(() => apiPath`/runs/${"."}`).toThrow();
+      expect(() => apiPath`/runs/${"."}${"."}/x`).toThrow();
+      expect(() => apiPath`/runs/${""}/x`).toThrow();
+      expect(() => apiPath`/runs/${".."}#x`).toThrow();
+    });
+
+    it("only encodes a value in the query part or inside a longer segment", () => {
+      expect(apiPath`/x?loopGroup=${".."}`).toBe("/x?loopGroup=..");
+      expect(apiPath`/x?a=${"b/c"}`).toBe("/x?a=b%2Fc");
+      expect(apiPath`/x?a=${"b;c"}`).toBe("/x?a=b%3Bc");
+      expect(apiPath`/x/${".."}-y`).toBe("/x/..-y");
     });
   });
 });

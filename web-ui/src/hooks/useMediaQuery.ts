@@ -4,6 +4,8 @@ import { useState, useEffect } from "react";
 export const MOBILE_QUERY = "(max-width: 767px)";
 /** Desktop tier — matches the docked, resizable node panel. */
 export const DOCKED_PANEL_QUERY = "(min-width: 1024px)";
+/** A primary input that cannot hover (a touch-first device), whatever else is attached. */
+export const NO_HOVER_QUERY = "(hover: none)";
 
 /**
  * Generic media-query hook backing `useMobileBreakpoint` and the docked-panel

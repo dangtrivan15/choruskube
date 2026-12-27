@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
 import { createTestHookWrapper } from "@/__tests__/test-utils";
 
-vi.mock("@/lib/api", () => {
+vi.mock("@/lib/api", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
   class MockApiError extends Error {
     status: number;
     body: unknown;
@@ -13,6 +14,7 @@ vi.mock("@/lib/api", () => {
     }
   }
   return {
+    ...actual,
     api: {
       get: vi.fn(),
       put: vi.fn(),

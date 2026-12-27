@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, apiErrorMessage } from "@/lib/api";
+import { api, apiErrorMessage, apiPath } from "@/lib/api";
 import { showMutationToast } from "@/lib/toast-messages";
 import { useActivityFeed } from "./useActivityFeed";
 import type { GitRepoResponse, PageResponse, PaginationParams } from "@/lib/types";
@@ -63,7 +63,7 @@ export function useUpdateGitRepo() {
         agentMemoryRequest?: string | null;
         dindMemoryRequest?: string | null;
       };
-    }) => api.put<GitRepoResponse>(`/git-repos/${id}`, body),
+    }) => api.put<GitRepoResponse>(apiPath`/git-repos/${id}`, body),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["git-repos"] });
       addEntry(showMutationToast("Git repo updated", "success"));
@@ -78,7 +78,7 @@ export function useDeleteGitRepo() {
   const queryClient = useQueryClient();
   const { addEntry } = useActivityFeed();
   return useMutation({
-    mutationFn: (id: string) => api.delete(`/git-repos/${id}`),
+    mutationFn: (id: string) => api.delete(apiPath`/git-repos/${id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["git-repos"] });
       addEntry(showMutationToast("Git repo deleted", "success"));

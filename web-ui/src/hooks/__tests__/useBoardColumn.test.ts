@@ -1,9 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, waitFor, act } from "@testing-library/react";
 import { createTestHookWrapper } from "@/__tests__/test-utils";
 import { serveBoard } from "@/__tests__/serveBoard";
 
-vi.mock("@/lib/api", () => ({ api: { getPage: vi.fn() } }));
+vi.mock("@/lib/api", async () => ({
+  ...(await vi.importActual<typeof import("@/lib/api")>("@/lib/api")), api: { getPage: vi.fn() } }));
 
 import { api } from "@/lib/api";
 import { BOARD_COLUMN_PAGE_SIZE, boardStatus, useBoardColumn } from "@/hooks/useBoardColumn";
@@ -107,6 +108,45 @@ describe("useBoardColumn", () => {
     await waitFor(() => expect(result.current.items).toHaveLength(50));
     expect(result.current.remaining).toBe(80);
     expect(result.current.more?.count).toBe(50);
+  });
+
+  describe("polling", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("a column with one page refetches on the 15s poll", async () => {
+      serveBoard(mockGetPage, epics(3));
+      const { wrapper } = createTestHookWrapper();
+      const { result } = renderHook(() => useBoardColumn("epics", "backlog"), { wrapper });
+      await waitFor(() => expect(result.current.items).toHaveLength(3));
+      expect(mockGetPage).toHaveBeenCalledTimes(1);
+
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+
+      await waitFor(() => expect(mockGetPage).toHaveBeenCalledTimes(2));
+    });
+
+    it("a column shown past its first page does not poll, yet refetches on invalidation", async () => {
+      serveBoard(mockGetPage, epics(51));
+      const { wrapper, queryClient } = createTestHookWrapper();
+      const { result } = renderHook(() => useBoardColumn("epics", "backlog"), { wrapper });
+      await waitFor(() => expect(result.current.items).toHaveLength(50));
+      act(() => result.current.showMore());
+      await waitFor(() => expect(result.current.items).toHaveLength(51));
+      expect(mockGetPage).toHaveBeenCalledTimes(2);
+
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(mockGetPage).toHaveBeenCalledTimes(2);
+
+      await act(() => queryClient.invalidateQueries({ queryKey: ["epics"] }));
+
+      expect(mockGetPage).toHaveBeenCalledTimes(4);
+      expect(mockGetPage.mock.calls.slice(2).map((c) => c[1].page)).toEqual([0, 1]);
+    });
   });
 
   it("shows a card once when it sits on two loaded pages", async () => {

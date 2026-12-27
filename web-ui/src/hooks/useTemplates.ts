@@ -12,7 +12,7 @@ export function useTemplates(latestOnly = false, name?: string, pagination?: Pag
     queryKey: ["templates", { latestOnly, name, pagination }],
     queryFn: () =>
       api.getPage<PageResponse<GraphTemplateResponse>>(
-        `/graph-templates${queryString}`,
+        "/graph-templates" + queryString,
         pagination,
       ),
     placeholderData: (prev) => prev,

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, apiPath } from "@/lib/api";
 import type { StorySpecResponse, StorySpecVersionSummary } from "@/lib/types";
 
 // Every key sits under `["stories", id]`. Roadmap pages refresh them through
@@ -12,7 +12,7 @@ export function useStorySpec(storyId: string | undefined) {
     queryKey: ["stories", storyId, "spec"],
     queryFn: async () => {
       try {
-        return await api.get<StorySpecResponse>(`/stories/${storyId}/spec`);
+        return await api.get<StorySpecResponse>(apiPath`/stories/${storyId ?? ""}/spec`);
       } catch (e) {
         if (e instanceof ApiError && e.status === 404) return null;
         throw e;
@@ -25,7 +25,7 @@ export function useStorySpec(storyId: string | undefined) {
 export function useStorySpecVersions(storyId: string | undefined) {
   return useQuery({
     queryKey: ["stories", storyId, "spec", "versions"],
-    queryFn: () => api.get<StorySpecVersionSummary[]>(`/stories/${storyId}/spec/versions`),
+    queryFn: () => api.get<StorySpecVersionSummary[]>(apiPath`/stories/${storyId ?? ""}/spec/versions`),
     enabled: !!storyId,
   });
 }
@@ -34,7 +34,7 @@ export function useStorySpecVersions(storyId: string | undefined) {
 export function useStorySpecVersion(storyId: string | undefined, version: number | null) {
   return useQuery({
     queryKey: ["stories", storyId, "spec", "versions", version],
-    queryFn: () => api.get<StorySpecResponse>(`/stories/${storyId}/spec/versions/${version}`),
+    queryFn: () => api.get<StorySpecResponse>(apiPath`/stories/${storyId ?? ""}/spec/versions/${version ?? ""}`),
     enabled: !!storyId && version != null,
   });
 }

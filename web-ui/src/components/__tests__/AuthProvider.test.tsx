@@ -12,7 +12,8 @@ vi.mock("@/lib/oidc", () => ({
   isAuthenticated: vi.fn(() => false),
 }));
 
-vi.mock("@/lib/api", () => ({
+vi.mock("@/lib/api", async () => ({
+  ...(await vi.importActual<typeof import("@/lib/api")>("@/lib/api")),
   api: { get: vi.fn() },
   ApiError: class ApiError extends Error {},
 }));

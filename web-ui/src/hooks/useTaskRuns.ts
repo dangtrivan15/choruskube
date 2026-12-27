@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, apiPath } from "@/lib/api";
 import type { PageResponse, PaginationParams, RunSummary } from "@/lib/types";
 
 /**
@@ -9,7 +9,7 @@ import type { PageResponse, PaginationParams, RunSummary } from "@/lib/types";
 export function useTaskRuns(taskId: string | undefined, pagination?: PaginationParams) {
   return useQuery({
     queryKey: ["tasks", taskId, "runs", pagination],
-    queryFn: () => api.getPage<PageResponse<RunSummary>>(`/tasks/${taskId}/runs`, pagination),
+    queryFn: () => api.getPage<PageResponse<RunSummary>>(apiPath`/tasks/${taskId ?? ""}/runs`, pagination),
     enabled: !!taskId,
     refetchInterval: 10_000,
     placeholderData: (prev) => prev,

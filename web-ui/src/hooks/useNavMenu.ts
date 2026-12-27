@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DOMAttributes, RefObject } from "react";
 import { useLocation } from "react-router";
+import { NO_HOVER_QUERY, useMediaQuery } from "@/hooks/useMediaQuery";
 
 export const NAV_MENU_ID = "app-nav";
 export const NAV_PIN_STORAGE_KEY = "nav-pinned";
@@ -13,15 +14,17 @@ export interface NavMenuController {
   open: boolean;
   /** The last close was keyboard- or route-driven: no transition. */
   instant: boolean;
-  /** A touch or pen tap last opened the overlay, so it offers a pin button, through its exit too. A hover-open or a pin clears it. */
+  /** The overlay's last open was a tap or a no-hover activation, so it offers a pin button, through a tap-away exit too. A hover-open, a pin, and a close that is instant (Escape, navigation, a link click) clear it. */
   openedByTap: boolean;
+  /** Unpinned on a device that cannot hover: every activation of the trigger opens the menu, so the trigger is a menu button, not a pin toggle. */
+  triggerOpensMenu: boolean;
   triggerRef: RefObject<HTMLButtonElement | null>;
   togglePin(): void;
   /** The overlay's pin button: pins, then returns focus to the trigger, as the overlay holding it unmounts. */
   pinFromMenu(): void;
   /** Close at once, as a click on a link inside the overlay does. */
   close(): void;
-  /** The click decides between a tap-open and a pin; a mouse or the keyboard pins. */
+  /** The click opens the menu for a touch or pen tap, or on a device that cannot hover; otherwise a mouse or the keyboard pins. */
   triggerHandlers: Pick<
     DOMAttributes<HTMLElement>,
     "onPointerEnter" | "onPointerLeave" | "onPointerDown" | "onPointerCancel" | "onClick"
@@ -45,6 +48,7 @@ function readPinned(): boolean {
 
 export function useNavMenu(): NavMenuController {
   const [pinned, setPinned] = useState(readPinned);
+  const noHover = useMediaQuery(NO_HOVER_QUERY);
   const [hovering, setHovering] = useState(false);
   const [focusWithin, setFocusWithin] = useState(false);
   const [tapOpen, setTapOpen] = useState(false);
@@ -86,6 +90,8 @@ export function useNavMenu(): NavMenuController {
     setHover(false);
     setFocus(false);
     setTapOpen(false);
+    // An instant close has no exit for the pin button to stay through.
+    setTapped(false);
     setInstant(true);
   }, [cancelTimer, setHover, setFocus]);
 
@@ -154,7 +160,6 @@ export function useNavMenu(): NavMenuController {
   const togglePin = useCallback(() => {
     const next = !pinned;
     setPinned(next);
-    setTapped(false);
     try {
       localStorage.setItem(NAV_PIN_STORAGE_KEY, String(next));
     } catch {
@@ -181,7 +186,7 @@ export function useNavMenu(): NavMenuController {
     lastPointerTypeRef.current = null;
     // A keyboard click has detail 0, whatever pointer last went down on the trigger.
     const tapped = e.detail !== 0 && (type === "touch" || type === "pen");
-    if (!tapped || pinned) {
+    if (!(tapped || noHover) || pinned) {
       togglePin();
       return;
     }
@@ -193,7 +198,7 @@ export function useNavMenu(): NavMenuController {
       setTapped(true);
     }
     setInstant(false);
-  }, [pinned, tapOpen, togglePin, setFocus]);
+  }, [pinned, noHover, tapOpen, togglePin, setFocus]);
 
   // Capture phase, so a handler that stops a pointerdown's propagation cannot keep the menu open.
   useEffect(() => {
@@ -214,6 +219,7 @@ export function useNavMenu(): NavMenuController {
     open,
     instant,
     openedByTap: !pinned && tapped,
+    triggerOpensMenu: !pinned && noHover,
     triggerRef,
     togglePin,
     pinFromMenu,

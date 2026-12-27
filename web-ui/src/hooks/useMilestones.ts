@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, apiPath } from "@/lib/api";
 import { showMutationToast } from "@/lib/toast-messages";
 import { useActivityFeed } from "./useActivityFeed";
 import type {
@@ -34,7 +34,7 @@ export function useMilestones(softwareProjectId?: string) {
   return useQuery({
     queryKey: ["milestones", { softwareProjectId }],
     queryFn: () =>
-      api.getPage<PageResponse<MilestoneResponse>>(`/milestones${query}`, MILESTONE_LIST_PAGINATION),
+      api.getPage<PageResponse<MilestoneResponse>>("/milestones" + query, MILESTONE_LIST_PAGINATION),
     placeholderData: (prev) => prev,
   });
 }
@@ -43,7 +43,7 @@ export function useMilestones(softwareProjectId?: string) {
 export function useMilestone(id: string | undefined) {
   return useQuery({
     queryKey: ["milestones", id],
-    queryFn: () => api.get<MilestoneResponse>(`/milestones/${id}`),
+    queryFn: () => api.get<MilestoneResponse>(apiPath`/milestones/${id ?? ""}`),
     enabled: !!id,
   });
 }
@@ -57,7 +57,7 @@ export function useMilestone(id: string | undefined) {
 export function useMilestoneAtRiskItems(id: string, enabled: boolean) {
   return useQuery({
     queryKey: ["milestones", id, "at-risk-items"],
-    queryFn: () => api.get<MilestoneAtRiskItemsResponse>(`/milestones/${id}/at-risk-items`),
+    queryFn: () => api.get<MilestoneAtRiskItemsResponse>(apiPath`/milestones/${id}/at-risk-items`),
     enabled,
   });
 }
@@ -82,7 +82,7 @@ export function useUpdateMilestone() {
   const { addEntry } = useActivityFeed();
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: MilestoneUpdateRequest }) =>
-      api.put<MilestoneResponse>(`/milestones/${id}`, body),
+      api.put<MilestoneResponse>(apiPath`/milestones/${id}`, body),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["milestones"] });
       // A rename changes the MilestoneRef.name embedded on every tagged Epic's cached
@@ -102,7 +102,7 @@ export function useDeleteMilestone() {
   const queryClient = useQueryClient();
   const { addEntry } = useActivityFeed();
   return useMutation({
-    mutationFn: (id: string) => api.delete(`/milestones/${id}`),
+    mutationFn: (id: string) => api.delete(apiPath`/milestones/${id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["milestones"] });
       // Deleting a Milestone un-tags its Epics server-side (ON DELETE SET NULL) —
@@ -126,7 +126,7 @@ export function useAssignEpicMilestone() {
   const { addEntry } = useActivityFeed();
   return useMutation({
     mutationFn: ({ id, milestoneId }: { id: string } & EpicMilestoneUpdateRequest) =>
-      api.patch<EpicResponse>(`/epics/${id}/milestone`, {
+      api.patch<EpicResponse>(apiPath`/epics/${id}/milestone`, {
         milestoneId,
       } satisfies EpicMilestoneUpdateRequest),
     onSuccess: () => {

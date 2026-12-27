@@ -5,7 +5,8 @@ import { renderWithProviders } from "@/__tests__/test-utils";
 import EpicBoardCard from "@/components/roadmap/EpicBoardCard";
 import type { EpicResponse, StoryResponse } from "@/lib/types";
 
-vi.mock("@/lib/api", () => ({
+vi.mock("@/lib/api", async () => ({
+  ...(await vi.importActual<typeof import("@/lib/api")>("@/lib/api")),
   api: {
     get: vi.fn(),
     getPage: vi.fn(),

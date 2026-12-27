@@ -1,6 +1,6 @@
 # A tap opens the menu, and pinning and unpinning slide
 
-**Status:** current; supersedes part of [2026-12-24---05-the-frame-is-a-top-bar-over-one-sheet.md](2026-12-24---05-the-frame-is-a-top-bar-over-one-sheet.md)
+**Status:** current; supersedes part of [2026-12-24---05-the-frame-is-a-top-bar-over-one-sheet.md](2026-12-24---05-the-frame-is-a-top-bar-over-one-sheet.md); its keyboard-pins rule is superseded, on a device that cannot hover, by [2026-12-27---05-on-a-device-that-cannot-hover-the-menu-button-opens-the-menu.md](2026-12-27---05-on-a-device-that-cannot-hover-the-menu-button-opens-the-menu.md)
 
 ## Context
 

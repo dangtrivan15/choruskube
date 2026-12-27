@@ -43,6 +43,8 @@ function makeProps(over: Partial<TopBarProps> = {}): TopBarProps {
     narrow: false,
     nav: {
       pinned: false,
+      open: false,
+      triggerOpensMenu: false,
       triggerRef: { current: null },
       triggerHandlers: {
         onPointerEnter: vi.fn(),

@@ -250,6 +250,17 @@ describe("useNavMenu", () => {
     expect(isInstant()).toBe(true);
   });
 
+  it("an Escape-closed tap-open menu does not offer Pin menu on its next open", () => {
+    renderWithProviders(<Harness />);
+    tap(screen.getByTestId("trigger"));
+    expect(latest.openedByTap).toBe(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(latest.openedByTap).toBe(false);
+    fireEvent.pointerEnter(screen.getByTestId("trigger"), mouse);
+    expect(isOpen()).toBe(true);
+    expect(latest.openedByTap).toBe(false);
+  });
+
   it("pinning from a tap-opened menu pins and closes the overlay", () => {
     renderWithProviders(<Harness />);
     tap(screen.getByTestId("trigger"));

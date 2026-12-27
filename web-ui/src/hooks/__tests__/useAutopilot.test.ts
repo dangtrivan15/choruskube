@@ -28,7 +28,8 @@ vi.mock("@stomp/stompjs", () => {
   return { Client: MockClient };
 });
 
-vi.mock("@/lib/api", () => ({
+vi.mock("@/lib/api", async () => ({
+  ...(await vi.importActual<typeof import("@/lib/api")>("@/lib/api")),
   api: {
     get: vi.fn(),
     getPage: vi.fn(),

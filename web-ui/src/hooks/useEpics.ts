@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, apiPath } from "@/lib/api";
 import { showMutationToast } from "@/lib/toast-messages";
 import { useActivityFeed } from "./useActivityFeed";
 import { moveBoardItem, undoBoardMove } from "./useBoardColumn";
@@ -42,7 +42,7 @@ export function useEpics(
   return useQuery({
     queryKey: ["epics", { title, pagination, readyOnly, priority, milestoneId }],
     queryFn: () =>
-      api.getPage<PageResponse<EpicResponse>>(`/epics${queryString}`, pagination),
+      api.getPage<PageResponse<EpicResponse>>("/epics" + queryString, pagination),
     refetchInterval: 15_000,
     placeholderData: (prev) => prev,
   });
@@ -51,7 +51,7 @@ export function useEpics(
 export function useEpic(id: string | undefined) {
   return useQuery({
     queryKey: ["epics", id],
-    queryFn: () => api.get<EpicResponse>(`/epics/${encodeURIComponent(id ?? "")}`),
+    queryFn: () => api.get<EpicResponse>(apiPath`/epics/${id ?? ""}`),
     enabled: !!id,
   });
 }
@@ -79,7 +79,7 @@ export function useUpdateEpic() {
     // `priority` — that moves via `useUpdateEpicPriority` (PATCH) only, mirroring
     // how `stage` is edit-immutable on this path and moved via `useUpdateEpicStage`.
     mutationFn: ({ id, body }: { id: string; body: EpicUpdateRequest }) =>
-      api.put<EpicResponse>(`/epics/${id}`, body),
+      api.put<EpicResponse>(apiPath`/epics/${id}`, body),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["epics"] });
       addEntry(showMutationToast("Epic updated", "success"));
@@ -103,7 +103,7 @@ export function useUpdateEpicPriority() {
   const { addEntry } = useActivityFeed();
   return useMutation({
     mutationFn: ({ id, priority }: { id: string } & EpicPriorityUpdateRequest) =>
-      api.patch<EpicResponse>(`/epics/${id}/priority`, {
+      api.patch<EpicResponse>(apiPath`/epics/${id}/priority`, {
         priority,
       } satisfies EpicPriorityUpdateRequest),
     onSuccess: () => {
@@ -128,7 +128,7 @@ export function useUpdateEpicTargetDate() {
   const { addEntry } = useActivityFeed();
   return useMutation({
     mutationFn: ({ id, targetDate }: { id: string } & EpicTargetDateUpdateRequest) =>
-      api.patch<EpicResponse>(`/epics/${id}/target-date`, {
+      api.patch<EpicResponse>(apiPath`/epics/${id}/target-date`, {
         targetDate,
       } satisfies EpicTargetDateUpdateRequest),
     onSuccess: () => {
@@ -152,7 +152,7 @@ export function useUpdateEpicStage() {
 
   return useMutation({
     mutationFn: ({ id, stage }: { id: string } & EpicStageUpdateRequest) =>
-      api.patch<EpicResponse>(`/epics/${id}/stage`, { stage } satisfies EpicStageUpdateRequest),
+      api.patch<EpicResponse>(apiPath`/epics/${id}/stage`, { stage } satisfies EpicStageUpdateRequest),
     onMutate: ({ id, stage }) =>
       moveBoardItem<EpicResponse>(
         queryClient,
@@ -175,7 +175,7 @@ export function useDeleteEpic() {
   const queryClient = useQueryClient();
   const { addEntry } = useActivityFeed();
   return useMutation({
-    mutationFn: (id: string) => api.delete(`/epics/${id}`),
+    mutationFn: (id: string) => api.delete(apiPath`/epics/${id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["epics"] });
       addEntry(showMutationToast("Epic deleted", "success"));
