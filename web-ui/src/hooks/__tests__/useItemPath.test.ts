@@ -7,7 +7,7 @@ vi.mock("@/lib/api", async () => ({
   api: { get: vi.fn() },
 }));
 
-import { api } from "@/lib/api";
+import { api, RefusedPathError } from "@/lib/api";
 import { useEpic } from "@/hooks/useEpics";
 import { useStory } from "@/hooks/useStories";
 import { useTask } from "@/hooks/useTasks";
@@ -41,6 +41,7 @@ describe("a single-item hook builds its path from an encoded id", () => {
     const { result } = renderHook(() => hook("../runs/x"), { wrapper });
 
     await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.error).toBeInstanceOf(RefusedPathError);
     expect(mockGet).not.toHaveBeenCalled();
   });
 });

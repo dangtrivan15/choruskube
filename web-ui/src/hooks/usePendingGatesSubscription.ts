@@ -10,8 +10,10 @@ export function usePendingGatesSubscription() {
   const { addEntry } = useActivityFeed();
   const resolveFeedTopic = useResolveFeedTopic();
 
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["pending-gates"] });
+
   useStompSubscription(resolveFeedTopic("pending-gates"), (message) => {
-    queryClient.invalidateQueries({ queryKey: ["pending-gates"] });
+    refresh();
 
     try {
       const event: RunEvent = JSON.parse(message.body);
@@ -20,5 +22,5 @@ export function usePendingGatesSubscription() {
     } catch {
       // Ignore parse errors — still invalidated the query
     }
-  });
+  }, refresh);
 }

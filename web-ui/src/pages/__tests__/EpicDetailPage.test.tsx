@@ -3,7 +3,7 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import EpicDetailPage from "@/pages/EpicDetailPage";
-import { ApiError } from "@/lib/api";
+import { ApiError, RefusedPathError } from "@/lib/api";
 import type { EpicResponse, StoryResponse } from "@/lib/types";
 
 const mockUseEpic = vi.fn();
@@ -641,6 +641,20 @@ describe("EpicDetailPage", () => {
     renderWithProviders(<EpicDetailPage />);
     expect(screen.getByTestId("epic-not-found")).toHaveTextContent("Epic not found");
     expect(screen.getByTestId("roadmap-breadcrumb-roadmap")).toBeInTheDocument();
+  });
+
+  it("an id the client refuses reads as not found", () => {
+    mockUseEpic.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new RefusedPathError("x"),
+      refetch: vi.fn(),
+    });
+    mockUseStories.mockReturnValue({ data: undefined, isLoading: false });
+    renderWithProviders(<EpicDetailPage />);
+    expect(screen.getByTestId("epic-not-found")).toBeInTheDocument();
+    expect(screen.queryByTestId("epic-load-error")).not.toBeInTheDocument();
   });
 
   it("loading then loaded keeps one mounted page", () => {

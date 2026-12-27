@@ -47,7 +47,7 @@ export function useRefetchOnRoadmapEvents(queryKey: QueryKey, enabled: boolean) 
   const queryClient = useQueryClient();
   const resolveFeedTopic = useResolveFeedTopic();
 
-  useStompSubscription(enabled ? resolveFeedTopic("roadmap-items") : null, () => {
-    queryClient.invalidateQueries({ queryKey });
-  });
+  const refresh = () => queryClient.invalidateQueries({ queryKey });
+
+  useStompSubscription(enabled ? resolveFeedTopic("roadmap-items") : null, refresh, refresh);
 }

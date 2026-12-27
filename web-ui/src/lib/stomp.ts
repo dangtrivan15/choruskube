@@ -15,6 +15,7 @@ import { getToken, refreshToken } from "@/lib/oidc";
 interface SubscriptionEntry {
   topic: string;
   callback: (msg: IMessage) => void;
+  onReconnect?: () => void;
   stompSub: StompSubscription | null;
 }
 
@@ -40,6 +41,8 @@ function buildAuthHeaders(): Record<string, string> {
 
 function ensureClient(): Client {
   if (!client) {
+    // Per client, so a late close from a torn-down client cannot mark its successor.
+    let closedBefore = false;
     client = new Client({
       brokerURL: getWsUrl(),
       reconnectDelay: 1000,
@@ -57,9 +60,14 @@ function ensureClient(): Client {
         for (const entry of entries) {
           entry.stompSub = client!.subscribe(entry.topic, entry.callback);
         }
+        // Only after every entry is subscribed, so no event falls between a refresh and its subscription.
+        if (closedBefore) {
+          for (const entry of entries) entry.onReconnect?.();
+        }
       },
       onWebSocketClose: () => {
         connected = false;
+        closedBefore = true;
         for (const entry of entries) {
           entry.stompSub = null;
         }
@@ -72,12 +80,15 @@ function ensureClient(): Client {
 /**
  * Subscribe to a STOMP topic on the shared client.
  * Returns an unsubscribe function — call it to remove the subscription.
+ * `onReconnect` runs on each connect that follows a socket close (not a clean first connect), once the
+ * subscription is live again, so the caller can refresh what it missed.
  */
 export function subscribe(
   topic: string,
   callback: (msg: IMessage) => void,
+  onReconnect?: () => void,
 ): () => void {
-  const entry: SubscriptionEntry = { topic, callback, stompSub: null };
+  const entry: SubscriptionEntry = { topic, callback, onReconnect, stompSub: null };
   entries.push(entry);
 
   const c = ensureClient();

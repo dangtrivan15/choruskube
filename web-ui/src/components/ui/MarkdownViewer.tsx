@@ -97,11 +97,13 @@ function stripHtmlComments(content: string): string {
   return content.replace(/<!--[\s\S]*?-->/g, "");
 }
 
-/** Renders an <img> with an onError fallback to a text link. */
+/** Renders an <img> with an onError fallback to a text link; with no src, only the alt text. */
 function ImageWithFallback({ src, alt }: { src: string; alt: string }) {
   const [failed, setFailed] = useState(false);
 
-  if (failed || !src) {
+  if (!src) return <span>{alt || "Image"}</span>;
+
+  if (failed) {
     return (
       <a
         href={src}
@@ -536,11 +538,8 @@ function buildMarkdownComponents(
       let resolvedSrc = src ?? "";
       // Resolve relative paths to artifact URLs when context is provided
       if (resolvedSrc && !isAbsoluteUrl(resolvedSrc) && artifactContext) {
-        resolvedSrc = artifactUrl(
-          artifactContext.runId,
-          artifactContext.execId,
-          resolvedSrc
-        );
+        resolvedSrc =
+          artifactUrl(artifactContext.runId, artifactContext.execId, resolvedSrc) ?? "";
       }
       return <ImageWithFallback src={resolvedSrc} alt={alt ?? ""} />;
     },

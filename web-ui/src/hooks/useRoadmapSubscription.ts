@@ -10,7 +10,9 @@ export function useRoadmapSubscription() {
   const { addEntry } = useActivityFeed();
   const resolveFeedTopic = useResolveFeedTopic();
 
-  useStompSubscription(resolveFeedTopic("roadmap-items"), (message) => {
+  // refetchOnWindowFocus is off app-wide, so after a reconnect gap this is the only refresh an
+  // expanded board column gets.
+  const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["epics"] });
     queryClient.invalidateQueries({ queryKey: ["stories"] });
     queryClient.invalidateQueries({ queryKey: ["tasks"] });
@@ -20,6 +22,10 @@ export function useRoadmapSubscription() {
     // unused), so this invalidation rides every roadmap-items event rather than filtering on
     // itemType.
     queryClient.invalidateQueries({ queryKey: ["milestones"] });
+  };
+
+  useStompSubscription(resolveFeedTopic("roadmap-items"), (message) => {
+    refresh();
 
     try {
       const event: RoadmapItemEvent = JSON.parse(message.body);
@@ -28,5 +34,5 @@ export function useRoadmapSubscription() {
     } catch {
       // Ignore parse errors — still invalidated the query
     }
-  });
+  }, refresh);
 }

@@ -131,6 +131,38 @@ describe("MarkdownViewer", () => {
     expect(img.getAttribute("src")).toContain("/runs/run-1/node-executions/exec-1/artifacts/screenshot.png");
   });
 
+  it("a relative image that climbs out of the artifacts root renders its alt text, not an image or a link", () => {
+    renderWithProviders(
+      <MarkdownViewer
+        content="![diagram](../../../../git-repos/x)"
+        artifactContext={{ runId: "run-1", execId: "exec-1" }}
+      />
+    );
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.getByText("diagram")).toBeInTheDocument();
+  });
+
+  it("a ./ image path resolves inside the artifacts root", () => {
+    renderWithProviders(
+      <MarkdownViewer
+        content="![shot](./shot.png)"
+        artifactContext={{ runId: "run-1", execId: "exec-1" }}
+      />
+    );
+    expect(screen.getByRole("img").getAttribute("src")).toMatch(/\/artifacts\/shot\.png$/);
+  });
+
+  it("a leading-slash image path resolves inside the artifacts root", () => {
+    renderWithProviders(
+      <MarkdownViewer
+        content="![x](/shot.png)"
+        artifactContext={{ runId: "run-1", execId: "exec-1" }}
+      />
+    );
+    expect(screen.getByRole("img").getAttribute("src")).toMatch(/\/artifacts\/shot\.png$/);
+  });
+
   it("does not resolve absolute URLs even with artifactContext", () => {
     renderWithProviders(
       <MarkdownViewer

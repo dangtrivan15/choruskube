@@ -191,6 +191,9 @@ export function useNavMenu(): NavMenuController {
       return;
     }
     if (tapOpen) {
+      // A resting mouse still holds hover on a device that reports no hover; release it or the menu stays open.
+      cancelTimer();
+      setHover(false);
       setTapOpen(false);
       setFocus(false);
     } else {
@@ -198,7 +201,7 @@ export function useNavMenu(): NavMenuController {
       setTapped(true);
     }
     setInstant(false);
-  }, [pinned, noHover, tapOpen, togglePin, setFocus]);
+  }, [pinned, noHover, tapOpen, togglePin, setFocus, setHover, cancelTimer]);
 
   // Capture phase, so a handler that stops a pointerdown's propagation cannot keep the menu open.
   useEffect(() => {

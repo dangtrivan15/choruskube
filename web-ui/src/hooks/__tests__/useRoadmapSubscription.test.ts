@@ -7,6 +7,13 @@ const mockSubscribe = vi.fn();
 const mockActivate = vi.fn();
 const mockDeactivate = vi.fn();
 
+const clientOptions: { current?: { onConnect?: () => void; onWebSocketClose?: () => void } } = {};
+
+function reconnect() {
+  clientOptions.current?.onWebSocketClose?.();
+  clientOptions.current?.onConnect?.();
+}
+
 vi.mock("@stomp/stompjs", () => {
   class MockClient {
     subscribe = mockSubscribe;
@@ -14,8 +21,9 @@ vi.mock("@stomp/stompjs", () => {
     deactivate = mockDeactivate;
     private onConnect?: () => void;
 
-    constructor(opts: { onConnect?: () => void }) {
+    constructor(opts: { onConnect?: () => void; onWebSocketClose?: () => void }) {
       this.onConnect = opts.onConnect;
+      clientOptions.current = opts;
       // Wire up activate to simulate connection
       this.activate = mockActivate.mockImplementation(() => {
         if (this.onConnect) {
@@ -112,6 +120,21 @@ describe("useRoadmapSubscription", () => {
     });
 
     expect(queryClient.getQueryState(["tasks", "t1"])?.isInvalidated).toBe(true);
+    for (const spy of toastSpies) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("a reconnect refreshes epics, stories, tasks and milestones with no toast", () => {
+    const { wrapper, queryClient } = createTestHookWrapper();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const toastSpies = [vi.spyOn(toast, "info"), vi.spyOn(toast, "success"), vi.spyOn(toast, "error"), vi.spyOn(toast, "warning")];
+    renderHook(() => useRoadmapSubscription(), { wrapper });
+    expect(invalidateSpy).not.toHaveBeenCalled();
+
+    reconnect();
+
+    for (const key of ["epics", "stories", "tasks", "milestones"]) {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] });
+    }
     for (const spy of toastSpies) expect(spy).not.toHaveBeenCalled();
   });
 });
