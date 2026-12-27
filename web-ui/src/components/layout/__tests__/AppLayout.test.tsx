@@ -149,7 +149,7 @@ describe("AppLayout", () => {
     renderAppLayout(queryClient);
     const button = screen.getByTestId("frame-menu-button");
     fireEvent.pointerDown(button, { pointerType: "touch" });
-    fireEvent.click(button);
+    fireEvent.click(button, { detail: 1 });
     const overlay = screen.getByTestId("app-nav");
     expect(overlay).toHaveAttribute("data-open");
     expect(overlay).not.toHaveAttribute("data-instant");

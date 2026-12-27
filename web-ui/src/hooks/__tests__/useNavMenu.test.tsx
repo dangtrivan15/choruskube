@@ -7,6 +7,7 @@ import {
   NAV_PIN_STORAGE_KEY,
   NAV_PINNED_DEFAULT,
   NAV_CLOSE_DELAY_MS,
+  NAV_MENU_ID,
 } from "@/hooks/useNavMenu";
 
 let latest: ReturnType<typeof useNavMenu>;
@@ -25,6 +26,7 @@ function Harness() {
         menu
       </button>
       <nav
+        id={NAV_MENU_ID}
         data-testid="menu"
         {...nav.menuHandlers}
         data-open={nav.open ? "" : undefined}
@@ -47,7 +49,7 @@ function Harness() {
 const touch = { pointerType: "touch" };
 const tap = (el: HTMLElement, pointer: { pointerType: string } = touch) => {
   fireEvent.pointerDown(el, pointer);
-  fireEvent.click(el);
+  fireEvent.click(el, { detail: 1 });
 };
 
 const isOpen = () => screen.getByTestId("menu").hasAttribute("data-open");
@@ -176,6 +178,37 @@ describe("useNavMenu", () => {
     act(() => screen.getByTestId("link-a").blur());
     expect(isOpen()).toBe(false);
     expect(isInstant()).toBe(false);
+  });
+
+  it("an outside element that stops pointerdown propagation still closes a tap-opened menu", () => {
+    renderWithProviders(
+      <>
+        <Harness />
+        <button data-testid="stopper" onPointerDown={(e) => e.stopPropagation()}>
+          stop
+        </button>
+      </>,
+    );
+    tap(screen.getByTestId("trigger"));
+    fireEvent.pointerDown(screen.getByTestId("stopper"), touch);
+    expect(isOpen()).toBe(false);
+    expect(isInstant()).toBe(false);
+  });
+
+  it("a touch pointerdown that is cancelled leaves the next keyboard click to pin", () => {
+    renderWithProviders(<Harness />);
+    fireEvent.pointerDown(screen.getByTestId("trigger"), touch);
+    fireEvent.pointerCancel(screen.getByTestId("trigger"), touch);
+    fireEvent.click(screen.getByTestId("trigger"), { detail: 0 });
+    expect(latest.pinned).toBe(true);
+    expect(isOpen()).toBe(false);
+  });
+
+  it("a keyboard click pins even when a touch pointerdown was never followed by its click", () => {
+    renderWithProviders(<Harness />);
+    fireEvent.pointerDown(screen.getByTestId("trigger"), touch);
+    fireEvent.click(screen.getByTestId("trigger"), { detail: 0 });
+    expect(latest.pinned).toBe(true);
   });
 
   it("a pointerdown inside the menu keeps a tap-opened menu open", () => {

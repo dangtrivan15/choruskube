@@ -30,7 +30,8 @@ unmounted while pinned, and the rail is inert while unpinned.
 
 - Mouse hover opens the overlay and a mouse click on ☰ pins, as before.
 - Enter or Space on ☰ pins; a keyboard click is never a tap.
-- Escape, a route change and a focus-out close at once, with no transition.
+- Escape and a route change close at once, with no transition, and so does a focus-out of the hover-opened menu. A
+  tap-opened menu closes on an outside tap, navigation, Escape or a second tap.
 - Focus never opens the menu, so Tab from ☰ still skips a closed overlay.
 
 ## Consequences

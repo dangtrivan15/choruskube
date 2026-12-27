@@ -22,11 +22,11 @@ export interface NavMenuController {
   /** The click decides between a tap-open and a pin; a mouse or the keyboard pins. */
   triggerHandlers: Pick<
     DOMAttributes<HTMLElement>,
-    "onPointerEnter" | "onPointerLeave" | "onPointerDown" | "onClick"
+    "onPointerEnter" | "onPointerLeave" | "onPointerDown" | "onPointerCancel" | "onClick"
   >;
   menuHandlers: Pick<
     DOMAttributes<HTMLElement>,
-    "onPointerEnter" | "onPointerLeave" | "onPointerDown" | "onFocus" | "onBlur"
+    "onPointerEnter" | "onPointerLeave" | "onFocus" | "onBlur"
   >;
 }
 
@@ -52,10 +52,8 @@ export function useNavMenu(): NavMenuController {
   // Handlers read these between renders, so they mirror the state they sit beside.
   const hoveringRef = useRef(false);
   const focusWithinRef = useRef(false);
-  // A click carries no pointer type, so the trigger's pointerdown leaves it here; a keyboard click has none.
+  // React's synthetic click does not expose pointerType, so the trigger's pointerdown leaves it here.
   const lastPointerTypeRef = useRef<string | null>(null);
-  // Set by a pointerdown on the menu or trigger so the document listener can tell it from an outside one.
-  const insideDownRef = useRef(false);
 
   const open = !pinned && (hovering || focusWithin || tapOpen);
   const openRef = useRef(open);
@@ -161,17 +159,17 @@ export function useNavMenu(): NavMenuController {
 
   const onPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
     lastPointerTypeRef.current = e.pointerType;
-    insideDownRef.current = true;
   }, []);
 
-  const onMenuPointerDown = useCallback(() => {
-    insideDownRef.current = true;
+  const onPointerCancel = useCallback(() => {
+    lastPointerTypeRef.current = null;
   }, []);
 
-  const onTriggerClick = useCallback(() => {
+  const onTriggerClick = useCallback((e: React.MouseEvent<HTMLElement>) => {
     const type = lastPointerTypeRef.current;
     lastPointerTypeRef.current = null;
-    const tapped = type === "touch" || type === "pen";
+    // A keyboard click has detail 0, whatever pointer last went down on the trigger.
+    const tapped = e.detail !== 0 && (type === "touch" || type === "pen");
     if (!tapped || pinned) {
       togglePin();
       return;
@@ -185,23 +183,18 @@ export function useNavMenu(): NavMenuController {
     setInstant(false);
   }, [pinned, tapOpen, togglePin, setFocus]);
 
-  // The menu and trigger handlers run before this document listener, so a pointerdown on either has
-  // already raised the flag; anything else is outside and closes with the exit transition.
+  // Capture phase, so a handler that stops a pointerdown's propagation cannot keep the menu open.
   useEffect(() => {
     if (!tapOpen) return;
-    // The opening tap's own pointerdown ran before this listener existed and left its flag raised.
-    insideDownRef.current = false;
-    const onPointerDownAnywhere = () => {
-      if (insideDownRef.current) {
-        insideDownRef.current = false;
-        return;
-      }
+    const onPointerDownAnywhere = (e: PointerEvent) => {
+      const target = e.target instanceof Node ? e.target : null;
+      if (target && (document.getElementById(NAV_MENU_ID)?.contains(target) || triggerRef.current?.contains(target))) return;
       setTapOpen(false);
       setFocus(false);
       setInstant(false);
     };
-    document.addEventListener("pointerdown", onPointerDownAnywhere);
-    return () => document.removeEventListener("pointerdown", onPointerDownAnywhere);
+    document.addEventListener("pointerdown", onPointerDownAnywhere, true);
+    return () => document.removeEventListener("pointerdown", onPointerDownAnywhere, true);
   }, [tapOpen, setFocus]);
 
   return {
@@ -212,7 +205,7 @@ export function useNavMenu(): NavMenuController {
     triggerRef,
     togglePin,
     close,
-    triggerHandlers: { onPointerEnter, onPointerLeave, onPointerDown, onClick: onTriggerClick },
-    menuHandlers: { onPointerEnter, onPointerLeave, onPointerDown: onMenuPointerDown, onFocus, onBlur },
+    triggerHandlers: { onPointerEnter, onPointerLeave, onPointerDown, onPointerCancel, onClick: onTriggerClick },
+    menuHandlers: { onPointerEnter, onPointerLeave, onFocus, onBlur },
   };
 }
