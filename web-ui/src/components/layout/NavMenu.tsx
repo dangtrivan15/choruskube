@@ -3,6 +3,7 @@ import { NavLink } from "react-router";
 import { Play, ClipboardCheck, Map, BarChart3, GitBranch, BookOpen, Bot } from "lucide-react";
 import { usePendingGatesCount } from "@/hooks/usePendingGates";
 import { NAV_MENU_ID, type NavMenuController } from "@/hooks/useNavMenu";
+import { Button } from "@/components/ui/button";
 import { useAuth } from "@/components/AuthProvider";
 import { useExtensions } from "@/ExtensionsContext";
 import { cn } from "@/lib/utils";
@@ -30,6 +31,12 @@ export interface NavMenuProps {
   instant?: boolean;
   /** Overlay only. */
   handlers?: NavMenuController["menuHandlers"];
+  /** Overlay only: a tap opened it, so it offers the pin. */
+  openedByTap?: boolean;
+  /** Overlay only: what "Pin menu" does. */
+  onPin?: () => void;
+  /** Rail only: docked and live (the default), or collapsed to nothing and inert. */
+  pinned?: boolean;
   /** The drawer puts the org pill here. */
   header?: ReactNode;
   onNavigate?: () => void;
@@ -38,11 +45,21 @@ export interface NavMenuProps {
 const VARIANT_CLASS: Record<NavMenuVariant, string> = {
   overlay:
     "absolute left-2 top-full z-40 w-[210px] rounded-xl bg-popover p-2 text-popover-foreground shadow-overlay motion-nav max-h-[calc(100dvh-3.5rem)] overflow-y-auto",
-  rail: "flex w-[210px] shrink-0 flex-col overflow-y-auto px-2 pb-2",
+  rail: "shrink-0 overflow-hidden motion-rail",
   drawer: "flex h-full flex-col overflow-y-auto p-3",
 };
 
-export default function NavMenu({ variant, open = false, instant = false, handlers, header, onNavigate }: NavMenuProps) {
+export default function NavMenu({
+  variant,
+  open = false,
+  instant = false,
+  handlers,
+  openedByTap = false,
+  onPin,
+  pinned = true,
+  header,
+  onNavigate,
+}: NavMenuProps) {
   const { data: countData } = usePendingGatesCount();
   const pendingCount = countData?.count ?? 0;
   const { actingAsPlatformAdmin, organizationId } = useAuth();
@@ -57,20 +74,13 @@ export default function NavMenu({ variant, open = false, instant = false, handle
     .filter((entry): entry is { item: NavItem; href: string } => entry.href != null);
 
   const overlay = variant === "overlay";
-  const docked = variant !== "overlay";
+  const rail = variant === "rail";
+  const docked = !overlay;
+  // The collapsed rail stays mounted, so the id and every test id belong to whichever nav is live.
+  const live = rail ? pinned : true;
 
-  return (
-    <nav
-      id={NAV_MENU_ID}
-      data-testid="app-nav"
-      aria-label="Main"
-      data-variant={variant}
-      data-open={overlay && open ? "" : undefined}
-      data-instant={overlay && instant ? "" : undefined}
-      inert={overlay && !open}
-      className={VARIANT_CLASS[variant]}
-      {...(overlay ? handlers : undefined)}
-    >
+  const body = (
+    <>
       {header && <div className="mb-3 flex">{header}</div>}
       <ul className="flex flex-col gap-0.5">
         {visibleItems.map(({ item: { label, icon: Icon, showBadge, shortcutHint, testId }, href }, index) => {
@@ -81,7 +91,7 @@ export default function NavMenu({ variant, open = false, instant = false, handle
                 to={href}
                 data-slot="nav-item"
                 style={{ "--nav-i": index } as CSSProperties}
-                data-testid={testId ?? `nav-${label.toLowerCase()}`}
+                data-testid={live ? (testId ?? `nav-${label.toLowerCase()}`) : undefined}
                 onClick={() => onNavigate?.()}
                 className={({ isActive }) =>
                   cn(
@@ -99,7 +109,7 @@ export default function NavMenu({ variant, open = false, instant = false, handle
                     {label}
                     {showCount && (
                       <span
-                        data-testid="nav-approvals-badge"
+                        data-testid={live ? "nav-approvals-badge" : undefined}
                         className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-tint-status-warning px-1.5 text-[11px] font-semibold text-foreground"
                       >
                         {pendingCount}
@@ -125,7 +135,7 @@ export default function NavMenu({ variant, open = false, instant = false, handle
       </ul>
       {(showSaaSNudge ?? true) && (
         <a
-          data-testid="sidebar-saas-nudge"
+          data-testid={live ? "sidebar-saas-nudge" : undefined}
           href="https://choruskube.com/?utm_source=oss&utm_medium=webui&utm_campaign=sidebar-nudge"
           target="_blank"
           rel="noopener noreferrer"
@@ -138,6 +148,29 @@ export default function NavMenu({ variant, open = false, instant = false, handle
           Need multi-user + K8s? Try ChorusKube Cloud →
         </a>
       )}
+      {overlay && openedByTap && (
+        <Button type="button" variant="ghost" size="sm" className="mt-1 w-full justify-start" onClick={onPin}>
+          Pin menu
+        </Button>
+      )}
+    </>
+  );
+
+  return (
+    <nav
+      id={live ? NAV_MENU_ID : undefined}
+      data-testid={live ? "app-nav" : "app-nav-rail"}
+      aria-label="Main"
+      aria-hidden={rail && !pinned ? true : undefined}
+      data-variant={variant}
+      data-open={overlay && open ? "" : undefined}
+      data-instant={overlay && instant ? "" : undefined}
+      data-pinned={rail && pinned ? "" : undefined}
+      inert={overlay ? !open : rail && !pinned}
+      className={VARIANT_CLASS[variant]}
+      {...(overlay ? handlers : undefined)}
+    >
+      {rail ? <div className="flex h-full w-[210px] flex-col overflow-y-auto px-2 pb-2">{body}</div> : body}
     </nav>
   );
 }

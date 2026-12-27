@@ -196,13 +196,54 @@ describe("NavMenu", () => {
       expect(nav).not.toHaveAttribute("inert");
     });
 
-    it("the rail has no motion and no fill", () => {
-      renderWithProviders(<NavMenu variant="rail" />);
+    it("the rail slides on motion-rail and has no fill; pinned it is the live landmark", () => {
+      renderWithProviders(<NavMenu variant="rail" pinned />);
 
       const nav = screen.getByTestId("app-nav");
+      expect(nav).toHaveClass("motion-rail", "overflow-hidden");
       expect(nav).not.toHaveClass("motion-nav");
       expect(nav).not.toHaveClass("bg-popover");
+      expect(nav).toHaveAttribute("data-pinned");
+      expect(nav).toHaveAttribute("id", "app-nav");
       expect(nav).not.toHaveAttribute("inert");
+      expect(nav).not.toHaveAttribute("aria-hidden");
+    });
+
+    it("unpinned, the rail stays mounted but is inert, aria-hidden and without the landmark's id and test id", () => {
+      renderWithProviders(<NavMenu variant="rail" pinned={false} />);
+
+      const nav = screen.getByTestId("app-nav-rail");
+      expect(nav).toHaveAttribute("data-variant", "rail");
+      expect(nav).toHaveClass("motion-rail");
+      expect(nav).toHaveAttribute("inert");
+      expect(nav).toHaveAttribute("aria-hidden", "true");
+      expect(nav).not.toHaveAttribute("data-pinned");
+      expect(nav).not.toHaveAttribute("id");
+      expect(screen.queryByTestId("app-nav")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("nav-runs")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("sidebar-saas-nudge")).not.toBeInTheDocument();
+    });
+
+    it("the rail keeps its list at 210px inside, so narrowing does not reflow it", () => {
+      renderWithProviders(<NavMenu variant="rail" pinned />);
+
+      const list = screen.getByRole("list");
+      expect(list.parentElement).toHaveClass("w-[210px]");
+      expect(list.parentElement?.parentElement).toBe(screen.getByTestId("app-nav"));
+    });
+
+    it("the Pin menu button shows only while openedByTap, and pins", async () => {
+      const user = userEvent.setup();
+      const onPin = vi.fn();
+      const { rerender } = renderWithProviders(<NavMenu variant="overlay" open onPin={onPin} />);
+      expect(screen.queryByRole("button", { name: "Pin menu" })).not.toBeInTheDocument();
+
+      rerender(<NavMenu variant="overlay" open openedByTap onPin={onPin} />);
+      await user.click(screen.getByRole("button", { name: "Pin menu" }));
+      expect(onPin).toHaveBeenCalledTimes(1);
+
+      rerender(<NavMenu variant="rail" pinned openedByTap onPin={onPin} />);
+      expect(screen.queryByRole("button", { name: "Pin menu" })).not.toBeInTheDocument();
     });
 
     it("the drawer has no fill of its own and renders its header", () => {

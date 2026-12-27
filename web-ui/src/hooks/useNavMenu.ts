@@ -13,14 +13,20 @@ export interface NavMenuController {
   open: boolean;
   /** The last close was keyboard- or route-driven: no transition. */
   instant: boolean;
+  /** A touch or pen tap on the trigger holds the overlay open; the overlay then offers a pin button. */
+  openedByTap: boolean;
   triggerRef: RefObject<HTMLButtonElement | null>;
   togglePin(): void;
   /** Close at once, as a click on a link inside the overlay does. */
   close(): void;
-  triggerHandlers: Pick<DOMAttributes<HTMLElement>, "onPointerEnter" | "onPointerLeave">;
+  /** The click decides between a tap-open and a pin; a mouse or the keyboard pins. */
+  triggerHandlers: Pick<
+    DOMAttributes<HTMLElement>,
+    "onPointerEnter" | "onPointerLeave" | "onPointerDown" | "onClick"
+  >;
   menuHandlers: Pick<
     DOMAttributes<HTMLElement>,
-    "onPointerEnter" | "onPointerLeave" | "onFocus" | "onBlur"
+    "onPointerEnter" | "onPointerLeave" | "onPointerDown" | "onFocus" | "onBlur"
   >;
 }
 
@@ -39,14 +45,19 @@ export function useNavMenu(): NavMenuController {
   const [pinned, setPinned] = useState(readPinned);
   const [hovering, setHovering] = useState(false);
   const [focusWithin, setFocusWithin] = useState(false);
+  const [tapOpen, setTapOpen] = useState(false);
   const [instant, setInstant] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Handlers read these between renders, so they mirror the state they sit beside.
   const hoveringRef = useRef(false);
   const focusWithinRef = useRef(false);
+  // A click carries no pointer type, so the trigger's pointerdown leaves it here; a keyboard click has none.
+  const lastPointerTypeRef = useRef<string | null>(null);
+  // Set by a pointerdown on the menu or trigger so the document listener can tell it from an outside one.
+  const insideDownRef = useRef(false);
 
-  const open = !pinned && (hovering || focusWithin);
+  const open = !pinned && (hovering || focusWithin || tapOpen);
   const openRef = useRef(open);
   useEffect(() => {
     openRef.current = open;
@@ -73,6 +84,7 @@ export function useNavMenu(): NavMenuController {
     cancelTimer();
     setHover(false);
     setFocus(false);
+    setTapOpen(false);
     setInstant(true);
   }, [cancelTimer, setHover, setFocus]);
 
@@ -108,8 +120,10 @@ export function useNavMenu(): NavMenuController {
   const onBlur = useCallback(
     (e: React.FocusEvent<HTMLElement>) => {
       if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;
+      // Only a blur that ends a focus hold closes at once; an outside tap already released it.
+      const held = focusWithinRef.current;
       setFocus(false);
-      if (!hoveringRef.current) setInstant(true);
+      if (held && !hoveringRef.current) setInstant(true);
     },
     [setFocus],
   );
@@ -145,14 +159,60 @@ export function useNavMenu(): NavMenuController {
     close();
   }, [pinned, close]);
 
+  const onPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    lastPointerTypeRef.current = e.pointerType;
+    insideDownRef.current = true;
+  }, []);
+
+  const onMenuPointerDown = useCallback(() => {
+    insideDownRef.current = true;
+  }, []);
+
+  const onTriggerClick = useCallback(() => {
+    const type = lastPointerTypeRef.current;
+    lastPointerTypeRef.current = null;
+    const tapped = type === "touch" || type === "pen";
+    if (!tapped || pinned) {
+      togglePin();
+      return;
+    }
+    if (tapOpen) {
+      setTapOpen(false);
+      setFocus(false);
+    } else {
+      setTapOpen(true);
+    }
+    setInstant(false);
+  }, [pinned, tapOpen, togglePin, setFocus]);
+
+  // The menu and trigger handlers run before this document listener, so a pointerdown on either has
+  // already raised the flag; anything else is outside and closes with the exit transition.
+  useEffect(() => {
+    if (!tapOpen) return;
+    // The opening tap's own pointerdown ran before this listener existed and left its flag raised.
+    insideDownRef.current = false;
+    const onPointerDownAnywhere = () => {
+      if (insideDownRef.current) {
+        insideDownRef.current = false;
+        return;
+      }
+      setTapOpen(false);
+      setFocus(false);
+      setInstant(false);
+    };
+    document.addEventListener("pointerdown", onPointerDownAnywhere);
+    return () => document.removeEventListener("pointerdown", onPointerDownAnywhere);
+  }, [tapOpen, setFocus]);
+
   return {
     pinned,
     open,
     instant,
+    openedByTap: open && tapOpen,
     triggerRef,
     togglePin,
     close,
-    triggerHandlers: { onPointerEnter, onPointerLeave },
-    menuHandlers: { onPointerEnter, onPointerLeave, onFocus, onBlur },
+    triggerHandlers: { onPointerEnter, onPointerLeave, onPointerDown, onClick: onTriggerClick },
+    menuHandlers: { onPointerEnter, onPointerLeave, onPointerDown: onMenuPointerDown, onFocus, onBlur },
   };
 }

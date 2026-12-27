@@ -21,7 +21,6 @@ function Harness() {
         data-testid="trigger"
         ref={nav.triggerRef}
         {...nav.triggerHandlers}
-        onClick={nav.togglePin}
       >
         menu
       </button>
@@ -44,6 +43,12 @@ function Harness() {
     </div>
   );
 }
+
+const touch = { pointerType: "touch" };
+const tap = (el: HTMLElement, pointer: { pointerType: string } = touch) => {
+  fireEvent.pointerDown(el, pointer);
+  fireEvent.click(el);
+};
 
 const isOpen = () => screen.getByTestId("menu").hasAttribute("data-open");
 const isInstant = () => screen.getByTestId("menu").hasAttribute("data-instant");
@@ -84,7 +89,7 @@ describe("useNavMenu", () => {
     expect(isOpen()).toBe(true);
   });
 
-  it("a touch or pen pointer never opens it", () => {
+  it("a touch or pen pointer entering never opens it; only a tap does", () => {
     renderWithProviders(<Harness />);
     fireEvent.pointerEnter(screen.getByTestId("trigger"), { pointerType: "touch" });
     expect(isOpen()).toBe(false);
@@ -127,6 +132,104 @@ describe("useNavMenu", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(isOpen()).toBe(false);
     expect(screen.getByTestId("elsewhere")).toHaveFocus();
+  });
+
+  it("a touch tap opens the menu with its transition and does not pin", () => {
+    renderWithProviders(<Harness />);
+    tap(screen.getByTestId("trigger"));
+    expect(isOpen()).toBe(true);
+    expect(isInstant()).toBe(false);
+    expect(latest.openedByTap).toBe(true);
+    expect(latest.pinned).toBe(false);
+    expect(localStorage.getItem(NAV_PIN_STORAGE_KEY)).toBe("false");
+  });
+
+  it("a pen tap opens it too", () => {
+    renderWithProviders(<Harness />);
+    tap(screen.getByTestId("trigger"), { pointerType: "pen" });
+    expect(isOpen()).toBe(true);
+    expect(latest.pinned).toBe(false);
+  });
+
+  it("a second tap on the trigger closes it with the exit transition", () => {
+    renderWithProviders(<Harness />);
+    tap(screen.getByTestId("trigger"));
+    tap(screen.getByTestId("trigger"));
+    expect(isOpen()).toBe(false);
+    expect(isInstant()).toBe(false);
+    expect(latest.openedByTap).toBe(false);
+  });
+
+  it("a pointerdown outside closes a tap-opened menu without instant", () => {
+    renderWithProviders(<Harness />);
+    tap(screen.getByTestId("trigger"));
+    fireEvent.pointerDown(document.body, touch);
+    expect(isOpen()).toBe(false);
+    expect(isInstant()).toBe(false);
+  });
+
+  it("an outside tap closes it with the exit transition even when focus was inside and then blurs", () => {
+    renderWithProviders(<Harness />);
+    tap(screen.getByTestId("trigger"));
+    act(() => screen.getByTestId("link-a").focus());
+    fireEvent.pointerDown(document.body, touch);
+    act(() => screen.getByTestId("link-a").blur());
+    expect(isOpen()).toBe(false);
+    expect(isInstant()).toBe(false);
+  });
+
+  it("a pointerdown inside the menu keeps a tap-opened menu open", () => {
+    renderWithProviders(<Harness />);
+    tap(screen.getByTestId("trigger"));
+    fireEvent.pointerDown(screen.getByTestId("link-a"), touch);
+    expect(isOpen()).toBe(true);
+  });
+
+  it("Escape and a route change close a tap-opened menu at once", () => {
+    renderWithProviders(<Harness />);
+    tap(screen.getByTestId("trigger"));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(isOpen()).toBe(false);
+    expect(isInstant()).toBe(true);
+    tap(screen.getByTestId("trigger"));
+    expect(isOpen()).toBe(true);
+    expect(isInstant()).toBe(false);
+    fireEvent.click(screen.getByTestId("elsewhere"));
+    expect(isOpen()).toBe(false);
+    expect(isInstant()).toBe(true);
+  });
+
+  it("pinning from a tap-opened menu pins and closes the overlay", () => {
+    renderWithProviders(<Harness />);
+    tap(screen.getByTestId("trigger"));
+    act(() => latest.togglePin());
+    expect(latest.pinned).toBe(true);
+    expect(latest.openedByTap).toBe(false);
+    expect(isOpen()).toBe(false);
+  });
+
+  it("a mouse click still pins", () => {
+    renderWithProviders(<Harness />);
+    tap(screen.getByTestId("trigger"), mouse);
+    expect(latest.pinned).toBe(true);
+    expect(latest.openedByTap).toBe(false);
+  });
+
+  it("a keyboard click still pins, even after an earlier tap", () => {
+    renderWithProviders(<Harness />);
+    tap(screen.getByTestId("trigger"));
+    tap(screen.getByTestId("trigger"));
+    fireEvent.click(screen.getByTestId("trigger"));
+    expect(latest.pinned).toBe(true);
+    expect(isOpen()).toBe(false);
+  });
+
+  it("a tap while pinned unpins", () => {
+    localStorage.setItem(NAV_PIN_STORAGE_KEY, "true");
+    renderWithProviders(<Harness />);
+    tap(screen.getByTestId("trigger"));
+    expect(latest.pinned).toBe(false);
+    expect(isOpen()).toBe(false);
   });
 
   it("togglePin pins, persists, and stops the hover menu", () => {
