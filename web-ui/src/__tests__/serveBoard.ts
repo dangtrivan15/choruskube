@@ -1,7 +1,7 @@
-import type { PageResponse } from "@/lib/types";
+import type { PageResponse, SortParam } from "@/lib/types";
 
 type GetPage = {
-  mockImplementation(fn: (path: string, pagination?: { page?: number; size?: number; sort?: { field: string; direction: string } | null }) => Promise<unknown>): unknown;
+  mockImplementation(fn: (path: string, pagination?: { page?: number; size?: number; sort?: SortParam | SortParam[] | null }) => Promise<unknown>): unknown;
 };
 
 type BoardItem = { id: string; updatedAt?: string; stage?: string; status?: string; progress?: { totalTasks: number; doneTasks: number } };
@@ -32,7 +32,7 @@ export function serveBoard<T extends BoardItem>(
       .filter((item) => (lane ? laneOf(item) === lane : status ? item.status === status : true))
       .filter((item) => !ready || !options.isReady || options.isReady(item));
     // Newest change first, as the server orders a column the board asks to sort by updatedAt.
-    if (pagination?.sort?.field === "updatedAt") {
+    if ([pagination?.sort ?? []].flat()[0]?.field === "updatedAt") {
       inColumn.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
     }
     const size = pagination?.size ?? 20;

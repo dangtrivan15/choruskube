@@ -15,16 +15,14 @@ import java.util.UUID;
 import org.springframework.data.jpa.domain.Specification;
 
 /**
- * Filters Epics or Stories to one board column. An item is in {@code done} when it has at least
- * one Task, no Task of it has a status other than {@code done}, and its stage is not
- * {@code rolled_out}. That is {@code RollupCalculator}'s {@code doneTasks == totalTasks} over the
- * same Task rows, so the two must change together.
+ * The lane rule: {@code RollupCalculator} counts the same Task rows and the client's
+ * {@code boardLane} reads those counts, so a change here changes both.
  */
 public final class BoardLaneSpecifications {
 
     private BoardLaneSpecifications() {}
 
-    /** Adds to {@code tasks} the condition that it belongs to {@code item}. */
+    /** Adds to {@code task} the condition that it belongs to {@code item}. */
     @FunctionalInterface
     public interface TaskOwnership<T> {
         Predicate owns(Root<T> item, Root<Task> task, AbstractQuery<?> parent, CriteriaBuilder cb);

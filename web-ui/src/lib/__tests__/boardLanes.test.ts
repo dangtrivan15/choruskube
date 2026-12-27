@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   boardDrop,
+  boardLane,
   readyToRollOut,
   tasksAllDone,
   type BoardLane,
@@ -40,6 +41,20 @@ describe("readyToRollOut", () => {
 
   it.each(cases)("is $expected for $name", ({ stage, progress: p, expected }) => {
     expect(readyToRollOut(stage, p)).toBe(expected);
+  });
+});
+
+describe("boardLane", () => {
+  it.each<[string, BoardStage, WorkItemProgress, BoardLane]>([
+    ["an empty item is not done", "in_progress", progress(0, 0), "in_progress"],
+    ["all done in backlog is done", "backlog", progress(2, 2), "done"],
+    ["all done and in progress is done", "in_progress", progress(2, 2), "done"],
+    ["all done and rolled out is rolled_out", "rolled_out", progress(2, 2), "rolled_out"],
+    ["partly done keeps its stage", "backlog", progress(2, 1), "backlog"],
+    ["partly done in progress keeps its stage", "in_progress", progress(2, 1), "in_progress"],
+    ["partly done and rolled out keeps its stage", "rolled_out", progress(2, 1), "rolled_out"],
+  ])("%s", (_name, stage, p, lane) => {
+    expect(boardLane(stage, p)).toBe(lane);
   });
 });
 

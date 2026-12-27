@@ -325,7 +325,7 @@ describe("TaskBoardPage columns page on their own", () => {
     await user.click(screen.getByTestId("board-column-more-done"));
 
     await waitFor(() => expect(cards("done")).toHaveLength(51));
-    expect(mockApi.getPage).toHaveBeenCalledWith("/tasks?status=done", { page: 1, size: 50, sort: { field: "updatedAt", direction: "desc" } });
+    expect(mockApi.getPage).toHaveBeenCalledWith("/tasks?status=done", { page: 1, size: 50, sort: [{ field: "updatedAt", direction: "desc" }, { field: "id", direction: "desc" }] });
   });
 
   it("exactly 50 shows no Show more", async () => {

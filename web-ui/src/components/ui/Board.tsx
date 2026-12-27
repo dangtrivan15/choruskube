@@ -133,6 +133,7 @@ export function BoardColumn({ id, title, count, caption, disabled, emptyTitle, m
             variant="ghost"
             size="sm"
             data-testid={`board-column-more-${id}`}
+            aria-label={`Show ${more.count} more in ${title}`}
             disabled={more.loading}
             onClick={more.onShow}
           >

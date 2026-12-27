@@ -847,7 +847,7 @@ describe("RoadmapBoardPage columns page on their own", () => {
     await waitFor(() => expect(cards("backlog")).toHaveLength(51));
     expect(screen.queryByTestId("board-column-more-backlog")).not.toBeInTheDocument();
     expect(screen.getByTestId("board-column-count-backlog")).toHaveTextContent("51");
-    expect(mockApi.getPage).toHaveBeenCalledWith("/epics?lane=backlog", { page: 1, size: 50, sort: { field: "updatedAt", direction: "desc" } });
+    expect(mockApi.getPage).toHaveBeenCalledWith("/epics?lane=backlog", { page: 1, size: 50, sort: [{ field: "updatedAt", direction: "desc" }, { field: "id", direction: "desc" }] });
   });
 
   it("a card that came in on page 2 moves to its new column at once, and a refusal puts it back", async () => {
@@ -887,7 +887,7 @@ describe("RoadmapBoardPage columns page on their own", () => {
 
     await waitFor(() => {
       for (const lane of ["backlog", "in_progress", "done", "rolled_out"]) {
-        expect(mockApi.getPage).toHaveBeenCalledWith(`/epics?lane=${lane}&readiness=READY`, { page: 0, size: 50, sort: { field: "updatedAt", direction: "desc" } });
+        expect(mockApi.getPage).toHaveBeenCalledWith(`/epics?lane=${lane}&readiness=READY`, { page: 0, size: 50, sort: [{ field: "updatedAt", direction: "desc" }, { field: "id", direction: "desc" }] });
       }
     });
   });

@@ -7,9 +7,14 @@ import {
 } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { ListStatus } from "@/components/ui/ListState";
-import type { PageResponse } from "@/lib/types";
+import type { PageResponse, SortParam } from "@/lib/types";
 
 export const BOARD_COLUMN_PAGE_SIZE = 50;
+
+const BOARD_COLUMN_SORT: SortParam[] = [
+  { field: "updatedAt", direction: "desc" },
+  { field: "id", direction: "desc" },
+];
 
 /** The list an item belongs to; also the first segment of every column's key. */
 export type BoardKind = "epics" | "stories" | "tasks";
@@ -45,8 +50,8 @@ export function useBoardColumn<T extends { id: string }>(
         page: pageParam,
         size: BOARD_COLUMN_PAGE_SIZE,
         // A moved card is written to the top of its column; the same order keeps it there after
-        // the refetch.
-        sort: { field: "updatedAt", direction: "desc" },
+        // the refetch. `updatedAt` ties, so `id` keeps offset pages from repeating or skipping a card.
+        sort: BOARD_COLUMN_SORT,
       }),
     initialPageParam: 0,
     // The first page's count is the one `total` reports, so "more to show" never disagrees with it.
@@ -150,11 +155,9 @@ function sameFilters(a: QueryKey, b: QueryKey) {
 }
 
 /**
- * Moves a card to the top of its new column's first page in every loaded copy of the board, and
- * takes it out of the column it came from, adjusting both totals. `moved` returns the card as it
- * will be after the write and `columnOf` names the column that card belongs in, which is not
- * always the stage written: a finished card moved out of Rolled Out is in Done. Each filtered copy
- * moves on its own, so a card never lands in a copy it was not in.
+ * Moves a card to the top of its new column in every loaded copy of the board and adjusts both
+ * totals. `columnOf` names where the moved card belongs, which is not always the stage written:
+ * a finished card moved out of Rolled Out is in Done.
  */
 export async function moveBoardItem<T extends { id: string }>(
   queryClient: QueryClient,

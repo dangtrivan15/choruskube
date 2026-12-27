@@ -117,8 +117,8 @@ function buildPageParams(params?: PaginationParams): string {
   const parts: string[] = [];
   if (params.page != null) parts.push(`page=${params.page}`);
   if (params.size != null) parts.push(`size=${params.size}`);
-  if (params.sort) {
-    parts.push(`sort=${params.sort.field},${params.sort.direction}`);
+  for (const sort of [params.sort ?? []].flat()) {
+    parts.push(`sort=${sort.field},${sort.direction}`);
   }
   return parts.length > 0 ? parts.join("&") : "";
 }

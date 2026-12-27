@@ -169,7 +169,38 @@ public class BoardLaneListTest extends SharedContextTest {
     }
 
     @Test
+    void epics_pagingThroughRowsWithOneUpdatedAt_returnsEveryRowOnce() throws Exception {
+        GitRepo repo = repo("https://github.com/test/lane-ties-" + UUID.randomUUID() + ".git");
+        Set<UUID> expected = new HashSet<>();
+        for (int i = 0; i < 25; i++) expected.add(epic(repo, "TieBreak " + i).id());
+        entityManager.flush();
+        entityManager.clear();
+        jdbc.update("UPDATE epic SET updated_at = ?::timestamptz WHERE title LIKE 'TieBreak %'", LONG_AGO);
+
+        List<UUID> seen = new java.util.ArrayList<>();
+        for (int p = 0; p < 13; p++) {
+            var req = get("/api/v1/epics")
+                    .param("title", "TieBreak")
+                    .param("size", "2")
+                    .param("page", String.valueOf(p))
+                    .param("sort", SORT_KEYS);
+            seen.addAll(ids(objectMapper.readTree(mockMvc.perform(req)
+                    .andExpect(status().isOk())
+                    .andReturn()
+                    .getResponse()
+                    .getContentAsString())));
+        }
+
+        assertThat(seen).hasSize(25).doesNotHaveDuplicates();
+        assertThat(new HashSet<>(seen)).isEqualTo(expected);
+    }
+
+    @Test
     void stories_totalAndPagesCountOnlyTheLane() throws Exception {
+        // Stories have no title filter, so the fixture is measured against what the lane held before it.
+        int before = page("/api/v1/stories", "lane", "done", "size", "1")
+                .get("totalElements")
+                .asInt();
         EpicResponse epic = makeEpic("https://github.com/test/lane-stories-page.git", "Lane Pages");
         story(epic.id(), "empty", WorkItemStatus.backlog);
         story(epic.id(), "doneA", WorkItemStatus.in_progress, "done");
@@ -178,13 +209,15 @@ public class BoardLaneListTest extends SharedContextTest {
         story(epic.id(), "rolledOut", WorkItemStatus.rolled_out, "done");
 
         JsonNode first = page("/api/v1/stories", "lane", "done", "size", "1", "page", "0");
-        assertThat(first.get("totalElements").asInt()).isEqualTo(2);
+        assertThat(first.get("totalElements").asInt()).isEqualTo(before + 2);
         assertThat(first.get("content")).hasSize(1);
 
         JsonNode second = page("/api/v1/stories", "lane", "done", "size", "1", "page", "1");
-        assertThat(second.get("totalElements").asInt()).isEqualTo(2);
+        assertThat(second.get("totalElements").asInt()).isEqualTo(before + 2);
         assertThat(second.get("content")).hasSize(1);
     }
+
+    private static final String[] SORT_KEYS = {"updatedAt,desc", "id,desc"};
 
     private static final List<WorkItemStatus> STAGES =
             List.of(WorkItemStatus.backlog, WorkItemStatus.in_progress, WorkItemStatus.rolled_out);

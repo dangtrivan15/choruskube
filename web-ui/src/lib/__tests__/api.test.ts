@@ -26,6 +26,23 @@ describe("api", () => {
     });
   }
 
+  describe("getPage sort", () => {
+    it("sends one sort parameter per key, in order", async () => {
+      mockFetch(200, {});
+      await api.getPage("/epics?lane=backlog", {
+        page: 1,
+        size: 50,
+        sort: [
+          { field: "updatedAt", direction: "desc" },
+          { field: "id", direction: "desc" },
+        ],
+      });
+      expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0]).toMatch(
+        /\/epics\?lane=backlog&page=1&size=50&sort=updatedAt,desc&sort=id,desc$/,
+      );
+    });
+  });
+
   describe("impersonation header", () => {
     it("does not send X-Impersonate-Org-Id when no impersonation is active", async () => {
       vi.mocked(getImpersonation).mockReturnValue(null);

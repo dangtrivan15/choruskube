@@ -16,16 +16,21 @@ never stored, and it would return a finished item under its stored stage.
 `rolled_out`.** It combines with every other filter, and an unknown value answers 400. `stage` on
 Stories keeps its meaning.
 
-**The server applies the same rule the board did.** `done` is an item whose stage is not
-`rolled_out`, with at least one Task and no Task whose status is anything but `done`; an Epic's
-Tasks are those of all its Stories. `backlog` and `in_progress` are that stage and not done;
-`rolled_out` is that stage. This is `doneTasks == totalTasks` over `progress`, evaluated in SQL
-by `BoardLaneSpecifications`, so the filter and the counts on each card cannot disagree. The rule
-stays in two places, that class and `RollupCalculator`, and they change together.
+**The server's lane filter is the rule.** `done` is an item whose stage is not `rolled_out`, with
+at least one Task and no Task whose status is anything but `done`; an Epic's Tasks are those of
+all its Stories. `backlog` and `in_progress` are that stage and not done; `rolled_out` is that
+stage. `BoardLaneSpecifications` evaluates it in SQL.
 
-The client applies the same rule only to place a card the person just moved before the server
-answers (`boardLane`); the server's lane is what a refetch shows. Columns list the most recently
-changed first (`updatedAt`, newest first), so a moved card stays in view after the refetch.
+`RollupCalculator` does not hold the rule; it counts the Tasks the client's `boardLane` reads
+(`doneTasks == totalTasks` over `progress`). The client applies `boardLane` only to place a card
+the person just moved before the server answers; a refetch shows the server's lane. Columns list
+the most recently changed first (`updatedAt`, then `id` to break ties so pages never repeat or
+skip a card), so a moved card stays in view after the refetch.
+
+The copies are kept in step by tests, not by construction. `BoardLaneListTest` asserts, for
+every Task status, that the server's lane equals the lane derived from the response's own
+`progress`; `boardLanes.test.ts` pins `boardLane` against the same cases. A change to one
+changes all three: `BoardLaneSpecifications`, `RollupCalculator.compute` and `boardLane`.
 
 This extends the earlier decision and does not supersede it: Done is still derived, never
 stored, and moving to Rolled Out is still a person's.

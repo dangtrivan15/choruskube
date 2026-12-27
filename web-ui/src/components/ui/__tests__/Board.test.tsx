@@ -51,6 +51,15 @@ describe("BoardColumn", () => {
     expect(screen.queryByTestId("board-column-empty-in_progress")).not.toBeInTheDocument();
   });
 
+  it("names the column in its Show more button, so two columns' buttons differ", () => {
+    render(
+      <BoardColumn id="backlog" title="Backlog" count={100} emptyTitle="No tasks" more={{ count: 50, loading: false, onShow: vi.fn() }}>
+        <div>card</div>
+      </BoardColumn>,
+    );
+    expect(screen.getByRole("button", { name: "Show 50 more in Backlog" })).toBeInTheDocument();
+  });
+
   it("shows the empty title when the count is 0", () => {
     render(<BoardColumn id="backlog" title="Backlog" count={0} emptyTitle="No epics" />);
     expect(screen.getByTestId("board-column-empty-backlog")).toHaveTextContent("No epics");
