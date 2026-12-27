@@ -1,6 +1,6 @@
 # Pages enter with a rise, and the run page leads with its run
 
-**Status:** current; extends [2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md](2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md), [2026-12-24---02-pages-compose-shared-blocks.md](2026-12-24---02-pages-compose-shared-blocks.md) and [2026-12-24---05-the-frame-is-a-top-bar-over-one-sheet.md](2026-12-24---05-the-frame-is-a-top-bar-over-one-sheet.md), and supersedes the summary strip, the docked panel and the one-line run title of [2026-10-08---05-run-detail-responsive-layout.md](2026-10-08---05-run-detail-responsive-layout.md)
+**Status:** current; extends [2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md](2026-12-24---01-palette-e-flat-tiers-and-lively-motion.md), [2026-12-24---02-pages-compose-shared-blocks.md](2026-12-24---02-pages-compose-shared-blocks.md) and [2026-12-24---05-the-frame-is-a-top-bar-over-one-sheet.md](2026-12-24---05-the-frame-is-a-top-bar-over-one-sheet.md), and supersedes the summary strip, the docked panel and the one-line run title of [2026-10-08---05-run-detail-responsive-layout.md](2026-10-08---05-run-detail-responsive-layout.md); its meta line of facts and its banner shown beside a Review button on the same node are superseded by [2026-12-27---04-the-run-page-says-each-fact-once.md](2026-12-27---04-the-run-page-says-each-fact-once.md)
 
 ## Context
 

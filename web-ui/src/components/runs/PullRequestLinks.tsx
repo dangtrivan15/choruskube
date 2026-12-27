@@ -22,7 +22,8 @@ interface PullRequestLinksProps {
   pullRequests: RunPullRequestResponse[];
   /**
    * `"list"` (default) is a block with a heading and a companion-count footer. `"inline"`
-   * is a bare run of chips for the run header's meta line, with no heading or footer.
+   * is a bare run of chips for the run header's meta line: the repo and an arrow, named by the full title,
+   * with no heading, footer or state badge.
    */
   variant?: "list" | "inline";
 }
@@ -70,11 +71,11 @@ export default function PullRequestLinks({ pullRequests, variant = "list" }: Pul
                   : "w-full max-w-full px-2.5 py-1.5 text-sm sm:w-auto sm:max-w-md",
               )}
             >
-              <span className="max-w-[40%] shrink-0 truncate font-mono text-muted-foreground">
+              <span className={cn("truncate font-mono text-muted-foreground", !isInline && "max-w-[40%] shrink-0")}>
                 {pr.repoName ?? "repo"}
               </span>
-              <span className="min-w-0 flex-1 truncate">{label}</span>
-              {status !== "unknown" && (
+              {!isInline && <span className="min-w-0 flex-1 truncate">{label}</span>}
+              {!isInline && status !== "unknown" && (
                 <Badge
                   data-testid="pull-request-state"
                   className={STATUS_BADGE_CLASS[status]}

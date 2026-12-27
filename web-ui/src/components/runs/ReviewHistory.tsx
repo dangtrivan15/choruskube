@@ -41,6 +41,7 @@ interface ReviewHistoryProps {
 
 export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) {
   const [isExpanded, setIsExpanded] = useState(true);
+  const [showEarlier, setShowEarlier] = useState(false);
   const [selectedReview, setSelectedReview] =
     useState<ReviewHistoryResponse | null>(null);
   const historyQuery = useReviewHistory(runId, loopGroup);
@@ -74,6 +75,11 @@ export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) 
     );
   }
 
+  // The API's order is not relied on: the latest entry is the newest by timestamp.
+  const newest = history.reduce((a, b) => (Date.parse(b.timestamp) > Date.parse(a.timestamp) ? b : a));
+  const earlier = history.length - 1;
+  const shown = showEarlier ? history : [newest];
+
   return (
     <div className="space-y-1">
       <SectionHeading as="h3" expanded={isExpanded} onExpandedChange={setIsExpanded}>
@@ -82,7 +88,7 @@ export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) 
 
       {isExpanded && (
         <div className="relative ml-2 overflow-x-hidden border-l pl-4 pt-1">
-          {history.map((review) => {
+          {shown.map((review) => {
             const nodeLabel = getNodeLabel(review);
             const content = getReviewContent(review);
             const showDecision = hasDisplayableDecision(review);
@@ -142,6 +148,18 @@ export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) 
               </div>
             );
           })}
+          {!showEarlier && earlier > 0 && (
+            <Button
+              type="button"
+              variant="link"
+              size="xs"
+              className="h-auto px-0"
+              data-testid="review-history-show-earlier"
+              onClick={() => setShowEarlier(true)}
+            >
+              Show {earlier} earlier {earlier === 1 ? "review" : "reviews"}
+            </Button>
+          )}
         </div>
       )}
 

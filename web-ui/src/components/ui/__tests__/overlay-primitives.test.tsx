@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { Dialog, DialogBody, DialogContent, DialogError, DialogFooter, DialogTitle } from "../dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "../popover";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "../select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../tooltip";
 import BottomSheet from "../BottomSheet";
@@ -67,6 +68,18 @@ describe("overlay primitives sit on the overlay tier", () => {
       </DropdownMenu>
     );
     expectRecipe(document.querySelector('[data-slot="dropdown-menu-content"]'), "motion-popup");
+  });
+
+  it("popover", () => {
+    render(
+      <Popover open>
+        <PopoverTrigger>p</PopoverTrigger>
+        <PopoverContent>body</PopoverContent>
+      </Popover>
+    );
+    const popup = document.querySelector('[data-slot="popover-content"]');
+    expectRecipe(popup, "motion-popup");
+    expect(popup).toHaveAttribute("role", "dialog");
   });
 
   it("select", () => {

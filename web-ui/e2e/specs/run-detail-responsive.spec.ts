@@ -69,7 +69,7 @@ test.describe("Run detail — desktop header", () => {
     expect(await shiftEnter()).toBe("0px");
   });
 
-  test("a waiting gate offers Review in the header and no link in the banner", async ({
+  test("a waiting gate offers Review in the header and no banner", async ({
     runMonitorPage,
     parkedGateRun,
   }) => {
@@ -80,8 +80,9 @@ test.describe("Run detail — desktop header", () => {
     await expect(runMonitorPage.runTitle).toBeVisible({ timeout: 15_000 });
     await expect(runMonitorPage.detailNodeLabel).toHaveAttribute("data-label", "draft");
 
-    await expect(runMonitorPage.attentionBanner).toBeVisible();
-    await expect(runMonitorPage.attentionBanner.getByTestId("run-attention-button")).toHaveCount(0);
+    // The one waiting node is the one Review opens, so the banner would say it twice.
+    await expect(runMonitorPage.reviewButton).toBeVisible();
+    await expect(runMonitorPage.attentionBanner).toHaveCount(0);
     await expect(runMonitorPage.reviewButton).toHaveText("Review Review Gate");
 
     await runMonitorPage.reviewButton.click();

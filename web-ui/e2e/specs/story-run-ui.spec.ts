@@ -81,14 +81,11 @@ test.describe("Story run UI", () => {
       await runMonitorPage.approveGate();
 
       await api.waitForNodeStatus(runId, "build", ["completed"], 300_000);
-      // The set is the kept Task plus the mock Plan's proposed follow-up.
-      await expect(runMonitorPage.storyTasksChip).toHaveText(
-        "Tasks 2 of 2 merged",
-        {
-          timeout: 30_000,
-        },
-      );
-      await runMonitorPage.storyTasksChip.click();
+      // The meta chip shows only while a Task is unmerged, so merged Tasks are read from the panel's
+      // list. The set is the kept Task plus the mock Plan's proposed follow-up.
+      await expect(runMonitorPage.storyTasksChip).toHaveCount(0, { timeout: 30_000 });
+      await runMonitorPage.showStoryTasks();
+      await expect(runMonitorPage.storyTaskRows).toHaveCount(2);
       const row = runMonitorPage.storyTaskRows.filter({ hasText: keep.title });
       await expect(row).toHaveAttribute("data-state", "merged");
       await expect(row.getByTestId("story-task-branch")).toHaveCount(1);
@@ -101,10 +98,11 @@ test.describe("Story run UI", () => {
         `merged in run ${runId.slice(0, 8)}`,
       );
       await page.goto(`/roadmap/epics/${epic.id}/stories/${story.id}`);
-      await expect(roadmapPage.storyRunLive.getByRole("link")).toHaveAttribute(
+      await expect(roadmapPage.storyRunLive).toHaveAttribute(
         "href",
         `/runs/${runId}`,
       );
+      await expect(roadmapPage.storyRunLive).toContainText("2 of 2 merged", { timeout: 15_000 });
       await expect(roadmapPage.storyStartRunButton).toHaveCount(0);
     } finally {
       if (runId) await api.cancelRun(runId).catch(() => {});

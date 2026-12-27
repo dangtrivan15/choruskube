@@ -286,10 +286,12 @@ test.describe("Autopilot", () => {
     const afterStart = await api.getAutopilot();
     await api.updateAutopilot({ maxParallel: Math.max(1, afterStart.inFlight) });
 
-    // The attribution half: this run has an autopilot_id, so the header badges it. A run a
-    // person started carries no badge — covered by RunHeader's unit test.
+    // The attribution half: this run has an autopilot_id, so its Details link the Autopilot. A run a
+    // person started carries no link — covered by RunHeader's unit test.
     await runMonitorPage.goto(run.id);
-    await expect(runMonitorPage.autopilotBadge).toBeVisible();
+    await runMonitorPage.openDetails();
+    await expect(runMonitorPage.autopilotLink).toBeVisible();
+    await runMonitorPage.page.keyboard.press("Escape");
 
     // A cancel is a person's decision, so the Autopilot holds the Story rather than starting it again.
     await api.cancelRun(run.id);

@@ -214,5 +214,15 @@ describe("PullRequestLinks", () => {
       expect(link).toHaveAttribute("rel", "noopener noreferrer");
       expect(link).toHaveClass("max-w-xs");
     });
+
+    it("shows the repo and an arrow, and is named by the full title and state", () => {
+      const pr = makePr({ title: "feat: add user auth", repoName: "backend", state: "open" });
+      renderWithProviders(<PullRequestLinks pullRequests={[pr]} variant="inline" />);
+
+      const link = screen.getByTestId("pull-request-link");
+      expect(link).toHaveTextContent(/^backend$/);
+      expect(link).toHaveAttribute("aria-label", "Open feat: add user auth on GitHub (open)");
+      expect(screen.queryByTestId("pull-request-state")).not.toBeInTheDocument();
+    });
   });
 });

@@ -81,4 +81,24 @@ describe("DagEdge rendering", () => {
     renderEdge({ condition: "failed", kind: "send_back" });
     expect(screen.getByTestId("dag-edge-label")).toHaveClass("italic");
   });
+
+  describe("a loop-back edge the run has not taken", () => {
+    it("has no label, no state glyph and a fainter stroke", () => {
+      renderEdge({ kind: "send_back", state: "not_yet", condition: "failed", quiet: true });
+      expect(screen.queryByTestId("dag-edge-label")).toBeNull();
+      expect(screen.queryByTestId("dag-edge-state")).toBeNull();
+      expect(Number(screen.getByTestId("base-edge").style.opacity)).toBeLessThan(0.3);
+    });
+
+    it("is labelled and drawn as any edge once it is not quiet", () => {
+      renderEdge({ kind: "send_back", state: "arrived", condition: "failed", quiet: false });
+      expect(screen.getByTestId("dag-edge-label")).toHaveTextContent("failed ✓");
+      expect(Number(screen.getByTestId("base-edge").style.opacity)).toBe(0.3);
+    });
+
+    it("a running edge never fades", () => {
+      renderEdge({ kind: "send_back", condition: "failed", quiet: true, isActive: true });
+      expect(screen.getByTestId("base-edge").style.opacity).toBe("1");
+    });
+  });
 });

@@ -16,8 +16,11 @@ export class RunMonitorPage {
   readonly cancelConfirmButton: Locator;
   readonly retryButton: Locator;
   readonly reviewButton: Locator;
-  /** Present only when the Autopilot started this run, absent when a person did. */
-  readonly autopilotBadge: Locator;
+  /** The meta line's button for the facts the line leaves out. */
+  readonly detailsButton: Locator;
+  readonly detailsPopover: Locator;
+  /** In Details, present only when the Autopilot started this run, absent when a person did. */
+  readonly autopilotLink: Locator;
 
   // DAG
   readonly dagContainer: Locator;
@@ -31,7 +34,7 @@ export class RunMonitorPage {
   readonly runInfoSheet: Locator;
   readonly attentionButton: Locator;
   readonly attentionBanner: Locator;
-  /** The meta line's "Request" button, which opens the feature request dialog. */
+  /** Details' "Request" button, which opens the feature request dialog; open Details first. */
   readonly requestButton: Locator;
   readonly actionsMenuTrigger: Locator;
 
@@ -96,7 +99,9 @@ export class RunMonitorPage {
 
     this.runTitle = page.getByTestId("run-header-title");
     this.runStatus = page.getByTestId("run-header-status");
-    this.autopilotBadge = page.getByTestId("autopilot-run-badge");
+    this.detailsButton = page.getByTestId("run-summary-details");
+    this.detailsPopover = page.getByTestId("run-details-popover");
+    this.autopilotLink = this.detailsPopover.getByRole("link", { name: "Autopilot" });
     this.pauseButton = page.getByTestId("run-pause-button");
     this.resumeButton = page.getByTestId("run-resume-button");
     this.cancelButton = page.getByTestId("run-cancel-button");
@@ -191,6 +196,25 @@ export class RunMonitorPage {
     // the label must match too. Works for the docked panel and the sheet alike:
     // `detail-node-label` shows the formatted label and carries the raw one in `data-label`.
     await expect(this.detailNodeLabel).toHaveAttribute("data-label", nodeLabel);
+  }
+
+  async openDetails() {
+    await this.detailsButton.click();
+    await expect(this.detailsPopover).toBeVisible();
+  }
+
+  /** Opens the request dialog through Details, which the dialog's opening closes. */
+  async openRequest() {
+    await this.openDetails();
+    await this.requestButton.click();
+    await expect(this.detailsPopover).toBeHidden();
+  }
+
+  /** Shows the docked panel's empty state, whose Story Tasks list stays after the meta chip goes. */
+  async showStoryTasks() {
+    if (await this.detailPanelClose.isVisible()) await this.detailPanelClose.click();
+    if (await this.detailPanelOpen.isVisible()) await this.detailPanelOpen.click();
+    await expect(this.nodeDetailEmpty).toBeVisible();
   }
 
   /** Waits for the DAG's initial viewport computation (fit/zoom) to have applied. */

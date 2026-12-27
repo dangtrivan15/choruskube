@@ -266,6 +266,14 @@ export default function RunDag({
             effectiveStatus,
             isActive: isRunningEdge,
             isFlowing,
+            quiet:
+              se.kind === "send_back" &&
+              !(
+                everFired.has(se.template_edge_id) ||
+                state === "arrived" ||
+                selectedNodeId === se.source_node_id ||
+                selectedNodeId === se.target_node_id
+              ),
             points: route.points,
             labelPosition: route.label
               ? { x: route.label.x + route.label.width / 2, y: route.label.y + route.label.height / 2 }

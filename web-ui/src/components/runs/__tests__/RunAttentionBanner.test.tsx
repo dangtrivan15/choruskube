@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import RunAttentionBanner from "../RunAttentionBanner";
 import { enterStyle } from "@/lib/motion";
-import type { NodeExecutionResponse, RunResponse } from "@/lib/types";
+import type { GraphSnapshot, NodeExecutionResponse, RunResponse } from "@/lib/types";
 
 function exec(templateNodeId: string, status: string, over: Partial<NodeExecutionResponse> = {}): NodeExecutionResponse {
   return {
@@ -94,20 +94,48 @@ describe("RunAttentionBanner", () => {
     expect(screen.getByTestId("run-attention-banner").textContent).toBe("Build Step failed — Tests failed: 3 View logs");
   });
 
-  it("a waiting gate on an awaiting-human run: warning tone, waiting for review for how long, and no link", () => {
+  it("hides when the one node waiting on a person is the one the header's Review button opens", () => {
     const gate = exec("gate", "awaiting_human", { startedAt: new Date(Date.now() - 3 * 60_000).toISOString() });
-    render(<RunAttentionBanner run={makeRun("awaiting_human", [gate])} onSelectNode={vi.fn()} />);
+    const { container } = render(<RunAttentionBanner run={makeRun("awaiting_human", [gate])} onSelectNode={vi.fn()} />);
 
-    const banner = screen.getByTestId("run-attention-banner");
-    expect(banner.querySelector("[data-tone]")).toHaveAttribute("data-tone", "warning");
-    expect(banner.textContent).toBe("Review Gate has been waiting for review for 3 minutes");
-    expect(screen.queryByTestId("run-attention-button")).not.toBeInTheDocument();
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("a waiting gate with no start time says it is waiting, without a dangling 'for'", () => {
-    render(<RunAttentionBanner run={makeRun("awaiting_human", [exec("gate", "awaiting_human")])} onSelectNode={vi.fn()} />);
+    const run = { ...makeRun("running", [exec("gate", "awaiting_human")]) };
+    render(<RunAttentionBanner run={run} onSelectNode={vi.fn()} />);
 
-    expect(screen.getByTestId("run-attention-banner").textContent).toBe("Review Gate is waiting for review");
+    expect(screen.getByTestId("run-attention-banner").textContent).toBe("Review Gate is waiting for review Review");
+  });
+
+  it("a waiting gate on a run that is not awaiting a human says why, with a Review link, since the header has no Review button", async () => {
+    const user = userEvent.setup();
+    const onSelectNode = vi.fn();
+    const gate = exec("gate", "awaiting_human", { startedAt: new Date(Date.now() - 3 * 60_000).toISOString() });
+    render(<RunAttentionBanner run={makeRun("running", [gate])} onSelectNode={onSelectNode} />);
+
+    const banner = screen.getByTestId("run-attention-banner");
+    expect(banner.querySelector("[data-tone]")).toHaveAttribute("data-tone", "warning");
+    expect(banner.textContent).toBe("Review Gate has been waiting for review for 3 minutes Review");
+    await user.click(screen.getByTestId("run-attention-button"));
+    expect(onSelectNode).toHaveBeenCalledWith("gate");
+  });
+
+  it("two waiting gates keep the banner, because the header's button opens only the first", () => {
+    const snapshot: GraphSnapshot = {
+      nodes: [
+        { template_node_id: "gate", label: "review_gate", executor_type: "human", is_entrypoint: false },
+        { template_node_id: "gate2", label: "second_gate", executor_type: "human", is_entrypoint: false },
+      ],
+      edges: [],
+    };
+    const run = {
+      ...makeRun("awaiting_human", [exec("gate", "awaiting_human"), exec("gate2", "awaiting_human")]),
+      graphSnapshot: snapshot,
+    };
+    render(<RunAttentionBanner run={run} onSelectNode={vi.fn()} />);
+
+    expect(screen.getByTestId("run-attention-banner")).toHaveTextContent("+1 more");
   });
 
   it("a gate on an awaiting-retry run keeps its Review link, because the header's action there is Retry", async () => {

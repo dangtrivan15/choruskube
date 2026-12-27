@@ -32,6 +32,8 @@ export default function RunAttentionBanner({ run, onSelectNode, className, style
   // The header's Review button is the one way into this gate when it points at the same node.
   const action = primaryRunAction(run);
   const headerReviews = action?.kind === "review" && action.target.nodeId === nodeId;
+  // That button already says what this banner would say, so it stays only when it adds something.
+  if (!failed && attention.length === 1 && headerReviews) return null;
 
   const sentence = failed ? (
     <>
