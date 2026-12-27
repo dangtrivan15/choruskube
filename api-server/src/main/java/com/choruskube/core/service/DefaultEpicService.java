@@ -19,6 +19,7 @@ import com.choruskube.core.model.SoftwareProject;
 import com.choruskube.core.model.Story;
 import com.choruskube.core.model.Task;
 import com.choruskube.core.model.enums.BlockableItemType;
+import com.choruskube.core.model.enums.BoardLane;
 import com.choruskube.core.model.enums.Priority;
 import com.choruskube.core.model.enums.Readiness;
 import com.choruskube.core.model.enums.WorkItemStatus;
@@ -30,6 +31,7 @@ import com.choruskube.core.repository.SoftwareProjectRepository;
 import com.choruskube.core.repository.StoryRepository;
 import com.choruskube.core.repository.TaskRepository;
 import com.choruskube.core.scope.ScopeProvider;
+import com.choruskube.core.specification.BoardLaneSpecifications;
 import com.choruskube.core.specification.LikePatterns;
 import com.choruskube.core.util.RepoNameUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -144,7 +146,7 @@ public class DefaultEpicService implements EpicService {
     @Override
     @Transactional(readOnly = true)
     public Page<EpicResponse> list(
-            String title, Readiness readiness, Priority priority, UUID milestoneId, Pageable pageable) {
+            String title, Readiness readiness, Priority priority, UUID milestoneId, BoardLane lane, Pageable pageable) {
         Specification<Epic> spec = scopeProvider.scope(Epic.class);
         if (title != null && !title.isBlank()) {
             String pattern = LikePatterns.containsIgnoreCase(title);
@@ -155,6 +157,9 @@ public class DefaultEpicService implements EpicService {
         }
         if (milestoneId != null) {
             spec = spec.and((root, query, cb) -> cb.equal(root.get("milestoneId"), milestoneId));
+        }
+        if (lane != null) {
+            spec = spec.and(BoardLaneSpecifications.inLane(lane, BoardLaneSpecifications.epicTasks()));
         }
         if (readiness == null) {
             // Pre-feature path, unchanged: SQL-level pagination. readyItemCount is still populated

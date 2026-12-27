@@ -8,6 +8,7 @@ import com.choruskube.core.dto.EpicResponse;
 import com.choruskube.core.dto.EpicStageUpdateRequest;
 import com.choruskube.core.dto.EpicTargetDateUpdateRequest;
 import com.choruskube.core.dto.EpicUpdateRequest;
+import com.choruskube.core.model.enums.BoardLane;
 import com.choruskube.core.model.enums.Priority;
 import com.choruskube.core.model.enums.Readiness;
 import com.choruskube.core.service.EpicService;
@@ -58,8 +59,9 @@ public class EpicController {
             @RequestParam(required = false) Readiness readiness,
             @RequestParam(required = false) Priority priority,
             @RequestParam(required = false) UUID milestoneId,
+            @RequestParam(required = false) BoardLane lane,
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        return service.list(title, readiness, priority, milestoneId, pageable);
+        return service.list(title, readiness, priority, milestoneId, lane, pageable);
     }
 
     @PreAuthorize("@orgSecurity.canRead()")

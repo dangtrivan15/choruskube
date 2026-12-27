@@ -4,6 +4,7 @@ import com.choruskube.core.dto.EpicRequest;
 import com.choruskube.core.dto.EpicResponse;
 import com.choruskube.core.dto.EpicUpdateRequest;
 import com.choruskube.core.dto.InternalUpdateEpicRequest;
+import com.choruskube.core.model.enums.BoardLane;
 import com.choruskube.core.model.enums.Priority;
 import com.choruskube.core.model.enums.Readiness;
 import com.choruskube.core.model.enums.WorkItemStatus;
@@ -35,9 +36,12 @@ public interface EpicService {
      * A non-null {@code priority} additionally narrows the result to Epics with that
      * priority (a plain persisted-column predicate, applied in both the DB and readiness paths). A
      * non-null {@code milestoneId} additionally narrows the result to Epics tagged with that
-     * Milestone — also a plain persisted-column predicate.
+     * Milestone — also a plain persisted-column predicate. A non-null {@code lane} narrows the
+     * result to one board column, derived from the Epic's Tasks as {@code BoardLaneSpecifications}
+     * defines it, and combines with every other filter.
      */
-    Page<EpicResponse> list(String title, Readiness readiness, Priority priority, UUID milestoneId, Pageable pageable);
+    Page<EpicResponse> list(
+            String title, Readiness readiness, Priority priority, UUID milestoneId, BoardLane lane, Pageable pageable);
 
     EpicResponse get(UUID id);
 

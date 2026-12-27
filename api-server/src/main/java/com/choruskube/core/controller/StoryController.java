@@ -9,6 +9,7 @@ import com.choruskube.core.dto.StorySpecVersionSummary;
 import com.choruskube.core.dto.StoryStageUpdateRequest;
 import com.choruskube.core.dto.StoryTargetDateUpdateRequest;
 import com.choruskube.core.dto.StoryUpdateRequest;
+import com.choruskube.core.model.enums.BoardLane;
 import com.choruskube.core.model.enums.Priority;
 import com.choruskube.core.model.enums.WorkItemStatus;
 import com.choruskube.core.service.StoryRunService;
@@ -60,9 +61,10 @@ public class StoryController {
     @GetMapping("/api/v1/stories")
     public Page<StoryResponse> list(
             @RequestParam(required = false) WorkItemStatus stage,
+            @RequestParam(required = false) BoardLane lane,
             @RequestParam(required = false) Priority priority,
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        return service.list(stage, priority, pageable);
+        return service.list(stage, lane, priority, pageable);
     }
 
     @PreAuthorize("@orgSecurity.canRead()")
