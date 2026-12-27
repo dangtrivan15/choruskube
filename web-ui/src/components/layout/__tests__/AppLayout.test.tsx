@@ -8,6 +8,7 @@ import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import AppLayout from "@/components/layout/AppLayout";
 import { useFullBleedMain } from "@/components/layout/MainLayoutContext";
 import { ActivityFeedProvider } from "@/hooks/useActivityFeed";
+import { NO_HOVER_QUERY } from "@/hooks/useMediaQuery";
 import type { RunSummary, PageResponse } from "@/lib/types";
 
 // ---------------------------------------------------------------------------
@@ -114,6 +115,82 @@ describe("AppLayout", () => {
 
   afterEach(() => {
     localStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  /** A device whose primary input cannot hover: only NO_HOVER_QUERY matches. */
+  function stubNoHover(matches: boolean) {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        matches: matches && query === NO_HOVER_QUERY,
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+        onchange: null,
+      })),
+    );
+  }
+
+  describe("on a device that cannot hover", () => {
+    beforeEach(() => stubNoHover(true));
+
+    it("on a device that cannot hover, ☰ is a collapsed menu button", () => {
+      renderAppLayout(queryClient);
+      const trigger = screen.getByTestId("frame-menu-button");
+      expect(trigger).toBe(screen.getByRole("button", { name: "Open navigation menu" }));
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+      expect(trigger).not.toHaveAttribute("aria-pressed");
+    });
+
+    it("on a device that cannot hover, Enter on ☰ opens the menu and does not pin", () => {
+      renderAppLayout(queryClient);
+      const trigger = screen.getByTestId("frame-menu-button");
+      fireEvent.click(trigger, { detail: 0 });
+      expect(localStorage.getItem("nav-pinned")).not.toBe("true");
+      expect(screen.getByTestId("app-nav")).toHaveAttribute("data-open");
+      expect(trigger).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByRole("button", { name: "Pin menu" })).toBeInTheDocument();
+    });
+
+    it("on a device that cannot hover, a click with no pointerdown opens the menu", () => {
+      renderAppLayout(queryClient);
+      const trigger = screen.getByTestId("frame-menu-button");
+      fireEvent.click(trigger, { detail: 1 });
+      expect(localStorage.getItem("nav-pinned")).not.toBe("true");
+      expect(screen.getByTestId("app-nav")).toHaveAttribute("data-open");
+      expect(trigger).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByRole("button", { name: "Pin menu" })).toBeInTheDocument();
+    });
+
+    it("on a device that cannot hover, a pinned ☰ is the pin toggle and unpins", async () => {
+      const user = userEvent.setup();
+      renderAppLayout(queryClient);
+      const trigger = screen.getByTestId("frame-menu-button");
+      fireEvent.click(trigger, { detail: 0 });
+      await user.click(screen.getByRole("button", { name: "Pin menu" }));
+      expect(trigger).toBe(screen.getByRole("button", { name: "Pin navigation" }));
+      expect(trigger).toHaveAttribute("aria-pressed", "true");
+      expect(trigger).not.toHaveAttribute("aria-expanded");
+      fireEvent.click(trigger, { detail: 0 });
+      expect(localStorage.getItem("nav-pinned")).toBe("false");
+      expect(trigger).toBe(screen.getByRole("button", { name: "Open navigation menu" }));
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+    });
+  });
+
+  it("on a device that can hover, ☰ is unchanged", () => {
+    stubNoHover(false);
+    renderAppLayout(queryClient);
+    const trigger = screen.getByTestId("frame-menu-button");
+    expect(trigger).toBe(screen.getByRole("button", { name: "Pin navigation" }));
+    expect(trigger).toHaveAttribute("aria-pressed", "false");
+    expect(trigger).not.toHaveAttribute("aria-expanded");
+    fireEvent.click(trigger, { detail: 0 });
+    expect(localStorage.getItem("nav-pinned")).toBe("true");
   });
 
   it("renders the frame and the page", () => {
