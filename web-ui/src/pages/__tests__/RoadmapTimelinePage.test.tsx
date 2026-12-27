@@ -161,7 +161,7 @@ function makeResponse(overrides: { readiness?: "READY" | "BLOCKED"; storyStalled
   return {
     epics: [
       {
-        id: "epic-1",
+        id: "11111111-1111-4111-8111-111111111111",
         title: "Add dark mode",
         stage: "in_progress",
         priority: "medium",
@@ -171,8 +171,8 @@ function makeResponse(overrides: { readiness?: "READY" | "BLOCKED"; storyStalled
         milestone: null,
         stories: [
           {
-            id: "story-1",
-            epicId: "epic-1",
+            id: "22222222-2222-4222-8222-111111111111",
+            epicId: "11111111-1111-4111-8111-111111111111",
             title: "Dark theme toggle",
             stage: "backlog",
             priority: "medium",
@@ -193,7 +193,7 @@ function serve(response: RoadmapTimelineResponse) {
     Promise.resolve(
       path === "/roadmap/timeline"
         ? response
-        : { itemType: "story", itemId: "story-1", title: "Dark theme toggle", status: "backlog", readiness: "BLOCKED", blockedBy: [], truncated: false },
+        : { itemType: "story", itemId: "22222222-2222-4222-8222-111111111111", title: "Dark theme toggle", status: "backlog", readiness: "BLOCKED", blockedBy: [], truncated: false },
     ),
   );
 }
@@ -232,9 +232,9 @@ describe("RoadmapTimelinePage", () => {
 
     renderWithProviders(<RoadmapTimelinePage />);
 
-    await waitFor(() => expect(screen.getByTestId("mock-focus-story-story-1")).toBeInTheDocument());
-    expect(screen.getByTestId("mock-focus-story-story-1")).toHaveAttribute("data-readiness", "BLOCKED");
-    expect(screen.getByTestId("mock-focus-story-story-1")).toHaveAttribute("data-stalled", "true");
+    await waitFor(() => expect(screen.getByTestId("mock-focus-story-22222222-2222-4222-8222-111111111111")).toBeInTheDocument());
+    expect(screen.getByTestId("mock-focus-story-22222222-2222-4222-8222-111111111111")).toHaveAttribute("data-readiness", "BLOCKED");
+    expect(screen.getByTestId("mock-focus-story-22222222-2222-4222-8222-111111111111")).toHaveAttribute("data-stalled", "true");
     expect(screen.getByTestId("mock-timeline-lane")).toHaveAttribute("data-stalled", "true");
   });
 
@@ -255,7 +255,7 @@ describe("RoadmapTimelinePage", () => {
 
     const subscribeCallback = mockSubscribe.mock.calls[0][1];
     subscribeCallback({
-      body: JSON.stringify({ itemType: "epic_changed", itemId: "epic-1", status: "in_progress" }),
+      body: JSON.stringify({ itemType: "epic_changed", itemId: "11111111-1111-4111-8111-111111111111", status: "in_progress" }),
     });
 
     await waitFor(() => expect(mockApi.get).toHaveBeenCalledTimes(2));
@@ -273,10 +273,10 @@ describe("RoadmapTimelinePage", () => {
   it("reads the epic query param and passes it to RoadmapTimeline as focusedEpicId", async () => {
     mockApi.get.mockResolvedValue(makeResponse());
 
-    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1"] });
+    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=11111111-1111-4111-8111-111111111111"] });
 
     await waitFor(() => expect(screen.getByTestId("mock-roadmap-timeline")).toBeInTheDocument());
-    expect(screen.getByTestId("mock-roadmap-timeline")).toHaveAttribute("data-focused-epic", "epic-1");
+    expect(screen.getByTestId("mock-roadmap-timeline")).toHaveAttribute("data-focused-epic", "11111111-1111-4111-8111-111111111111");
   });
 
   it("clicking a Story marker updates the URL via history replace, not push", async () => {
@@ -284,11 +284,11 @@ describe("RoadmapTimelinePage", () => {
     const user = userEvent.setup();
 
     renderWithProviders(<RoadmapTimelinePage />);
-    await waitFor(() => expect(screen.getByTestId("mock-focus-story-story-1")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("mock-focus-story-22222222-2222-4222-8222-111111111111")).toBeInTheDocument());
 
-    await user.click(screen.getByTestId("mock-focus-story-story-1"));
+    await user.click(screen.getByTestId("mock-focus-story-22222222-2222-4222-8222-111111111111"));
 
-    await waitFor(() => expect(searchParamsSpy.latestSearch).toBe("epic=epic-1&story=story-1"));
+    await waitFor(() => expect(searchParamsSpy.latestSearch).toBe("epic=11111111-1111-4111-8111-111111111111&story=22222222-2222-4222-8222-111111111111"));
     expect(searchParamsSpy.calls[searchParamsSpy.calls.length - 1]?.options).toEqual({ replace: true });
   });
 
@@ -296,14 +296,14 @@ describe("RoadmapTimelinePage", () => {
     mockApi.get.mockResolvedValue(makeResponse());
     const user = userEvent.setup();
 
-    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1&story=story-1"] });
-    await waitFor(() => expect(screen.getByTestId("mock-focus-lane-epic-1")).toBeInTheDocument());
+    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=11111111-1111-4111-8111-111111111111&story=22222222-2222-4222-8222-111111111111"] });
+    await waitFor(() => expect(screen.getByTestId("mock-focus-lane-11111111-1111-4111-8111-111111111111")).toBeInTheDocument());
 
-    await user.click(screen.getByTestId("mock-focus-lane-epic-1"));
+    await user.click(screen.getByTestId("mock-focus-lane-11111111-1111-4111-8111-111111111111"));
 
     // Asserts the literal search string, not just the parsed value — a regression that writes
-    // `story=undefined` instead of dropping the key would still parse to `{ epicId: "epic-1" }`.
-    await waitFor(() => expect(searchParamsSpy.latestSearch).toBe("epic=epic-1"));
+    // `story=undefined` instead of dropping the key would still parse to `{ epicId: "11111111-1111-4111-8111-111111111111" }`.
+    await waitFor(() => expect(searchParamsSpy.latestSearch).toBe("epic=11111111-1111-4111-8111-111111111111"));
     expect(searchParamsSpy.latestSearch).not.toContain("story");
   });
 
@@ -364,8 +364,8 @@ describe("RoadmapTimelinePage", () => {
     expect(screen.getByTestId("roadmap-timeline-panel")).toHaveAttribute("data-open");
     const items = (id: string) =>
       within(screen.getByTestId(id)).getAllByTestId("roadmap-timeline-panel-empty-item").map((i) => i.getAttribute("data-item-id"));
-    expect(items("roadmap-timeline-panel-blocked")).toEqual(["story-1"]);
-    expect(items("roadmap-timeline-panel-stalled")).toEqual(["story-1"]);
+    expect(items("roadmap-timeline-panel-blocked")).toEqual(["22222222-2222-4222-8222-111111111111"]);
+    expect(items("roadmap-timeline-panel-stalled")).toEqual(["22222222-2222-4222-8222-111111111111"]);
     expect(screen.queryByTestId("roadmap-timeline-detail-panel")).not.toBeInTheDocument();
     expect(screen.getByTestId("mock-roadmap-timeline")).toHaveAttribute("data-inset", "358");
     expect(screen.getByRole("complementary", { name: "Item details" })).toBe(screen.getByTestId("roadmap-timeline-panel"));
@@ -378,26 +378,26 @@ describe("RoadmapTimelinePage", () => {
 
     await userEvent.setup().click(screen.getByTestId("roadmap-timeline-panel-empty-item"));
 
-    await waitFor(() => expect(searchParamsSpy.latestSearch).toBe("epic=epic-1&story=story-1"));
+    await waitFor(() => expect(searchParamsSpy.latestSearch).toBe("epic=11111111-1111-4111-8111-111111111111&story=22222222-2222-4222-8222-111111111111"));
     expect(searchParamsSpy.calls[searchParamsSpy.calls.length - 1]?.options).toEqual({ replace: true });
     expect(screen.getByTestId("roadmap-timeline-detail-title")).toHaveTextContent("Dark theme toggle");
   });
 
   it("an Epic's panel lists its blocked Stories, and choosing one focuses it", async () => {
     serve(makeResponse({ readiness: "BLOCKED" }));
-    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1"] });
+    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=11111111-1111-4111-8111-111111111111"] });
     await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-story-item")).toBeInTheDocument());
 
     await userEvent.setup().click(screen.getByTestId("roadmap-timeline-detail-story-item"));
 
-    await waitFor(() => expect(searchParamsSpy.latestSearch).toBe("epic=epic-1&story=story-1"));
+    await waitFor(() => expect(searchParamsSpy.latestSearch).toBe("epic=11111111-1111-4111-8111-111111111111&story=22222222-2222-4222-8222-111111111111"));
     expect(screen.getByTestId("roadmap-timeline-detail-title")).toHaveTextContent("Dark theme toggle");
   });
 
   it("focusing a Story renders the detail panel with its title and parent Epic", async () => {
     mockApi.get.mockResolvedValue(makeResponse());
 
-    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1&story=story-1"] });
+    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=11111111-1111-4111-8111-111111111111&story=22222222-2222-4222-8222-111111111111"] });
 
     await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-panel")).toBeInTheDocument());
     expect(screen.getByTestId("roadmap-timeline-detail-title")).toHaveTextContent("Dark theme toggle");
@@ -407,7 +407,7 @@ describe("RoadmapTimelinePage", () => {
   it("focusing only an Epic renders the detail panel without a parent line", async () => {
     mockApi.get.mockResolvedValue(makeResponse());
 
-    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1"] });
+    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=11111111-1111-4111-8111-111111111111"] });
 
     await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-panel")).toBeInTheDocument());
     expect(screen.getByTestId("roadmap-timeline-detail-title")).toHaveTextContent("Add dark mode");
@@ -418,7 +418,7 @@ describe("RoadmapTimelinePage", () => {
     mockApi.get.mockResolvedValue(makeResponse());
     const user = userEvent.setup();
 
-    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1&story=story-1"] });
+    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=11111111-1111-4111-8111-111111111111&story=22222222-2222-4222-8222-111111111111"] });
     await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-panel")).toBeInTheDocument());
 
     await user.click(screen.getByTestId("roadmap-timeline-detail-close"));
@@ -438,7 +438,7 @@ describe("RoadmapTimelinePage", () => {
 
   it("closing the panel with something focused hands the canvas the hidden panel and the cleared focus together", async () => {
     mockApi.get.mockResolvedValue(makeResponse());
-    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1&story=story-1"] });
+    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=11111111-1111-4111-8111-111111111111&story=22222222-2222-4222-8222-111111111111"] });
     await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-panel")).toBeInTheDocument());
 
     searchParamsSpy.defer = true;
@@ -460,17 +460,17 @@ describe("RoadmapTimelinePage", () => {
 
     searchParamsSpy.defer = true;
     timelineRenders.length = 0;
-    fireEvent.click(screen.getByTestId("mock-focus-story-story-1"));
-    await waitFor(() => expect(searchParamsSpy.latestSearch).toBe("epic=epic-1&story=story-1"));
+    fireEvent.click(screen.getByTestId("mock-focus-story-22222222-2222-4222-8222-111111111111"));
+    await waitFor(() => expect(searchParamsSpy.latestSearch).toBe("epic=11111111-1111-4111-8111-111111111111&story=22222222-2222-4222-8222-111111111111"));
 
     // Seen apart, the canvas would refit for the panel and then pan, two moves for one pick.
     const firstShown = timelineRenders.find((r) => r.inset === 358);
-    expect(firstShown?.focused).toBe("story-1");
+    expect(firstShown?.focused).toBe("22222222-2222-4222-8222-111111111111");
   });
 
   it("the panel's close control is named for the item details", async () => {
     mockApi.get.mockResolvedValue(makeResponse());
-    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1"] });
+    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=11111111-1111-4111-8111-111111111111"] });
 
     await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-panel")).toBeInTheDocument());
     expect(screen.getByTestId("roadmap-timeline-detail-close")).toHaveAccessibleName("Close item details");
@@ -480,10 +480,10 @@ describe("RoadmapTimelinePage", () => {
   it("Escape clears the focus but keeps the panel open", async () => {
     mockApi.get.mockResolvedValue(makeResponse());
     const user = userEvent.setup();
-    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1&story=story-1"] });
+    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=11111111-1111-4111-8111-111111111111&story=22222222-2222-4222-8222-111111111111"] });
     await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-panel")).toBeInTheDocument());
 
-    screen.getByTestId("mock-focus-story-story-1").focus();
+    screen.getByTestId("mock-focus-story-22222222-2222-4222-8222-111111111111").focus();
     await user.keyboard("{Escape}");
 
     await waitFor(() => expect(searchParamsSpy.latestSearch).toBe(""));
@@ -510,7 +510,7 @@ describe("RoadmapTimelinePage", () => {
 
   it("(guard: an Escape another handler claimed) an Escape on body that something already handled keeps the focus", async () => {
     mockApi.get.mockResolvedValue(makeResponse());
-    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1"] });
+    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=11111111-1111-4111-8111-111111111111"] });
     await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-panel")).toBeInTheDocument());
     const claim = (e: Event) => e.preventDefault();
     document.addEventListener("keydown", claim, true);
@@ -534,7 +534,7 @@ describe("RoadmapTimelinePage", () => {
     expect(screen.getByTestId("roadmap-timeline-detail-title")).toHaveTextContent("Dark theme toggle");
 
     fireEvent.keyDown(document, { key: "Enter" });
-    fireEvent.click(screen.getByTestId("mock-focus-lane-epic-1"));
+    fireEvent.click(screen.getByTestId("mock-focus-lane-11111111-1111-4111-8111-111111111111"));
     await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-title")).toHaveTextContent("Add dark mode"));
     expect(screen.getByTestId("roadmap-timeline-detail-title")).toHaveFocus();
   });
@@ -542,9 +542,9 @@ describe("RoadmapTimelinePage", () => {
   it("(guard: a pointer pick never moves focus) a pointer pick leaves focus where it was", async () => {
     mockApi.get.mockResolvedValue(makeResponse());
     renderWithProviders(<RoadmapTimelinePage />);
-    await waitFor(() => expect(screen.getByTestId("mock-focus-story-story-1")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("mock-focus-story-22222222-2222-4222-8222-111111111111")).toBeInTheDocument());
 
-    await userEvent.setup().click(screen.getByTestId("mock-focus-story-story-1"));
+    await userEvent.setup().click(screen.getByTestId("mock-focus-story-22222222-2222-4222-8222-111111111111"));
     await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-title")).toBeInTheDocument());
     expect(screen.getByTestId("roadmap-timeline-detail-title")).not.toHaveFocus();
   });
@@ -552,7 +552,7 @@ describe("RoadmapTimelinePage", () => {
   it("an Escape from inside the panel hands focus to its close control", async () => {
     mockApi.get.mockResolvedValue(makeResponse());
     const user = userEvent.setup();
-    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1&story=story-1"] });
+    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=11111111-1111-4111-8111-111111111111&story=22222222-2222-4222-8222-111111111111"] });
     await waitFor(() => expect(screen.getByTestId("roadmap-timeline-detail-panel")).toBeInTheDocument());
 
     screen.getByTestId("roadmap-timeline-detail-title").focus();
@@ -590,7 +590,7 @@ describe("RoadmapTimelinePage", () => {
     mockTier = "phone";
     serve(makeResponse({ readiness: "BLOCKED" }));
 
-    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=epic-1&story=story-1"] });
+    renderWithProviders(<RoadmapTimelinePage />, { initialEntries: ["/roadmap/timeline?epic=11111111-1111-4111-8111-111111111111&story=22222222-2222-4222-8222-111111111111"] });
 
     await waitFor(() => expect(screen.getByTestId("roadmap-timeline-mobile-detail-overlay")).toBeInTheDocument());
     expect(
@@ -609,7 +609,7 @@ describe("RoadmapTimelinePage", () => {
 
     expect(screen.queryByTestId("roadmap-timeline-panel")).not.toBeInTheDocument();
     expect(screen.getByTestId("mock-roadmap-timeline")).toHaveAttribute("data-compact", "false");
-    await userEvent.setup().click(screen.getByTestId("mock-focus-story-story-1"));
+    await userEvent.setup().click(screen.getByTestId("mock-focus-story-22222222-2222-4222-8222-111111111111"));
 
     await waitFor(() => expect(screen.getByTestId("roadmap-timeline-mobile-detail-overlay")).toBeInTheDocument());
     expect(
@@ -622,7 +622,7 @@ describe("RoadmapTimelinePage", () => {
     mockApi.get.mockResolvedValue(makeResponse());
     const user = userEvent.setup();
     const { rerender } = renderWithProviders(<RoadmapTimelinePage />, {
-      initialEntries: ["/roadmap/timeline?epic=epic-1&story=story-1"],
+      initialEntries: ["/roadmap/timeline?epic=11111111-1111-4111-8111-111111111111&story=22222222-2222-4222-8222-111111111111"],
     });
     await waitFor(() => expect(screen.getByTestId("roadmap-timeline-mobile-detail-overlay")).toBeInTheDocument());
     await user.keyboard("{Escape}");
@@ -642,14 +642,14 @@ describe("RoadmapTimelinePage", () => {
     // A focus change re-renders the page; the tier mock is read on that render.
     timelineRenders.length = 0;
     mockTier = "tablet";
-    await user.click(screen.getByTestId("mock-focus-lane-epic-1"));
+    await user.click(screen.getByTestId("mock-focus-lane-11111111-1111-4111-8111-111111111111"));
     const toTablet = timelineRenders.filter((r) => r.inset === 0);
     expect(toTablet.length).toBeGreaterThan(0);
     expect(toTablet[0].animate).toBe(false);
 
     timelineRenders.length = 0;
     mockTier = "desktop";
-    await user.click(screen.getByTestId("mock-focus-story-story-1"));
+    await user.click(screen.getByTestId("mock-focus-story-22222222-2222-4222-8222-111111111111"));
     const toDesktop = timelineRenders.filter((r) => r.inset === 358);
     expect(toDesktop.length).toBeGreaterThan(0);
     expect(toDesktop[0].animate).toBe(false);

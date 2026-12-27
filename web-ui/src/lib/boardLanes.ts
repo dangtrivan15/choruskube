@@ -34,28 +34,12 @@ export function readyToRollOut(stage: string, progress: WorkItemProgress): boole
   return stage !== "rolled_out" && tasksAllDone(progress);
 }
 
+/**
+ * The column a card sits in. The server assigns lanes; this places a card the person just moved
+ * before the server answers.
+ */
 export function boardLane(stage: BoardStage, progress: WorkItemProgress): BoardLane {
   return readyToRollOut(stage, progress) ? "done" : stage;
-}
-
-/**
- * Groups items into the board's lanes. A stage this build predates (an enum value added by a newer
- * backend mid-deploy) is skipped with a warning rather than crashing the whole page.
- */
-export function groupByLane<T extends { id: string; stage: BoardStage; progress: WorkItemProgress }>(
-  items: readonly T[],
-  boardName: string,
-  itemNoun: string,
-): Record<BoardLane, T[]> {
-  const groups: Record<BoardLane, T[]> = { backlog: [], in_progress: [], done: [], rolled_out: [] };
-  for (const item of items) {
-    if (!STAGES.has(item.stage)) {
-      console.warn(`${boardName}: skipping ${itemNoun} ${item.id} with unrecognized stage "${item.stage}"`);
-      continue;
-    }
-    groups[boardLane(item.stage, item.progress)].push(item);
-  }
-  return groups;
 }
 
 export const DONE_DROP_REFUSED =

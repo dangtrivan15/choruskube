@@ -411,7 +411,7 @@ public class DefaultStoryServiceTest extends SharedContextTest {
         StoryResponse s2 = service.create(epic.id(), new StoryRequest("S2", "D"));
 
         Page<StoryResponse> page = service.list(
-                null, null, PageRequest.of(0, 20, Sort.by("createdAt").descending()));
+                null, null, null, PageRequest.of(0, 20, Sort.by("createdAt").descending()));
 
         assertThat(page.getContent()).extracting(StoryResponse::id).contains(s1.id(), s2.id());
         assertThat(page.getTotalElements()).isGreaterThanOrEqualTo(2);
@@ -427,9 +427,11 @@ public class DefaultStoryServiceTest extends SharedContextTest {
         Page<StoryResponse> backlogPage = service.list(
                 WorkItemStatus.backlog,
                 null,
+                null,
                 PageRequest.of(0, 20, Sort.by("createdAt").descending()));
         Page<StoryResponse> inProgressPage = service.list(
                 WorkItemStatus.in_progress,
+                null,
                 null,
                 PageRequest.of(0, 20, Sort.by("createdAt").descending()));
 
@@ -448,7 +450,7 @@ public class DefaultStoryServiceTest extends SharedContextTest {
         service.create(epic.id(), new StoryRequest("S", "D"));
 
         Page<StoryResponse> page = service.list(
-                null, null, PageRequest.of(0, 20, Sort.by("createdAt").descending()));
+                null, null, null, PageRequest.of(0, 20, Sort.by("createdAt").descending()));
 
         assertThat(page.getContent()).extracting(StoryResponse::readiness).containsOnlyNulls();
     }
@@ -643,7 +645,7 @@ public class DefaultStoryServiceTest extends SharedContextTest {
         StoryResponse highStory = service.create(epic.id(), new StoryRequest("High", "D", Priority.high));
         StoryResponse lowStory = service.create(epic.id(), new StoryRequest("Low", "D", Priority.low));
 
-        Page<StoryResponse> highPage = service.list(null, Priority.high, PageRequest.of(0, 20));
+        Page<StoryResponse> highPage = service.list(null, null, Priority.high, PageRequest.of(0, 20));
 
         assertThat(highPage.getContent()).extracting(StoryResponse::id).contains(highStory.id());
         assertThat(highPage.getContent()).extracting(StoryResponse::id).doesNotContain(lowStory.id());
@@ -657,7 +659,7 @@ public class DefaultStoryServiceTest extends SharedContextTest {
         StoryResponse mediumStory = service.create(epic.id(), new StoryRequest("Medium", "D", Priority.medium));
 
         Page<StoryResponse> page = service.list(
-                null, null, PageRequest.of(0, 20, Sort.by("priority").descending()));
+                null, null, null, PageRequest.of(0, 20, Sort.by("priority").descending()));
 
         List<UUID> ids = page.getContent().stream().map(StoryResponse::id).toList();
         assertThat(ids.indexOf(highStory.id())).isLessThan(ids.indexOf(mediumStory.id()));

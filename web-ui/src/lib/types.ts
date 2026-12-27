@@ -1197,7 +1197,8 @@ export interface SortParam {
 export interface PaginationParams {
   page?: number;
   size?: number;
-  sort?: SortParam | null;
+  /** Several sorts apply in order, each breaking the ties of the one before. */
+  sort?: SortParam | SortParam[] | null;
 }
 
 // --- Analytics ---

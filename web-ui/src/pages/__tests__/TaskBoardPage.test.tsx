@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
+import { serveBoard } from "@/__tests__/serveBoard";
 import TaskBoardPage from "@/pages/TaskBoardPage";
 import type { PageResponse, TaskResponse } from "@/lib/types";
 
@@ -117,7 +118,7 @@ beforeEach(() => {
 
 describe("TaskBoardPage", () => {
   it("pads the page through PageShell", async () => {
-    mockApi.getPage.mockResolvedValue(makePage([makeTask()]));
+    serveBoard(mockApi.getPage, [makeTask()]);
 
     renderWithProviders(<TaskBoardPage />);
 
@@ -131,7 +132,7 @@ describe("TaskBoardPage", () => {
       makeTask({ id: "task-2", title: "In Progress Task", status: "in_progress" }),
       makeTask({ id: "task-3", title: "Done Task", status: "done" }),
     ];
-    mockApi.getPage.mockResolvedValueOnce(makePage(tasks));
+    serveBoard(mockApi.getPage, tasks);
 
     renderWithProviders(<TaskBoardPage />);
 
@@ -148,38 +149,15 @@ describe("TaskBoardPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("an unrecognized status is skipped from the board instead of crashing the page", async () => {
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const known = makeTask({ id: "task-1", title: "Known Task", status: "backlog" });
-    // Simulate a status value the frontend's inline literal union doesn't model yet —
-    // real API responses aren't statically typed at runtime, so an `as` cast stands in.
-    const unknown = makeTask({
-      id: "task-2",
-      title: "Future-Status Task",
-      status: "archived" as TaskResponse["status"],
-    });
-    mockApi.getPage.mockResolvedValueOnce(makePage([known, unknown]));
-
-    renderWithProviders(<TaskBoardPage />);
-
-    await waitFor(() => expect(screen.getByTestId("task-board")).toBeInTheDocument());
-    expect(
-      within(screen.getByTestId("board-column-backlog")).getByText("Known Task")
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Future-Status Task")).not.toBeInTheDocument();
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("task-2"));
-
-    warnSpy.mockRestore();
-  });
-
   it("a successful drag calls the status-update mutation and the card ends up in the new column", async () => {
     const task = makeTask({ id: "task-1", title: "Movable Task", status: "in_progress" });
     // 1st call: initial load. 2nd call: the refetch `onSettled` triggers after the
     // mutation resolves — reflects the server's new persisted status, like a real backend would.
-    mockApi.getPage
-      .mockResolvedValueOnce(makePage([task]))
-      .mockResolvedValueOnce(makePage([{ ...task, status: "done" }]));
-    mockApi.patch.mockResolvedValueOnce({ ...task, status: "done" });
+    const board = serveBoard(mockApi.getPage, [task]);
+    mockApi.patch.mockImplementationOnce(async () => {
+      board.set([{ ...task, status: "done" }]);
+      return { ...task, status: "done" };
+    });
 
     renderWithProviders(<TaskBoardPage />);
 
@@ -207,7 +185,7 @@ describe("TaskBoardPage", () => {
 
   it("dropping a card back into its own column is a no-op and does not call the mutation", async () => {
     const task = makeTask({ id: "task-1", title: "Stationary Task", status: "backlog" });
-    mockApi.getPage.mockResolvedValue(makePage([task]));
+    serveBoard(mockApi.getPage, [task]);
 
     renderWithProviders(<TaskBoardPage />);
     await waitFor(() => expect(screen.getByText("Stationary Task")).toBeInTheDocument());
@@ -222,7 +200,7 @@ describe("TaskBoardPage", () => {
 
   it("a failed mutation rolls the card back to its original column", async () => {
     const task = makeTask({ id: "task-1", title: "Rollback Task", status: "in_progress" });
-    mockApi.getPage.mockResolvedValue(makePage([task]));
+    serveBoard(mockApi.getPage, [task]);
     mockApi.patch.mockRejectedValueOnce(new Error("boom"));
 
     renderWithProviders(<TaskBoardPage />);
@@ -249,7 +227,7 @@ describe("TaskBoardPage", () => {
 
   it("a backlog card dropped on In Progress sends nothing and says how a Task starts", async () => {
     const task = makeTask({ id: "task-1", title: "Backlog Task", status: "backlog" });
-    mockApi.getPage.mockResolvedValue(makePage([task]));
+    serveBoard(mockApi.getPage, [task]);
 
     renderWithProviders(<TaskBoardPage />);
     await waitFor(() => expect(screen.getByText("Backlog Task")).toBeInTheDocument());
@@ -267,21 +245,21 @@ describe("TaskBoardPage", () => {
   });
 
   it("a roadmap-items STOMP message triggers a refetch", async () => {
-    mockApi.getPage.mockResolvedValue(makePage([makeTask()]));
+    serveBoard(mockApi.getPage, [makeTask()]);
 
     renderWithProviders(<TaskBoardPage />);
-    await waitFor(() => expect(mockApi.getPage).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockApi.getPage).toHaveBeenCalledTimes(3));
     expect(stompState.callback).toBeDefined();
 
     stompState.callback!({ body: "{}" });
 
-    await waitFor(() => expect(mockApi.getPage).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mockApi.getPage).toHaveBeenCalledTimes(6));
   });
 });
 
 describe("TaskBoardPage frame and page enter", () => {
   it("the heading reads Roadmap", async () => {
-    mockApi.getPage.mockResolvedValue(makePage([makeTask()]));
+    serveBoard(mockApi.getPage, [makeTask()]);
     renderWithProviders(<TaskBoardPage />);
     expect(screen.getByTestId("task-board-heading")).toHaveTextContent(/^Roadmap$/);
     await screen.findByTestId("task-board");
@@ -317,12 +295,71 @@ describe("TaskBoardPage frame and page enter", () => {
   });
 
   it("a failed load says so with Retry instead of an empty board", async () => {
+    serveBoard(mockApi.getPage, [makeTask({ title: "Back again" })]);
     mockApi.getPage.mockRejectedValueOnce(new Error("boom"));
-    mockApi.getPage.mockResolvedValueOnce(makePage([makeTask({ title: "Back again" })]));
     renderWithProviders(<TaskBoardPage />);
     expect(await screen.findByText("Failed to load the board.")).toBeInTheDocument();
     expect(screen.queryByTestId("task-board")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Back again")).toBeInTheDocument();
+  });
+});
+
+describe("TaskBoardPage columns page on their own", () => {
+  const doneTasks = (n: number) =>
+    Array.from({ length: n }, (_, i) => makeTask({ id: `task-${i}`, title: `Task ${i}`, status: "done" }));
+  const cards = (status: string) =>
+    within(screen.getByTestId(`board-column-${status}`)).queryAllByTestId("task-board-card");
+
+  it("each column counts its own status, and 51 offers Show 1 more", async () => {
+    serveBoard(mockApi.getPage, [...doneTasks(51), makeTask({ id: "b", status: "backlog" })]);
+    const user = userEvent.setup();
+    renderWithProviders(<TaskBoardPage />);
+
+    await waitFor(() => expect(cards("done")).toHaveLength(50));
+    expect(screen.getByTestId("board-column-count-done")).toHaveTextContent("51");
+    expect(screen.getByTestId("board-column-count-backlog")).toHaveTextContent("1");
+    expect(screen.getByTestId("board-column-more-done")).toHaveTextContent("Show 1 more");
+    expect(screen.queryByTestId("board-column-more-backlog")).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("board-column-more-done"));
+
+    await waitFor(() => expect(cards("done")).toHaveLength(51));
+    expect(mockApi.getPage).toHaveBeenCalledWith("/tasks?status=done", { page: 1, size: 50, sort: [{ field: "updatedAt", direction: "desc" }, { field: "id", direction: "desc" }] });
+  });
+
+  it("exactly 50 shows no Show more", async () => {
+    serveBoard(mockApi.getPage, doneTasks(50));
+
+    renderWithProviders(<TaskBoardPage />);
+
+    await waitFor(() => expect(cards("done")).toHaveLength(50));
+    expect(screen.queryByTestId("board-column-more-done")).not.toBeInTheDocument();
+  });
+
+  it("a card from page 2 moves at once, and a refusal puts it back", async () => {
+    serveBoard(mockApi.getPage, [
+      ...Array.from({ length: 51 }, (_, i) => makeTask({ id: `task-${i}`, title: `Task ${i}`, status: "in_progress" })),
+    ]);
+    let rejectPatch!: (error: Error) => void;
+    mockApi.patch.mockReturnValueOnce(new Promise((_resolve, reject) => (rejectPatch = reject)));
+    const user = userEvent.setup();
+    renderWithProviders(<TaskBoardPage />);
+    await user.click(await screen.findByTestId("board-column-more-in_progress"));
+    await screen.findByText("Task 50");
+
+    dndState.onDragEnd!({
+      active: { id: "task-50", data: { current: { status: "in_progress" } } },
+      over: { id: "done" },
+    });
+
+    await within(screen.getByTestId("board-column-done")).findByText("Task 50");
+    expect(screen.getByTestId("board-column-count-in_progress")).toHaveTextContent("50");
+
+    await act(async () => rejectPatch(new Error("refused")));
+
+    await within(screen.getByTestId("board-column-in_progress")).findByText("Task 50");
+    expect(screen.getByTestId("board-column-count-in_progress")).toHaveTextContent("51");
+    expect(screen.getByTestId("board-column-count-done")).toHaveTextContent("0");
   });
 });

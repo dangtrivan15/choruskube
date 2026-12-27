@@ -15,7 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useEpics, EPIC_BOARD_PAGINATION } from "@/hooks/useEpics";
+import { useEpics, EPIC_PICKER_PAGINATION } from "@/hooks/useEpics";
 import {
   useCreateDependency,
   useDeleteDependency,
@@ -80,7 +80,7 @@ function epicOptionLabel(epic: EpicResponse): string {
  */
 export default function EpicDependenciesSection({ epicId }: { epicId: string }) {
   const dependencies = useEpicDependencies(epicId);
-  const epicsQuery = useEpics(undefined, EPIC_BOARD_PAGINATION);
+  const epicsQuery = useEpics(undefined, EPIC_PICKER_PAGINATION);
   const createDependency = useCreateDependency(epicId);
   const deleteDependency = useDeleteDependency(epicId);
 

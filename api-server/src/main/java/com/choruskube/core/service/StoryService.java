@@ -5,6 +5,7 @@ import com.choruskube.core.dto.StoryResponse;
 import com.choruskube.core.dto.StorySpecResponse;
 import com.choruskube.core.dto.StorySpecVersionSummary;
 import com.choruskube.core.dto.StoryUpdateRequest;
+import com.choruskube.core.model.enums.BoardLane;
 import com.choruskube.core.model.enums.Priority;
 import com.choruskube.core.model.enums.WorkItemStatus;
 import java.time.LocalDate;
@@ -37,13 +38,13 @@ public interface StoryService {
     /**
      * Global, cross-Epic Story listing for the Kanban board view — mirrors {@link
      * com.choruskube.core.service.TaskService#list(WorkItemStatus, Pageable)}'s shape:
-     * {@code scopeProvider}-scoped, optionally filtered by board {@code stage}, page-returning.
+     * {@code scopeProvider}-scoped, optionally filtered by board {@code stage} and {@code lane}, page-returning.
      * Uses the same shared single-item mapper as {@link #get}/{@link #create} — {@code readiness}
      * stays {@code null} here (real readiness is scoped to the per-Epic {@link #list(UUID)}
      * and the Roadmap Graph View only). A non-null {@code priority} narrows the result to Stories
      * with that priority (a plain persisted-column predicate).
      */
-    Page<StoryResponse> list(WorkItemStatus stage, Priority priority, Pageable pageable);
+    Page<StoryResponse> list(WorkItemStatus stage, BoardLane lane, Priority priority, Pageable pageable);
 
     /**
      * Agent/internal mirror of {@link #list} for the Roadmap Graph View internal route: validated

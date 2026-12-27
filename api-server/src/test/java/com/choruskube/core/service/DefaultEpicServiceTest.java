@@ -230,7 +230,7 @@ public class DefaultEpicServiceTest extends SharedContextTest {
         assertThat(got.softwareProject().name()).isEqualTo(r.getName());
 
         // Batch list path (backs the list/board/timeline endpoint).
-        Page<EpicResponse> page = service.list(null, null, null, null, PageRequest.of(0, 50));
+        Page<EpicResponse> page = service.list(null, null, null, null, null, PageRequest.of(0, 50));
         EpicResponse fromList = page.getContent().stream()
                 .filter(x -> x.id().equals(created.id()))
                 .findFirst()
@@ -558,7 +558,7 @@ public class DefaultEpicServiceTest extends SharedContextTest {
     }
 
     private long readyItemCountOf(UUID epicId) {
-        return service.list(null, null, null, null, PageRequest.of(0, 100)).getContent().stream()
+        return service.list(null, null, null, null, null, PageRequest.of(0, 100)).getContent().stream()
                 .filter(e -> e.id().equals(epicId))
                 .findFirst()
                 .orElseThrow()
@@ -579,7 +579,7 @@ public class DefaultEpicServiceTest extends SharedContextTest {
         var blockerStory = makeStory(blockerEpic.id(), "Blocker");
         dependencyService.create(new CreateDependencyRequest("story", blockerStory.id(), "story", blockedStory.id()));
 
-        Page<EpicResponse> page = service.list(null, Readiness.READY, null, null, PageRequest.of(0, 20));
+        Page<EpicResponse> page = service.list(null, Readiness.READY, null, null, null, PageRequest.of(0, 20));
 
         assertThat(page.getContent()).extracting(EpicResponse::id).contains(readyEpic.id());
         assertThat(page.getContent()).extracting(EpicResponse::id).doesNotContain(blockedEpic.id());
@@ -599,7 +599,7 @@ public class DefaultEpicServiceTest extends SharedContextTest {
         var openStory = makeStory(openEpic.id(), "Pending");
         taskService.create(openStory.id(), new TaskRequest("T", "D"));
 
-        Page<EpicResponse> page = service.list(null, Readiness.READY, null, null, PageRequest.of(0, 20));
+        Page<EpicResponse> page = service.list(null, Readiness.READY, null, null, null, PageRequest.of(0, 20));
 
         assertThat(page.getContent()).extracting(EpicResponse::id).contains(openEpic.id());
         assertThat(page.getContent()).extracting(EpicResponse::id).doesNotContain(doneEpic.id());
@@ -831,7 +831,7 @@ public class DefaultEpicServiceTest extends SharedContextTest {
         EpicResponse highEpic = service.create(new EpicRequest("High", "D", null, r.getId(), Priority.high), null);
         EpicResponse lowEpic = service.create(new EpicRequest("Low", "D", null, r.getId(), Priority.low), null);
 
-        Page<EpicResponse> highPage = service.list(null, null, Priority.high, null, PageRequest.of(0, 20));
+        Page<EpicResponse> highPage = service.list(null, null, Priority.high, null, null, PageRequest.of(0, 20));
 
         assertThat(highPage.getContent()).extracting(EpicResponse::id).contains(highEpic.id());
         assertThat(highPage.getContent()).extracting(EpicResponse::id).doesNotContain(lowEpic.id());
@@ -846,6 +846,7 @@ public class DefaultEpicServiceTest extends SharedContextTest {
                 service.create(new EpicRequest("Medium", "D", null, r.getId(), Priority.medium), null);
 
         Page<EpicResponse> page = service.list(
+                null,
                 null,
                 null,
                 null,
@@ -870,6 +871,7 @@ public class DefaultEpicServiceTest extends SharedContextTest {
         Page<EpicResponse> page = service.list(
                 null,
                 Readiness.READY,
+                null,
                 null,
                 null,
                 PageRequest.of(0, 20, Sort.by("priority").descending()));

@@ -18,6 +18,7 @@ import com.choruskube.core.model.StorySpecVersion;
 import com.choruskube.core.model.Task;
 import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.BlockableItemType;
+import com.choruskube.core.model.enums.BoardLane;
 import com.choruskube.core.model.enums.Priority;
 import com.choruskube.core.model.enums.Readiness;
 import com.choruskube.core.model.enums.WorkItemStatus;
@@ -27,6 +28,7 @@ import com.choruskube.core.repository.EpicRepository;
 import com.choruskube.core.repository.StoryRepository;
 import com.choruskube.core.repository.TaskRepository;
 import com.choruskube.core.scope.ScopeProvider;
+import com.choruskube.core.specification.BoardLaneSpecifications;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
 import java.time.LocalDate;
@@ -163,8 +165,11 @@ public class DefaultStoryService implements StoryService {
 
     @Override
     @Transactional(readOnly = true)
-    public Page<StoryResponse> list(WorkItemStatus stage, Priority priority, Pageable pageable) {
+    public Page<StoryResponse> list(WorkItemStatus stage, BoardLane lane, Priority priority, Pageable pageable) {
         Specification<Story> spec = scopeProvider.scope(Story.class);
+        if (lane != null) {
+            spec = spec.and(BoardLaneSpecifications.inLane(lane, BoardLaneSpecifications.STORY_TASKS));
+        }
         if (stage != null) {
             spec = spec.and((root, query, cb) -> cb.equal(root.get("stage"), stage));
         }

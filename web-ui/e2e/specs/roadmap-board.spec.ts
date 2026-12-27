@@ -142,9 +142,8 @@ test.describe("Roadmap Board", () => {
   });
 
   // Scoped as its own test rather than toggling mid-assertion inside the drag spec
-  // above: exercises the boardEpicsQueryKey/useUpdateEpicStage fix from Task 9 (the
-  // stage-update mutation must target the currently-active, filtered cache entry),
-  // not just UI-level filtering.
+  // above: exercises the stage-update mutation moving the card within the currently-active,
+  // filtered column caches, not just UI-level filtering.
   test("drag a card to a new column with the 'Ready to start' toggle on, and confirm the move persists on reload", async ({
     roadmapBoardPage,
     api,

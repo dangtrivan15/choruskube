@@ -1,12 +1,12 @@
-import { useMemo } from "react";
 import type { DragEndEvent } from "@dnd-kit/core";
-import { useAllTasks, useUpdateTaskStatus, TASK_BOARD_PAGINATION } from "@/hooks/useTasks";
+import { useUpdateTaskStatus } from "@/hooks/useTasks";
+import { boardStatus as combineStatus, useBoardColumn, type BoardColumnState } from "@/hooks/useBoardColumn";
 import { useActivityFeed } from "@/hooks/useActivityFeed";
 import { showMutationToast } from "@/lib/toast-messages";
 import { usePageEnter } from "@/hooks/usePageEnter";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import type { TaskResponse } from "@/lib/types";
-import { ListState, listStatus } from "@/components/ui/ListState";
+import { ListState } from "@/components/ui/ListState";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
 import TaskBoardCard from "@/components/roadmap/TaskBoardCard";
@@ -16,14 +16,16 @@ import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
 const TASK_STARTS_WITH_STORY_RUN =
   "A Task starts with its Story's run: start a run from the Story's page.";
 
-const COLUMNS: { status: "backlog" | "in_progress" | "done"; label: string }[] = [
+type TaskStatus = "backlog" | "in_progress" | "done";
+
+const COLUMNS: { status: TaskStatus; label: string }[] = [
   { status: "backlog", label: "Backlog" },
   { status: "in_progress", label: "In Progress" },
   { status: "done", label: "Done" },
 ];
 
 /**
- * Task Board — a Kanban view of Tasks grouped into columns by `status`.
+ * Task Board — a Kanban view of Tasks, one column per `status`, each loading its own pages.
  * Unlike the Epic board (which has its own `stage` field, independent of the
  * read-time `status` rollup), Task has no separate stage concept: the board's
  * columns map directly onto `TaskResponse.status`. Dragging a card to a new
@@ -33,35 +35,17 @@ const COLUMNS: { status: "backlog" | "in_progress" | "done"; label: string }[] =
  * the mutation.
  */
 export default function TaskBoardPage() {
-  const boardQuery = useAllTasks(undefined, TASK_BOARD_PAGINATION);
-  const { data: pageData, refetch } = boardQuery;
+  const columns: Record<TaskStatus, BoardColumnState<TaskResponse>> = {
+    backlog: useBoardColumn<TaskResponse>("tasks", "backlog"),
+    in_progress: useBoardColumn<TaskResponse>("tasks", "in_progress"),
+    done: useBoardColumn<TaskResponse>("tasks", "done"),
+  };
+  const queries = COLUMNS.map((c) => columns[c.status].query);
   const updateStatus = useUpdateTaskStatus();
   const { addEntry } = useActivityFeed();
   useRoadmapSubscription();
-  const boardStatus = listStatus(boardQuery, false);
+  const boardStatus = combineStatus(queries);
   const pageEnter = usePageEnter(boardStatus !== "loading");
-
-  const tasks = pageData?.content;
-  const byStatus = useMemo(() => {
-    const groups: Record<"backlog" | "in_progress" | "done", TaskResponse[]> = {
-      backlog: [],
-      in_progress: [],
-      done: [],
-    };
-    const knownStatuses = new Set(COLUMNS.map((c) => c.status));
-    for (const task of tasks ?? []) {
-      // `status` (work_item_status) is a Postgres enum extended via `ALTER TYPE ... ADD
-      // VALUE` (see CLAUDE.md); a value the backend has already shipped but this build
-      // predates (e.g. mid rolling-deploy) must not crash the whole app — skip it from
-      // the board rather than indexing `groups` with an unrecognized key.
-      if (!knownStatuses.has(task.status)) {
-        console.warn(`Task Board: skipping task ${task.id} with unrecognized status "${task.status}"`);
-        continue;
-      }
-      groups[task.status].push(task);
-    }
-    return groups;
-  }, [tasks]);
 
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event;
@@ -91,7 +75,7 @@ export default function TaskBoardPage() {
         <ListState
           status={boardStatus}
           error="Failed to load the board."
-          onRetry={() => refetch()}
+          onRetry={() => Promise.all(queries.map((q) => q.refetch()))}
           loading={<BoardSkeleton columns={COLUMNS.length} />}
         >
           <Board data-testid="task-board" enterIndex={1} onDragEnd={handleDragEnd}>
@@ -100,10 +84,11 @@ export default function TaskBoardPage() {
                 key={c.status}
                 id={c.status}
                 title={c.label}
-                count={byStatus[c.status].length}
+                count={columns[c.status].total}
                 emptyTitle="No tasks"
+                more={columns[c.status].more}
               >
-                {byStatus[c.status].map((task) => (
+                {columns[c.status].items.map((task) => (
                   <TaskBoardCard key={task.id} task={task} />
                 ))}
               </BoardColumn>

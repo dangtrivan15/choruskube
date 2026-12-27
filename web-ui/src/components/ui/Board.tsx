@@ -90,10 +90,12 @@ export interface BoardColumnProps {
   disabled?: boolean;
   /** Shown as a compact empty state when `count` is 0. */
   emptyTitle: string;
+  /** The column holds more than it has loaded; the foot offers to load the next `count`. */
+  more?: { count: number; loading: boolean; onShow: () => void };
   children?: React.ReactNode;
 }
 
-export function BoardColumn({ id, title, count, caption, disabled, emptyTitle, children }: BoardColumnProps) {
+export function BoardColumn({ id, title, count, caption, disabled, emptyTitle, more, children }: BoardColumnProps) {
   const { setNodeRef, isOver } = useDroppable({ id, disabled });
 
   return (
@@ -125,6 +127,18 @@ export function BoardColumn({ id, title, count, caption, disabled, emptyTitle, c
         {children}
         {count === 0 && (
           <EmptyState variant="compact" data-testid={`board-column-empty-${id}`} title={emptyTitle} />
+        )}
+        {more && (
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid={`board-column-more-${id}`}
+            aria-label={`Show ${more.count} more in ${title}`}
+            disabled={more.loading}
+            onClick={more.onShow}
+          >
+            Show {more.count} more
+          </Button>
         )}
       </div>
     </div>
