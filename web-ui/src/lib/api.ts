@@ -16,6 +16,18 @@ export class ApiError extends Error {
 }
 
 /**
+ * A path the client will not send. It is an ApiError with status 404 on purpose: a refused path names no
+ * resource, so every not-found branch must take it unchanged.
+ */
+export class RefusedPathError extends ApiError {
+  constructor(reason: string) {
+    super(404, null);
+    this.name = "RefusedPathError";
+    this.message = reason;
+  }
+}
+
+/**
  * Human-readable message from a failed api call. GlobalExceptionHandler sends a plain-string body
  * for 4xx (Conflict/BadRequest/NotFound/Forbidden) and a JSON object for validation/quota errors,
  * so surface the string directly, its {@code message} field, or — for a {@code ValidationResponse}
@@ -140,7 +152,7 @@ export function apiPath(strings: TemplateStringsArray, ...values: ReadonlyArray<
   let hasValue = false;
   const endSegment = () => {
     if (hasValue && (segment === "" || segment === "." || segment === "..")) {
-      throw new Error(`Refusing API path segment "${segment}"`);
+      throw new RefusedPathError(`Refusing API path segment "${segment}"`);
     }
     segment = "";
     hasValue = false;
@@ -159,7 +171,7 @@ export function apiPath(strings: TemplateStringsArray, ...values: ReadonlyArray<
     }
     if (i >= values.length) return;
     const text = String(values[i]);
-    if (inPath && /[/;]/.test(text)) throw new Error("Refusing API path value containing \"/\" or \";\"");
+    if (inPath && /[/;]/.test(text)) throw new RefusedPathError("Refusing API path value containing \"/\" or \";\"");
     const encoded = encodeURIComponent(text);
     if (inPath) {
       segment += encoded;
@@ -172,16 +184,33 @@ export function apiPath(strings: TemplateStringsArray, ...values: ReadonlyArray<
 }
 
 /**
- * Encode an artifact path for use in a URL. Each "/" remains a path separator;
- * special chars within each segment are percent-encoded.
+ * Encode an artifact path for use in a URL. Each "/" remains a path separator and special chars within
+ * each segment are percent-encoded. "." and ".." are resolved here, because the browser would otherwise
+ * resolve them and leave the artifacts route; a path that climbs above its root is refused.
  */
 export function encodeArtifactPath(filename: string): string {
-  return filename.split("/").map(encodeURIComponent).join("/");
+  const kept: string[] = [];
+  for (const segment of filename.split("/")) {
+    if (segment === ".") continue;
+    if (segment === "..") {
+      if (kept.length === 0) throw new RefusedPathError(`Refusing artifact path "${filename}"`);
+      kept.pop();
+    } else {
+      kept.push(segment);
+    }
+  }
+  if (kept.length === 0) throw new RefusedPathError(`Refusing artifact path "${filename}"`);
+  return kept.map(encodeURIComponent).join("/");
 }
 
-/** Build an absolute URL for an artifact file (suitable for <img src> etc.). */
-export function artifactUrl(runId: string, execId: string, filename: string): string {
-  return BASE_URL + apiPath`/runs/${runId}/node-executions/${execId}/artifacts/` + encodeArtifactPath(filename);
+/** Absolute URL for an artifact file (for <img src> etc.), or null for a path the client refuses. */
+export function artifactUrl(runId: string, execId: string, filename: string): string | null {
+  try {
+    return BASE_URL + apiPath`/runs/${runId}/node-executions/${execId}/artifacts/` + encodeArtifactPath(filename);
+  } catch (e) {
+    if (e instanceof RefusedPathError) return null;
+    throw e;
+  }
 }
 
 export const api = {

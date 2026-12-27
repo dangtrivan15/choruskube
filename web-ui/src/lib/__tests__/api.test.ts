@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { api, apiPath, apiErrorMessage, ApiError, artifactUrl, encodeArtifactPath } from "@/lib/api";
+import { api, apiPath, apiErrorMessage, ApiError, RefusedPathError, artifactUrl, encodeArtifactPath } from "@/lib/api";
 import { getImpersonation } from "@/lib/impersonation";
 
 vi.mock("@/lib/impersonation", () => ({ getImpersonation: vi.fn() }));
@@ -303,6 +303,33 @@ describe("api", () => {
     it("encodes nested paths with '/' preserved", () => {
       const url = artifactUrl("run-1", "exec-1", "playwright-report/trace/index.html");
       expect(url).toContain("/artifacts/playwright-report/trace/index.html");
+    });
+  });
+
+  describe("a refused path", () => {
+    it("is a RefusedPathError, which reads as a 404 ApiError", () => {
+      for (const fn of [() => apiPath`/runs/${"a/b"}`, () => apiPath`/runs/${".."}`]) {
+        let caught: unknown;
+        try { fn(); } catch (e) { caught = e; }
+        expect(caught).toBeInstanceOf(RefusedPathError);
+        expect(caught).toBeInstanceOf(ApiError);
+        expect((caught as ApiError).status).toBe(404);
+      }
+    });
+
+    it("resolves dot segments in an artifact path", () => {
+      expect(encodeArtifactPath("./shot.png")).toBe("shot.png");
+      expect(encodeArtifactPath("sub/../shot.png")).toBe("shot.png");
+      expect(encodeArtifactPath("a/./b c.png")).toBe("a/b%20c.png");
+    });
+
+    it.each(["../x.png", "a/../../x.png", ".", "..", "a/.."])("refuses artifact path %s", (p) => {
+      expect(() => encodeArtifactPath(p)).toThrow(RefusedPathError);
+    });
+
+    it("artifactUrl returns null for a refused path", () => {
+      expect(artifactUrl("run-1", "exec-1", "../../../../git-repos/x")).toBeNull();
+      expect(artifactUrl("..", "exec-1", "x.png")).toBeNull();
     });
   });
 

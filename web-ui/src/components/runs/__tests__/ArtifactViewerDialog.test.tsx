@@ -100,6 +100,14 @@ describe("ArtifactViewerDialog", () => {
     expect(screen.getByText("Failed to load image")).toBeInTheDocument();
   });
 
+  it("shows the failed-image card for a path the client refuses", () => {
+    renderWithProviders(
+      <ArtifactViewerDialog {...defaultProps} selectedFile="../../x.png" />
+    );
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(screen.getByText("Failed to load image")).toBeInTheDocument();
+  });
+
   it("shows binary file placeholder for non-image binary extensions", () => {
     const artifacts = [
       ...baseArtifacts,

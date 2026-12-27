@@ -70,7 +70,7 @@ export default function ArtifactViewerDialog({
     // Image files → inline <img> preview
     if (isImageFile(selectedFile)) {
       const src = artifactUrl(runId, execId, selectedFile);
-      if (imgError === selectedFile) {
+      if (src === null || imgError === selectedFile) {
         return (
           <Card className="flex flex-col items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
             <ImageOff className="h-8 w-8" />
