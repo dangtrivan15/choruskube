@@ -54,7 +54,7 @@ vi.mock("@xyflow/react", () => {
         className?: string;
         sourceHandle?: string;
         targetHandle?: string;
-        data?: { kind?: string | null; state?: string | null; isActive?: boolean; isFlowing?: boolean };
+        data?: { kind?: string | null; state?: string | null; isActive?: boolean; isFlowing?: boolean; quiet?: boolean };
       }[];
       nodeTypes: Record<string, ComponentType<{ id: string; data: unknown; selected: boolean }>>;
       onNodeClick?: (event: unknown, node: { id: string }) => void;
@@ -95,6 +95,7 @@ vi.mock("@xyflow/react", () => {
             data-state={e.data?.state ?? undefined}
             data-active={String(e.data?.isActive ?? false)}
             data-flowing={String(e.data?.isFlowing ?? false)}
+            data-quiet={String(e.data?.quiet ?? false)}
             className={["react-flow__edge", e.className].filter(Boolean).join(" ")}
           />
         ))}
@@ -383,6 +384,38 @@ describe("RunDag — Supervisor and End rendering", () => {
       "send_back",
       "wont_come",
     ]);
+  });
+
+  describe("a send-back's label", () => {
+    const sendBack = () => `rf__edge-${elkEdgeId("test", "build", "failed")}`;
+
+    it("is left off while the run has not taken it", async () => {
+      renderWithProviders(dag(runOf(storyRunSnapshot(), { edgeStates: [{ templateEdgeId: "sb-test-build", state: "not_yet" }] })));
+      expect(await screen.findByTestId(sendBack())).toHaveAttribute("data-quiet", "true");
+    });
+
+    it("is not left off for a forward edge", async () => {
+      renderWithProviders(dag(runOf(storyRunSnapshot())));
+      expect(await screen.findByTestId(`rf__edge-${elkEdgeId("plan", "approve_plan", "ready")}`)).toHaveAttribute("data-quiet", "false");
+    });
+
+    it.each([
+      ["fired", { nodeExecutions: [exec("test", { decision: "failed", traversedEdgeIds: ["sb-test-build"] })] }],
+      ["arrived", { edgeStates: [{ templateEdgeId: "sb-test-build", state: "arrived" as const }] }],
+    ])("is shown once the run has taken it (%s)", async (_name, overrides) => {
+      renderWithProviders(dag(runOf(storyRunSnapshot(), overrides)));
+      expect(await screen.findByTestId(sendBack())).toHaveAttribute("data-quiet", "false");
+    });
+
+    it.each(["test", "build"])("is shown while its endpoint %s is selected", async (nodeId) => {
+      renderWithProviders(dag(runOf(storyRunSnapshot()), { selectedNodeId: nodeId }));
+      expect(await screen.findByTestId(sendBack())).toHaveAttribute("data-quiet", "false");
+    });
+
+    it("is left off again for an unrelated selected node", async () => {
+      renderWithProviders(dag(runOf(storyRunSnapshot()), { selectedNodeId: "plan" }));
+      expect(await screen.findByTestId(sendBack())).toHaveAttribute("data-quiet", "true");
+    });
   });
 
   it("shows the run's outcome on End and makes it unselectable", async () => {

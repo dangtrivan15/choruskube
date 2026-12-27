@@ -1,3 +1,4 @@
+import { isTerminalRunStatus } from "@/lib/runStatus";
 import type { StatusTone } from "@/lib/statusColors";
 import type { RunResponse, StoryResponse, StoryRunTaskResponse, StoryTaskState, TaskStoryRunRef } from "@/lib/types";
 
@@ -12,6 +13,12 @@ export function isStoryRun(run: Pick<RunResponse, "graphSnapshot">): boolean {
  */
 export function storyRunOpen(story: Pick<StoryResponse, "openDesignRunId" | "latestRun">): boolean {
   return story.openDesignRunId != null && story.openDesignRunId === story.latestRun?.id;
+}
+
+/** The Story's latest run is still going: it is the open design run, or has not reached a terminal status. */
+export function storyRunLive(story: Pick<StoryResponse, "openDesignRunId" | "latestRun">): boolean {
+  const latest = story.latestRun;
+  return latest != null && (storyRunOpen(story) || !isTerminalRunStatus(latest.status));
 }
 
 export function shortRunId(runId: string): string {
@@ -41,4 +48,10 @@ export function storyRunNote(ref: TaskStoryRunRef): string {
 
 export function mergedCount(rows: StoryRunTaskResponse[]): { merged: number; total: number } {
   return { merged: rows.filter((r) => r.state === "merged").length, total: rows.length };
+}
+
+/** Some Task of the run is not yet merged into the story branch. */
+export function tasksStillMerging(rows: StoryRunTaskResponse[]): boolean {
+  const { merged, total } = mergedCount(rows);
+  return merged < total;
 }

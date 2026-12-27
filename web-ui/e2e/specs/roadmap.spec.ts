@@ -132,7 +132,9 @@ test.describe("Roadmap drill-down", () => {
     await roadmapPage.createStorySubmitButton.click();
 
     await roadmapPage.openStory(storyTitle);
-    await expect(roadmapPage.page.getByTestId("level-badge-story")).toHaveText(/Story/);
+    // The breadcrumb names the level; the Story page carries no badge for it.
+    await expect(roadmapPage.page.getByTestId("roadmap-breadcrumb-epic")).toBeVisible();
+    await expect(roadmapPage.page.getByTestId("level-badge-story")).toHaveCount(0);
 
     // Edit the Story's title/description and confirm the new values persist across reload.
     const editedStoryTitle = uniqueName("E2E Story Edited");

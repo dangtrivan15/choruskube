@@ -209,6 +209,7 @@ describe("scanBlockSource self-tests", () => {
       "src/components/ui/dialog.tsx",
       "src/components/ui/dropdown-menu.tsx",
       "src/components/ui/input.tsx",
+      "src/components/ui/popover.tsx",
       "src/components/ui/select.tsx",
     ]);
   });

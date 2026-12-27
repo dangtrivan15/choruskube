@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { format } from "date-fns";
 import { useReviewHistory } from "@/hooks/useRuns";
 import { Button } from "@/components/ui/button";
@@ -34,6 +34,11 @@ function hasDisplayableDecision(review: ReviewHistoryResponse): boolean {
   return !!review.decision && review.decision !== "no_decision";
 }
 
+function timeOf(review: ReviewHistoryResponse): number {
+  const time = Date.parse(review.timestamp);
+  return Number.isNaN(time) ? Infinity : time;
+}
+
 interface ReviewHistoryProps {
   runId: string;
   loopGroup: string | null;
@@ -41,10 +46,17 @@ interface ReviewHistoryProps {
 
 export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) {
   const [isExpanded, setIsExpanded] = useState(true);
+  const [showEarlier, setShowEarlier] = useState(false);
   const [selectedReview, setSelectedReview] =
     useState<ReviewHistoryResponse | null>(null);
+  const firstRevealedRef = useRef<HTMLDivElement>(null);
   const historyQuery = useReviewHistory(runId, loopGroup);
   const { data: history, refetch } = historyQuery;
+
+  // The button that revealed them unmounts; focus must land inside the panel or Escape would close it.
+  useEffect(() => {
+    if (showEarlier) firstRevealedRef.current?.focus();
+  }, [showEarlier]);
 
   if (!loopGroup) {
     return null;
@@ -74,6 +86,12 @@ export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) 
     );
   }
 
+  // The API's order is not relied on: newest first by timestamp, and an entry without one has not
+  // finished, so it is the present.
+  const ordered = [...history].sort((a, b) => timeOf(b) - timeOf(a));
+  const earlier = ordered.length - 1;
+  const shown = showEarlier ? ordered : ordered.slice(0, 1);
+
   return (
     <div className="space-y-1">
       <SectionHeading as="h3" expanded={isExpanded} onExpandedChange={setIsExpanded}>
@@ -82,13 +100,19 @@ export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) 
 
       {isExpanded && (
         <div className="relative ml-2 overflow-x-hidden border-l pl-4 pt-1">
-          {history.map((review) => {
+          {shown.map((review, index) => {
             const nodeLabel = getNodeLabel(review);
             const content = getReviewContent(review);
             const showDecision = hasDisplayableDecision(review);
 
             return (
-              <div key={review.id} className="relative mb-3 last:mb-0">
+              <div
+                key={review.id}
+                ref={index === 1 ? firstRevealedRef : undefined}
+                tabIndex={index === 1 ? -1 : undefined}
+                data-testid="review-history-entry"
+                className="relative mb-3 last:mb-0"
+              >
                 {/* Timeline dot — colored by status */}
                 <div
                   className={cn(
@@ -116,9 +140,11 @@ export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) 
                         {review.decision}
                       </Badge>
                     )}
-                    <span className="text-xs text-muted-foreground">
-                      {format(new Date(review.timestamp), "MMM d, HH:mm")}
-                    </span>
+                    {!Number.isNaN(Date.parse(review.timestamp)) && (
+                      <span className="text-xs text-muted-foreground">
+                        {format(new Date(review.timestamp), "MMM d, HH:mm")}
+                      </span>
+                    )}
                   </div>
 
                   {/* Content preview */}
@@ -142,6 +168,18 @@ export default function ReviewHistory({ runId, loopGroup }: ReviewHistoryProps) 
               </div>
             );
           })}
+          {!showEarlier && earlier > 0 && (
+            <Button
+              type="button"
+              variant="link"
+              size="xs"
+              className="h-auto px-0"
+              data-testid="review-history-show-earlier"
+              onClick={() => setShowEarlier(true)}
+            >
+              Show {earlier} earlier {earlier === 1 ? "review" : "reviews"}
+            </Button>
+          )}
         </div>
       )}
 

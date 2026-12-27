@@ -17,17 +17,8 @@ export default function StoryRunAttention({
   style?: React.CSSProperties;
 }) {
   const { latest, live, blocked, blockers, lastBlocked } = useStoryRunState(story);
-  if (live && latest) {
-    return (
-      <div data-testid="story-run-attention" className={cn("space-y-2", className)} style={style}>
-        <StatusCallout tone="info" data-testid="story-run-live" title="Story run in progress">
-          <Link to={`/runs/${latest.id}`} className="underline">
-            Open the run
-          </Link>
-        </StatusCallout>
-      </div>
-    );
-  }
+  // A live run is the page's meta link, not a callout.
+  if (live) return null;
   if (!blocked && !lastBlocked) return null;
 
   return (

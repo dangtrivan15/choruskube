@@ -31,7 +31,7 @@ import { usePageEnter } from "@/hooks/usePageEnter";
 import { enterStyle } from "@/lib/motion";
 import { readyToRollOut } from "@/lib/boardLanes";
 import { priorityMeta } from "@/lib/priorityMeta";
-import { storyRunFact } from "@/lib/storyRuns";
+import { storyRunFact, storyRunLive } from "@/lib/storyRuns";
 import CreateTaskDialog from "@/components/roadmap/CreateTaskDialog";
 import EditStoryDialog from "@/components/roadmap/EditStoryDialog";
 import RoadmapBreadcrumb from "@/components/roadmap/RoadmapBreadcrumb";
@@ -40,12 +40,12 @@ import RoadmapReadyToggle from "@/components/roadmap/RoadmapReadyToggle";
 import PriorityBadge from "@/components/roadmap/PriorityBadge";
 import PrioritySelect from "@/components/roadmap/PrioritySelect";
 import TargetDateField from "@/components/roadmap/TargetDateField";
-import LevelBadge from "@/components/roadmap/LevelBadge";
 import StageBadge from "@/components/roadmap/StageBadge";
 import TaskStatusBadge from "@/components/roadmap/TaskStatusBadge";
 import RollOutPrompt from "@/components/roadmap/RollOutPrompt";
 import StoryRunControls from "@/components/roadmap/StoryRunControls";
 import StoryRunAttention from "@/components/roadmap/StoryRunAttention";
+import StoryRunLiveLink from "@/components/roadmap/StoryRunLiveLink";
 import StorySpecPanel from "@/components/roadmap/StorySpecPanel";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 
@@ -149,12 +149,12 @@ function StoryDetail({ epicId, storyId }: { epicId: string; storyId: string }) {
         breadcrumb={trail}
         meta={
           <MetaLine data-testid="story-detail-meta">
-            <LevelBadge level="story" />
             <StageBadge stage={story.stage} data-testid="story-detail-stage" />
             <span data-testid="story-detail-progress">
               {story.progress.doneTasks}/{story.progress.totalTasks} tasks done
             </span>
             <RelativeTime date={story.createdAt} prefix="created" />
+            {storyRunLive(story) && <StoryRunLiveLink story={story} />}
           </MetaLine>
         }
       >

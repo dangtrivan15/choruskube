@@ -85,33 +85,96 @@ describe("ReviewHistory", () => {
     expect(screen.getByText("No prior reviews for this loop group.")).toBeInTheDocument();
   });
 
-  it("renders review entries with iteration, node label, decision, and timestamp", () => {
+  const TWO_REVIEWS = [
+    makeReview({
+      id: "r1",
+      iteration: 1,
+      decision: "rejected",
+      nodeLabel: "human_review",
+      timestamp: "2026-03-01T10:30:00Z",
+    }),
+    makeReview({
+      id: "r2",
+      iteration: 2,
+      decision: "approved",
+      nodeLabel: "human_review",
+      timestamp: "2026-03-01T11:00:00Z",
+    }),
+  ];
+
+  it("renders the entry with iteration, node label, decision, and timestamp", () => {
+    mockUseReviewHistory.mockReturnValue({ data: [TWO_REVIEWS[1]], isLoading: false });
+    renderWithProviders(<ReviewHistory runId="run-1" loopGroup="lg-1" />);
+
+    expect(screen.getByText("Review History (1)")).toBeInTheDocument();
+    expect(screen.getByText("Iteration 2")).toBeInTheDocument();
+    expect(screen.getByText("approved")).toBeInTheDocument();
+    expect(screen.getByText("human_review")).toBeInTheDocument();
+  });
+
+  it("opens on the latest review, with the earlier ones behind Show N earlier reviews", async () => {
+    const user = userEvent.setup();
+    // The newest is listed first here: the latest is read by timestamp, not by position.
+    mockUseReviewHistory.mockReturnValue({ data: [TWO_REVIEWS[1], TWO_REVIEWS[0]], isLoading: false });
+    renderWithProviders(<ReviewHistory runId="run-1" loopGroup="lg-1" />);
+
+    expect(screen.getByText("Review History (2)")).toBeInTheDocument();
+    expect(screen.getByText("Iteration 2")).toBeInTheDocument();
+    expect(screen.queryByText("Iteration 1")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Show 1 earlier review" }));
+    expect(screen.getByText("Iteration 1")).toBeInTheDocument();
+    expect(screen.getByText("Iteration 2")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /earlier review/ })).toBeNull();
+  });
+
+  it("revealing the earlier reviews keeps the latest on top, newest first, and focuses the first one revealed", async () => {
+    const user = userEvent.setup();
+    const history = [1, 2, 3].map((n) =>
+      makeReview({ id: `r${n}`, iteration: n, timestamp: `2026-03-01T1${n}:00:00Z` }),
+    );
+    mockUseReviewHistory.mockReturnValue({ data: history, isLoading: false });
+    renderWithProviders(<ReviewHistory runId="run-1" loopGroup="lg-1" />);
+
+    await user.click(screen.getByRole("button", { name: "Show 2 earlier reviews" }));
+
+    const entries = screen.getAllByTestId("review-history-entry");
+    expect(entries.map((e) => e.textContent?.match(/Iteration \d/)?.[0])).toEqual([
+      "Iteration 3",
+      "Iteration 2",
+      "Iteration 1",
+    ]);
+    expect(entries[1]).toHaveFocus();
+  });
+
+  it("an entry with no timestamp is the present one, not counted among the earlier", () => {
     const history = [
-      makeReview({
-        id: "r1",
-        iteration: 1,
-        decision: "rejected",
-        nodeLabel: "human_review",
-        timestamp: "2026-03-01T10:30:00Z",
-      }),
-      makeReview({
-        id: "r2",
-        iteration: 2,
-        decision: "approved",
-        nodeLabel: "human_review",
-        timestamp: "2026-03-01T11:00:00Z",
-      }),
+      makeReview({ id: "r1", iteration: 1 }),
+      makeReview({ id: "r2", iteration: 2, timestamp: null, status: "pending", decision: null }),
     ];
     mockUseReviewHistory.mockReturnValue({ data: history, isLoading: false });
     renderWithProviders(<ReviewHistory runId="run-1" loopGroup="lg-1" />);
 
-    expect(screen.getByText("Review History (2)")).toBeInTheDocument();
-    expect(screen.getByText("Iteration 1")).toBeInTheDocument();
     expect(screen.getByText("Iteration 2")).toBeInTheDocument();
-    expect(screen.getByText("rejected")).toBeInTheDocument();
-    expect(screen.getByText("approved")).toBeInTheDocument();
-    // Node label badges should appear for both entries
-    expect(screen.getAllByText("human_review")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Show 1 earlier review" })).toBeInTheDocument();
+  });
+
+  it("counts the earlier reviews", () => {
+    const history = [1, 2, 3, 4].map((n) =>
+      makeReview({ id: `r${n}`, iteration: n, timestamp: `2026-03-01T1${n}:00:00Z` }),
+    );
+    mockUseReviewHistory.mockReturnValue({ data: history, isLoading: false });
+    renderWithProviders(<ReviewHistory runId="run-1" loopGroup="lg-1" />);
+
+    expect(screen.getByText("Iteration 4")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show 3 earlier reviews" })).toBeInTheDocument();
+  });
+
+  it("one review has nothing earlier to show", () => {
+    mockUseReviewHistory.mockReturnValue({ data: [makeReview()], isLoading: false });
+    renderWithProviders(<ReviewHistory runId="run-1" loopGroup="lg-1" />);
+
+    expect(screen.queryByRole("button", { name: /earlier review/ })).toBeNull();
   });
 
   it("toggles expanded/collapsed state", async () => {

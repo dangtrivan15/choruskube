@@ -50,15 +50,14 @@ beforeEach(() => {
 });
 
 describe("StoryRunAttention", () => {
-  it("a live run is announced at the top with its way in", () => {
-    renderWithProviders(
+  it("a live run is the page's meta link, so it adds no callout", () => {
+    const { container } = renderWithProviders(
       <StoryRunAttention
         reasonId="reason"
         story={story({ latestRun: { id: "r1", status: "awaiting_human" } })}
       />,
     );
-    expect(screen.getByTestId("story-run-live")).toHaveTextContent("Story run in progress");
-    expect(screen.getByRole("link", { name: "Open the run" })).toHaveAttribute("href", "/runs/r1");
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("a blocked Story says by what, under the reason id", () => {

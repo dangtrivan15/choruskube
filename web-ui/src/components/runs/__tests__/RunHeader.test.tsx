@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
 import RunHeaderBase from "../RunHeader";
@@ -92,17 +92,18 @@ describe("RunHeader", () => {
     expect(screen.getByText("Add dark mode")).toBeInTheDocument();
   });
 
-  it("shows template name in subtitle when run name is set", () => {
+  async function openDetails() {
+    await userEvent.click(screen.getByTestId("run-summary-details"));
+    return screen.findByTestId("run-details-popover");
+  }
+
+  it("names the template and the full run id in Details, not on the meta line", async () => {
     renderWithProviders(<RunHeader run={makeRun({ name: "Add dark mode" })} />);
 
-    // Template name should appear in the subtitle with the short ID
-    expect(screen.getByText(/Code Review Pipeline/)).toBeInTheDocument();
-  });
-
-  it("renders short run ID (first 8 chars)", () => {
-    renderWithProviders(<RunHeader run={makeRun()} />);
-
-    expect(screen.getByText("abc12345")).toBeInTheDocument();
+    expect(screen.getByTestId("run-header-meta")).not.toHaveTextContent(/Code Review Pipeline|abc12345/);
+    const details = await openDetails();
+    expect(details).toHaveTextContent("Code Review Pipeline");
+    expect(details).toHaveTextContent("abc12345-6789-0000-0000-000000000000");
   });
 
   // --- Title, breadcrumb and meta ---
@@ -243,16 +244,18 @@ describe("RunHeader", () => {
 
   // --- Status badge ---
 
-  it("marks a run the Autopilot started", () => {
+  it("marks a run the Autopilot started, in Details", async () => {
     renderWithProviders(<RunHeader run={makeRun({ autopilotId: "ap-1" })} />);
 
-    expect(screen.getByTestId("autopilot-run-badge")).toBeInTheDocument();
+    expect(screen.queryByTestId("autopilot-run-badge")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Autopilot" })).not.toBeInTheDocument();
+    expect(within(await openDetails()).getByRole("link", { name: "Autopilot" })).toBeInTheDocument();
   });
 
-  it("leaves a run a person started unmarked", () => {
+  it("leaves a run a person started unmarked", async () => {
     renderWithProviders(<RunHeader run={makeRun({ autopilotId: null })} />);
 
-    expect(screen.queryByTestId("autopilot-run-badge")).not.toBeInTheDocument();
+    expect(within(await openDetails()).queryByRole("link", { name: "Autopilot" })).not.toBeInTheDocument();
   });
 
   it("renders the status badge with formatted text", () => {

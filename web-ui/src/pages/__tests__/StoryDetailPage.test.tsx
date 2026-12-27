@@ -65,6 +65,11 @@ vi.mock("@/hooks/useTasks", () => ({
   }),
 }));
 
+let runTasks: { state: string }[] | undefined;
+vi.mock("@/hooks/useStoryRuns", () => ({
+  useRunStoryTasks: () => ({ data: runTasks }),
+}));
+
 vi.mock("@/components/roadmap/StoryRunControls", () => ({
   default: ({ story, reasonId, secondary }: { story: StoryResponse; reasonId?: string; secondary?: boolean }) => (
     <button data-testid="story-start-run-button" data-reason-id={reasonId} data-secondary={String(!!secondary)}>
@@ -102,6 +107,7 @@ beforeEach(() => {
   // Input modality is module state: a key pressed in an earlier test would make this page enter "instant".
   fireEvent.pointerDown(document);
   perms = { ...allowed };
+  runTasks = undefined;
   params = { epicId: "epic-1", storyId: "story-1" };
   mockUseEpic.mockReset();
   mockUseEpic.mockReturnValue({ data: { id: "epic-1", title: "Dark mode" } });
@@ -197,11 +203,60 @@ describe("StoryDetailPage", () => {
     expect(tasks.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("renders the Story LevelBadge", () => {
+  it("has no Story level badge, since the breadcrumb names the level", () => {
     mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
     mockUseTasks.mockReturnValue({ data: [], isLoading: false });
     renderWithProviders(<StoryDetailPage />);
-    expect(screen.getByTestId("level-badge-story")).toHaveTextContent("Story");
+    expect(screen.queryByTestId("level-badge-story")).toBeNull();
+  });
+
+  describe("a run in progress", () => {
+    const live = { latestRun: { id: "run-9", status: "running" } };
+    const link = () => screen.getByTestId("story-run-live-link");
+
+    function renderLive(overrides: Partial<StoryResponse> = live) {
+      mockUseStory.mockReturnValue({ data: makeStory(overrides), isLoading: false });
+      mockUseTasks.mockReturnValue({ data: [], isLoading: false });
+      renderWithProviders(<StoryDetailPage />);
+    }
+
+    it("is one meta link to the run, with how many Tasks merged", () => {
+      runTasks = [{ state: "merged" }, { state: "merged" }, { state: "built" }, { state: "planned" }];
+      renderLive();
+
+      expect(within(screen.getByTestId("story-detail-meta")).getByTestId("story-run-live-link")).toBe(link());
+      expect(link()).toHaveAttribute("href", "/runs/run-9");
+      expect(link()).toHaveTextContent("Run in progress · 2 of 4 merged ↗");
+    });
+
+    it("keeps the Tasks done count as it is, since a Task closes when its run finishes", () => {
+      runTasks = [{ state: "merged" }];
+      renderLive({ ...live, progress: { totalTasks: 7, doneTasks: 0, startedTasks: 0 } });
+
+      expect(screen.getByTestId("story-detail-progress")).toHaveTextContent("0/7 tasks done");
+    });
+
+    it.each([undefined, []])("says only that it is in progress while the Tasks are not known (%j)", (tasks) => {
+      runTasks = tasks;
+      renderLive();
+      expect(link()).toHaveTextContent(/^Run in progress ↗$/);
+    });
+
+    it("counts a run held open by the Story as live", () => {
+      runTasks = [{ state: "planned" }];
+      renderLive({ openDesignRunId: "run-9", latestRun: { id: "run-9", status: "awaiting_human" } });
+      expect(link()).toHaveAttribute("href", "/runs/run-9");
+    });
+
+    it("is absent when the latest run has ended", () => {
+      renderLive({ latestRun: { id: "run-9", status: "completed" } });
+      expect(screen.queryByTestId("story-run-live-link")).toBeNull();
+    });
+
+    it("is absent when the Story has no run", () => {
+      renderLive({ latestRun: null });
+      expect(screen.queryByTestId("story-run-live-link")).toBeNull();
+    });
   });
 
   it("renders the formatted target date when set", () => {
@@ -247,7 +302,7 @@ describe("StoryDetailPage", () => {
     expect(screen.queryByTestId("roadmap-breadcrumb-epic")).not.toBeInTheDocument();
   });
 
-  it("the meta line holds the Story's state: level, stage, progress and created", () => {
+  it("the meta line holds the Story's state: stage, progress and created", () => {
     mockUseStory.mockReturnValue({ data: makeStory(), isLoading: false });
     mockUseTasks.mockReturnValue({ data: [], isLoading: false });
     renderWithProviders(<StoryDetailPage />);
@@ -256,9 +311,9 @@ describe("StoryDetailPage", () => {
     const items = within(meta)
       .getAllByRole("listitem")
       .map((li) => li.textContent!.replace("·", "").trim());
-    expect(items).toHaveLength(4);
-    expect(items.slice(0, 3)).toEqual(["Story", "backlog", "1/2 tasks done"]);
-    expect(items[3]).toMatch(/^created /);
+    expect(items).toHaveLength(3);
+    expect(items.slice(0, 2)).toEqual(["backlog", "1/2 tasks done"]);
+    expect(items[2]).toMatch(/^created /);
     expect(within(meta).queryByText("Medium")).not.toBeInTheDocument();
   });
 

@@ -29,6 +29,8 @@ export interface DagEdgeData {
   isActive: boolean;
   /** The fired edge into a running or finalizing node: the only edge whose dash moves. */
   isFlowing?: boolean;
+  /** A loop-back the run has not taken and neither of whose endpoints is selected: drawn faint and unlabelled. */
+  quiet?: boolean;
   points?: ElkPoint[];
   labelPosition?: { x: number; y: number };
   kind?: EdgeKind | null;
@@ -39,6 +41,8 @@ export interface DagEdgeData {
 export type DagEdgeType = Edge<DagEdgeData, "dag">;
 
 const CORNER_RADIUS = 12;
+
+const QUIET_OPACITY = 0.15;
 
 /**
  * Build an SVG path that traces an orthogonal polyline through `points`,
@@ -112,7 +116,8 @@ function DagEdge({
   const kind = data?.kind ?? null;
   const state = data?.state ?? null;
   const stroke = edgeStrokeStyle(kind, isActive);
-  const labelText = edgeLabelText(data?.condition ?? null, kind);
+  const quiet = (data?.quiet ?? false) && !isActive;
+  const labelText = quiet ? null : edgeLabelText(data?.condition ?? null, kind);
 
   const edgePath = buildOrthogonalPath(points, CORNER_RADIUS);
 
@@ -141,10 +146,10 @@ function DagEdge({
           // fades along with the line.
           strokeWidth: stroke.strokeWidth,
           strokeDasharray: stroke.strokeDasharray,
-          opacity: isActive ? 1 : isNegativeMuted ? 0.5 : 0.3,
+          opacity: isActive ? 1 : quiet ? QUIET_OPACITY : isNegativeMuted ? 0.5 : 0.3,
         }}
       />
-      {(labelText || state) && labelPos && (
+      {(labelText || (state && !quiet)) && labelPos && (
         <EdgeLabelRenderer>
           <div
             data-testid="dag-edge-label"
@@ -161,7 +166,7 @@ function DagEdge({
           >
             {labelText && <span>{labelText}</span>}
             {labelText && state && " "}
-            {state && (
+            {state && !quiet && (
               <span
                 data-testid="dag-edge-state"
                 aria-label={edgeStateLabel(state)}

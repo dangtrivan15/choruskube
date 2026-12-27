@@ -57,6 +57,7 @@ export const ACCEPTED_FOCUS_EXCEPTIONS: AcceptedBlockException[] = [
   { file: "src/components/ui/select.tsx", reason: "Focus is marked by the border colour." },
   { file: "src/components/ui/dialog.tsx", reason: "outline-none on a popup container that takes focus but is no control." },
   { file: "src/components/ui/dropdown-menu.tsx", reason: "outline-none on a popup container that takes focus but is no control." },
+  { file: "src/components/ui/popover.tsx", reason: "outline-none on a popup container that takes focus but is no control." },
   { file: "src/components/layout/CommandPalette.tsx", reason: "The always-focused search combobox; its frame marks focus." },
   { file: "src/components/repo-groups/RepoDependencyGraph.tsx", reason: "Re-asserts the global ring colour on graph handles against React Flow's stylesheet." },
 ];
