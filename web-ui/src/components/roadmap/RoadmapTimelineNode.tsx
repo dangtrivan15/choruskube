@@ -49,22 +49,31 @@ function usePin(offset: (s: ReactFlowState) => number): number {
   return useStore(pinned ? offset : unpinned);
 }
 
+/**
+ * The overlay shadow clipped to the right edge (a few px each way for a focus ring), so tiles read as
+ * passing under a header pinned over them; unpinned, a header has none.
+ */
+const PINNED_EDGE_SHADOW: CSSProperties = { boxShadow: "var(--elevation-overlay)", clipPath: "inset(-6px -48px -6px 0)" };
+
 /** A `transform`, so it never fights a `hover-lift` `translate` on the element inside. */
-function pinStyle(x: number, y: number): CSSProperties | undefined {
-  return x > 0 || y > 0 ? { transform: `translate(${x}px, ${y}px)` } : undefined;
+function pinStyle(x: number, y: number, edgeShadow: boolean): CSSProperties | undefined {
+  if (x <= 0 && y <= 0) return undefined;
+  return { transform: `translate(${x}px, ${y}px)`, ...(edgeShadow && x > 0 && PINNED_EDGE_SHADOW) };
 }
 
 interface PinProps extends HTMLAttributes<HTMLDivElement> {
   x?: (s: ReactFlowState) => number;
   y?: (s: ReactFlowState) => number;
+  /** Draws the right-edge shadow while the pin's x offset is above 0. */
+  edgeShadow?: boolean;
 }
 
 /** Alone in reading the pan, so a pan restyles it and React reuses the content it was handed. */
-function Pin({ x = unpinned, y = unpinned, children, ...rest }: PinProps) {
+function Pin({ x = unpinned, y = unpinned, edgeShadow = false, children, ...rest }: PinProps) {
   const pinX = usePin(x);
   const pinY = usePin(y);
   return (
-    <div {...rest} style={pinStyle(pinX, pinY)}>
+    <div {...rest} style={pinStyle(pinX, pinY, edgeShadow)}>
       {children}
     </div>
   );
@@ -94,7 +103,7 @@ function EpicLaneNode({ data }: NodeProps<TimelineEpicLaneNodeType>) {
   // The pin rides this wrapper, apart from the header's lift; the card under it keeps a well-toned
   // header opaque over the tiles passing beneath.
   return (
-    <Pin x={paneLeftInFlow} className="rounded-lg bg-card">
+    <Pin x={paneLeftInFlow} edgeShadow className="rounded-lg bg-card">
       <Tooltip>
         <TooltipTrigger
           render={

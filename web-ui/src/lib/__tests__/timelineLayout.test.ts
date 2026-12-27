@@ -6,6 +6,8 @@ import {
   TIMELINE_AXIS_BAND_TOP,
   TIMELINE_AXIS_Y,
   TIMELINE_LANE_HEIGHT,
+  TIMELINE_ROW_HEIGHT,
+  TIMELINE_TILE_GAP,
   TIMELINE_STORY_NODE_WIDTH,
   type TimelineAxisBandNodeType,
   type TimelineAxisTickNodeType,
@@ -88,29 +90,112 @@ describe("computeRoadmapTimelineLayout", () => {
     expect(nodes.filter(isStoryNode)).toHaveLength(0);
   });
 
-  it("two Stories sharing an identical createdAt in the same lane get distinct, non-overlapping X positions", () => {
+  it("two Stories sharing an identical createdAt in the same lane take distinct rows at the same x", () => {
     const sameTimestamp = "2026-04-01T00:00:00Z";
     const data: RoadmapTimelineResponse = {
       epics: [
         makeEpic({
           id: "epic-1",
           stories: [
-            makeStory({ id: "aaaaaaaa-0000-0000-0000-000000000001", createdAt: sameTimestamp }),
             makeStory({ id: "bbbbbbbb-0000-0000-0000-000000000002", createdAt: sameTimestamp }),
+            makeStory({ id: "aaaaaaaa-0000-0000-0000-000000000001", createdAt: sameTimestamp }),
           ],
         }),
       ],
     };
 
     const { nodes } = computeRoadmapTimelineLayout(data);
-    const storyNodes = nodes.filter(isStoryNode);
+    const byId = new Map(nodes.filter(isStoryNode).map((n) => [n.id, n.position]));
 
-    expect(storyNodes).toHaveLength(2);
-    const xs = storyNodes.map((n) => n.position.x);
-    expect(new Set(xs).size).toBe(2);
-    // Ascending-id tie-break: the lexicographically smaller UUID resolves first (leftmost).
-    const sortedById = [...storyNodes].sort((a, b) => (a.id < b.id ? -1 : 1));
-    expect(sortedById[0].position.x).toBeLessThan(sortedById[1].position.x);
+    // Ascending-id tie-break: the lexicographically smaller UUID takes the first row.
+    const first = byId.get("aaaaaaaa-0000-0000-0000-000000000001")!;
+    const second = byId.get("bbbbbbbb-0000-0000-0000-000000000002")!;
+    expect(second.x).toBe(first.x);
+    expect(second.y - first.y).toBe(TIMELINE_ROW_HEIGHT);
+  });
+
+  describe("row packing", () => {
+    // Two far-apart Stories fix the axis at 2400px over 2026-01-01..2026-12-31.
+    const SPAN_MS = Date.UTC(2026, 11, 31) - Date.UTC(2026, 0, 1);
+    const at = (ms: number) => new Date(Date.UTC(2026, 0, 1) + ms).toISOString();
+    const msPerPx = SPAN_MS / 2400;
+    const laneOf = (offsets: number[]) =>
+      makeEpic({
+        id: "epic-1",
+        stories: [
+          makeStory({ id: "edge-start", createdAt: at(0) }),
+          makeStory({ id: "edge-end", createdAt: at(SPAN_MS) }),
+          ...offsets.map((px, i) => makeStory({ id: `s${i}`, createdAt: at(Math.round(px * msPerPx)) })),
+        ],
+      });
+
+    it("near-but-unequal timestamps whose tiles would overlap land in different rows, and no two tiles in a lane overlap", () => {
+      const { nodes } = computeRoadmapTimelineLayout({ epics: [laneOf([60, 100, 140, 300, 340, 380])] });
+      const tiles = nodes.filter(isStoryNode);
+      const near = tiles.filter((n) => n.id.startsWith("s"));
+
+      expect(new Set(near.map((n) => n.position.y)).size).toBeGreaterThan(1);
+      for (const a of tiles) {
+        for (const b of tiles) {
+          if (a.id >= b.id) continue;
+          const apart =
+            a.position.x + TIMELINE_STORY_NODE_WIDTH + TIMELINE_TILE_GAP <= b.position.x ||
+            b.position.x + TIMELINE_STORY_NODE_WIDTH + TIMELINE_TILE_GAP <= a.position.x ||
+            a.position.y !== b.position.y;
+          expect(apart, `${a.id} and ${b.id}`).toBe(true);
+        }
+      }
+    });
+
+    it("a tile goes in the first row whose last tile ends TIMELINE_TILE_GAP before it", () => {
+      const clear = TIMELINE_STORY_NODE_WIDTH + TIMELINE_TILE_GAP;
+      const { nodes } = computeRoadmapTimelineLayout({ epics: [laneOf([300, clear + 300, clear + 300 - 40])] });
+      const rowOf = (id: string) => nodes.find((n) => n.id === id)!.position.y / TIMELINE_ROW_HEIGHT;
+
+      // s0 at 300 opens row 0; s2 (300 + clear - 40) overlaps it, so row 1; s1 (300 + clear) clears row 0 exactly.
+      expect(rowOf("s0")).toBe(0);
+      expect(rowOf("s2")).toBe(1);
+      expect(rowOf("s1")).toBe(0);
+    });
+
+    it("a lane's height grows with its rows and the next lane starts below it", () => {
+      const crowded = laneOf([300, 301, 302]);
+      const { nodes, lanes } = computeRoadmapTimelineLayout({
+        epics: [crowded, makeEpic({ id: "epic-2", stories: [] })],
+      });
+      const header = (id: string) => nodes.find((n) => n.id === id)!.position.y;
+      const rows = new Set(nodes.filter(isStoryNode).map((n) => n.position.y)).size;
+
+      expect(rows).toBe(3);
+      expect(header("epic-2")).toBe(TIMELINE_LANE_HEIGHT + (rows - 1) * TIMELINE_ROW_HEIGHT);
+      expect(lanes[0].height).toBe(rows * TIMELINE_ROW_HEIGHT);
+      expect(header("epic-2")).toBeGreaterThan(lanes[0].top + lanes[0].height);
+    });
+
+    it("`lanes` extents match the tiles: each starts at its header and holds every tile of its Epic", () => {
+      const { nodes, lanes } = computeRoadmapTimelineLayout({
+        epics: [laneOf([300, 301]), { ...laneOf([]), id: "epic-2", stories: [makeStory({ id: "solo", epicId: "epic-2" })] }],
+      });
+
+      expect(lanes.map((l) => l.epicId)).toEqual(["epic-1", "epic-2"]);
+      for (const lane of lanes) {
+        expect(lane.top).toBe(nodes.find((n) => n.id === lane.epicId)!.position.y);
+        const tiles = nodes.filter(isStoryNode).filter((n) => n.data.epicId === lane.epicId);
+        for (const t of tiles) {
+          expect(t.position.y).toBeGreaterThanOrEqual(lane.top);
+          expect(t.position.y + TIMELINE_ROW_HEIGHT).toBeLessThanOrEqual(lane.top + lane.height);
+        }
+      }
+    });
+
+    it("a lane of one row, or none, keeps today's TIMELINE_LANE_HEIGHT spacing", () => {
+      const { lanes, nodes } = computeRoadmapTimelineLayout({
+        epics: [makeEpic({ id: "epic-1", stories: [makeStory({ id: "s", epicId: "epic-1" })] }), makeEpic({ id: "epic-2" }), makeEpic({ id: "epic-3" })],
+      });
+
+      expect(nodes.filter(isEpicLaneNode).map((n) => n.position.y)).toEqual([0, 96, 192]);
+      expect(lanes.map((l) => l.height)).toEqual([58, 58, 58]);
+    });
   });
 
   it("Stories within a lane are ordered left-to-right by ascending createdAt", () => {

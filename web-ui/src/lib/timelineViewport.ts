@@ -24,7 +24,7 @@ export interface TimelineOpeningInput {
   height: number;
   /** Every node's box, in flow coordinates. */
   bounds: Rect;
-  /** Flow-y span of the lane holding the most recently created Story. */
+  /** Flow-y span of the lane holding the most recently created Story, all its rows. */
   newestLane: { top: number; bottom: number } | null;
   /** That Story's own box, in flow coordinates. */
   newestTile: Rect | null;
@@ -147,18 +147,18 @@ export function timelineRevealViewport({
 }
 
 /**
- * The most recently created Story and the node ids of its lane, the header first; `null` when the
- * roadmap has no Story. A tie goes to the larger id, the Story its lane places last.
+ * The most recently created Story and its Epic, whose lane the opening shows in full; `null` when
+ * the roadmap has no Story. A tie goes to the larger id, the Story its lane places last.
  */
-export function newestStory(data: RoadmapTimelineResponse): { storyId: string; laneIds: string[] } | null {
-  let newest: { time: number; storyId: string; laneIds: string[] } | null = null;
+export function newestStory(data: RoadmapTimelineResponse): { storyId: string; epicId: string } | null {
+  let newest: { time: number; storyId: string; epicId: string } | null = null;
   for (const epic of data.epics) {
     for (const story of epic.stories) {
       const time = new Date(story.createdAt).getTime();
       if (!newest || time > newest.time || (time === newest.time && story.id > newest.storyId)) {
-        newest = { time, storyId: story.id, laneIds: [epic.id, ...epic.stories.map((s) => s.id)] };
+        newest = { time, storyId: story.id, epicId: epic.id };
       }
     }
   }
-  return newest && { storyId: newest.storyId, laneIds: newest.laneIds };
+  return newest && { storyId: newest.storyId, epicId: newest.epicId };
 }

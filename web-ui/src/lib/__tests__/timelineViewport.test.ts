@@ -345,7 +345,7 @@ describe("newestStory", () => {
     };
   }
 
-  it("names the most recently created Story and its lane's nodes: the header, then its Stories", () => {
+  it("names the most recently created Story and its Epic", () => {
     const data: RoadmapTimelineResponse = {
       epics: [
         epic("e1", [story("s1", "e1", "2026-05-01T00:00:00Z")]),
@@ -354,7 +354,7 @@ describe("newestStory", () => {
       ],
     };
 
-    expect(newestStory(data)).toEqual({ storyId: "s2", laneIds: ["e2", "s2", "s3"] });
+    expect(newestStory(data)).toEqual({ storyId: "s2", epicId: "e2" });
   });
 
   it("is null when the roadmap has no Story", () => {
@@ -367,6 +367,6 @@ describe("newestStory", () => {
       epics: [epic("e1", [story("b", "e1", at)]), epic("e2", [story("a", "e2", at)])],
     };
 
-    expect(newestStory(data)).toEqual({ storyId: "b", laneIds: ["e1", "b"] });
+    expect(newestStory(data)).toEqual({ storyId: "b", epicId: "e1" });
   });
 });

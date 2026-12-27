@@ -148,7 +148,7 @@ function TimelineCanvas({
   compact,
   animateRefit = true,
 }: RoadmapTimelineProps) {
-  const { nodes, edges } = useMemo(
+  const { nodes, edges, lanes } = useMemo(
     () => computeRoadmapTimelineLayout(data, { epicId: focusedEpicId, storyId: focusedStoryId }),
     [data, focusedEpicId, focusedStoryId],
   );
@@ -218,14 +218,13 @@ function TimelineCanvas({
   function goToOpening(motion?: ViewportMotion): Promise<boolean> | null {
     const state = store.getState();
     if (!viewportReady(state) || !allNodesMeasured(state)) return null;
-    const laneIds = newest?.laneIds.filter((id) => state.nodeLookup.has(id));
-    const lane = laneIds?.length ? flow.getNodesBounds(laneIds) : null;
+    const lane = lanes.find((l) => l.epicId === newest?.epicId);
     const tile = newest && state.nodeLookup.has(newest.storyId) ? toRect(flow.getNodesBounds([newest.storyId])) : null;
     const viewport = timelineOpeningViewport({
       width: state.width,
       height: state.height,
       bounds: toRect(flow.getNodesBounds([...state.nodeLookup.keys()])),
-      newestLane: lane ? { top: lane.y, bottom: lane.y + lane.height } : null,
+      newestLane: lane ? { top: lane.top, bottom: lane.top + lane.height } : null,
       newestTile: tile,
       insetRight: inset,
     });

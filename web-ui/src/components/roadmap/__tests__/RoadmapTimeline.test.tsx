@@ -506,6 +506,21 @@ describe("RoadmapTimeline", () => {
       expect(setViewportMock).toHaveBeenCalledWith({ x: OPENING.x, y: CLEAR_BOTTOM - (7 * TIMELINE_LANE_HEIGHT + 58), zoom: 1 }, undefined);
     });
 
+    it("a multi-row newest lane opens with all its rows PAD above the zoom controls", () => {
+      // Three Stories created in the same instant take three rows of the eighth lane, y 672..846.
+      const sameInstant = (id: string) => makeStory({ id, epicId: "epic-8", createdAt: "2026-05-01T00:00:00Z" });
+      const data: RoadmapTimelineResponse = {
+        epics: [
+          makeEpic({ id: "epic-1", stories: [makeStory({ id: "story-1", epicId: "epic-1", createdAt: "2026-04-01T00:00:00Z" })] }),
+          ...Array.from({ length: 6 }, (_, i) => makeEpic({ id: `epic-${i + 2}` })),
+          makeEpic({ id: "epic-8", stories: [sameInstant("a"), sameInstant("b"), sameInstant("c")] }),
+        ],
+      };
+      renderWithProviders(<RoadmapTimeline data={data} insetRight={358} />);
+
+      expect(setViewportMock).toHaveBeenCalledWith({ x: OPENING.x, y: CLEAR_BOTTOM - (7 * TIMELINE_LANE_HEIGHT + 3 * 58), zoom: 1 }, undefined);
+    });
+
     it("waits for the pane and its nodes to be measured", () => {
       flowProbe.store.width = 0;
       const { rerender } = renderWithProviders(<RoadmapTimeline data={monthApart()} insetRight={358} />);
@@ -889,6 +904,18 @@ describe("RoadmapTimeline", () => {
       expect(wrapper).not.toHaveAttribute("tabindex");
       expect(wrapper).not.toHaveAttribute("role");
       expect(wrapper.parentElement).toHaveAttribute("data-id", "epic-1");
+    });
+
+    it("pinned past x = 0, the wrapper shows a right-edge shadow from the overlay token; at rest it has none", () => {
+      renderWithProviders(<RoadmapTimeline data={twoLanes()} />);
+      const wrapper = () => screen.getAllByTestId("roadmap-timeline-epic-lane")[0].parentElement!;
+      expect(wrapper().style.boxShadow).toBe("");
+
+      panStoreTo(-600, 300, 1);
+      expect(wrapper().style.boxShadow).toBe("var(--elevation-overlay)");
+
+      panStoreTo(24, 300, 1);
+      expect(wrapper().style.boxShadow).toBe("");
     });
 
     it("(guard: only the headers pin) a Story tile keeps its place", () => {

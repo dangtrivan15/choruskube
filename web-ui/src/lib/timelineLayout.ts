@@ -2,8 +2,14 @@ import type { Node, Edge } from "@xyflow/react";
 import type { RoadmapTimelineResponse, TimelineEpicSummary, TimelineStorySummary } from "@/lib/types";
 import { deriveEpicRisk, deriveStoryRisk } from "@/lib/timelineRisk";
 
-/** Vertical space (px) each Epic's lane occupies, including inter-lane gap. */
+/** Vertical space (px) a one-row lane occupies, including the gap to the next lane; each further row adds `TIMELINE_ROW_HEIGHT`. */
 export const TIMELINE_LANE_HEIGHT = 96;
+
+/** A tile (about 50px, two text lines) plus the 8px that clears the row below; also a lane header's own height. */
+export const TIMELINE_ROW_HEIGHT = 58;
+
+/** Least horizontal space (px) between a tile and the one before it in the same row. */
+export const TIMELINE_TILE_GAP = 8;
 
 /** The lane header's and the axis caption's `w-[240px]` must match, or the axis origin overlaps a header. */
 export const TIMELINE_LANE_HEADER_WIDTH = 240;
@@ -14,13 +20,6 @@ export const TIMELINE_AXIS_ORIGIN_X = TIMELINE_LANE_HEADER_WIDTH + TIMELINE_AXIS
 
 /** Total horizontal span (px) the time axis stretches across, from the earliest to the latest Story. */
 export const TIMELINE_AXIS_WIDTH = 2400;
-
-/**
- * Deterministic secondary X offset (px) applied per colliding Story sharing the exact same
- * `createdAt` timestamp within one Epic's lane — without this, two Stories
- * created in the same instant would render exactly on top of each other on the linear time scale.
- */
-export const TIMELINE_COLLISION_OFFSET = 28;
 
 /** The axis row's Y, above the first lane. */
 export const TIMELINE_AXIS_Y = -40;
@@ -93,9 +92,17 @@ export type TimelineFlowNode =
   | TimelineAxisTickNodeType
   | TimelineAxisBandNodeType;
 
+/** One Epic's lane in flow coordinates: `height` spans its rows, header to last row, without the gap below. */
+export interface TimelineLaneExtent {
+  epicId: string;
+  top: number;
+  height: number;
+}
+
 export interface TimelineLayoutResult {
   nodes: TimelineFlowNode[];
   edges: Edge[];
+  lanes: TimelineLaneExtent[];
 }
 
 /** Ascending-`createdAt` sort, tie-broken by ascending Story `id` (UUID string comparison). */
@@ -124,8 +131,8 @@ function buildTimeScale(epics: TimelineEpicSummary[]): TimeScale {
   const max = Math.max(...allTimes);
   if (min === max) {
     // A single distinct timestamp across the whole roadmap (one Story, or every Story created in
-    // the same instant) — nothing to scale against, so anchor at the axis origin. The collision
-    // tie-break below still separates same-timestamp Stories within a lane from there.
+    // the same instant) — nothing to scale against, so anchor at the axis origin. Row packing
+    // still gives each same-timestamp Story in a lane its own row.
     return { scale: () => TIMELINE_AXIS_ORIGIN_X, range: { min, max } };
   }
   return {
@@ -254,6 +261,10 @@ function axisBandNode(right: number): TimelineAxisBandNodeType {
  * entire response, not just the Stories in that one lane — so two Epics' lanes stay visually
  * comparable against the same axis.
  *
+ * A lane packs its Stories, oldest first, into the first row whose last tile ends at least
+ * `TIMELINE_TILE_GAP` before theirs, else a new row; the lane is as tall as its rows, and the
+ * next lane starts below it.
+ *
  * `focus` sets `isFocused: true` on the lane/Story node(s) matching `focus.epicId`/
  * `focus.storyId`, and `false` on every other lane/Story node — defaults to `{}` (nothing focused) so
  * existing callers that don't care about focus don't need to pass anything.
@@ -270,8 +281,9 @@ export function computeRoadmapTimelineLayout(
   const { scale, range } = buildTimeScale(data.epics);
   const nodes: TimelineFlowNode[] = range ? axisNodes(range, scale) : [];
 
-  data.epics.forEach((epic, laneIndex) => {
-    const laneY = laneIndex * TIMELINE_LANE_HEIGHT;
+  const lanes: TimelineLaneExtent[] = [];
+  let laneY = 0;
+  for (const epic of data.epics) {
 
     const epicRisk = deriveEpicRisk(epic);
     nodes.push({
@@ -291,23 +303,18 @@ export function computeRoadmapTimelineLayout(
     });
 
     const sortedStories = [...epic.stories].sort(compareStories);
-    let previousTimeMs: number | null = null;
-    let collisionIndex = 0;
+    const rowEnds: number[] = [];
     for (const story of sortedStories) {
-      const timeMs = new Date(story.createdAt).getTime();
-      if (previousTimeMs !== null && timeMs === previousTimeMs) {
-        collisionIndex += 1;
-      } else {
-        collisionIndex = 0;
-        previousTimeMs = timeMs;
-      }
-      const x = scale(timeMs) + collisionIndex * TIMELINE_COLLISION_OFFSET;
+      const x = scale(new Date(story.createdAt).getTime());
+      let row = rowEnds.findIndex((end) => end + TIMELINE_TILE_GAP <= x);
+      if (row === -1) row = rowEnds.push(0) - 1;
+      rowEnds[row] = x + TIMELINE_STORY_NODE_WIDTH;
       const storyRisk = deriveStoryRisk(story);
 
       nodes.push({
         id: story.id,
         type: "timeline-story",
-        position: { x, y: laneY },
+        position: { x, y: laneY + row * TIMELINE_ROW_HEIGHT },
         data: {
           storyId: story.id,
           epicId: epic.id,
@@ -322,7 +329,11 @@ export function computeRoadmapTimelineLayout(
         },
       });
     }
-  });
+
+    const rows = Math.max(1, rowEnds.length);
+    lanes.push({ epicId: epic.id, top: laneY, height: rows * TIMELINE_ROW_HEIGHT });
+    laneY += TIMELINE_LANE_HEIGHT + (rows - 1) * TIMELINE_ROW_HEIGHT;
+  }
 
   if (range) {
     const lastTileX = Math.max(...nodes.filter((n) => n.type === "timeline-story").map((n) => n.position.x));
@@ -331,5 +342,5 @@ export function computeRoadmapTimelineLayout(
 
   // No dependency/hierarchy edges in this view (a time-scale lane layout, not a
   // graph); every Epic/Story's position on its own lane already conveys the relationship.
-  return { nodes, edges: [] };
+  return { nodes, edges: [], lanes };
 }
