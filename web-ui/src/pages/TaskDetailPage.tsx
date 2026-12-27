@@ -134,8 +134,7 @@ function TaskDetail({ id }: { id: string }) {
   if (!task) {
     return (
       <PageShell spacing="relaxed" width="narrow" {...pageEnter}>
-        <PageHeader title="Task not found" data-testid="task-not-found" breadcrumb={trail} />
-        <p className="text-sm text-muted-foreground">It may have been deleted.</p>
+        <PageHeader title="Task not found" data-testid="task-not-found" breadcrumb={trail} description="It may have been deleted." />
       </PageShell>
     );
   }

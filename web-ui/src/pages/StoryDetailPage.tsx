@@ -132,8 +132,7 @@ function StoryDetail({ epicId, storyId }: { epicId: string; storyId: string }) {
   if (!story) {
     return (
       <PageShell spacing="relaxed" width="narrow" {...pageEnter}>
-        <PageHeader title="Story not found" data-testid="story-not-found" breadcrumb={trail} />
-        <p className="text-sm text-muted-foreground">It may have been deleted.</p>
+        <PageHeader title="Story not found" data-testid="story-not-found" breadcrumb={trail} description="It may have been deleted." />
       </PageShell>
     );
   }

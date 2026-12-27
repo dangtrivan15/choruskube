@@ -187,8 +187,7 @@ function RoadmapGraphView({ epicId }: { epicId: string }) {
   if (!snapshot) {
     return (
       <PageShell fill {...pageEnter}>
-        <PageHeader title="Epic not found" data-testid="roadmap-graph-not-found" breadcrumb={trail} />
-        <p className="text-sm text-muted-foreground">It may have been deleted.</p>
+        <PageHeader title="Epic not found" data-testid="roadmap-graph-not-found" breadcrumb={trail} description="It may have been deleted." />
       </PageShell>
     );
   }

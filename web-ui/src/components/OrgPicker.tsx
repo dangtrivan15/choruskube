@@ -26,10 +26,11 @@ export function OrgPicker({ memberships }: { memberships: OrgRef[] }) {
 
   return (
     <StandaloneFrame pageEnter={pageEnter}>
-      <div className="space-y-2">
-        <PageHeader title="Choose your workspace" enterIndex={0} />
-        <p className="text-sm text-muted-foreground">You&apos;re a member of more than one organization.</p>
-      </div>
+      <PageHeader
+        title="Choose your workspace"
+        description="You&apos;re a member of more than one organization."
+        enterIndex={0}
+      />
       <ul className="flex flex-col gap-1">
         {memberships.map((m) => (
           <li key={m.id}>

@@ -136,4 +136,28 @@ describe("PageHeader", () => {
     expect(container.firstElementChild).not.toHaveClass("motion-enter");
     expect(container.querySelector(".motion-enter")).toBeNull();
   });
+
+  it("a description is a muted sentence under the title", () => {
+    const { container } = render(<PageHeader title="T" description="It may have been deleted." />);
+    const p = container.querySelector('[data-slot="page-header-description"]')!;
+    expect(p.tagName).toBe("P");
+    expect(p).toHaveTextContent("It may have been deleted.");
+    expect(p).toHaveClass("text-sm", "text-muted-foreground");
+    expect(screen.getByRole("heading", { level: 1 }).compareDocumentPosition(p)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
+  it("a title with only a description takes the full header block", () => {
+    const { container } = render(<PageHeader title="T" description="d" />);
+    expect(container.querySelector('[data-slot="page-header"]')).not.toBeNull();
+  });
+
+  it("the page enter rise sits on the block of a title with only a description", () => {
+    const { container } = render(<PageHeader title="T" description="d" enterIndex={0} />);
+    const block = container.querySelector('[data-slot="page-header"]') as HTMLElement;
+    expect(block).toHaveClass("motion-enter");
+    expect(block.getAttribute("style")).toBeTruthy();
+    expect(container.querySelector('[data-slot="page-header-row"]')).not.toHaveClass("motion-enter");
+  });
 });
