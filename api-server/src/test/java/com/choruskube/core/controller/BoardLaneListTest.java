@@ -144,19 +144,111 @@ public class BoardLaneListTest extends SharedContextTest {
     }
 
     @Test
-    void epics_laneCombinesWithTitleAndPagesByLane() throws Exception {
-        EpicFixture f = epicFixture();
+    void epics_totalAndPagesCountOnlyTheLane() throws Exception {
+        epicFixture();
 
-        JsonNode page = objectMapper.readTree(mockMvc.perform(get("/api/v1/epics")
-                        .param("lane", "done")
-                        .param("title", "Lane Done")
-                        .param("size", "2"))
+        // "Lane" matches every fixture Epic, so only the lane predicate narrows to the 3 Done ones.
+        JsonNode first = page("/api/v1/epics", "lane", "done", "title", "Lane", "size", "2", "page", "0");
+        assertThat(first.get("totalElements").asInt()).isEqualTo(3);
+        assertThat(first.get("content")).hasSize(2);
+
+        JsonNode second = page("/api/v1/epics", "lane", "done", "title", "Lane", "size", "2", "page", "1");
+        assertThat(second.get("totalElements").asInt()).isEqualTo(3);
+        assertThat(second.get("content")).hasSize(1);
+    }
+
+    @Test
+    void stories_totalAndPagesCountOnlyTheLane() throws Exception {
+        EpicResponse epic = makeEpic("https://github.com/test/lane-stories-page.git", "Lane Pages");
+        story(epic.id(), "empty", WorkItemStatus.backlog);
+        story(epic.id(), "doneA", WorkItemStatus.in_progress, "done");
+        story(epic.id(), "doneB", WorkItemStatus.backlog, "done");
+        story(epic.id(), "partial", WorkItemStatus.in_progress, "done", "backlog");
+        story(epic.id(), "rolledOut", WorkItemStatus.rolled_out, "done");
+
+        JsonNode first = page("/api/v1/stories", "lane", "done", "size", "1", "page", "0");
+        assertThat(first.get("totalElements").asInt()).isEqualTo(2);
+        assertThat(first.get("content")).hasSize(1);
+
+        JsonNode second = page("/api/v1/stories", "lane", "done", "size", "1", "page", "1");
+        assertThat(second.get("totalElements").asInt()).isEqualTo(2);
+        assertThat(second.get("content")).hasSize(1);
+    }
+
+    private static final List<WorkItemStatus> STAGES =
+            List.of(WorkItemStatus.backlog, WorkItemStatus.in_progress, WorkItemStatus.rolled_out);
+
+    @Test
+    void stories_laneEqualsLaneDerivedFromProgress_forEveryTaskStatus() throws Exception {
+        EpicResponse epic = makeEpic("https://github.com/test/lane-stories-agree.git", "Lane Agree");
+        Set<UUID> mine = new HashSet<>();
+        for (WorkItemStatus stage : STAGES) {
+            for (WorkItemStatus s : WorkItemStatus.values()) {
+                mine.add(story(epic.id(), "one " + stage + s, stage, s.name()).id());
+                mine.add(story(epic.id(), "mix " + stage + s, stage, "done", s.name())
+                        .id());
+            }
+        }
+
+        assertLanesMatchProgress("/api/v1/stories", mine);
+    }
+
+    @Test
+    void epics_laneEqualsLaneDerivedFromProgress_forEveryTaskStatus() throws Exception {
+        GitRepo repo = repo("https://github.com/test/lane-epics-agree-" + UUID.randomUUID() + ".git");
+        Set<UUID> mine = new HashSet<>();
+        for (WorkItemStatus stage : STAGES) {
+            for (WorkItemStatus s : WorkItemStatus.values()) {
+                UUID one = epic(repo, "Lane one " + stage + s).id();
+                story(one, "a", WorkItemStatus.backlog, s.name());
+                epicService.updateStage(one, stage);
+                UUID mix = epic(repo, "Lane mix " + stage + s).id();
+                story(mix, "a", WorkItemStatus.backlog, "done");
+                story(mix, "b", WorkItemStatus.backlog, s.name());
+                epicService.updateStage(mix, stage);
+                mine.add(one);
+                mine.add(mix);
+            }
+        }
+
+        assertLanesMatchProgress("/api/v1/epics", mine);
+    }
+
+    /** Every item must be in exactly the lane its own {@code stage} and {@code progress} imply. */
+    private void assertLanesMatchProgress(String path, Set<UUID> mine) throws Exception {
+        java.util.Map<UUID, String> expected = new java.util.HashMap<>();
+        for (JsonNode n : page(path, "size", "500").get("content")) {
+            UUID id = UUID.fromString(n.get("id").asText());
+            if (!mine.contains(id)) continue;
+            JsonNode p = n.get("progress");
+            String stage = n.get("stage").asText();
+            boolean allDone = p.get("totalTasks").asInt() > 0
+                    && p.get("doneTasks").asInt() == p.get("totalTasks").asInt();
+            expected.put(id, allDone && !"rolled_out".equals(stage) ? "done" : stage);
+        }
+        assertThat(expected).hasSameSizeAs(mine);
+        for (String lane : List.of("backlog", "in_progress", "done", "rolled_out")) {
+            Set<UUID> inLane = new HashSet<>();
+            for (JsonNode n : page(path, "lane", lane, "size", "500").get("content")) {
+                inLane.add(UUID.fromString(n.get("id").asText()));
+            }
+            inLane.retainAll(mine);
+            Set<UUID> want = new HashSet<>();
+            expected.forEach((id, l) -> {
+                if (l.equals(lane)) want.add(id);
+            });
+            assertThat(inLane).as("lane " + lane).isEqualTo(want);
+        }
+    }
+
+    private JsonNode page(String path, String... params) throws Exception {
+        var req = get(path);
+        for (int i = 0; i < params.length; i += 2) req = req.param(params[i], params[i + 1]);
+        return objectMapper.readTree(mockMvc.perform(req)
                 .andExpect(status().isOk())
                 .andReturn()
                 .getResponse()
                 .getContentAsString());
-        assertThat(page.get("totalElements").asInt()).isEqualTo(3);
-        assertThat(page.get("content")).hasSize(2);
     }
 
     @Test
