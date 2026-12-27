@@ -7,13 +7,14 @@ import { ActivityFeedProvider } from "./hooks/useActivityFeed";
 import { Toaster } from "./components/ui/toaster";
 import { AuthProvider, useAuth } from "./components/AuthProvider";
 import { OrgErrorBoundary } from "./components/OrgErrorBoundary";
+import { retryTransientFailures } from "@/lib/queryRetry";
 import { ImpersonationBannerSlot } from "@/lib/impersonation";
 import InvitationAcceptPage from "./pages/InvitationAcceptPage";
 import OnboardingWizard from "./pages/OnboardingWizard";
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { refetchOnWindowFocus: false },
+    queries: { refetchOnWindowFocus: false, retry: retryTransientFailures },
   },
 });
 
