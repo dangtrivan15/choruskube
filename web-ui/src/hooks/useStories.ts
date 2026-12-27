@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { showMutationToast } from "@/lib/toast-messages";
 import { useActivityFeed } from "./useActivityFeed";
+import { moveBoardItem, undoBoardMove } from "./useBoardColumn";
 import type {
   StoryResponse,
   StoryRequest,
@@ -13,20 +14,6 @@ import type {
   PaginationParams,
   Priority,
 } from "@/lib/types";
-
-/**
- * Pagination the Story Board (StoryBoardPage) fetches all Stories with — one
- * page large enough to hold every Story so the board can group client-side by
- * `stage` without its own pagination UI. `useUpdateStoryStage`'s optimistic
- * update targets this exact query key (see its `boardStoriesQueryKey` below);
- * keep the two in sync if the board's fetch params ever change. Mirrors
- * `EPIC_BOARD_PAGINATION`/`TASK_BOARD_PAGINATION`.
- */
-export const STORY_BOARD_PAGINATION: PaginationParams = { page: 0, size: 200 };
-
-function boardStoriesQueryKey() {
-  return ["stories", { stage: undefined, pagination: STORY_BOARD_PAGINATION }] as const;
-}
 
 /**
  * Fetches the paginated `GET /api/v1/stories` listing (all Stories in the
@@ -114,12 +101,8 @@ export function useUpdateStory() {
 }
 
 /**
- * Move a Story between Story Board columns (`stage`), independent of the
- * content-edit guard on the full PUT edit endpoint. Applies an optimistic
- * update to the board's own Stories query so a drag-and-drop move is
- * reflected immediately, then rolls back on error. Mirrors
- * `useUpdateEpicStage` exactly — see that hook's comments for the reasoning
- * behind the per-item (not whole-page) snapshot/rollback.
+ * Move a Story between Story Board columns (`stage`), independent of the content-edit guard on the
+ * full PUT edit endpoint. Moves, rolls back and refetches exactly as `useUpdateEpicStage` does.
  */
 export function useUpdateStoryStage() {
   const queryClient = useQueryClient();
@@ -128,58 +111,10 @@ export function useUpdateStoryStage() {
   return useMutation({
     mutationFn: ({ id, stage }: { id: string } & StoryStageUpdateRequest) =>
       api.patch<StoryResponse>(`/stories/${id}/stage`, { stage } satisfies StoryStageUpdateRequest),
-    onMutate: async ({ id, stage }) => {
-      const queryKey = boardStoriesQueryKey();
-      await queryClient.cancelQueries({ queryKey });
-
-      // Snapshot only this story's previous stage, not the whole page: two stories can be
-      // dragged in quick succession (mutation A still in flight when B starts), and if A
-      // then fails, rolling back the *entire* previously-fetched page would silently wipe
-      // out B's already-applied optimistic move until the next refetch reconciles it.
-      // Patching back just this story's stage keeps each mutation's rollback independent.
-      const previousStage = queryClient
-        .getQueryData<PageResponse<StoryResponse>>(queryKey)
-        ?.content.find((story) => story.id === id)?.stage;
-
-      // Functional update (reads the live cache at write time) rather than closing over
-      // the snapshot read above: keeps this write independent of anything another
-      // in-flight mutation's onMutate/onError may have already applied to the same page,
-      // the same way onError's rollback below does.
-      queryClient.setQueryData<PageResponse<StoryResponse>>(queryKey, (current) =>
-        current
-          ? {
-              ...current,
-              content: current.content.map((story) =>
-                story.id === id ? { ...story, stage } : story
-              ),
-            }
-          : current
-      );
-
-      return { previousStage, queryKey, id, appliedStage: stage };
-    },
-    onError: (_err, _vars, context) => {
-      if (context?.previousStage) {
-        const { queryKey, id, previousStage, appliedStage } = context;
-        // Only roll back if the cache still holds *this* mutation's optimistic write. The
-        // same story can be dragged again before this call settles (e.g. backlog -> in_progress
-        // still in flight when a second drag moves it to rolled_out): that second mutation's
-        // onMutate rewrites the cache on top of this one, so if it's already committed a newer
-        // value by the time this call fails, blindly restoring `previousStage` here would erase
-        // the newer, already-succeeded move using a stale snapshot from before it ever ran.
-        queryClient.setQueryData<PageResponse<StoryResponse>>(queryKey, (current) =>
-          current
-            ? {
-                ...current,
-                content: current.content.map((story) =>
-                  story.id === id && story.stage === appliedStage
-                    ? { ...story, stage: previousStage }
-                    : story
-                ),
-              }
-            : current
-        );
-      }
+    onMutate: ({ id, stage }) =>
+      moveBoardItem<StoryResponse>(queryClient, "stories", id, stage, (story) => ({ ...story, stage })),
+    onError: (_err, { id }, context) => {
+      undoBoardMove(queryClient, id, context);
       addEntry(showMutationToast("Failed to move story", "error"));
     },
     onSettled: () => {

@@ -2,8 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/__tests__/test-utils";
+import { serveBoard } from "@/__tests__/serveBoard";
 import RoadmapBoardPage from "@/pages/RoadmapBoardPage";
-import type { EpicResponse, EpicStage, PageResponse, StoryResponse } from "@/lib/types";
+import type { EpicResponse, PageResponse, StoryResponse } from "@/lib/types";
 
 // Spies on every `useSearchParams()` call in the rendered tree — mirrors
 // RoadmapTimelinePage.test.tsx's identical spy; see that file's comment for why this captures the
@@ -168,7 +169,7 @@ afterEach(() => {
 
 describe("RoadmapBoardPage", () => {
   it("pads the page through PageShell", async () => {
-    mockApi.getPage.mockResolvedValue(makePage([makeEpic()]));
+    serveBoard(mockApi.getPage, [makeEpic()]);
 
     renderWithProviders(<RoadmapBoardPage />);
 
@@ -177,8 +178,8 @@ describe("RoadmapBoardPage", () => {
   });
 
   it("a failed load says so with Retry instead of an empty board", async () => {
+    serveBoard(mockApi.getPage, [makeEpic({ title: "Back again" })]);
     mockApi.getPage.mockRejectedValueOnce(new Error("boom"));
-    mockApi.getPage.mockResolvedValueOnce(makePage([makeEpic({ title: "Back again" })]));
 
     renderWithProviders(<RoadmapBoardPage />);
 
@@ -189,8 +190,8 @@ describe("RoadmapBoardPage", () => {
   });
 
   it("the board's loading, error and ready states share its spacing", async () => {
+    serveBoard(mockApi.getPage, [makeEpic()]);
     mockApi.getPage.mockRejectedValueOnce(new Error("boom"));
-    mockApi.getPage.mockResolvedValueOnce(makePage([makeEpic()]));
 
     renderWithProviders(<RoadmapBoardPage />);
 
@@ -201,7 +202,7 @@ describe("RoadmapBoardPage", () => {
   });
 
   it("an empty lane shows the compact empty state", async () => {
-    mockApi.getPage.mockResolvedValueOnce(makePage([]));
+    serveBoard(mockApi.getPage, []);
 
     renderWithProviders(<RoadmapBoardPage />);
 
@@ -214,7 +215,7 @@ describe("RoadmapBoardPage", () => {
       makeEpic({ id: "epic-2", title: "In Progress Epic", stage: "in_progress" }),
       makeEpic({ id: "epic-3", title: "Rolled Out Epic", stage: "rolled_out" }),
     ];
-    mockApi.getPage.mockResolvedValueOnce(makePage(epics));
+    serveBoard(mockApi.getPage, epics);
 
     renderWithProviders(<RoadmapBoardPage />);
 
@@ -236,7 +237,7 @@ describe("RoadmapBoardPage", () => {
       makeEpic({ id: "epic-1", title: "Finished Epic", stage: "in_progress", progress: { totalTasks: 3, doneTasks: 3, startedTasks: 3 } }),
       makeEpic({ id: "epic-2", title: "Shipped Epic", stage: "rolled_out", progress: { totalTasks: 3, doneTasks: 3, startedTasks: 3 } }),
     ];
-    mockApi.getPage.mockResolvedValueOnce(makePage(epics));
+    serveBoard(mockApi.getPage, epics);
 
     renderWithProviders(<RoadmapBoardPage />);
 
@@ -253,7 +254,7 @@ describe("RoadmapBoardPage", () => {
       stage: "backlog",
       progress: { totalTasks: 3, doneTasks: 3, startedTasks: 3 },
     });
-    mockApi.getPage.mockResolvedValue(makePage([epic]));
+    serveBoard(mockApi.getPage, [epic]);
     mockApi.patch.mockResolvedValueOnce({ ...epic, stage: "rolled_out" });
 
     renderWithProviders(<RoadmapBoardPage />);
@@ -276,7 +277,7 @@ describe("RoadmapBoardPage", () => {
   });
 
   it("expanding a card fetches and shows its Stories' mini progress", async () => {
-    mockApi.getPage.mockResolvedValueOnce(makePage([makeEpic()]));
+    serveBoard(mockApi.getPage, [makeEpic()]);
     mockApi.get.mockResolvedValueOnce([makeStory()]);
 
     renderWithProviders(<RoadmapBoardPage />);
@@ -294,10 +295,11 @@ describe("RoadmapBoardPage", () => {
     const epic = makeEpic({ id: "epic-1", title: "Movable Epic", stage: "backlog" });
     // 1st call: initial load. 2nd call: the refetch `onSettled` triggers after the
     // mutation resolves — reflects the server's new persisted stage, like a real backend would.
-    mockApi.getPage
-      .mockResolvedValueOnce(makePage([epic]))
-      .mockResolvedValueOnce(makePage([{ ...epic, stage: "in_progress" }]));
-    mockApi.patch.mockResolvedValueOnce({ ...epic, stage: "in_progress" });
+    const board = serveBoard(mockApi.getPage, [epic]);
+    mockApi.patch.mockImplementationOnce(async () => {
+      board.set([{ ...epic, stage: "in_progress" }]);
+      return { ...epic, stage: "in_progress" };
+    });
 
     renderWithProviders(<RoadmapBoardPage />);
 
@@ -327,7 +329,7 @@ describe("RoadmapBoardPage", () => {
 
   it("dropping a card back into its own column is a no-op and does not call the mutation", async () => {
     const epic = makeEpic({ id: "epic-1", title: "Stationary Epic", stage: "backlog" });
-    mockApi.getPage.mockResolvedValue(makePage([epic]));
+    serveBoard(mockApi.getPage, [epic]);
 
     renderWithProviders(<RoadmapBoardPage />);
     await waitFor(() => expect(screen.getByText("Stationary Epic")).toBeInTheDocument());
@@ -342,7 +344,7 @@ describe("RoadmapBoardPage", () => {
 
   it("a failed mutation rolls the card back to its original column", async () => {
     const epic = makeEpic({ id: "epic-1", title: "Rollback Epic", stage: "backlog" });
-    mockApi.getPage.mockResolvedValue(makePage([epic]));
+    serveBoard(mockApi.getPage, [epic]);
     mockApi.patch.mockRejectedValueOnce(new Error("boom"));
 
     renderWithProviders(<RoadmapBoardPage />);
@@ -382,7 +384,7 @@ describe("RoadmapBoardPage", () => {
       within(screen.getByTestId(`board-column-${lane}`)).findByTestId("epic-board-card");
 
     async function renderFocused(epic: EpicResponse) {
-      mockApi.getPage.mockResolvedValue(makePage([epic]));
+      serveBoard(mockApi.getPage, [epic]);
       renderWithProviders(<RoadmapBoardPage />);
       const card = await screen.findByTestId("epic-board-card");
       act(() => card.focus());
@@ -470,7 +472,7 @@ describe("RoadmapBoardPage", () => {
 
     it("an expanded card a live update moves stays expanded", async () => {
       const epic = makeEpic({ id: "epic-1", stage: "backlog" });
-      mockApi.getPage.mockResolvedValue(makePage([epic]));
+      serveBoard(mockApi.getPage, [epic]);
       mockApi.get.mockResolvedValue([makeStory({ id: "story-1", title: "Live Story" })]);
       const user = userEvent.setup();
       renderWithProviders(<RoadmapBoardPage />);
@@ -480,7 +482,7 @@ describe("RoadmapBoardPage", () => {
         await within(screen.getByTestId("board-column-backlog")).findByTestId("epic-board-card-story")
       ).toHaveTextContent("Live Story");
 
-      mockApi.getPage.mockResolvedValue(makePage([{ ...epic, stage: "in_progress" }]));
+      serveBoard(mockApi.getPage, [{ ...epic, stage: "in_progress" }]);
       act(() => stompState.callback!({ body: "{}" }));
 
       const row = await within(screen.getByTestId("board-column-in_progress")).findByTestId(
@@ -490,44 +492,16 @@ describe("RoadmapBoardPage", () => {
     });
   });
 
-  it("an epic with an unrecognized stage is skipped from the board instead of crashing the page", async () => {
-    // `stage` is a Postgres enum extended via ALTER TYPE ... ADD VALUE (see backend CLAUDE.md);
-    // during a rolling deploy an older frontend build can receive a value it doesn't know about
-    // yet. The board must degrade gracefully (drop the card, keep rendering) rather than throw
-    // when indexing its per-column groups with an unrecognized key.
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const known = makeEpic({ id: "epic-1", title: "Known Epic", stage: "backlog" });
-    // Simulate a stage value the frontend's EpicStage union doesn't model yet — real API
-    // responses aren't statically typed at runtime, so an `as EpicStage` cast stands in for that.
-    const unknown = makeEpic({
-      id: "epic-2",
-      title: "Future-Stage Epic",
-      stage: "archived" as EpicStage,
-    });
-    mockApi.getPage.mockResolvedValueOnce(makePage([known, unknown]));
-
-    renderWithProviders(<RoadmapBoardPage />);
-
-    await waitFor(() => expect(screen.getByTestId("roadmap-board")).toBeInTheDocument());
-    expect(
-      within(screen.getByTestId("board-column-backlog")).getByText("Known Epic")
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Future-Stage Epic")).not.toBeInTheDocument();
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("epic-2"));
-
-    warnSpy.mockRestore();
-  });
-
   it("a roadmap-items STOMP message triggers a refetch", async () => {
-    mockApi.getPage.mockResolvedValue(makePage([makeEpic()]));
+    serveBoard(mockApi.getPage, [makeEpic()]);
 
     renderWithProviders(<RoadmapBoardPage />);
-    await waitFor(() => expect(mockApi.getPage).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockApi.getPage).toHaveBeenCalledTimes(4));
     expect(stompState.callback).toBeDefined();
 
     stompState.callback!({ body: "{}" });
 
-    await waitFor(() => expect(mockApi.getPage).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mockApi.getPage).toHaveBeenCalledTimes(8));
   });
 
   // --- "Ready to start" filter ---
@@ -535,11 +509,7 @@ describe("RoadmapBoardPage", () => {
   it("toggling the filter reduces visible cards per column", async () => {
     const readyEpic = makeEpic({ id: "epic-1", title: "Ready Epic", stage: "backlog" });
     const blockedEpic = makeEpic({ id: "epic-2", title: "Blocked Epic", stage: "backlog" });
-    mockApi.getPage.mockImplementation((path: string) =>
-      Promise.resolve(
-        path.includes("readiness=READY") ? makePage([readyEpic]) : makePage([readyEpic, blockedEpic])
-      )
-    );
+    serveBoard(mockApi.getPage, [readyEpic, blockedEpic], { isReady: (e) => e.id === "epic-1" });
 
     renderWithProviders(<RoadmapBoardPage />);
     await waitFor(() => expect(screen.getByText("Blocked Epic")).toBeInTheDocument());
@@ -553,10 +523,11 @@ describe("RoadmapBoardPage", () => {
 
   it("existing drag-and-drop still works with the toggle off (regression guard)", async () => {
     const epic = makeEpic({ id: "epic-1", title: "Off-State Movable Epic", stage: "backlog" });
-    mockApi.getPage
-      .mockResolvedValueOnce(makePage([epic]))
-      .mockResolvedValueOnce(makePage([{ ...epic, stage: "in_progress" }]));
-    mockApi.patch.mockResolvedValueOnce({ ...epic, stage: "in_progress" });
+    const board = serveBoard(mockApi.getPage, [epic]);
+    mockApi.patch.mockImplementationOnce(async () => {
+      board.set([{ ...epic, stage: "in_progress" }]);
+      return { ...epic, stage: "in_progress" };
+    });
 
     renderWithProviders(<RoadmapBoardPage />);
     await waitFor(() => expect(screen.getByText("Off-State Movable Epic")).toBeInTheDocument());
@@ -580,7 +551,7 @@ describe("RoadmapBoardPage", () => {
     // settles and a refetch reconciles it — so asserting it *before* the patch resolves
     // proves the optimistic write targeted the right entry.
     const epic = makeEpic({ id: "epic-1", title: "Ready Movable Epic", stage: "backlog" });
-    mockApi.getPage.mockResolvedValue(makePage([epic]));
+    serveBoard(mockApi.getPage, [epic]);
     let resolvePatch: (value: EpicResponse) => void;
     mockApi.patch.mockReturnValueOnce(
       new Promise<EpicResponse>((resolve) => {
@@ -620,7 +591,7 @@ describe("RoadmapBoardPage", () => {
     // call would only surface as a cache-key mismatch in this off-state case, not the
     // on-state one, since the off state is TanStack Query's default query key already.
     const epic = makeEpic({ id: "epic-1", title: "Off Movable Epic", stage: "backlog" });
-    mockApi.getPage.mockResolvedValue(makePage([epic]));
+    serveBoard(mockApi.getPage, [epic]);
     let resolvePatch: (value: EpicResponse) => void;
     mockApi.patch.mockReturnValueOnce(
       new Promise<EpicResponse>((resolve) => {
@@ -647,7 +618,7 @@ describe("RoadmapBoardPage", () => {
 
   it("shows filter-aware empty-column copy for empty stages when the 'Ready to start' filter is active", async () => {
     const epic = makeEpic({ id: "epic-1", title: "Ready Epic", stage: "backlog" });
-    mockApi.getPage.mockResolvedValue(makePage([epic]));
+    serveBoard(mockApi.getPage, [epic]);
 
     renderWithProviders(<RoadmapBoardPage />);
     await waitFor(() => expect(screen.getByText("Ready Epic")).toBeInTheDocument());
@@ -673,7 +644,7 @@ describe("RoadmapBoardPage", () => {
         makeEpic({ id: "epic-1", title: "Focused Epic" }),
         makeEpic({ id: "epic-2", title: "Other Epic" }),
       ];
-      mockApi.getPage.mockResolvedValue(makePage(epics));
+      serveBoard(mockApi.getPage, epics);
 
       renderWithProviders(<RoadmapBoardPage />, { initialEntries: ["/roadmap/board?epic=epic-1"] });
 
@@ -690,7 +661,7 @@ describe("RoadmapBoardPage", () => {
     });
 
     it("clicking a card updates the epic query param via history replace, not push", async () => {
-      mockApi.getPage.mockResolvedValue(makePage([makeEpic({ id: "epic-1", title: "Clickable Epic" })]));
+      serveBoard(mockApi.getPage, [makeEpic({ id: "epic-1", title: "Clickable Epic" })]);
       const user = userEvent.setup();
 
       renderWithProviders(<RoadmapBoardPage />);
@@ -705,7 +676,7 @@ describe("RoadmapBoardPage", () => {
     });
 
     it("with ?epic=epic-1&story=story-1, that Epic's card renders expanded with story-1 highlighted", async () => {
-      mockApi.getPage.mockResolvedValue(makePage([makeEpic({ id: "epic-1", title: "Story-Focused Epic" })]));
+      serveBoard(mockApi.getPage, [makeEpic({ id: "epic-1", title: "Story-Focused Epic" })]);
       mockApi.get.mockResolvedValue([
         makeStory({ id: "story-1", title: "The Focused Story" }),
         makeStory({ id: "story-2", title: "Another Story" }),
@@ -724,7 +695,7 @@ describe("RoadmapBoardPage", () => {
     });
 
     it("an epic/story param matching no loaded Epic renders exactly like the no-focus case", async () => {
-      mockApi.getPage.mockResolvedValue(makePage([makeEpic({ id: "epic-1", title: "Unfocused Epic" })]));
+      serveBoard(mockApi.getPage, [makeEpic({ id: "epic-1", title: "Unfocused Epic" })]);
 
       renderWithProviders(<RoadmapBoardPage />, {
         initialEntries: ["/roadmap/board?epic=does-not-exist&story=also-does-not-exist"],
@@ -744,7 +715,7 @@ describe("RoadmapBoardPage frame and page enter", () => {
   const enterIndex = (el: Element) => (el as HTMLElement).style.getPropertyValue("--enter-i");
 
   it("the heading names the roadmap; the controls name the slice", async () => {
-    mockApi.getPage.mockResolvedValue(makePage([makeEpic()]));
+    serveBoard(mockApi.getPage, [makeEpic()]);
     renderWithProviders(<RoadmapBoardPage />);
     expect(screen.getByTestId("roadmap-board-heading")).toHaveTextContent(/^Roadmap$/);
     expect(screen.getByTestId("roadmap-view-board")).toHaveAttribute("aria-current", "page");
@@ -753,7 +724,7 @@ describe("RoadmapBoardPage frame and page enter", () => {
   });
 
   it("Ready sits on the toolbar row with no rule beside it", async () => {
-    mockApi.getPage.mockResolvedValue(makePage([makeEpic()]));
+    serveBoard(mockApi.getPage, [makeEpic()]);
     renderWithProviders(<RoadmapBoardPage />);
     const toolbar = document.querySelector<HTMLElement>('[data-slot="page-header-toolbar"]')!;
     expect(within(toolbar).getByTestId("ready-to-start-toggle")).toBeInTheDocument();
@@ -762,7 +733,7 @@ describe("RoadmapBoardPage frame and page enter", () => {
   });
 
   it("the page rises: header at 0, then the board as one at 1; no column rises", async () => {
-    mockApi.getPage.mockResolvedValue(makePage([makeEpic()]));
+    serveBoard(mockApi.getPage, [makeEpic()]);
     renderWithProviders(<RoadmapBoardPage />);
     const header = screen.getByTestId("roadmap-board-heading").closest('[data-slot="page-header"]')!;
     expect(header).toHaveClass("motion-enter");
@@ -809,7 +780,7 @@ describe("RoadmapBoardPage frame and page enter", () => {
         writable: true,
         value: scrollIntoView,
       });
-      mockApi.getPage.mockResolvedValue(makePage([makeEpic({ id: "epic-1" })]));
+      serveBoard(mockApi.getPage, [makeEpic({ id: "epic-1" })]);
     });
     afterEach(() => {
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
@@ -831,6 +802,98 @@ describe("RoadmapBoardPage frame and page enter", () => {
       renderWithProviders(<RoadmapBoardPage />, { initialEntries: ["/roadmap/board?epic=epic-1"] });
       await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
       expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "nearest" });
+    });
+  });
+});
+
+describe("RoadmapBoardPage columns page on their own", () => {
+  const backlogEpics = (n: number) =>
+    Array.from({ length: n }, (_, i) => makeEpic({ id: `epic-${i}`, title: `Epic ${i}`, stage: "backlog" }));
+  const cards = (lane: string) =>
+    within(screen.getByTestId(`board-column-${lane}`)).queryAllByTestId("epic-board-card");
+
+  it("each column counts its own lane, not what the board loaded", async () => {
+    serveBoard(mockApi.getPage, [
+      ...backlogEpics(51),
+      makeEpic({ id: "wip", stage: "in_progress" }),
+      makeEpic({ id: "fin", stage: "backlog", progress: { totalTasks: 2, doneTasks: 2, startedTasks: 2 } }),
+    ]);
+
+    renderWithProviders(<RoadmapBoardPage />);
+
+    await waitFor(() => expect(cards("backlog")).toHaveLength(50));
+    expect(screen.getByTestId("board-column-count-backlog")).toHaveTextContent("51");
+    expect(screen.getByTestId("board-column-count-in_progress")).toHaveTextContent("1");
+    expect(screen.getByTestId("board-column-count-done")).toHaveTextContent("1");
+    expect(screen.getByTestId("board-column-count-rolled_out")).toHaveTextContent("0");
+  });
+
+  it("a column with exactly 50 shows no Show more", async () => {
+    serveBoard(mockApi.getPage, backlogEpics(50));
+
+    renderWithProviders(<RoadmapBoardPage />);
+
+    await waitFor(() => expect(cards("backlog")).toHaveLength(50));
+    expect(screen.queryByTestId("board-column-more-backlog")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Show \d+ more/)).not.toBeInTheDocument();
+  });
+
+  it("a column with 51 shows Show 1 more, and it appends the last card", async () => {
+    serveBoard(mockApi.getPage, backlogEpics(51));
+    const user = userEvent.setup();
+    renderWithProviders(<RoadmapBoardPage />);
+
+    const more = await screen.findByTestId("board-column-more-backlog");
+    expect(more).toHaveTextContent("Show 1 more");
+    expect(cards("backlog")).toHaveLength(50);
+
+    await user.click(more);
+
+    await waitFor(() => expect(cards("backlog")).toHaveLength(51));
+    expect(screen.queryByTestId("board-column-more-backlog")).not.toBeInTheDocument();
+    expect(screen.getByTestId("board-column-count-backlog")).toHaveTextContent("51");
+    expect(mockApi.getPage).toHaveBeenCalledWith("/epics?lane=backlog", { page: 1, size: 50 });
+  });
+
+  it("a card that came in on page 2 moves to its new column at once, and a refusal puts it back", async () => {
+    serveBoard(mockApi.getPage, backlogEpics(51));
+    let rejectPatch!: (error: Error) => void;
+    mockApi.patch.mockReturnValueOnce(new Promise((_resolve, reject) => (rejectPatch = reject)));
+    const user = userEvent.setup();
+    renderWithProviders(<RoadmapBoardPage />);
+    await user.click(await screen.findByTestId("board-column-more-backlog"));
+    await screen.findByText("Epic 50");
+
+    dndState.onDragEnd!({
+      active: { id: "epic-50", data: { current: { stage: "backlog" } } },
+      over: { id: "in_progress" },
+    });
+
+    await within(screen.getByTestId("board-column-in_progress")).findByText("Epic 50");
+    expect(cards("backlog")).toHaveLength(50);
+    expect(screen.getByTestId("board-column-count-backlog")).toHaveTextContent("50");
+    expect(screen.getByTestId("board-column-count-in_progress")).toHaveTextContent("1");
+
+    await act(async () => rejectPatch(new Error("refused")));
+
+    await within(screen.getByTestId("board-column-backlog")).findByText("Epic 50");
+    expect(cards("in_progress")).toHaveLength(0);
+    expect(screen.getByTestId("board-column-count-backlog")).toHaveTextContent("51");
+    expect(screen.getByTestId("board-column-count-in_progress")).toHaveTextContent("0");
+  });
+
+  it("turning Ready on asks every column again with the filter", async () => {
+    serveBoard(mockApi.getPage, backlogEpics(2));
+    const user = userEvent.setup();
+    renderWithProviders(<RoadmapBoardPage />);
+    await waitFor(() => expect(mockApi.getPage).toHaveBeenCalledTimes(4));
+
+    await user.click(screen.getByTestId("ready-to-start-toggle"));
+
+    await waitFor(() => {
+      for (const lane of ["backlog", "in_progress", "done", "rolled_out"]) {
+        expect(mockApi.getPage).toHaveBeenCalledWith(`/epics?lane=${lane}&readiness=READY`, { page: 0, size: 50 });
+      }
     });
   });
 });

@@ -1,40 +1,48 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import type { DragEndEvent } from "@dnd-kit/core";
-import { useEpics, useUpdateEpicStage, EPIC_BOARD_PAGINATION } from "@/hooks/useEpics";
+import { useUpdateEpicStage } from "@/hooks/useEpics";
+import { boardStatus as combineStatus, useBoardColumn, type BoardColumnState } from "@/hooks/useBoardColumn";
 import { usePageEnter } from "@/hooks/usePageEnter";
 import { scrollBehavior } from "@/lib/motion";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import { useActivityFeed } from "@/hooks/useActivityFeed";
 import { showMutationToast } from "@/lib/toast-messages";
-import { BOARD_LANES, DONE_DROP_REFUSED, boardDrop, boardLane, groupByLane } from "@/lib/boardLanes";
+import { BOARD_LANES, type BoardLane, DONE_DROP_REFUSED, boardDrop } from "@/lib/boardLanes";
 import { parseFocusParams, focusToSearchParamsInit } from "@/lib/roadmapFocus";
-import { ListState, listStatus } from "@/components/ui/ListState";
+import { ListState } from "@/components/ui/ListState";
 import PageHeader from "@/components/layout/PageHeader";
 import PageShell from "@/components/layout/PageShell";
 import EpicBoardCard from "@/components/roadmap/EpicBoardCard";
 import RoadmapReadyToggle from "@/components/roadmap/RoadmapReadyToggle";
 import RoadmapViewControls from "@/components/roadmap/RoadmapViewControls";
 import { Board, BoardColumn, BoardSkeleton } from "@/components/ui/Board";
+import type { EpicResponse } from "@/lib/types";
 
 /**
- * Roadmap Board — a Kanban view of Epics grouped into columns by `stage`. An
- * Epic whose Tasks are all done shows in Done whatever its stage, until someone
- * rolls it out (see `boardLane`). Dragging a card to a new column PATCHes the
- * stage (see useUpdateEpicStage) as `boardDrop` allows.
+ * Roadmap Board — a Kanban view of Epics, one column per lane, each loading its own pages. An
+ * Epic whose Tasks are all done shows in Done whatever its stage, until someone rolls it out
+ * (the server decides which lane an Epic is in). Dragging a card to a new column PATCHes the stage
+ * (see useUpdateEpicStage) as `boardDrop` allows.
  */
 export default function RoadmapBoardPage() {
   const [readyOnly, setReadyOnly] = useState(false);
-  const boardQuery = useEpics(undefined, EPIC_BOARD_PAGINATION, readyOnly);
-  const { data: pageData, refetch } = boardQuery;
-  const updateStage = useUpdateEpicStage(readyOnly);
+  const filters: Record<string, string> = readyOnly ? { readiness: "READY" } : {};
+  const columns: Record<BoardLane, BoardColumnState<EpicResponse>> = {
+    backlog: useBoardColumn<EpicResponse>("epics", "backlog", filters),
+    in_progress: useBoardColumn<EpicResponse>("epics", "in_progress", filters),
+    done: useBoardColumn<EpicResponse>("epics", "done", filters),
+    rolled_out: useBoardColumn<EpicResponse>("epics", "rolled_out", filters),
+  };
+  const queries = BOARD_LANES.map((c) => columns[c.lane].query);
+  const updateStage = useUpdateEpicStage();
   const { addEntry } = useActivityFeed();
   const [searchParams, setSearchParams] = useSearchParams();
   useRoadmapSubscription();
-  const boardStatus = listStatus(boardQuery, false);
+  const boardStatus = combineStatus(queries);
   const pageEnter = usePageEnter(boardStatus !== "loading");
 
-  const epics = pageData?.content;
+  const epics = BOARD_LANES.flatMap((c) => columns[c.lane].items);
 
   const rawFocus = parseFocusParams(searchParams);
   // An `epic` id that doesn't match any loaded Epic (deleted, garbage, or an id from a different
@@ -42,7 +50,7 @@ export default function RoadmapBoardPage() {
   // switcher — not just "no card highlighted". A `story` id is left for EpicBoardCard to resolve
   // once its own (lazily-fetched) Stories are in: Board never loads every card's Stories up front,
   // so it has nothing to validate a `story` id against without that pass otherwise-eager fetch.
-  const focusedEpicId = epics?.some((e) => e.id === rawFocus.epicId) ? rawFocus.epicId : undefined;
+  const focusedEpicId = epics.some((e) => e.id === rawFocus.epicId) ? rawFocus.epicId : undefined;
   const focusedStoryId = focusedEpicId ? rawFocus.storyId : undefined;
 
   const cardNodesRef = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -75,15 +83,14 @@ export default function RoadmapBoardPage() {
     // has actually rendered it.
   }, [focusedEpicId, epics]);
 
-  const byLane = useMemo(() => groupByLane(epics ?? [], "Roadmap Board", "epic"), [epics]);
-
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event;
     if (!over) return;
-    const epic = epics?.find((e) => e.id === String(active.id));
-    if (!epic) return;
+    const from = BOARD_LANES.find((c) => columns[c.lane].items.some((e) => e.id === String(active.id)));
+    const epic = epics.find((e) => e.id === String(active.id));
+    if (!from || !epic) return;
 
-    const drop = boardDrop(boardLane(epic.stage, epic.progress), String(over.id));
+    const drop = boardDrop(from.lane, String(over.id));
     if (drop.kind === "refuse") {
       addEntry(showMutationToast(DONE_DROP_REFUSED, "info"));
     } else if (drop.kind === "move") {
@@ -111,21 +118,24 @@ export default function RoadmapBoardPage() {
         <ListState
           status={boardStatus}
           error="Failed to load the board."
-          onRetry={() => refetch()}
+          onRetry={() => Promise.all(queries.map((q) => q.refetch()))}
           loading={<BoardSkeleton columns={BOARD_LANES.length} />}
         >
           <Board data-testid="roadmap-board" enterIndex={1} onDragEnd={handleDragEnd}>
-            {BOARD_LANES.map((c) => (
+            {BOARD_LANES.map((c) => {
+              const column = columns[c.lane];
+              return (
               <BoardColumn
                 key={c.lane}
                 id={c.lane}
                 title={c.label}
-                count={byLane[c.lane].length}
+                count={column.total}
                 caption={c.caption}
                 disabled={!c.takesDrops}
                 emptyTitle={readyOnly ? "Nothing ready in this stage" : "No epics"}
+                more={column.more}
               >
-                {byLane[c.lane].map((epic) => {
+                {column.items.map((epic) => {
                   const isFocused = epic.id === focusedEpicId;
                   return (
                     <EpicBoardCard
@@ -140,7 +150,8 @@ export default function RoadmapBoardPage() {
                   );
                 })}
               </BoardColumn>
-            ))}
+              );
+            })}
           </Board>
         </ListState>
       </div>

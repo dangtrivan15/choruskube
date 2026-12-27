@@ -1,8 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import {
   boardDrop,
-  boardLane,
-  groupByLane,
   readyToRollOut,
   tasksAllDone,
   type BoardLane,
@@ -45,20 +43,6 @@ describe("readyToRollOut", () => {
   });
 });
 
-describe("boardLane", () => {
-  it.each<[BoardStage, WorkItemProgress, BoardLane]>([
-    ["backlog", progress(2, 2), "done"],
-    ["in_progress", progress(2, 2), "done"],
-    ["rolled_out", progress(2, 2), "rolled_out"],
-    ["backlog", progress(2, 1), "backlog"],
-    ["in_progress", progress(2, 1), "in_progress"],
-    ["rolled_out", progress(2, 1), "rolled_out"],
-    ["in_progress", progress(0, 0), "in_progress"],
-  ])("stage %s with %o sits in %s", (stage, p, lane) => {
-    expect(boardLane(stage, p)).toBe(lane);
-  });
-});
-
 describe("boardDrop", () => {
   it.each<[BoardLane, string, ReturnType<typeof boardDrop>]>([
     ["backlog", "in_progress", { kind: "move", stage: "in_progress" }],
@@ -77,24 +61,3 @@ describe("boardDrop", () => {
   });
 });
 
-describe("groupByLane", () => {
-  it("puts finished items in Done whatever their stage, and skips an unknown stage", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const items = [
-      { id: "a", stage: "backlog" as BoardStage, progress: progress(1, 0) },
-      { id: "b", stage: "in_progress" as BoardStage, progress: progress(2, 2) },
-      { id: "c", stage: "backlog" as BoardStage, progress: progress(3, 3) },
-      { id: "d", stage: "rolled_out" as BoardStage, progress: progress(3, 3) },
-      { id: "e", stage: "archived" as BoardStage, progress: progress(1, 1) },
-    ];
-
-    const groups = groupByLane(items, "Test Board", "item");
-
-    expect(groups.backlog.map((i) => i.id)).toEqual(["a"]);
-    expect(groups.in_progress).toEqual([]);
-    expect(groups.done.map((i) => i.id)).toEqual(["b", "c"]);
-    expect(groups.rolled_out.map((i) => i.id)).toEqual(["d"]);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('item e with unrecognized stage "archived"'));
-    warn.mockRestore();
-  });
-});

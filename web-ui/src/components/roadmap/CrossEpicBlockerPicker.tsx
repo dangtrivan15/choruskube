@@ -7,7 +7,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useEpics, EPIC_BOARD_PAGINATION } from "@/hooks/useEpics";
+import { useEpics, EPIC_PICKER_PAGINATION } from "@/hooks/useEpics";
 import { useRoadmapGraph } from "@/hooks/useRoadmapGraph";
 import { useCreateDependency } from "@/hooks/useDependencies";
 import type { BlockableItemType } from "@/lib/types";
@@ -33,7 +33,7 @@ export default function CrossEpicBlockerPicker({
 }: Props) {
   const [targetEpicId, setTargetEpicId] = useState("");
   const [blockerId, setBlockerId] = useState("");
-  const epicsQuery = useEpics(undefined, EPIC_BOARD_PAGINATION);
+  const epicsQuery = useEpics(undefined, EPIC_PICKER_PAGINATION);
   // Empty targetEpicId disables the query (useRoadmapGraph's `enabled: !!epicId`).
   const targetGraph = useRoadmapGraph(targetEpicId || undefined);
   const createDependency = useCreateDependency(currentEpicId);

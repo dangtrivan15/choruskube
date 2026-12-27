@@ -74,7 +74,7 @@ function EpicDetail({ epicId }: { epicId: string }) {
   const { data: epic, isLoading, isError, error, refetch } = useEpic(epicId);
   // `false`: this page has no "ready to start" filter, so the hook's optimistic write targets the
   // unfiltered board cache. The detail view itself refreshes off the hook's ["epics"] invalidation.
-  const updateEpicStage = useUpdateEpicStage(false);
+  const updateEpicStage = useUpdateEpicStage();
   const {
     data: stories,
     isLoading: storiesLoading,
