@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useState } from "react";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -8,6 +8,7 @@ import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import AppLayout from "@/components/layout/AppLayout";
 import { useFullBleedMain } from "@/components/layout/MainLayoutContext";
 import { ActivityFeedProvider } from "@/hooks/useActivityFeed";
+import { NAV_CLOSE_DELAY_MS } from "@/hooks/useNavMenu";
 import { NO_HOVER_QUERY } from "@/hooks/useMediaQuery";
 import type { RunSummary, PageResponse } from "@/lib/types";
 
@@ -179,6 +180,47 @@ describe("AppLayout", () => {
       expect(localStorage.getItem("nav-pinned")).toBe("false");
       expect(trigger).toBe(screen.getByRole("button", { name: "Open navigation menu" }));
       expect(trigger).toHaveAttribute("aria-expanded", "false");
+    });
+
+    describe("with a mouse resting on ☰", () => {
+      beforeEach(() => vi.useFakeTimers());
+      afterEach(() => vi.useRealTimers());
+
+      function mouseClick(trigger: HTMLElement) {
+        fireEvent.pointerDown(trigger, { pointerType: "mouse" });
+        fireEvent.click(trigger, { detail: 1 });
+      }
+
+      it("a mouse resting on ☰: the first click keeps the menu open, the second closes it and it stays closed", () => {
+        renderAppLayout(queryClient);
+        const trigger = screen.getByTestId("frame-menu-button");
+        fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
+        expect(screen.getByTestId("app-nav")).toHaveAttribute("data-open");
+        mouseClick(trigger);
+        expect(screen.getByTestId("app-nav")).toHaveAttribute("data-open");
+        expect(screen.getByRole("button", { name: "Pin menu" })).toBeInTheDocument();
+        mouseClick(trigger);
+        expect(screen.getByTestId("app-nav")).not.toHaveAttribute("data-open");
+        act(() => {
+          vi.advanceTimersByTime(NAV_CLOSE_DELAY_MS * 2);
+        });
+        expect(screen.getByTestId("app-nav")).not.toHaveAttribute("data-open");
+      });
+
+      it("after a closing click, leaving and re-entering opens it by hover again", () => {
+        renderAppLayout(queryClient);
+        const trigger = screen.getByTestId("frame-menu-button");
+        fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
+        mouseClick(trigger);
+        mouseClick(trigger);
+        expect(screen.getByTestId("app-nav")).not.toHaveAttribute("data-open");
+        fireEvent.pointerLeave(trigger, { pointerType: "mouse" });
+        act(() => {
+          vi.advanceTimersByTime(NAV_CLOSE_DELAY_MS * 2);
+        });
+        fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
+        expect(screen.getByTestId("app-nav")).toHaveAttribute("data-open");
+      });
     });
   });
 
