@@ -140,7 +140,7 @@ export default function AppLayout() {
               instant={nav.instant}
               handlers={nav.menuHandlers}
               openedByTap={nav.openedByTap}
-              onPin={nav.togglePin}
+              onPin={nav.pinFromMenu}
               onNavigate={nav.close}
             />
           ) : undefined

@@ -246,6 +246,13 @@ describe("NavMenu", () => {
       expect(screen.queryByRole("button", { name: "Pin menu" })).not.toBeInTheDocument();
     });
 
+    it("the Pin menu button stays rendered while the overlay closes", () => {
+      renderWithProviders(<NavMenu variant="overlay" open={false} openedByTap onPin={vi.fn()} />);
+
+      expect(screen.getByRole("button", { name: "Pin menu", hidden: true })).toBeInTheDocument();
+      expect(screen.getByTestId("app-nav")).toHaveAttribute("inert");
+    });
+
     it("the drawer has no fill of its own and renders its header", () => {
       renderWithProviders(<NavMenu variant="drawer" header={<div>drawer header</div>} />);
 

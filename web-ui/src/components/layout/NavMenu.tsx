@@ -31,7 +31,7 @@ export interface NavMenuProps {
   instant?: boolean;
   /** Overlay only. */
   handlers?: NavMenuController["menuHandlers"];
-  /** Overlay only: a tap opened it, so it offers the pin. */
+  /** Overlay only: a tap opened it, so it offers the pin, and keeps offering it while it closes. */
   openedByTap?: boolean;
   /** Overlay only: what "Pin menu" does. */
   onPin?: () => void;

@@ -151,8 +151,8 @@ export function timelineRevealViewport({
 }
 
 /**
- * The most recently created Story and its Epic, whose lane the opening shows in full; `null` when
- * the roadmap has no Story. A tie goes to the larger id, the Story its lane places last.
+ * The most recently created Story and its Epic, whose lane the opening aims at; the Story's tile always stays
+ * in view, though a lane taller than the clear area may show only in part. `null` when the roadmap has no Story. A tie goes to the larger id, the Story its lane places last.
  */
 export function newestStory(data: RoadmapTimelineResponse): { storyId: string; epicId: string } | null {
   let newest: { time: number; storyId: string; epicId: string } | null = null;

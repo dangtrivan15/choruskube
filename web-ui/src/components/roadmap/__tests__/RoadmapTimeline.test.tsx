@@ -506,7 +506,7 @@ describe("RoadmapTimeline", () => {
       expect(setViewportMock).toHaveBeenCalledWith({ x: OPENING.x, y: CLEAR_BOTTOM - (7 * TIMELINE_LANE_HEIGHT + 58), zoom: 1 }, undefined);
     });
 
-    it("a multi-row newest lane opens with all its rows PAD above the zoom controls", () => {
+    it("a multi-row newest lane opens with its rows, and the 8px clearance below them, PAD above the zoom controls", () => {
       // Three Stories created in the same instant take three rows of the eighth lane, y 672..846.
       const sameInstant = (id: string) => makeStory({ id, epicId: "epic-8", createdAt: "2026-05-01T00:00:00Z" });
       const data: RoadmapTimelineResponse = {

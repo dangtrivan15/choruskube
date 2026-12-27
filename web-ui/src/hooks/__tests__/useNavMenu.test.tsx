@@ -159,7 +159,25 @@ describe("useNavMenu", () => {
     tap(screen.getByTestId("trigger"));
     expect(isOpen()).toBe(false);
     expect(isInstant()).toBe(false);
+  });
+
+  it("the pin button's flag outlasts the close, so it stays through the exit, until a hover-open or a pin", () => {
+    renderWithProviders(<Harness />);
+    tap(screen.getByTestId("trigger"));
+    fireEvent.pointerDown(document.body, touch);
+    expect(isOpen()).toBe(false);
+    expect(latest.openedByTap).toBe(true);
+    fireEvent.pointerEnter(screen.getByTestId("trigger"), mouse);
     expect(latest.openedByTap).toBe(false);
+  });
+
+  it("pinFromMenu pins and returns focus to the trigger", () => {
+    renderWithProviders(<Harness />);
+    tap(screen.getByTestId("trigger"));
+    act(() => screen.getByTestId("link-a").focus());
+    act(() => latest.pinFromMenu());
+    expect(latest.pinned).toBe(true);
+    expect(screen.getByTestId("trigger")).toHaveFocus();
   });
 
   it("a pointerdown outside closes a tap-opened menu without instant", () => {

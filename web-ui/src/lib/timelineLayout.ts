@@ -92,7 +92,7 @@ export type TimelineFlowNode =
   | TimelineAxisTickNodeType
   | TimelineAxisBandNodeType;
 
-/** One Epic's lane in flow coordinates: `height` spans its rows, header to last row, without the gap below. */
+/** One Epic's lane in flow coordinates: `height` spans its rows, each a full `TIMELINE_ROW_HEIGHT`, so it includes the 8px clearance below the last tile. */
 export interface TimelineLaneExtent {
   epicId: string;
   top: number;

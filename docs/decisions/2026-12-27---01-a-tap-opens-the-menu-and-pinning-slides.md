@@ -19,7 +19,8 @@ exit slide. While pinned, any click on ☰ unpins.
 **2. The rail is one persistent element, and pinning slides it.** The rail is always mounted in the wide layout. Pinned,
 it is 210px wide; unpinned, it is 0 wide, faded out, shifted by `--shift-nav`, `inert` and `aria-hidden`. Width,
 translate and opacity ride the nav tokens, and the page glides over because the rail and the sheet share one flex row.
-The collapsed rail carries no `id` and no test id, so the live nav stays the only one a script or a screen reader finds.
+The collapsed rail carries no `id` and none of the live nav's test ids (only `app-nav-rail`), so the live nav stays the
+only one a script or a screen reader finds.
 Reduced motion snaps the width and the shift; the fade may stay.
 
 **3. This supersedes two statements of the earlier entry:** "touch and pen never open it" and "only one is mounted at a
@@ -39,3 +40,10 @@ unmounted while pinned, and the rail is inert while unpinned.
 - A touch user can look at navigation without changing the layout; pinning takes one more tap, inside the menu.
 - `motion-rail` is the one recipe that animates width and a margin, which are layout properties: the cost of a docked
   panel that moves the page beside it. A canvas inside the page is resized each frame during the slide.
+- This is the one exception to the animated-property rule of
+  [2026-12-24---04-structure-blocks-and-the-hover-lift.md](2026-12-24---04-structure-blocks-and-the-hover-lift.md),
+  which allows only `transform`, `opacity`, `filter` and `translate`. The page has to reflow beside a docked rail, so
+  a transform cannot do it, and pinning is a rare, deliberate action, so the per-frame layout cost is accepted. No
+  other recipe may follow it; the composite-only test exempts `motion-rail` by name.
+- The "Pin menu" button stays rendered while a tap-opened menu closes, so the menu does not shrink before it fades.
+  After a pin from it, focus returns to ☰.

@@ -158,6 +158,18 @@ describe("AppLayout", () => {
     expect(localStorage.getItem("nav-pinned")).toBe("true");
     expect(document.querySelectorAll('[data-variant="rail"]')).toHaveLength(1);
     expect(screen.getByTestId("app-nav")).toHaveAttribute("data-variant", "rail");
+    expect(button).toHaveFocus();
+  });
+
+  it("the Pin menu button stays in the closing overlay after an outside tap", () => {
+    renderAppLayout(queryClient);
+    const button = screen.getByTestId("frame-menu-button");
+    fireEvent.pointerDown(button, { pointerType: "touch" });
+    fireEvent.click(button, { detail: 1 });
+    fireEvent.pointerDown(document.body, { pointerType: "touch" });
+    const overlay = screen.getByTestId("app-nav");
+    expect(overlay).not.toHaveAttribute("data-open");
+    expect(screen.getByRole("button", { name: "Pin menu", hidden: true })).toBeInTheDocument();
   });
 
   it("hovering the menu button opens the menu", async () => {
