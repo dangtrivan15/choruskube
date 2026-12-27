@@ -11,7 +11,8 @@ export default function StoryRunLiveLink({ story }: { story: StoryResponse }) {
 
   return (
     <Link to={`/runs/${runId}`} data-testid="story-run-live-link" className="font-medium text-primary underline">
-      Run in progress{progress && ` · ${progress.merged} of ${progress.total} merged`} ↗
+      Run in progress{progress && ` · ${progress.merged} of ${progress.total} merged`}{" "}
+      <span aria-hidden="true">↗</span>
     </Link>
   );
 }

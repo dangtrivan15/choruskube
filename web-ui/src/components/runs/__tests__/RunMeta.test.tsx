@@ -274,6 +274,90 @@ describe("RunMeta Details", () => {
     expect(pr).toHaveAttribute("href", PR.prUrl);
   });
 
+  it("shows each pull request's state beside its repo and title, and none for an unknown state", async () => {
+    renderMeta(
+      makeRun({
+        pullRequests: [
+          { ...PR, id: "a", state: "closed", mergedAt: "2026-12-02T00:00:00Z" },
+          { ...PR, id: "b", repoName: "other-repo", title: "Second", state: "open" },
+          { ...PR, id: "c", repoName: "third-repo", title: "Third", state: null },
+        ],
+      }),
+    );
+    const { popover } = await openDetails();
+
+    const states = within(popover).getAllByTestId("pull-request-state");
+    expect(states.map((s) => s.textContent)).toEqual(["Merged", "Open"]);
+    const first = within(popover).getByRole("link", { name: /my-repo/ }).closest("li");
+    expect(within(first as HTMLElement).getByTestId("pull-request-state")).toHaveTextContent("Merged");
+  });
+
+  it("a story run's Details has a Story Tasks row that opens the list, even once every Task is merged", async () => {
+    storyTasks = [taskRow("t1", "merged"), taskRow("t2", "merged")];
+    renderMeta(makeRun({ graphSnapshot: STORY_SNAPSHOT }));
+    expect(screen.queryByTestId("run-summary-story-tasks")).toBeNull();
+    const { user, popover } = await openDetails();
+
+    await user.click(within(popover).getByTestId("run-details-story-tasks"));
+    expect(await screen.findByRole("dialog", { name: "Story Tasks" })).toBeInTheDocument();
+    expect(await screen.findByTestId("story-task-checklist")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId("run-details-popover")).toBeNull());
+  });
+
+  it("returns focus to Details when the Story Tasks list closes and no chip is left", async () => {
+    storyTasks = [taskRow("t1", "merged")];
+    renderMeta(makeRun({ graphSnapshot: STORY_SNAPSHOT }));
+    const { user, popover } = await openDetails();
+    await user.click(within(popover).getByTestId("run-details-story-tasks"));
+    await screen.findByRole("dialog", { name: "Story Tasks" });
+    await waitFor(() => expect(screen.queryByTestId("run-details-popover")).toBeNull());
+
+    await user.click(within(screen.getByRole("dialog", { name: "Story Tasks" })).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Story Tasks" })).toBeNull());
+    await waitFor(() => expect(screen.getByTestId("run-summary-details")).toHaveFocus());
+  });
+
+  it("a run that is not a story run has no Story Tasks row", async () => {
+    renderMeta(makeRun());
+    const { popover } = await openDetails();
+    expect(within(popover).queryByTestId("run-details-story-tasks")).toBeNull();
+  });
+
+  it("copying without the Clipboard API selects the id so it can be copied by hand, and says so", async () => {
+    renderMeta(makeRun());
+    const { user, popover } = await openDetails();
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+
+    await user.click(within(popover).getByRole("button", { name: "Copy run id" }));
+    expect(window.getSelection()?.toString()).toBe("abc12345-6789-0000-0000-000000000000");
+    expect(within(popover).getByRole("status")).toHaveTextContent(/select|copy it/i);
+  });
+
+  it("a rejected copy selects the id and says so", async () => {
+    renderMeta(makeRun());
+    const { user, popover } = await openDetails();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
+      configurable: true,
+    });
+
+    await user.click(within(popover).getByRole("button", { name: "Copy run id" }));
+    await waitFor(() => expect(within(popover).getByRole("status")).toHaveTextContent(/select|copy it/i));
+    expect(window.getSelection()?.toString()).toBe("abc12345-6789-0000-0000-000000000000");
+  });
+
+  it("a copy that works says Copied", async () => {
+    renderMeta(makeRun());
+    const { user, popover } = await openDetails();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+      configurable: true,
+    });
+
+    await user.click(within(popover).getByRole("button", { name: "Copy run id" }));
+    await waitFor(() => expect(within(popover).getByRole("status")).toHaveTextContent("Copied"));
+  });
+
   it("omits what the run does not have", async () => {
     renderMeta(makeRun());
     const { popover } = await openDetails();

@@ -87,14 +87,17 @@ export function StoryTasksDialog({
   runId,
   open,
   onOpenChange,
+  finalFocus,
 }: {
   runId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Where focus lands on close, for an opener that may have unmounted by then. */
+  finalFocus?: () => HTMLElement | null;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="3xl">
+      <DialogContent size="3xl" finalFocus={finalFocus}>
         <DialogHeader>
           <DialogTitle>Story Tasks</DialogTitle>
           <DialogDescription>Each Task this run builds, and where its branches stand</DialogDescription>

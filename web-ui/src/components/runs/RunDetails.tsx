@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { Bot, Copy } from "lucide-react";
 import { Link } from "react-router";
 import { format } from "date-fns";
@@ -5,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { PopoverContent } from "@/components/ui/popover";
 import { RelativeTime } from "@/components/ui/RelativeTime";
 import { SpecVersionNote } from "./RunSummary";
+import { PullRequestStateBadge } from "./PullRequestLinks";
+import { pullRequestLabel } from "@/lib/mergeOnApproval";
 import type { RunResponse } from "@/lib/types";
 
 function Fact({ label, children, ...rest }: { label: string; children: React.ReactNode; "data-testid"?: string }) {
@@ -16,8 +19,63 @@ function Fact({ label, children, ...rest }: { label: string; children: React.Rea
   );
 }
 
+/**
+ * The run id with a copy button. Where the Clipboard API is absent or refuses (a page served over plain
+ * http on a LAN address has none), the id is selected instead, so the person can copy it by hand.
+ */
+function RunId({ id }: { id: string }) {
+  const idRef = useRef<HTMLSpanElement>(null);
+  const [outcome, setOutcome] = useState<"copied" | "selected" | null>(null);
+
+  useEffect(() => {
+    if (outcome === null) return;
+    const timer = setTimeout(() => setOutcome(null), 3000);
+    return () => clearTimeout(timer);
+  }, [outcome]);
+
+  const selectId = () => {
+    const node = idRef.current;
+    if (!node) return;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    setOutcome("selected");
+  };
+
+  const copy = () => {
+    if (!navigator.clipboard) return selectId();
+    navigator.clipboard.writeText(id).then(() => setOutcome("copied"), selectId);
+  };
+
+  return (
+    <>
+      <div className="flex items-center gap-1">
+        <span ref={idRef} className="min-w-0 flex-1 break-all font-mono">{id}</span>
+        <Button type="button" variant="ghost" size="icon-xs" aria-label="Copy run id" onClick={copy}>
+          <Copy />
+        </Button>
+      </div>
+      <p role="status" className="text-muted-foreground">
+        {outcome === "copied" && "Copied"}
+        {outcome === "selected" && "Couldn't copy: the id is selected, copy it yourself"}
+      </p>
+    </>
+  );
+}
+
 /** The run's facts that the meta line leaves out: the content of its Details popover. */
-export default function RunDetails({ run, onOpenRequest }: { run: RunResponse; onOpenRequest: () => void }) {
+export default function RunDetails({
+  run,
+  onOpenRequest,
+  onOpenStoryTasks,
+}: {
+  run: RunResponse;
+  onOpenRequest: () => void;
+  /** Given for a story run: opens the list of its Tasks, which the meta line shows only while some are unmerged. */
+  onOpenStoryTasks?: () => void;
+}) {
   const began = run.startedAt ?? run.createdAt;
   const pullRequests = run.pullRequests ?? [];
 
@@ -25,18 +83,7 @@ export default function RunDetails({ run, onOpenRequest }: { run: RunResponse; o
     <PopoverContent aria-label="Run details" data-testid="run-details-popover" className="space-y-3">
       <Fact label="Template">{run.templateName}</Fact>
       <Fact label="Run id">
-        <div className="flex items-center gap-1">
-          <span className="min-w-0 flex-1 break-all font-mono">{run.id}</span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Copy run id"
-            onClick={() => void navigator.clipboard?.writeText(run.id)}
-          >
-            <Copy />
-          </Button>
-        </div>
+        <RunId id={run.id} />
       </Fact>
       <Fact label={run.startedAt ? "Started" : "Created"} data-testid="run-details-started">
         <time dateTime={began}>{format(new Date(began), "MMM d, yyyy 'at' HH:mm")}</time>
@@ -63,25 +110,43 @@ export default function RunDetails({ run, onOpenRequest }: { run: RunResponse; o
               <li key={pr.id}>
                 <a href={pr.prUrl} target="_blank" rel="noopener noreferrer" className="underline">
                   <span className="font-mono text-muted-foreground">{pr.repoName ?? "repo"}</span>{" "}
-                  {pr.title ?? `PR #${pr.prNumber ?? ""}`}
-                </a>
+                  {pullRequestLabel(pr)}
+                </a>{" "}
+                <PullRequestStateBadge pullRequest={pr} />
               </li>
             ))}
           </ul>
         </Fact>
       )}
-      {run.promptText && (
-        <Button
-          type="button"
-          variant="link"
-          size="xs"
-          className="h-auto px-0"
-          data-testid="run-summary-prompt"
-          aria-haspopup="dialog"
-          onClick={onOpenRequest}
-        >
-          Request
-        </Button>
+      {(onOpenStoryTasks || run.promptText) && (
+        <div className="flex gap-3">
+          {onOpenStoryTasks && (
+            <Button
+              type="button"
+              variant="link"
+              size="xs"
+              className="h-auto px-0"
+              data-testid="run-details-story-tasks"
+              aria-haspopup="dialog"
+              onClick={onOpenStoryTasks}
+            >
+              Story Tasks
+            </Button>
+          )}
+          {run.promptText && (
+            <Button
+              type="button"
+              variant="link"
+              size="xs"
+              className="h-auto px-0"
+              data-testid="run-summary-prompt"
+              aria-haspopup="dialog"
+              onClick={onOpenRequest}
+            >
+              Request
+            </Button>
+          )}
+        </div>
       )}
     </PopoverContent>
   );

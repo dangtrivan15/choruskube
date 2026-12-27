@@ -83,11 +83,11 @@ test.describe("Story run UI", () => {
       await api.waitForNodeStatus(runId, "build", ["completed"], 300_000);
       // The meta chip shows only while a Task is unmerged, so merged Tasks are read from the panel's
       // list. The set is the kept Task plus the mock Plan's proposed follow-up.
-      await expect(runMonitorPage.storyTasksChip).toHaveCount(0, { timeout: 30_000 });
       await runMonitorPage.showStoryTasks();
       await expect(runMonitorPage.storyTaskRows).toHaveCount(2);
       const row = runMonitorPage.storyTaskRows.filter({ hasText: keep.title });
       await expect(row).toHaveAttribute("data-state", "merged");
+      await expect(runMonitorPage.storyTasksChip).toHaveCount(0);
       await expect(row.getByTestId("story-task-branch")).toHaveCount(1);
       await expect(
         runMonitorPage.storyTaskRows.filter({ hasText: drop.title }),

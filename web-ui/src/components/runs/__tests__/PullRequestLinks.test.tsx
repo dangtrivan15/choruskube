@@ -129,7 +129,7 @@ describe("PullRequestLinks", () => {
     expect(link).toHaveAttribute("title", "feat: add user auth");
     expect(link).toHaveAttribute(
       "aria-label",
-      "Open feat: add user auth on GitHub"
+      "backend-api: Open feat: add user auth on GitHub"
     );
   });
 
@@ -140,7 +140,7 @@ describe("PullRequestLinks", () => {
 
     const link = screen.getByRole("link", { name: /Open PR #99 on GitHub/i });
     expect(link).toHaveAttribute("title", "PR #99");
-    expect(link).toHaveAttribute("aria-label", "Open PR #99 on GitHub");
+    expect(link).toHaveAttribute("aria-label", "backend-api: Open PR #99 on GitHub");
   });
 
   it("marks decorative icons as aria-hidden", () => {
@@ -190,7 +190,7 @@ describe("PullRequestLinks", () => {
     renderWithProviders(<PullRequestLinks pullRequests={[pr]} />);
 
     const link = screen.getByRole("link", { name: /add user auth/i });
-    expect(link).toHaveAttribute("aria-label", "Open feat: add user auth on GitHub (open)");
+    expect(link).toHaveAttribute("aria-label", "backend-api: Open feat: add user auth on GitHub (open)");
   });
 
   describe("inline variant", () => {
@@ -221,8 +221,15 @@ describe("PullRequestLinks", () => {
 
       const link = screen.getByTestId("pull-request-link");
       expect(link).toHaveTextContent(/^backend$/);
-      expect(link).toHaveAttribute("aria-label", "Open feat: add user auth on GitHub (open)");
+      expect(link).toHaveAttribute("aria-label", "backend: Open feat: add user auth on GitHub (open)");
       expect(screen.queryByTestId("pull-request-state")).not.toBeInTheDocument();
     });
+  });
+
+  it("an inline chip's accessible name starts with its visible repo name", () => {
+    renderWithProviders(
+      <PullRequestLinks pullRequests={[makePr({ repoName: "backend-api", title: "feat: API", state: "open" })]} variant="inline" />,
+    );
+    expect(screen.getByTestId("pull-request-link")).toHaveAccessibleName(/^backend-api: Open feat: API on GitHub/);
   });
 });

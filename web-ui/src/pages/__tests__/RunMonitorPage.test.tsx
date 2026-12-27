@@ -125,6 +125,14 @@ vi.mock("@/hooks/useArtifacts", () => ({
   useArtifactsForGroups: () => [],
 }));
 
+const mockStoryTasks = [
+  { taskId: "t1", title: "t1", state: "merged", branches: [], note: null, updatedAt: "2026-12-12T00:00:00Z" },
+];
+vi.mock("@/hooks/useStoryRuns", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useStoryRuns")>()),
+  useRunStoryTasks: () => ({ data: mockStoryTasks, isLoading: false, isError: false }),
+}));
+
 vi.mock("@/hooks/useExecutionLogs", () => ({
   useExecutionLogs: () => ({ data: [], isLoading: false }),
 }));
@@ -764,6 +772,27 @@ describe("RunMonitorPage", () => {
       expect(screen.getByTestId("run-attention-banner")).toBeInTheDocument();
       expect(screen.queryByTestId("run-node-panel")).not.toBeInTheDocument();
       expect(screen.queryByTestId("node-detail-empty")).not.toBeInTheDocument();
+    });
+
+    it("a story run whose Tasks have all merged still reaches its Story Tasks list, through Details", async () => {
+      const user = userEvent.setup();
+      mockRun = makeRun({
+        status: "awaiting_human",
+        graphSnapshot: {
+          nodes: [
+            { template_node_id: "a", label: "plan", executor_type: "ai", is_entrypoint: true, config_overrides: { story_task_set: "seed" } },
+          ],
+          edges: [],
+        },
+        nodeExecutions: [makeExecution({ templateNodeId: "a", status: "completed" })],
+      });
+      renderPage();
+
+      expect(screen.queryByTestId("run-summary-story-tasks")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("node-detail-empty")).not.toBeInTheDocument();
+      await user.click(screen.getByTestId("run-summary-details"));
+      await user.click(await screen.findByTestId("run-details-story-tasks"));
+      expect(await screen.findByRole("dialog", { name: "Story Tasks" })).toBeInTheDocument();
     });
 
     it("Escape on body does nothing on the tablet tier", () => {

@@ -286,7 +286,7 @@ test.describe("Autopilot", () => {
     const afterStart = await api.getAutopilot();
     await api.updateAutopilot({ maxParallel: Math.max(1, afterStart.inFlight) });
 
-    // The attribution half: this run has an autopilot_id, so its Details link the Autopilot. A run a
+    // The attribution half: this run has an autopilot_id, so its Details link to the Autopilot. A run a
     // person started carries no link — covered by RunHeader's unit test.
     await runMonitorPage.goto(run.id);
     await runMonitorPage.openDetails();

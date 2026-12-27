@@ -213,7 +213,8 @@ export class RunMonitorPage {
   /** Shows the docked panel's empty state, whose Story Tasks list stays after the meta chip goes. */
   async showStoryTasks() {
     if (await this.detailPanelClose.isVisible()) await this.detailPanelClose.click();
-    if (await this.detailPanelOpen.isVisible()) await this.detailPanelOpen.click();
+    await expect(this.detailPanelOpen).toBeVisible();
+    await this.detailPanelOpen.click();
     await expect(this.nodeDetailEmpty).toBeVisible();
   }
 

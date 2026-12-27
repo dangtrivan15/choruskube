@@ -29,7 +29,7 @@ export interface DagEdgeData {
   isActive: boolean;
   /** The fired edge into a running or finalizing node: the only edge whose dash moves. */
   isFlowing?: boolean;
-  /** A loop-back the run has not taken and no endpoint of is selected: drawn faint and unlabelled. */
+  /** A loop-back the run has not taken and neither of whose endpoints is selected: drawn faint and unlabelled. */
   quiet?: boolean;
   points?: ElkPoint[];
   labelPosition?: { x: number; y: number };

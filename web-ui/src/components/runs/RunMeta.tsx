@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { MetaLine } from "@/components/ui/MetaLine";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
@@ -25,6 +25,8 @@ export default function RunMeta({ run, title, status, heldApproval }: RunMetaPro
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
+  const chipRef = useRef<HTMLButtonElement>(null);
+  const detailsRef = useRef<HTMLButtonElement>(null);
   const storyRun = isStoryRun(run);
   const { data: storyTasks } = useRunStoryTasks(run.id, storyRun);
 
@@ -38,6 +40,7 @@ export default function RunMeta({ run, title, status, heldApproval }: RunMetaPro
           variant="link"
           size="xs"
           className="h-auto px-0"
+          ref={chipRef}
           data-testid="run-summary-story-tasks"
           onClick={() => setTasksOpen(true)}
         >
@@ -47,7 +50,14 @@ export default function RunMeta({ run, title, status, heldApproval }: RunMetaPro
       {(run.pullRequests?.length ?? 0) > 0 && <PullRequestLinks pullRequests={run.pullRequests} variant="inline" />}
       <>
         {/* Held here, not by the chip, so the list stays open after the last Task merges and the chip goes. */}
-        {storyRun && <StoryTasksDialog runId={run.id} open={tasksOpen} onOpenChange={setTasksOpen} />}
+        {storyRun && (
+          <StoryTasksDialog
+            runId={run.id}
+            open={tasksOpen}
+            onOpenChange={setTasksOpen}
+            finalFocus={() => chipRef.current ?? detailsRef.current}
+          />
+        )}
         <Popover open={detailsOpen} onOpenChange={setDetailsOpen}>
           <PopoverTrigger
             render={
@@ -56,6 +66,7 @@ export default function RunMeta({ run, title, status, heldApproval }: RunMetaPro
                 variant="link"
                 size="xs"
                 className="h-auto px-0"
+                ref={detailsRef}
                 data-testid="run-summary-details"
                 aria-label="Run details"
               />
@@ -65,6 +76,14 @@ export default function RunMeta({ run, title, status, heldApproval }: RunMetaPro
           </PopoverTrigger>
           <RunDetails
             run={run}
+            onOpenStoryTasks={
+              storyRun
+                ? () => {
+                    setDetailsOpen(false);
+                    setTasksOpen(true);
+                  }
+                : undefined
+            }
             onOpenRequest={() => {
               setDetailsOpen(false);
               setPromptOpen(true);

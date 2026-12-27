@@ -82,9 +82,10 @@ test.describe("Merge on Final Approval", () => {
         expect(headerOf(req, "User-Agent")).toBe("choruskube-worker");
       }
 
-      // UI: the run's PR list renders in the always-visible run summary now, independent
-      // of node selection — revisit fresh here to read it from a clean load.
-      await page.goto(`/runs/${run.id}`);
+      // UI: each pull request's state is listed in the run's Details, independent of node
+      // selection — revisit fresh here to read it from a clean load.
+      await runMonitorPage.goto(run.id);
+      await runMonitorPage.openDetails();
       await expect(runMonitorPage.pullRequestStates).toHaveCount(2);
       const texts = await runMonitorPage.pullRequestStates.allTextContents();
       expect(texts.every((t) => t.includes("Merged"))).toBe(true);

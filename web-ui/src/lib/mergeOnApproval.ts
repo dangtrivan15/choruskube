@@ -27,3 +27,8 @@ export function pullRequestStatus(pr: RunPullRequestResponse): PullRequestStatus
   if (pr.state === "closed") return "closed";
   return "unknown";
 }
+
+/** What a pull request is called wherever it is listed: its title, else its number. */
+export function pullRequestLabel(pr: RunPullRequestResponse): string {
+  return pr.title ?? `PR #${pr.prNumber ?? ""}`;
+}

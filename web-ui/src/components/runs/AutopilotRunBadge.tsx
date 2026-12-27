@@ -6,7 +6,7 @@ interface AutopilotRunBadgeProps {
 }
 
 /**
- * Marks a run the Autopilot started, wherever a run is listed or opened. Without it an
+ * Marks a run the Autopilot started, in a run list and in an open run's Details. Without it an
  * unattended start is indistinguishable from a colleague's, which is what makes a run nobody
  * remembers starting read as a fault rather than as the Autopilot working.
  */
