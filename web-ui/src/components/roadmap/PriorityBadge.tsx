@@ -15,6 +15,8 @@ interface PriorityBadgeProps {
    * padding/text/icon size differ, mirroring `ReadinessBadge`/`StalledBadge`.
    */
   size?: "default" | "compact";
+  /** The icon alone, for a cramped row; the label stays as the badge's accessible name. */
+  iconOnly?: boolean;
   /** `null` drops the native `title`, for a badge inside an element whose own preview explains it. */
   title?: null;
   className?: string;
@@ -34,6 +36,7 @@ interface PriorityBadgeProps {
 export default function PriorityBadge({
   priority,
   size = "default",
+  iconOnly = false,
   title,
   className,
   "data-testid": dataTestId,
@@ -50,7 +53,7 @@ export default function PriorityBadge({
       title={title === null ? undefined : `${meta.label} priority`}
       className={className}
     >
-      {meta.label}
+      {iconOnly ? <span className="sr-only">{meta.label}</span> : meta.label}
     </Pill>
   );
 }

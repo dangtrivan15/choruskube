@@ -521,6 +521,25 @@ describe("RoadmapTimeline", () => {
       expect(setViewportMock).toHaveBeenCalledWith({ x: OPENING.x, y: CLEAR_BOTTOM - (7 * TIMELINE_LANE_HEIGHT + 3 * 58), zoom: 1 }, undefined);
     });
 
+    it("a lane taller than the pane keeps the newest Story in view when it sits in the lane's first row", () => {
+      // Ten Stories in one instant fill ten rows (580px, taller than the 570px pane); a later one takes row 0.
+      const early = (i: number) => makeStory({ id: `a${i}`, epicId: "epic-1", createdAt: "2026-04-01T00:00:00Z" });
+      const data: RoadmapTimelineResponse = {
+        epics: [
+          makeEpic({
+            id: "epic-1",
+            stories: [...Array.from({ length: 10 }, (_, i) => early(i)), makeStory({ id: "newest", epicId: "epic-1", createdAt: "2026-05-01T00:00:00Z" })],
+          }),
+        ],
+      };
+      renderWithProviders(<RoadmapTimeline data={data} insetRight={358} />);
+
+      const y = (setViewportMock.mock.calls[0][0] as { y: number }).y;
+      // Tile at flow y 0: below the pinned axis band (40) plus PAD.
+      expect(y).toBeGreaterThanOrEqual(40 + 24);
+      expect(y + 50).toBeLessThanOrEqual(CLEAR_BOTTOM);
+    });
+
     it("waits for the pane and its nodes to be measured", () => {
       flowProbe.store.width = 0;
       const { rerender } = renderWithProviders(<RoadmapTimeline data={monthApart()} insetRight={358} />);
@@ -1332,6 +1351,27 @@ describe("RoadmapTimeline", () => {
       expect(screen.getByTestId("roadmap-timeline-story-blocked-badge")).toBeInTheDocument();
       expect(screen.getByTestId("roadmap-timeline-story-stalled-badge")).toBeInTheDocument();
       expect(screen.getByTestId("roadmap-timeline-story-node")).toHaveAttribute("data-risk", "blocked-stalled");
+    });
+
+    it("a Story that is both blocked and stalled keeps one row: its priority shrinks to the icon, named for assistive technology", () => {
+      const data: RoadmapTimelineResponse = {
+        epics: [makeEpic({ id: "epic-1", stories: [makeStory({ id: "story-1", priority: "high", readiness: "BLOCKED", stalled: true })] })],
+      };
+      renderWithProviders(<RoadmapTimeline data={data} />);
+
+      const priority = screen.getByTestId("roadmap-timeline-story-priority-badge");
+      expect(priority).toHaveTextContent("High");
+      expect(priority.querySelector(".sr-only")).toHaveTextContent("High");
+      expect(priority.parentElement).not.toHaveClass("flex-wrap");
+    });
+
+    it("with one risk badge or none the priority keeps its visible label", () => {
+      const data: RoadmapTimelineResponse = {
+        epics: [makeEpic({ id: "epic-1", stories: [makeStory({ id: "story-1", priority: "high", readiness: "BLOCKED", stalled: false })] })],
+      };
+      renderWithProviders(<RoadmapTimeline data={data} />);
+
+      expect(screen.getByTestId("roadmap-timeline-story-priority-badge").querySelector(".sr-only")).toBeNull();
     });
 
     it("shows neither badge and data-risk=none for an on-track Story", () => {

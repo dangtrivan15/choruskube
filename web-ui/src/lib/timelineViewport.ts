@@ -80,7 +80,11 @@ export function timelineOpeningViewport({
   const rightAligned = Math.min(PAD - bounds.x * zoom, usable - PAD - (bounds.x + bounds.w) * zoom);
   const x = newestTile ? clearOfPinnedHeaders(rightAligned, newestTile.x, zoom) : rightAligned;
   const top = PAD - bounds.y * zoom;
-  const y = newestLane && top + newestLane.bottom * zoom > bottom ? bottom - newestLane.bottom * zoom : top;
+  const laneBottomAligned = bottom - (newestLane?.bottom ?? 0) * zoom;
+  // A lane taller than the clear area keeps its bottom aligned, but its newest tile never rises above
+  // the pinned axis band.
+  const tileBelowBand = newestTile ? TIMELINE_AXIS_BAND_HEIGHT + PAD - newestTile.y * zoom : laneBottomAligned;
+  const y = newestLane && top + newestLane.bottom * zoom > bottom ? Math.max(laneBottomAligned, tileBelowBand) : top;
   return { x, y, zoom };
 }
 

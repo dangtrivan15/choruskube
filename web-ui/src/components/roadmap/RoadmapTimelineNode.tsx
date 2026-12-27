@@ -201,10 +201,12 @@ function StoryNode({ data }: NodeProps<TimelineStoryNodeType>) {
           </span>
           <span className="truncate">{data.title}</span>
         </span>
-        <span className="flex flex-wrap items-center gap-1">
+        {/* One row, never wrapped: a tile is TIMELINE_ROW_HEIGHT minus the gap tall, so two risk badges push the priority to its icon. */}
+        <span className="flex items-center gap-1">
           <PriorityBadge
             priority={data.priority}
             size="compact"
+            iconOnly={data.blocked && data.stalled}
             title={null}
             data-testid="roadmap-timeline-story-priority-badge"
           />

@@ -105,6 +105,19 @@ describe("timelineOpeningViewport", () => {
       expect(viewport).toEqual({ x: 1280 - 358 - PAD - 2836, y: 570 - BOTTOM - 1114, zoom: 1 });
     });
 
+    it("a lane taller than the clear area keeps its bottom aligned, but never lifts a newest tile in an upper row above the pinned axis band", () => {
+      // A 580px lane (ten rows) in a 570px pane: aligned by its bottom, row 0 would sit above the pane.
+      const viewport = opening({
+        height: 570,
+        bounds: { x: 0, y: -48, w: 2836, h: 700 },
+        newestLane: { top: 100, bottom: 680 },
+        newestTile: { x: 2660, y: 100, w: 176, h: 50 },
+      });
+
+      expect(viewport?.y).toBe(40 + PAD - 100);
+      expect((viewport?.y ?? 0) + 100).toBeGreaterThanOrEqual(40 + PAD);
+    });
+
     it("the zoom controls lie flat one button above the pane's bottom, inside React Flow's 15px panel margin", () => {
       expect(TIMELINE_CONTROLS_HEIGHT).toBe(15 + 26);
     });
