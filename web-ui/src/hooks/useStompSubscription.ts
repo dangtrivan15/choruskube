@@ -9,7 +9,7 @@ import { subscribe } from "@/lib/stomp";
  * ready yet).  The callback is stored in a ref so callers don't need to
  * memoize it — changes to the function identity won't cause a
  * resubscribe.  `onReconnect` is held the same way; it runs after each
- * reconnect so the caller can refresh what events missed while down.
+ * connect that follows a socket close, so the caller can refresh what it missed while down.
  */
 export function useStompSubscription(
   topic: string | null,

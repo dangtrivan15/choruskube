@@ -969,7 +969,7 @@ describe("ApprovalsPage", () => {
     mockUsePendingGates.mockReturnValue(pageOf([gateRow]));
     renderWithProviders(<ApprovalsPage />);
     expect(useStompSubscription).toHaveBeenCalledWith(null, expect.any(Function), expect.any(Function));
-    expect(useStompSubscription).not.toHaveBeenCalledWith("/topic/roadmap-items", expect.any(Function), expect.any(Function));
+    expect(vi.mocked(useStompSubscription).mock.calls.map((c) => c[0])).not.toContain("/topic/roadmap-items");
   });
 
   describe("the gate card and its list", () => {

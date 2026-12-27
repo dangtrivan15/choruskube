@@ -21,7 +21,6 @@ interface SubscriptionEntry {
 
 let client: Client | null = null;
 let connected = false;
-let hasConnected = false;
 const entries: SubscriptionEntry[] = [];
 
 function getWsUrl(): string {
@@ -42,6 +41,8 @@ function buildAuthHeaders(): Record<string, string> {
 
 function ensureClient(): Client {
   if (!client) {
+    // Per client, so a late close from a torn-down client cannot mark its successor.
+    let closedBefore = false;
     client = new Client({
       brokerURL: getWsUrl(),
       reconnectDelay: 1000,
@@ -60,13 +61,13 @@ function ensureClient(): Client {
           entry.stompSub = client!.subscribe(entry.topic, entry.callback);
         }
         // Only after every entry is subscribed, so no event falls between a refresh and its subscription.
-        if (hasConnected) {
+        if (closedBefore) {
           for (const entry of entries) entry.onReconnect?.();
         }
-        hasConnected = true;
       },
       onWebSocketClose: () => {
         connected = false;
+        closedBefore = true;
         for (const entry of entries) {
           entry.stompSub = null;
         }
@@ -79,7 +80,7 @@ function ensureClient(): Client {
 /**
  * Subscribe to a STOMP topic on the shared client.
  * Returns an unsubscribe function — call it to remove the subscription.
- * `onReconnect` runs after each reconnect (not the first connect), once the
+ * `onReconnect` runs on each connect that follows a socket close (not a clean first connect), once the
  * subscription is live again, so the caller can refresh what it missed.
  */
 export function subscribe(
@@ -112,7 +113,6 @@ export function subscribe(
       client.deactivate();
       client = null;
       connected = false;
-      hasConnected = false;
     }
   };
 }

@@ -53,10 +53,6 @@ vi.mock("../ArtifactList", () => ({
 
 vi.mock("@/hooks/useStompSubscription", () => ({ useStompSubscription: vi.fn() }));
 
-vi.mock("@/hooks/useStorySubscription", () => ({
-  useStorySubscription: vi.fn(),
-}));
-
 vi.mock("@/hooks/useExecutionLogs", () => ({
   useExecutionLogs: vi.fn(() => ({
     data: [],
@@ -1061,7 +1057,7 @@ describe("DetailPanel", () => {
     it("subscribes to nothing for a gate without deletions", () => {
       renderWithProviders(<DetailPanel run={makeRun()} nodeId="node-1" />);
       expect(useStompSubscription).toHaveBeenCalledWith(null, expect.any(Function), expect.any(Function));
-      expect(useStompSubscription).not.toHaveBeenCalledWith("/topic/roadmap-items", expect.any(Function), expect.any(Function));
+      expect(vi.mocked(useStompSubscription).mock.calls.map((c) => c[0])).not.toContain("/topic/roadmap-items");
     });
   });
 });

@@ -6,4 +6,10 @@ test.describe("Reverse proxy path handling", () => {
     const res = await request.get("/api/v1/epics/..%2Fgit-repos");
     expect(res.status()).toBe(400);
   });
+
+  test("escaped characters other than a slash reach the API as sent", async ({ request }) => {
+    // An unknown docs slug answers 404; a 400 would mean the proxy or firewall rejected the escapes.
+    const res = await request.get("/api/v1/docs/a%20b%23c%3Fd%2Be");
+    expect(res.status()).toBe(404);
+  });
 });

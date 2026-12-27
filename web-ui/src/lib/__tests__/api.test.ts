@@ -323,7 +323,12 @@ describe("api", () => {
       expect(encodeArtifactPath("a/./b c.png")).toBe("a/b%20c.png");
     });
 
-    it.each(["../x.png", "a/../../x.png", ".", "..", "a/.."])("refuses artifact path %s", (p) => {
+    it("drops empty segments, so no leading or doubled slash reaches the URL", () => {
+      expect(encodeArtifactPath("/shot.png")).toBe("shot.png");
+      expect(encodeArtifactPath("a//b.png")).toBe("a/b.png");
+    });
+
+    it.each(["../x.png", "a/../../x.png", ".", "..", "a/..", "/../x"])("refuses artifact path %s", (p) => {
       expect(() => encodeArtifactPath(p)).toThrow(RefusedPathError);
     });
 

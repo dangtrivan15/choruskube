@@ -185,13 +185,13 @@ export function apiPath(strings: TemplateStringsArray, ...values: ReadonlyArray<
 
 /**
  * Encode an artifact path for use in a URL. Each "/" remains a path separator and special chars within
- * each segment are percent-encoded. "." and ".." are resolved here, because the browser would otherwise
+ * each segment are percent-encoded. Empty segments are dropped, since the API rejects "//". "." and ".." are resolved here, because the browser would otherwise
  * resolve them and leave the artifacts route; a path that climbs above its root is refused.
  */
 export function encodeArtifactPath(filename: string): string {
   const kept: string[] = [];
   for (const segment of filename.split("/")) {
-    if (segment === ".") continue;
+    if (segment === "" || segment === ".") continue;
     if (segment === "..") {
       if (kept.length === 0) throw new RefusedPathError(`Refusing artifact path "${filename}"`);
       kept.pop();

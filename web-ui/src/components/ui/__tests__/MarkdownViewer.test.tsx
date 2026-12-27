@@ -153,6 +153,16 @@ describe("MarkdownViewer", () => {
     expect(screen.getByRole("img").getAttribute("src")).toMatch(/\/artifacts\/shot\.png$/);
   });
 
+  it("a leading-slash image path resolves inside the artifacts root", () => {
+    renderWithProviders(
+      <MarkdownViewer
+        content="![x](/shot.png)"
+        artifactContext={{ runId: "run-1", execId: "exec-1" }}
+      />
+    );
+    expect(screen.getByRole("img").getAttribute("src")).toMatch(/\/artifacts\/shot\.png$/);
+  });
+
   it("does not resolve absolute URLs even with artifactContext", () => {
     renderWithProviders(
       <MarkdownViewer

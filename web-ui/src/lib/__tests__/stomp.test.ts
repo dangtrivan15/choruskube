@@ -90,6 +90,31 @@ describe("stomp reconnect", () => {
     expect(onReconnect).not.toHaveBeenCalled();
   });
 
+  it("a first connect that follows a failed attempt refreshes", () => {
+    const onReconnect = vi.fn();
+    sub("/topic/a", onReconnect);
+
+    current().onWebSocketClose();
+    current().onConnect();
+
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("a late close from a torn-down client does not make the next client's first connect refresh", () => {
+    const first = sub("/topic/a");
+    const staleClient = current();
+    staleClient.onConnect();
+    first();
+    unsubscribers.pop();
+
+    const onReconnect = vi.fn();
+    sub("/topic/a", onReconnect);
+    staleClient.onWebSocketClose();
+    current().onConnect();
+
+    expect(onReconnect).not.toHaveBeenCalled();
+  });
+
   it("an entry with no onReconnect is re-subscribed and nothing throws", () => {
     sub("/topic/a");
     current().onConnect();

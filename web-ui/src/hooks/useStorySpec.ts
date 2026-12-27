@@ -3,8 +3,8 @@ import { api, ApiError, apiPath } from "@/lib/api";
 import type { StorySpecResponse, StorySpecVersionSummary } from "@/lib/types";
 
 // Every key sits under `["stories", id]`. Roadmap pages refresh them through
-// useRoadmapSubscription's `["stories"]` invalidation; any other page reading them must mount
-// useStorySubscription, or they go stale until remounted.
+// useRoadmapSubscription's `["stories"]` invalidation; any other page reading them must
+// subscribe to the roadmap topic itself, or they go stale until remounted.
 
 /** The Story's current approved spec, or `null` when it has none (the endpoint's 404). */
 export function useStorySpec(storyId: string | undefined) {
