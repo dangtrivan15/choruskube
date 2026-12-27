@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { api } from "@/lib/api";
+import { api, apiPath } from "@/lib/api";
 import { showMutationToast } from "@/lib/toast-messages";
 import { useResolveFeedTopic } from "@/FeedTopicContext";
 import { useActivityFeed } from "./useActivityFeed";
@@ -16,7 +16,7 @@ export function storyTasksQueryKey(runId: string) {
 export function useRunStoryTasks(runId: string, enabled: boolean) {
   return useQuery({
     queryKey: storyTasksQueryKey(runId),
-    queryFn: () => api.get<StoryRunTaskResponse[]>(`/runs/${runId}/story-tasks`),
+    queryFn: () => api.get<StoryRunTaskResponse[]>(apiPath`/runs/${runId}/story-tasks`),
     enabled: enabled && !!runId,
     refetchInterval: 10_000,
   });
@@ -29,7 +29,7 @@ export function useStartStoryRun() {
   const { addEntry } = useActivityFeed();
 
   return useMutation({
-    mutationFn: (storyId: string) => api.post<RunResponse>(`/stories/${storyId}/run`),
+    mutationFn: (storyId: string) => api.post<RunResponse>(apiPath`/stories/${storyId}/run`),
     onSuccess: (data) => {
       for (const key of ["stories", "tasks", "epics", "runs"])
         queryClient.invalidateQueries({ queryKey: [key] });

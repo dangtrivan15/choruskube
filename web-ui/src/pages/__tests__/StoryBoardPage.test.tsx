@@ -7,7 +7,8 @@ import StoryBoardPage from "@/pages/StoryBoardPage";
 import type { PageResponse, StoryResponse, TaskResponse } from "@/lib/types";
 
 // --- @/lib/api ---------------------------------------------------------
-vi.mock("@/lib/api", () => ({
+vi.mock("@/lib/api", async () => ({
+  ...(await vi.importActual<typeof import("@/lib/api")>("@/lib/api")),
   api: {
     get: vi.fn(),
     getPage: vi.fn(),

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, apiPath } from "@/lib/api";
 import { showMutationToast } from "@/lib/toast-messages";
 import { useActivityFeed } from "./useActivityFeed";
 import type {
@@ -12,7 +12,7 @@ import type {
 export function useEpicDependencies(epicId: string | undefined) {
   return useQuery({
     queryKey: ["epics", epicId, "dependencies"],
-    queryFn: () => api.get<EpicDependencyResponse[]>(`/epics/${epicId}/dependencies`),
+    queryFn: () => api.get<EpicDependencyResponse[]>(apiPath`/epics/${epicId ?? ""}/dependencies`),
     enabled: !!epicId,
   });
 }
@@ -70,7 +70,7 @@ export function useDeleteDependency(epicId: string) {
   const queryClient = useQueryClient();
   const { addEntry } = useActivityFeed();
   return useMutation({
-    mutationFn: ({ id }: DeleteDependencyVariables) => api.delete(`/dependencies/${id}`),
+    mutationFn: ({ id }: DeleteDependencyVariables) => api.delete(apiPath`/dependencies/${id}`),
     onSuccess: (_data, { otherEpicId }) => {
       invalidateEpicViews(queryClient, [epicId, otherEpicId]);
       addEntry(showMutationToast("Dependency deleted", "success"));

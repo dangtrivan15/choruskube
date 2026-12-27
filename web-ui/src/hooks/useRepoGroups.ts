@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, apiErrorMessage } from "@/lib/api";
+import { api, apiErrorMessage, apiPath } from "@/lib/api";
 import { showMutationToast } from "@/lib/toast-messages";
 import { useActivityFeed } from "./useActivityFeed";
 import type { RepoGroup, RepoGroupRequest, RepoGroupTestScopeRequest } from "@/lib/types";
@@ -19,7 +19,7 @@ export function useRepoGroups() {
 export function useRepoGroup(id: string | undefined) {
   return useQuery({
     queryKey: ["repo-groups", id],
-    queryFn: () => api.get<RepoGroup>(`/repo-groups/${id}`),
+    queryFn: () => api.get<RepoGroup>(apiPath`/repo-groups/${id ?? ""}`),
     enabled: !!id,
   });
 }
@@ -45,7 +45,7 @@ export function useUpdateRepoGroup() {
   const { addEntry } = useActivityFeed();
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: RepoGroupRequest }) =>
-      api.put<RepoGroup>(`/repo-groups/${id}`, body),
+      api.put<RepoGroup>(apiPath`/repo-groups/${id}`, body),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["repo-groups"] });
       queryClient.invalidateQueries({ queryKey: ["software-projects"] });
@@ -66,7 +66,7 @@ export function useReplaceRepoGroupMembers() {
   const { addEntry } = useActivityFeed();
   return useMutation({
     mutationFn: ({ id, memberRepoIds }: { id: string; memberRepoIds: string[] }) =>
-      api.put<RepoGroup>(`/repo-groups/${id}/members`, { memberRepoIds }),
+      api.put<RepoGroup>(apiPath`/repo-groups/${id}/members`, { memberRepoIds }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["repo-groups"] });
       queryClient.invalidateQueries({ queryKey: ["software-projects"] });
@@ -84,7 +84,7 @@ export function useUpdateRepoGroupTestScope() {
   const { addEntry } = useActivityFeed();
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: RepoGroupTestScopeRequest }) =>
-      api.put<RepoGroup>(`/repo-groups/${id}/test-scope`, body),
+      api.put<RepoGroup>(apiPath`/repo-groups/${id}/test-scope`, body),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["repo-groups"] });
       queryClient.invalidateQueries({ queryKey: ["software-projects"] });
@@ -100,7 +100,7 @@ export function useDeleteRepoGroup() {
   const queryClient = useQueryClient();
   const { addEntry } = useActivityFeed();
   return useMutation({
-    mutationFn: (id: string) => api.delete(`/repo-groups/${id}`),
+    mutationFn: (id: string) => api.delete(apiPath`/repo-groups/${id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["repo-groups"] });
       queryClient.invalidateQueries({ queryKey: ["software-projects"] });

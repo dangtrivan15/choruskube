@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
 import { createTestHookWrapper } from "@/__tests__/test-utils";
 
-vi.mock("@/lib/api", () => ({ api: { get: vi.fn() } }));
+vi.mock("@/lib/api", async () => ({
+  ...(await vi.importActual<typeof import("@/lib/api")>("@/lib/api")), api: { get: vi.fn() } }));
 
 import { api } from "@/lib/api";
 import { useEpic } from "@/hooks/useEpics";

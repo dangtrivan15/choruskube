@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, apiPath } from "@/lib/api";
 import type { BlockableItemType, BlockingChainResponse } from "@/lib/types";
 
 /**
@@ -12,7 +12,7 @@ export function useBlockingChain(itemType: BlockableItemType, itemId: string, en
   return useQuery({
     queryKey: [itemType === "story" ? "stories" : "tasks", itemId, "blocking-chain"],
     queryFn: () =>
-      api.get<BlockingChainResponse>(`/${itemType === "story" ? "stories" : "tasks"}/${itemId}/blocking-chain`),
+      api.get<BlockingChainResponse>(apiPath`/${itemType === "story" ? "stories" : "tasks"}/${itemId}/blocking-chain`),
     enabled,
   });
 }

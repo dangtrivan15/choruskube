@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { api, apiErrorMessage, ApiError, artifactUrl, encodeArtifactPath } from "@/lib/api";
+import { api, apiPath, apiErrorMessage, ApiError, artifactUrl, encodeArtifactPath } from "@/lib/api";
 import { getImpersonation } from "@/lib/impersonation";
 
 vi.mock("@/lib/impersonation", () => ({ getImpersonation: vi.fn() }));
@@ -303,6 +303,29 @@ describe("api", () => {
     it("encodes nested paths with '/' preserved", () => {
       const url = artifactUrl("run-1", "exec-1", "playwright-report/trace/index.html");
       expect(url).toContain("/artifacts/playwright-report/trace/index.html");
+    });
+  });
+
+  describe("apiPath", () => {
+    it("encodes each value as one segment", () => {
+      expect(apiPath`/runs/${"a/b?c#d"}/cancel`).toBe("/runs/a%2Fb%3Fc%23d/cancel");
+      expect(apiPath`/runs/${"../../x"}`).toBe("/runs/..%2F..%2Fx");
+      expect(apiPath`/runs/${42}`).toBe("/runs/42");
+    });
+
+    it('refuses a whole "." or ".." segment', () => {
+      expect(() => apiPath`/runs/${".."}/cancel`).toThrow();
+      expect(() => apiPath`/runs/${"."}`).toThrow();
+      expect(apiPath`/x?loopGroup=${".."}`).toBe("/x?loopGroup=..");
+      expect(() => apiPath`/x/${".."}-y`).not.toThrow();
+    });
+
+    it("keeps a hook-shaped request under /runs/", async () => {
+      mockFetch(200, {});
+      const runId = "../../x";
+      await api.post(apiPath`/runs/${runId}/cancel`);
+      const url = String((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0]);
+      expect(new URL(url, "http://localhost").pathname).toMatch(/\/runs\/[^/]+\/cancel$/);
     });
   });
 });

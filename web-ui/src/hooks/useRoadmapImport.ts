@@ -21,7 +21,7 @@ export function useImportRoadmap() {
   return useMutation({
     mutationFn: ({ softwareProjectId, document, dryRun }: ImportRoadmapParams) => {
       const params = new URLSearchParams({ softwareProjectId, dryRun: String(dryRun) });
-      return api.post<RoadmapImportResponse>(`/roadmap/import?${params}`, document);
+      return api.post<RoadmapImportResponse>("/roadmap/import?" + params.toString(), document);
     },
     onSuccess: (result) => {
       if (result.dryRun) return;

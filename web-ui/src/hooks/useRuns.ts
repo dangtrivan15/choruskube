@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { api, apiErrorMessage, ApiError } from "@/lib/api";
+import { api, apiErrorMessage, ApiError, apiPath } from "@/lib/api";
 import { showMutationToast } from "@/lib/toast-messages";
 import { decisionToastMessage } from "@/lib/gateStamps";
 import { useActivityFeed } from "./useActivityFeed";
@@ -27,7 +27,7 @@ export function useRuns(status?: string, name?: string, pagination?: PaginationP
   return useQuery({
     queryKey: ["runs", status, name, pagination],
     queryFn: () =>
-      api.getPage<PageResponse<RunSummary>>(`/runs${queryString}`, pagination),
+      api.getPage<PageResponse<RunSummary>>("/runs" + queryString, pagination),
     refetchInterval: 10_000,
     placeholderData: (prev) => prev,
   });
@@ -36,7 +36,7 @@ export function useRuns(status?: string, name?: string, pagination?: PaginationP
 export function useRun(id: string) {
   return useQuery({
     queryKey: ["runs", id],
-    queryFn: () => api.get<RunResponse>(`/runs/${id}`),
+    queryFn: () => api.get<RunResponse>(apiPath`/runs/${id}`),
     refetchInterval: 5_000,
     // Avoid firing `/runs/` when called with an empty id (eg. tasks with no linked run yet).
     enabled: !!id,
@@ -52,7 +52,7 @@ export function useRun(id: string) {
 export function useNodeLogs(runId: string, nodeExecId: string | null, live: boolean) {
   return useQuery({
     queryKey: ["runs", runId, "nodes", nodeExecId, "logs"],
-    queryFn: () => api.get<ExecutionLogResponse[]>(`/runs/${runId}/nodes/${nodeExecId}/logs`),
+    queryFn: () => api.get<ExecutionLogResponse[]>(apiPath`/runs/${runId}/nodes/${nodeExecId ?? ""}/logs`),
     enabled: !!nodeExecId,
     refetchInterval: live ? 3_000 : false,
   });
@@ -61,7 +61,7 @@ export function useNodeLogs(runId: string, nodeExecId: string | null, live: bool
 export function useReviewHistory(runId: string, loopGroup: string | null) {
   return useQuery({
     queryKey: ["runs", runId, "review-history", loopGroup],
-    queryFn: () => api.get<ReviewHistoryResponse[]>(`/runs/${runId}/review-history?loopGroup=${loopGroup}`),
+    queryFn: () => api.get<ReviewHistoryResponse[]>(apiPath`/runs/${runId}/review-history?loopGroup=${loopGroup ?? ""}`),
     enabled: !!loopGroup,
   });
 }
@@ -112,7 +112,7 @@ export function useRenameRun(runId: string) {
   const { addEntry } = useActivityFeed();
   return useMutation({
     mutationFn: (name: string) =>
-      api.patch<void>(`/runs/${runId}/name`, { name }),
+      api.patch<void>(apiPath`/runs/${runId}/name`, { name }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["runs"] });
       queryClient.invalidateQueries({ queryKey: ["runs", runId] });
@@ -128,7 +128,7 @@ export function usePauseRun(runId: string) {
   const queryClient = useQueryClient();
   const { addEntry } = useActivityFeed();
   return useMutation({
-    mutationFn: () => api.post(`/runs/${runId}/pause`),
+    mutationFn: () => api.post(apiPath`/runs/${runId}/pause`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["runs", runId] });
       addEntry(showMutationToast("Run paused", "info"));
@@ -143,7 +143,7 @@ export function useResumeRun(runId: string) {
   const queryClient = useQueryClient();
   const { addEntry } = useActivityFeed();
   return useMutation({
-    mutationFn: () => api.post(`/runs/${runId}/resume`),
+    mutationFn: () => api.post(apiPath`/runs/${runId}/resume`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["runs", runId] });
       addEntry(showMutationToast("Run resumed", "success"));
@@ -158,7 +158,7 @@ export function useCancelRun(runId: string) {
   const queryClient = useQueryClient();
   const { addEntry } = useActivityFeed();
   return useMutation({
-    mutationFn: () => api.post(`/runs/${runId}/cancel`),
+    mutationFn: () => api.post(apiPath`/runs/${runId}/cancel`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["runs", runId] });
       addEntry(showMutationToast("Run cancelled", "warning"));
@@ -183,11 +183,11 @@ export function useSignalNode(runId: string) {
         const form = new FormData();
         files.forEach((f) => form.append("files", f));
         const result = await api.postForm<AttachmentRefsResponse>(
-          `/runs/${runId}/nodes/${nodeExecId}/attachments`, form
+          apiPath`/runs/${runId}/nodes/${nodeExecId}/attachments`, form
         );
         attachmentRefs = result.attachmentRefs;
       }
-      return api.post<SignalResponse | undefined>(`/runs/${runId}/nodes/${nodeExecId}/signal`, {
+      return api.post<SignalResponse | undefined>(apiPath`/runs/${runId}/nodes/${nodeExecId}/signal`, {
         decision, feedback, attachmentRefs,
         ...(editedCandidates !== undefined ? { editedCandidates } : {}),
         ...(confirmedWaits !== undefined ? { confirmedWaits } : {}),
@@ -209,7 +209,7 @@ export function useRetryNode(runId: string) {
   const { addEntry } = useActivityFeed();
   return useMutation({
     mutationFn: (nodeExecId: string) =>
-      api.post(`/runs/${runId}/nodes/${nodeExecId}/retry`),
+      api.post(apiPath`/runs/${runId}/nodes/${nodeExecId}/retry`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["runs", runId] });
       addEntry(showMutationToast("Node retry started", "info"));

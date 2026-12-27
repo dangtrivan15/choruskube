@@ -1,12 +1,12 @@
 import { useQuery, useQueries } from "@tanstack/react-query";
-import { api, encodeArtifactPath } from "@/lib/api";
+import { api, encodeArtifactPath, apiPath } from "@/lib/api";
 import type { ArtifactEntry, ResolvedArtifactGroup } from "@/lib/types";
 
 export function useArtifacts(runId: string, execId: string, enabled = true) {
   return useQuery({
     queryKey: ["runs", runId, "node-executions", execId, "artifacts"],
     queryFn: () =>
-      api.get<ArtifactEntry[]>(`/runs/${runId}/node-executions/${execId}/artifacts`),
+      api.get<ArtifactEntry[]>(apiPath`/runs/${runId}/node-executions/${execId}/artifacts`),
     enabled,
   });
 }
@@ -20,7 +20,7 @@ export function useArtifactContent(
     queryKey: ["runs", runId, "node-executions", execId, "artifacts", filename],
     queryFn: () =>
       api.getText(
-        `/runs/${runId}/node-executions/${execId}/artifacts/${encodeArtifactPath(filename!)}`
+        apiPath`/runs/${runId}/node-executions/${execId}/artifacts/` + encodeArtifactPath(filename!)
       ),
     enabled: !!filename,
   });
@@ -36,7 +36,7 @@ export function useArtifactsForGroups(
     queries: groups.map((g) => ({
       queryKey: ["runs", runId, "node-executions", g.nodeExecutionId!, "artifacts"],
       queryFn: () =>
-        api.get<ArtifactEntry[]>(`/runs/${runId}/node-executions/${g.nodeExecutionId!}/artifacts`),
+        api.get<ArtifactEntry[]>(apiPath`/runs/${runId}/node-executions/${g.nodeExecutionId!}/artifacts`),
     })),
   });
 }

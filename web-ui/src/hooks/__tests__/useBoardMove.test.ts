@@ -3,7 +3,8 @@ import { renderHook, waitFor, act } from "@testing-library/react";
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { createTestHookWrapper } from "@/__tests__/test-utils";
 
-vi.mock("@/lib/api", () => ({
+vi.mock("@/lib/api", async () => ({
+  ...(await vi.importActual<typeof import("@/lib/api")>("@/lib/api")),
   api: {
     get: vi.fn(),
     getPage: vi.fn(),

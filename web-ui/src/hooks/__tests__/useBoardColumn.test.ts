@@ -3,7 +3,8 @@ import { renderHook, waitFor, act } from "@testing-library/react";
 import { createTestHookWrapper } from "@/__tests__/test-utils";
 import { serveBoard } from "@/__tests__/serveBoard";
 
-vi.mock("@/lib/api", () => ({ api: { getPage: vi.fn() } }));
+vi.mock("@/lib/api", async () => ({
+  ...(await vi.importActual<typeof import("@/lib/api")>("@/lib/api")), api: { getPage: vi.fn() } }));
 
 import { api } from "@/lib/api";
 import { BOARD_COLUMN_PAGE_SIZE, boardStatus, useBoardColumn } from "@/hooks/useBoardColumn";

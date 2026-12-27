@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, apiPath } from "@/lib/api";
 import type { UsageSummaryResponse } from "@/lib/types";
 
 // A 404 means this build serves no quotas: read it as null, once, and stop polling.
@@ -8,7 +8,7 @@ export function useUsageSummary(orgId: string | undefined) {
     queryKey: ["usage", orgId],
     queryFn: async () => {
       try {
-        return await api.get<UsageSummaryResponse>(`/organizations/${orgId}/usage`);
+        return await api.get<UsageSummaryResponse>(apiPath`/organizations/${orgId ?? ""}/usage`);
       } catch (e) {
         if (e instanceof ApiError && e.status === 404) return null;
         throw e;

@@ -5,7 +5,8 @@ import { renderWithProviders } from "@/__tests__/test-utils";
 import RoadmapTimelineDetailPanel from "../RoadmapTimelineDetailPanel";
 import type { TimelineEpicSummary, TimelineStorySummary } from "@/lib/types";
 
-vi.mock("@/lib/api", () => ({
+vi.mock("@/lib/api", async () => ({
+  ...(await vi.importActual<typeof import("@/lib/api")>("@/lib/api")),
   api: {
     get: vi.fn(),
     getPage: vi.fn().mockResolvedValue({ content: [], totalElements: 0, totalPages: 0, number: 0 }),

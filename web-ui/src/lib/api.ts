@@ -129,6 +129,25 @@ function appendParams(path: string, extra: string): string {
 }
 
 /**
+ * Tagged template for API paths: each value becomes one encoded segment. A whole "." or ".." segment
+ * is refused, since encoding leaves it and the URL parser would resolve it away.
+ */
+export function apiPath(strings: TemplateStringsArray, ...values: ReadonlyArray<string | number>): string {
+  let out = strings[0];
+  values.forEach((value, i) => {
+    const text = String(value);
+    const next = strings[i + 1];
+    const startsSegment = out.endsWith("/") && !out.includes("?");
+    const endsSegment = next === "" ? i + 1 === values.length : /^[/?]/.test(next);
+    if (startsSegment && endsSegment && (text === "." || text === "..")) {
+      throw new Error(`Refusing API path segment "${text}"`);
+    }
+    out += encodeURIComponent(text) + next;
+  });
+  return out;
+}
+
+/**
  * Encode an artifact path for use in a URL. Each "/" remains a path separator;
  * special chars within each segment are percent-encoded.
  */
@@ -138,7 +157,7 @@ export function encodeArtifactPath(filename: string): string {
 
 /** Build an absolute URL for an artifact file (suitable for <img src> etc.). */
 export function artifactUrl(runId: string, execId: string, filename: string): string {
-  return `${BASE_URL}/runs/${runId}/node-executions/${execId}/artifacts/${encodeArtifactPath(filename)}`;
+  return BASE_URL + apiPath`/runs/${runId}/node-executions/${execId}/artifacts/` + encodeArtifactPath(filename);
 }
 
 export const api = {

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, apiErrorMessage } from "@/lib/api";
+import { api, apiErrorMessage, apiPath } from "@/lib/api";
 import { showMutationToast } from "@/lib/toast-messages";
 import { decisionToastMessage } from "@/lib/gateStamps";
 import { useActivityFeed } from "./useActivityFeed";
@@ -57,11 +57,11 @@ export function useSignalFromDashboard() {
         const form = new FormData();
         files.forEach((f) => form.append("files", f));
         const result = await api.postForm<AttachmentRefsResponse>(
-          `/runs/${runId}/nodes/${nodeExecId}/attachments`, form
+          apiPath`/runs/${runId}/nodes/${nodeExecId}/attachments`, form
         );
         attachmentRefs = result.attachmentRefs;
       }
-      return api.post<SignalResponse | undefined>(`/runs/${runId}/nodes/${nodeExecId}/signal`, {
+      return api.post<SignalResponse | undefined>(apiPath`/runs/${runId}/nodes/${nodeExecId}/signal`, {
         decision,
         feedback,
         attachmentRefs,

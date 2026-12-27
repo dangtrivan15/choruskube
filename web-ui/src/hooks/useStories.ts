@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, apiPath } from "@/lib/api";
 import { showMutationToast } from "@/lib/toast-messages";
 import { useActivityFeed } from "./useActivityFeed";
 import { moveBoardItem, undoBoardMove } from "./useBoardColumn";
@@ -34,7 +34,7 @@ export function useAllStories(
 
   return useQuery({
     queryKey: ["stories", { stage, pagination, priority }],
-    queryFn: () => api.getPage<PageResponse<StoryResponse>>(`/stories${queryString}`, pagination),
+    queryFn: () => api.getPage<PageResponse<StoryResponse>>("/stories" + queryString, pagination),
     refetchInterval: 15_000,
     placeholderData: (prev) => prev,
   });
@@ -43,7 +43,7 @@ export function useAllStories(
 export function useStories(epicId: string | undefined) {
   return useQuery({
     queryKey: ["epics", epicId, "stories"],
-    queryFn: () => api.get<StoryResponse[]>(`/epics/${epicId}/stories`),
+    queryFn: () => api.get<StoryResponse[]>(apiPath`/epics/${epicId ?? ""}/stories`),
     enabled: !!epicId,
     refetchInterval: 15_000,
   });
@@ -52,7 +52,7 @@ export function useStories(epicId: string | undefined) {
 export function useStory(id: string | undefined) {
   return useQuery({
     queryKey: ["stories", id],
-    queryFn: () => api.get<StoryResponse>(`/stories/${encodeURIComponent(id ?? "")}`),
+    queryFn: () => api.get<StoryResponse>(apiPath`/stories/${id ?? ""}`),
     enabled: !!id,
   });
 }
@@ -62,7 +62,7 @@ export function useCreateStory(epicId: string) {
   const { addEntry } = useActivityFeed();
   return useMutation({
     mutationFn: (body: StoryRequest) =>
-      api.post<StoryResponse>(`/epics/${epicId}/stories`, body),
+      api.post<StoryResponse>(apiPath`/epics/${epicId}/stories`, body),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["epics", epicId, "stories"] });
       queryClient.invalidateQueries({ queryKey: ["epics"] });
@@ -88,7 +88,7 @@ export function useUpdateStory() {
   const { addEntry } = useActivityFeed();
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: StoryUpdateRequest }) =>
-      api.put<StoryResponse>(`/stories/${id}`, body),
+      api.put<StoryResponse>(apiPath`/stories/${id}`, body),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["stories"] });
       queryClient.invalidateQueries({ queryKey: ["stories", data.id] });
@@ -111,7 +111,7 @@ export function useUpdateStoryStage() {
 
   return useMutation({
     mutationFn: ({ id, stage }: { id: string } & StoryStageUpdateRequest) =>
-      api.patch<StoryResponse>(`/stories/${id}/stage`, { stage } satisfies StoryStageUpdateRequest),
+      api.patch<StoryResponse>(apiPath`/stories/${id}/stage`, { stage } satisfies StoryStageUpdateRequest),
     onMutate: ({ id, stage }) =>
       moveBoardItem<StoryResponse>(
         queryClient,
@@ -141,7 +141,7 @@ export function useUpdateStoryPriority() {
   const { addEntry } = useActivityFeed();
   return useMutation({
     mutationFn: ({ id, priority }: { id: string } & StoryPriorityUpdateRequest) =>
-      api.patch<StoryResponse>(`/stories/${id}/priority`, {
+      api.patch<StoryResponse>(apiPath`/stories/${id}/priority`, {
         priority,
       } satisfies StoryPriorityUpdateRequest),
     onSuccess: () => {
@@ -165,7 +165,7 @@ export function useUpdateStoryTargetDate() {
   const { addEntry } = useActivityFeed();
   return useMutation({
     mutationFn: ({ id, targetDate }: { id: string } & StoryTargetDateUpdateRequest) =>
-      api.patch<StoryResponse>(`/stories/${id}/target-date`, {
+      api.patch<StoryResponse>(apiPath`/stories/${id}/target-date`, {
         targetDate,
       } satisfies StoryTargetDateUpdateRequest),
     onSuccess: () => {
@@ -182,7 +182,7 @@ export function useDeleteStory(epicId: string) {
   const queryClient = useQueryClient();
   const { addEntry } = useActivityFeed();
   return useMutation({
-    mutationFn: (id: string) => api.delete(`/stories/${id}`),
+    mutationFn: (id: string) => api.delete(apiPath`/stories/${id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["epics", epicId, "stories"] });
       queryClient.invalidateQueries({ queryKey: ["epics"] });

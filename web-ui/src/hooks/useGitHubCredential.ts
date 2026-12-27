@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, apiPath } from "@/lib/api";
 import type {
   OrgGitHubCredentialResponse,
   CredentialHealthResponse,
@@ -15,7 +15,7 @@ export function useGitHubCredential(orgId: string) {
     queryFn: async () => {
       try {
         return await api.get<OrgGitHubCredentialResponse>(
-          `/organizations/${orgId}/github-credential`
+          apiPath`/organizations/${orgId}/github-credential`
         );
       } catch (e) {
         if (e instanceof ApiError && e.status === 404) return null;
@@ -35,7 +35,7 @@ export function useSaveGitHubCredential() {
   >({
     mutationFn: ({ orgId, token, force = false }) =>
       api.put<OrgGitHubCredentialResponse>(
-        `/organizations/${orgId}/github-credential${force ? "?force=true" : ""}`,
+        apiPath`/organizations/${orgId}/github-credential` + (force ? "?force=true" : ""),
         { token }
       ),
     onSuccess: (_, { orgId }) =>
@@ -47,7 +47,7 @@ export function useDeleteGitHubCredential() {
   const queryClient = useQueryClient();
   return useMutation<void, ApiError, { orgId: string; force?: boolean }>({
     mutationFn: ({ orgId, force = false }) =>
-      api.delete(`/organizations/${orgId}/github-credential${force ? "?force=true" : ""}`),
+      api.delete(apiPath`/organizations/${orgId}/github-credential` + (force ? "?force=true" : "")),
     onSuccess: (_, { orgId }) =>
       queryClient.invalidateQueries({ queryKey: GITHUB_CREDENTIAL_QUERY_KEY(orgId) }),
   });
@@ -58,7 +58,7 @@ export function useVerifyGitHubCredential() {
   return useMutation<CredentialHealthResponse, ApiError, { orgId: string }>({
     mutationFn: ({ orgId }) =>
       api.post<CredentialHealthResponse>(
-        `/organizations/${orgId}/github-credential/verify`
+        apiPath`/organizations/${orgId}/github-credential/verify`
       ),
     onSuccess: (_, { orgId }) =>
       queryClient.invalidateQueries({ queryKey: GITHUB_CREDENTIAL_QUERY_KEY(orgId) }),
@@ -73,7 +73,7 @@ export function useCheckRepoReachability() {
   >({
     mutationFn: ({ orgId, url }) =>
       api.post<CheckRepoReachabilityResponse>(
-        `/organizations/${orgId}/github-credential/check-repo`,
+        apiPath`/organizations/${orgId}/github-credential/check-repo`,
         { url }
       ),
   });

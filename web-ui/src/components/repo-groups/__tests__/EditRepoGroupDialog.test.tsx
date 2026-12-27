@@ -9,6 +9,7 @@ import type { RepoGroup } from "@/lib/types";
 vi.mock("@xyflow/react", async () => (await import("@/__tests__/reactFlowShell")).reactFlowShell);
 
 vi.mock("@/lib/api", async () => ({
+  ...(await vi.importActual<typeof import("@/lib/api")>("@/lib/api")),
   apiErrorMessage: (err: unknown, fallback: string) =>
     err instanceof Error && err.message ? err.message : fallback,
   api: {

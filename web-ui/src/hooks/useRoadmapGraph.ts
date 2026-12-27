@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, apiPath } from "@/lib/api";
 import type { RoadmapGraphSnapshot } from "@/lib/types";
 
 /**
@@ -13,7 +13,7 @@ import type { RoadmapGraphSnapshot } from "@/lib/types";
 export function useRoadmapGraph(epicId: string | undefined) {
   return useQuery({
     queryKey: ["epics", epicId, "graph"],
-    queryFn: () => api.get<RoadmapGraphSnapshot>(`/epics/${epicId}/graph`),
+    queryFn: () => api.get<RoadmapGraphSnapshot>(apiPath`/epics/${epicId ?? ""}/graph`),
     enabled: !!epicId,
   });
 }

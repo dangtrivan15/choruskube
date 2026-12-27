@@ -5,7 +5,8 @@ import { createTestHookWrapper, renderWithProviders } from "@/__tests__/test-uti
 import StoryListPage from "@/pages/StoryListPage";
 import type { PageResponse, StoryResponse } from "@/lib/types";
 
-vi.mock("@/lib/api", () => ({
+vi.mock("@/lib/api", async () => ({
+  ...(await vi.importActual<typeof import("@/lib/api")>("@/lib/api")),
   api: {
     get: vi.fn(),
     getPage: vi.fn(),

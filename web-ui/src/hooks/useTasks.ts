@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, apiPath } from "@/lib/api";
 import { showMutationToast } from "@/lib/toast-messages";
 import { useActivityFeed } from "./useActivityFeed";
 import { moveBoardItem, undoBoardMove } from "./useBoardColumn";
@@ -27,7 +27,7 @@ export function useAllTasks(
 
   return useQuery({
     queryKey: ["tasks", { status, pagination }],
-    queryFn: () => api.getPage<PageResponse<TaskResponse>>(`/tasks${queryString}`, pagination),
+    queryFn: () => api.getPage<PageResponse<TaskResponse>>("/tasks" + queryString, pagination),
     refetchInterval: 15_000,
     placeholderData: (prev) => prev,
   });
@@ -36,7 +36,7 @@ export function useAllTasks(
 export function useTasks(storyId: string | undefined) {
   return useQuery({
     queryKey: ["stories", storyId, "tasks"],
-    queryFn: () => api.get<TaskResponse[]>(`/stories/${storyId}/tasks`),
+    queryFn: () => api.get<TaskResponse[]>(apiPath`/stories/${storyId ?? ""}/tasks`),
     enabled: !!storyId,
     refetchInterval: 15_000,
   });
@@ -45,7 +45,7 @@ export function useTasks(storyId: string | undefined) {
 export function useTask(id: string | undefined) {
   return useQuery({
     queryKey: ["tasks", id],
-    queryFn: () => api.get<TaskResponse>(`/tasks/${encodeURIComponent(id ?? "")}`),
+    queryFn: () => api.get<TaskResponse>(apiPath`/tasks/${id ?? ""}`),
     enabled: !!id,
     refetchInterval: 5_000,
   });
@@ -56,7 +56,7 @@ export function useCreateTask(storyId: string) {
   const { addEntry } = useActivityFeed();
   return useMutation({
     mutationFn: (body: TaskRequest) =>
-      api.post<TaskResponse>(`/stories/${storyId}/tasks`, body),
+      api.post<TaskResponse>(apiPath`/stories/${storyId ?? ""}/tasks`, body),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["stories", storyId, "tasks"] });
       queryClient.invalidateQueries({ queryKey: ["stories"] });
@@ -83,7 +83,7 @@ export function useUpdateTask() {
   const { addEntry } = useActivityFeed();
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: Omit<TaskRequest, "priority"> }) =>
-      api.put<TaskResponse>(`/tasks/${id}`, body),
+      api.put<TaskResponse>(apiPath`/tasks/${id}`, body),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["tasks"] });
       queryClient.invalidateQueries({ queryKey: ["tasks", data.id] });
@@ -102,7 +102,7 @@ export function useDeleteTask(storyId: string) {
   const queryClient = useQueryClient();
   const { addEntry } = useActivityFeed();
   return useMutation({
-    mutationFn: (id: string) => api.delete(`/tasks/${id}`),
+    mutationFn: (id: string) => api.delete(apiPath`/tasks/${id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["stories", storyId, "tasks"] });
       queryClient.invalidateQueries({ queryKey: ["stories"] });
@@ -119,7 +119,7 @@ export function useCompleteTask() {
   const queryClient = useQueryClient();
   const { addEntry } = useActivityFeed();
   return useMutation({
-    mutationFn: (id: string) => api.patch<TaskResponse>(`/tasks/${id}/complete`),
+    mutationFn: (id: string) => api.patch<TaskResponse>(apiPath`/tasks/${id}/complete`),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["tasks", data.id] });
       queryClient.invalidateQueries({ queryKey: ["stories"] });
@@ -142,7 +142,7 @@ export function useCloseTaskAsDelivered() {
   const { addEntry } = useActivityFeed();
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: TaskDeliveryCheckRequest }) =>
-      api.post<TaskResponse>(`/tasks/${id}/delivery-check`, body),
+      api.post<TaskResponse>(apiPath`/tasks/${id}/delivery-check`, body),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["tasks", data.id] });
       queryClient.invalidateQueries({ queryKey: ["tasks", data.id, "runs"] });
@@ -174,7 +174,7 @@ export function useUpdateTaskStatus() {
 
   return useMutation({
     mutationFn: ({ id, status }: { id: string; status: "backlog" | "in_progress" | "done" }) =>
-      api.patch<TaskResponse>(`/tasks/${id}/status`, { status } satisfies TaskStatusUpdateRequest),
+      api.patch<TaskResponse>(apiPath`/tasks/${id}/status`, { status } satisfies TaskStatusUpdateRequest),
     onMutate: ({ id, status }) =>
       moveBoardItem<TaskResponse>(
         queryClient,
