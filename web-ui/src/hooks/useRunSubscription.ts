@@ -8,8 +8,10 @@ export function useRunSubscription(runId: string | undefined) {
   const queryClient = useQueryClient();
   const { addEntry } = useActivityFeed();
 
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["runs", runId] });
+
   useStompSubscription(runId ? `/topic/runs/${runId}` : null, (message) => {
-    queryClient.invalidateQueries({ queryKey: ["runs", runId] });
+    refresh();
 
     try {
       const event: RunEvent = JSON.parse(message.body);
@@ -19,5 +21,5 @@ export function useRunSubscription(runId: string | undefined) {
     } catch {
       // Ignore parse errors — still invalidated the query
     }
-  });
+  }, refresh);
 }

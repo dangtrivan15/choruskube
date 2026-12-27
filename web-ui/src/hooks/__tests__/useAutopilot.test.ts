@@ -8,6 +8,13 @@ const mockSubscribe = vi.fn();
 const mockActivate = vi.fn();
 const mockDeactivate = vi.fn();
 
+const clientOptions: { current?: { onConnect?: () => void; onWebSocketClose?: () => void } } = {};
+
+function reconnect() {
+  clientOptions.current?.onWebSocketClose?.();
+  clientOptions.current?.onConnect?.();
+}
+
 vi.mock("@stomp/stompjs", () => {
   class MockClient {
     subscribe = mockSubscribe;
@@ -15,8 +22,9 @@ vi.mock("@stomp/stompjs", () => {
     deactivate = mockDeactivate;
     private onConnect?: () => void;
 
-    constructor(opts: { onConnect?: () => void }) {
+    constructor(opts: { onConnect?: () => void; onWebSocketClose?: () => void }) {
       this.onConnect = opts.onConnect;
+      clientOptions.current = opts;
       this.activate = mockActivate.mockImplementation(() => {
         if (this.onConnect) {
           this.onConnect();
@@ -85,6 +93,17 @@ describe("useAutopilotSubscription", () => {
 
     expect(mockActivate).toHaveBeenCalled();
     expect(mockSubscribe).toHaveBeenCalledWith("/topic/autopilot", expect.any(Function));
+  });
+
+  it("a reconnect refreshes the autopilot status", () => {
+    const { wrapper, queryClient } = createTestHookWrapper();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    renderHook(() => useAutopilotSubscription(), { wrapper });
+    expect(invalidateSpy).not.toHaveBeenCalled();
+
+    reconnect();
+
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["autopilot"] });
   });
 
   it("writes a well-formed status payload straight into the cache", () => {

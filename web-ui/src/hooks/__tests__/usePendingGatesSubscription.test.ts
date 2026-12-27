@@ -7,6 +7,13 @@ const mockSubscribe = vi.fn();
 const mockActivate = vi.fn();
 const mockDeactivate = vi.fn();
 
+const clientOptions: { current?: { onConnect?: () => void; onWebSocketClose?: () => void } } = {};
+
+function reconnect() {
+  clientOptions.current?.onWebSocketClose?.();
+  clientOptions.current?.onConnect?.();
+}
+
 vi.mock("@stomp/stompjs", () => {
   class MockClient {
     subscribe = mockSubscribe;
@@ -14,8 +21,9 @@ vi.mock("@stomp/stompjs", () => {
     deactivate = mockDeactivate;
     private onConnect?: () => void;
 
-    constructor(opts: { onConnect?: () => void }) {
+    constructor(opts: { onConnect?: () => void; onWebSocketClose?: () => void }) {
       this.onConnect = opts.onConnect;
+      clientOptions.current = opts;
       this.activate = mockActivate.mockImplementation(() => {
         if (this.onConnect) {
           this.onConnect();
@@ -27,6 +35,7 @@ vi.mock("@stomp/stompjs", () => {
   return { Client: MockClient };
 });
 
+import { toast } from "sonner";
 import { usePendingGatesSubscription } from "@/hooks/usePendingGatesSubscription";
 
 describe("usePendingGatesSubscription", () => {
@@ -70,5 +79,18 @@ describe("usePendingGatesSubscription", () => {
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ["pending-gates"],
     });
+  });
+
+  it("a reconnect refreshes pending-gates with no toast", () => {
+    const { wrapper, queryClient } = createTestHookWrapper();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const toastSpies = [vi.spyOn(toast, "info"), vi.spyOn(toast, "success"), vi.spyOn(toast, "error"), vi.spyOn(toast, "warning")];
+    renderHook(() => usePendingGatesSubscription(), { wrapper });
+    expect(invalidateSpy).not.toHaveBeenCalled();
+
+    reconnect();
+
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["pending-gates"] });
+    for (const spy of toastSpies) expect(spy).not.toHaveBeenCalled();
   });
 });

@@ -107,16 +107,18 @@ export function useAutopilotSubscription() {
   const queryClient = useQueryClient();
   const resolveFeedTopic = useResolveFeedTopic();
 
+  const refresh = () => queryClient.invalidateQueries({ queryKey: AUTOPILOT_QUERY_KEY });
+
   useStompSubscription(resolveFeedTopic("autopilot"), (message) => {
     try {
       const parsed: unknown = JSON.parse(message.body);
       if (isAutopilotStatus(parsed)) {
         queryClient.setQueryData(AUTOPILOT_QUERY_KEY, parsed);
       } else {
-        queryClient.invalidateQueries({ queryKey: AUTOPILOT_QUERY_KEY });
+        refresh();
       }
     } catch {
-      queryClient.invalidateQueries({ queryKey: AUTOPILOT_QUERY_KEY });
+      refresh();
     }
-  });
+  }, refresh);
 }

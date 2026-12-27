@@ -7,6 +7,13 @@ const mockSubscribe = vi.fn();
 const mockActivate = vi.fn();
 const mockDeactivate = vi.fn();
 
+const clientOptions: { current?: { onConnect?: () => void; onWebSocketClose?: () => void } } = {};
+
+function reconnect() {
+  clientOptions.current?.onWebSocketClose?.();
+  clientOptions.current?.onConnect?.();
+}
+
 vi.mock("@stomp/stompjs", () => {
   class MockClient {
     subscribe = mockSubscribe;
@@ -14,8 +21,9 @@ vi.mock("@stomp/stompjs", () => {
     deactivate = mockDeactivate;
     private onConnect?: () => void;
 
-    constructor(opts: { onConnect?: () => void }) {
+    constructor(opts: { onConnect?: () => void; onWebSocketClose?: () => void }) {
       this.onConnect = opts.onConnect;
+      clientOptions.current = opts;
       // Wire up activate to simulate connection
       this.activate = mockActivate.mockImplementation(() => {
         if (this.onConnect) {
@@ -28,6 +36,7 @@ vi.mock("@stomp/stompjs", () => {
   return { Client: MockClient };
 });
 
+import { toast } from "sonner";
 import { useRunSubscription } from "@/hooks/useRunSubscription";
 
 describe("useRunSubscription", () => {
@@ -105,4 +114,16 @@ describe("useRunSubscription", () => {
     expect(queryClient.getQueryState(["runs", "run-123", "story-tasks"])?.isInvalidated).toBe(true);
   });
 
+  it("a reconnect refreshes the run with no toast", () => {
+    const { wrapper, queryClient } = createTestHookWrapper();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const toastSpies = [vi.spyOn(toast, "info"), vi.spyOn(toast, "success"), vi.spyOn(toast, "error"), vi.spyOn(toast, "warning")];
+    renderHook(() => useRunSubscription("run-123"), { wrapper });
+    expect(invalidateSpy).not.toHaveBeenCalled();
+
+    reconnect();
+
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["runs", "run-123"] });
+    for (const spy of toastSpies) expect(spy).not.toHaveBeenCalled();
+  });
 });

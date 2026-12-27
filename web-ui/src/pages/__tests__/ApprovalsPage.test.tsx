@@ -959,7 +959,7 @@ describe("ApprovalsPage", () => {
     const { wrapper, queryClient } = createTestHookWrapper();
     queryClient.setQueryData(["pending-gates", {}], {});
     render(<ApprovalsPage />, { wrapper });
-    expect(useStompSubscription).toHaveBeenCalledWith("/topic/roadmap-items", expect.any(Function));
+    expect(useStompSubscription).toHaveBeenCalledWith("/topic/roadmap-items", expect.any(Function), expect.any(Function));
     const onMessage = vi.mocked(useStompSubscription).mock.lastCall![1];
     onMessage({ body: "{}" } as Parameters<typeof onMessage>[0]);
     expect(queryClient.getQueryState(["pending-gates", {}])?.isInvalidated).toBe(true);
@@ -968,8 +968,8 @@ describe("ApprovalsPage", () => {
   it("subscribes to nothing while no shown gate lists deletions", () => {
     mockUsePendingGates.mockReturnValue(pageOf([gateRow]));
     renderWithProviders(<ApprovalsPage />);
-    expect(useStompSubscription).toHaveBeenCalledWith(null, expect.any(Function));
-    expect(useStompSubscription).not.toHaveBeenCalledWith("/topic/roadmap-items", expect.any(Function));
+    expect(useStompSubscription).toHaveBeenCalledWith(null, expect.any(Function), expect.any(Function));
+    expect(useStompSubscription).not.toHaveBeenCalledWith("/topic/roadmap-items", expect.any(Function), expect.any(Function));
   });
 
   describe("the gate card and its list", () => {

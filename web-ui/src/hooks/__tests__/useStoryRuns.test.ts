@@ -32,8 +32,11 @@ vi.mock("@/lib/toast-messages", () => ({
 
 const mockSubscribe = vi.fn();
 vi.mock("@/hooks/useStompSubscription", () => ({
-  useStompSubscription: (topic: string | null, onMessage: (message: unknown) => void) =>
-    mockSubscribe(topic, onMessage),
+  useStompSubscription: (
+    topic: string | null,
+    onMessage: (message: unknown) => void,
+    onReconnect?: () => void,
+  ) => mockSubscribe(topic, onMessage, onReconnect),
 }));
 
 import { api } from "@/lib/api";
@@ -90,6 +93,18 @@ describe("useStoryRuns", () => {
     mockSubscribe.mock.calls[0][1]({
       body: JSON.stringify({ itemType: "task_changed", itemId: "t1", status: "in_progress" }),
     });
+    expect(queryClient.getQueryState(["runs", "r1"])?.isInvalidated).toBe(true);
+    expect(addEntry).not.toHaveBeenCalled();
+  });
+
+  it("a reconnect refetches a shown deletion list, without a toast", () => {
+    const { wrapper, queryClient } = createTestHookWrapper();
+    queryClient.setQueryData(["runs", "r1"], {});
+    renderHook(() => useRefetchOnRoadmapEvents(["runs", "r1"], true), { wrapper });
+    expect(queryClient.getQueryState(["runs", "r1"])?.isInvalidated).toBe(false);
+
+    mockSubscribe.mock.calls[0][2]();
+
     expect(queryClient.getQueryState(["runs", "r1"])?.isInvalidated).toBe(true);
     expect(addEntry).not.toHaveBeenCalled();
   });

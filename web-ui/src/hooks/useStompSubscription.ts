@@ -8,17 +8,25 @@ import { subscribe } from "@/lib/stomp";
  * Pass `null` as `topic` to skip the subscription (e.g. when data isn't
  * ready yet).  The callback is stored in a ref so callers don't need to
  * memoize it — changes to the function identity won't cause a
- * resubscribe.
+ * resubscribe.  `onReconnect` is held the same way; it runs after each
+ * reconnect so the caller can refresh what events missed while down.
  */
 export function useStompSubscription(
   topic: string | null,
   onMessage: (message: IMessage) => void,
+  onReconnect?: () => void,
 ): void {
   const callbackRef = useRef(onMessage);
   callbackRef.current = onMessage;
+  const reconnectRef = useRef(onReconnect);
+  reconnectRef.current = onReconnect;
 
   useEffect(() => {
     if (!topic) return;
-    return subscribe(topic, (msg) => callbackRef.current(msg));
+    return subscribe(
+      topic,
+      (msg) => callbackRef.current(msg),
+      () => reconnectRef.current?.(),
+    );
   }, [topic]);
 }

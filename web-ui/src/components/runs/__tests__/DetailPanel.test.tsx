@@ -1052,7 +1052,7 @@ describe("DetailPanel", () => {
       const { wrapper, queryClient } = createTestHookWrapper();
       queryClient.setQueryData(["runs", "run-1"], {});
       render(<DetailPanel run={planRun()} nodeId="approve_plan" />, { wrapper });
-      expect(useStompSubscription).toHaveBeenCalledWith("/topic/roadmap-items", expect.any(Function));
+      expect(useStompSubscription).toHaveBeenCalledWith("/topic/roadmap-items", expect.any(Function), expect.any(Function));
       const onMessage = vi.mocked(useStompSubscription).mock.lastCall![1];
       onMessage({ body: "{}" } as Parameters<typeof onMessage>[0]);
       expect(queryClient.getQueryState(["runs", "run-1"])?.isInvalidated).toBe(true);
@@ -1060,8 +1060,8 @@ describe("DetailPanel", () => {
 
     it("subscribes to nothing for a gate without deletions", () => {
       renderWithProviders(<DetailPanel run={makeRun()} nodeId="node-1" />);
-      expect(useStompSubscription).toHaveBeenCalledWith(null, expect.any(Function));
-      expect(useStompSubscription).not.toHaveBeenCalledWith("/topic/roadmap-items", expect.any(Function));
+      expect(useStompSubscription).toHaveBeenCalledWith(null, expect.any(Function), expect.any(Function));
+      expect(useStompSubscription).not.toHaveBeenCalledWith("/topic/roadmap-items", expect.any(Function), expect.any(Function));
     });
   });
 });

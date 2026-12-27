@@ -15,11 +15,13 @@ import { getToken, refreshToken } from "@/lib/oidc";
 interface SubscriptionEntry {
   topic: string;
   callback: (msg: IMessage) => void;
+  onReconnect?: () => void;
   stompSub: StompSubscription | null;
 }
 
 let client: Client | null = null;
 let connected = false;
+let hasConnected = false;
 const entries: SubscriptionEntry[] = [];
 
 function getWsUrl(): string {
@@ -57,6 +59,11 @@ function ensureClient(): Client {
         for (const entry of entries) {
           entry.stompSub = client!.subscribe(entry.topic, entry.callback);
         }
+        // Only after every entry is subscribed, so no event falls between a refresh and its subscription.
+        if (hasConnected) {
+          for (const entry of entries) entry.onReconnect?.();
+        }
+        hasConnected = true;
       },
       onWebSocketClose: () => {
         connected = false;
@@ -72,12 +79,15 @@ function ensureClient(): Client {
 /**
  * Subscribe to a STOMP topic on the shared client.
  * Returns an unsubscribe function — call it to remove the subscription.
+ * `onReconnect` runs after each reconnect (not the first connect), once the
+ * subscription is live again, so the caller can refresh what it missed.
  */
 export function subscribe(
   topic: string,
   callback: (msg: IMessage) => void,
+  onReconnect?: () => void,
 ): () => void {
-  const entry: SubscriptionEntry = { topic, callback, stompSub: null };
+  const entry: SubscriptionEntry = { topic, callback, onReconnect, stompSub: null };
   entries.push(entry);
 
   const c = ensureClient();
@@ -102,6 +112,7 @@ export function subscribe(
       client.deactivate();
       client = null;
       connected = false;
+      hasConnected = false;
     }
   };
 }
