@@ -3,6 +3,7 @@ import { api } from "@/lib/api";
 import { showMutationToast } from "@/lib/toast-messages";
 import { useActivityFeed } from "./useActivityFeed";
 import { moveBoardItem, undoBoardMove } from "./useBoardColumn";
+import { boardLane } from "@/lib/boardLanes";
 import type {
   StoryResponse,
   StoryRequest,
@@ -18,7 +19,7 @@ import type {
 /**
  * Fetches the paginated `GET /api/v1/stories` listing (all Stories in the
  * org, optionally filtered by `stage`) — distinct from `useStories(epicId)`
- * below, which fetches just one Epic's Stories. Backs the Story Board.
+ * below, which fetches just one Epic's Stories. Backs the Story list.
  */
 export function useAllStories(
   stage?: "backlog" | "in_progress" | "rolled_out",
@@ -112,7 +113,13 @@ export function useUpdateStoryStage() {
     mutationFn: ({ id, stage }: { id: string } & StoryStageUpdateRequest) =>
       api.patch<StoryResponse>(`/stories/${id}/stage`, { stage } satisfies StoryStageUpdateRequest),
     onMutate: ({ id, stage }) =>
-      moveBoardItem<StoryResponse>(queryClient, "stories", id, stage, (story) => ({ ...story, stage })),
+      moveBoardItem<StoryResponse>(
+        queryClient,
+        "stories",
+        id,
+        (story) => ({ ...story, stage }),
+        (story) => boardLane(story.stage, story.progress),
+      ),
     onError: (_err, { id }, context) => {
       undoBoardMove(queryClient, id, context);
       addEntry(showMutationToast("Failed to move story", "error"));

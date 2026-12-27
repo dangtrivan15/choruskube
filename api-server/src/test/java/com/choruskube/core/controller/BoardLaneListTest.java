@@ -14,9 +14,14 @@ import com.choruskube.core.dto.StoryRequest;
 import com.choruskube.core.dto.StoryResponse;
 import com.choruskube.core.dto.TaskRequest;
 import com.choruskube.core.model.GitRepo;
+import com.choruskube.core.model.GraphTemplate;
+import com.choruskube.core.model.WorkflowRun;
 import com.choruskube.core.model.enums.Priority;
 import com.choruskube.core.model.enums.WorkItemStatus;
+import com.choruskube.core.model.enums.WorkflowRunStatus;
 import com.choruskube.core.repository.GitRepoRepository;
+import com.choruskube.core.repository.GraphTemplateRepository;
+import com.choruskube.core.repository.WorkflowRunRepository;
 import com.choruskube.core.service.EpicService;
 import com.choruskube.core.service.RunEventPublisher;
 import com.choruskube.core.service.StoryService;
@@ -67,6 +72,12 @@ public class BoardLaneListTest extends SharedContextTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private GraphTemplateRepository graphTemplateRepo;
+
+    @Autowired
+    private WorkflowRunRepository workflowRunRepo;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -304,6 +315,70 @@ public class BoardLaneListTest extends SharedContextTest {
     @Test
     void stories_unknownLane_returns400() throws Exception {
         mockMvc.perform(get("/api/v1/stories").param("lane", "sideways")).andExpect(status().isBadRequest());
+    }
+
+    // The board lists each column most recently changed first, so a card moved into a column stays in
+    // view after the refetch. That holds only while a move advances updatedAt.
+
+    private static final String LONG_AGO = "2020-01-01T00:00:00Z";
+
+    private java.time.Instant updatedAt(String table, UUID id) {
+        entityManager.flush();
+        entityManager.clear();
+        return jdbc.queryForObject(
+                        "SELECT updated_at FROM " + table + " WHERE id = ?", java.time.OffsetDateTime.class, id)
+                .toInstant();
+    }
+
+    private void backdate(String table, UUID id) {
+        entityManager.flush();
+        entityManager.clear();
+        jdbc.update("UPDATE " + table + " SET updated_at = ?::timestamptz WHERE id = ?", LONG_AGO, id);
+    }
+
+    @Test
+    void epicStageChange_advancesUpdatedAt() {
+        UUID id = makeEpic("https://github.com/test/lane-updated-epic.git", "Lane Updated")
+                .id();
+        backdate("epic", id);
+
+        epicService.updateStage(id, WorkItemStatus.rolled_out);
+
+        assertThat(updatedAt("epic", id)).isAfter(java.time.Instant.parse(LONG_AGO));
+    }
+
+    @Test
+    void storyStageChange_advancesUpdatedAt() {
+        EpicResponse epic = makeEpic("https://github.com/test/lane-updated-story.git", "Lane Updated Story");
+        UUID id = story(epic.id(), "s", WorkItemStatus.backlog).id();
+        backdate("story", id);
+
+        storyService.updateStage(id, WorkItemStatus.rolled_out);
+
+        assertThat(updatedAt("story", id)).isAfter(java.time.Instant.parse(LONG_AGO));
+    }
+
+    @Test
+    void taskStatusChange_advancesUpdatedAt() {
+        EpicResponse epic = makeEpic("https://github.com/test/lane-updated-task.git", "Lane Updated Task");
+        UUID storyId =
+                story(epic.id(), "s", WorkItemStatus.backlog, "in_progress").id();
+        UUID taskId = jdbc.queryForObject("SELECT id FROM task WHERE story_id = ?", UUID.class, storyId);
+        GraphTemplate template = new GraphTemplate();
+        template.setName("Lane updated template");
+        template.setGraphId("lane-updated-" + UUID.randomUUID());
+        template.setVersion(1);
+        WorkflowRun run = new WorkflowRun();
+        run.setGraphTemplateId(graphTemplateRepo.save(template).getId());
+        run.setTaskId(taskId);
+        run.setStatus(WorkflowRunStatus.completed);
+        run.setExternalRunId("lane-updated-run-" + UUID.randomUUID());
+        workflowRunRepo.save(run);
+        backdate("task", taskId);
+
+        taskService.updateStatus(taskId, WorkItemStatus.backlog, null, null);
+
+        assertThat(updatedAt("task", taskId)).isAfter(java.time.Instant.parse(LONG_AGO));
     }
 
     // --- helpers ---

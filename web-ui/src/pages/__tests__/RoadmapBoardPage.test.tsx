@@ -545,11 +545,9 @@ describe("RoadmapBoardPage", () => {
   });
 
   it("dragging a card with the 'Ready to start' toggle ON optimistically updates the filtered (readyOnly: true) board before the mutation resolves", async () => {
-    // Regression guard for boardEpicsQueryKey's readyOnly parameterization (Task 9): if the
-    // optimistic update wrote to the unfiltered cache entry while the board is actively
-    // rendering the readyOnly:true one, this move would not be visible until the mutation
-    // settles and a refetch reconciles it — so asserting it *before* the patch resolves
-    // proves the optimistic write targeted the right entry.
+    // If the optimistic update wrote to the unfiltered columns while the board renders the
+    // filtered ones, the move would not show until the mutation settles — so asserting it *before*
+    // the patch resolves proves the write reached the filtered columns.
     const epic = makeEpic({ id: "epic-1", title: "Ready Movable Epic", stage: "backlog" });
     serveBoard(mockApi.getPage, [epic]);
     let resolvePatch: (value: EpicResponse) => void;
@@ -586,10 +584,7 @@ describe("RoadmapBoardPage", () => {
   });
 
   it("dragging a card with the toggle OFF optimistically updates the unfiltered (readyOnly: false) board before the mutation resolves", async () => {
-    // Companion to the ON-state case above — a regression guard specifically for making
-    // `readyOnly` a required (not optional) parameter in Task 9: an implicit-`undefined`
-    // call would only surface as a cache-key mismatch in this off-state case, not the
-    // on-state one, since the off state is TanStack Query's default query key already.
+    // Companion to the ON-state case above: the unfiltered columns move the same way.
     const epic = makeEpic({ id: "epic-1", title: "Off Movable Epic", stage: "backlog" });
     serveBoard(mockApi.getPage, [epic]);
     let resolvePatch: (value: EpicResponse) => void;
@@ -852,7 +847,7 @@ describe("RoadmapBoardPage columns page on their own", () => {
     await waitFor(() => expect(cards("backlog")).toHaveLength(51));
     expect(screen.queryByTestId("board-column-more-backlog")).not.toBeInTheDocument();
     expect(screen.getByTestId("board-column-count-backlog")).toHaveTextContent("51");
-    expect(mockApi.getPage).toHaveBeenCalledWith("/epics?lane=backlog", { page: 1, size: 50 });
+    expect(mockApi.getPage).toHaveBeenCalledWith("/epics?lane=backlog", { page: 1, size: 50, sort: { field: "updatedAt", direction: "desc" } });
   });
 
   it("a card that came in on page 2 moves to its new column at once, and a refusal puts it back", async () => {
@@ -892,8 +887,112 @@ describe("RoadmapBoardPage columns page on their own", () => {
 
     await waitFor(() => {
       for (const lane of ["backlog", "in_progress", "done", "rolled_out"]) {
-        expect(mockApi.getPage).toHaveBeenCalledWith(`/epics?lane=${lane}&readiness=READY`, { page: 0, size: 50 });
+        expect(mockApi.getPage).toHaveBeenCalledWith(`/epics?lane=${lane}&readiness=READY`, { page: 0, size: 50, sort: { field: "updatedAt", direction: "desc" } });
       }
+    });
+  });
+});
+
+describe("RoadmapBoardPage focus and ordering past the first page", () => {
+  const inLane = (n: number, stage: EpicResponse["stage"]) =>
+    Array.from({ length: n }, (_, i) =>
+      makeEpic({
+        id: `${stage}-${i}`,
+        title: `${stage} ${i}`,
+        stage,
+        // Newest change first, so a higher index is older.
+        updatedAt: new Date(Date.UTC(2026, 11, 1) - i * 60_000).toISOString(),
+      }),
+    );
+  const cards = (lane: string) =>
+    within(screen.getByTestId(`board-column-${lane}`)).queryAllByTestId("epic-board-card");
+
+  it("a dropped card is on top of the target column after the settle refetch", async () => {
+    const wip = inLane(51, "in_progress");
+    const moving = makeEpic({ id: "moving", title: "Moving Epic", stage: "backlog", updatedAt: "2020-01-01T00:00:00Z" });
+    const board = serveBoard(mockApi.getPage, [...wip, moving]);
+    mockApi.patch.mockImplementationOnce(async () => {
+      // The write advances updatedAt, which is what the board's sort reads.
+      board.set([...wip, { ...moving, stage: "in_progress", updatedAt: "2026-12-27T00:00:00Z" }]);
+      return { ...moving, stage: "in_progress" };
+    });
+    renderWithProviders(<RoadmapBoardPage />);
+    await screen.findByText("Moving Epic");
+
+    dndState.onDragEnd!({
+      active: { id: "moving", data: { current: { stage: "backlog" } } },
+      over: { id: "in_progress" },
+    });
+
+    await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
+    const firstIn = () => cards("in_progress")[0];
+    await waitFor(() => expect(firstIn()).toHaveTextContent("Moving Epic"));
+    // The refetch after the settle asks again and the card is still first.
+    await waitFor(() => expect(mockApi.getPage.mock.calls.length).toBeGreaterThanOrEqual(8));
+    await waitFor(() => expect(screen.getByTestId("board-column-count-in_progress")).toHaveTextContent("52"));
+    expect(firstIn()).toHaveTextContent("Moving Epic");
+    expect(cards("in_progress")).toHaveLength(50);
+  });
+
+  it("Show more does not scroll the board back to the focused card", async () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
+    try {
+      serveBoard(mockApi.getPage, inLane(51, "backlog"));
+      const user = userEvent.setup();
+      renderWithProviders(<RoadmapBoardPage />, { initialEntries: ["/roadmap/board?epic=backlog-0"] });
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+
+      await user.click(await screen.findByTestId("board-column-more-backlog"));
+      await waitFor(() => expect(cards("backlog")).toHaveLength(51));
+
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    } finally {
+      delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  describe("a deep link to an Epic past its column's first page", () => {
+    const late = makeEpic({ id: "late", title: "Late Shipped Epic", stage: "rolled_out", updatedAt: "2019-01-01T00:00:00Z" });
+    const serveLate = () => {
+      serveBoard(mockApi.getPage, [...inLane(51, "rolled_out"), late]);
+      mockApi.get.mockImplementation((path: string) =>
+        path === "/epics/late" ? Promise.resolve(late) : Promise.reject(new Error("not found")),
+      );
+    };
+
+    it("is fetched, shown first in its lane, focused, and keeps Graph enabled", async () => {
+      serveLate();
+      renderWithProviders(<RoadmapBoardPage />, { initialEntries: ["/roadmap/board?epic=late"] });
+
+      await waitFor(() => expect(cards("rolled_out")[0]).toHaveTextContent("Late Shipped Epic"));
+      expect(cards("rolled_out")[0]).toHaveAttribute("data-focused", "true");
+      expect(cards("rolled_out")).toHaveLength(51);
+      expect(screen.getByTestId("roadmap-graph-action")).toBeEnabled();
+      expect(screen.getByTestId("board-column-count-rolled_out")).toHaveTextContent("52");
+    });
+
+    it("shows once when its own page loads", async () => {
+      serveLate();
+      const user = userEvent.setup();
+      renderWithProviders(<RoadmapBoardPage />, { initialEntries: ["/roadmap/board?epic=late"] });
+      await waitFor(() => expect(cards("rolled_out")[0]).toHaveTextContent("Late Shipped Epic"));
+
+      await user.click(screen.getByTestId("board-column-more-rolled_out"));
+
+      await waitFor(() => expect(cards("rolled_out")).toHaveLength(52));
+      expect(screen.getAllByText("Late Shipped Epic")).toHaveLength(1);
+    });
+
+    it("stays unfocused when the fetch fails", async () => {
+      serveBoard(mockApi.getPage, inLane(51, "rolled_out"));
+      mockApi.get.mockRejectedValue(new Error("not found"));
+      renderWithProviders(<RoadmapBoardPage />, { initialEntries: ["/roadmap/board?epic=gone"] });
+
+      await waitFor(() => expect(cards("rolled_out")).toHaveLength(50));
+      await waitFor(() => expect(mockApi.get).toHaveBeenCalledWith("/epics/gone"));
+      expect(screen.getByTestId("roadmap-graph-action")).toBeDisabled();
+      expect(screen.queryAllByTestId("epic-board-card").some((c) => c.getAttribute("data-focused") === "true")).toBe(false);
     });
   });
 });

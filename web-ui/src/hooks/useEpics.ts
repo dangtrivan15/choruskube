@@ -3,6 +3,7 @@ import { api } from "@/lib/api";
 import { showMutationToast } from "@/lib/toast-messages";
 import { useActivityFeed } from "./useActivityFeed";
 import { moveBoardItem, undoBoardMove } from "./useBoardColumn";
+import { boardLane } from "@/lib/boardLanes";
 import type {
   EpicResponse,
   EpicRequest,
@@ -31,8 +32,7 @@ export function useEpics(
   // Raw value pass-through — mirrors how `useAllStories` threads its `stage`
   // param, NOT the boolean "READY only" toggle `readyOnly` uses above. Omitting
   // it (undefined) is dropped from the query key by TanStack's JSON.stringify
-  // hasher, so a caller that never filters by priority (e.g. the Board's
-  // `boardEpicsQueryKey`) still binds to the same cache entry it did before.
+  // hasher, so a caller that never filters by priority binds to the same cache entry.
   if (priority) params.push(`priority=${encodeURIComponent(priority)}`);
   // Same pass-through treatment as `priority` — backs RoadmapPage's Milestone filter
   // (`EpicController#list`'s `milestoneId` query param).
@@ -154,7 +154,13 @@ export function useUpdateEpicStage() {
     mutationFn: ({ id, stage }: { id: string } & EpicStageUpdateRequest) =>
       api.patch<EpicResponse>(`/epics/${id}/stage`, { stage } satisfies EpicStageUpdateRequest),
     onMutate: ({ id, stage }) =>
-      moveBoardItem<EpicResponse>(queryClient, "epics", id, stage, (epic) => ({ ...epic, stage })),
+      moveBoardItem<EpicResponse>(
+        queryClient,
+        "epics",
+        id,
+        (epic) => ({ ...epic, stage }),
+        (epic) => boardLane(epic.stage, epic.progress),
+      ),
     onError: (_err, { id }, context) => {
       undoBoardMove(queryClient, id, context);
       addEntry(showMutationToast("Failed to move epic", "error"));

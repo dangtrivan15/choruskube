@@ -132,6 +132,42 @@ describe("a board move", () => {
     expect(total(column(queryClient, "in_progress"))).toBe(1);
   });
 
+  it("a finished card dragged out of Rolled Out lands in Done, not under the stage it was written", async () => {
+    mockApi.patch.mockReturnValueOnce(new Promise(() => {}));
+    const { wrapper, queryClient } = setup();
+    const finished = makeEpic({
+      id: "fin",
+      stage: "rolled_out",
+      progress: { totalTasks: 2, doneTasks: 2, startedTasks: 2 },
+    });
+    seed(queryClient, "rolled_out", [[finished]]);
+    seed(queryClient, "in_progress", [[]], 0);
+    seed(queryClient, "done", [[]], 0);
+    const { result } = renderHook(() => useUpdateEpicStage(), { wrapper });
+
+    act(() => result.current.mutate({ id: "fin", stage: "in_progress" }));
+
+    await waitFor(() => expect(ids(column(queryClient, "done"))).toEqual([["fin"]]));
+    expect(ids(column(queryClient, "in_progress"))).toEqual([[]]);
+    expect(total(column(queryClient, "done"))).toBe(1);
+    expect(total(column(queryClient, "in_progress"))).toBe(0);
+    expect(total(column(queryClient, "rolled_out"))).toBe(0);
+  });
+
+  it("leaves the counts alone when the target column already holds the card", async () => {
+    mockApi.patch.mockReturnValueOnce(new Promise(() => {}));
+    const { wrapper, queryClient } = setup();
+    seed(queryClient, "backlog", [[makeEpic({ id: "a" })]], 1);
+    seed(queryClient, "in_progress", [[makeEpic({ id: "a", stage: "in_progress" })]], 1);
+    const { result } = renderHook(() => useUpdateEpicStage(), { wrapper });
+
+    act(() => result.current.mutate({ id: "a", stage: "in_progress" }));
+
+    await waitFor(() => expect(ids(column(queryClient, "backlog"))).toEqual([[]]));
+    expect(ids(column(queryClient, "in_progress"))).toEqual([["a"]]);
+    expect(total(column(queryClient, "in_progress"))).toBe(1);
+  });
+
   it("rolls both columns back to where the card was when the call fails", async () => {
     let rejectPatch!: (err: Error) => void;
     mockApi.patch.mockReturnValueOnce(new Promise((_r, reject) => (rejectPatch = reject)));

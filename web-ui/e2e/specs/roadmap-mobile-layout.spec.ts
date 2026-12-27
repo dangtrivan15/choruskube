@@ -304,18 +304,21 @@ const BOARD_EPICS = [
 test.describe("Roadmap Board mobile layout", () => {
   test.beforeEach(async ({ page }) => {
     await page.route("**/api/v1/epics?**", async (route) => {
+      // The board asks for one lane per column, so each fixture Epic is served to its own column only.
+      const lane = new URL(route.request().url()).searchParams.get("lane");
+      const content = BOARD_EPICS.filter((epic) => epic.stage === lane);
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
-          content: BOARD_EPICS,
-          totalElements: BOARD_EPICS.length,
+          content,
+          totalElements: content.length,
           totalPages: 1,
-          size: 200,
+          size: 50,
           number: 0,
           first: true,
           last: true,
-          empty: false,
+          empty: content.length === 0,
         }),
       });
     });

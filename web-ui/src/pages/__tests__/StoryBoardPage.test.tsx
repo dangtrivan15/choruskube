@@ -440,7 +440,7 @@ describe("StoryBoardPage columns page on their own", () => {
     await user.click(screen.getByTestId("board-column-more-backlog"));
 
     await waitFor(() => expect(cards("backlog")).toHaveLength(51));
-    expect(mockApi.getPage).toHaveBeenCalledWith("/stories?lane=backlog", { page: 1, size: 50 });
+    expect(mockApi.getPage).toHaveBeenCalledWith("/stories?lane=backlog", { page: 1, size: 50, sort: { field: "updatedAt", direction: "desc" } });
   });
 
   it("exactly 50 shows no Show more", async () => {

@@ -26,7 +26,7 @@ describe("useBoardColumn", () => {
 
     await waitFor(() => expect(mockGetPage).toHaveBeenCalled());
     expect(BOARD_COLUMN_PAGE_SIZE).toBe(50);
-    expect(mockGetPage).toHaveBeenCalledWith("/epics?lane=backlog&readiness=READY", { page: 0, size: 50 });
+    expect(mockGetPage).toHaveBeenCalledWith("/epics?lane=backlog&readiness=READY", { page: 0, size: 50, sort: { field: "updatedAt", direction: "desc" } });
   });
 
   it("asks for a Task column by status", async () => {
@@ -35,7 +35,7 @@ describe("useBoardColumn", () => {
 
     renderHook(() => useBoardColumn("tasks", "done"), { wrapper });
 
-    await waitFor(() => expect(mockGetPage).toHaveBeenCalledWith("/tasks?status=done", { page: 0, size: 50 }));
+    await waitFor(() => expect(mockGetPage).toHaveBeenCalledWith("/tasks?status=done", { page: 0, size: 50, sort: { field: "updatedAt", direction: "desc" } }));
   });
 
   it("keys the column under its kind, so a prefix invalidation reaches it", async () => {
@@ -78,7 +78,7 @@ describe("useBoardColumn", () => {
     act(() => result.current.showMore());
 
     await waitFor(() => expect(result.current.items).toHaveLength(51));
-    expect(mockGetPage).toHaveBeenLastCalledWith("/epics?lane=backlog", { page: 1, size: 50 });
+    expect(mockGetPage).toHaveBeenLastCalledWith("/epics?lane=backlog", { page: 1, size: 50, sort: { field: "updatedAt", direction: "desc" } });
     expect(result.current.items[50].id).toBe("e50");
     expect(result.current.total).toBe(51);
     expect(result.current.hasMore).toBe(false);

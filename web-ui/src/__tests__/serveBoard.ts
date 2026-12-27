@@ -1,10 +1,10 @@
 import type { PageResponse } from "@/lib/types";
 
 type GetPage = {
-  mockImplementation(fn: (path: string, pagination?: { page?: number; size?: number }) => Promise<unknown>): unknown;
+  mockImplementation(fn: (path: string, pagination?: { page?: number; size?: number; sort?: { field: string; direction: string } | null }) => Promise<unknown>): unknown;
 };
 
-type BoardItem = { id: string; stage?: string; status?: string; progress?: { totalTasks: number; doneTasks: number } };
+type BoardItem = { id: string; updatedAt?: string; stage?: string; status?: string; progress?: { totalTasks: number; doneTasks: number } };
 
 /** The lane the server puts an Epic or Story in: Done when every Task is done and it is not rolled out. */
 export function laneOf(item: BoardItem): string {
@@ -15,7 +15,7 @@ export function laneOf(item: BoardItem): string {
 /**
  * Serves `api.getPage` the way the server does for a board column: `lane` (Epics, Stories) or
  * `status` (Tasks) picks the column, `readiness=READY` keeps what `isReady` accepts, and
- * `page`/`size` slice it with `totalElements` counting the whole column.
+ * `updatedAt` sorting orders it, and `page`/`size` slice it with `totalElements` counting the whole column.
  */
 export function serveBoard<T extends BoardItem>(
   getPage: GetPage,
@@ -31,6 +31,10 @@ export function serveBoard<T extends BoardItem>(
     const inColumn = items
       .filter((item) => (lane ? laneOf(item) === lane : status ? item.status === status : true))
       .filter((item) => !ready || !options.isReady || options.isReady(item));
+    // Newest change first, as the server orders a column the board asks to sort by updatedAt.
+    if (pagination?.sort?.field === "updatedAt") {
+      inColumn.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
+    }
     const size = pagination?.size ?? 20;
     const number = pagination?.page ?? 0;
     const content = inColumn.slice(number * size, (number + 1) * size);

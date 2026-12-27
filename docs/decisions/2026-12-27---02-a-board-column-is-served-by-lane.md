@@ -23,6 +23,10 @@ Tasks are those of all its Stories. `backlog` and `in_progress` are that stage a
 by `BoardLaneSpecifications`, so the filter and the counts on each card cannot disagree. The rule
 stays in two places, that class and `RollupCalculator`, and they change together.
 
+The client applies the same rule only to place a card the person just moved before the server
+answers (`boardLane`); the server's lane is what a refetch shows. Columns list the most recently
+changed first (`updatedAt`, newest first), so a moved card stays in view after the refetch.
+
 This extends the earlier decision and does not supersede it: Done is still derived, never
 stored, and moving to Rolled Out is still a person's.
 

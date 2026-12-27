@@ -17,7 +17,6 @@ export type BoardKind = "epics" | "stories" | "tasks";
 type Filters = Record<string, string>;
 type ColumnCache<T> = InfiniteData<PageResponse<T>, number>;
 
-// Epics and Stories are served by lane, Tasks by their stored status.
 const COLUMN_PARAM: Record<BoardKind, string> = { epics: "lane", stories: "lane", tasks: "status" };
 
 // The kind comes first so the roadmap subscription's prefix invalidation refreshes every column.
@@ -45,11 +44,15 @@ export function useBoardColumn<T extends { id: string }>(
       api.getPage<PageResponse<T>>(columnPath(kind, column, filters), {
         page: pageParam,
         size: BOARD_COLUMN_PAGE_SIZE,
+        // A moved card is written to the top of its column; the same order keeps it there after
+        // the refetch.
+        sort: { field: "updatedAt", direction: "desc" },
       }),
     initialPageParam: 0,
-    getNextPageParam: (last, pages) => {
+    // The first page's count is the one `total` reports, so "more to show" never disagrees with it.
+    getNextPageParam: (_last, pages) => {
       const loaded = pages.reduce((n, page) => n + page.content.length, 0);
-      return loaded < last.totalElements ? pages.length : undefined;
+      return loaded < pages[0].totalElements ? pages.length : undefined;
     },
     refetchInterval: 15_000,
     placeholderData: (prev) => prev,
@@ -127,9 +130,14 @@ function removeItem<T extends { id: string }>(data: ColumnCache<T>, id: string) 
   return { data: withTotal({ ...data, pages }, -1), item, pageIndex, index };
 }
 
-function insertItem<T>(data: ColumnCache<T>, item: T, pageIndex: number, index: number): ColumnCache<T> {
+function insertItem<T extends { id: string }>(
+  data: ColumnCache<T>,
+  item: T,
+  pageIndex: number,
+  index: number,
+): ColumnCache<T> {
   const at = Math.min(pageIndex, data.pages.length - 1);
-  if (at < 0) return data;
+  if (at < 0 || data.pages.some((page) => page.content.some((c) => c.id === item.id))) return data;
   const pages = data.pages.map((page, i) =>
     i === at ? { ...page, content: [...page.content.slice(0, index), item, ...page.content.slice(index)] } : page,
   );
@@ -142,30 +150,35 @@ function sameFilters(a: QueryKey, b: QueryKey) {
 }
 
 /**
- * Moves a card to the top of `target`'s first page in every loaded copy of the board, and takes it
- * out of the column it came from, adjusting both totals. Each filtered copy moves on its own, so a
- * card never lands in a copy it was not in.
+ * Moves a card to the top of its new column's first page in every loaded copy of the board, and
+ * takes it out of the column it came from, adjusting both totals. `moved` returns the card as it
+ * will be after the write and `columnOf` names the column that card belongs in, which is not
+ * always the stage written: a finished card moved out of Rolled Out is in Done. Each filtered copy
+ * moves on its own, so a card never lands in a copy it was not in.
  */
 export async function moveBoardItem<T extends { id: string }>(
   queryClient: QueryClient,
   kind: BoardKind,
   id: string,
-  target: string,
   moved: (item: T) => T,
+  columnOf: (item: T) => string,
 ): Promise<BoardMoveContext<T>> {
   await queryClient.cancelQueries({ queryKey: [kind, "board"] });
   const caches = queryClient.getQueriesData<ColumnCache<T>>({ queryKey: [kind, "board"] });
   const placements: Placement<T>[] = [];
 
   for (const [originKey, data] of caches) {
-    if (!data || originKey[2] === target) continue;
+    if (!data) continue;
     const removal = removeItem(data, id);
     if (!removal) continue;
+    const after = moved(removal.item);
+    const target = columnOf(after);
+    if (originKey[2] === target) continue;
     queryClient.setQueryData<ColumnCache<T>>(originKey, removal.data);
     const targetKey = caches.map(([key]) => key).find((key) => key[2] === target && sameFilters(key, originKey));
     if (targetKey) {
       queryClient.setQueryData<ColumnCache<T> | undefined>(targetKey, (current) =>
-        current ? insertItem(current, moved(removal.item), 0, 0) : current,
+        current ? insertItem(current, after, 0, 0) : current,
       );
     }
     placements.push({

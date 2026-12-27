@@ -34,6 +34,14 @@ export function readyToRollOut(stage: string, progress: WorkItemProgress): boole
   return stage !== "rolled_out" && tasksAllDone(progress);
 }
 
+/**
+ * The column a card sits in. The server assigns lanes; this places a card the person just moved
+ * before the server answers.
+ */
+export function boardLane(stage: BoardStage, progress: WorkItemProgress): BoardLane {
+  return readyToRollOut(stage, progress) ? "done" : stage;
+}
+
 export const DONE_DROP_REFUSED =
   "Its Tasks are all done. Start a new run on a Story to add work, or drag it to Rolled Out once it has shipped.";
 

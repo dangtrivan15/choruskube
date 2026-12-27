@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import type { DragEndEvent } from "@dnd-kit/core";
-import { useUpdateEpicStage } from "@/hooks/useEpics";
+import { useEpic, useUpdateEpicStage } from "@/hooks/useEpics";
 import { boardStatus as combineStatus, useBoardColumn, type BoardColumnState } from "@/hooks/useBoardColumn";
 import { usePageEnter } from "@/hooks/usePageEnter";
 import { scrollBehavior } from "@/lib/motion";
 import { useRoadmapSubscription } from "@/hooks/useRoadmapSubscription";
 import { useActivityFeed } from "@/hooks/useActivityFeed";
 import { showMutationToast } from "@/lib/toast-messages";
-import { BOARD_LANES, type BoardLane, DONE_DROP_REFUSED, boardDrop } from "@/lib/boardLanes";
+import { BOARD_LANES, type BoardLane, DONE_DROP_REFUSED, boardDrop, boardLane } from "@/lib/boardLanes";
 import { parseFocusParams, focusToSearchParamsInit } from "@/lib/roadmapFocus";
 import { ListState } from "@/components/ui/ListState";
 import PageHeader from "@/components/layout/PageHeader";
@@ -42,15 +42,22 @@ export default function RoadmapBoardPage() {
   const boardStatus = combineStatus(queries);
   const pageEnter = usePageEnter(boardStatus !== "loading");
 
-  const epics = BOARD_LANES.flatMap((c) => columns[c.lane].items);
-
   const rawFocus = parseFocusParams(searchParams);
-  // An `epic` id that doesn't match any loaded Epic (deleted, garbage, or an id from a different
-  // org — the Negative/security case) is treated as "nothing focused", all the way out to the
-  // switcher — not just "no card highlighted". A `story` id is left for EpicBoardCard to resolve
-  // once its own (lazily-fetched) Stories are in: Board never loads every card's Stories up front,
-  // so it has nothing to validate a `story` id against without that pass otherwise-eager fetch.
-  const focusedEpicId = epics.some((e) => e.id === rawFocus.epicId) ? rawFocus.epicId : undefined;
+  const loadedFocus = BOARD_LANES.some((c) => columns[c.lane].items.some((e) => e.id === rawFocus.epicId));
+  // A deep link can name an Epic past the first page of its column. It is fetched on its own and
+  // shown at the top of its column until that column's own page loads it. A failed fetch (deleted,
+  // garbage, or an id from a different org — the Negative/security case) leaves nothing focused.
+  const linked = useEpic(loadedFocus || boardStatus !== "ready" ? undefined : rawFocus.epicId).data;
+  const linkedLane =
+    linked && (!readyOnly || linked.readyItemCount > 0) ? boardLane(linked.stage, linked.progress) : undefined;
+  const lane = (l: BoardLane) =>
+    linked && linkedLane === l ? [linked, ...columns[l].items] : columns[l].items;
+  const epics = BOARD_LANES.flatMap((c) => lane(c.lane));
+
+  // Nothing focused covers every unknown `epic` id, all the way out to the switcher — not just "no
+  // card highlighted". A `story` id is left for EpicBoardCard to resolve once its own
+  // (lazily-fetched) Stories are in: Board never loads every card's Stories up front.
+  const focusedEpicId = loadedFocus || linkedLane ? rawFocus.epicId : undefined;
   const focusedStoryId = focusedEpicId ? rawFocus.storyId : undefined;
 
   const cardNodesRef = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -74,19 +81,18 @@ export default function RoadmapBoardPage() {
     [setSearchParams]
   );
 
+  // Scrolls when the focus changes or its card first appears (on first mount its ref exists only
+  // once the Epics have rendered), never on a later render: "Show more" must not pull the board back.
+  const focusedCardShown = epics.some((e) => e.id === focusedEpicId);
   useEffect(() => {
-    if (!focusedEpicId) return;
-    const node = cardNodesRef.current.get(focusedEpicId);
-    node?.scrollIntoView?.({ behavior: scrollBehavior(), block: "nearest" });
-    // Re-run once the Epics list (re)loads too, not just when focusedEpicId itself changes — on
-    // first mount with a focus already in the URL, the focused card's ref only exists once `epics`
-    // has actually rendered it.
-  }, [focusedEpicId, epics]);
+    if (!focusedEpicId || !focusedCardShown) return;
+    cardNodesRef.current.get(focusedEpicId)?.scrollIntoView?.({ behavior: scrollBehavior(), block: "nearest" });
+  }, [focusedEpicId, focusedCardShown]);
 
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event;
     if (!over) return;
-    const from = BOARD_LANES.find((c) => columns[c.lane].items.some((e) => e.id === String(active.id)));
+    const from = BOARD_LANES.find((c) => lane(c.lane).some((e) => e.id === String(active.id)));
     const epic = epics.find((e) => e.id === String(active.id));
     if (!from || !epic) return;
 
@@ -135,7 +141,7 @@ export default function RoadmapBoardPage() {
                 emptyTitle={readyOnly ? "Nothing ready in this stage" : "No epics"}
                 more={column.more}
               >
-                {column.items.map((epic) => {
+                {lane(c.lane).map((epic) => {
                   const isFocused = epic.id === focusedEpicId;
                   return (
                     <EpicBoardCard

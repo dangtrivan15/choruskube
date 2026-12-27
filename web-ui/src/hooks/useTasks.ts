@@ -15,7 +15,7 @@ import type {
 /**
  * Fetches the paginated `GET /api/v1/tasks` listing (all Tasks in the org,
  * optionally filtered by `status`) — distinct from `useTasks(storyId)` below,
- * which fetches just one Story's Tasks. Backs the Task Board.
+ * which fetches just one Story's Tasks. Backs the Task list.
  */
 export function useAllTasks(
   status?: "backlog" | "in_progress" | "done",
@@ -176,7 +176,13 @@ export function useUpdateTaskStatus() {
     mutationFn: ({ id, status }: { id: string; status: "backlog" | "in_progress" | "done" }) =>
       api.patch<TaskResponse>(`/tasks/${id}/status`, { status } satisfies TaskStatusUpdateRequest),
     onMutate: ({ id, status }) =>
-      moveBoardItem<TaskResponse>(queryClient, "tasks", id, status, (task) => ({ ...task, status })),
+      moveBoardItem<TaskResponse>(
+        queryClient,
+        "tasks",
+        id,
+        (task) => ({ ...task, status }),
+        (task) => task.status,
+      ),
     onError: (_err, { id }, context) => {
       undoBoardMove(queryClient, id, context);
       addEntry(showMutationToast("Failed to move task", "error"));
