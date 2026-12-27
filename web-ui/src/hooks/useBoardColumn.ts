@@ -12,7 +12,8 @@ import type { PageResponse, SortParam } from "@/lib/types";
 export const BOARD_COLUMN_PAGE_SIZE = 50;
 
 // A refetch reloads every loaded page, so past page 1 the poll costs one request per page per tick.
-// There, roadmap events and window refocus keep the column fresh instead.
+// There, only roadmap events refresh the column, so a missed event leaves it stale until the next
+// event or a remount.
 const BOARD_COLUMN_POLL_MS = 15_000;
 
 const BOARD_COLUMN_SORT: SortParam[] = [
