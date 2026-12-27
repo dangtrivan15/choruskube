@@ -3,12 +3,17 @@ import { test, expect } from "../fixtures";
 
 // A query string per layout: the declared Feature Development graph with and without the Supervisor
 // selected (its hub edges only draw then), the pre-kinds graph, the Story Run, and two synthetic shapes.
+// An untaken send-back is unlabelled until one of its endpoints is selected, so the `node=` entries on
+// review and code_review are the ones that put send-back labels on screen.
+const SEND_BACK_FIXTURES = ["story_run&node=review", "feature_development&node=code_review"] as const;
+
 const FIXTURES = [
   "feature_development",
   "feature_development&node=supervisor",
   "feature_development_legacy",
   "story_run",
   "story_run&node=supervisor",
+  ...SEND_BACK_FIXTURES,
   "sparse_chain",
   "dense_fanout",
 ] as const;
@@ -24,6 +29,7 @@ interface DomEdge {
   source: string;
   target: string;
   pathD: string;
+  kind: string;
   labelRect?: Rect;
 }
 
@@ -46,7 +52,8 @@ async function readGraph(page: Page): Promise<{ nodes: Map<string, Rect>; edges:
       const arrow = el.querySelector("path") as SVGPathElement | null;
       const source = (el as HTMLElement).getAttribute("data-source") ?? id.split("->")[0] ?? "";
       const target = (el as HTMLElement).getAttribute("data-target") ?? id.split("->")[1]?.split(":")[0] ?? "";
-      edges.push({ id, source, target, pathD: arrow?.getAttribute("d") ?? "", labelRect: labelRects[id] });
+      const kind = el.querySelector('[data-testid="dag-edge"]')?.getAttribute("data-edge-kind") ?? "";
+      edges.push({ id, source, target, kind, pathD: arrow?.getAttribute("d") ?? "", labelRect: labelRects[id] });
     });
     return { nodeMap, edges };
   }).then((raw) => ({
@@ -106,6 +113,14 @@ for (const fixture of FIXTURES) {
 
     const { edges } = await readGraph(page);
     const labels = edges.filter((e) => e.labelRect).map((e) => ({ id: e.id, rect: e.labelRect! }));
+
+    if ((SEND_BACK_FIXTURES as readonly string[]).includes(fixture)) {
+      const selected = fixture.split("node=")[1];
+      const sendBackLabels = edges.filter(
+        (e) => e.labelRect && e.kind === "send_back" && (e.source === selected || e.target === selected),
+      );
+      expect(sendBackLabels.length, `visible send-back labels touching ${selected}`).toBeGreaterThanOrEqual(2);
+    }
 
     for (let i = 0; i < labels.length; i++) {
       for (let j = i + 1; j < labels.length; j++) {
