@@ -318,6 +318,11 @@ describe("api", () => {
       expect(() => apiPath`/runs/${"../../x"}/cancel`).toThrow();
     });
 
+    it("refuses a value with a semicolon in the path part", () => {
+      expect(() => apiPath`/runs/${"..;"}`).toThrow();
+      expect(() => apiPath`/runs/${"a;b"}`).toThrow();
+    });
+
     it("refuses a whole empty, '.' or '..' segment, however composed", () => {
       expect(() => apiPath`/runs/${".."}/cancel`).toThrow();
       expect(() => apiPath`/runs/${"."}`).toThrow();
@@ -329,13 +334,8 @@ describe("api", () => {
     it("only encodes a value in the query part or inside a longer segment", () => {
       expect(apiPath`/x?loopGroup=${".."}`).toBe("/x?loopGroup=..");
       expect(apiPath`/x?a=${"b/c"}`).toBe("/x?a=b%2Fc");
+      expect(apiPath`/x?a=${"b;c"}`).toBe("/x?a=b%3Bc");
       expect(apiPath`/x/${".."}-y`).toBe("/x/..-y");
-    });
-
-    it("refuses a request whose id would leave its path, before any fetch", async () => {
-      const runId = "../../x";
-      expect(() => api.post(apiPath`/runs/${runId}/cancel`)).toThrow();
-      expect(globalThis.fetch).not.toHaveBeenCalled();
     });
   });
 });

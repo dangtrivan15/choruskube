@@ -129,9 +129,9 @@ function appendParams(path: string, extra: string): string {
 }
 
 /**
- * Tagged template for API paths. A proxy in front of the API decodes %2F and resolves dot segments,
- * so in the path part a value may not contain "/", and a segment holding a value may not be "", "." or "..".
- * A value after "?" or "#" is only encoded.
+ * Tagged template for API paths. A proxy or server in front of the API decodes %2F, resolves dot segments
+ * and strips ";…", so in the path part a value may not contain "/" or ";", and a segment holding a value
+ * may not be "", "." or "..". A value after "?" or "#" is only encoded.
  */
 export function apiPath(strings: TemplateStringsArray, ...values: ReadonlyArray<string | number>): string {
   let out = "";
@@ -159,7 +159,7 @@ export function apiPath(strings: TemplateStringsArray, ...values: ReadonlyArray<
     }
     if (i >= values.length) return;
     const text = String(values[i]);
-    if (inPath && text.includes("/")) throw new Error("Refusing API path value containing \"/\"");
+    if (inPath && /[/;]/.test(text)) throw new Error("Refusing API path value containing \"/\" or \";\"");
     const encoded = encodeURIComponent(text);
     if (inPath) {
       segment += encoded;
