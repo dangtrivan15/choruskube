@@ -10,6 +10,7 @@ vi.mock("@/hooks/useArtifacts", () => ({
 }));
 
 import { useArtifactContent } from "@/hooks/useArtifacts";
+import { RefusedPathError } from "@/lib/api";
 
 const mockUseArtifactContent = useArtifactContent as ReturnType<typeof vi.fn>;
 
@@ -153,6 +154,20 @@ describe("ArtifactViewerDialog", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(refetch).toHaveBeenCalledOnce();
+  });
+
+  it("offers no Retry for a path the client refuses", () => {
+    mockUseArtifactContent.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new RefusedPathError("climbs above the artifacts root"),
+      refetch: vi.fn(),
+    });
+    renderWithProviders(<ArtifactViewerDialog {...defaultProps} selectedFile="../escape.txt" />);
+
+    expect(screen.getByText("Failed to load file content.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 
   it("keeps showing the cached content when a refetch fails", () => {

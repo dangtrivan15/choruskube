@@ -115,6 +115,73 @@ describe("stomp reconnect", () => {
     expect(onReconnect).not.toHaveBeenCalled();
   });
 
+  it("a late close from a torn-down client leaves its connected successor subscribing at once", () => {
+    const first = sub("/topic/a");
+    const staleClient = current();
+    staleClient.onConnect();
+    first();
+    unsubscribers.pop();
+
+    sub("/topic/b");
+    current().onConnect();
+    staleClient.onWebSocketClose();
+    mockSubscribe.mockClear();
+    sub("/topic/c");
+
+    expect(mockSubscribe).toHaveBeenCalledWith("/topic/c", expect.any(Function));
+  });
+
+  it("a late close from a torn-down client keeps its successor's subscriptions removable", () => {
+    const first = sub("/topic/a");
+    const staleClient = current();
+    staleClient.onConnect();
+    first();
+    unsubscribers.pop();
+
+    const handle = { unsubscribe: vi.fn() };
+    mockSubscribe.mockReturnValueOnce(handle);
+    const second = sub("/topic/b");
+    current().onConnect();
+    staleClient.onWebSocketClose();
+    second();
+    unsubscribers.pop();
+
+    expect(handle.unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it("a late connect from a torn-down client subscribes nothing", () => {
+    const first = sub("/topic/a");
+    const staleClient = current();
+    first();
+    unsubscribers.pop();
+
+    sub("/topic/b");
+    staleClient.onConnect();
+
+    expect(mockSubscribe).not.toHaveBeenCalled();
+  });
+
+  it("a throwing onReconnect neither stops the other refreshes nor escapes the connect", () => {
+    const error = new Error("refresh failed");
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const onB = vi.fn();
+      sub("/topic/a", () => {
+        throw error;
+      });
+      sub("/topic/b", onB);
+      current().onConnect();
+
+      current().onWebSocketClose();
+      expect(() => current().onConnect()).not.toThrow();
+
+      expect(onB).toHaveBeenCalledOnce();
+      expect(consoleError).toHaveBeenCalledWith(expect.any(String), error);
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
   it("an entry with no onReconnect is re-subscribed and nothing throws", () => {
     sub("/topic/a");
     current().onConnect();
