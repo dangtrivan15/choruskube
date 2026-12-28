@@ -169,7 +169,8 @@ services:
       # Anonymous opt-out telemetry switch — default on for real OSS self-hosters;
       # export CHORUSKUBE_TELEMETRY=off to disable (see PRIVACY.md).
       CHORUSKUBE_TELEMETRY: ${CHORUSKUBE_TELEMETRY:-on}
-      CORS_ALLOWED_ORIGINS: http://localhost:33000
+      # Only pages from these origins may read the API's replies.
+      CORS_ALLOWED_ORIGINS: http://localhost:33000,http://${PUBLIC_HOST:-localhost}:33000
     ports:
       - "38080:8080"
     networks:
@@ -277,12 +278,9 @@ services:
       dockerfile: Dockerfile
     dns_search: .
     environment:
-      # Same-origin: the image swaps in nginx-proxy.conf, reverse-proxying /api,
-      # /internal, /ws, /swagger, /actuator to api-server:8080 so the SPA (relative
-      # API_BASE_URL below) talks same-origin. The image self-composes on this env
-      # var — no `command:` override needed.
-      NGINX_PROXY_API: "true"
-      API_BASE_URL: /api/v1
+      # The browser calls the API at this address, so it must be one the browser's device can reach:
+      # to open the web UI from another device, set PUBLIC_HOST to this machine's address in .env.
+      API_BASE_URL: http://${PUBLIC_HOST:-localhost}:38080/api/v1
       APP_HOST: ""
       APP_MODE: production
       DAG_PLAYGROUND_ENABLED: "false"

@@ -86,10 +86,11 @@ nodes:
   - id: nginx
     type: compute/service
     displayName: nginx
-    description: Serves the built app. In the compose stack it also reverse-proxies /api, /ws, /internal and the API docs to the API server, so the app is same-origin.
+    description: Serves the built app as static files and relays nothing; the app calls the API at its own address, API_BASE_URL.
     codeRefs:
       - web-ui/Dockerfile
-      - web-ui/nginx-proxy.conf
+      - web-ui/nginx-default.conf
+      - web-ui/nginx-spa-locations.conf
 edges:
   - from:
       node: app-shell
@@ -151,13 +152,3 @@ edges:
     to:
       node: auth-seam
     label: Bearer token, if any (none in core)
-  - from:
-      node: api-client
-    to:
-      node: nginx
-    label: Same-origin /api/v1 requests
-  - from:
-      node: stomp-client
-    to:
-      node: nginx
-    label: The /ws connection

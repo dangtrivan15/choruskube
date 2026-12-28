@@ -53,6 +53,10 @@ Then open the web UI and explore:
 | Temporal  | localhost:37233                                 |
 | Object storage | http://localhost:39000 (S3 API) · http://localhost:39001 (filer UI) |
 
+> **Opening the web UI from another device?** The browser calls the API directly, so it has to
+> reach the API under an address it knows. Set `PUBLIC_HOST` in `.env` to this machine's address
+> on your network and run `./scripts/up.sh` again; the UI is then at `http://<PUBLIC_HOST>:33000`.
+
 ## Tear down
 
 Tear down (and wipe the Postgres/object storage volumes):
