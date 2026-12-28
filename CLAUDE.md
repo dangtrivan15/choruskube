@@ -114,6 +114,7 @@ The Claude runtime passes every clone to Claude Code as a working directory (`--
 | Path in the repo | Effect |
 |---|---|
 | `CLAUDE.md` | Loaded as project memory |
+| `AGENTS.md` | Loaded as project memory where the repo has no `CLAUDE.md` and is the session's working directory; never from an `--add-dir` directory |
 | `.claude/skills/<name>/SKILL.md` | Registered as a skill (needs YAML frontmatter: `name`, `description`) |
 | `.claude/agents/<name>.md` | Registered as a subagent |
 

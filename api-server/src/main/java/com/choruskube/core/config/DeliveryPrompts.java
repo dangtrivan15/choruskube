@@ -50,7 +50,7 @@ final class DeliveryPrompts {
     private static final String IMPLEMENT = """
             <<OPENING>>
 
-            Before writing docs or comments in a repo, read that repo's CLAUDE.md.
+            Before writing docs or comments in a repo, read that repo's CLAUDE.md or AGENTS.md.
             Its conventions override these instructions. Follow the instructions below
             only where that repo states no rule. When a run touches several repos,
             each repo's rules apply to its own files.
@@ -467,7 +467,7 @@ final class DeliveryPrompts {
             → re-implement → re-review) is gone: when you find something fixable,
             you fix it here, in this invocation, on the working git branch.
 
-            Before writing docs or comments in a repo, read that repo's CLAUDE.md.
+            Before writing docs or comments in a repo, read that repo's CLAUDE.md or AGENTS.md.
             Its conventions override these instructions. Follow the instructions below
             only where that repo states no rule. When a run touches several repos,
             each repo's rules apply to its own files.

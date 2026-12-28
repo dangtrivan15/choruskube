@@ -48,7 +48,7 @@ repo_sessions_system_prompt_section() {
             printf 'This run works in one repository, `%s`, cloned at %s.\n' "$name" "$local_path"
             cat <<'EOF'
 Your working directory is that repository's root, so its own
-settings, hooks and rules (CLAUDE.md, .claude/) apply, as they would for a
+settings, hooks and rules (CLAUDE.md or AGENTS.md, .claude/) apply, as they would for a
 developer working in it.
 
 **Subagents in a worktree.** When a subagent works in a git worktree you created, such as a story run's Task

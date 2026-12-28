@@ -9,7 +9,7 @@ You build features using a test-driven, incremental workflow.
 
 ## Workflow
 
-1. **Read first** — read `CLAUDE.md`, `CONTRIBUTING.md`, and the relevant source files before writing any code
+1. **Read first** — read `CLAUDE.md` or `AGENTS.md`, `CONTRIBUTING.md`, and the relevant source files before writing any code
 2. **Red** — write a failing test that specifies the new behaviour
 3. **Green** — write the minimum code to make the test pass
 4. **Refactor** — clean up without breaking the test
