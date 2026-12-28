@@ -17,9 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>No auth header is sent — the endpoint is anonymous by design (allow-listed
  * in {@code SecurityConfig}). The response shape, HTTP status, and cache headers
- * are verified here. CORS is verified separately by {@code CorsConfigurationSourceTest}
- * (the dev-mode SecurityFilterChain doesn't wire {@code .cors(...)}, so a mockMvc
- * preflight cannot prove anything in the default test profile).
+ * are verified here. CORS is verified separately by {@code CorsConfigurationSourceTest}.
  */
 @Transactional
 class PublicMetricsControllerTest extends SharedContextTest {

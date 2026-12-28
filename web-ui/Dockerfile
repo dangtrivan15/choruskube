@@ -26,14 +26,7 @@ COPY src/config.js.template /config.js.template
 COPY nginx-default.conf /etc/nginx/conf.d/default.conf
 COPY nginx-spa-locations.conf /etc/nginx/snippets/spa-locations.conf
 
-# Same-origin proxy config, staged (not auto-loaded). When NGINX_PROXY_API=true
-# the CMD swaps it in as default.conf so the SPA can reach the API same-origin.
-COPY nginx-proxy.conf /etc/nginx/nginx-proxy.conf
-
 EXPOSE 80
 
-# Self-composing startup: the image serves SPA-only by default (for deployments where
-# the API is reached on a different origin over an absolute URL). Set NGINX_PROXY_API=true
-# (the Docker Compose stacks do) to swap in the reverse-proxy config so the SPA reaches
-# the API same-origin. Then render config.js and run nginx — no `command:` override needed.
-CMD ["/bin/sh", "-c", "if [ \"${NGINX_PROXY_API:-false}\" = \"true\" ]; then cp /etc/nginx/nginx-proxy.conf /etc/nginx/conf.d/default.conf; fi; envsubst < /config.js.template > /usr/share/nginx/html/config.js && exec nginx -g 'daemon off;'"]
+# API_BASE_URL must be the API's full address: this image relays nothing, so a relative one reaches only these files.
+CMD ["/bin/sh", "-c", "envsubst < /config.js.template > /usr/share/nginx/html/config.js && exec nginx -g 'daemon off;'"]

@@ -9,12 +9,8 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 /**
- * Defines the application's {@link CorsConfigurationSource} bean.
- *
- * <p>Lives outside the auth-enabled configurer so the bean exists in any auth mode —
- * bean-level tests (e.g. {@code CorsConfigurationSourceTest}) autowire it directly regardless of
- * which {@link AuthConfigurer} is active. Only the auth-enabled configurer actually
- * wires it into the security chain via {@code http.cors(...)}; {@code NoAuthConfigurer} does not.
+ * The origins whose pages may read the API's replies. Spring Security applies this bean to the
+ * filter chain in every auth mode, because the web UI calls the API from another origin.
  */
 @Configuration
 public class CorsConfig {

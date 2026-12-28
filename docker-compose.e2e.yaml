@@ -367,12 +367,7 @@ services:
     dns_search: .
     mem_limit: 256m
     environment:
-      # Same-origin: the image swaps in nginx-proxy.conf, reverse-proxying /api,
-      # /internal, /ws, /swagger, /actuator to api-server:8080 so the SPA (relative
-      # API_BASE_URL below) talks same-origin. The image self-composes on this env
-      # var — no `command:` override needed.
-      NGINX_PROXY_API: "true"
-      API_BASE_URL: /api/v1
+      API_BASE_URL: http://localhost:28080/api/v1
       APP_HOST: ""
       APP_MODE: production
       DAG_PLAYGROUND_ENABLED: "true"
