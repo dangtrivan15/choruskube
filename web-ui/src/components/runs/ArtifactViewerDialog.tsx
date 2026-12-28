@@ -4,7 +4,7 @@ import { InlineLoading, ListState, listStatus } from "@/components/ui/ListState"
 import { Card } from "@/components/ui/card";
 import MarkdownViewer from "@/components/ui/MarkdownViewer";
 import { useArtifactContent } from "@/hooks/useArtifacts";
-import { artifactUrl } from "@/lib/api";
+import { artifactUrl, RefusedPathError } from "@/lib/api";
 import {
   Dialog,
   DialogContent,
@@ -56,7 +56,7 @@ export default function ArtifactViewerDialog({
   onOpenChange,
   onFileChange,
 }: ArtifactViewerDialogProps) {
-  const { data: content, isLoading, isError, refetch } = useArtifactContent(
+  const { data: content, isLoading, isError, error, refetch } = useArtifactContent(
     runId,
     execId,
     selectedFile && !isBinaryFile(selectedFile) ? selectedFile : null
@@ -110,7 +110,7 @@ export default function ArtifactViewerDialog({
           status={contentStatus}
           loading={<InlineLoading label="Loading..." />}
           error="Failed to load file content."
-          onRetry={() => refetch()}
+          onRetry={error instanceof RefusedPathError ? undefined : () => refetch()}
         />
       );
     }

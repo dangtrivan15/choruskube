@@ -37,6 +37,11 @@ function normalizeMode(value: string | undefined): AppMode {
   return value === "development" ? "development" : "production";
 }
 
+// Request paths are appended to the base, so a trailing slash would send "//", which the API refuses.
+function normalizeBaseUrl(value: string): string {
+  return value.replace(/\/+$/, "");
+}
+
 function loadConfig(): AppConfig {
   if (!window.__APP_CONFIG__) {
     // Fallback for dev mode (Vite dev server) — playground enabled, dev mode.
@@ -50,6 +55,7 @@ function loadConfig(): AppConfig {
   const raw = window.__APP_CONFIG__;
   return {
     ...raw,
+    apiBaseUrl: normalizeBaseUrl(raw.apiBaseUrl),
     dagPlaygroundEnabled: normalizeFlag(raw.dagPlaygroundEnabled),
     mode: normalizeMode(raw.mode),
   };

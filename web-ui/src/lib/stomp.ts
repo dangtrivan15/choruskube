@@ -41,9 +41,8 @@ function buildAuthHeaders(): Record<string, string> {
 
 function ensureClient(): Client {
   if (!client) {
-    // Per client, so a late close from a torn-down client cannot mark its successor.
     let closedBefore = false;
-    client = new Client({
+    const stompClient: Client = new Client({
       brokerURL: getWsUrl(),
       reconnectDelay: 1000,
       heartbeatIncoming: 10000,
@@ -51,21 +50,30 @@ function ensureClient(): Client {
       connectHeaders: buildAuthHeaders(),
       beforeConnect: async () => {
         await refreshToken(30).catch(() => {});
-        client!.connectHeaders = buildAuthHeaders();
+        stompClient.connectHeaders = buildAuthHeaders();
       },
       onConnect: () => {
+        // A torn-down client's late events would overwrite the shared state its successor owns.
+        if (client !== stompClient) return;
         connected = true;
         // (Re-)subscribe every entry — previous STOMP subscriptions are
         // invalid after a reconnect because the server-side session is new.
         for (const entry of entries) {
-          entry.stompSub = client!.subscribe(entry.topic, entry.callback);
+          entry.stompSub = stompClient.subscribe(entry.topic, entry.callback);
         }
-        // Only after every entry is subscribed, so no event falls between a refresh and its subscription.
+        // Only after every entry is subscribed, so no refresh is sent before its subscription.
         if (closedBefore) {
-          for (const entry of entries) entry.onReconnect?.();
+          for (const entry of entries) {
+            try {
+              entry.onReconnect?.();
+            } catch (err) {
+              console.error("STOMP reconnect refresh failed", err);
+            }
+          }
         }
       },
       onWebSocketClose: () => {
+        if (client !== stompClient) return;
         connected = false;
         closedBefore = true;
         for (const entry of entries) {
@@ -73,6 +81,7 @@ function ensureClient(): Client {
         }
       },
     });
+    client = stompClient;
   }
   return client;
 }
