@@ -36,8 +36,12 @@ type DAGExecutorTestSuite struct {
 	// registration-order reason as placementDecision. Every gate asks for one when it opens,
 	// so every human-gate test needs the stub.
 	heldApproval string
-	claimsMu     sync.Mutex
-	claims       []activity.GateRef
+	// heldApprovalErr makes the shared ClaimHeldApproval stub fail instead of answering, the
+	// other way a gate's claim at open can end a run; reset in SetupTest for the same
+	// registration-order reason as placementError.
+	heldApprovalErr error
+	claimsMu        sync.Mutex
+	claims          []activity.GateRef
 	// cleanupPlan and cleanupPlanErr back the shared PlanBranchCleanup stub (default: an empty
 	// plan, no error), for the same registration-order reason as placementDecision. Every
 	// completed run now reaches branch cleanup, so every such test needs the stub.
@@ -48,6 +52,35 @@ type DAGExecutorTestSuite struct {
 	edgeReportsMu sync.Mutex
 	edgeReports   []activity.ReportEdgeStatesParams
 	edgeReportErr error
+	// gateOpens records every OpenHumanGate call behind the one shared stub, for the same
+	// registration-order reason as placementDecision; intakeConfirmed and gateOpenErr answer it,
+	// and onGateOpen, when set, sees each call first and may fail it. expectedGateOpens lists the
+	// gates AfterTest requires to have opened exactly once, asking for update intake.
+	gateOpensMu       sync.Mutex
+	gateOpens         []activity.OpenHumanGateParams
+	intakeConfirmed   bool
+	gateOpenErr       error
+	onGateOpen        func(context.Context, activity.OpenHumanGateParams) error
+	expectedGateOpens []uuid.UUID
+	// decisionClaims records every ClaimGateDecision call behind the one shared stub; claimDecision,
+	// when set, answers it, and otherwise each claim is decided as asked.
+	decisionClaimsMu sync.Mutex
+	decisionClaims   []activity.ClaimGateDecisionParams
+	claimDecision    func(activity.ClaimGateDecisionParams) (activity.GateDecisionClaim, error)
+}
+
+// openedGates returns every OpenHumanGate call, in order.
+func (s *DAGExecutorTestSuite) openedGates() []activity.OpenHumanGateParams {
+	s.gateOpensMu.Lock()
+	defer s.gateOpensMu.Unlock()
+	return append([]activity.OpenHumanGateParams(nil), s.gateOpens...)
+}
+
+// claimedDecisions returns every ClaimGateDecision call, in order.
+func (s *DAGExecutorTestSuite) claimedDecisions() []activity.ClaimGateDecisionParams {
+	s.decisionClaimsMu.Lock()
+	defer s.decisionClaimsMu.Unlock()
+	return append([]activity.ClaimGateDecisionParams(nil), s.decisionClaims...)
 }
 
 // reportedEdgeStates returns every ReportEdgeStates call, in order.
@@ -88,13 +121,14 @@ func (s *DAGExecutorTestSuite) SetupTest() {
 		}).Maybe()
 
 	s.heldApproval = ""
+	s.heldApprovalErr = nil
 	s.claims = nil
 	s.env.OnActivity("ClaimHeldApproval", mock.Anything, mock.Anything).
 		Return(func(_ context.Context, ref activity.GateRef) (string, error) {
 			s.claimsMu.Lock()
 			defer s.claimsMu.Unlock()
 			s.claims = append(s.claims, ref)
-			return s.heldApproval, nil
+			return s.heldApproval, s.heldApprovalErr
 		}).Maybe()
 
 	s.cleanupPlan = activity.BranchCleanupPlan{}
@@ -113,10 +147,61 @@ func (s *DAGExecutorTestSuite) SetupTest() {
 			s.edgeReports = append(s.edgeReports, p)
 			return s.edgeReportErr
 		}).Maybe()
+
+	s.gateOpens = nil
+	s.intakeConfirmed = false
+	s.gateOpenErr = nil
+	s.onGateOpen = nil
+	s.expectedGateOpens = nil
+	s.env.OnActivity("OpenHumanGate", mock.Anything, mock.Anything).
+		Return(func(ctx context.Context, p activity.OpenHumanGateParams) (activity.OpenHumanGateResult, error) {
+			s.gateOpensMu.Lock()
+			s.gateOpens = append(s.gateOpens, p)
+			s.gateOpensMu.Unlock()
+			err := s.gateOpenErr
+			if s.onGateOpen != nil {
+				if hookErr := s.onGateOpen(ctx, p); hookErr != nil {
+					err = hookErr
+				}
+			}
+			if err != nil {
+				return activity.OpenHumanGateResult{}, err
+			}
+			return activity.OpenHumanGateResult{DecisionIntakeConfirmed: s.intakeConfirmed}, nil
+		}).Maybe()
+
+	s.decisionClaims = nil
+	s.claimDecision = nil
+	s.env.OnActivity("ClaimGateDecision", mock.Anything, mock.Anything).
+		Return(func(_ context.Context, p activity.ClaimGateDecisionParams) (activity.GateDecisionClaim, error) {
+			s.decisionClaimsMu.Lock()
+			s.decisionClaims = append(s.decisionClaims, p)
+			s.decisionClaimsMu.Unlock()
+			if s.claimDecision != nil {
+				return s.claimDecision(p)
+			}
+			return activity.GateDecisionClaim{
+				ClaimID: p.ClaimID, Outcome: activity.GateDecisionDecided, Decision: p.Decision,
+				Result: p.Feedback, AttachmentRefs: p.AttachmentRefs,
+			}, nil
+		}).Maybe()
 }
 
 func (s *DAGExecutorTestSuite) AfterTest(suiteName, testName string) {
 	s.env.AssertExpectations(s.T())
+	opens := s.openedGates()
+	for _, exec := range s.expectedGateOpens {
+		var matched []activity.OpenHumanGateParams
+		for _, p := range opens {
+			if p.NodeExecutionID == exec {
+				matched = append(matched, p)
+			}
+		}
+		if s.Len(matched, 1, "gate %s opened once", exec) {
+			s.Equal(asyncMode, matched[0].FinalizeMode, "gate %s opened in async finalize mode", exec)
+			s.True(matched[0].RequestsUpdateIntake, "gate %s asked for update intake", exec)
+		}
+	}
 }
 
 func TestDAGExecutorSuite(t *testing.T) {

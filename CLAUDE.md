@@ -8,7 +8,7 @@ This is the **open-source core** of ChorusKube. It runs **single-tenant** with n
 
 ## Quick Reference: Build & Test Commands
 
-`./gradlew test` at the repo root runs the unit suites in parallel (web-ui's after api-server's, for memory); `-Pe2e` adds the full stack chain (`e2eImages` → `e2eStackUp` → `e2eSmoke` → `e2eSeed` → `e2ePlaywright` → `e2eWorkerRestart` → `e2eApiServerMadeNoStubCall`, teardown as a finalizer). A bare `./gradlew test` no longer boots the stack. Every build prints a per-task timing table on success and failure; `-Dtest.reports.dir=<abs path>` collects all suites' reports under one repo-named tree. Per-component commands below remain the fast-iteration path — see [CONTRIBUTING.md](CONTRIBUTING.md#components-and-per-component-commands).
+`./gradlew test` at the repo root runs the unit suites in parallel (web-ui's after api-server's, for memory); `-Pe2e` adds the full stack chain (`e2eImages` → `e2eStackUp` → `e2eSmoke` → `e2eSeed` → `e2ePlaywright` → `e2eWorkerRestart` → `e2eGateDecisionRecovery` → `e2eApiServerMadeNoStubCall`, teardown as a finalizer). A bare `./gradlew test` no longer boots the stack. Every build prints a per-task timing table on success and failure; `-Dtest.reports.dir=<abs path>` collects all suites' reports under one repo-named tree. Per-component commands below remain the fast-iteration path — see [CONTRIBUTING.md](CONTRIBUTING.md#components-and-per-component-commands).
 
 | Component    | Build (from its dir)        | Test                | Lint / Format                  |
 |--------------|-----------------------------|---------------------|--------------------------------|
@@ -45,6 +45,7 @@ cd api-server && ./gradlew jacocoTestCoverageVerification
 - All internal packages live under `internal/` — nothing is exported outside the module
 - Temporal workflows must be **deterministic**: no `time.Now()`, no `rand`, no network calls inside workflow functions — use activities for side effects
 - Temporal signals use per-execution names: `human-decision-{execID}` (not global)
+- The gate-decision Workflow Update is registered once per workflow under the fixed name `human-decision`: each Update's ID is the gate's execution ID plus the reviewer's click key, so a resent click gets the first answer, and its payload names the gate. A gate takes Updates only when `node_execution.decision_intake` is set; any other gate is still decided by the signal
 - The orchestrator does **not** create containers — it dispatches each node as a Temporal activity that a Worker picks up and executes
 - Tests use `github.com/stretchr/testify` — prefer `assert` and `require`
 - Error handling: return errors, don't panic; wrap with `fmt.Errorf("context: %w", err)`

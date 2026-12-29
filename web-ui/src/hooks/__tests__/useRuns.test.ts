@@ -365,6 +365,36 @@ describe("useRuns hooks", () => {
   });
 
   describe("useSignalNode", () => {
+    it("sends the click key, and resends the same key once when the reply was lost", async () => {
+      mockApi.post
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce({ outcome: "signaled" });
+      const { wrapper } = createTestHookWrapper();
+
+      const { result } = renderHook(() => useSignalNode("run-1"), { wrapper });
+
+      result.current.mutate({ nodeExecId: "exec-1", decision: "approved", feedback: "", clickKey: "click-1" });
+
+      await waitFor(() => expect(result.current.isSuccess).toBe(true), { timeout: 3000 });
+      expect(mockApi.post).toHaveBeenCalledTimes(2);
+      for (const [, body] of mockApi.post.mock.calls) {
+        expect(body).toEqual(expect.objectContaining({ clickKey: "click-1" }));
+      }
+    });
+
+    it("does not resend a decision the server answered", async () => {
+      const { ApiError: MockApiError } = await import("@/lib/api");
+      mockApi.post.mockRejectedValueOnce(new MockApiError(503, "Decide again."));
+      const { wrapper } = createTestHookWrapper();
+
+      const { result } = renderHook(() => useSignalNode("run-1"), { wrapper });
+
+      result.current.mutate({ nodeExecId: "exec-1", decision: "approved", feedback: "", clickKey: "click-1" });
+
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      expect(mockApi.post).toHaveBeenCalledTimes(1);
+    });
+
     it("calls api.post with decision and feedback", async () => {
       mockApi.post.mockResolvedValueOnce(undefined);
       const { wrapper } = createTestHookWrapper();

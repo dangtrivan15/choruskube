@@ -35,6 +35,7 @@ import { formatNodeLabel } from "@/lib/nodeLabel";
 import { gateRunTitle } from "@/lib/runTitle";
 import type { PendingGateResponse, SortParam, PaginationParams, RoadmapCandidatesDocument } from "@/lib/types";
 import { SectionHeading } from "@/components/ui/SectionHeading";
+import { newClickKey } from "@/lib/clickKey";
 
 const SORT_OPTIONS = [
   { label: "Waiting (oldest first)", field: "waitingSince", direction: "asc" as const },
@@ -134,6 +135,7 @@ function GateCard({ gate, enterIndex }: { gate: PendingGateResponse; enterIndex:
         files,
         ...(gate.candidateBreakdown != null ? { editedCandidates } : {}),
         ...(confirmedWaits !== undefined ? { confirmedWaits } : {}),
+        clickKey: newClickKey(),
       },
       {
         onSuccess: () => {

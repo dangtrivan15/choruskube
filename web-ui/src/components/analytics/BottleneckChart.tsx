@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   ResponsiveContainer,
   BarChart,
@@ -21,7 +22,7 @@ const { avg, p95 } = CHART_SERIES_STYLES.bottleneck;
 
 // Series colors come from @/lib/chartSeriesStyles, so their per-theme separation is
 // gated by chart-series-distinguishable.test.ts.
-export default function BottleneckChart({ bottlenecks }: BottleneckChartProps) {
+function BottleneckChart({ bottlenecks }: BottleneckChartProps) {
   if (bottlenecks.length === 0) {
     return (
       <EmptyState
@@ -81,3 +82,7 @@ export default function BottleneckChart({ bottlenecks }: BottleneckChartProps) {
     </div>
   );
 }
+
+// Recharts replaces every series' DOM nodes each time the chart renders, even on unchanged data, so
+// memo keeps a sibling Analytics section settling from swapping the paths out under a hover or a read.
+export default memo(BottleneckChart);

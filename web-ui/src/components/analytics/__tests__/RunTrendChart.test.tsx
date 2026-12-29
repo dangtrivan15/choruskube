@@ -6,11 +6,13 @@ import type { RunTrendPoint } from "@/lib/types";
 
 // Records what the chart hands Recharts; happy-dom measures 0, so the real chart draws nothing to read.
 const seen = vi.hoisted(() => ({} as Record<string, Record<string, unknown>>));
+const renders = vi.hoisted(() => ({} as Record<string, number>));
 vi.mock("recharts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("recharts")>();
   const record = (name: string) =>
     function Recorder(props: Record<string, unknown>) {
       seen[name] = props;
+      renders[name] = (renders[name] ?? 0) + 1;
       return <>{props.children as React.ReactNode}</>;
     };
   return { ...actual, ResponsiveContainer: record("ResponsiveContainer"), AreaChart: record("AreaChart"), Tooltip: record("Tooltip") };
@@ -56,5 +58,17 @@ describe("RunTrendChart", () => {
     renderWithProviders(<RunTrendChart points={[makePoint()]} />);
 
     expect(seen.Tooltip.cursor).toEqual({ stroke: "var(--wash-strong)" });
+  });
+
+  it("skips re-rendering Recharts when the parent re-renders with the same points", () => {
+    const points = [makePoint()];
+    const { rerender } = renderWithProviders(<RunTrendChart points={points} />);
+    const before = renders.AreaChart;
+
+    rerender(<RunTrendChart points={points} />);
+    expect(renders.AreaChart).toBe(before);
+
+    rerender(<RunTrendChart points={[...points]} />);
+    expect(renders.AreaChart).toBe(before + 1);
   });
 });

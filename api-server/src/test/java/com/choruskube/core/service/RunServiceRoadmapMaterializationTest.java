@@ -156,8 +156,9 @@ class RunServiceRoadmapMaterializationTest {
                 gateFinalize,
                 null, // runtimeCatalog
                 null, // runtimeCapabilityPreflight
-                null // storyRunTasks
-                );
+                null, // storyRunTasks
+                GateDecisionClaimServices.over(nodeExecutionClaimService),
+                null);
     }
 
     private NodeExecution stubExec() {

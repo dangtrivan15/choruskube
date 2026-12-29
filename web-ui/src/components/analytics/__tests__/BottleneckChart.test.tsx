@@ -6,11 +6,13 @@ import type { BottleneckNode } from "@/lib/types";
 
 // Records what the chart hands Recharts; happy-dom measures 0, so the real chart draws nothing to read.
 const seen = vi.hoisted(() => ({} as Record<string, Record<string, unknown>>));
+const renders = vi.hoisted(() => ({} as Record<string, number>));
 vi.mock("recharts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("recharts")>();
   const record = (name: string) =>
     function Recorder(props: Record<string, unknown>) {
       seen[name] = props;
+      renders[name] = (renders[name] ?? 0) + 1;
       return <>{props.children as React.ReactNode}</>;
     };
   return {
@@ -104,5 +106,17 @@ describe("BottleneckChart", () => {
       expect(tooltip(7200)).toBe("2.0h");
       expect(axis(45)).toBe("45s");
     });
+  });
+
+  it("skips re-rendering Recharts when the parent re-renders with the same bottlenecks", () => {
+    const bottlenecks = [makeBottleneck()];
+    const { rerender } = renderWithProviders(<BottleneckChart bottlenecks={bottlenecks} />);
+    const before = renders.BarChart;
+
+    rerender(<BottleneckChart bottlenecks={bottlenecks} />);
+    expect(renders.BarChart).toBe(before);
+
+    rerender(<BottleneckChart bottlenecks={[...bottlenecks]} />);
+    expect(renders.BarChart).toBe(before + 1);
   });
 });

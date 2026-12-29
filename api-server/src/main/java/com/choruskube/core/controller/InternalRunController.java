@@ -1,5 +1,6 @@
 package com.choruskube.core.controller;
 
+import com.choruskube.core.config.OrchestratorOnlyGuard;
 import com.choruskube.core.dto.*;
 import com.choruskube.core.service.ArtifactResolutionService;
 import com.choruskube.core.service.BranchCleanupService;
@@ -10,6 +11,7 @@ import com.choruskube.core.service.NodePlacementChecker;
 import com.choruskube.core.service.RunPullRequestService;
 import com.choruskube.core.service.StoryRunTaskService;
 import com.fasterxml.jackson.databind.JsonNode;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Optional;
@@ -29,6 +31,7 @@ public class InternalRunController {
     private final InternalRoadmapProposalService roadmapProposalService;
     private final NodeExecutionRepoBaseService repoBaseService;
     private final StoryRunTaskService storyRunTaskService;
+    private final OrchestratorOnlyGuard orchestratorOnly;
 
     public InternalRunController(
             InternalRunService service,
@@ -38,7 +41,8 @@ public class InternalRunController {
             Optional<NodePlacementChecker> placementChecker,
             InternalRoadmapProposalService roadmapProposalService,
             NodeExecutionRepoBaseService repoBaseService,
-            StoryRunTaskService storyRunTaskService) {
+            StoryRunTaskService storyRunTaskService,
+            OrchestratorOnlyGuard orchestratorOnly) {
         this.service = service;
         this.runPullRequestService = runPullRequestService;
         this.artifactResolutionService = artifactResolutionService;
@@ -47,6 +51,7 @@ public class InternalRunController {
         this.roadmapProposalService = roadmapProposalService;
         this.repoBaseService = repoBaseService;
         this.storyRunTaskService = storyRunTaskService;
+        this.orchestratorOnly = orchestratorOnly;
     }
 
     @PostMapping("/{runId}/node-executions")
@@ -56,12 +61,16 @@ public class InternalRunController {
         return service.createNodeExecution(runId, request);
     }
 
+    // Only the orchestrator's write may mark a gate for update intake: a marked gate refuses every
+    // decision its workflow does not admit, so a stray mark would strand the gate's reviewers.
     @PutMapping("/{runId}/node-executions/{nodeExecId}/status")
-    public NodeExecutionResponse updateNodeExecutionStatus(
+    public InternalNodeExecutionStatusResponse updateNodeExecutionStatus(
+            HttpServletRequest httpRequest,
             @PathVariable UUID runId,
             @PathVariable UUID nodeExecId,
             @RequestBody InternalUpdateNodeExecutionRequest request) {
-        return service.updateNodeExecutionStatus(runId, nodeExecId, request);
+        boolean mayMarkIntake = request.requestsUpdateIntake() && orchestratorOnly.admits(httpRequest);
+        return service.updateNodeExecutionStatusFromOrchestrator(runId, nodeExecId, request, mayMarkIntake);
     }
 
     @PutMapping("/{runId}/node-executions/{nodeExecId}/traversed-edges")

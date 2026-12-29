@@ -45,6 +45,9 @@ public class InternalRunControllerTest extends SharedContextTest {
     private NodeExecutionRepository execRepo;
 
     @Autowired
+    private ExecutionLogRepository logRepo;
+
+    @Autowired
     private GraphTemplateRepository graphTemplateRepo;
 
     @Autowired
@@ -127,6 +130,53 @@ public class InternalRunControllerTest extends SharedContextTest {
     }
 
     @Test
+    void createNodeExecution_repeat_answersTheSameRow() throws Exception {
+        Map<String, Object> body = Map.of(
+                "templateNodeId", templateNode.getId().toString(),
+                "graphVersion", 1,
+                "iteration", 1);
+
+        String firstId = mockMvc.perform(post("/internal/runs/" + run.getId() + "/node-executions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String firstIdValue = objectMapper.readTree(firstId).get("id").asText();
+
+        mockMvc.perform(post("/internal/runs/" + run.getId() + "/node-executions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(firstIdValue));
+    }
+
+    @Test
+    void writeExecutionLog_withId_isWrittenOnce() throws Exception {
+        NodeExecution exec = new NodeExecution();
+        exec.setWorkflowRunId(run.getId());
+        exec.setTemplateNodeId(templateNode.getId());
+        exec.setGraphVersion(1);
+        exec = execRepo.save(exec);
+
+        Map<String, Object> body =
+                Map.of("id", UUID.randomUUID().toString(), "level", "info", "message", "Test log message");
+
+        mockMvc.perform(post("/internal/runs/" + run.getId() + "/node-executions/" + exec.getId() + "/logs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/internal/runs/" + run.getId() + "/node-executions/" + exec.getId() + "/logs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isCreated());
+
+        assertThat(logRepo.findByNodeExecutionIdOrderByTimestampAsc(exec.getId()))
+                .hasSize(1);
+    }
+
+    @Test
     void getRunStatus_isMethodNotAllowed() throws Exception {
         // The GET route was removed with the orchestrator reconciler, its only caller; PUT on
         // this path stays, so the method is merely unsupported, not the whole path unmapped.
@@ -177,6 +227,69 @@ public class InternalRunControllerTest extends SharedContextTest {
                         .content(objectMapper.writeValueAsString(body)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("running"));
+    }
+
+    // A gate opened with an update-intake request is marked, so its decisions go by Workflow Update,
+    // and the response confirms it: the workflow admits updates only once it reads the confirmation.
+    @Test
+    void updateNodeExecutionStatus_marksAndConfirmsAGateOpenedForUpdateIntake() throws Exception {
+        NodeExecution exec = newExec();
+
+        Map<String, Object> body =
+                Map.of("status", "awaiting_human", "finalizeMode", "async", "requestsUpdateIntake", true);
+
+        mockMvc.perform(put("/internal/runs/" + run.getId() + "/node-executions/" + exec.getId() + "/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("awaiting_human"))
+                .andExpect(jsonPath("$.id").value(exec.getId().toString()))
+                .andExpect(jsonPath("$.decisionIntakeConfirmed").value(true));
+
+        assertThat(execRepo.findById(exec.getId()).orElseThrow().getDecisionIntake())
+                .isNotNull()
+                .contains("workflow_update");
+    }
+
+    @Test
+    void updateNodeExecutionStatus_leavesAGateUnmarkedWhenIntakeIsNotRequested() throws Exception {
+        NodeExecution exec = newExec();
+
+        Map<String, Object> body = Map.of("status", "awaiting_human", "finalizeMode", "async");
+
+        mockMvc.perform(put("/internal/runs/" + run.getId() + "/node-executions/" + exec.getId() + "/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("awaiting_human"))
+                .andExpect(jsonPath("$.decisionIntakeConfirmed").doesNotExist());
+
+        assertThat(execRepo.findById(exec.getId()).orElseThrow().getDecisionIntake())
+                .isNull();
+    }
+
+    @Test
+    void updateNodeExecutionStatus_refusesIntakeForAStatusThatIsNotAGateOpening() throws Exception {
+        NodeExecution exec = newExec();
+
+        Map<String, Object> body = Map.of("status", "running", "requestsUpdateIntake", true);
+
+        mockMvc.perform(put("/internal/runs/" + run.getId() + "/node-executions/" + exec.getId() + "/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.decisionIntakeConfirmed").value(false));
+
+        assertThat(execRepo.findById(exec.getId()).orElseThrow().getDecisionIntake())
+                .isNull();
+    }
+
+    private NodeExecution newExec() {
+        NodeExecution exec = new NodeExecution();
+        exec.setWorkflowRunId(run.getId());
+        exec.setTemplateNodeId(templateNode.getId());
+        exec.setGraphVersion(1);
+        return execRepo.save(exec);
     }
 
     @Test
