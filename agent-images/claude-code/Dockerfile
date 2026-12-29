@@ -29,7 +29,9 @@ USER root
 # deliberately and re-run scripts/oss-smoke.sh and
 # agent-images/claude-code/test/live/repo-sessions-live.sh. This pin also decides
 # which model the `deep` and `fast` tiers resolve to.
-ARG CLAUDE_CODE_VERSION=2.1.280
+# Not below 2.1.281: before it, a session with telemetry off, as the ENV below makes it, reads
+# a repo's CLAUDE.md only, so a repo that keeps its rules in AGENTS.md would give the agent none.
+ARG CLAUDE_CODE_VERSION=2.1.281
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
 
 # Disable telemetry, update checks, and other non-essential network traffic.

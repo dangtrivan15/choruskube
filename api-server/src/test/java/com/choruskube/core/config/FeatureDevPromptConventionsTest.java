@@ -28,13 +28,13 @@ class FeatureDevPromptConventionsTest {
     @Test
     void implementPromptDefersToRepoConventions() throws Exception {
         assertThat(promptField("IMPLEMENT_PROMPT"))
-                .contains("read that repo's CLAUDE.md")
+                .contains("read that repo's CLAUDE.md or AGENTS.md")
                 .contains("Its conventions override these instructions");
     }
 
     @Test
     void codeReviewPromptDefersToRepoConventions() throws Exception {
-        assertThat(promptField("CODE_REVIEW_PROMPT")).contains("read that repo's CLAUDE.md");
+        assertThat(promptField("CODE_REVIEW_PROMPT")).contains("read that repo's CLAUDE.md or AGENTS.md");
     }
 
     @Test

@@ -545,7 +545,7 @@ claude_rt_reset() {
   for clone in "$@"; do
     clone="${clone%/}"
     [ -d "$clone" ] && [ ! -L "$clone" ] || continue
-    find "$clone" -name .git -prune -o \( -name .claude -o -name CLAUDE.md -o -name CLAUDE.local.md -o -name .mcp.json \) \
+    find "$clone" -name .git -prune -o \( -name .claude -o -name CLAUDE.md -o -name CLAUDE.local.md -o -name AGENTS.md -o -name .mcp.json \) \
       -prune -exec rm -rf {} + || return 1
   done
 }

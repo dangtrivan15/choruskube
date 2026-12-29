@@ -184,7 +184,7 @@ clone has checked out:
 
 - Before reading a file, use Grep to locate the relevant section; then read only that offset range
 - Prefer `output_mode: "files_with_matches"` first, then re-run with `"content"` on matching files only
-- When exploring an unfamiliar codebase, read `CLAUDE.md`, `CONTRIBUTING.md`, and key entry points first — they often contain all architectural context you need
+- When exploring an unfamiliar codebase, read `CLAUDE.md` or `AGENTS.md`, `CONTRIBUTING.md`, and key entry points first — they often contain all architectural context you need
 - Avoid re-reading files you have already read in this session; note key facts and reference them
 - For large files (> 500 lines), always use `offset` + `limit` parameters rather than reading the whole file
 

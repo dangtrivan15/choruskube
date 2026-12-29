@@ -864,8 +864,8 @@ class V1TemplateSeederTest extends SharedContextTest {
     void currentVersionIsSeeded() {
         // Rolling version tripwire: rewrite it and bump the literal whenever CURRENT_VERSION
         // changes, so a template edit that forgets the bump cannot ship silently.
-        assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(59);
-        assertThat(templateRepo.findByGraphIdAndVersion(GraphIds.FEATURE_DEVELOPMENT, 59))
+        assertThat(BaseFeatureDevSeeder.CURRENT_VERSION).isEqualTo(60);
+        assertThat(templateRepo.findByGraphIdAndVersion(GraphIds.FEATURE_DEVELOPMENT, 60))
                 .isPresent();
         for (String gate : List.of("approve_spec_and_plan", "final_approval", "supervisor")) {
             assertThat(timeoutSecondsFor(gate)).as(gate).isEqualTo(604800);

@@ -116,7 +116,7 @@ for a in 'ARG AGENT_BASE_IMAGE=registry.choruskube.com/agent-base:latest' 'ARG A
   n_arg="$(grep -n -x -F "$a" "$CC_DF" | head -1 | cut -d: -f1 || true)"
   [ -n "$n_arg" ] && [ -n "$first_from" ] && [ "$n_arg" -lt "$first_from" ] && ok "$a precedes the first FROM" || fail "$a before FROM"
 done
-in_stage "$CC_DF" claude-code-base 'ARG CLAUDE_CODE_VERSION=2.1.280' && ok "CLAUDE_CODE_VERSION pinned in claude-code-base" || fail "CLAUDE_CODE_VERSION pin"
+in_stage "$CC_DF" claude-code-base 'ARG CLAUDE_CODE_VERSION=2.1.281' && ok "CLAUDE_CODE_VERSION pinned in claude-code-base" || fail "CLAUDE_CODE_VERSION pin"
 n_env="$(stage "$CC_DF" claude-code-base | grep -c '^ENV CLAUDE_CODE_' || true)"
 [ "$n_env" = 4 ] && ok "4 ENV CLAUDE_CODE_* lines in claude-code-base" || fail "ENV CLAUDE_CODE_* count $n_env"
 in_stage "$CC_DF" claude-code-base 'COPY --chown=agent:agent skills/ /home/agent/.claude/skills/' && ok "skills copied by claude-code-base" || fail "skills copy"
