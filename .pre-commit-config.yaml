@@ -13,3 +13,21 @@ repos:
         pass_filenames: false
         always_run: true
         stages: [pre-commit, pre-merge-commit]
+  - repo: local
+    hooks:
+      # Over 24,000 bytes Antigravity drops AGENTS.md's last rules (Codex budgets 32 KiB combined), and
+      # any CLAUDE.md, CLAUDE.local.md or .claude/CLAUDE.md in the tree or above it switches Claude Code's
+      # AGENTS.md reading off.
+      - id: agents-md
+        name: AGENTS.md fits its budget and nothing shadows it
+        entry: scripts/check-agents-md.sh
+        language: script
+        pass_filenames: false
+        always_run: true
+      # Sandbox test (throwaway repo and home) for that guard.
+      - id: agents-md-test
+        name: Test the AGENTS.md guard
+        entry: scripts/test/test-check-agents-md.sh
+        language: script
+        pass_filenames: false
+        files: ^scripts/(check-agents-md|test/test-check-agents-md)\.sh$
