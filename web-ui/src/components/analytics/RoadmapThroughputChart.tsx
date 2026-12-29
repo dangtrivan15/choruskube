@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   ResponsiveContainer,
   BarChart,
@@ -19,7 +20,7 @@ const { done } = CHART_SERIES_STYLES.roadmapThroughput;
 
 // Series color comes from @/lib/chartSeriesStyles, so its contrast is gated by
 // chart-series-distinguishable.test.ts.
-export default function RoadmapThroughputChart({ points }: RoadmapThroughputChartProps) {
+function RoadmapThroughputChart({ points }: RoadmapThroughputChartProps) {
   if (points.length === 0) {
     return (
       <EmptyState
@@ -58,3 +59,7 @@ export default function RoadmapThroughputChart({ points }: RoadmapThroughputChar
     </div>
   );
 }
+
+// Recharts replaces every series' DOM nodes each time the chart renders, even on unchanged data, so
+// memo keeps a sibling Analytics section settling from swapping the paths out under a hover or a read.
+export default memo(RoadmapThroughputChart);

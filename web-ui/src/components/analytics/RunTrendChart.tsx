@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   ResponsiveContainer,
   AreaChart,
@@ -24,7 +25,7 @@ interface RunTrendChartProps {
 
 const { completed, failed, total } = CHART_SERIES_STYLES.runTrend;
 
-export default function RunTrendChart({ points }: RunTrendChartProps) {
+function RunTrendChart({ points }: RunTrendChartProps) {
   if (points.length === 0) {
     return (
       <EmptyState
@@ -102,3 +103,7 @@ export default function RunTrendChart({ points }: RunTrendChartProps) {
     </div>
   );
 }
+
+// Recharts replaces every series' DOM nodes each time the chart renders, even on unchanged data, so
+// memo keeps a sibling Analytics section settling from swapping the paths out under a hover or a read.
+export default memo(RunTrendChart);
