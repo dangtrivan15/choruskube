@@ -101,6 +101,7 @@ When running inside a ChorusKube agent container, the filesystem is:
 
 - Read the node's configuration from `$CHORUSKUBE_CONFIG` when it is set, else `/workspace/config.json`: run context such as `run_id`, `node_execution_id`, `prompt`, `system_prompt`
 - A pod may serve several nodes of one run in turn. Between nodes, `$HOME` outside the download caches, `/workspace/in`, `/workspace/out` and the clones are reset, the agent's own files in `/tmp` are removed, and `/workspace/config.json` stays the first node's. Ignored files in a clone survive, as caches
+- A commit runs only the image's own git hooks (`core.hooksPath` in the image's `~/.gitconfig`), never a clone's `.git/hooks`: run a repo's own checks yourself before committing
 - Write outputs to `/workspace/out/` — they are automatically uploaded to object storage
 - The run log at `/workspace/in/run_log.md` contains all prior node results
 - The agent's working directory is `/workspace/repo`. In a multi-repo run that is the *parent* of the clones, not a git repository — use absolute paths and `cd` into a repo before running git commands
@@ -119,6 +120,7 @@ The Claude runtime passes every clone to Claude Code as a working directory (`--
 | `.claude/agents/<name>.md` | Registered as a subagent |
 
 - Repo-specific agent guidance belongs in the repo, not in the agent image — that is how it reaches only the repos it applies to
+- A repo whose index has a root `AGENTS.md` and that tracks no `CLAUDE.md` or `CLAUDE.local.md` keeps its rules there, so the image's pre-commit hook (`agent-images/claude-code/git-hooks/pre-commit`) refuses an agent commit that adds either at any depth; the failure safety net's commit leaves such a file out instead
 - Only generic, repo-agnostic skills are baked into the image at `agent-images/claude-code/skills/`
 - Claude Code does **not** descend into subdirectories of the working directory on its own; a repo is discovered only because the Claude runtime names it explicitly
 - Loading `CLAUDE.md` from an added directory requires `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` (set in the agent Dockerfile); skills and subagents are discovered without it

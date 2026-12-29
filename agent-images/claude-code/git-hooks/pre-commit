@@ -1,0 +1,65 @@
+#!/bin/bash
+# pre-commit — runs for every commit the agent makes in the pod: the image's ~/.gitconfig names this
+# directory as core.hooksPath (agent-images/claude-code/Dockerfile), and a clone's own hooks never run.
+#
+# Claude Code reads a repo's AGENTS.md only while no CLAUDE.md, CLAUDE.local.md or .claude/CLAUDE.md
+# exists in its working directory or a parent. So in a repo whose index has a root AGENTS.md and whose
+# HEAD tracks no file of those names, a commit that adds one at any depth is refused. Modifying or
+# deleting one, and anything in a repo that already tracks one, is allowed.
+#
+# With CHORUSKUBE_SAFETY_COMMIT=1, set by the driver's failure safety net, the file is unstaged with a
+# warning instead, so the rest of the work is still committed; git reads the index again after this
+# hook. When nothing else is staged the hook fails, or git would make an empty commit.
+set -euo pipefail
+
+# An inherited pathspec mode would read the globs below literally, and nothing would match.
+unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+SHADOW_SPECS=(':(glob)**/CLAUDE.md' ':(glob)**/CLAUDE.local.md')
+
+# shadows <git diff command>: each path the command lists, one per line, that is named like a shadow file.
+shadows() {
+  local listed path
+  listed=$("$@" -z -- "${SHADOW_SPECS[@]}" | tr '\0' '\n') || return 1
+  while IFS= read -r path; do
+    case "${path##*/}" in CLAUDE.md | CLAUDE.local.md) printf '%s\n' "$path" ;; esac
+  done <<< "$listed"
+}
+
+EMPTY_TREE=$(git hash-object -t tree /dev/null)
+BASE=$(git rev-parse -q --verify HEAD) || BASE=$EMPTY_TREE
+
+ADDED=$(shadows git diff-index --cached --name-only --no-renames --diff-filter=A "$BASE")
+[ -n "$ADDED" ] || exit 0
+[ "$(git ls-files --cached --full-name -- ':(top,literal)AGENTS.md')" = AGENTS.md ] || exit 0
+
+# A merge's other parents count as already tracked, as they do in a clean merge, which runs no pre-commit.
+PARENTS=("$BASE")
+MERGE_HEAD_FILE=$(git rev-parse --git-path MERGE_HEAD)
+if [ -f "$MERGE_HEAD_FILE" ]; then
+  while read -r sha _; do
+    [ -n "$sha" ] && PARENTS+=("$sha")
+  done < "$MERGE_HEAD_FILE"
+fi
+for parent in "${PARENTS[@]}"; do
+  [ "$parent" != "$EMPTY_TREE" ] || continue
+  [ -z "$(shadows git diff-tree -r --name-only --no-renames "$EMPTY_TREE" "$parent")" ] || exit 0
+done
+
+NAMES=$(printf '%s\n' "$ADDED" | paste -sd ',' - | sed 's/,/, /g')
+WHY="this repo keeps its agent rules in AGENTS.md, which Claude Code stops reading once a CLAUDE.md or CLAUDE.local.md exists"
+
+if [ "${CHORUSKUBE_SAFETY_COMMIT:-}" != 1 ]; then
+  echo "pre-commit: refusing to add $NAMES" >&2
+  echo "pre-commit: $WHY; put the content in AGENTS.md (or a nested AGENTS.md) instead." >&2
+  exit 1
+fi
+
+while IFS= read -r path; do
+  # --cached never touches the working tree; -f lets it drop a staged copy that differs from the file.
+  GIT_LITERAL_PATHSPECS=1 git rm --cached -f -q -- "$path"
+done <<< "$ADDED"
+echo "pre-commit: left $NAMES out of this commit: $WHY." >&2
+if git diff-index --cached --quiet "$BASE"; then
+  echo "pre-commit: nothing else is staged, so there is nothing to commit." >&2
+  exit 1
+fi

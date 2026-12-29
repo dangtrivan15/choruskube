@@ -250,7 +250,10 @@ results to `out/`; downstream nodes receive them in their `in/`. A container may
 several nodes of its run in turn. Its `config.json` stays the first node's, so a node reads
 its own from `$CHORUSKUBE_CONFIG` when that is set, and between nodes `in/`, `out/`,
 `worktrees/`, `$HOME` apart from its download caches, and each repo but its git-ignored files
-are reset.
+are reset. A commit in the container runs the image's own pre-commit hook,
+[agent-images/claude-code/git-hooks/pre-commit](agent-images/claude-code/git-hooks/pre-commit), never a
+clone's `.git/hooks`: in a repo that keeps its agent rules only in `AGENTS.md`, it refuses a commit
+that adds a `CLAUDE.md`, which would stop Claude Code reading them.
 
 ### Who the presigned URL is signed for
 

@@ -1267,11 +1267,17 @@ preserve_repo_work() {
 
     if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
       git add -A >/dev/null 2>&1
-      git commit -q \
+      # Told it is the safety net, an image's pre-commit hook unstages a file it would refuse, warning on
+      # stderr, and fails the commit if that leaves nothing staged: work staged before and gone after was
+      # left out on purpose, while nothing staged at all means the add failed.
+      if git diff --cached --quiet 2>/dev/null; then
+        echo "WARNING: could not commit pending changes in $repo_name" >&2
+      elif ! CHORUSKUBE_SAFETY_COMMIT=1 git commit -q \
         -m "WIP: agent work preserved after node failure" \
         -m "Committed by the agent entrypoint so a retry starts from the work already done. Run $RUN_ID, node execution $NODE_EXECUTION_ID." \
-        >/dev/null 2>&1 \
-        || echo "WARNING: could not commit pending changes in $repo_name" >&2
+        >/dev/null; then
+        git diff --cached --quiet 2>/dev/null || echo "WARNING: could not commit pending changes in $repo_name" >&2
+      fi
     fi
 
     local head_sha remote_sha
