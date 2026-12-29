@@ -211,4 +211,6 @@ The `-s` flag adds a `Signed-off-by: Your Name <your@email>` line. Commits
 without a sign-off will not be accepted.
 
 Run `pre-commit install` once per clone to enable the commit hooks, which stop
-a misnamed or duplicate [decision record](docs/decisions/README.md#files).
+a misnamed or duplicate [decision record](docs/decisions/README.md#files), and an
+`AGENTS.md` over its size budget or switched off by a `CLAUDE.md` (see
+[the decision](docs/decisions/2026-12-29---02-agents-md-is-the-only-instruction-file.md)).
