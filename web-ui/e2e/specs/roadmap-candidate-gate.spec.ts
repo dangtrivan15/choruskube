@@ -53,7 +53,7 @@ test.describe("Roadmap Provisioner candidate gate", () => {
     const template = await api.getTemplateByName("e2e-roadmap-candidate-gate");
     // Materialization resolves software_project_id from the run's inputs (see
     // InternalRunService.resolveSoftwareProjectIdFromRun) — a real Roadmap Provisioner
-    // run always supplies one (CLAUDE.md: "git_repo_id is a run input, not a template
+    // run always supplies one (AGENTS.md: "git_repo_id is a run input, not a template
     // field"). Without it, DefaultRoadmapCandidateMaterializer silently skips the
     // candidate (caught, logged, and rolled into the "N skipped" count) and the run
     // still completes through the gate's `approved` end edge, so this must be supplied here or
