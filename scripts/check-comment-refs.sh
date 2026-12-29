@@ -117,7 +117,7 @@ if [ -n "$hits" ]; then
     printf '%s\n' "$hits"
     echo
     echo "A comment states its constraint; it does not cite a run's spec by ordinal."
-    echo "See CLAUDE.md -> Code Comments."
+    echo "See AGENTS.md -> Code Comments."
   } >&2
   exit 1
 fi
