@@ -1,0 +1,21 @@
+name: AGENTS.md guard
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  agents-md:
+    # A commit made where this repo's pre-commit hook isn't installed (agent pods, fresh clones)
+    # meets the guard only here.
+    name: AGENTS.md fits its budget and nothing shadows it
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/check-agents-md.sh
+      - run: scripts/test/test-check-agents-md.sh
