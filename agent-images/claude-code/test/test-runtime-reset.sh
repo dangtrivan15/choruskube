@@ -79,6 +79,7 @@ echo '{"hooks":{}}' > "$CL/.claude/settings.local.json"
 echo agent > "$CL/sub/.claude/agents/a.md"
 echo rules > "$CL/CLAUDE.md"
 echo local > "$CL/sub/CLAUDE.local.md"
+echo rules > "$CL/sub/AGENTS.md"
 echo '{"mcpServers":{}}' > "$CL/.mcp.json"
 echo rules > "$CL/.git/CLAUDE.md"
 echo git > "$CL/.git/.claude/x"
@@ -92,11 +93,11 @@ echo rules > "$CL2/CLAUDE.md"
 RC=0; HOME="$TESTDIR/h3" CLAUDE_RT_STATE="$TESTDIR/st3" bash "$CLAUDE" reset "$CL/" "$CL2" "$TESTDIR/no-such-clone" >/dev/null 2>&1 || RC=$?
 [ "$RC" = 0 ] && ok "claude reset with clone paths exits 0" || fail "claude reset with clone paths ($RC)"
 LEFT=""
-for f in .claude sub/.claude CLAUDE.md sub/CLAUDE.local.md .mcp.json linked/.claude; do
+for f in .claude sub/.claude CLAUDE.md sub/CLAUDE.local.md sub/AGENTS.md .mcp.json linked/.claude; do
   { [ -e "$CL/$f" ] || [ -L "$CL/$f" ]; } && LEFT="$LEFT $f"
 done
 [ -e "$CL2/CLAUDE.md" ] && LEFT="$LEFT clone2/CLAUDE.md"
-[ -z "$LEFT" ] && ok "every .claude dir, CLAUDE.md, CLAUDE.local.md and .mcp.json in each clone is gone" \
+[ -z "$LEFT" ] && ok "every .claude dir, CLAUDE.md, CLAUDE.local.md, AGENTS.md and .mcp.json in each clone is gone" \
   || fail "clone-local Claude config left:$LEFT"
 [ -f "$CL/src/main.go" ] && [ -f "$CL/README.md" ] && ok "the clone's other files stay" || fail "the clone's other files stay"
 [ -f "$CL/.git/CLAUDE.md" ] && [ -f "$CL/.git/.claude/x" ] && ok "nothing under .git is touched" || fail "nothing under .git is touched"

@@ -75,8 +75,8 @@ public class BaseFeatureDevSeeder implements ApplicationRunner {
     // fast) instead of a vendor model name.
     // v59: every edge declares its kind; the Supervisor's escalate and route edges are stored rows; Final Approval's
     // approval reaches End.
-    // v60: Implement and Code Review send the agent to a repo's CLAUDE.md or AGENTS.md, since a repo
-    // may keep its rules in either.
+    // v60: Implement and Code Review send the agent to a repo's instruction file by either of its two
+    // names, since a repo may keep its rules under either.
     static final int CURRENT_VERSION = 60;
 
     private static final String TEMPLATE_NAME = "Feature Development";
