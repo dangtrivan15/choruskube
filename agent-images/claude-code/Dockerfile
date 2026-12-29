@@ -17,6 +17,10 @@ COPY --chmod=0755 agent-runtime-claude-code /usr/local/bin/agent-runtime-claude-
 # points mcp.json and the system prompt at these paths.
 COPY repo-session/ /usr/local/lib/choruskube/repo-session/
 
+# The agent's core.hooksPath, set in claude-code-base. The driver's own clone, checkout, rebase and fetch
+# run this directory's hooks too: only pre-commit, which none of them runs, may live here.
+COPY --chmod=0755 git-hooks/pre-commit /usr/local/lib/choruskube/git-hooks/pre-commit
+
 FROM ${AGENT_BASE_IMAGE} AS claude-code-base
 
 USER root
@@ -57,6 +61,11 @@ ENV CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1
 # chown -R ensures directories (not just files) are writable by uid 1000 at runtime.
 RUN mkdir -p /home/agent/.claude/skills \
     && chown -R agent:agent /home/agent/.claude
+
+# Every agent commit runs git-hooks/pre-commit, which claude-code-files ships. In the image's $HOME, so
+# the session loop's snapshot restores it for every node; /etc/gitconfig would also reach root's git.
+RUN git config --file /home/agent/.gitconfig core.hooksPath /usr/local/lib/choruskube/git-hooks \
+    && chown agent:agent /home/agent/.gitconfig
 
 # Generic, repo-agnostic skills. Repo-specific skills ship in each repo's own
 # .claude/skills/ and are discovered from the workspace clones at runtime.

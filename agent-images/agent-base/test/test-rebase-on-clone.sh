@@ -698,6 +698,26 @@ PATH="$TESTDIR/racer23:$PATH" step3_single "$C23" "file://$TESTDIR/warm-guard.gi
   && ok "an untracked file left after the reset's clean fails its ls-files guard, and the clone is made afresh" \
   || fail "ls-files guard: raced=$([ -e "$TESTDIR/racer23/raced" ] && echo yes || echo no), late.txt=$([ -e "$C23/repo/late.txt" ] && echo kept || echo gone) ($RC_OUT)"
 
+# --- Test 24: a global core.hooksPath, as an agent image may set, runs no hook in reset_clone ---
+MARK24="$TESTDIR/ran24"
+mkdir -p "$TESTDIR/hooks24"
+for h in pre-commit post-commit post-checkout post-merge post-rewrite reference-transaction post-index-change pre-auto-gc; do
+  printf '#!/bin/bash\necho %s >> "%s"\n' "$h" "$MARK24" > "$TESTDIR/hooks24/$h"
+  chmod +x "$TESTDIR/hooks24/$h"
+done
+rc_origin warm-global-hooks main
+C24="$TESTDIR/case24"
+step3_single "$C24" "file://$TESTDIR/warm-global-hooks.git" ""
+leave_leftovers "$C24/repo"
+rc_commit warm-global-hooks main f.txt moved
+git config --global core.hooksPath "$TESTDIR/hooks24"
+step3_single "$C24" "file://$TESTDIR/warm-global-hooks.git" ""
+git config --global --unset core.hooksPath
+[ "$RC_RC" -eq 0 ] && ! grep -q '^Cloning ' <<< "$RC_OUT" && [ "$(cat "$C24/repo/f.txt")" = moved ] \
+  && ok "a global core.hooksPath: the reset still brings the clone to origin" || fail "global hooksPath reset ($RC_OUT)"
+[ ! -e "$MARK24" ] && ok "a global core.hooksPath: reset_clone's git runs none of its hooks" \
+  || fail "reset_clone ran global hooks: $(tr '\n' ' ' < "$MARK24")"
+
 # --- Summary ---
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

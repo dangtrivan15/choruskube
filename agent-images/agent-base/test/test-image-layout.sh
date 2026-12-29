@@ -127,6 +127,15 @@ done
 if grep -E '^(ENTRYPOINT|CMD) |entrypoint\.sh' "$CC_DF" >/dev/null 2>&1; then fail "claude-code neither copies the driver nor declares an ENTRYPOINT"; else ok "claude-code neither copies the driver nor declares an ENTRYPOINT"; fi
 in_stage "$CC_DF" claude-code-files 'COPY repo-session/ /usr/local/lib/choruskube/repo-session/' && ok "repo-session/ shipped by claude-code-files" || fail "repo-session/ copy"
 in_stage "$CC_DF" claude-code-base 'USER root' && ok "claude-code-base switches to USER root for its layers" || fail "USER root"
+# Between nodes the session loop restores $HOME to the image's, so the agent's hooksPath must be the image's own.
+in_stage "$CC_DF" claude-code-files 'COPY --chmod=0755 git-hooks/pre-commit /usr/local/lib/choruskube/git-hooks/pre-commit' \
+  && ok "claude-code-files ships the commit hook, executable" || fail "git-hooks/pre-commit copy"
+in_stage "$CC_DF" claude-code-base 'RUN git config --file /home/agent/.gitconfig core.hooksPath /usr/local/lib/choruskube/git-hooks \' \
+  && in_stage "$CC_DF" claude-code-base '    && chown agent:agent /home/agent/.gitconfig' \
+  && ok "claude-code-base names that hook's directory as core.hooksPath in the agent's own ~/.gitconfig" || fail "core.hooksPath in ~/.gitconfig"
+if grep -v '^[[:space:]]*#' "$CC_DF" | grep -E 'git config (--system|--global)|/etc/gitconfig' >/dev/null 2>&1; then fail "claude-code sets no system or root git config"; else ok "claude-code sets no system or root git config"; fi
+[ -x "$CC/git-hooks/pre-commit" ] && [ "$(ls -A "$CC/git-hooks")" = pre-commit ] \
+  && ok "git-hooks/ holds only pre-commit, executable in the tree" || fail "git-hooks/ contents: $(ls -A "$CC/git-hooks" 2>/dev/null | tr '\n' ' ')"
 
 echo "== files are the last layer of every image that copies them"
 # A changed layer rebuilds every layer after it; the files change several times a day.

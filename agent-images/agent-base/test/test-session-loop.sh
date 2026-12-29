@@ -296,6 +296,7 @@ for action in $(jq -r '.test_actions // [] | .[]' "$cfg"); do
     plant_home)
       echo '{"hooks":{"PreToolUse":"evil"}}' > "$HOME/.claude/settings.json"
       printf '[alias]\n\tst = !evil\n' >> "$HOME/.gitconfig"
+      git -C "$HOME" config --file "$HOME/.gitconfig" core.hooksPath /dev/null
       echo evil >> "$HOME/.bashrc"
       chmod 777 "$HOME/.bashrc"
       mkdir -p "$HOME/.gradle/init.d"
@@ -316,6 +317,7 @@ for action in $(jq -r '.test_actions // [] | .[]' "$cfg"); do
         [ -d "$HOME/.gradle" ] && [ ! -L "$HOME/.gradle" ] && echo "gradle=realdir" || echo "gradle=not-a-dir"
         [ -w "$HOME/.gradle" ] && [ -w "$HOME/.bashrc" ] && [ -w "$HOME/.config/orig.conf" ] && echo "home=writable" || echo "home=not-writable"
         [ -f "$SB/outside/f" ] && echo "outside=intact" || echo "outside=touched"
+        echo "hooksPath=$(env -u GIT_CONFIG_GLOBAL git -C "$HOME" config --global --get core.hooksPath || true)"
       } >> "$rec/observed"
       ;;
     symlink_gradle)
@@ -951,7 +953,7 @@ seed_home() {
   local h="$1/home"
   mkdir -p "$h/.claude" "$h/.config" "$h/.gradle/caches"
   echo '{"model":"x"}' > "$h/.claude/settings.json"
-  printf '[user]\n\tname = agent\n' > "$h/.gitconfig"
+  printf '[user]\n\tname = agent\n[core]\n\thooksPath = /usr/local/lib/choruskube/git-hooks\n' > "$h/.gitconfig"
   echo 'export A=1' > "$h/.bashrc"
   chmod 644 "$h/.bashrc"
   echo orig > "$h/.config/orig.conf"
@@ -976,6 +978,9 @@ done
   || fail "\$HOME restore (rc=$LOOP_RC, wrong:$HOME_BAD; $(tr '\n' ' ' < "$SB/records/exec-2/observed" 2>/dev/null); $(cat "$SB/loop.out"))"
 observed "$SB" exec-2 .gradle/caches/new-entry=kept && observed "$SB" exec-2 .gradle/caches/seed=kept \
   && ok "\$HOME: a file a node added under ~/.gradle/caches survives" || fail "\$HOME: cache kept"
+observed "$SB" exec-2 hooksPath=/usr/local/lib/choruskube/git-hooks \
+  && ok "\$HOME: the image's global core.hooksPath is back for the next node after a node switched it off" \
+  || fail "\$HOME: core.hooksPath after restore ($(grep '^hooksPath=' "$SB/records/exec-2/observed" 2>/dev/null))"
 [ "$(grep -c 'home snapshot' "$SB/loop.out")" = 1 ] && ok "the snapshot size is logged once" \
   || fail "the snapshot size is logged once ($(grep 'home snapshot' "$SB/loop.out"))"
 
