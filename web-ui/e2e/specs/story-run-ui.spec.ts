@@ -78,6 +78,42 @@ test.describe("Story run UI", () => {
       await expect(runMonitorPage.gateStoryTaskDeletions).not.toContainText(
         keep.title,
       );
+      // The mock plan's maps.json reaches the gate as the ArchCanvas box, an overview in the panel,
+      // and stays out of the artifact list.
+      const oneBoxCard = page.getByText("Only one ArchCanvas per page in this version");
+      const inlineChanges = runMonitorPage.architectureBox.getByTestId("change-list");
+      await expect(inlineChanges).toContainText("Changes (3)", { timeout: 60_000 });
+      await expect(
+        runMonitorPage.artifactListItems.filter({ hasText: "plan/plan.md" }),
+      ).toHaveCount(1);
+      await expect(
+        runMonitorPage.artifactListItems.filter({ hasText: "maps.json" }),
+      ).toHaveCount(0);
+      // The walk needs the large view: the box covers its canvas with a step's details when narrow.
+      await page
+        .getByRole("button", { name: "Expand architecture changes" })
+        .click();
+      const largeChanges = runMonitorPage.architectureDialog.getByTestId("change-list");
+      await expect(largeChanges).toContainText("Changes (3)", { timeout: 60_000 });
+      await runMonitorPage.architectureDialog
+        .getByRole("button", { name: "Next change" })
+        .click();
+      await expect(
+        largeChanges.getByText("① reads repeat, so a cache answers them before the API"),
+      ).toBeVisible();
+      // Picking the other repo remounts the one box with that repo's copies.
+      await runMonitorPage.architectureDialog
+        .getByTestId("architecture-repo-picker")
+        .click();
+      await page.getByTestId("architecture-repo-option-mock-frontend").click();
+      await expect(largeChanges).toContainText("Changes (1)", { timeout: 60_000 });
+      // Closing gives the box back to the panel, never holding two.
+      await runMonitorPage.architectureDialog
+        .locator('[data-slot="dialog-close"]')
+        .click();
+      await expect(runMonitorPage.architectureDialog).toBeHidden();
+      await expect(inlineChanges).toContainText("Changes (1)", { timeout: 60_000 });
+      await expect(oneBoxCard).toHaveCount(0);
       await runMonitorPage.approveGate();
 
       await api.waitForNodeStatus(runId, "build", ["completed"], 300_000);

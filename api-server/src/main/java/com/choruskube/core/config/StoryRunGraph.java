@@ -43,7 +43,8 @@ public final class StoryRunGraph {
     private static final String PLAN_OUTPUTS = "{\"files\":["
             + "{\"name\":\"plan.md\",\"required\":true,\"description\":\"The Story's approach and its Tasks in build order, for the human who approves it\"},"
             + "{\"name\":\"story_tasks.json\",\"required\":true,\"description\":\"The existing Tasks the plan keeps, and those it drops with each one's reason\"},"
-            + "{\"name\":\"roadmap_candidates.json\",\"required\":false,\"description\":\"New Tasks and other roadmap changes for Approve Plan (only when something is proposed)\"}]}";
+            + "{\"name\":\"roadmap_candidates.json\",\"required\":false,\"description\":\"New Tasks and other roadmap changes for Approve Plan (only when something is proposed)\"},"
+            + "{\"name\":\"maps.json\",\"required\":false,\"description\":\"Each repo's architecture map before and after the plan, with a note per change (only when the plan changes a repo's map)\"}]}";
 
     private static final String BUILD_OUTPUTS = "{\"files\":["
             + "{\"name\":\"summary.md\",\"required\":true,\"description\":\"Per repo, what changed and each Task with its commit\"},"
@@ -99,12 +100,14 @@ public final class StoryRunGraph {
             + "{\"template_node_label\":\"" + PLAN + "\",\"artifacts\":["
             + "{\"name\":\"plan.md\",\"description\":\"The plan to approve\",\"required\":true},"
             + "{\"name\":\"story_tasks.json\",\"description\":\"The existing Tasks the plan keeps and drops; approval deletes the dropped ones\",\"required\":true},"
-            + "{\"name\":\"roadmap_candidates.json\",\"description\":\"Proposed new Tasks and roadmap changes (optional)\",\"required\":false}]}]";
+            + "{\"name\":\"roadmap_candidates.json\",\"description\":\"Proposed new Tasks and roadmap changes (optional)\",\"required\":false},"
+            + "{\"name\":\"maps.json\",\"description\":\"The architecture maps the approver walks (optional)\",\"required\":false}]}]";
 
     private static final String BUILD_INPUTS = "["
             + "{\"template_node_label\":\"" + PLAN + "\",\"artifacts\":["
             + "{\"name\":\"plan.md\",\"description\":\"The approved plan\",\"required\":true},"
-            + "{\"name\":\"story_tasks.json\",\"description\":\"The existing Tasks the approved plan keeps and drops\",\"required\":true}]},"
+            + "{\"name\":\"story_tasks.json\",\"description\":\"The existing Tasks the approved plan keeps and drops\",\"required\":true},"
+            + "{\"name\":\"maps.json\",\"description\":\"The map change to apply on each repo's story branch (optional)\",\"required\":false}]},"
             + "{\"template_node_label\":\"" + BUILD + "\",\"artifacts\":["
             + "{\"name\":\"summary.md\",\"description\":\"Prior pass's summary (only present if iteration > 1)\",\"required\":false},"
             + "{\"name\":\"roadmap_candidates.json\",\"description\":\"Prior pass's roadmap proposal (only present if one was proposed)\",\"required\":false}]},"

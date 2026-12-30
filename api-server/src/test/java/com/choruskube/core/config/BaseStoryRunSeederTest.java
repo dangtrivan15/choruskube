@@ -65,11 +65,11 @@ class BaseStoryRunSeederTest extends SharedContextTest {
                 .orElseThrow();
     }
 
-    // What VERSION 2 seeds: its prompts, node configs, input specs and graph. A stored version is
+    // What VERSION 3 seeds: its prompts, node configs, input specs and graph. A stored version is
     // never re-seeded, so a change here without a bump leaves existing databases on the old
     // template: bump VERSION and update both pins together.
-    private static final int PINNED_VERSION = 2;
-    private static final String PINNED_SHA256 = "863e0869990ee9ad2d4b9d168e44de797d809c9b92658d502d2737fdcf15cfd1";
+    private static final int PINNED_VERSION = 3;
+    private static final String PINNED_SHA256 = "2716623ecf1f3f2427f8297c9540b5ddc92614e8ed3be5382c167b5630dcfbb8";
 
     @Test
     void versionTripwire() throws Exception {
@@ -160,7 +160,8 @@ class BaseStoryRunSeederTest extends SharedContextTest {
                 .containsExactlyInAnyOrderEntriesOf(Map.of(
                         "plan.md", true,
                         "story_tasks.json", true,
-                        "roadmap_candidates.json", false));
+                        "roadmap_candidates.json", false,
+                        "maps.json", false));
         assertThat(outputsOf(StoryRunGraph.BUILD))
                 .containsExactlyInAnyOrderEntriesOf(Map.of("summary.md", true, "roadmap_candidates.json", false));
         assertThat(outputsOf(StoryRunGraph.REVIEW))
@@ -174,11 +175,13 @@ class BaseStoryRunSeederTest extends SharedContextTest {
                 .containsExactlyInAnyOrder(
                         "plan/plan.md", "plan/story_tasks.json", "build/summary.md", "review/review.md");
         assertThat(inputsOf(nodes.get(StoryRunGraph.APPROVE_PLAN)))
-                .containsExactlyInAnyOrder("plan/plan.md*", "plan/story_tasks.json*", "plan/roadmap_candidates.json");
+                .containsExactlyInAnyOrder(
+                        "plan/plan.md*", "plan/story_tasks.json*", "plan/roadmap_candidates.json", "plan/maps.json");
         assertThat(inputsOf(nodes.get(StoryRunGraph.BUILD)))
                 .containsExactlyInAnyOrder(
                         "plan/plan.md*",
                         "plan/story_tasks.json*",
+                        "plan/maps.json",
                         "build/summary.md",
                         "build/roadmap_candidates.json",
                         "review/review.md",

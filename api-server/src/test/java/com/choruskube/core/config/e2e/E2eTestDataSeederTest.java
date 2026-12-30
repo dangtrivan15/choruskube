@@ -99,7 +99,9 @@ class E2eTestDataSeederTest extends SharedContextTest {
                 production,
                 Map.of(
                         StoryRunGraph.PLAN, MOCK + " story_plan --story-id {run.story_id} --epic-id {run.epic_id}",
-                        StoryRunGraph.BUILD, MOCK + " story_build --probe-check --expect-input plan/plan.md",
+                        StoryRunGraph.BUILD,
+                                MOCK
+                                        + " story_build --probe-check --expect-input plan/plan.md --expect-input plan/maps.json",
                         StoryRunGraph.REVIEW, MOCK + " story_review --expect-input build/summary.md"));
         assertRunsOnlyTheMockRuntimeAndValidates(copy);
     }

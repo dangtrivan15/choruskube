@@ -25,6 +25,7 @@ import EscalationGatePanel from "@/components/runs/EscalationGatePanel";
 import StoryTaskDeletionList from "@/components/runs/StoryTaskDeletionList";
 import OutsideWaitsConfirmDialog from "@/components/runs/OutsideWaitsConfirmDialog";
 import { useOutsideWaitConfirmation } from "@/hooks/useOutsideWaitConfirmation";
+import { usePlanMapsWritten } from "@/hooks/usePlanMaps";
 import StoryTaskBlockerCallout from "@/components/runs/StoryTaskBlockerCallout";
 import { useRefetchOnRoadmapEvents } from "@/hooks/useStoryRuns";
 import PageHeader from "@/components/layout/PageHeader";
@@ -97,6 +98,20 @@ export default function ApprovalsPage() {
         ))}
       </PagedList>
     </PageShell>
+  );
+}
+
+/** This page lists many gates, and the ArchCanvas box allows one per page, so the maps open on the run. */
+function ArchitectureHint({ runId, groups }: { runId: string; groups: PendingGateResponse["requiredArtifacts"] }) {
+  const { written } = usePlanMapsWritten(runId, groups);
+  if (!written) return null;
+  return (
+    <p data-testid="gate-card-architecture-hint" className="text-sm text-muted-foreground">
+      This plan includes architecture maps.{" "}
+      <Link to={`/runs/${runId}`} className="text-primary underline underline-offset-2">
+        Open the run to walk through them.
+      </Link>
+    </p>
   );
 }
 
@@ -234,6 +249,8 @@ function GateCard({ gate, enterIndex }: { gate: PendingGateResponse; enterIndex:
           {gate.requiredArtifacts != null && gate.requiredArtifacts.length > 0 && (
             <ArtifactList runId={gate.runId} groups={gate.requiredArtifacts} />
           )}
+
+          <ArchitectureHint runId={gate.runId} groups={gate.requiredArtifacts} />
 
           {gate.candidateBreakdown != null && (
             <RoadmapCandidateReview value={editedCandidates} onChange={setEditedCandidates} />

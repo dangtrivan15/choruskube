@@ -76,6 +76,41 @@ describe("ArtifactList", () => {
     expect(screen.queryByText("Node A/debug.log")).not.toBeInTheDocument();
   });
 
+  it("leaves out a declared maps.json, which the Architecture changes section shows", () => {
+    mockUseArtifactsForGroups.mockReturnValue([
+      {
+        data: [
+          { name: "plan.md", size: 100, lastModified: "" },
+          { name: "maps.json", size: 5000, lastModified: "" },
+        ],
+        isLoading: false,
+        isSuccess: true,
+      },
+    ]);
+    const groups = [
+      {
+        nodeExecutionId: "exec-a",
+        nodeLabel: "plan",
+        artifacts: [
+          { name: "plan.md", description: null, required: true },
+          { name: "maps.json", description: null, required: false },
+        ],
+      },
+    ];
+    renderWithProviders(<ArtifactList runId="run-1" groups={groups} />);
+    expect(screen.getByText("plan/plan.md")).toBeInTheDocument();
+    expect(screen.queryByText("plan/maps.json")).not.toBeInTheDocument();
+    expect(screen.getByTestId("artifact-list-items").querySelectorAll("li")).toHaveLength(1);
+  });
+
+  it("still lists a maps.json its group does not declare", () => {
+    mockUseArtifactsForGroups.mockReturnValue([
+      { data: [{ name: "maps.json", size: 10, lastModified: "" }], isLoading: false, isSuccess: true },
+    ]);
+    renderWithProviders(<ArtifactList runId="run-1" groups={defaultGroups} />);
+    expect(screen.getByText("groupA/maps.json")).toBeInTheDocument();
+  });
+
   it("expand/collapse toggle hides and shows the list", async () => {
     const user = userEvent.setup();
     mockUseArtifactsForGroups.mockReturnValue([

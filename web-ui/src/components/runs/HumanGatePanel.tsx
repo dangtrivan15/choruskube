@@ -11,6 +11,7 @@ import { usePermission } from "@/hooks/usePermission";
 import ReviewHistory from "./ReviewHistory";
 import ArtifactBrowser from "./ArtifactBrowser";
 import ArtifactList from "./ArtifactList";
+import ArchitectureChanges from "./ArchitectureChanges";
 import PredecessorOutputDialog from "./PredecessorOutputDialog";
 import DecisionButtons, { LEGACY_DECISION_OPTIONS } from "./DecisionButtons";
 import RoadmapCandidateReview from "./RoadmapCandidateReview";
@@ -239,6 +240,8 @@ export default function HumanGatePanel({
               </>
             )
           )}
+
+          <ArchitectureChanges runId={runId} groups={requiredArtifacts} />
 
           {/* Roadmap candidate breakdown (editable), when the analyzer produced one */}
           {candidateBreakdown != null && (

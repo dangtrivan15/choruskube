@@ -29,7 +29,8 @@ public class BaseStoryRunSeeder implements ApplicationRunner {
     // silently keep the old template while fresh ones get the new.
     // v2: the plan opens with the spec's first screen (a before/after diagram with numbered fixes),
     // Context and Approach draw the mechanism, and each story PR body opens with the plan's diagram.
-    static final int VERSION = 2;
+    // v3: Plan may hand Approve Plan and Build its repos' architecture maps as maps.json.
+    static final int VERSION = 3;
 
     static final String TEMPLATE_NAME = "Story Run";
 
