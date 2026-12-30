@@ -60,4 +60,5 @@ to boot the stack, **[ARCHITECTURE.md](ARCHITECTURE.md)** for how it fits togeth
 
 ## License
 
-[AGPL-3.0](LICENSE).
+[AGPL-3.0](LICENSE), with an additional permission to combine it with elkjs, which is
+licensed under the Eclipse Public License 2.0: see [LICENSE-EXCEPTIONS](LICENSE-EXCEPTIONS).
