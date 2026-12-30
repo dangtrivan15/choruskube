@@ -82,8 +82,11 @@ for t in $TOOLS; do
 done
 [ "$n" = 29 ] && ok "29 tool files checked" || fail "tool count $n"
 # A binary download, not a script: it rebuilds the base, so it must never sit in a files stage.
-stage "$BASE_DF" agent-base | grep -F 'sha256sum -c -' >/dev/null \
-  && stage "$BASE_DF" agent-base | grep -E '^ARG ARCHCANVAS_VERSION=[0-9]+\.[0-9]+\.[0-9]+$' >/dev/null \
+# The download is of the pinned version, and a checksum mismatch fails the build.
+stage "$BASE_DF" agent-base | grep -E '^ARG ARCHCANVAS_VERSION=[0-9]+\.[0-9]+\.[0-9]+$' >/dev/null \
+  && in_stage "$BASE_DF" agent-base '        "https://github.com/dangtrivan15/archcanvas/releases/download/v${ARCHCANVAS_VERSION}/${asset}" \' \
+  && in_stage "$BASE_DF" agent-base '    && echo "${sum}  /usr/local/bin/archcanvas" | sha256sum -c - \' \
+  && [ "$(stage "$BASE_DF" agent-base | grep -c -E '^ +(amd64|arm64)\) asset=archcanvas-linux-(x64|arm64) sum=[0-9a-f]{64} ;; \\$')" = 2 ] \
   && ok "agent-base installs the pinned archcanvas CLI and checks its checksum" || fail "archcanvas CLI install in agent-base"
 if stage "$BASE_DF" agent-base-files | grep -F archcanvas >/dev/null; then fail "archcanvas not in agent-base-files"; else ok "archcanvas not in agent-base-files"; fi
 

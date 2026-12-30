@@ -163,8 +163,9 @@ The following helper scripts are available on the PATH:
   change you mean to make.
 - `plan-maps add --repo NAME --before DIR --after DIR [--notes FILE]` — Record a repo's map
   before and after a plan in `/workspace/out/maps.json`, for the approver to walk, with one
-  note per change. `plan-maps patch --repo NAME` prints that change as a git patch, from
-  `/workspace/in/plan/maps.json`, to apply onto the map as it is now.
+  note per change. `plan-maps apply --repo NAME`, inside that repo's clone, lays the change in
+  `/workspace/in/plan/maps.json` over the map as it is now, and prints the trailer its commit
+  takes; `plan-maps patch --repo NAME` prints the change as a git patch.
 
 Run any command with `--help` for full usage details.
 Additional tools may be available in /usr/local/bin/ — run `ls /usr/local/bin/`

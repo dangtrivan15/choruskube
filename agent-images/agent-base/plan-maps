@@ -4,6 +4,7 @@
 #
 # Usage:
 #   plan-maps add --repo NAME --before DIR --after DIR [--notes FILE]
+#   plan-maps apply --repo NAME [--maps FILE]
 #   plan-maps patch --repo NAME [--maps FILE]
 #
 # add      Records NAME's map before and after the plan in /workspace/out/maps.json, the file
@@ -11,18 +12,21 @@
 #          untouched folder, or the clone). Every file under DIR/archcanvas/ goes in byte for
 #          byte, vendor/ included: the gate checks a vendored base by its file hashes. FILE is
 #          a JSON list of {"address": "...", "why": "..."} notes, one per changed element, in
-#          the order an approver should walk them. Re-running for NAME replaces its entry.
+#          the order an approver should walk them. Re-running for NAME replaces its entry; a
+#          map unchanged outside archcanvas/vendor/ is refused, since there is nothing to walk.
+# apply    Run inside NAME's clone: lays NAME's map change over the map as it is now, which may
+#          have moved since the plan. Where both changed the same lines it leaves conflict
+#          markers to resolve, and exits 1. It prints the trailer the commit of the change
+#          takes; when a commit on the checked-out branch already carries it, apply does nothing.
 # patch    Prints NAME's map change as a git patch, from its "before" to its "after", without
-#          archcanvas/vendor/ (a download, ignored by git). In NAME's clone,
-#          `plan-maps patch --repo NAME | git apply --3way` lays the change over the map as it
-#          is now, which may have moved since the plan. Prints nothing when the map is unchanged.
+#          archcanvas/vendor/ (a download, ignored by git). Prints nothing for an unchanged map.
 #
 # Options:
 #   --repo NAME     The repo's "name" in /workspace/config.json "repos" (required)
 #   --before DIR    add: the folder holding the untouched archcanvas/
 #   --after DIR     add: the folder holding the edited archcanvas/
 #   --notes FILE    add: the notes (default: none)
-#   --maps FILE     patch: the maps to read (default /workspace/in/plan/maps.json)
+#   --maps FILE     apply, patch: the maps to read (default /workspace/in/plan/maps.json)
 #   -h, --help      Show this help message
 #
 # Environment:
@@ -30,9 +34,14 @@
 #
 # Exit codes:
 #   0  Done
-#   1  Bad arguments, a copy the gate would refuse (over 500 files or 20 MiB, or a file that is
-#      not UTF-8 text), notes of the wrong shape, or a repo the maps do not name
+#   1  Anything else: bad arguments, a copy the gate would refuse (over 500 files or 20 MiB, a
+#      file or name that is not UTF-8, a symlink), notes of the wrong shape, an unchanged map,
+#      a repo the maps do not name, or conflicts apply left to resolve
 set -euo pipefail
+# A failure anywhere, a function or a $(...) included, exits 1 rather than carrying on with a
+# trimmed copy.
+set -E
+trap 'exit 1' ERR
 
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ] || [ $# -eq 0 ]; then
   awk 'NR >= 2 { if ($0 == "set -euo pipefail") exit; sub(/^# ?/, ""); print }' "$0"
@@ -48,99 +57,157 @@ die() { echo "plan-maps: $*" >&2; exit 1; }
 
 command="$1"
 shift
+case "$command" in
+  add|apply|patch) ;;
+  *) die "unknown command: $command (add, apply or patch)" ;;
+esac
 repo="" before="" after="" notes="" maps="/workspace/in/plan/maps.json"
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo) repo="${2:-}"; shift 2 ;;
-    --before) before="${2:-}"; shift 2 ;;
-    --after) after="${2:-}"; shift 2 ;;
-    --notes) notes="${2:-}"; shift 2 ;;
-    --maps) maps="${2:-}"; shift 2 ;;
+    --repo|--before|--after|--notes|--maps) [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value" ;;
     *) die "unknown option: $1" ;;
   esac
+  case "$1" in
+    --repo) repo="$2" ;;
+    --before) before="$2" ;;
+    --after) after="$2" ;;
+    --notes) notes="$2" ;;
+    --maps) maps="$2" ;;
+  esac
+  shift 2
 done
 [ -n "$repo" ] || die "--repo is required"
 
-# One copy's files as a JSON list of {path, content}, sorted by path.
+tmp=$(mktemp -d)
+next=""
+trap 'rm -rf "$tmp"; [ -z "$next" ] || rm -f "$next"' EXIT
+
+# Writes one copy's files to DEST as a JSON list of {path, content}, sorted by path.
 copy_files() {
-  local root="$1" count=0 bytes=0 path size
-  [ -d "$root/archcanvas" ] || die "$root has no archcanvas/ folder"
-  local list
-  list=$(mktemp)
-  (cd "$root" && find archcanvas -type f | LC_ALL=C sort) > "$list"
-  while IFS= read -r path; do
+  local root="$1" dest="$2" count=0 bytes=0 path size odd
+  [ -d "$root/archcanvas" ] && [ ! -L "$root/archcanvas" ] \
+    || die "$root has no archcanvas/ folder (a symlink to one does not count)"
+  odd=$(cd "$root" && find archcanvas ! -type f ! -type d -print -quit) || die "cannot list all of $root/archcanvas"
+  [ -z "$odd" ] || die "$root/$odd is not a regular file (a symlink?); a map holds only files"
+  (cd "$root" && find archcanvas -type f -print0) > "$tmp/list" || die "cannot list all of $root/archcanvas"
+  LC_ALL=C sort -z < "$tmp/list" > "$tmp/sorted"
+  : > "$dest.items"
+  while IFS= read -r -d '' path; do
     count=$((count + 1))
+    [ "$count" -le "$MAX_FILES" ] || die "$root/archcanvas holds over $MAX_FILES files; the gate refuses more"
+    [ -r "$root/$path" ] || die "cannot read $root/$path"
     size=$(wc -c < "$root/$path")
     bytes=$((bytes + size))
-    # jq would replace invalid bytes silently, and a changed byte breaks the file's hash.
-    iconv -f UTF-8 -t UTF-8 "$root/$path" > /dev/null 2>&1 || die "$root/$path is not UTF-8 text"
-  done < "$list"
-  [ "$count" -le "$MAX_FILES" ] || die "$root/archcanvas holds $count files; the gate refuses over $MAX_FILES"
-  [ "$bytes" -le "$MAX_BYTES" ] || die "$root/archcanvas holds $bytes bytes; the gate refuses over $MAX_BYTES"
-  while IFS= read -r path; do
-    jq -n --arg path "$path" --rawfile content "$root/$path" '{path: $path, content: $content}'
-  done < "$list" | jq -s .
-  rm -f "$list"
+    [ "$bytes" -le "$MAX_BYTES" ] || die "$root/archcanvas holds over $MAX_BYTES bytes; the gate refuses more"
+    # jq turns bytes that are not UTF-8 into U+FFFD, and a changed byte breaks the file's hash.
+    jq -nj --arg p "$path" '$p' | cmp -s - <(printf '%s' "$path") || die "the name of $root/$path is not UTF-8"
+    jq -n --arg path "$path" --rawfile content "$root/$path" '{path: $path, content: $content}' > "$tmp/entry"
+    jq -j .content "$tmp/entry" | cmp -s - "$root/$path" || die "$root/$path is not UTF-8 text"
+    cat "$tmp/entry" >> "$dest.items"
+  done < "$tmp/sorted"
+  jq -s . "$dest.items" > "$dest"
 }
 
 add() {
   [ -n "$before" ] && [ -n "$after" ] || die "add needs --before and --after"
-  local out="${PLAN_MAPS_OUT:-/workspace/out/maps.json}" notes_json="[]" before_json after_json
+  local out="${PLAN_MAPS_OUT:-/workspace/out/maps.json}" dir
+  printf '[]' > "$tmp/notes.json"
   if [ -n "$notes" ]; then
-    notes_json=$(jq -c . "$notes" 2>/dev/null) || die "$notes is not JSON"
-    jq -e 'type == "array" and all(.[]; type == "object"
-             and (.address | type) == "string" and (.why | type) == "string")' \
-      <<< "$notes_json" > /dev/null || die "$notes must be a list of {\"address\": \"...\", \"why\": \"...\"}"
+    jq -e -s 'length == 1 and (.[0] | type == "array" and all(.[]; type == "object"
+                and (.address | type) == "string" and (.why | type) == "string"))' \
+      "$notes" > /dev/null 2>&1 || die "$notes must be a JSON list of {\"address\": \"...\", \"why\": \"...\"}"
+    cp "$notes" "$tmp/notes.json"
   fi
-  before_json=$(copy_files "$before")
-  after_json=$(copy_files "$after")
-  mkdir -p "$(dirname "$out")"
-  local current='{"repos": {}}'
-  [ -s "$out" ] && current=$(cat "$out")
-  jq --arg repo "$repo" --argjson before "$before_json" --argjson after "$after_json" \
-    --argjson notes "$notes_json" '.repos[$repo] = {before: $before, after: $after, notes: $notes}' \
-    <<< "$current" > "$out.tmp"
-  mv "$out.tmp" "$out"
+  copy_files "$before" "$tmp/before.json"
+  copy_files "$after" "$tmp/after.json"
+  if jq -e -n --slurpfile b "$tmp/before.json" --slurpfile a "$tmp/after.json" '
+       def map_only: map(select(.path | startswith("archcanvas/vendor/") | not));
+       ($b[0] | map_only) == ($a[0] | map_only)' > /dev/null; then
+    die "$repo's map is the same before and after outside archcanvas/vendor/: leave the repo out"
+  fi
+  dir=$(dirname "$out")
+  mkdir -p "$dir"
+  # Repo sessions may add at once: without the lock, one repo's entry can overwrite another's.
+  exec 9< "$dir"
+  flock 9
+  if [ -s "$out" ]; then cp "$out" "$tmp/current.json"; else printf '{"repos": {}}' > "$tmp/current.json"; fi
+  # Beside the out file, so the rename is atomic; the EXIT trap removes it when anything fails.
+  next=$(mktemp "$dir/.maps.json.XXXXXX")
+  jq --arg repo "$repo" --slurpfile before "$tmp/before.json" --slurpfile after "$tmp/after.json" \
+    --slurpfile notes "$tmp/notes.json" \
+    '.repos[$repo] = {before: $before[0], after: $after[0], notes: $notes[0]}' "$tmp/current.json" > "$next"
+  mv "$next" "$out"
+  next=""
   echo "plan-maps: $repo recorded in $out ($(jq '.repos | length' "$out") repo(s))"
 }
 
-# Writes one side's files, without vendor/, under DIR, byte for byte.
-write_side() {
-  local side="$1" dir="$2" entry path
+load_maps() {
+  [ -f "$maps" ] || die "no maps at $maps"
+  jq -e --arg repo "$repo" '.repos | has($repo)' "$maps" > /dev/null 2>&1 || die "$maps names no repo $repo"
+  jq -e --arg repo "$repo" '.repos[$repo] | [.before, .after] | all(type == "array" and all(.[]; type == "object"
+         and (.path | type) == "string" and (.content | type) == "string"))' "$maps" > /dev/null 2>&1 \
+    || die "$maps: $repo's before and after must each be a list of {\"path\": \"...\", \"content\": \"...\"}"
+}
+
+# Hashes one side's files, without vendor/, into $GIT_DIR's objects as they are, byte for byte,
+# and writes the id of the tree they make to OUT.
+tree_of() {
+  local side="$1" out="$2" entry path sha
+  local index="$tmp/index.$side"
+  rm -f "$index"
   jq -c --arg repo "$repo" --arg side "$side" \
-    '.repos[$repo][$side][] | select(.path | startswith("archcanvas/vendor/") | not)' "$maps" |
-    while IFS= read -r entry; do
-      path=$(jq -r .path <<< "$entry")
-      case "/$path/" in
-        */../*|*/./*|//*) die "refusing the path $path" ;;
-      esac
-      case "$path" in archcanvas/*) ;; *) die "refusing the path $path, outside archcanvas/" ;; esac
-      mkdir -p "$dir/$(dirname "$path")"
-      jq -j .content <<< "$entry" > "$dir/$path"
-    done
+    '.repos[$repo][$side][] | select(.path | startswith("archcanvas/vendor/") | not)' "$maps" > "$tmp/$side.entries"
+  while IFS= read -r entry; do
+    path=$(jq -r .path <<< "$entry")
+    case "/$path/" in
+      */../*|*/./*|//*) die "refusing the path $path" ;;
+    esac
+    case "$path" in archcanvas/*) ;; *) die "refusing the path $path, outside archcanvas/" ;; esac
+    sha=$(jq -j .content <<< "$entry" | git hash-object -w --stdin)
+    GIT_INDEX_FILE="$index" git update-index --add --cacheinfo 100644 "$sha" "$path"
+  done < "$tmp/$side.entries"
+  GIT_INDEX_FILE="$index" git write-tree > "$out"
+}
+
+# Prints the change from before to after as a patch whose blobs are in $GIT_DIR.
+write_patch() {
+  tree_of before "$tmp/before.tree"
+  tree_of after "$tmp/after.tree"
+  git diff-tree -p --binary --full-index "$(cat "$tmp/before.tree")" "$(cat "$tmp/after.tree")"
 }
 
 patch() {
-  [ -f "$maps" ] || die "no maps at $maps"
-  jq -e --arg repo "$repo" '.repos | has($repo)' "$maps" > /dev/null || die "$maps names no repo $repo"
-  work=$(mktemp -d)
-  trap 'rm -rf "$work"' EXIT
-  write_side before "$work/before"
-  write_side after "$work/after"
-  # One index, two work trees: staging "after" over "before" records every edit, add and delete.
-  # Forced, so no ignore rule (the image's own, or a .gitignore in the map) drops a map file.
-  git init -q "$work/index"
-  mkdir -p "$work/before" "$work/after"
-  local g=(git -c core.autocrlf=false --git-dir="$work/index/.git")
-  "${g[@]}" --work-tree="$work/before" add -A -f
-  local base
-  base=$("${g[@]}" write-tree)
-  "${g[@]}" --work-tree="$work/after" add -A -f
-  "${g[@]}" diff --cached --binary --full-index "$base"
+  load_maps
+  git init -q --bare "$tmp/git"
+  mkdir -p "$tmp/wt"
+  (export GIT_DIR="$tmp/git" GIT_WORK_TREE="$tmp/wt"; write_patch)
+}
+
+apply() {
+  load_maps
+  local top id
+  top=$(git rev-parse --show-toplevel 2> /dev/null) || die "run apply inside $repo's clone"
+  id=$(jq -cS --arg repo "$repo" '.repos[$repo] | {before, after}' "$maps" | git hash-object --stdin | cut -c1-16)
+  if git -C "$top" rev-parse -q --verify HEAD > /dev/null \
+     && [ -n "$(git -C "$top" log -1 --format=%H -F --grep="Plan-Maps: $id" HEAD)" ]; then
+    echo "plan-maps: $repo's map change is already on this branch (Plan-Maps: $id); nothing to do"
+    return 0
+  fi
+  # The before blobs go into the clone, so a 3-way merge finds them even in a shallow clone.
+  mkdir -p "$tmp/wt"
+  (export GIT_DIR="$(git -C "$top" rev-parse --path-format=absolute --git-common-dir)" GIT_WORK_TREE="$tmp/wt"
+   write_patch) > "$tmp/change.patch"
+  if [ ! -s "$tmp/change.patch" ]; then
+    echo "plan-maps: $repo's map is unchanged in $maps; nothing to apply"
+    return 0
+  fi
+  git -C "$top" apply --3way "$tmp/change.patch" \
+    || die "$repo's map change left conflicts (git status lists them): resolve them. A commit of the change takes the trailer Plan-Maps: $id"
+  echo "plan-maps: applied $repo's map change. A commit of it takes the trailer Plan-Maps: $id"
 }
 
 case "$command" in
   add) add ;;
+  apply) apply ;;
   patch) patch ;;
-  *) die "unknown command: $command (add or patch)" ;;
 esac

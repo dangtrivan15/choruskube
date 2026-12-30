@@ -125,35 +125,48 @@ class StoryRunPromptConventionsTest {
                 .contains("any proposal and any maps are written, run `report-result ready`");
         int vendor = p.indexOf("1. Run `archcanvas validate`");
         int copy = p.indexOf("2. Copy the untouched folder aside");
-        int edit = p.indexOf("3. Edit the clone's map");
-        int check = p.indexOf("4. Run `archcanvas validate` and fix every error");
+        int restore = p.indexOf("3. When /workspace/in/plan/maps.json names the repo");
+        int edit = p.indexOf("4. Edit the clone's map");
+        int check = p.indexOf("5. Run `archcanvas validate` and fix every error");
         int add = p.indexOf("then run `plan-maps add");
         assertThat(vendor)
                 .as("the base is downloaded before the copy, so both copies carry it")
                 .isNotNegative();
         assertThat(copy).isGreaterThan(vendor);
-        assertThat(edit).isGreaterThan(copy);
+        assertThat(restore)
+                .as("restored before the copy, the earlier edit would pass as today's map and never reach Build")
+                .isGreaterThan(copy);
+        assertThat(edit).isGreaterThan(restore);
         assertThat(check).isGreaterThan(edit);
         assertThat(add).isGreaterThan(check);
     }
 
     @Test
     void planBuildsOnItsPreviousMapsWhenItComesBack() {
-        assertThat(collapsed(PLAN_PROMPT))
-                .contains("`plan-maps patch --repo <repo> --maps /workspace/in/plan/maps.json | git apply --3way`"
-                        + " in a repo's clone restores your previous map edit");
+        String p = collapsed(PLAN_PROMPT);
+        assertThat(p)
+                .contains("your previous plan changed those repos' maps: Architecture maps says when to restore"
+                        + " that edit")
+                .contains("Only now, after step 2, run `plan-maps apply --repo <repo> --maps"
+                        + " /workspace/in/plan/maps.json` to restore that edit")
+                .contains("`.repos[\"<repo>\"].notes`; keep the ones that still hold")
+                .doesNotContain("plan-maps patch");
     }
 
     @Test
     void buildLaysThePlansMapChangeOverTheMapAsItIsNow() {
         assertThat(collapsed(BUILD_PROMPT))
                 .contains("When /workspace/in/plan/maps.json is present")
-                .contains("run `plan-maps patch --repo <repo> | git apply --3way`")
+                .contains("run `plan-maps apply --repo <repo>`")
                 .as("the story branch was rebased onto map changes merged since the plan")
                 .contains("Never copy the plan's map over it")
                 .contains("make the map follow what was built wherever the build departs from the plan")
                 .contains("run `archcanvas validate` and fix every error")
-                .contains("commit the map as one commit of its own")
+                .as("apply finds the trailer on a later pass, so it never lays the change over the built map again")
+                .contains("commit the map as one commit of its own with that trailer (`git commit --trailer"
+                        + " \"Plan-Maps: <id>\"`)")
+                .contains("On a later pass, apply finds that commit and does nothing")
+                .doesNotContain("plan-maps patch")
                 .contains("when the repo's map changed, each way the built map departs from the plan's, in a line");
     }
 

@@ -41,9 +41,8 @@ final class StoryRunPrompts {
             /workspace/in/plan/story_tasks.json (your previous plan), /workspace/in/build/summary.md (what
             Build did and why it asked for a new plan), /workspace/in/review/review.md (why Review did), and
             the human's guidance under Approve Plan's result in /workspace/in/run_log.md. When
-            /workspace/in/plan/maps.json is present, `plan-maps patch --repo <repo> --maps
-            /workspace/in/plan/maps.json | git apply --3way` in a repo's clone restores your previous map edit
-            to build on.
+            /workspace/in/plan/maps.json is present, your previous plan changed those repos' maps: Architecture
+            maps says when to restore that edit.
             Run `list-story-tasks`. A Task it shows as merged is already on the story branch: keep it, and
             never drop or rewrite its work; if that work must change, add a Task that changes it. A Task an
             earlier approval in this run created is an existing Task now: keep it by its id.
@@ -129,10 +128,15 @@ final class StoryRunPrompts {
                commit. Never run `archcanvas update`: it moves the pin, a change nobody planned.
             2. Copy the untouched folder aside: `mkdir -p /tmp/maps/<repo>/before && cp -R archcanvas
                /tmp/maps/<repo>/before/`.
-            3. Edit the clone's map to the end state this plan builds; `archcanvas guide` is its format.
-            4. Run `archcanvas validate` and fix every error it reports. A `coderef-missing` warning for a
+            3. When /workspace/in/plan/maps.json names the repo, your previous plan changed its map. Only now,
+               after step 2, run `plan-maps apply --repo <repo> --maps /workspace/in/plan/maps.json` to restore
+               that edit, and resolve any conflict it leaves: restored before the copy, the earlier edit would
+               show the approver as today's map, and Build would never apply it. Its notes are that file's
+               `.repos["<repo>"].notes`; keep the ones that still hold.
+            4. Edit the clone's map to the end state this plan builds; `archcanvas guide` is its format.
+            5. Run `archcanvas validate` and fix every error it reports. A `coderef-missing` warning for a
                file a Task of this plan creates is expected: keep that codeRef.
-            5. Write /tmp/maps/<repo>/notes.json, a list of {"address": "...", "why": "..."} with one note per
+            6. Write /tmp/maps/<repo>/notes.json, a list of {"address": "...", "why": "..."} with one note per
                changed element in the order an approver should walk them, then run `plan-maps add --repo
                <repo> --before /tmp/maps/<repo>/before --after <its clone> --notes /tmp/maps/<repo>/notes.json`.
             A note's address names a node as `<canvas>:<node id>`, the canvas named by its file and the root
@@ -234,11 +238,13 @@ final class StoryRunPrompts {
 
             When /workspace/in/plan/maps.json is present, the approved plan changes the architecture map of
             each repo it names, and the map must show what this Story built. Once a repo's Tasks are all
-            merged, on its story branch run `plan-maps patch --repo <repo> | git apply --3way`, which lays the
-            plan's map change over the map as it is now. Never copy the plan's map over it: the story branch
-            holds map changes merged since the plan. Resolve what does not apply, make the map follow what was
-            built wherever the build departs from the plan, run `archcanvas validate` and fix every error, then
-            commit the map as one commit of its own and push the story branch. With several repos, ask each
+            merged, on its story branch run `plan-maps apply --repo <repo>`, which lays the plan's map change
+            over the map as it is now and prints the trailer its commit takes. Never copy the plan's map over
+            it: the story branch holds map changes merged since the plan. Resolve any conflict it leaves, make
+            the map follow what was built wherever the build departs from the plan, run `archcanvas validate`
+            and fix every error, then commit the map as one commit of its own with that trailer (`git commit
+            --trailer "Plan-Maps: <id>"`) and push the story branch. On a later pass, apply finds that commit
+            and does nothing: keep the map following what this pass changes. With several repos, ask each
             repo's session through `ask_repos`.
 
             ═══════════════════════════════════════════════════════════════════════
