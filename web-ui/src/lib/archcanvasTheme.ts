@@ -52,11 +52,12 @@ function paint(probe: CanvasRenderingContext2D, under: string, colour: string): 
  */
 function overBackground(colour: string, background: string, probe: CanvasRenderingContext2D | null): string {
   if (!probe || !background) return colour;
-  const onBlack = paint(probe, "#000", colour);
-  const onWhite = paint(probe, "#fff", colour);
+  const onBlack = paint(probe, "black", colour);
+  const onWhite = paint(probe, "white", colour);
   if (onBlack.every((v, i) => v === onWhite[i])) return colour;
+  const hex = (n: number) => n.toString(16).padStart(2, "0");
   const [r, g, b] = paint(probe, background, colour);
-  return `rgb(${r}, ${g}, ${b})`;
+  return `#${hex(r)}${hex(g)}${hex(b)}`;
 }
 
 /** The host's current colours for the ArchCanvas box; a token the host leaves unset keeps the box's own. */
