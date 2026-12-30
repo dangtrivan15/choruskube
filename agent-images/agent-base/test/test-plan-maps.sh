@@ -17,6 +17,17 @@ trap 'chmod -R u+rwx "$TMP" 2> /dev/null; rm -rf "$TMP"' EXIT
 export PLAN_MAPS_OUT="$TMP/out/maps.json"
 # The runner's own git config (autocrlf, hooks) must not reach the fake clones below.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+# No node configuration unless a case writes one: outside a pod, apply checks no clone path.
+export CHORUSKUBE_CONFIG="$TMP/no-config.json"
+# The agent image has flock; a stock Mac does not. Only the concurrent-adds case needs a real one.
+REAL_FLOCK=1
+if ! command -v flock > /dev/null; then
+  REAL_FLOCK=""
+  mkdir -p "$TMP/bin"
+  printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/flock"
+  chmod +x "$TMP/bin/flock"
+  export PATH="$TMP/bin:$PATH"
+fi
 G=(git -c user.name=t -c user.email=t@t)
 
 # A map before the plan: a root canvas, a child canvas and a vendored base file.
@@ -86,12 +97,16 @@ PLAN_MAPS_OUT="$TMP/big/maps.json" "$PLAN_MAPS" add --repo big --before "$TMP/bi
   && ok "a map of 180 kB goes in whole" || fail "a map of 180 kB goes in whole"
 
 # Repo sessions may record their repos at the same moment.
-for i in 1 2 3 4 5 6; do
-  PLAN_MAPS_OUT="$TMP/race/maps.json" "$PLAN_MAPS" add --repo "r$i" --before "$TMP/before" --after "$TMP/after" > /dev/null &
-done
-wait
-[ "$(jq -c '.repos | keys' "$TMP/race/maps.json")" = '["r1","r2","r3","r4","r5","r6"]' ] \
-  && ok "six adds at once keep all six repos" || fail "six adds at once ($(jq -c '.repos | keys' "$TMP/race/maps.json"))"
+if [ -n "$REAL_FLOCK" ]; then
+  for i in 1 2 3 4 5 6; do
+    PLAN_MAPS_OUT="$TMP/race/maps.json" "$PLAN_MAPS" add --repo "r$i" --before "$TMP/before" --after "$TMP/after" > /dev/null &
+  done
+  wait
+  [ "$(jq -c '.repos | keys' "$TMP/race/maps.json")" = '["r1","r2","r3","r4","r5","r6"]' ] \
+    && ok "six adds at once keep all six repos" || fail "six adds at once ($(jq -c '.repos | keys' "$TMP/race/maps.json"))"
+else
+  skip "six adds at once: no flock here (the agent image has it)"
+fi
 
 refuses "a map unchanged outside vendor/" add --repo x --before "$TMP/before" --after "$TMP/before"
 mkdir -p "$TMP/latin1/archcanvas"
@@ -146,6 +161,9 @@ jq '.repos.same = {before: .repos.core.before, after: .repos.core.before, notes:
 [ -z "$("$PLAN_MAPS" patch --repo same --maps "$TMP/same.json")" ] \
   && ok "an unchanged map prints no patch" || fail "an unchanged map prints no patch"
 refuses "a repo the maps do not name" patch --repo nope --maps "$PLAN_MAPS_OUT"
+printf '{"repos": ' > "$TMP/cut.json"
+out=$("$PLAN_MAPS" patch --repo core --maps "$TMP/cut.json" 2>&1 || true)
+[ "$out" = "plan-maps: $TMP/cut.json is not JSON" ] && ok "maps that are not JSON say so" || fail "not JSON: $out"
 jq '.repos.evil = {before: [], after: [{path: "archcanvas/../../escape", content: "x"}], notes: []}' \
   "$PLAN_MAPS_OUT" > "$TMP/evil.json"
 refuses "a path that climbs out of archcanvas/" patch --repo evil --maps "$TMP/evil.json"
@@ -193,6 +211,90 @@ printf 'apiVersion: archcanvas/v1  # moved\nnodes:\n  - id: api\n    description
 "${G[@]}" -C "$CONFLICT" commit -qam "rewrote the api node"
 refuses -C "$CONFLICT" "to hide a conflict" apply --repo core --maps "$PLAN_MAPS_OUT"
 grep -q '^<<<<<<<' "$CONFLICT/archcanvas/main.yaml" && ok "the conflict is marked in the file" || fail "no conflict markers"
+# git refusing the change outright is not a conflict, and the message does not send you to git status.
+CLASH="$TMP/clash"
+git clone -q --depth 1 "file://$ORIGIN" "$CLASH"
+git -C "$CLASH" rm -q archcanvas/main.yaml
+mkdir -p "$CLASH/archcanvas/main.yaml"
+printf 'x\n' > "$CLASH/archcanvas/main.yaml/inner"
+"${G[@]}" -C "$CLASH" add -A
+"${G[@]}" -C "$CLASH" commit -qm "main.yaml became a folder"
+out=$(cd "$CLASH" && "$PLAN_MAPS" apply --repo core --maps "$PLAN_MAPS_OUT" 2>&1) && fail "a refused change exits 1" \
+  || { grep -q 'git could not apply core' <<< "$out" && ok "a change git refuses says so, not conflicts" || fail "refused: $out"; }
+
+# In a pod, the node's configuration says where each repo's clone is. The web clone would take
+# core's change cleanly, so only the check stops it.
+WEB="$TMP/web"
+git clone -q --depth 1 "file://$ORIGIN" "$WEB"
+jq -n --arg core "$CLONE" --arg web "$WEB" \
+  '{repos: [{name: "core", local_path: $core}, {name: "web", local_path: $web}]}' > "$TMP/config.json"
+out=$(cd "$WEB" && CHORUSKUBE_CONFIG="$TMP/config.json" "$PLAN_MAPS" apply --repo core --maps "$PLAN_MAPS_OUT" 2>&1) \
+  && fail "refuses another repo's clone ($out)" \
+  || { [ "$out" = "plan-maps: this is not core's clone, which is $CLONE" ] && [ -z "$(git -C "$WEB" status --porcelain)" ] \
+    && ok "refuses another repo's clone, and leaves it untouched" || fail "another repo's clone: $out"; }
+jq -n --arg web "$WEB" '{repos: [{name: "web", local_path: $web}]}' > "$TMP/config-web.json"
+out=$(cd "$CLONE" && CHORUSKUBE_CONFIG="$TMP/config-web.json" "$PLAN_MAPS" apply --repo core --maps "$PLAN_MAPS_OUT" 2>&1) \
+  && fail "refuses a repo the configuration does not name ($out)" \
+  || { [ "$out" = "plan-maps: $TMP/config-web.json names no repo core" ] \
+    && ok "refuses a repo the configuration does not name" || fail "unnamed repo: $out"; }
+out=$(cd "$CLONE" && CHORUSKUBE_CONFIG="$TMP/config.json" "$PLAN_MAPS" apply --repo core --maps "$PLAN_MAPS_OUT" 2>&1) \
+  && grep -q 'already on this branch' <<< "$out" && ok "apply in the repo's own clone passes the check" \
+  || fail "own clone: $out"
+
+echo "== replan"
+# Build applied the first plan (above); Review sent the Story back; the second plan restored the
+# first plan's edit and changed the api node's description. The branch also holds Build's own line.
+cp -R "$TMP/after" "$TMP/after2"
+printf 'apiVersion: archcanvas/v1\nnodes:\n  - id: api\n    description: "café → cache, warmed"\n  - id: cache\n' \
+  > "$TMP/after2/archcanvas/main.yaml"
+cp "$PLAN_MAPS_OUT" "$TMP/plan1.json"
+PLAN_MAPS_OUT="$TMP/plan2/maps.json" "$PLAN_MAPS" add --repo core --before "$TMP/before" --after "$TMP/after2" \
+  --maps "$TMP/plan1.json" > /dev/null
+[ "$(jq '.repos.core.previous | length' "$TMP/plan2/maps.json")" = 1 ] \
+  && ok "the second plan's entry keeps the plan it follows" || fail "no previous plan in the second entry"
+out=$(cd "$CLONE" && "$PLAN_MAPS" apply --repo core --maps "$TMP/plan2/maps.json" 2>&1) \
+  && grep -q 'cache, warmed' "$CLONE/archcanvas/main.yaml" \
+  && grep -q 'built: differently' "$CLONE/archcanvas/main.yaml" \
+  && [ "$(grep -c 'id: cache' "$CLONE/archcanvas/main.yaml")" = 1 ] \
+  && grep -q 'since the plan this branch holds' <<< "$out" \
+  && ok "after a replan, apply lays only what changed since the plan the branch holds" \
+  || fail "replan apply ($out; $(git -C "$CLONE" status --short | tr '\n' ' '))"
+id1=${trailer#Plan-Maps: }
+id2=$(sed -n 's/.*trailer Plan-Maps: \([0-9a-f]*\)$/\1/p' <<< "$out")
+"${G[@]}" -C "$CLONE" commit -qam "The map shows the warmed cache" --trailer "Plan-Maps: $id2"
+# A third plan follows the second: the chain keeps both, newest first.
+cp -R "$TMP/after2" "$TMP/after3"
+printf 'nodes:\n  - id: svc\r\n' > "$TMP/after3/archcanvas/api.yaml"
+printf 'kind: note\n' > "$TMP/after3/archcanvas/notes.yaml"
+PLAN_MAPS_OUT="$TMP/plan3/maps.json" "$PLAN_MAPS" add --repo core --before "$TMP/before" --after "$TMP/after3" \
+  --maps "$TMP/plan2/maps.json" > /dev/null
+[ "$(jq -c '[.repos.core.previous[].id]' "$TMP/plan3/maps.json")" = "[\"$id2\",\"$id1\"]" ] \
+  && ok "a third plan keeps both plans it follows, newest first" \
+  || fail "chain $(jq -c '[.repos.core.previous[].id]' "$TMP/plan3/maps.json"), want [$id2,$id1]"
+out=$(cd "$CLONE" && "$PLAN_MAPS" apply --repo core --maps "$TMP/plan3/maps.json" 2>&1) \
+  && grep -q "since the plan this branch holds (Plan-Maps: $id2)" <<< "$out" \
+  && [ -f "$CLONE/archcanvas/notes.yaml" ] && grep -q 'cache, warmed' "$CLONE/archcanvas/main.yaml" \
+  && ok "the third plan merges over the newest plan the branch holds" || fail "third apply ($out)"
+
+echo "== eol"
+# A repo that checks its maps out with CRLF: the clone's blobs hold LF, its files CRLF.
+EOL="$TMP/eol-origin"
+mkdir -p "$EOL/archcanvas"
+printf '*.yaml text eol=crlf\n' > "$EOL/.gitattributes"
+printf 'apiVersion: archcanvas/v1\nnodes:\n  - id: api\n' > "$EOL/archcanvas/main.yaml"
+git -C "$EOL" init -q
+"${G[@]}" -C "$EOL" add -A
+"${G[@]}" -C "$EOL" commit -qm map
+git clone -q --depth 1 "file://$EOL" "$TMP/eol-plan"
+mkdir -p "$TMP/eol-before"
+cp -R "$TMP/eol-plan/archcanvas" "$TMP/eol-before/"
+printf 'apiVersion: archcanvas/v1\r\nnodes:\r\n  - id: api\r\n  - id: cache\r\n' > "$TMP/eol-plan/archcanvas/main.yaml"
+PLAN_MAPS_OUT="$TMP/eol/maps.json" "$PLAN_MAPS" add --repo eol --before "$TMP/eol-before" --after "$TMP/eol-plan" > /dev/null
+git clone -q --depth 1 "file://$EOL" "$TMP/eol-build"
+(cd "$TMP/eol-build" && "$PLAN_MAPS" apply --repo eol --maps "$TMP/eol/maps.json" > /dev/null 2>&1) \
+  && cmp -s "$TMP/eol-build/archcanvas/main.yaml" "$TMP/eol-plan/archcanvas/main.yaml" \
+  && ok "apply lays the change cleanly where .gitattributes checks maps out with CRLF" \
+  || fail "eol apply ($(git -C "$TMP/eol-build" status --short | tr '\n' ' '))"
 # The suite runs inside this repo's checkout: the ceiling keeps git from finding it above $TMP.
 mkdir -p "$TMP/no-clone"
 GIT_CEILING_DIRECTORIES="$TMP" refuses -C "$TMP/no-clone" "apply outside a clone" apply --repo core --maps "$PLAN_MAPS_OUT"

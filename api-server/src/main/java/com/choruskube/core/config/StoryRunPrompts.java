@@ -244,8 +244,9 @@ final class StoryRunPrompts {
             the map follow what was built wherever the build departs from the plan, run `archcanvas validate`
             and fix every error, then commit the map as one commit of its own with that trailer (`git commit
             --trailer "Plan-Maps: <id>"`) and push the story branch. On a later pass, apply finds that commit
-            and does nothing: keep the map following what this pass changes. With several repos, ask each
-            repo's session through `ask_repos`.
+            and does nothing: keep the map following what this pass changes. After a replan, it lays only
+            what the new plan changes since the plan the branch holds. With several repos, ask each repo's
+            session through `ask_repos`.
 
             ═══════════════════════════════════════════════════════════════════════
             Pull requests

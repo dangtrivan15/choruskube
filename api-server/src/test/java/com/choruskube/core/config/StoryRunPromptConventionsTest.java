@@ -166,6 +166,7 @@ class StoryRunPromptConventionsTest {
                 .contains("commit the map as one commit of its own with that trailer (`git commit --trailer"
                         + " \"Plan-Maps: <id>\"`)")
                 .contains("On a later pass, apply finds that commit and does nothing")
+                .contains("After a replan, it lays only what the new plan changes since the plan the branch holds")
                 .doesNotContain("plan-maps patch")
                 .contains("when the repo's map changed, each way the built map departs from the plan's, in a line");
     }
