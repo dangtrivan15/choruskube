@@ -6,6 +6,7 @@ import ArtifactViewerDialog from "./ArtifactViewerDialog";
 import ArtifactRow from "./ArtifactRow";
 import type { ResolvedArtifactGroup, ArtifactEntry } from "@/lib/types";
 import { SectionHeading } from "@/components/ui/SectionHeading";
+import { MAPS_ARTIFACT } from "@/lib/planMaps";
 
 interface ArtifactListProps {
   runId: string;
@@ -30,9 +31,12 @@ export default function ArtifactList({ runId, groups }: ArtifactListProps) {
   const flatArtifacts: FlatArtifact[] = [];
   resolvedGroups.forEach((g, i) => {
     const entries: ArtifactEntry[] = queries[i]?.data ?? [];
+    // A declared maps.json is shown by ArchitectureChanges, not as a file.
     const filtered =
       g.artifacts.length > 0
-        ? entries.filter((a) => g.artifacts.some((declared) => declared.name === a.name))
+        ? entries.filter(
+            (a) => a.name !== MAPS_ARTIFACT && g.artifacts.some((declared) => declared.name === a.name),
+          )
         : entries;
     filtered.forEach((a) => {
       flatArtifacts.push({

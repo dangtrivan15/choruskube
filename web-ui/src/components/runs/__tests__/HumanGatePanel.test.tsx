@@ -42,6 +42,12 @@ vi.mock("../ArtifactList", () => ({
   ),
 }));
 
+vi.mock("../ArchitectureChanges", () => ({
+  default: ({ groups }: { runId: string; groups: unknown[] | null }) => (
+    <div data-testid="architecture-changes-mock">ArchitectureChanges ({groups?.length ?? "no"} groups)</div>
+  ),
+}));
+
 
 describe("HumanGatePanel", () => {
   const defaultProps = {
@@ -247,6 +253,34 @@ describe("HumanGatePanel", () => {
 
     expect(screen.getByTestId("artifact-list-mock")).toBeInTheDocument();
     expect(screen.getByText("ArtifactList (1 groups)")).toBeInTheDocument();
+  });
+
+  it("shows the plan's architecture changes right after its artifacts", () => {
+    const requiredArtifacts = [
+      {
+        nodeExecutionId: "plan-exec",
+        nodeLabel: "plan",
+        artifacts: [{ name: "maps.json", description: null, required: false }],
+      },
+    ];
+    renderWithProviders(<HumanGatePanel {...defaultProps} requiredArtifacts={requiredArtifacts} />);
+
+    const artifacts = screen.getByTestId("artifact-list-mock");
+    const maps = screen.getByTestId("architecture-changes-mock");
+    expect(maps).toHaveTextContent("ArchitectureChanges (1 groups)");
+    expect(artifacts.compareDocumentPosition(maps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("keeps the architecture section out of a Supervisor routing gate", () => {
+    renderWithProviders(
+      <HumanGatePanel
+        {...defaultProps}
+        requiredArtifacts={[]}
+        decisionOptions={["route:implement", "route:final_approval"]}
+      />
+    );
+
+    expect(screen.queryByTestId("architecture-changes-mock")).not.toBeInTheDocument();
   });
 
   it("does not render accordion group labels when using ArtifactList", () => {

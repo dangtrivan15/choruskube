@@ -402,6 +402,62 @@ describe("ApprovalsPage", () => {
     expect(screen.getByText("ArtifactList (1 groups)")).toBeInTheDocument();
   });
 
+  describe("a plan gate whose Plan wrote maps.json", () => {
+    function planGate(listing: string[]) {
+      mockUseArtifacts.mockImplementation((_runId: string, execId: string) => ({
+        data: execId === "plan-exec" ? listing.map((name) => ({ name, size: 1, lastModified: "" })) : [],
+        isLoading: false,
+      }));
+      mockUsePendingGates.mockReturnValue({
+        data: { content: [
+          {
+            nodeExecutionId: "exec-1",
+            runId: "run-1",
+            runStatus: "awaiting_human",
+            runName: "Story Run",
+            nodeLabel: "approve_plan",
+            iteration: 1,
+            timeoutSeconds: null,
+            waitingSince: null,
+            status: "awaiting_human",
+            predecessorOutputs: [],
+            requiredArtifacts: [
+              {
+                nodeExecutionId: "plan-exec",
+                nodeLabel: "plan",
+                artifacts: [
+                  { name: "plan.md", description: null, required: true },
+                  { name: "maps.json", description: null, required: false },
+                ],
+              },
+            ],
+          },
+        ], totalElements: 1, totalPages: 1, number: 0, size: 20, first: true, last: true, empty: false },
+        isLoading: false,
+        isError: false,
+      });
+    }
+
+    it("points the approver at the run, where the one box per page can show them", () => {
+      planGate(["plan.md", "maps.json"]);
+
+      renderWithProviders(<ApprovalsPage />);
+
+      const hint = screen.getByTestId("gate-card-architecture-hint");
+      expect(hint).toHaveTextContent("This plan includes architecture maps. Open the run to walk through them.");
+      expect(within(hint).getByRole("link")).toHaveAttribute("href", "/runs/run-1");
+      expect(screen.queryByTestId("architecture-changes-box")).not.toBeInTheDocument();
+    });
+
+    it("says nothing when Plan wrote no maps", () => {
+      planGate(["plan.md"]);
+
+      renderWithProviders(<ApprovalsPage />);
+
+      expect(screen.queryByTestId("gate-card-architecture-hint")).not.toBeInTheDocument();
+    });
+  });
+
   it("gate with requiredArtifacts: null does NOT render ArtifactList", () => {
     mockUsePendingGates.mockReturnValue({
       data: { content: [

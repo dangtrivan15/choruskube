@@ -10,19 +10,28 @@ export type PlanMapsState =
   | { status: "ready"; repos: RepoMaps[] };
 
 /**
- * The plan's architecture maps for a gate, read from the execution whose group declares maps.json.
- * Quiet ("none") until the listing shows the file, since most plans write none.
+ * Whether the execution whose group declares maps.json wrote one. Its listing shares ArtifactList's
+ * query, so asking costs no request of its own.
  */
-export function usePlanMaps(runId: string, groups: ResolvedArtifactGroup[] | null | undefined): PlanMapsState {
+export function usePlanMapsWritten(
+  runId: string,
+  groups: ResolvedArtifactGroup[] | null | undefined,
+): { execId: string | null; written: boolean } {
   const execId =
     groups?.find((g) => g.nodeExecutionId != null && g.artifacts.some((a) => a.name === MAPS_ARTIFACT))
       ?.nodeExecutionId ?? null;
   const listing = useArtifacts(runId, execId ?? "", execId != null);
-  const written = listing.data?.some((a) => a.name === MAPS_ARTIFACT) ?? false;
-  const content = useArtifactContent(runId, execId ?? "", execId != null && written ? MAPS_ARTIFACT : null);
+  const written = execId != null && (listing.data?.some((a) => a.name === MAPS_ARTIFACT) ?? false);
+  return { execId, written };
+}
+
+/** The plan's architecture maps for a gate; quiet ("none") until the listing shows the file, since most plans write none. */
+export function usePlanMaps(runId: string, groups: ResolvedArtifactGroup[] | null | undefined): PlanMapsState {
+  const { execId, written } = usePlanMapsWritten(runId, groups);
+  const content = useArtifactContent(runId, execId ?? "", written ? MAPS_ARTIFACT : null);
   const parsed = useMemo(() => (content.data === undefined ? null : parsePlanMaps(content.data)), [content.data]);
 
-  if (execId == null || !written) return { status: "none" };
+  if (!written) return { status: "none" };
   if (content.isError && content.data === undefined) return { status: "error", error: "Could not load maps.json." };
   if (parsed == null) return { status: "loading" };
   if (!parsed.ok) return { status: "error", error: parsed.error };
