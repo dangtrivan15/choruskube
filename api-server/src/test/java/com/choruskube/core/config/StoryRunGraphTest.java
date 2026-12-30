@@ -151,6 +151,30 @@ class StoryRunGraphTest {
     }
 
     @Test
+    void mapsTravelFromPlanToApprovePlanAndBuildAsOneOptionalFile() throws Exception {
+        InMemoryGraph graph = seeded(Map.of());
+
+        JsonNode outputs = JSON.readTree(graph.definition(PLAN).getOutputSpec()).get("files");
+        assertThat(outputs)
+                .filteredOn(f -> "maps.json".equals(f.get("name").asText()))
+                .singleElement()
+                .satisfies(f -> assertThat(f.get("required").asBoolean()).isFalse());
+
+        for (String reader : new String[] {APPROVE_PLAN, BUILD}) {
+            JsonNode groups = JSON.readTree(graph.node(reader).getRequiredInputArtifacts());
+            assertThat(groups)
+                    .as(reader)
+                    .filteredOn(g -> PLAN.equals(g.get("template_node_label").asText()))
+                    .singleElement()
+                    .satisfies(g -> assertThat(g.get("artifacts"))
+                            .filteredOn(a -> "maps.json".equals(a.get("name").asText()))
+                            .singleElement()
+                            .satisfies(a ->
+                                    assertThat(a.get("required").asBoolean()).isFalse()));
+        }
+    }
+
+    @Test
     void passesTheSeedTimeChecks() {
         InMemoryGraph graph = seeded(Map.of());
 
