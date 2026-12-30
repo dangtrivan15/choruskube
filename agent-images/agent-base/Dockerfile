@@ -87,10 +87,10 @@ RUN install -m 0755 -d /etc/apt/keyrings \
 
 # The archcanvas CLI, with which a Plan vendors and validates a repo's architecture map. The checksums
 # are the release's SHA256SUMS lines for this version: a bump changes all three together.
-ARG ARCHCANVAS_VERSION=0.37.0
+ARG ARCHCANVAS_VERSION=0.38.0
 RUN case "$(dpkg --print-architecture)" in \
-        amd64) asset=archcanvas-linux-x64 sum=7cba39a59ef0422824e14e3a38f69d3effb248f4cb2b91c395d8ebe3193f6586 ;; \
-        arm64) asset=archcanvas-linux-arm64 sum=d5822ae179cfd4230b6c41ff6d684fe1a119ca01ebb2391b474f3372df3c92a2 ;; \
+        amd64) asset=archcanvas-linux-x64 sum=c77d8360654c223c5fb7108b0602ae78cbe76387c3dee4315fb8ff864e88f2c6 ;; \
+        arm64) asset=archcanvas-linux-arm64 sum=8fb52477df48da54b3c72b9d1dc6eebb0d836735cfdd5a7d0101ff484cbf1f69 ;; \
         *) echo "no archcanvas build for $(dpkg --print-architecture)" >&2; exit 1 ;; \
     esac \
     && curl -fsSL -o /usr/local/bin/archcanvas \
