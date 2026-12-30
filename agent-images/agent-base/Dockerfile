@@ -31,6 +31,7 @@ COPY --chmod=0755 update-task-status /usr/local/bin/update-task-status
 COPY --chmod=0755 list-story-tasks /usr/local/bin/list-story-tasks
 COPY --chmod=0755 story-commit-check /usr/local/bin/story-commit-check
 COPY --chmod=0755 run-all-tests /usr/local/bin/run-all-tests
+COPY --chmod=0755 plan-maps /usr/local/bin/plan-maps
 COPY harvest-junit.js /usr/local/bin/harvest-junit.js
 COPY system_prompt.md /usr/local/share/choruskube/system_prompt.md
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
@@ -83,6 +84,20 @@ RUN install -m 0755 -d /etc/apt/keyrings \
         | tee /etc/apt/sources.list.d/docker.list > /dev/null \
     && apt-get update && apt-get install -y --no-install-recommends docker-ce-cli \
     && rm -rf /var/lib/apt/lists/*
+
+# The archcanvas CLI, with which a Plan vendors and validates a repo's architecture map. The checksums
+# are the release's SHA256SUMS lines for this version: a bump changes all three together.
+ARG ARCHCANVAS_VERSION=0.38.0
+RUN case "$(dpkg --print-architecture)" in \
+        amd64) asset=archcanvas-linux-x64 sum=c77d8360654c223c5fb7108b0602ae78cbe76387c3dee4315fb8ff864e88f2c6 ;; \
+        arm64) asset=archcanvas-linux-arm64 sum=8fb52477df48da54b3c72b9d1dc6eebb0d836735cfdd5a7d0101ff484cbf1f69 ;; \
+        *) echo "no archcanvas build for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL -o /usr/local/bin/archcanvas \
+        "https://github.com/dangtrivan15/archcanvas/releases/download/v${ARCHCANVAS_VERSION}/${asset}" \
+    && echo "${sum}  /usr/local/bin/archcanvas" | sha256sum -c - \
+    && chmod 0755 /usr/local/bin/archcanvas \
+    && archcanvas version
 
 # Create non-root user
 RUN groupadd -g 1000 agent && useradd -u 1000 -g agent -m agent

@@ -65,11 +65,11 @@ class BaseStoryRunSeederTest extends SharedContextTest {
                 .orElseThrow();
     }
 
-    // What VERSION 3 seeds: its prompts, node configs, input specs and graph. A stored version is
+    // What VERSION 4 seeds: its prompts, node configs, input specs and graph. A stored version is
     // never re-seeded, so a change here without a bump leaves existing databases on the old
     // template: bump VERSION and update both pins together.
-    private static final int PINNED_VERSION = 3;
-    private static final String PINNED_SHA256 = "2716623ecf1f3f2427f8297c9540b5ddc92614e8ed3be5382c167b5630dcfbb8";
+    private static final int PINNED_VERSION = 4;
+    private static final String PINNED_SHA256 = "3e85c81fe1632375d1dc9786436ad77f9560664d0cabd3fbd470d04f89c7c617";
 
     @Test
     void versionTripwire() throws Exception {
@@ -173,7 +173,11 @@ class BaseStoryRunSeederTest extends SharedContextTest {
         var nodes = nodesByLabel();
         assertThat(inputsOf(nodes.get(StoryRunGraph.PLAN)))
                 .containsExactlyInAnyOrder(
-                        "plan/plan.md", "plan/story_tasks.json", "build/summary.md", "review/review.md");
+                        "plan/plan.md",
+                        "plan/story_tasks.json",
+                        "plan/maps.json",
+                        "build/summary.md",
+                        "review/review.md");
         assertThat(inputsOf(nodes.get(StoryRunGraph.APPROVE_PLAN)))
                 .containsExactlyInAnyOrder(
                         "plan/plan.md*", "plan/story_tasks.json*", "plan/roadmap_candidates.json", "plan/maps.json");

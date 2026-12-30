@@ -155,6 +155,17 @@ The following helper scripts are available on the PATH:
   (unaffected); the report's Test scope section says which repos changed and why each one
   ran. To run a skipped repo's suite anyway, run its `test_command` from
   `/workspace/config.json` yourself inside that repo's directory.
+- `archcanvas <command>` — Read and check a repo's architecture map, its `archcanvas/`
+  folder. Run it in the folder that holds `archcanvas/`. `archcanvas guide` prints the map
+  format; `archcanvas validate` checks the map, downloading a base the map `extends` into
+  `archcanvas/vendor/` at its pinned commit (`--json` names each element by its address).
+  `archcanvas update` moves a base's pin to its latest commit: run it only when that is the
+  change you mean to make.
+- `plan-maps add --repo NAME --before DIR --after DIR [--notes FILE]` — Record a repo's map
+  before and after a plan in `/workspace/out/maps.json`, for the approver to walk, with one
+  note per change. `plan-maps apply --repo NAME`, inside that repo's clone, lays the change in
+  `/workspace/in/plan/maps.json` over the map as it is now, and prints the trailer its commit
+  takes; `plan-maps patch --repo NAME` prints the change as a git patch.
 
 Run any command with `--help` for full usage details.
 Additional tools may be available in /usr/local/bin/ — run `ls /usr/local/bin/`

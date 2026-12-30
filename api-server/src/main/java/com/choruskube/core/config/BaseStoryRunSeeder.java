@@ -30,7 +30,8 @@ public class BaseStoryRunSeeder implements ApplicationRunner {
     // v2: the plan opens with the spec's first screen (a before/after diagram with numbered fixes),
     // Context and Approach draw the mechanism, and each story PR body opens with the plan's diagram.
     // v3: Plan may hand Approve Plan and Build its repos' architecture maps as maps.json.
-    static final int VERSION = 3;
+    // v4: Plan writes the maps with the archcanvas CLI and plan-maps, and Build applies their change.
+    static final int VERSION = 4;
 
     static final String TEMPLATE_NAME = "Story Run";
 

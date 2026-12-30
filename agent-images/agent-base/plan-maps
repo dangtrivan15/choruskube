@@ -1,0 +1,282 @@
+#!/bin/bash
+# plan-maps — carry a repo's architecture map (its archcanvas/ folder) from a plan to the
+# approver and to the build.
+#
+# Usage:
+#   plan-maps add --repo NAME --before DIR --after DIR [--notes FILE]
+#   plan-maps apply --repo NAME [--maps FILE]
+#   plan-maps patch --repo NAME [--maps FILE]
+#
+# add      Records NAME's map before and after the plan in /workspace/out/maps.json, the file
+#          the Approve Plan gate shows. DIR is the folder that holds archcanvas/ (a copy of the
+#          untouched folder, or the clone). Every file under DIR/archcanvas/ goes in byte for
+#          byte, vendor/ included: the gate checks a vendored base by its file hashes. FILE is
+#          a JSON list of {"address": "...", "why": "..."} notes, one per changed element, in
+#          the order an approver should walk them. Re-running for NAME replaces its entry; a
+#          map unchanged outside archcanvas/vendor/ is refused, since there is nothing to walk.
+#          When the previous plan's maps (--maps) name NAME, the entry also keeps the plans it
+#          follows, so apply can lay only what changed since the one a branch already holds.
+# apply    Run inside NAME's clone: lays NAME's map change over the map as it is now, which may
+#          have moved since the plan. Where both changed the same lines it leaves conflict
+#          markers to resolve, and exits 1. It prints the trailer the commit of the change
+#          takes; when a commit on the checked-out branch already carries it, apply does nothing.
+#          When the branch carries an earlier plan's trailer, it lays only what this plan
+#          changes over that one.
+# patch    Prints NAME's map change as a git patch, from its "before" to its "after", without
+#          archcanvas/vendor/ (a download, ignored by git). Prints nothing for an unchanged map.
+#
+# Options:
+#   --repo NAME     The repo's "name" in /workspace/config.json "repos" (required)
+#   --before DIR    add: the folder holding the untouched archcanvas/
+#   --after DIR     add: the folder holding the edited archcanvas/
+#   --notes FILE    add: the notes (default: none)
+#   --maps FILE     apply, patch: the maps to read; add: the previous plan's maps, when there
+#                   are any (default /workspace/in/plan/maps.json)
+#   -h, --help      Show this help message
+#
+# Environment:
+#   PLAN_MAPS_OUT       — the file add writes (default /workspace/out/maps.json)
+#   CHORUSKUBE_CONFIG   — the node's configuration, whose "repos" say where NAME's clone is
+#                         (default /workspace/config.json)
+#
+# Exit codes:
+#   0  Done
+#   1  Anything else: bad arguments, a copy the gate would refuse (over 500 files or 20 MiB, a
+#      file or name that is not UTF-8, a symlink), notes of the wrong shape, an unchanged map,
+#      a repo the maps do not name, apply outside NAME's clone, or a change git could not apply
+set -euo pipefail
+# A failure anywhere, a function or a $(...) included, exits 1 rather than carrying on with a
+# trimmed copy.
+set -E
+trap 'exit 1' ERR
+
+if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ] || [ $# -eq 0 ]; then
+  awk 'NR >= 2 { if ($0 == "set -euo pipefail") exit; sub(/^# ?/, ""); print }' "$0"
+  [ $# -eq 0 ] && exit 1
+  exit 0
+fi
+
+# The gate refuses a copy past these whole, as storage/pins/github.ts in archcanvas sets them.
+MAX_FILES=500
+MAX_BYTES=$((20 * 1024 * 1024))
+
+die() { echo "plan-maps: $*" >&2; exit 1; }
+
+command="$1"
+shift
+case "$command" in
+  add|apply|patch) ;;
+  *) die "unknown command: $command (add, apply or patch)" ;;
+esac
+repo="" before="" after="" notes="" maps="/workspace/in/plan/maps.json" maps_given=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo|--before|--after|--notes|--maps) [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value" ;;
+    *) die "unknown option: $1" ;;
+  esac
+  case "$1" in
+    --repo) repo="$2" ;;
+    --before) before="$2" ;;
+    --after) after="$2" ;;
+    --notes) notes="$2" ;;
+    --maps) maps="$2" maps_given=1 ;;
+  esac
+  shift 2
+done
+[ -n "$repo" ] || die "--repo is required"
+
+tmp=$(mktemp -d)
+next="" top=""
+trap 'rm -rf "$tmp"; [ -z "$next" ] || rm -f "$next"' EXIT
+
+# Writes one copy's files to DEST as a JSON list of {path, content}, sorted by path.
+copy_files() {
+  local root="$1" dest="$2" count=0 bytes=0 path size odd
+  [ -d "$root/archcanvas" ] && [ ! -L "$root/archcanvas" ] \
+    || die "$root has no archcanvas/ folder (a symlink to one does not count)"
+  odd=$(cd "$root" && find archcanvas ! -type f ! -type d -print -quit) || die "cannot list all of $root/archcanvas"
+  [ -z "$odd" ] || die "$root/$odd is not a regular file (a symlink?); a map holds only files"
+  (cd "$root" && find archcanvas -type f -print0) > "$tmp/list" || die "cannot list all of $root/archcanvas"
+  LC_ALL=C sort -z < "$tmp/list" > "$tmp/sorted"
+  : > "$dest.items"
+  while IFS= read -r -d '' path; do
+    count=$((count + 1))
+    [ "$count" -le "$MAX_FILES" ] || die "$root/archcanvas holds over $MAX_FILES files; the gate refuses more"
+    [ -r "$root/$path" ] || die "cannot read $root/$path"
+    size=$(wc -c < "$root/$path")
+    bytes=$((bytes + size))
+    [ "$bytes" -le "$MAX_BYTES" ] || die "$root/archcanvas holds over $MAX_BYTES bytes; the gate refuses more"
+    # jq turns bytes that are not UTF-8 into U+FFFD, and a changed byte breaks the file's hash.
+    jq -nj --arg p "$path" '$p' | cmp -s - <(printf '%s' "$path") || die "the name of $root/$path is not UTF-8"
+    jq -n --arg path "$path" --rawfile content "$root/$path" '{path: $path, content: $content}' > "$tmp/entry"
+    jq -j .content "$tmp/entry" | cmp -s - "$root/$path" || die "$root/$path is not UTF-8 text"
+    cat "$tmp/entry" >> "$dest.items"
+  done < "$tmp/sorted"
+  jq -s . "$dest.items" > "$dest"
+}
+
+add() {
+  [ -n "$before" ] && [ -n "$after" ] || die "add needs --before and --after"
+  local out="${PLAN_MAPS_OUT:-/workspace/out/maps.json}" dir
+  printf '[]' > "$tmp/notes.json"
+  if [ -n "$notes" ]; then
+    jq -e -s 'length == 1 and (.[0] | type == "array" and all(.[]; type == "object"
+                and (.address | type) == "string" and (.why | type) == "string"))' \
+      "$notes" > /dev/null 2>&1 || die "$notes must be a JSON list of {\"address\": \"...\", \"why\": \"...\"}"
+    cp "$notes" "$tmp/notes.json"
+  fi
+  printf '[]' > "$tmp/previous.json"
+  if [ -n "$maps_given" ] || [ -f "$maps" ]; then
+    load_maps_file
+    if jq -e --arg repo "$repo" '.repos | has($repo)' "$maps" > /dev/null; then
+      load_maps
+      # The plans this one follows, newest first, each without vendor/ as a patch is.
+      jq --arg repo "$repo" --arg id "$(change_id)" '.repos[$repo]
+        | [{id: $id, after: (.after | map(select(.path | startswith("archcanvas/vendor/") | not)))}]
+          + (.previous // [])' "$maps" > "$tmp/previous.json"
+    fi
+  fi
+  copy_files "$before" "$tmp/before.json"
+  copy_files "$after" "$tmp/after.json"
+  if jq -e -n --slurpfile b "$tmp/before.json" --slurpfile a "$tmp/after.json" '
+       def map_only: map(select(.path | startswith("archcanvas/vendor/") | not));
+       ($b[0] | map_only) == ($a[0] | map_only)' > /dev/null; then
+    die "$repo's map is the same before and after outside archcanvas/vendor/: leave the repo out"
+  fi
+  dir=$(dirname "$out")
+  mkdir -p "$dir"
+  # Repo sessions may add at once: without the lock, one repo's entry can overwrite another's.
+  exec 9< "$dir"
+  flock 9
+  if [ -s "$out" ]; then cp "$out" "$tmp/current.json"; else printf '{"repos": {}}' > "$tmp/current.json"; fi
+  # Beside the out file, so the rename is atomic; the EXIT trap removes it when anything fails.
+  next=$(mktemp "$dir/.maps.json.XXXXXX")
+  jq --arg repo "$repo" --slurpfile before "$tmp/before.json" --slurpfile after "$tmp/after.json" \
+    --slurpfile notes "$tmp/notes.json" --slurpfile previous "$tmp/previous.json" \
+    '.repos[$repo] = {before: $before[0], after: $after[0], notes: $notes[0]}
+     | if ($previous[0] | length) > 0 then .repos[$repo].previous = $previous[0] else . end' \
+    "$tmp/current.json" > "$next"
+  mv "$next" "$out"
+  next=""
+  echo "plan-maps: $repo recorded in $out ($(jq '.repos | length' "$out") repo(s))"
+}
+
+load_maps_file() {
+  [ -f "$maps" ] || die "no maps at $maps"
+  jq empty "$maps" > /dev/null 2>&1 || die "$maps is not JSON"
+  jq -e '.repos | type == "object"' "$maps" > /dev/null || die "$maps has no \"repos\" object"
+}
+
+load_maps() {
+  load_maps_file
+  jq -e --arg repo "$repo" '.repos | has($repo)' "$maps" > /dev/null || die "$maps names no repo $repo"
+  jq -e --arg repo "$repo" 'def files: type == "array" and all(.[]; type == "object"
+           and (.path | type) == "string" and (.content | type) == "string");
+         .repos[$repo] | (.before | files) and (.after | files)
+           and ((.previous // []) | type == "array" and all(.[]; (.id | type) == "string" and (.after | files)))' \
+    "$maps" > /dev/null \
+    || die "$maps: $repo's before and after must each be a list of {\"path\": \"...\", \"content\": \"...\"}"
+}
+
+# The id a commit of the repo's change carries in its Plan-Maps trailer.
+change_id() {
+  jq -cS --arg repo "$repo" '.repos[$repo] | {before, after}' "$maps" | git hash-object --stdin | cut -c1-16
+}
+
+# Hashes the files FILTER selects, without vendor/, into $GIT_DIR's objects and writes the id of
+# the tree they make to OUT. With ATTRS set, a file is hashed as git would commit it from the
+# clone's work tree (its .gitattributes eol rules), which is what the clone's blobs hold.
+tree_of() {
+  local filter="$1" out="$2" entry path sha
+  local index="$out.index"
+  rm -f "$index"
+  jq -c --arg repo "$repo" "$filter"'[] | select(.path | startswith("archcanvas/vendor/") | not)' \
+    "$maps" > "$out.entries"
+  while IFS= read -r entry; do
+    path=$(jq -r .path <<< "$entry")
+    case "/$path/" in
+      */../*|*/./*|//*) die "refusing the path $path" ;;
+    esac
+    case "$path" in archcanvas/*) ;; *) die "refusing the path $path, outside archcanvas/" ;; esac
+    if [ -n "${ATTRS:-}" ]; then
+      sha=$(jq -j .content <<< "$entry" | git hash-object -w --path "$path" --stdin)
+    else
+      sha=$(jq -j .content <<< "$entry" | git hash-object -w --stdin)
+    fi
+    GIT_INDEX_FILE="$index" git update-index --add --cacheinfo 100644 "$sha" "$path"
+  done < "$out.entries"
+  GIT_INDEX_FILE="$index" git write-tree > "$out"
+}
+
+# Prints the change from the files BASE selects to after as a patch whose blobs are in $GIT_DIR.
+write_patch() {
+  local base="${1:-.repos[\$repo].before}"
+  tree_of "$base" "$tmp/base.tree"
+  tree_of '.repos[$repo].after' "$tmp/after.tree"
+  git diff-tree -p --binary --full-index "$(cat "$tmp/base.tree")" "$(cat "$tmp/after.tree")"
+}
+
+patch() {
+  load_maps
+  git init -q --bare "$tmp/git"
+  mkdir -p "$tmp/wt"
+  (export GIT_DIR="$tmp/git" GIT_WORK_TREE="$tmp/wt"; write_patch)
+}
+
+# Whether a commit on HEAD carries the trailer Plan-Maps: ID.
+on_branch() {
+  git -C "$top" rev-parse -q --verify HEAD > /dev/null \
+    && [ -n "$(git -C "$top" log -1 --format=%H -F --grep="Plan-Maps: $1" HEAD)" ]
+}
+
+apply() {
+  load_maps
+  local id common config clone base=".repos[\$repo].before" since="" i n pid
+  top=$(git rev-parse --show-toplevel 2> /dev/null) || die "run apply inside $repo's clone"
+  common=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir)
+  # A multi-repo pod holds several clones, and another repo's change can merge into this map unseen.
+  config="${CHORUSKUBE_CONFIG:-/workspace/config.json}"
+  if [ -f "$config" ]; then
+    clone=$(jq -r --arg repo "$repo" 'first((.repos // [])[] | select(.name == $repo)
+              | (.local_path // ("/workspace/repo/" + .name))) // empty' "$config")
+    [ -n "$clone" ] || die "$config names no repo $repo"
+    [ "$(git -C "$clone" rev-parse --path-format=absolute --git-common-dir 2> /dev/null)" = "$common" ] \
+      || die "this is not $repo's clone, which is $clone"
+  fi
+  id=$(change_id)
+  if on_branch "$id"; then
+    echo "plan-maps: $repo's map change is already on this branch (Plan-Maps: $id); nothing to do"
+    return 0
+  fi
+  # After a replan the branch may hold an earlier plan's change: merge only what this plan changes
+  # since that one, or the earlier change is laid again and what this plan drops stays.
+  n=$(jq --arg repo "$repo" '.repos[$repo].previous // [] | length' "$maps")
+  i=0
+  while [ "$i" -lt "$n" ]; do
+    pid=$(jq -r --arg repo "$repo" --argjson i "$i" '.repos[$repo].previous[$i].id' "$maps")
+    if on_branch "$pid"; then
+      base=".repos[\$repo].previous[$i].after"
+      since=" since the plan this branch holds (Plan-Maps: $pid)"
+      break
+    fi
+    i=$((i + 1))
+  done
+  # The base blobs go into the clone, so a 3-way merge finds them even in a shallow clone.
+  (export GIT_DIR="$common" GIT_WORK_TREE="$top" ATTRS=1; write_patch "$base") > "$tmp/change.patch"
+  if [ ! -s "$tmp/change.patch" ]; then
+    echo "plan-maps: $repo's map is unchanged in $maps$since; nothing to apply"
+    return 0
+  fi
+  if ! git -C "$top" apply --3way "$tmp/change.patch"; then
+    [ -n "$(git -C "$top" diff --name-only --diff-filter=U)" ] \
+      || die "git could not apply $repo's map change (its message is above)"
+    die "$repo's map change$since left conflicts (git status lists them): resolve them. A commit of the change takes the trailer Plan-Maps: $id"
+  fi
+  echo "plan-maps: applied $repo's map change$since. A commit of it takes the trailer Plan-Maps: $id"
+}
+
+case "$command" in
+  add) add ;;
+  apply) apply ;;
+  patch) patch ;;
+esac
