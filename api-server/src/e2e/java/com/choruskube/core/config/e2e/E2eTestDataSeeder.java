@@ -1103,7 +1103,9 @@ public class E2eTestDataSeeder implements ApplicationRunner {
                 Map.of(
                         StoryRunGraph.PLAN,
                                 mockAgentNode("story_plan --story-id {run.story_id} --epic-id {run.epic_id}"),
-                        StoryRunGraph.BUILD, mockAgentNode("story_build --probe-check --expect-input plan/plan.md"),
+                        StoryRunGraph.BUILD,
+                                mockAgentNode(
+                                        "story_build --probe-check --expect-input plan/plan.md --expect-input plan/maps.json"),
                         StoryRunGraph.REVIEW, mockAgentNode("story_review --expect-input build/summary.md")));
     }
 

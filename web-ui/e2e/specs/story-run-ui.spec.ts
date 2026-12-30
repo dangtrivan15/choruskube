@@ -78,6 +78,40 @@ test.describe("Story run UI", () => {
       await expect(runMonitorPage.gateStoryTaskDeletions).not.toContainText(
         keep.title,
       );
+      // The mock plan's maps.json reaches the gate as the ArchCanvas box, walked in its notes' order,
+      // and stays out of the artifact list.
+      const oneBoxCard = page.getByText("Only one ArchCanvas per page in this version");
+      const inlineChanges = runMonitorPage.architectureBox.getByTestId("change-list");
+      await expect(inlineChanges).toContainText("Changes (3)", { timeout: 60_000 });
+      await runMonitorPage.architectureBox
+        .getByRole("button", { name: "Next change" })
+        .click();
+      await expect(inlineChanges).toContainText(
+        "① reads repeat, so a cache answers them before the API",
+      );
+      await expect(
+        runMonitorPage.artifactListItems.filter({ hasText: "plan/plan.md" }),
+      ).toHaveCount(1);
+      await expect(
+        runMonitorPage.artifactListItems.filter({ hasText: "maps.json" }),
+      ).toHaveCount(0);
+      // Picking the other repo remounts the one box with that repo's copies.
+      await runMonitorPage.architectureRepoPicker.click();
+      await page.getByTestId("architecture-repo-option-mock-frontend").click();
+      await expect(inlineChanges).toContainText("Changes (1)", { timeout: 60_000 });
+      // The large view takes the box and gives it back, never holding two.
+      await page
+        .getByRole("button", { name: "Expand architecture changes" })
+        .click();
+      await expect(
+        runMonitorPage.architectureDialog.getByTestId("change-list"),
+      ).toContainText("Changes (1)", { timeout: 60_000 });
+      await runMonitorPage.architectureDialog
+        .locator('[data-slot="dialog-close"]')
+        .click();
+      await expect(runMonitorPage.architectureDialog).toBeHidden();
+      await expect(inlineChanges).toContainText("Changes (1)", { timeout: 60_000 });
+      await expect(oneBoxCard).toHaveCount(0);
       await runMonitorPage.approveGate();
 
       await api.waitForNodeStatus(runId, "build", ["completed"], 300_000);

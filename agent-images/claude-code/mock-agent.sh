@@ -80,8 +80,9 @@
 #   story_plan       Story Run's Plan: reads the Story's open Tasks from get-roadmap-graph and
 #                    writes plan.md and story_tasks.json, dropping every Task whose title holds
 #                    [e2e-plan:drop] (reason "e2e drop marker") and keeping every other backlog
-#                    Task; proposes one new Task "Follow-up for <story id>" under the Story, then
-#                    submits ready. Requires --story-id and --epic-id
+#                    Task; writes maps.json (write_story_maps); proposes one new Task "Follow-up
+#                    for <story id>" under the Story, then submits ready. Requires --story-id and
+#                    --epic-id
 #   story_build      Story Run's Build: moves every Task list-story-tasks prints through started,
 #                    built and merged, recording the first repo's origin/main head as each Task's
 #                    commit: pushes each Task branch at that commit before reporting it built, and
@@ -267,6 +268,99 @@ write_artifact() {
   mkdir -p /workspace/out
   echo "$text" > "/workspace/out/${fname}"
   echo "Artifact written to /workspace/out/${fname}"
+}
+
+# maps.json as a plan agent writes it: two repos' ArchCanvas maps, before and after. mock-repo's
+# plan adds a cache, its edge and an API description (3 changes); mock-frontend's changes one
+# description. Each file is read with --rawfile, so its bytes reach the box exactly as written.
+write_story_maps() {
+  local dir
+  dir=$(mktemp -d)
+  mkdir -p "$dir/before" "$dir/after" "$dir/frontend"
+  cat > "$dir/before/main.yaml" <<'YAML'
+apiVersion: archcanvas/v1
+project:
+  name: E2E mock
+  description: The map the story_plan mock plays back.
+nodes:
+  - id: web
+    type: compute/service
+    displayName: Web
+  - id: api
+    type: compute/service
+    displayName: API
+    description: Serves the web app.
+edges:
+  - from:
+      node: web
+    to:
+      node: api
+    label: Requests
+YAML
+  cat > "$dir/after/main.yaml" <<'YAML'
+apiVersion: archcanvas/v1
+project:
+  name: E2E mock
+  description: The map the story_plan mock plays back.
+nodes:
+  - id: web
+    type: compute/service
+    displayName: Web
+  - id: api
+    type: compute/service
+    displayName: API
+    description: Serves the web app and fills the cache.
+  - id: cache
+    type: data/cache
+    displayName: Cache
+    args:
+      engine: Redis
+edges:
+  - from:
+      node: web
+    to:
+      node: api
+    label: Requests
+  - from:
+      node: web
+    to:
+      node: cache
+    label: Cached reads
+YAML
+  cat > "$dir/frontend/main.yaml" <<'YAML'
+apiVersion: archcanvas/v1
+project:
+  name: E2E mock
+  description: The map the story_plan mock plays back.
+nodes:
+  - id: web
+    type: compute/service
+    displayName: Web
+    description: The page the approver opens.
+  - id: api
+    type: compute/service
+    displayName: API
+    description: Serves the web app.
+edges:
+  - from:
+      node: web
+    to:
+      node: api
+    label: Requests
+YAML
+  mkdir -p /workspace/out
+  jq -n --rawfile before "$dir/before/main.yaml" --rawfile after "$dir/after/main.yaml" \
+    --rawfile frontend "$dir/frontend/main.yaml" '
+    def files($content): [{path: "archcanvas/main.yaml", content: $content}];
+    {repos: {
+      "mock-repo": {before: files($before), after: files($after), notes: [
+        {address: "main:cache", why: "① reads repeat, so a cache answers them before the API"},
+        {address: "main:web→main:cache", why: "① the web app reads through the cache"},
+        {address: "main:api", why: "the API fills the cache it no longer answers first"}]},
+      "mock-frontend": {before: files($before), after: files($frontend), notes: [
+        {address: "main:web", why: "② the web app says what it is for"}]}}}' > /workspace/out/maps.json
+  rm -rf "$dir"
+  echo "Artifact written to /workspace/out/maps.json"
 }
 
 # Read iteration from config.json if available
@@ -1128,6 +1222,7 @@ ${DROPPED:-None.}
 ## Risks
 
 None: the mock agent changes no file."
+    write_story_maps
     REPO_ID=$(jq -r '(.repos // [])[0].id // empty' "$MOCK_CONFIG" 2>/dev/null || true)
     PROPOSAL=$(mktemp)
     jq -n --arg epic "$EPIC_ID_ARG" --arg story "$STORY_ID_ARG" --arg title "$FOLLOW_UP" --arg repo "$REPO_ID" \

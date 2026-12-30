@@ -415,6 +415,15 @@ run_sr story_plan --story-id story-1 --epic-id epic-1
   || fail "story_plan proposes one follow-up Task under the Story (got $(cat "$SR_PROPOSAL" 2>/dev/null))"
 [ "$SD_RUN_DECISION" = "ready" ] && ok "story_plan submits ready" \
   || fail "story_plan submits ready (got '$SD_RUN_DECISION')"
+[ "$(jq -c '[.repos | to_entries[] | {repo: .key, notes: [.value.notes[].address]}]' "$SD_OUT/maps.json" 2>/dev/null)" \
+  = '[{"repo":"mock-repo","notes":["main:cache","main:web→main:cache","main:api"]},{"repo":"mock-frontend","notes":["main:web"]}]' ] \
+  && ok "story_plan writes maps.json for two repos, each change's note in walk order" \
+  || fail "story_plan writes maps.json for two repos (got $(cat "$SD_OUT/maps.json" 2>/dev/null))"
+# The box checks a vendored base by its blob hashes, so a file must keep every byte, its last newline included.
+[ "$(jq -j '.repos["mock-repo"].after[0].content' "$SD_OUT/maps.json" 2>/dev/null | tail -c 20 | od -c | head -1 | tr -s ' ')" \
+  = "$(printf 'label: Cached reads\n' | tail -c 20 | od -c | head -1 | tr -s ' ')" ] \
+  && ok "story_plan's maps keep each file's bytes, its trailing newline included" \
+  || fail "story_plan's maps keep each file's bytes"
 
 echo '{}' > "$SD_CONFIG"
 run_sr story_plan --story-id story-1 --epic-id epic-1
