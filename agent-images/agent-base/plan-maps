@@ -1,0 +1,146 @@
+#!/bin/bash
+# plan-maps — carry a repo's architecture map (its archcanvas/ folder) from a plan to the
+# approver and to the build.
+#
+# Usage:
+#   plan-maps add --repo NAME --before DIR --after DIR [--notes FILE]
+#   plan-maps patch --repo NAME [--maps FILE]
+#
+# add      Records NAME's map before and after the plan in /workspace/out/maps.json, the file
+#          the Approve Plan gate shows. DIR is the folder that holds archcanvas/ (a copy of the
+#          untouched folder, or the clone). Every file under DIR/archcanvas/ goes in byte for
+#          byte, vendor/ included: the gate checks a vendored base by its file hashes. FILE is
+#          a JSON list of {"address": "...", "why": "..."} notes, one per changed element, in
+#          the order an approver should walk them. Re-running for NAME replaces its entry.
+# patch    Prints NAME's map change as a git patch, from its "before" to its "after", without
+#          archcanvas/vendor/ (a download, ignored by git). In NAME's clone,
+#          `plan-maps patch --repo NAME | git apply --3way` lays the change over the map as it
+#          is now, which may have moved since the plan. Prints nothing when the map is unchanged.
+#
+# Options:
+#   --repo NAME     The repo's "name" in /workspace/config.json "repos" (required)
+#   --before DIR    add: the folder holding the untouched archcanvas/
+#   --after DIR     add: the folder holding the edited archcanvas/
+#   --notes FILE    add: the notes (default: none)
+#   --maps FILE     patch: the maps to read (default /workspace/in/plan/maps.json)
+#   -h, --help      Show this help message
+#
+# Environment:
+#   PLAN_MAPS_OUT   — the file add writes (default /workspace/out/maps.json)
+#
+# Exit codes:
+#   0  Done
+#   1  Bad arguments, a copy the gate would refuse (over 500 files or 20 MiB, or a file that is
+#      not UTF-8 text), notes of the wrong shape, or a repo the maps do not name
+set -euo pipefail
+
+if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ] || [ $# -eq 0 ]; then
+  awk 'NR >= 2 { if ($0 == "set -euo pipefail") exit; sub(/^# ?/, ""); print }' "$0"
+  [ $# -eq 0 ] && exit 1
+  exit 0
+fi
+
+# The gate refuses a copy past these whole, as storage/pins/github.ts in archcanvas sets them.
+MAX_FILES=500
+MAX_BYTES=$((20 * 1024 * 1024))
+
+die() { echo "plan-maps: $*" >&2; exit 1; }
+
+command="$1"
+shift
+repo="" before="" after="" notes="" maps="/workspace/in/plan/maps.json"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo) repo="${2:-}"; shift 2 ;;
+    --before) before="${2:-}"; shift 2 ;;
+    --after) after="${2:-}"; shift 2 ;;
+    --notes) notes="${2:-}"; shift 2 ;;
+    --maps) maps="${2:-}"; shift 2 ;;
+    *) die "unknown option: $1" ;;
+  esac
+done
+[ -n "$repo" ] || die "--repo is required"
+
+# One copy's files as a JSON list of {path, content}, sorted by path.
+copy_files() {
+  local root="$1" count=0 bytes=0 path size
+  [ -d "$root/archcanvas" ] || die "$root has no archcanvas/ folder"
+  local list
+  list=$(mktemp)
+  (cd "$root" && find archcanvas -type f | LC_ALL=C sort) > "$list"
+  while IFS= read -r path; do
+    count=$((count + 1))
+    size=$(wc -c < "$root/$path")
+    bytes=$((bytes + size))
+    # jq would replace invalid bytes silently, and a changed byte breaks the file's hash.
+    iconv -f UTF-8 -t UTF-8 "$root/$path" > /dev/null 2>&1 || die "$root/$path is not UTF-8 text"
+  done < "$list"
+  [ "$count" -le "$MAX_FILES" ] || die "$root/archcanvas holds $count files; the gate refuses over $MAX_FILES"
+  [ "$bytes" -le "$MAX_BYTES" ] || die "$root/archcanvas holds $bytes bytes; the gate refuses over $MAX_BYTES"
+  while IFS= read -r path; do
+    jq -n --arg path "$path" --rawfile content "$root/$path" '{path: $path, content: $content}'
+  done < "$list" | jq -s .
+  rm -f "$list"
+}
+
+add() {
+  [ -n "$before" ] && [ -n "$after" ] || die "add needs --before and --after"
+  local out="${PLAN_MAPS_OUT:-/workspace/out/maps.json}" notes_json="[]" before_json after_json
+  if [ -n "$notes" ]; then
+    notes_json=$(jq -c . "$notes" 2>/dev/null) || die "$notes is not JSON"
+    jq -e 'type == "array" and all(.[]; type == "object"
+             and (.address | type) == "string" and (.why | type) == "string")' \
+      <<< "$notes_json" > /dev/null || die "$notes must be a list of {\"address\": \"...\", \"why\": \"...\"}"
+  fi
+  before_json=$(copy_files "$before")
+  after_json=$(copy_files "$after")
+  mkdir -p "$(dirname "$out")"
+  local current='{"repos": {}}'
+  [ -s "$out" ] && current=$(cat "$out")
+  jq --arg repo "$repo" --argjson before "$before_json" --argjson after "$after_json" \
+    --argjson notes "$notes_json" '.repos[$repo] = {before: $before, after: $after, notes: $notes}' \
+    <<< "$current" > "$out.tmp"
+  mv "$out.tmp" "$out"
+  echo "plan-maps: $repo recorded in $out ($(jq '.repos | length' "$out") repo(s))"
+}
+
+# Writes one side's files, without vendor/, under DIR, byte for byte.
+write_side() {
+  local side="$1" dir="$2" entry path
+  jq -c --arg repo "$repo" --arg side "$side" \
+    '.repos[$repo][$side][] | select(.path | startswith("archcanvas/vendor/") | not)' "$maps" |
+    while IFS= read -r entry; do
+      path=$(jq -r .path <<< "$entry")
+      case "/$path/" in
+        */../*|*/./*|//*) die "refusing the path $path" ;;
+      esac
+      case "$path" in archcanvas/*) ;; *) die "refusing the path $path, outside archcanvas/" ;; esac
+      mkdir -p "$dir/$(dirname "$path")"
+      jq -j .content <<< "$entry" > "$dir/$path"
+    done
+}
+
+patch() {
+  [ -f "$maps" ] || die "no maps at $maps"
+  jq -e --arg repo "$repo" '.repos | has($repo)' "$maps" > /dev/null || die "$maps names no repo $repo"
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  write_side before "$work/before"
+  write_side after "$work/after"
+  # One index, two work trees: staging "after" over "before" records every edit, add and delete.
+  # Forced, so no ignore rule (the image's own, or a .gitignore in the map) drops a map file.
+  git init -q "$work/index"
+  mkdir -p "$work/before" "$work/after"
+  local g=(git -c core.autocrlf=false --git-dir="$work/index/.git")
+  "${g[@]}" --work-tree="$work/before" add -A -f
+  local base
+  base=$("${g[@]}" write-tree)
+  "${g[@]}" --work-tree="$work/after" add -A -f
+  "${g[@]}" diff --cached --binary --full-index "$base"
+}
+
+case "$command" in
+  add) add ;;
+  patch) patch ;;
+  *) die "unknown command: $command (add or patch)" ;;
+esac
