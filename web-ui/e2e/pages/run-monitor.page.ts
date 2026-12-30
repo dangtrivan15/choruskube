@@ -71,11 +71,8 @@ export class RunMonitorPage {
   readonly gateStoryTaskDeletions: Locator;
   /** The Approve Plan gate's warning that approval ends the run blocked. */
   readonly gateStoryTaskBlockers: Locator;
-  /** The Approve Plan gate's Architecture changes section (ArchitectureChanges.tsx). */
-  readonly architectureChanges: Locator;
-  /** The section's inline slot holding the ArchCanvas box; the box's shadow root is open. */
+  /** The Architecture changes section's inline slot holding the ArchCanvas box; its shadow root is open. */
   readonly architectureBox: Locator;
-  readonly architectureRepoPicker: Locator;
   readonly architectureDialog: Locator;
 
   // Story run
@@ -143,9 +140,7 @@ export class RunMonitorPage {
     this.gateApproveButton = page.getByTestId("gate-approve-button");
     this.gateStoryTaskDeletions = page.getByTestId("gate-story-task-deletions");
     this.gateStoryTaskBlockers = page.getByTestId("gate-story-task-blockers");
-    this.architectureChanges = page.getByTestId("architecture-changes");
     this.architectureBox = page.getByTestId("architecture-changes-box");
-    this.architectureRepoPicker = page.getByTestId("architecture-repo-picker");
     this.architectureDialog = page.getByTestId("architecture-changes-dialog");
     this.storyTasksChip = page.getByTestId("run-summary-story-tasks");
     this.storyTaskRows = page.getByTestId("story-task-row");

@@ -90,13 +90,16 @@ export default function ArchitectureChanges({ runId, groups }: ArchitectureChang
           shown && (
             <>
               {picker}
+              {/* The box lays out a step's details over its canvas below about 1100px, so a walk needs
+                  the large view; the inline box is the overview. */}
               <Button
-                variant="ghost"
-                size="icon-xs"
+                variant="outline"
+                size="xs"
                 onClick={() => setLargeView(true)}
                 aria-label="Expand architecture changes"
               >
-                <Maximize2 className="size-3.5" />
+                <Maximize2 data-icon="inline-start" />
+                Expand
               </Button>
             </>
           )
