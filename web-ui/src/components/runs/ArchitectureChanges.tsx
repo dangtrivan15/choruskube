@@ -1,5 +1,8 @@
 import { useMemo, useState } from "react";
+import { Maximize2 } from "lucide-react";
 import { ArchCanvas, type ArchCanvasEvent, type Theme as BoxTheme } from "@archcanvas/react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { InlineLoading } from "@/components/ui/ListState";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -34,6 +37,7 @@ export default function ArchitectureChanges({ runId, groups }: ArchitectureChang
   const maps = usePlanMaps(runId, groups);
   const { theme } = useTheme();
   const [expanded, setExpanded] = useState(true);
+  const [largeView, setLargeView] = useState(false);
   const [pickedRepo, setPickedRepo] = useState<string | null>(null);
   // The tokens are re-read on each theme switch: the store flips the .dark class before it notifies.
   const boxTheme = useMemo<BoxTheme>(() => ({ mode: theme, palette: readArchCanvasPalette() }), [theme]);
@@ -43,31 +47,58 @@ export default function ArchitectureChanges({ runId, groups }: ArchitectureChang
   const repos = maps.status === "ready" ? maps.repos : [];
   const shown = repos.find((r) => r.repo === pickedRepo) ?? repos[0];
 
+  const picker = repos.length > 1 && (
+    <Select value={shown.repo} onValueChange={(v) => v && setPickedRepo(v)}>
+      <SelectTrigger
+        data-testid="architecture-repo-picker"
+        aria-label="Repository"
+        size="sm"
+        className="w-auto max-w-48"
+      >
+        <SelectValue>{shown.repo}</SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        {repos.map((r) => (
+          <SelectItem key={r.repo} value={r.repo} data-testid={`architecture-repo-option-${r.repo}`}>
+            {r.repo}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+
+  const box = shown && (
+    <ArchCanvas
+      key={shown.repo}
+      contractVersion={1}
+      mode="view"
+      files={shown.after}
+      baseline={shown.before}
+      changeNotes={shown.notes}
+      theme={boxTheme}
+      onEvent={handleBoxEvent}
+    />
+  );
+
   return (
     <div data-testid="architecture-changes" className="space-y-2">
       <SectionHeading
         as="h3"
-        expanded={maps.status === "ready" ? expanded : undefined}
-        onExpandedChange={maps.status === "ready" ? setExpanded : undefined}
+        expanded={shown ? expanded : undefined}
+        onExpandedChange={shown ? setExpanded : undefined}
         actions={
-          repos.length > 1 && (
-            <Select value={shown.repo} onValueChange={(v) => v && setPickedRepo(v)}>
-              <SelectTrigger
-                data-testid="architecture-repo-picker"
-                aria-label="Repository"
-                size="sm"
-                className="w-auto max-w-48"
+          shown && (
+            <>
+              {picker}
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                onClick={() => setLargeView(true)}
+                aria-label="Expand architecture changes"
               >
-                <SelectValue>{shown.repo}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {repos.map((r) => (
-                  <SelectItem key={r.repo} value={r.repo} data-testid={`architecture-repo-option-${r.repo}`}>
-                    {r.repo}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+                <Maximize2 className="size-3.5" />
+              </Button>
+            </>
           )
         }
       >
@@ -80,22 +111,30 @@ export default function ArchitectureChanges({ runId, groups }: ArchitectureChang
           {maps.error}
         </p>
       )}
-      {shown && expanded && (
+
+      {/* A second mounted box shows ArchCanvas's one-per-page card. The dialog holds the box only while
+          open, so closing swaps it back inline in one commit while the popup's exit animation runs. */}
+      {shown && expanded && !largeView && (
         <div
           data-testid="architecture-changes-box"
           className="h-[min(32rem,70vh)] overflow-hidden rounded-md border border-input"
         >
-          <ArchCanvas
-            key={shown.repo}
-            contractVersion={1}
-            mode="view"
-            files={shown.after}
-            baseline={shown.before}
-            changeNotes={shown.notes}
-            theme={boxTheme}
-            onEvent={handleBoxEvent}
-          />
+          {box}
         </div>
+      )}
+      {shown && (
+        <Dialog open={largeView} onOpenChange={setLargeView}>
+          <DialogContent
+            data-testid="architecture-changes-dialog"
+            className="h-[90vh] overflow-hidden sm:max-w-[min(110rem,calc(100%-4rem))] md:max-h-[90vh]"
+          >
+            <DialogHeader className="flex-row items-center gap-3 pr-10">
+              <DialogTitle>Architecture changes</DialogTitle>
+              {picker}
+            </DialogHeader>
+            <div className="min-h-0 flex-1 overflow-hidden rounded-md border border-input">{largeView && box}</div>
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   );

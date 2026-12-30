@@ -153,6 +153,26 @@ describe("ArchitectureChanges", () => {
     expect(box.mounts).toBe(2);
   });
 
+  it("moves the one box into a large view and back, never showing two at once", async () => {
+    const user = userEvent.setup();
+    render();
+    expect(screen.getAllByTestId("archcanvas-stub")).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Expand architecture changes" }));
+
+    const dialog = await screen.findByTestId("architecture-changes-dialog");
+    expect(screen.getAllByTestId("archcanvas-stub")).toHaveLength(1);
+    expect(dialog).toContainElement(screen.getByTestId("archcanvas-stub"));
+    expect(screen.queryByTestId("architecture-changes-box")).not.toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+
+    expect(await screen.findByTestId("architecture-changes-box")).toContainElement(
+      screen.getByTestId("archcanvas-stub"),
+    );
+    expect(screen.getAllByTestId("archcanvas-stub")).toHaveLength(1);
+  });
+
   it("follows the host theme, re-reading its colours on each switch", () => {
     const root = document.documentElement.style;
     root.setProperty("--background", "#faf4ed");
