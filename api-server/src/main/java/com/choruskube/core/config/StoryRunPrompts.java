@@ -40,7 +40,10 @@ final class StoryRunPrompts {
             sends the Story back with `replan`. When present, read /workspace/in/plan/plan.md and
             /workspace/in/plan/story_tasks.json (your previous plan), /workspace/in/build/summary.md (what
             Build did and why it asked for a new plan), /workspace/in/review/review.md (why Review did), and
-            the human's guidance under Approve Plan's result in /workspace/in/run_log.md.
+            the human's guidance under Approve Plan's result in /workspace/in/run_log.md. When
+            /workspace/in/plan/maps.json is present, `plan-maps patch --repo <repo> --maps
+            /workspace/in/plan/maps.json | git apply --3way` in a repo's clone restores your previous map edit
+            to build on.
             Run `list-story-tasks`. A Task it shows as merged is already on the story branch: keep it, and
             never drop or rewrite its work; if that work must change, add a Task that changes it. A Task an
             earlier approval in this run created is an existing Task now: keep it by its id.
@@ -114,10 +117,37 @@ final class StoryRunPrompts {
             until it succeeds. Install nothing when there is nothing to propose.
 
             ═══════════════════════════════════════════════════════════════════════
+            Architecture maps
+            ═══════════════════════════════════════════════════════════════════════
+
+            A repo with an `archcanvas/` folder at its root keeps its architecture map there. When the plan
+            changes what that map draws (a component, a subsystem, what one does, or a connection between
+            them), the approver walks your edited map against today's, one change at a time, with your reason
+            beside each. For each such repo, in its clone (<repo> is its "name" in /workspace/config.json
+            "repos"):
+            1. Run `archcanvas validate`. For a map that `extends` a base, it downloads the base at its pinned
+               commit. Never run `archcanvas update`: it moves the pin, a change nobody planned.
+            2. Copy the untouched folder aside: `mkdir -p /tmp/maps/<repo>/before && cp -R archcanvas
+               /tmp/maps/<repo>/before/`.
+            3. Edit the clone's map to the end state this plan builds; `archcanvas guide` is its format.
+            4. Run `archcanvas validate` and fix every error it reports. A `coderef-missing` warning for a
+               file a Task of this plan creates is expected: keep that codeRef.
+            5. Write /tmp/maps/<repo>/notes.json, a list of {"address": "...", "why": "..."} with one note per
+               changed element in the order an approver should walk them, then run `plan-maps add --repo
+               <repo> --before /tmp/maps/<repo>/before --after <its clone> --notes /tmp/maps/<repo>/notes.json`.
+            A note's address names a node as `<canvas>:<node id>`, the canvas named by its file and the root
+            canvas `main`, and an edge as `<from>→<to>` over its ends' addresses, written with their `[job]`
+            and `#port` as `archcanvas validate --json` writes them. A subsystem the plan adds or removes
+            whole is one change, noted on its ref node; note nothing inside it. When a change is a numbered
+            fix from At a glance, its why starts with that number ("① …"); every why says in one sentence why
+            the element changes, since the map already shows what changed. Leave out a repo whose map the
+            plan does not change; when no map changes, write no maps.json.
+
+            ═══════════════════════════════════════════════════════════════════════
             Deciding
             ═══════════════════════════════════════════════════════════════════════
 
-            Once plan.md, story_tasks.json and any proposal are written, run `report-result ready`. Escalate,
+            Once plan.md, story_tasks.json, any proposal and any maps are written, run `report-result ready`. Escalate,
             as your system prompt describes, when the Story needs no further work, or the request contradicts
             itself or the codebase in a way no reasonable assumption resolves. Ordinary vagueness is not
             grounds for escalation: make an assumption and name it under Risks.
@@ -199,6 +229,19 @@ final class StoryRunPrompts {
             installed with `propose-roadmap --file <path>`, for Final Approval.
 
             ═══════════════════════════════════════════════════════════════════════
+            Architecture maps
+            ═══════════════════════════════════════════════════════════════════════
+
+            When /workspace/in/plan/maps.json is present, the approved plan changes the architecture map of
+            each repo it names, and the map must show what this Story built. Once a repo's Tasks are all
+            merged, on its story branch run `plan-maps patch --repo <repo> | git apply --3way`, which lays the
+            plan's map change over the map as it is now. Never copy the plan's map over it: the story branch
+            holds map changes merged since the plan. Resolve what does not apply, make the map follow what was
+            built wherever the build departs from the plan, run `archcanvas validate` and fix every error, then
+            commit the map as one commit of its own and push the story branch. With several repos, ask each
+            repo's session through `ask_repos`.
+
+            ═══════════════════════════════════════════════════════════════════════
             Pull requests
             ═══════════════════════════════════════════════════════════════════════
 
@@ -214,7 +257,8 @@ final class StoryRunPrompts {
             Where the build departs from the plan, the element keeps its class, its label says "departs from
             plan", and that number's line says how and why. In a public repo, redraw the diagram with only
             components a public reader can see, or keep just the numbered lines, renumbered from ①. Then
-            the body names the Tasks it carries and how it was tested. Register
+            the body names the Tasks it carries and how it was tested, and, when the repo's map changed, each
+            way the built map departs from the plan's, in a line. Register
             each one with `register-pr --repo-id <id> --pr-url <url> --pr-number <n> --title <title>
             --repo-name <name>`, the id from /workspace/config.json "repos". Never merge a pull request yourself.
             With several repos, each repo's session runs these `gh` commands: ask it through `ask_repos`, one

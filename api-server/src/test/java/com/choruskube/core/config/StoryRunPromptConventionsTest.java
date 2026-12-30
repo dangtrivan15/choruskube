@@ -105,6 +105,59 @@ class StoryRunPromptConventionsTest {
     }
 
     @Test
+    void planWritesEachChangedMapWithTheCliAndPlanMaps() {
+        String p = collapsed(PLAN_PROMPT);
+        assertThat(p)
+                .contains("For a map that `extends` a base, it downloads the base at its pinned commit")
+                .as("update moves the pin, which would put an unplanned base change in front of the approver")
+                .contains("Never run `archcanvas update`")
+                .contains("`plan-maps add --repo <repo> --before /tmp/maps/<repo>/before --after <its clone>"
+                        + " --notes /tmp/maps/<repo>/notes.json`")
+                .as("a codeRef to a file Build creates is right; deleting it would lose it")
+                .contains("A `coderef-missing` warning for a file a Task of this plan creates is expected: keep"
+                        + " that codeRef")
+                .contains("the root canvas `main`")
+                .contains("an edge as `<from>→<to>` over its ends' addresses")
+                .contains("noted on its ref node; note nothing inside it")
+                .as("the box and the plan's diagrams share one numbering")
+                .contains("its why starts with that number (\"① …\")")
+                .contains("when no map changes, write no maps.json")
+                .contains("any proposal and any maps are written, run `report-result ready`");
+        int vendor = p.indexOf("1. Run `archcanvas validate`");
+        int copy = p.indexOf("2. Copy the untouched folder aside");
+        int edit = p.indexOf("3. Edit the clone's map");
+        int check = p.indexOf("4. Run `archcanvas validate` and fix every error");
+        int add = p.indexOf("then run `plan-maps add");
+        assertThat(vendor)
+                .as("the base is downloaded before the copy, so both copies carry it")
+                .isNotNegative();
+        assertThat(copy).isGreaterThan(vendor);
+        assertThat(edit).isGreaterThan(copy);
+        assertThat(check).isGreaterThan(edit);
+        assertThat(add).isGreaterThan(check);
+    }
+
+    @Test
+    void planBuildsOnItsPreviousMapsWhenItComesBack() {
+        assertThat(collapsed(PLAN_PROMPT))
+                .contains("`plan-maps patch --repo <repo> --maps /workspace/in/plan/maps.json | git apply --3way`"
+                        + " in a repo's clone restores your previous map edit");
+    }
+
+    @Test
+    void buildLaysThePlansMapChangeOverTheMapAsItIsNow() {
+        assertThat(collapsed(BUILD_PROMPT))
+                .contains("When /workspace/in/plan/maps.json is present")
+                .contains("run `plan-maps patch --repo <repo> | git apply --3way`")
+                .as("the story branch was rebased onto map changes merged since the plan")
+                .contains("Never copy the plan's map over it")
+                .contains("make the map follow what was built wherever the build departs from the plan")
+                .contains("run `archcanvas validate` and fix every error")
+                .contains("commit the map as one commit of its own")
+                .contains("when the repo's map changed, each way the built map departs from the plan's, in a line");
+    }
+
+    @Test
     void planPromptExploresTheRepos() {
         assertThat(REPOSITORY_PARAGRAPH).contains("Repository workspace", "`ask_repos`");
         assertThat(PLAN_PROMPT).contains(REPOSITORY_PARAGRAPH);
