@@ -2,7 +2,9 @@ apiVersion: v1
 id: orchestrator
 type: compute/worker
 displayName: Orchestrator
-description: "Go Temporal workflow worker that drives each run's graph. Workflows are deterministic and every side effect is an activity. It never creates a workload: each agent or script node is scheduled on the run's Worker task queue, and GitHub steps also run on the Worker."
+description: "Go 1.25 service using the Temporal Go SDK that drives each run's graph. Workflows are deterministic and every side effect is an activity. It never creates a workload: each agent or script node is scheduled on the run's Worker task queue, and GitHub steps also run on the Worker."
+args:
+  language: Go
 codeRefs:
   - orchestrator
 nodes:

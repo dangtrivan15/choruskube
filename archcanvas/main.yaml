@@ -16,21 +16,24 @@ nodes:
   - id: postgres
     type: data/database
     displayName: PostgreSQL
-    description: Run, execution and roadmap state. Only the API server reads and writes it; it is the single source of truth for state.
+    description: The API server owns run, execution and roadmap state. In Compose, Temporal uses separate databases on the same PostgreSQL instance.
     args:
       engine: PostgreSQL
+      version: "17"
     codeRefs:
       - api-server/src/main/resources/db/migration
   - id: temporal
     type: compute/service
     displayName: Temporal
-    description: "Durable workflow engine. Holds each run's workflow history and the task queues the orchestrator and the Worker poll. In core nothing presents a Temporal credential: registration hands the Worker a blank one, and the API server and orchestrator present one only if a deployment supplies a token source."
+    description: "Durable workflow engine (1.25 in Compose). Holds each run's workflow history and the task queues the orchestrator and the Worker poll. In core nothing presents a Temporal credential: registration hands the Worker a blank one, and the API server and orchestrator present one only if a deployment supplies a token source."
     args:
       language: Go
   - id: object-store
     type: data/object-storage
     displayName: Object store (S3-compatible)
-    description: Run artifacts, run inputs, gate attachments and the run log. The compose stacks pin SeaweedFS. Any store a deployment uses must act only on the object a presigned request's signature names.
+    description: Run artifacts, run inputs, gate attachments and the run log. Compose runs SeaweedFS 4.54. Any store a deployment uses must act only on the object a presigned request's signature names.
+    args:
+      provider: S3-compatible
     codeRefs:
       - api-server/src/test/java/com/choruskube/core/service/PresignedRequestStoreContractTest.java
   - id: github
@@ -43,7 +46,7 @@ nodes:
   - id: anthropic
     type: ai/llm-provider
     displayName: Anthropic API
-    description: Claude model API, called by the Claude Code session inside each AI node.
+    description: Claude model API, called through the Worker’s model proxy for Claude Code sessions.
     args:
       provider: Anthropic
   - id: operator
@@ -84,11 +87,17 @@ edges:
     protocol: JDBC
     label: Run, execution and roadmap state
   - from:
+      node: temporal
+    to:
+      node: postgres
+    protocol: PostgreSQL
+    label: Workflow persistence and visibility in Compose
+  - from:
       node: api-server
     to:
       node: temporal
     protocol: gRPC
-    label: Starts, signals and terminates run workflows; gate decisions arrive as signals
+    label: Starts, signals and terminates run workflows; gate decisions use Workflow Updates or signals
   - from:
       node: api-server
     to:
@@ -142,7 +151,7 @@ edges:
     to:
       node: worker
     protocol: HTTP
-    label: Result callback and heartbeats; asks for the run's GitHub token; every call to its own execution's /internal routes (job secret), which the Worker verifies and forwards; a warm pod's session channel (session token) to pull its run's next node
+    label: Model requests authenticated with the job secret, result callback and heartbeats; asks for the run's GitHub token; every call to its own execution's /internal routes (job secret), which the Worker verifies and forwards; a warm pod's session channel (session token) to pull its run's next node
   - from:
       node: agent-workload
     to:
@@ -156,11 +165,11 @@ edges:
     protocol: HTTPS + git
     label: Clone, push and pull requests with the run's GitHub token
   - from:
-      node: agent-workload
+      node: worker
     to:
       node: anthropic
     protocol: HTTPS
-    label: Claude Code model calls with the install's Claude token
+    label: Model proxy adds the install's Claude token
   - from:
       node: worker
     to:
