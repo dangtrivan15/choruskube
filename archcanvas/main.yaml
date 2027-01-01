@@ -14,12 +14,14 @@ nodes:
   - id: agent-workload
     ref: agent-workload.yaml
   - id: postgres
-    type: data/database
+    type: postgres/server
     displayName: PostgreSQL
     description: The API server owns run, execution and roadmap state. In Compose, Temporal uses separate databases on the same PostgreSQL instance.
     args:
-      engine: PostgreSQL
       version: "17"
+    jobs:
+      - type: data/database
+        name: relational
     codeRefs:
       - api-server/src/main/resources/db/migration
   - id: temporal
