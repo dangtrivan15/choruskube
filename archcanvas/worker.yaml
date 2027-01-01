@@ -2,7 +2,9 @@ apiVersion: v1
 id: worker
 type: compute/worker
 displayName: Worker
-description: Go process that polls one Fleet's Temporal task queue and runs the agent steps it claims there. It owns the workload executor, so wherever it runs is where the work runs. It holds the install's credentials and makes the run's GitHub calls. The open-source binary always runs the local credential plane and serves exactly one Fleet; nothing dials into it except its own agents' callbacks.
+description: Go 1.25 service that uses the Temporal Go SDK to poll one Fleet's Temporal task queue and run the agent steps it claims there. It owns the workload executor, so wherever it runs is where the work runs. It holds the install's credentials and makes the run's GitHub calls. The open-source binary always runs the local credential plane and serves exactly one Fleet; its agents call it for session management, callbacks and API access.
+args:
+  language: Go
 codeRefs:
   - worker
 nodes:
@@ -71,11 +73,13 @@ nodes:
   - id: callback-server
     type: compute/service
     displayName: Callback server
-    description: "The endpoints agents call: result, heartbeat relay, the run's GitHub token, the agent API proxy (worker/agentapi) that forwards an agent's /internal node-execution calls to the api-server with the Worker's own credential, and a warm pod's session channel (worker/sessionapi: hello, work, ack, release, end), which checks the session token against the registry's hash and relays each step. Checks the job secret against the hash cached at launch or handover, else the one the api-server holds for a live node. The callback routes take the run from that launch cache; the agent API proxy takes run and execution from the path and relies on the api-server's check that the execution belongs to the run."
+    description: "The model proxy authenticates each agent and adds the Worker’s credential to upstream model calls. Other endpoints handle result, heartbeat relay, the run's GitHub token, the agent API proxy (worker/agentapi) that forwards an agent's /internal node-execution calls to the api-server with the Worker's own credential, and a warm pod's session channel (worker/sessionapi: hello, work, ack, release, end), which checks the session token against the registry's hash and relays each step. Checks the job secret against the hash cached at launch or handover, else the one the api-server holds for a live node. The callback routes take the run from that launch cache; the agent API proxy takes run and execution from the path and relies on the api-server's check that the execution belongs to the run."
     args:
       language: Go
     codeRefs:
       - worker/callback
+      - worker/modelproxy
+      - worker/anthropic
       - worker/sessionapi
   - id: completer
     type: compute/function
@@ -179,7 +183,7 @@ edges:
       node: callback-server
     to:
       node: credential-plane
-    label: The run's GitHub token for the pod
+    label: GitHub token for the pod and model credential for the proxy
   - from:
       node: github-steps
     to:

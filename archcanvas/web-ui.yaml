@@ -2,7 +2,10 @@ apiVersion: v1
 id: web-ui
 type: client/web-app
 displayName: Web UI
-description: "React single-page app served by nginx: graph views, live run monitoring, human-approval gates and the roadmap. Server state comes from the REST API; live updates come over STOMP, never by polling. No login in core."
+description: "React 19 single-page app written in TypeScript, styled with Tailwind CSS, built with Vite and served by nginx: graph views, live run monitoring, human-approval gates and the roadmap. Server state comes from the REST API; live updates come over STOMP, never by polling. No login in core."
+args:
+  language: TypeScript
+  framework: React
 codeRefs:
   - web-ui
 nodes:
@@ -10,6 +13,8 @@ nodes:
     type: compute/function
     displayName: App shell and extension points
     description: Bootstrap, routes and layout for every page below, plus the extension points an overlay composes over (navigation, routes, shortcuts).
+    args:
+      runtime: Browser
     codeRefs:
       - web-ui/src/main.tsx
       - web-ui/src/bootstrap.tsx
@@ -19,6 +24,8 @@ nodes:
     type: compute/function
     displayName: Run list and run monitor
     description: Runs, the live DAG of one run, node detail, logs, prompts, results and artifacts.
+    args:
+      runtime: Browser
     codeRefs:
       - web-ui/src/pages/RunListPage.tsx
       - web-ui/src/pages/RunMonitorPage.tsx
@@ -27,6 +34,8 @@ nodes:
     type: compute/function
     displayName: Gate review
     description: Pending approvals and the gate panel where a reviewer decides, attaches files and edits a roadmap proposal.
+    args:
+      runtime: Browser
     codeRefs:
       - web-ui/src/pages/ApprovalsPage.tsx
       - web-ui/src/components/runs/HumanGatePanel.tsx
@@ -34,6 +43,8 @@ nodes:
     type: compute/function
     displayName: Roadmap views
     description: Epic, Story and Task boards and detail pages, the dependency graph and the timeline.
+    args:
+      runtime: Browser
     codeRefs:
       - web-ui/src/pages/RoadmapPage.tsx
       - web-ui/src/pages/RoadmapGraphPage.tsx
@@ -43,6 +54,8 @@ nodes:
     type: compute/function
     displayName: Autopilot
     description: Engages and watches the Autopilot.
+    args:
+      runtime: Browser
     codeRefs:
       - web-ui/src/pages/AutopilotPage.tsx
       - web-ui/src/hooks/useAutopilot.ts
@@ -50,6 +63,8 @@ nodes:
     type: compute/function
     displayName: Repos and projects
     description: Git repos, repo groups and software projects.
+    args:
+      runtime: Browser
     codeRefs:
       - web-ui/src/pages/SoftwareProjectsPage.tsx
       - web-ui/src/components/git-repos
@@ -59,6 +74,8 @@ nodes:
     type: compute/function
     displayName: Graph layout
     description: Lays out run DAGs and roadmap graphs for the @xyflow/react views.
+    args:
+      runtime: Browser
     codeRefs:
       - web-ui/src/lib/dagLayout.ts
       - web-ui/src/lib/elkLayout.ts
@@ -66,6 +83,8 @@ nodes:
     type: compute/function
     displayName: API client and query hooks
     description: REST calls to /api/v1, cached as server state by TanStack Query hooks.
+    args:
+      runtime: Browser
     codeRefs:
       - web-ui/src/lib/api.ts
       - web-ui/src/hooks
@@ -73,6 +92,8 @@ nodes:
     type: compute/function
     displayName: STOMP client
     description: One STOMP-over-WebSocket connection; pages subscribe to the topics they show.
+    args:
+      runtime: Browser
     codeRefs:
       - web-ui/src/lib/stomp.ts
       - web-ui/src/hooks/useStompSubscription.ts
@@ -80,6 +101,8 @@ nodes:
     type: compute/function
     displayName: Auth seam
     description: A no-op in core (auth is never enabled, no token is sent); the place an overlay plugs a login into.
+    args:
+      runtime: Browser
     codeRefs:
       - web-ui/src/lib/oidc.ts
       - web-ui/src/components/AuthProvider.tsx

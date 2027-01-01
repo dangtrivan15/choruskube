@@ -1,0 +1,45 @@
+kind: NodeDef
+spec:
+  ai:
+    context: A single PostgreSQL instance for relational databases and vector search with pgvector.
+    reviewHints:
+      - For vector search, check whether pgvector (extension vector) is installed.
+      - Check the combined connection budgets of poolers and direct clients.
+      - Verify that instance backups can be restored.
+  args:
+    - name: version
+      type: string
+      required: false
+      description: PostgreSQL version, for example 17 or 17.4.
+    - name: extensions
+      type: string
+      required: false
+      description: Comma-separated extension names, for example vector, postgis.
+    - name: maxConnections
+      type: number
+      required: false
+      description: Maximum simultaneous server connections.
+  ports:
+    - name: backup-out
+      protocol:
+        - S3
+        - HTTP
+      direction: outbound
+      description: Back up the instance to object storage.
+  implements:
+    - data/database
+    - ai/vector-store
+metadata:
+  icon: PostgreSQL
+  name: server
+  tags:
+    - postgres
+    - postgresql
+    - database
+    - pgvector
+  shape: cylinder
+  version: 1.0.0
+  namespace: postgres
+  description: A single PostgreSQL instance for relational databases and vector search with pgvector.
+  displayName: PostgreSQL
+apiVersion: v1

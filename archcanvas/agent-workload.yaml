@@ -3,6 +3,8 @@ id: agent-workload
 type: ai/agent
 displayName: Agent workload
 description: One container (or Kubernetes Job) launched by the Worker from a published agent image, which serves its run's nodes one at a time and ends itself after 5 minutes idle. For each node it runs an agent runtime (Claude Code today) for an AI node, or a command for a script node, against a /workspace of config.json, in/, out/ and the cloned repos, and cleans up before the next. Each node authenticates with its own execution's job secret, minted by the pod when it holds none, for the first node as for a later one, and acknowledged to its session by hash (the Worker still mints a first node's in this release); the pod reaches its Worker's session channel with a session token. It moves artifacts only through presigned URLs and never holds an object-store or database credential.
+args:
+  framework: Custom
 codeRefs:
   - agent-images
 nodes:
@@ -20,12 +22,16 @@ nodes:
     type: compute/function
     displayName: Entrypoint
     description: "The node's whole lifecycle: read config.json (or the copy CHORUSKUBE_CONFIG names), pull inputs and the run log, clone each repo or reset a clone an earlier node left on a fresh .git, rebase, build the system prompt, run the agent runtime or the script, verify, upload outputs, call back. Vendor-neutral: it reaches the runtime only through a JSON request and result."
+    args:
+      runtime: Shell
     codeRefs:
       - agent-images/agent-base/entrypoint.sh
   - id: claude-runtime
     type: compute/function
     displayName: Claude Code runtime adapter
     description: "The executable agent-runtime-claude-code behind the driver's runtime contract: prepare, run, finish, export and import of a parked session, and reset between the nodes of a warm pod. It builds the Claude Code invocation, parses its stream, detects a quota stop and runs the repo sessions; reset wipes Claude Code's session-keyed state and the Claude config in each clone."
+    args:
+      runtime: Shell
     codeRefs:
       - agent-images/claude-code/agent-runtime-claude-code
       - agent-images/claude-code/quota-lib.sh
@@ -35,13 +41,15 @@ nodes:
     type: compute/function
     displayName: Mock runtime adapter (e2e image only)
     description: 'The executable agent-runtime-mock: a second runtime behind the same contract, picking its scenario from the first prompt line matching "mock-runtime: " and parking natively on a quota stop. Installed only in the claude-code:e2e image.'
+    args:
+      runtime: Shell
     codeRefs:
       - agent-images/claude-code/agent-runtime-mock
       - agent-images/claude-code/mock-agent.sh
   - id: claude-code
     type: ai/agent
     displayName: Claude Code session
-    description: The AI node's agent, with the image's system prompt template and its generic baked skills. Repo-specific agent configuration comes from each cloned repo. The image is claude-code, or choruskube-dev on top of it with a fuller toolchain.
+    description: Claude Code sends model requests through the Worker and runs with the image's system prompt template and its generic baked skills. Repo-specific agent configuration comes from each cloned repo. The image is claude-code, or choruskube-dev on top of it with a fuller toolchain.
     args:
       framework: Custom
     codeRefs:
@@ -54,12 +62,16 @@ nodes:
     type: compute/function
     displayName: Artifact transfer
     description: Moves files through presigned URLs the API server signs for this execution, declaring each upload's exact size, and tells a missing object from a failed transfer.
+    args:
+      runtime: Shell
     codeRefs:
       - agent-images/agent-base/artifact
   - id: decision-cli
     type: compute/function
     displayName: Result and decision tools
     description: Report the node's result and read or submit its routing decision.
+    args:
+      runtime: Shell
     codeRefs:
       - agent-images/agent-base/report-result
       - agent-images/agent-base/check-decision
@@ -68,6 +80,8 @@ nodes:
     type: compute/function
     displayName: Roadmap tools
     description: Read the roadmap and propose changes to it. A run whose workflow declares a roadmap gate may only propose; the direct create routes are refused, except create-task from a story run's Build or Review for its own Story. A story run reads its Task set and moves each Task through its states.
+    args:
+      runtime: Shell
     codeRefs:
       - agent-images/agent-base/get-roadmap-graph
       - agent-images/agent-base/propose-roadmap
@@ -80,6 +94,8 @@ nodes:
     type: compute/function
     displayName: Pull-request and repo-base tools
     description: Record the run's pull requests and each repo's base commit on the execution; check pull-request state.
+    args:
+      runtime: Shell
     codeRefs:
       - agent-images/agent-base/register-pr
       - agent-images/agent-base/check-prs
@@ -88,6 +104,8 @@ nodes:
     type: compute/function
     displayName: Callback, heartbeat and token fetch
     description: "Calls the Worker that launched this workload: the final result, a heartbeat only while Claude's output stream advances, and the run's GitHub token."
+    args:
+      runtime: Shell
     codeRefs:
       - agent-images/agent-base/send-callback
       - agent-images/agent-base/send-heartbeat
@@ -95,7 +113,9 @@ nodes:
   - id: test-runner
     type: compute/function
     displayName: Test runner
-    description: Runs each repo's configured test command, optionally only for repos the run affected, and reports the result. In a story run, then checks that every Task of the set is merged with its commit on the tested branch.
+    description: Runs each repo's configured test command, optionally only for repos the run affected, and uses Node.js to collect JUnit results. In a story run, then checks that every Task of the set is merged with its commit on the tested branch.
+    args:
+      runtime: Shell
     codeRefs:
       - agent-images/agent-base/run-all-tests
       - agent-images/agent-base/harvest-junit.js
